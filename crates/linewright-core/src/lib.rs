@@ -68,6 +68,7 @@ pub mod secrets;
 pub mod serving;
 pub mod session;
 pub mod session_env;
+pub mod settings_file;
 pub mod spec_gap;
 pub mod spec_glob;
 pub mod status;
