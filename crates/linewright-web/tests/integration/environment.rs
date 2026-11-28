@@ -49,7 +49,7 @@ async fn the_server_page_follows_a_build_shows_those_that_ended_and_asks_for_att
         .commit(
             "maintainer",
             "main",
-            &[(".linewright/config.toml", &setup_config("echo ready"))],
+            &[(".linewright/config.yaml", &setup_config("echo ready"))],
             "Change",
         )
         .await

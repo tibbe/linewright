@@ -23,6 +23,7 @@ fn holding_every_run(path: &str, error: &str) -> Unusable {
 #[test_log::test]
 fn a_file_that_is_not_one_of_linewrights_or_a_layer_may_not_hold_holds_every_run() {
     let where_an_earlier_release_kept_them = ".linewright/prompts/implement.md";
+    let where_an_earlier_release_kept_the_settings = ".linewright/config.toml";
     let files = [
         ".linewright/briefs/prompts/implment.md",
         ".linewright/briefs/parts/x/y.md",
@@ -30,6 +31,7 @@ fn a_file_that_is_not_one_of_linewrights_or_a_layer_may_not_hold_holds_every_run
         ".linewright/briefs/README.md",
         ".linewright/notes.txt",
         where_an_earlier_release_kept_them,
+        where_an_earlier_release_kept_the_settings,
     ]
     .into_iter()
     .map(|path| (path.to_string(), Blob::Text("Implement it.\n".into())))
@@ -47,6 +49,7 @@ fn a_file_that_is_not_one_of_linewrights_or_a_layer_may_not_hold_holds_every_run
             holding_every_run(".linewright/briefs/parts/x/y.md", NOT_HELD),
             holding_every_run(".linewright/briefs/prompts/implment.md", NOT_HELD),
             holding_every_run(".linewright/briefs/results/implement.schema.json", NOT_HELD),
+            holding_every_run(".linewright/config.toml", NOT_LINEWRIGHTS),
             holding_every_run(".linewright/notes.txt", NOT_LINEWRIGHTS),
             holding_every_run(".linewright/prompts/implement.md", NOT_LINEWRIGHTS),
         ]
@@ -55,6 +58,32 @@ fn a_file_that_is_not_one_of_linewrights_or_a_layer_may_not_hold_holds_every_run
 
 const NOT_HELD: &str = "not a file a layer may hold";
 const NOT_LINEWRIGHTS: &str = "not one of Linewright's files";
+
+#[test_log::test]
+fn a_config_yaml_that_does_not_parse_holds_every_run_naming_the_line_and_column() {
+    let files = [(
+        ".linewright/config.yaml".to_string(),
+        Blob::Text("model: opus\neffort: [high\n".into()),
+    )]
+    .into_iter()
+    .collect();
+
+    let layer = RepoLayer::parse(
+        files,
+        &OperatorBriefs::read_over(testing::markers(), None).unwrap(),
+    );
+
+    let [unusable] = &layer.unusable[..] else {
+        panic!("{:?}", layer.unusable);
+    };
+    assert_eq!(unusable.file.path, ".linewright/config.yaml");
+    assert_eq!(unusable.holds, Readers::Every);
+    assert!(
+        unusable.file.error.contains("line 2, column"),
+        "{}",
+        unusable.file.error
+    );
+}
 
 #[test_log::test]
 fn a_file_with_wrong_placeholders_holds_the_runs_it_could_change() {

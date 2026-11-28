@@ -14,7 +14,7 @@ use linewright_core::session_env::{PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::*;
 use linewright_core::webhook::Pending;
 
-const CONFIG: &str = ".linewright/config.toml";
+const CONFIG: &str = ".linewright/config.yaml";
 
 /// Commits `files` to the default branch.
 async fn commit(world: &World, files: &[(&str, &str)]) {
@@ -396,7 +396,7 @@ async fn a_config_file_linewright_cannot_use_starts_no_build() {
     let mut world = World::new().await;
     set_up_with(&world, &marks.installing("v1")).await;
     world.poll().await;
-    commit(&world, &[(CONFIG, "[setup]\ncommand = 3.5\n")]).await;
+    commit(&world, &[(CONFIG, "setup:\n  command: 3.5\n")]).await;
 
     world.poll().await;
 

@@ -193,7 +193,7 @@ fn work_held_by_a_file_of_the_repositorys_waits_for_the_default_branch_to_fix_it
                 "not a file a layer may hold",
             ),
             unusable(
-                ".linewright/config.toml",
+                ".linewright/config.yaml",
                 "the setting `max-runs` is the operator's",
             ),
         ],
@@ -205,7 +205,7 @@ fn work_held_by_a_file_of_the_repositorys_waits_for_the_default_branch_to_fix_it
         [
             "waiting for: the default branch to fix `.linewright/briefs/prompts/implment.md`, \
              which Linewright cannot use: not a file a layer may hold",
-            "waiting for: the default branch to fix `.linewright/config.toml`, \
+            "waiting for: the default branch to fix `.linewright/config.yaml`, \
              which Linewright cannot use: the setting `max-runs` is the operator's",
         ]
     );

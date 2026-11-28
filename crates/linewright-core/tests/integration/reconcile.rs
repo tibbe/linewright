@@ -5296,7 +5296,7 @@ fn a_config_of_the_repositorys_that_cannot_be_used_holds_every_run_and_leaves_au
     };
     let broken = Unusable {
         file: FileError {
-            path: ".linewright/config.toml".into(),
+            path: ".linewright/config.yaml".into(),
             error: "the setting `max-runs` is the operator's".into(),
         },
         holds: Readers::Every,
@@ -5316,7 +5316,7 @@ fn a_config_of_the_repositorys_that_cannot_be_used_holds_every_run_and_leaves_au
     assert_eq!(
         decided.waits.get(&Number(1)),
         Some(&vec![Wait::RepositoryFile(FileError {
-            path: ".linewright/config.toml".into(),
+            path: ".linewright/config.yaml".into(),
             error: "the setting `max-runs` is the operator's".into(),
         })])
     );
@@ -5621,7 +5621,7 @@ fn the_drain_and_the_usage_limit_outrank_the_environment_and_the_environment_the
 fn a_start_held_by_a_file_notes_the_holds_over_every_run_before_it() {
     let world = snapshot_of(vec![claimed(ticket(1))]);
     let file = FileError {
-        path: ".linewright/config.toml".into(),
+        path: ".linewright/config.yaml".into(),
         error: "invalid".into(),
     };
     let broken = [Unusable {

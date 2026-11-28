@@ -19,6 +19,7 @@ use linewright_core::benchmarks::{Benchmark, LaunchRefusal, as_is_name};
 use linewright_core::config;
 use linewright_core::name::Name;
 use linewright_core::repo_files::FileError;
+use linewright_core::settings_file;
 use linewright_core::task::TaskStage;
 use linewright_core::trial::Configuration;
 use linewright_core::work_settings::{Effort, Model, Partial};
@@ -121,7 +122,7 @@ impl SettingKey {
         SettingKey::SessionTimeout,
     ];
 
-    /// Its key in `config.toml` and in its field's name, `cN.KEY`.
+    /// Its key in `config.yaml` and in its field's name, `cN.KEY`.
     fn key(self) -> &'static str {
         match self {
             SettingKey::Model => "model",
@@ -523,7 +524,7 @@ impl ConfigurationFields {
     /// Its configuration, its settings and files of the brief given over
     /// `starting`, or else the refusal of each of its settings and files
     /// with an error, under its field: a session timeout that is not a
-    /// duration, any other setting checked on its own as a `config.toml` of
+    /// duration, any other setting checked on its own as a `config.yaml` of
     /// that one key, and a file of the brief under its box, by its path as
     /// the box's label shows it. An error of its settings together, which
     /// none has on its own, goes under the first it gives.
@@ -595,13 +596,10 @@ impl ConfigurationFields {
     }
 }
 
-/// The `config.toml` that gives the settings `given`.
+/// The `config.yaml` that gives the settings `given`.
 fn settings_file(given: &[(SettingKey, &str)]) -> String {
-    let table: toml::Table = given
-        .iter()
-        .map(|&(key, text)| (key.key().to_string(), toml::Value::String(text.into())))
-        .collect();
-    toml::to_string(&table).expect("a table of strings serializes")
+    let entries: Vec<(&str, &str)> = given.iter().map(|&(key, text)| (key.key(), text)).collect();
+    settings_file::write(&entries)
 }
 
 /// What a configuration starts from as the dialog opens: the settings and
@@ -919,7 +917,7 @@ const REPETITIONS: &str = "Repetitions are a whole number, 1 or more.";
 const NOT_A_DURATION: &str = "A session timeout is a duration, such as 6h.";
 
 /// The path under a configuration of its settings.
-const SETTINGS: &str = "config.toml";
+const SETTINGS: &str = "config.yaml";
 
 /// The directory under a configuration of its files of the brief.
 const BRIEFS: &str = "briefs/";
@@ -1084,7 +1082,7 @@ mod tests {
             refusals,
             FieldRefusals::of(
                 configuration_field(1, ConfigurationField::Effort),
-                "config.toml has an error: the setting `effort` is \"lots\": it is `low`, \
+                "config.yaml has an error: the setting `effort` is \"lots\": it is `low`, \
                  `medium`, `high`, `xhigh` or `max`"
             )
             .and(
@@ -1153,7 +1151,7 @@ mod tests {
             )
             .and(
                 configuration_field(6, ConfigurationField::Effort),
-                "config.toml has an error: the setting `effort` is \"lots\": it is `low`, \
+                "config.yaml has an error: the setting `effort` is \"lots\": it is `low`, \
                  `medium`, `high`, `xhigh` or `max`"
             )
         );
@@ -1249,19 +1247,19 @@ mod tests {
                 (
                     "short".to_string(),
                     vec![(
-                        "config.toml".to_string(),
-                        "session-timeout = \"30m\"\n".to_string()
+                        "config.yaml".to_string(),
+                        "session-timeout: 30m\n".to_string()
                     )]
                 ),
                 (
                     "careful".to_string(),
-                    vec![("config.toml".to_string(), "effort = \"max\"\n".to_string())]
+                    vec![("config.yaml".to_string(), "effort: max\n".to_string())]
                 ),
             ]
         );
     }
 
-    /// The `config.toml` each configuration of the launch sent as `fields`
+    /// The `config.yaml` each configuration of the launch sent as `fields`
     /// keeps over `starting`, or none where it keeps none.
     fn settings_kept(fields: &[(&str, &str)], starting: &Starting) -> Vec<Option<String>> {
         let (_, configurations) = sent(fields)
@@ -1272,7 +1270,7 @@ mod tests {
             .map(|(_, configuration)| {
                 let dir = tempfile::tempdir().unwrap();
                 configuration.keep(dir.path()).unwrap();
-                std::fs::read_to_string(dir.path().join("config.toml")).ok()
+                std::fs::read_to_string(dir.path().join("config.yaml")).ok()
             })
             .collect()
     }
@@ -1322,8 +1320,32 @@ mod tests {
             [
                 None,
                 None,
-                Some("effort = \"high\"\nmodel = \"claude-haiku-5-5\"\n".to_string())
+                Some("model: claude-haiku-5-5\neffort: high\n".to_string())
             ]
+        );
+    }
+
+    #[test_log::test]
+    fn the_config_yaml_written_reads_back_to_the_settings_given() {
+        let kept = settings_kept(
+            &[
+                ("repetitions", "1"),
+                ("c1.name", "odd"),
+                ("c1.model", "on"),
+                ("c1.session-timeout", "30m"),
+            ],
+            &Starting::default(),
+        );
+
+        let [Some(file)] = &kept[..] else {
+            panic!("{kept:?}");
+        };
+        let read = config::configuration_settings(file).unwrap();
+        assert_eq!(read.model, Some(Model::new("on".into()).unwrap()), "{file}");
+        assert_eq!(
+            read.session_timeout,
+            Some(std::time::Duration::from_mins(30)),
+            "{file}"
         );
     }
 
@@ -1352,7 +1374,7 @@ mod tests {
                 ],
                 &starting,
             ),
-            [Some("session-timeout = \"30m\"\n".to_string())]
+            [Some("session-timeout: 30m\n".to_string())]
         );
     }
 }

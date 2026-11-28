@@ -104,7 +104,7 @@ impl fmt::Display for Model {
     }
 }
 
-/// What a `[stage.NAME]` table is for: a stage of the pipeline, or the
+/// What a `stages.NAME` mapping is for: a stage of the pipeline, or the
 /// scorer, whose session takes its settings as a stage's do
 /// (`docs/specs/operation.md`, Stages' settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -117,7 +117,7 @@ impl StageKey {
     /// The scorer's `NAME`.
     const SCORER: &'static str = "scorer";
 
-    /// Its `NAME` in `[stage.NAME]`.
+    /// Its `NAME` in `stages.NAME`.
     pub fn name(self) -> &'static str {
         match self {
             StageKey::Work(kind) => kind.name(),
@@ -258,7 +258,7 @@ impl Setting {
 /// The key of the `maintenance` setting.
 pub const MAINTENANCE: &str = "maintenance";
 
-/// The key of the `setup` table, and `maintenance`'s other name: a run's
+/// The key of the `setup` mapping, and `maintenance`'s other name: a run's
 /// record may name `maintenance` so.
 pub const SETUP: &str = "setup";
 
@@ -371,7 +371,7 @@ pub struct SetupSettings {
 }
 
 /// The session settings one layer sets, `None` where it sets none: those a
-/// stage's table and an automation's front matter can set.
+/// stage's mapping and an automation's front matter can set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Partial {
     pub model: Option<Model>,
@@ -380,14 +380,14 @@ pub struct Partial {
 }
 
 /// The whole-pipeline settings one layer sets, `None` where it sets none:
-/// those no stage's table or front matter can set.
+/// those no stage's mapping or front matter can set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PipelineSettings {
     pub maintenance: Option<Maintenance>,
     pub setup: SetupPartial,
 }
 
-/// A stage's table in the operator's file.
+/// A stage's mapping in the operator's file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StageTable {
     pub settings: Partial,
@@ -424,7 +424,7 @@ pub struct WorkSettings {
     /// The whole-pipeline settings the operator's config file sets, but for
     /// those `pipeline_flags_and_env` sets.
     pub pipeline_file: PipelineSettings,
-    /// The operator's file's `[stage.NAME]` tables.
+    /// The operator's file's `stages.NAME` mappings.
     pub stages: BTreeMap<StageKey, StageTable>,
     /// The layers the whole pipeline's `session-env` and
     /// `session-pass-env` came from.
@@ -488,7 +488,7 @@ impl RepoSettings {
 pub enum RunKind<'a> {
     Stage(WorkKind),
     Automation(&'a Automation),
-    /// The scorer's session, which takes `[stage.scorer]`'s settings.
+    /// The scorer's session, which takes `stages.scorer`'s settings.
     Scorer,
 }
 
@@ -510,12 +510,12 @@ pub struct Split {
     /// The names of the variables the whole pipeline's sessions are not
     /// given, sorted, but for those Linewright sets for sessions itself.
     pub withheld: Vec<String>,
-    /// Of `withheld`, the names each `[stage.NAME]` table gives its
+    /// Of `withheld`, the names each `stages.NAME` mapping gives its
     /// sessions.
     pub added: BTreeMap<StageKey, Vec<String>>,
     /// The names the whole pipeline's `session-env` sets, sorted.
     pub set: Vec<String>,
-    /// The names set for each `[stage.NAME]` table that sets `session-env`.
+    /// The names set for each `stages.NAME` mapping that sets `session-env`.
     pub stages_set: BTreeMap<StageKey, StageSet>,
 }
 
@@ -534,7 +534,7 @@ pub struct StageSet {
 pub enum TimeoutSetting {
     /// `session-timeout` in the automation's front matter.
     Automation,
-    /// `session-timeout` in the stage's table, or the scorer's.
+    /// `session-timeout` in the stage's mapping, or the scorer's.
     Stage(StageKey),
     /// The whole pipeline's `session-timeout`.
     Pipeline,
@@ -549,7 +549,7 @@ impl fmt::Display for TimeoutSetting {
                 f.write_str("`session-timeout` in the automation's front matter")
             }
             TimeoutSetting::Stage(stage) => {
-                write!(f, "`session-timeout` in `[stage.{}]`", stage.name())
+                write!(f, "`session-timeout` in `stages.{}`", stage.name())
             }
             TimeoutSetting::Pipeline => f.write_str("`session-timeout`"),
             TimeoutSetting::Configuration => f.write_str("`session-timeout` in the configuration"),
@@ -831,7 +831,7 @@ impl WorkSettings {
         first_set(&self.setup_layers(repo), |layer| layer.max_age).unwrap_or(SETUP_MAX_AGE)
     }
 
-    /// The layers of the `setup` table, highest first.
+    /// The layers of the `setup` mapping, highest first.
     fn setup_layers<'a>(&'a self, repo: &'a RepoSettings) -> [&'a SetupPartial; 3] {
         [
             &self.pipeline_flags_and_env.setup,

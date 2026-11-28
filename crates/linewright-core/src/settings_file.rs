@@ -3,8 +3,8 @@
 
 use std::fmt;
 
-use anyhow::{Result, bail};
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use anyhow::{Result, anyhow};
+use serde::de::{self, Deserialize, DeserializeOwned, Deserializer, MapAccess, SeqAccess, Visitor};
 
 /// A value in a config file. A scalar is held as the text a setting's flag
 /// takes: a string as written, an integer and a boolean as their text.
@@ -58,48 +58,51 @@ impl IntoIterator for Mapping {
     }
 }
 
-/// The text of a config file as its mapping. An empty document is an empty
-/// mapping. The error says where the text does not parse, or names the key
-/// of a float or a datetime, or of a key given twice.
-pub fn parse(text: &str) -> Result<Mapping> {
-    let table: toml::Table = text.parse()?;
-    from_table(table, None)
-}
-
-fn from_table(table: toml::Table, at: Option<&str>) -> Result<Mapping> {
-    let entries = table
-        .into_iter()
-        .map(|(key, value)| {
-            let path = match at {
-                Some(at) => format!("{at}.{key}"),
-                None => key.clone(),
-            };
-            let value = from_toml(value, &path)?;
-            Ok((key, Some(value)))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Mapping::from_entries(entries).map_err(anyhow::Error::msg)
-}
-
-fn from_toml(value: toml::Value, at: &str) -> Result<Value> {
-    Ok(match value {
-        toml::Value::String(text) => Value::Scalar(text),
-        toml::Value::Integer(number) => Value::Scalar(number.to_string()),
-        toml::Value::Boolean(boolean) => Value::Scalar(boolean.to_string()),
-        toml::Value::Array(entries) => Value::List(
-            entries
-                .into_iter()
-                .map(|entry| from_toml(entry, at))
-                .collect::<Result<_>>()?,
-        ),
-        toml::Value::Table(table) => Value::Mapping(from_table(table, Some(at))?),
-        other @ (toml::Value::Float(_) | toml::Value::Datetime(_)) => {
-            bail!("`{at}` is {other}, not a string, number or boolean")
-        }
+/// `text`, the YAML that starts after the `lines_before` lines of the
+/// file that holds it, as a `T`. YAML 1.2's booleans and numbers are read,
+/// so `on`, `yes`, `1_000` and `007` are text; a tag YAML does not define
+/// and a key given twice are refused.
+/// The error is one line, giving the line and column in the file where the
+/// parser gives them.
+pub fn from_str<T: DeserializeOwned>(text: &str, lines_before: u64) -> Result<T> {
+    let options = serde_saphyr::options! {
+        strict_booleans: true,
+        underscored_numbers_as_strings: true,
+        leading_zero_numbers_as_strings: true,
+        reject_unsupported_tags: true,
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
+    };
+    serde_saphyr::from_str_with_options(text, options).map_err(|error| {
+        anyhow!(error.render_with_options(serde_saphyr::render_options! {
+            formatter: &serde_saphyr::UserMessageFormatter,
+            snippets: serde_saphyr::SnippetMode::Off,
+            line_offset: lines_before,
+        }))
     })
 }
 
-/// In TOML's inline form, such as `["a", "b"]` and `{ A = "1" }`, each
+/// The text of a config file as its mapping. An empty document, or one of
+/// comments alone, is an empty mapping. The error gives the line and
+/// column where the text does not parse, holds a float, a null in a list
+/// or a key given twice, or is not a mapping.
+pub fn parse(text: &str) -> Result<Mapping> {
+    Ok(from_str::<Option<Mapping>>(text, 0)?.unwrap_or_default())
+}
+
+/// The YAML mapping of `entries`, each value a string, in their order. A
+/// value YAML would read as something other than its text, such as `on`,
+/// `1.5` or `null`, is quoted.
+pub fn write(entries: &[(&str, &str)]) -> String {
+    struct Entries<'a>(&'a [(&'a str, &'a str)]);
+    impl serde::Serialize for Entries<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.collect_map(self.0.iter().copied())
+        }
+    }
+    serde_saphyr::to_string(&Entries(entries)).expect("a mapping of strings serializes")
+}
+
+/// In YAML's flow form, such as `["a", "b"]` and `{RUST_LOG: "info"}`, each
 /// scalar quoted as a string.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -115,21 +118,24 @@ impl fmt::Display for Value {
                 }
                 f.write_str("]")
             }
-            Value::Mapping(mapping) if mapping.is_empty() => f.write_str("{}"),
             Value::Mapping(mapping) => {
                 f.write_str("{")?;
                 for (i, (key, value)) in mapping.0.iter().enumerate() {
-                    let comma = if i > 0 { "," } else { "" };
-                    let bare = key
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-                    if bare && !key.is_empty() {
-                        write!(f, "{comma} {key} = {value}")?;
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    let plain = key.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && key
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                        && !["true", "false", "null"].contains(&key.to_ascii_lowercase().as_str());
+                    if plain {
+                        write!(f, "{key}: {value}")?;
                     } else {
-                        write!(f, "{comma} {key:?} = {value}")?;
+                        write!(f, "{key:?}: {value}")?;
                     }
                 }
-                f.write_str(" }")
+                f.write_str("}")
             }
         }
     }
@@ -180,10 +186,16 @@ impl<'de> Visitor<'de> for ValueVisitor {
         Ok(Value::Scalar(number.to_string()))
     }
 
+    fn visit_f64<E: de::Error>(self, number: f64) -> Result<Value, E> {
+        Err(E::custom(format!(
+            "{number} is a float, which no setting takes"
+        )))
+    }
+
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut entries = Vec::new();
-        while let Some(entry) = seq.next_element()? {
-            entries.push(entry);
+        while let Some(entry) = seq.next_element::<Option<Value>>()? {
+            entries.push(entry.ok_or_else(|| de::Error::custom("a list holds no null"))?);
         }
         Ok(Value::List(entries))
     }
@@ -228,7 +240,7 @@ mod tests {
 
     #[test_log::test]
     fn an_empty_document_is_an_empty_mapping() {
-        for text in ["", "# nothing but a comment\n"] {
+        for text in ["", "# nothing but a comment\n", "---\n"] {
             assert!(parse(text).unwrap().is_empty(), "{text:?}");
         }
     }
@@ -236,8 +248,8 @@ mod tests {
     #[test_log::test]
     fn a_file_reads_as_its_keys_each_scalar_as_its_text() {
         let file = parse(
-            "auto-merge = true\nmax-runs = 3\nmodel = \"opus\"\n\
-             secrets = [\"A\", \"B\"]\n[setup]\ncommand = \"make\"\n",
+            "auto-merge: true\nmax-runs: 3\nmodel: opus\n\
+             secrets: [A, B]\nsetup:\n  command: make\n",
         )
         .unwrap();
 
@@ -263,67 +275,159 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_float_or_a_datetime_is_refused_naming_its_key() {
-        for (text, key) in [
-            ("effort = 1.5\n", "`effort`"),
-            (
-                "[stage.implement]\nmodel = 1979-05-27\n",
-                "`stage.implement.model`",
-            ),
-            ("secrets = [1.5]\n", "`secrets`"),
+    fn yaml_1_1_booleans_read_as_text() {
+        let file = parse("auto-merge: on\nmodel: no\neffort: yes\nrefresh: True\n").unwrap();
+
+        assert_eq!(file.get("auto-merge"), Some(&scalar("on")));
+        assert_eq!(file.get("model"), Some(&scalar("no")));
+        assert_eq!(file.get("effort"), Some(&scalar("yes")));
+        assert_eq!(file.get("refresh"), Some(&scalar("true")));
+    }
+
+    #[test_log::test]
+    fn a_number_with_underscores_reads_as_its_text_as_yaml_1_2_reads_it() {
+        let file = parse("a: 1_000\nb: 1000\n").unwrap();
+
+        assert_eq!(file.get("a"), Some(&scalar("1_000")));
+        assert_eq!(file.get("b"), Some(&scalar("1000")));
+    }
+
+    #[test_log::test]
+    fn a_number_with_a_leading_zero_reads_as_its_text() {
+        let file = parse("model: 007\nmode: 0755\n").unwrap();
+
+        assert_eq!(file.get("model"), Some(&scalar("007")));
+        assert_eq!(file.get("mode"), Some(&scalar("0755")));
+    }
+
+    #[test_log::test]
+    fn an_error_speaks_of_the_file_not_of_the_parsers_interface() {
+        for text in [
+            "model: opus\nmodel: haiku\n",
+            "model: opus\n---\nmodel: haiku\n",
+            "~: opus\n",
+            "model: !custom opus\n",
         ] {
             let error = format!("{:#}", parse(text).unwrap_err());
 
-            assert!(error.contains(key), "{text}: {error}");
+            for word in ["Options", "Option<", "from_str", "Policy"] {
+                assert!(!error.contains(word), "{text}: {error}");
+            }
+        }
+    }
+
+    #[test_log::test]
+    fn a_float_or_a_null_in_a_list_is_refused_saying_so() {
+        let float = format!("{:#}", parse("effort: 1.5\n").unwrap_err());
+        let null = format!("{:#}", parse("secrets: [A, ~]\n").unwrap_err());
+
+        assert!(
+            float.contains("1.5 is a float, which no setting takes"),
+            "{float}"
+        );
+        assert!(null.contains("a list holds no null"), "{null}");
+    }
+
+    #[test_log::test]
+    fn a_key_with_no_value_sets_nothing() {
+        let file = parse("setup:\nmodel: opus\nstages:\n  implement:\n").unwrap();
+
+        assert_eq!(file.get("setup"), None);
+        assert_eq!(file.get("model"), Some(&scalar("opus")));
+        assert_eq!(
+            file.get("stages"),
+            Some(&Value::Mapping(Mapping::default()))
+        );
+    }
+
+    #[test_log::test]
+    fn an_error_gives_its_line_and_column() {
+        for (text, at) in [
+            ("model: opus\nsecrets: [A, B\n", "line 2"),
+            ("model: opus\nmodel: haiku\n", "line 2"),
+            ("setup:\n  command: a\n  command: b\n", "line 3"),
+            ("model: opus\neffort: 1.5\n", "line 2"),
+        ] {
+            let error = format!("{:#}", parse(text).unwrap_err());
+
             assert!(
-                error.contains("not a string, number or boolean"),
+                error.contains(at) && error.contains("column"),
                 "{text}: {error}"
             );
         }
     }
 
     #[test_log::test]
-    fn a_key_given_twice_in_a_mapping_is_refused() {
-        let error = serde_json::from_str::<Mapping>(r#"{"a": "1", "b": {"c": "2", "c": "3"}}"#)
-            .unwrap_err()
-            .to_string();
+    fn a_key_given_twice_is_refused() {
+        for text in [
+            "model: opus\nmodel: haiku\n",
+            "{A: 1, A: 2}\n",
+            "setup:\nsetup:\n",
+            "model:\nmodel: opus\n",
+        ] {
+            let error = format!("{:#}", parse(text).unwrap_err());
 
-        assert!(error.contains("`c` is given twice"), "{error}");
-        for json in [r#"{"a": null, "a": "1"}"#, r#"{"a": "1", "a": null}"#] {
-            assert!(serde_json::from_str::<Mapping>(json).is_err(), "{json}");
+            assert!(error.contains("duplicate mapping key"), "{text}: {error}");
         }
     }
 
     #[test_log::test]
-    fn a_key_with_no_value_is_not_there() {
-        let mapping: Mapping = serde_json::from_str(r#"{"a": null, "b": "1"}"#).unwrap();
-
-        assert_eq!(mapping.get("a"), None);
-        assert_eq!(mapping.get("b"), Some(&scalar("1")));
-    }
-
-    #[test_log::test]
-    fn a_float_or_a_null_in_a_list_is_refused_by_the_value() {
-        for json in [r#"{"a": 1.5}"#, r#"{"a": [null]}"#, r#"{"a": [1.5]}"#] {
-            assert!(serde_json::from_str::<Mapping>(json).is_err(), "{json}");
+    fn a_float_a_null_in_a_list_or_a_top_level_that_is_no_mapping_is_refused() {
+        for text in [
+            "effort: 1.5\n",
+            "secrets: [1.5]\n",
+            "secrets: [A, ~]\n",
+            "- model\n",
+            "opus\n",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
         }
     }
 
     #[test_log::test]
-    fn a_value_deserializes_each_scalar_as_its_text() {
-        let value: Value = serde_json::from_str(r#"["x", 7, -2, false, {"k": "v"}]"#).unwrap();
+    fn a_value_is_written_as_yaml_in_flow_form() {
+        let value = parse("v: [a, {RUST_LOG: info}]\n")
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+            .1;
 
+        assert_eq!(value.to_string(), r#"["a", {RUST_LOG: "info"}]"#);
+        let keys = parse("v: {\"true\": a, \"1\": b, x-y: c}\n").unwrap();
         assert_eq!(
-            value,
-            Value::List(vec![
-                scalar("x"),
-                scalar("7"),
-                scalar("-2"),
-                scalar("false"),
-                Value::Mapping(
-                    Mapping::from_entries([("k".to_string(), Some(scalar("v")))]).unwrap()
-                ),
-            ])
+            keys.get("v").unwrap().to_string(),
+            r#"{"true": "a", "1": "b", x-y: "c"}"#
         );
+    }
+
+    #[test_log::test]
+    fn what_write_writes_reads_back_as_its_text() {
+        let entries = [
+            ("model", "opus"),
+            ("effort", "on"),
+            ("session-timeout", "1h"),
+            ("a", "true"),
+            ("b", "007"),
+            ("c", "1.5"),
+            ("d", "null"),
+            ("e", ""),
+            ("f", "x: y"),
+            ("g", "# not a comment"),
+            ("h", "- a"),
+            ("i", "[a]"),
+            ("j", "two\nlines"),
+            ("k", " padded "),
+            ("l", "~"),
+            ("m", "12"),
+        ];
+
+        let text = write(&entries);
+
+        let read = parse(&text).unwrap();
+        for (key, given) in entries {
+            assert_eq!(read.get(key), Some(&scalar(given)), "{key}: {text}");
+        }
+        assert!(text.starts_with("model: opus\n"), "{text}");
     }
 }

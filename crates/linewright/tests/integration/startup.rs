@@ -121,13 +121,13 @@ fn startup_logs_the_names_but_not_the_values_of_the_variables_sessions_are_not_g
 }
 
 #[test_log::test]
-fn startup_logs_the_variables_a_stages_table_gives_its_sessions() {
+fn startup_logs_the_variables_a_stages_mapping_gives_its_sessions() {
     let bin = path_to_start_on();
     let config = tempfile::tempdir().unwrap();
-    let file = config.path().join("linewright.toml");
+    let file = config.path().join("linewright.yaml");
     std::fs::write(
         &file,
-        "[stage.implement]\nsession-pass-env = [\"DEPLOY_KEY\"]\n",
+        "stages:\n  implement:\n    session-pass-env: [DEPLOY_KEY]\n",
     )
     .unwrap();
 
@@ -177,12 +177,15 @@ fn startup_logs_the_variables_a_stages_table_gives_its_sessions() {
 fn startup_logs_the_names_but_not_the_values_session_env_sets() {
     let bin = path_to_start_on();
     let config = tempfile::tempdir().unwrap();
-    let file = config.path().join("linewright.toml");
+    let file = config.path().join("linewright.yaml");
     std::fs::write(
         &file,
-        "session-env = { CI = \"value-1\", RUST_LOG = \"value-2\" }\n\n\
-         [stage.implement]\nsession-env = { RUST_LOG = \"value-3\", DEPLOY = \"value-4\" }\n\n\
-         [stage.design]\nsession-pass-env = [\"OTHER\"]\n",
+        "session-env: {CI: value-1, RUST_LOG: value-2}\n\
+         stages:\n  \
+         implement:\n    \
+         session-env: {RUST_LOG: value-3, DEPLOY: value-4}\n  \
+         design:\n    \
+         session-pass-env: [OTHER]\n",
     )
     .unwrap();
 

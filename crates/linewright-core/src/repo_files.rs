@@ -27,7 +27,7 @@ pub(crate) use linewright_path;
 const DIR: &str = linewright_path!("");
 
 /// The repository's file (`docs/specs/operation.md`, The repository's file).
-pub const CONFIG: &str = linewright_path!("/config.toml");
+pub const CONFIG: &str = linewright_path!("/config.yaml");
 
 /// The repository's layer of the briefs, laid out as `briefs/` is.
 pub const BRIEFS: &str = linewright_path!("/briefs");

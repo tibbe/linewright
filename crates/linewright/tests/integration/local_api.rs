@@ -1543,7 +1543,7 @@ async fn setting_up_with(command: &str) -> World {
         .commit(
             "maintainer",
             "main",
-            &[(".linewright/config.toml", config.as_str())],
+            &[(".linewright/config.yaml", config.as_str())],
             "Set up",
         )
         .await

@@ -16,7 +16,7 @@ use linewright_core::transcript::{self, MaintenanceEnded, MaintenanceRan, Mainte
 use rstest::rstest;
 use serde_json::json;
 
-const CONFIG: &str = ".linewright/config.toml";
+const CONFIG: &str = ".linewright/config.yaml";
 
 async fn commit_config(world: &World, config: &str) {
     world
@@ -49,7 +49,8 @@ async fn the_repositorys_maintenance_runs_in_the_clones_root_with_the_sessions_e
     .await;
     commit_config(
         &world,
-        r#"maintenance = '''printf '%s %s\n' "$GREETING" "$TMPDIR" > made.txt; cat README.md >> made.txt'''"#,
+        "maintenance: |-\n  \
+         printf '%s %s\\n' \"$GREETING\" \"$TMPDIR\" > made.txt; cat README.md >> made.txt\n",
     )
     .await;
     let seen = Arc::new(Mutex::new(vec![]));
@@ -270,7 +271,7 @@ async fn moved_past_maintaining(conflicting: bool, marks: &Path) -> (World, Numb
     commit_config(
         &moved_past.0,
         &format!(
-            "maintenance = \"cat src/issue-*.txt >> '{}/ran'\"\n",
+            "maintenance: \"cat src/issue-*.txt >> '{}/ran'\"\n",
             marks.display()
         ),
     )
@@ -400,7 +401,7 @@ async fn an_automations_run_whose_maintenance_command_fails_goes_on_to_its_promp
                     ".linewright/automations/look.md",
                     "---\non:\n  schedule: \"0 0 1 1 *\"\n---\nLook.\n",
                 ),
-                (CONFIG, "maintenance = \"echo 'no such tool'; exit 127\"\n"),
+                (CONFIG, "maintenance: \"echo 'no such tool'; exit 127\"\n"),
             ],
             "Add an automation",
         )

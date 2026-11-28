@@ -20,7 +20,7 @@ use crate::work_settings::Partial;
 use super::write_whole;
 
 /// The configuration's settings file, by its path in CONFIG.
-const SETTINGS: &str = "config.toml";
+const SETTINGS: &str = "config.yaml";
 
 /// The configuration's layer of the brief, by its path in CONFIG.
 const BRIEFS: &str = "briefs/";
@@ -61,11 +61,11 @@ fn within(path: &str) -> bool {
     path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-const NOT_HELD: &str = "not a file a configuration may hold: it holds `config.toml` and `briefs/`";
+const NOT_HELD: &str = "not a file a configuration may hold: it holds `config.yaml` and `briefs/`";
 
 impl Configuration {
     /// The configuration in the directory `dir`, hidden entries aside: its
-    /// `config.toml` and the files of its `briefs/`.
+    /// `config.yaml` and the files of its `briefs/`.
     ///
     /// # Errors
     ///
@@ -114,7 +114,7 @@ impl Configuration {
     ///
     /// # Errors
     ///
-    /// Each file with an error, in order: a `config.toml` that does not
+    /// Each file with an error, in order: a `config.yaml` that does not
     /// parse or holds a key other than `model`, `effort` and
     /// `session-timeout`, a file of `briefs/` that a layer of the brief may
     /// not hold or that Linewright refuses, and any other file.

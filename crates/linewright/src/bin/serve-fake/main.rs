@@ -169,19 +169,20 @@ const UNNAMED: &str = "SERVE_FAKE_UNNAMED";
 fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     let work = std::env::var_os(WORK_DIR).map_or_else(|| dir.join("work"), PathBuf::from);
     let mut text = format!(
-        "repo = \"{repo}\"\nwork-dir = \"{work}\"\nui-address = \"127.0.0.1:{ui_port}\"\n\
-         public-url = \"{url}\"\ngoogle-client-id = \"serve-fake\"\n\
-         google-signup-domains = [\"{domain}\"]\ngithub-client-id = \"serve-fake\"\n\
-         github-signup-orgs = [\"{organization}\"]\n\
-         poll-interval = \"1s\"\nmodel = \"claude-opus-5-5\"\n",
+        "repo: {repo}\nwork-dir: {work}\nui-address: \"127.0.0.1:{ui_port}\"\n\
+         public-url: \"{url}\"\ngoogle-client-id: serve-fake\n\
+         google-signup-domains: [\"{domain}\"]\ngithub-client-id: serve-fake\n\
+         github-signup-orgs: [\"{organization}\"]\n\
+         poll-interval: 1s\nmodel: claude-opus-5-5\n",
         repo = seed::REPO,
-        work = work.display(),
+        work = serde_json::Value::from(work.display().to_string()),
         domain = seed::SIGNUP_DOMAIN,
         organization = seed::SIGNUP_ORGANIZATION,
     );
     if std::env::var_os(UNNAMED).is_none() {
-        writeln!(text, "manager = \"google:{}\"", seed::MANAGER)?;
+        writeln!(text, "manager: \"google:{}\"", seed::MANAGER)?;
     }
+    text.push_str("stages:\n");
     for name in WorkKind::ALL
         .map(WorkKind::name)
         .into_iter()
@@ -189,11 +190,11 @@ fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     {
         write!(
             text,
-            "\n[stage.{name}]\nsession-env = {{ {variable} = \"{name}\" }}\n",
+            "  {name}:\n    session-env: {{{variable}: {name}}}\n",
             variable = scenario::STAGE_VARIABLE,
         )?;
     }
-    let path = dir.join("linewright.toml");
+    let path = dir.join("linewright.yaml");
     std::fs::write(&path, text)?;
     let settings = Settings {
         config: Some(path),

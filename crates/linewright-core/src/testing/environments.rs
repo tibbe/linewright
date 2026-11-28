@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use super::world::World;
 
-const CONFIG: &str = ".linewright/config.toml";
+const CONFIG: &str = ".linewright/config.yaml";
 
 /// The repository's file with `command` as its setup command.
 pub fn setup_config(command: &str) -> String {
-    format!("[setup]\ncommand = '''{command}'''\n")
+    format!("setup:\n  command: {}\n", serde_json::Value::from(command))
 }
 
 /// Ignores `node_modules` and sets `command` as the setup command.

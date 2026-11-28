@@ -42,7 +42,7 @@ pub fn dir(work_dir: &Path) -> PathBuf {
     work_dir.join("environment")
 }
 
-/// Why a `config.toml` Linewright cannot use holds the builds.
+/// Why a `config.yaml` Linewright cannot use holds the builds.
 fn unusable_config() -> String {
     format!(
         "`{}` cannot be used, which holds the builds",
@@ -88,7 +88,7 @@ impl Builder {
 /// The `setup` table as the repository's files gave it at a poll.
 #[derive(Clone, Debug)]
 pub enum SetupRead {
-    /// `config.toml` cannot be used, which holds the builds too
+    /// `config.yaml` cannot be used, which holds the builds too
     /// (`docs/specs/repository.md`, Linewright's files).
     Unusable,
     /// `None` without a setup command.
@@ -133,7 +133,7 @@ impl Setup {
 #[derive(Clone, Copy, Debug, Default)]
 struct Holds {
     draining: bool,
-    /// The `config.toml` last read cannot be used.
+    /// The `config.yaml` last read cannot be used.
     unusable: bool,
 }
 

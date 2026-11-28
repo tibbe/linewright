@@ -127,7 +127,7 @@ jobs:
             echo "base-image=$(changed Dockerfile .dockerignore rust-toolchain.toml \
               $workflows/base-image.yml $workflows/release.yml $workflows/ci.yml)"
             echo "deploy-images=$(changed Dockerfile .dockerignore rust-toolchain.toml \
-              linewright.toml deploy scripts/install quint/package.json quint/package-lock.json \
+              linewright.yaml deploy scripts/install quint/package.json quint/package-lock.json \
               $workflows/deploy-images.yml $workflows/docker.yml $workflows/ci.yml)"
             echo "binaries=$(changed Cargo.toml 'crates/*/Cargo.toml' Cargo.lock rust-toolchain.toml \
               $workflows/binaries.yml $workflows/release.yml $workflows/ci.yml)"

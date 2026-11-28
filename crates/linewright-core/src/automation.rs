@@ -13,7 +13,7 @@ use crate::config;
 use crate::database::{Database, parse_time, time_text};
 use crate::domain::Timestamp;
 use crate::repo_files;
-use crate::settings_file::Value;
+use crate::settings_file::{self, Value};
 use crate::store::Store;
 use crate::work_settings::{MAINTENANCE, Partial, RepositorySetting, SETUP};
 use crate::workflow_run::{Filters, null_as_default};
@@ -361,7 +361,7 @@ pub fn parse(name: &AutomationName, text: &str) -> Result<Automation> {
     let (front, body) = split_front_matter(text)
         .context("the file does not open with YAML front matter between `---` lines")?;
     let front: FrontMatter =
-        serde_yaml_ng::from_str(front).context("the front matter is not an automation's")?;
+        settings_file::from_str(front, 1).context("the front matter is not an automation's")?;
     let mut session = Partial::default();
     for (key, value) in front.session {
         if key == MAINTENANCE || key == SETUP {
@@ -376,10 +376,9 @@ pub fn parse(name: &AutomationName, text: &str) -> Result<Automation> {
                 RepositorySetting::keys()
             );
         };
-        let Some(value) = value else {
-            bail!("the setting `{key}` has no value: it is a string, number or boolean");
-        };
-        config::set_session(&mut session, setting, value)?;
+        if let Some(value) = value {
+            config::set_session(&mut session, setting, value)?;
+        }
     }
     Ok(Automation {
         name: name.clone(),

@@ -560,7 +560,7 @@ fn an_issue_linewright_opened_with_nothing_to_build_is_closed_saying_why() {
     hand_back_of(
         HandBackKind::Stall,
         "The session ended unexpectedly: it timed out after 30m. The work may need cutting \
-         smaller, or `session-timeout` in `[stage.implement]` may need to be longer.",
+         smaller, or `session-timeout` in `stages.implement` may need to be longer.",
         Some(log(Logged::Session, "Still reading the spec.")),
     )
 )]

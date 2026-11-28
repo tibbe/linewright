@@ -7521,7 +7521,7 @@ mod tests {
     #[test_log::test]
     fn files_are_read_in_one_query_an_alias_per_path() {
         let paths = [
-            ".linewright/config.toml".to_string(),
+            ".linewright/config.yaml".to_string(),
             ".linewright/prompts/triage.md".to_string(),
         ];
 
@@ -7540,7 +7540,7 @@ mod tests {
             json!({
                 "owner": "tibbe",
                 "name": "linewright",
-                "f0": "main:.linewright/config.toml",
+                "f0": "main:.linewright/config.yaml",
                 "f1": "main:.linewright/prompts/triage.md",
             })
         );
@@ -7592,7 +7592,7 @@ mod tests {
     fn files_read_are_by_path_with_binary_ones_marked_and_paths_with_no_file_left_out() {
         let paths = [
             "src/librustdoc/html/static/images/favicon-32x32.png",
-            ".linewright/config.toml",
+            ".linewright/config.yaml",
             "src/librustdoc",
             "x",
         ]

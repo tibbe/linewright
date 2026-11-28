@@ -54,7 +54,7 @@ async fn the_files_asked_for_are_read_from_the_head_of_the_branch_leaving_out_pa
             &[NewCommit {
                 message: "Configure Linewright",
                 files: &[
-                    (".linewright/config.toml", b"model = \"opus\"\n"),
+                    (".linewright/config.yaml", b"model: opus\n"),
                     (".linewright/prompts/triage.md", b"Triage it.\n"),
                     (
                         ".linewright/prompts/follow-ups/result-error.md",
@@ -71,12 +71,12 @@ async fn the_files_asked_for_are_read_from_the_head_of_the_branch_leaving_out_pa
             "read-files-elsewhere",
             &[NewCommit {
                 message: "Configure it elsewhere",
-                files: &[(".linewright/config.toml", b"effort = \"low\"\n")],
+                files: &[(".linewright/config.yaml", b"effort: low\n")],
             }],
         )
         .await?;
     let paths = [
-        ".linewright/config.toml",
+        ".linewright/config.yaml",
         ".linewright/prompts/follow-ups/result-error.md",
         ".linewright/prompts/design.md",
         ".linewright/prompts/follow-ups",
@@ -92,7 +92,7 @@ async fn the_files_asked_for_are_read_from_the_head_of_the_branch_leaving_out_pa
         "the files",
         &files,
         &BTreeMap::from([
-            text(".linewright/config.toml", "model = \"opus\"\n"),
+            text(".linewright/config.yaml", "model: opus\n"),
             text(
                 ".linewright/prompts/follow-ups/result-error.md",
                 "Parse error.\n",
@@ -149,7 +149,7 @@ async fn every_file_under_a_directory_is_listed_by_its_path_under_it(
             &[NewCommit {
                 message: "Configure Linewright",
                 files: &[
-                    (".linewright/config.toml", b"model = \"opus\"\n"),
+                    (".linewright/config.yaml", b"model: opus\n"),
                     (".linewright/prompts/triage.md", b"Triage it.\n"),
                     (
                         ".linewright/prompts/follow-ups/result-error.md",
@@ -168,7 +168,7 @@ async fn every_file_under_a_directory_is_listed_by_its_path_under_it(
         "the files",
         &files[..],
         &[
-            "config.toml",
+            "config.yaml",
             "prompts/follow-ups/result-error.md",
             "prompts/triage.md",
         ]
