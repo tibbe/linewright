@@ -87,6 +87,27 @@ pub fn repository() -> Result<Seed> {
     })
 }
 
+/// Commits a `.linewright/config.yaml` that does not parse to the default
+/// branch, which holds every run and the builds.
+///
+/// # Errors
+///
+/// When the store refuses a write.
+pub async fn break_settings(store: &LocalStore) -> Result<()> {
+    store
+        .commit(
+            MAINTAINER,
+            DEFAULT_BRANCH,
+            &[(
+                ".linewright/config.yaml",
+                &format!("{SETTINGS}model: [opus\n"),
+            )],
+            "Set the model",
+        )
+        .await?;
+    Ok(())
+}
+
 /// # Errors
 ///
 /// When the store refuses a write.

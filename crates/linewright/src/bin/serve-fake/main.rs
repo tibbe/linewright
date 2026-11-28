@@ -10,7 +10,10 @@
 //! serve the work directory another left. With `SERVE_FAKE_UNPOLLED` set, each
 //! poll fails, so that the web UI stays as it is before Linewright's first
 //! poll. With `SERVE_FAKE_UNNAMED` set, the `manager` setting names no one, so
-//! that the seed's manager is only the last manager.
+//! that the seed's manager is only the last manager. With
+//! `SERVE_FAKE_UNUSABLE_CONFIG` set, the default branch's
+//! `.linewright/config.yaml` does not parse, so that the seed's items wait on
+//! its hold.
 //!
 //! The seed's implement run stays in flight until it is cancelled, so
 //! `SIGQUIT` stops `serve-fake`, and `SIGTERM` or `SIGINT` leaves it draining
@@ -87,6 +90,9 @@ async fn serve() -> Result<()> {
     seed::waited_run(&config.work_dir.join(seed::REPO)).await?;
     seed::earlier_runs(&config.work_dir.join(seed::REPO)).await?;
     seed::close_done(&store)?;
+    if std::env::var_os(UNUSABLE_CONFIG).is_some() {
+        seed::break_settings(&store).await?;
+    }
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
     }
@@ -160,6 +166,10 @@ const UNPOLLED: &str = "SERVE_FAKE_UNPOLLED";
 
 /// The variable that, set, leaves the `manager` setting out.
 const UNNAMED: &str = "SERVE_FAKE_UNNAMED";
+
+/// The variable that, set, leaves a `.linewright/config.yaml` that does not
+/// parse on the default branch.
+const UNUSABLE_CONFIG: &str = "SERVE_FAKE_UNUSABLE_CONFIG";
 
 /// Serving the seed's repository from `dir` on `ui_port`, at the public URL
 /// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, each
