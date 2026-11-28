@@ -8,7 +8,7 @@ use linewright_core::testing::*;
 use linewright_core::work_settings::Effort;
 use serde_json::json;
 
-const CONFIG: &str = ".linewright/config.toml";
+const CONFIG: &str = ".linewright/config.yaml";
 
 async fn commit_on(world: &World, branch: &str, files: &[(&str, &str)]) {
     world
@@ -53,7 +53,7 @@ async fn the_repositorys_file_on_the_default_branch_sets_its_sessions_settings()
     commit_on(
         &world,
         "main",
-        &[(CONFIG, "[stage.triage]\neffort = \"high\"\n")],
+        &[(CONFIG, "stages:\n  triage:\n    effort: high\n")],
     )
     .await;
     let effort = Arc::new(Mutex::new(None));
@@ -143,7 +143,7 @@ async fn a_config_with_a_key_of_the_operators_holds_every_run_until_the_default_
         &world,
         "main",
         &[
-            (CONFIG, "session-pass-env = [\"GH_TOKEN\"]\nmax-runs = 9\n"),
+            (CONFIG, "session-pass-env: [GH_TOKEN]\nmax-runs: 9\n"),
             (".linewright/automations/hourly.md", HOURLY),
         ],
     )
@@ -170,7 +170,7 @@ async fn a_config_with_a_key_of_the_operators_holds_every_run_until_the_default_
     assert!(!is_claimed(&world, ticket));
     assert!(!is_claimed(&world, reported));
 
-    commit_on(&world, "main", &[(CONFIG, "effort = \"high\"\n")]).await;
+    commit_on(&world, "main", &[(CONFIG, "effort: high\n")]).await;
     world.poll().await;
 
     assert_eq!(world.harness.prompts(WorkKind::Implement).len(), 1);

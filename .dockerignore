@@ -5,7 +5,7 @@
 !briefs/
 !docs/specs/assets/
 !rust-toolchain.toml
-!linewright.toml
+!linewright.yaml
 !deploy/sccache
 !deploy/playwright/package.json
 !deploy/playwright/package-lock.json

@@ -101,7 +101,7 @@ pub fn on(state: State, event: Event) -> (State, Vec<Effect>) {
 
 /// `state` with no build queued, as when builds are held: by a drain, which
 /// starts none (`docs/specs/sessions.md`, Building, Stopping), or by a
-/// `config.toml` Linewright cannot use (`docs/specs/repository.md`,
+/// `config.yaml` Linewright cannot use (`docs/specs/repository.md`,
 /// Linewright's files).
 pub fn unqueued(state: State) -> State {
     match state {

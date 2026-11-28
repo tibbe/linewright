@@ -31,7 +31,7 @@ fn resolve_blaming(
     argv.push("status");
     let mut cli = Cli::try_parse_from(argv).unwrap();
     if let Some(file) = file {
-        let path = dir.path().join("linewright.toml");
+        let path = dir.path().join("linewright.yaml");
         std::fs::write(&path, file).unwrap();
         cli.settings.config = Some(path);
     }
@@ -74,10 +74,16 @@ fn stage_session(config: &Config, stage: WorkKind) -> SessionSettings {
 }
 
 #[test_log::test]
-fn a_stages_table_replaces_the_whole_pipelines_model_effort_and_session_timeout_for_that_stage_only()
+fn a_stages_mapping_replaces_the_whole_pipelines_model_effort_and_session_timeout_for_that_stage_only()
  {
-    let file = "model = \"sonnet\"\neffort = \"low\"\nsession-timeout = \"10m\"\n\n\
-                [stage.implement]\nmodel = \"opus\"\neffort = \"max\"\nsession-timeout = \"2h\"\n";
+    let file = "model: sonnet\n\
+                effort: low\n\
+                session-timeout: 10m\n\
+                stages:\n  \
+                implement:\n    \
+                model: opus\n    \
+                effort: max\n    \
+                session-timeout: 2h\n";
 
     let config = resolve(&[], &[], Some(file)).unwrap();
 
@@ -100,11 +106,11 @@ fn a_stages_table_replaces_the_whole_pipelines_model_effort_and_session_timeout_
 }
 
 #[test_log::test]
-fn a_configuration_replaces_what_it_sets_over_a_stages_table_and_leaves_the_rest() {
+fn a_configuration_replaces_what_it_sets_over_a_stages_mapping_and_leaves_the_rest() {
     let config = resolve(
         &["--model", "sonnet", "--effort", "high"],
         &[],
-        Some("[stage.triage]\nmodel = \"haiku\"\nsession-timeout = \"5m\"\n"),
+        Some("stages:\n  triage:\n    model: haiku\n    session-timeout: 5m\n"),
     )
     .unwrap();
     let by = Partial {
@@ -139,7 +145,7 @@ fn a_configuration_that_sets_nothing_changes_nothing() {
     let config = resolve(
         &["--model", "sonnet"],
         &[],
-        Some("[stage.triage]\nmodel = \"haiku\"\nsession-timeout = \"5m\"\n"),
+        Some("stages:\n  triage:\n    model: haiku\n    session-timeout: 5m\n"),
     )
     .unwrap();
 
@@ -164,11 +170,11 @@ fn a_configuration_that_sets_nothing_changes_nothing() {
 }
 
 #[test_log::test]
-fn a_stages_table_wins_over_the_whole_pipelines_flag() {
+fn a_stages_mapping_wins_over_the_whole_pipelines_flag() {
     let config = resolve(
         &["--model", "sonnet", "--effort", "high"],
         &[("LINEWRIGHT_SESSION_TIMEOUT", "10m")],
-        Some("[stage.fix-ci]\nmodel = \"haiku\"\neffort = \"medium\"\nsession-timeout = \"5m\"\n"),
+        Some("stages:\n  fix-ci:\n    model: haiku\n    effort: medium\n    session-timeout: 5m\n"),
     )
     .unwrap();
 
@@ -181,7 +187,7 @@ fn a_stages_table_wins_over_the_whole_pipelines_flag() {
 #[test_log::test]
 fn without_a_model_in_the_operators_layers_sessions_cannot_start_and_the_error_says_where_to_set_it()
  {
-    let config = resolve(&[], &[], Some("[stage.triage]\nmodel = \"haiku\"\n")).unwrap();
+    let config = resolve(&[], &[], Some("stages:\n  triage:\n    model: haiku\n")).unwrap();
 
     let error = config.work.for_sessions().unwrap_err().to_string();
 
@@ -197,7 +203,7 @@ fn the_operators_model_is_a_flag_a_variable_or_a_key() {
     let model_of = |args: &[&str], env: &[(&str, &str)], file| {
         session(&resolve(args, env, file).unwrap()).model
     };
-    let file = Some("model = \"haiku\"\n");
+    let file = Some("model: haiku\n");
 
     assert_eq!(
         model_of(&[], &[], file),
@@ -220,12 +226,12 @@ fn the_operators_model_is_a_flag_a_variable_or_a_key() {
 
 #[test_log::test]
 fn an_empty_model_is_an_error_naming_the_setting_and_where_it_was_given() {
-    let in_file = resolve(&[], &[], Some("model = \"\"\n")).unwrap_err();
-    let in_stage = resolve(&[], &[], Some("[stage.triage]\nmodel = \"\"\n")).unwrap_err();
-    let in_repo = format!("{:#}", RepoSettings::parse("model = \"\"\n").unwrap_err());
+    let in_file = resolve(&[], &[], Some("model: \"\"\n")).unwrap_err();
+    let in_stage = resolve(&[], &[], Some("stages:\n  triage:\n    model: \"\"\n")).unwrap_err();
+    let in_repo = format!("{:#}", RepoSettings::parse("model: \"\"\n").unwrap_err());
 
-    assert!(in_file.contains("linewright.toml"), "{in_file}");
-    assert!(in_stage.contains("linewright.toml"), "{in_stage}");
+    assert!(in_file.contains("linewright.yaml"), "{in_file}");
+    assert!(in_stage.contains("linewright.yaml"), "{in_stage}");
     for error in [
         resolve(&["--model", ""], &[], None).unwrap_err(),
         resolve(&[], &[("LINEWRIGHT_MODEL", "")], None).unwrap_err(),
@@ -244,7 +250,7 @@ fn effort_is_a_flag_a_variable_or_a_key_and_unset_is_linewrights_medium() {
         let args: Vec<&str> = ["--model", "opus"].iter().chain(args).copied().collect();
         session(&resolve(&args, env, file).unwrap()).effort
     };
-    let file = Some("effort = \"low\"\n");
+    let file = Some("effort: low\n");
 
     assert_eq!(
         effort(&[], &[], None),
@@ -271,9 +277,9 @@ fn effort_is_a_flag_a_variable_or_a_key_and_unset_is_linewrights_medium() {
 
 #[test_log::test]
 fn an_effort_outside_its_levels_is_an_error_naming_the_setting_and_the_file_that_gave_it() {
-    let in_file = resolve(&[], &[], Some("effort = \"huge\"\n")).unwrap_err();
+    let in_file = resolve(&[], &[], Some("effort: huge\n")).unwrap_err();
 
-    assert!(in_file.contains("linewright.toml"), "{in_file}");
+    assert!(in_file.contains("linewright.yaml"), "{in_file}");
     for error in [
         resolve(&["--effort", "huge"], &[], None).unwrap_err(),
         resolve(&[], &[("LINEWRIGHT_EFFORT", "huge")], None).unwrap_err(),
@@ -288,37 +294,46 @@ fn an_effort_outside_its_levels_is_an_error_naming_the_setting_and_the_file_that
 }
 
 #[test_log::test]
-fn a_mistake_in_a_stages_table_is_an_error_naming_the_file_and_the_key() {
+fn a_mistake_in_a_stages_mapping_is_an_error_naming_the_file_and_the_key() {
     for (file, key) in [
-        ("[stage.deploy]\nmodel = \"opus\"\n", "deploy"),
-        ("[stage.implement]\nmax-runs = 2\n", "max-runs"),
-        ("[stage.implement]\neffort = \"huge\"\n", "effort"),
+        ("stages:\n  deploy:\n    model: opus\n", "deploy"),
+        ("stages:\n  implement:\n    max-runs: 2\n", "max-runs"),
+        ("stages:\n  implement:\n    effort: huge\n", "effort"),
         (
-            "[stage.implement]\nsession-timeout = \"long\"\n",
+            "stages:\n  implement:\n    session-timeout: long\n",
             "session-timeout",
         ),
         (
-            "[stage.implement]\nsession-pass-env = [\"GH_TOKEN\"]\n",
+            "stages:\n  implement:\n    session-pass-env: [GH_TOKEN]\n",
             "session-pass-env",
         ),
         (
-            "[stage.implement]\nsession-env = { TMPDIR = \"/tmp\" }\n",
+            "stages:\n  implement:\n    session-env: {TMPDIR: /tmp}\n",
             "session-env",
         ),
-        ("stage = \"implement\"\n", "stage"),
+        (
+            "stages: implement\n",
+            "`stages` is \"implement\", not a mapping",
+        ),
     ] {
         let error = resolve(&[], &[], Some(file)).unwrap_err();
 
-        assert!(error.contains("linewright.toml"), "{file}: {error}");
+        assert!(error.contains("linewright.yaml"), "{file}: {error}");
         assert!(error.contains(key), "{file}: {error}");
         assert!(!blames_the_command_line(&[], &[], Some(file)), "{file}");
     }
 }
 
 #[test_log::test]
-fn the_scorers_table_sets_the_scorers_sessions_and_no_stages() {
-    let file = "model = \"sonnet\"\neffort = \"low\"\nsession-timeout = \"10m\"\n\n\
-                [stage.scorer]\nmodel = \"opus\"\neffort = \"max\"\nsession-timeout = \"2h\"\n";
+fn the_scorers_mapping_sets_the_scorers_sessions_and_no_stages() {
+    let file = "model: sonnet\n\
+                effort: low\n\
+                session-timeout: 10m\n\
+                stages:\n  \
+                scorer:\n    \
+                model: opus\n    \
+                effort: max\n    \
+                session-timeout: 2h\n";
 
     let config = resolve(&["--model", "haiku"], &[], Some(file)).unwrap();
 
@@ -336,7 +351,7 @@ fn the_scorers_table_sets_the_scorers_sessions_and_no_stages() {
     );
     assert_eq!(
         scorer.timeout_setting.to_string(),
-        "`session-timeout` in `[stage.scorer]`"
+        "`session-timeout` in `stages.scorer`"
     );
     for stage in WorkKind::ALL {
         let session = stage_session(&config, stage);
@@ -347,15 +362,15 @@ fn the_scorers_table_sets_the_scorers_sessions_and_no_stages() {
 }
 
 #[test_log::test]
-fn the_repositorys_scorer_table_ranks_above_the_operators() {
+fn the_repositorys_scorer_mapping_ranks_above_the_operators() {
     let config = resolve(
         &["--model", "opus"],
         &[],
-        Some("[stage.scorer]\nmodel = \"haiku\"\neffort = \"max\"\n"),
+        Some("stages:\n  scorer:\n    model: haiku\n    effort: max\n"),
     )
     .unwrap();
     let repo = RepoSettings::parse(
-        "model = \"sonnet\"\n\n[stage.scorer]\neffort = \"low\"\nsession-timeout = \"5m\"\n",
+        "model: sonnet\nstages:\n  scorer:\n    effort: low\n    session-timeout: 5m\n",
     )
     .unwrap();
 
@@ -374,7 +389,7 @@ fn the_repositorys_scorer_table_ranks_above_the_operators() {
     assert_eq!(
         repo_session(
             &config,
-            "[stage.scorer]\neffort = \"low\"\n",
+            "stages:\n  scorer:\n    effort: low\n",
             WorkKind::Design
         )
         .effort,
@@ -383,13 +398,16 @@ fn the_repositorys_scorer_table_ranks_above_the_operators() {
 }
 
 #[test_log::test]
-fn the_scorers_table_adds_to_the_scorers_environment() {
+fn the_scorers_mapping_adds_to_the_scorers_environment() {
     let config = resolve(
         &[],
         &[],
         Some(
-            "session-pass-env = [\"CARGO_HOME\"]\n\n\
-             [stage.scorer]\nsession-pass-env = [\"SCORER_KEY\"]\nsession-env = { CI = \"scorer\" }\n",
+            "session-pass-env: [CARGO_HOME]\n\
+             stages:\n  \
+             scorer:\n    \
+             session-pass-env: [SCORER_KEY]\n    \
+             session-env: {CI: scorer}\n",
         ),
     )
     .unwrap();
@@ -435,15 +453,16 @@ fn the_scorers_table_adds_to_the_scorers_environment() {
 }
 
 #[test_log::test]
-fn an_unknown_stages_table_is_an_error_naming_the_table_and_the_scorer_among_the_names() {
-    let operator_error = resolve(&[], &[], Some("[stage.deploy]\nmodel = \"opus\"\n")).unwrap_err();
+fn an_unknown_stages_mapping_is_an_error_naming_the_mapping_and_the_scorer_among_the_names() {
+    let operator_error =
+        resolve(&[], &[], Some("stages:\n  deploy:\n    model: opus\n")).unwrap_err();
     let repo_error = format!(
         "{:#}",
-        RepoSettings::parse("[stage.deploy]\nmodel = \"opus\"\n").unwrap_err()
+        RepoSettings::parse("stages:\n  deploy:\n    model: opus\n").unwrap_err()
     );
 
     for error in [operator_error, repo_error] {
-        assert!(error.contains("`[stage.deploy]`"), "{error}");
+        assert!(error.contains("`stages.deploy`"), "{error}");
         assert!(error.contains("update, scorer"), "{error}");
     }
 }
@@ -461,12 +480,16 @@ fn repo_session(config: &Config, repo: &str, stage: WorkKind) -> SessionSettings
 #[test_log::test]
 fn the_repositorys_file_ranks_below_the_operators_flags_and_variables_and_above_the_operators_file()
 {
-    let repo = "model = \"sonnet\"\neffort = \"medium\"\nsession-timeout = \"20m\"\n\n\
-                [stage.design]\neffort = \"high\"\n";
+    let repo = "model: sonnet\n\
+                effort: medium\n\
+                session-timeout: 20m\n\
+                stages:\n  \
+                design:\n    \
+                effort: high\n";
     let config = resolve(
         &["--model", "opus", "--effort", "xhigh"],
         &[],
-        Some("model = \"haiku\"\nsession-timeout = \"10m\"\n\n[stage.design]\neffort = \"max\"\n"),
+        Some("model: haiku\nsession-timeout: 10m\nstages:\n  design:\n    effort: max\n"),
     )
     .unwrap();
 
@@ -483,12 +506,12 @@ fn the_repositorys_file_ranks_below_the_operators_flags_and_variables_and_above_
 }
 
 #[test_log::test]
-fn the_repositorys_stage_table_sets_its_stages_session_timeout() {
+fn the_repositorys_stage_mapping_sets_its_stages_session_timeout() {
     let config = resolve(&[], &[], None).unwrap();
 
     let implement = repo_session(
         &config,
-        "[stage.implement]\nsession-timeout = \"2h\"\nmodel = \"opus\"\n",
+        "stages:\n  implement:\n    session-timeout: 2h\n    model: opus\n",
         WorkKind::Implement,
     );
 
@@ -509,16 +532,16 @@ fn the_repositorys_stage_table_sets_its_stages_session_timeout() {
 #[test_log::test]
 fn a_key_of_the_operators_in_the_repositorys_file_is_an_error_saying_it_is_the_operators() {
     for (file, key) in [
-        ("session-env = { RUST_LOG = \"info\" }\n", "session-env"),
-        ("session-pass-env = [\"GH_TOKEN\"]\n", "session-pass-env"),
-        ("max-runs = 9\n", "max-runs"),
-        ("secrets = \"KEY\"\n", "secrets"),
+        ("session-env: {RUST_LOG: info}\n", "session-env"),
+        ("session-pass-env: [GH_TOKEN]\n", "session-pass-env"),
+        ("max-runs: 9\n", "max-runs"),
+        ("secrets: KEY\n", "secrets"),
         (
-            "[stage.implement]\nsession-pass-env = [\"DEPLOY_KEY\"]\n",
+            "stages:\n  implement:\n    session-pass-env: [DEPLOY_KEY]\n",
             "session-pass-env",
         ),
         (
-            "[stage.implement]\nsession-env = { RUST_LOG = \"info\" }\n",
+            "stages:\n  implement:\n    session-env: {RUST_LOG: info}\n",
             "session-env",
         ),
     ] {
@@ -532,15 +555,15 @@ fn a_key_of_the_operators_in_the_repositorys_file_is_an_error_saying_it_is_the_o
 #[test_log::test]
 fn a_mistake_in_the_repositorys_file_is_an_error_naming_the_key() {
     for (file, named) in [
-        ("colour = \"blue\"\n", "`colour`"),
-        ("[stage.deploy]\nmodel = \"opus\"\n", "deploy"),
-        ("effort = \"huge\"\n", "`effort`"),
+        ("colour: blue\n", "`colour`"),
+        ("stages:\n  deploy:\n    model: opus\n", "deploy"),
+        ("effort: huge\n", "`effort`"),
         (
-            "[stage.design]\nsession-timeout = \"long\"\n",
+            "stages:\n  design:\n    session-timeout: long\n",
             "`session-timeout`",
         ),
-        ("model = [\"opus\"]\n", "`model`"),
-        ("model = \"opus\n", "does not parse"),
+        ("model: [opus]\n", "`model`"),
+        ("model: \"opus\n", "does not parse"),
     ] {
         let error = format!("{:#}", RepoSettings::parse(file).unwrap_err());
 
@@ -622,8 +645,10 @@ fn a_stages_session_pass_env_adds_its_names_to_the_whole_pipelines_for_that_stag
         &[],
         &[],
         Some(
-            "session-pass-env = [\"CARGO_HOME\"]\n\n\
-             [stage.implement]\nsession-pass-env = [\"DEPLOY_KEY\"]\n",
+            "session-pass-env: [CARGO_HOME]\n\
+             stages:\n  \
+             implement:\n    \
+             session-pass-env: [DEPLOY_KEY]\n",
         ),
     )
     .unwrap();
@@ -663,9 +688,11 @@ fn a_stages_session_env_adds_its_values_to_the_whole_pipelines_for_that_stage_on
         &["--session-env", "RUST_LOG=warn"],
         &[],
         Some(
-            "session-pass-env = [\"CARGO_HOME\", \"RUST_LOG\"]\n\
-             session-env = { CI = \"true\" }\n\n\
-             [stage.implement]\nsession-env = { RUST_LOG = \"debug\", CARGO_HOME = \"/stage\" }\n",
+            "session-pass-env: [CARGO_HOME, RUST_LOG]\n\
+             session-env: {CI: \"true\"}\n\
+             stages:\n  \
+             implement:\n    \
+             session-env: {RUST_LOG: debug, CARGO_HOME: /stage}\n",
         ),
     )
     .unwrap();
@@ -735,12 +762,7 @@ fn an_automations_model_and_effort_come_before_the_whole_pipelines() {
 #[test_log::test]
 fn a_runs_settings_name_the_operator_for_a_flag_or_the_operators_file_and_linewright_for_a_default()
 {
-    let from_flag = resolve(
-        &["--model", "opus"],
-        &[],
-        Some("session-timeout = \"10m\"\n"),
-    )
-    .unwrap();
+    let from_flag = resolve(&["--model", "opus"], &[], Some("session-timeout: 10m\n")).unwrap();
     let from_variable = resolve(
         &["--model", "opus"],
         &[("LINEWRIGHT_SESSION_PASS_ENV", "CARGO_HOME")],
@@ -750,7 +772,7 @@ fn a_runs_settings_name_the_operator_for_a_flag_or_the_operators_file_and_linewr
     let set_in_file = resolve(
         &["--model", "opus"],
         &[],
-        Some("session-env = { CI = \"true\" }\n"),
+        Some("session-env: {CI: \"true\"}\n"),
     )
     .unwrap();
     let defaults = resolve(&["--model", "opus"], &[], None).unwrap();
@@ -818,7 +840,7 @@ fn an_automations_session_timeout_comes_from_the_repository_before_the_operators
 
 #[test_log::test]
 fn a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default() {
-    let file = "repo = \"acme/file\"\nmax-runs = 2\npoll-interval = \"5m\"\nci-attempts = 7\n";
+    let file = "repo: acme/file\nmax-runs: 2\npoll-interval: 5m\nci-attempts: 7\n";
     let env = [
         ("LINEWRIGHT_REPO", "acme/env"),
         ("LINEWRIGHT_MAX_RUNS", "3"),
@@ -839,7 +861,7 @@ fn a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default() {
 
 #[test_log::test]
 fn max_trials_is_read_from_the_file() {
-    let config = resolve(&["--repo", "acme/widgets"], &[], Some("max-trials = 3\n")).unwrap();
+    let config = resolve(&["--repo", "acme/widgets"], &[], Some("max-trials: 3\n")).unwrap();
 
     assert_eq!(config.max_trials, 3);
 }
@@ -854,21 +876,21 @@ fn max_trials_is_read_from_its_flag_and_defaults_to_1() {
 }
 
 #[test_log::test]
-fn the_earlier_max_replays_key_and_scorers_table_are_errors_naming_them() {
+fn the_earlier_max_replays_key_and_scorers_mapping_are_errors_naming_them() {
     let max_replays =
-        resolve(&["--repo", "acme/widgets"], &[], Some("max-replays = 3\n")).unwrap_err();
-    let judge = resolve(&[], &[], Some("[stage.judge]\nmodel = \"opus\"\n")).unwrap_err();
+        resolve(&["--repo", "acme/widgets"], &[], Some("max-replays: 3\n")).unwrap_err();
+    let judge = resolve(&[], &[], Some("stages:\n  judge:\n    model: opus\n")).unwrap_err();
 
     assert!(
         max_replays.contains("an unknown setting `max-replays`"),
         "{max_replays}"
     );
-    assert!(judge.contains("`[stage.judge]`"), "{judge}");
+    assert!(judge.contains("`stages.judge`"), "{judge}");
 }
 
 #[test_log::test]
 fn the_done_window_is_read_from_the_file_apart_from_the_spec_lookback() {
-    let file = "repo = \"acme/widgets\"\ndone-window = \"30d\"\n";
+    let file = "repo: acme/widgets\ndone-window: 30d\n";
 
     let config = resolve(&[], &[], Some(file)).unwrap();
 
@@ -920,7 +942,7 @@ fn a_bad_value_or_an_unknown_key_is_an_error_naming_the_setting() {
             .contains("log-format")
     );
     assert!(
-        resolve(&[], &[], Some("max-wokers = 2\n"))
+        resolve(&[], &[], Some("max-wokers: 2\n"))
             .unwrap_err()
             .contains("max-wokers")
     );
@@ -930,7 +952,7 @@ fn a_bad_value_or_an_unknown_key_is_an_error_naming_the_setting() {
 fn the_operators_layer_of_briefs_is_the_briefs_setting_from_a_flag_variable_or_the_file() {
     let from_flag = resolve(&["--briefs", "flag/"], &[], None).unwrap();
     let from_env = resolve(&[], &[("LINEWRIGHT_BRIEFS", "env/")], None).unwrap();
-    let from_file = resolve(&[], &[], Some("briefs = \"file/\"\n")).unwrap();
+    let from_file = resolve(&[], &[], Some("briefs: file/\n")).unwrap();
 
     assert_eq!(from_flag.briefs, Some("flag/".into()));
     assert_eq!(from_env.briefs, Some("env/".into()));
@@ -939,7 +961,7 @@ fn the_operators_layer_of_briefs_is_the_briefs_setting_from_a_flag_variable_or_t
 
 #[test_log::test]
 fn the_earlier_prompts_key_is_an_unknown_setting() {
-    let error = resolve(&[], &[], Some("prompts = \"mine/\"\n")).unwrap_err();
+    let error = resolve(&[], &[], Some("prompts: mine/\n")).unwrap_err();
 
     assert!(error.contains("an unknown setting `prompts`"), "{error}");
 }
@@ -963,11 +985,7 @@ fn a_wrong_value_is_blamed_on_the_command_line_only_when_a_flag_gave_it() {
         None
     ));
     assert!(!blames_the_command_line(&[], &bad_env, None));
-    assert!(!blames_the_command_line(
-        &[],
-        &[],
-        Some("max-runs = \"many\"\n")
-    ));
+    assert!(!blames_the_command_line(&[], &[], Some("max-runs: many\n")));
     assert!(!blames_the_command_line(
         &["--max-runs", "2"],
         &bad_env,
@@ -979,10 +997,65 @@ fn a_wrong_value_is_blamed_on_the_command_line_only_when_a_flag_gave_it() {
     );
 }
 
+/// `docs/specs/operation.md`, Configuration: the operator's file is
+/// `linewright.yaml` in the working directory, and a `linewright.toml`
+/// there is not read.
+#[test_log::test]
+fn the_operators_file_is_linewright_yaml_in_the_working_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("linewright.yaml"), "model: haiku\n").unwrap();
+    std::fs::write(dir.path().join("linewright.toml"), "model = \"opus\"\n").unwrap();
+    let cli = Cli::try_parse_from(["lw", "status"]).unwrap();
+
+    let config = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &VARIABLES).unwrap();
+
+    assert_eq!(
+        stage_session(&config, WorkKind::Implement).model.value,
+        model("haiku")
+    );
+}
+
+/// `docs/specs/operation.md`, Configuration, No value.
+#[test_log::test]
+fn a_key_with_no_value_or_a_file_of_comments_alone_sets_nothing() {
+    for file in [
+        "setup:\nmodel: haiku\n",
+        "# the model\nmodel: haiku\nstages:\n  implement:\n    effort:\n",
+    ] {
+        let config = resolve(&[], &[], Some(file)).unwrap();
+
+        assert_eq!(setup_of(&config, ""), None, "{file}");
+        let implement = stage_session(&config, WorkKind::Implement);
+        assert_eq!(implement.model.value, model("haiku"), "{file}");
+        assert_eq!(implement.effort.value, Effort::Medium, "{file}");
+    }
+    for repo in ["# nothing yet\n", "setup:\nstages:\n  design:\n", ""] {
+        assert_eq!(
+            format!("{:?}", RepoSettings::parse(repo).unwrap()),
+            format!("{:?}", RepoSettings::default()),
+            "{repo}"
+        );
+    }
+    assert!(resolve(&[], &[], Some("# nothing yet\n")).is_ok());
+}
+
+#[test_log::test]
+fn a_file_that_does_not_parse_is_an_error_naming_it_with_the_line_and_column() {
+    for file in ["model: opus\nsecrets: [A\n"] {
+        let operators = resolve(&[], &[], Some(file)).unwrap_err();
+        let repositorys = format!("{:#}", RepoSettings::parse(file).unwrap_err());
+
+        assert!(operators.contains("linewright.yaml"), "{operators}");
+        for error in [operators, repositorys] {
+            assert!(error.contains("line 2, column"), "{file}: {error}");
+        }
+    }
+}
+
 #[test_log::test]
 fn a_config_file_the_command_line_names_that_cannot_be_read_is_blamed_on_it() {
     let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("missing.toml");
+    let missing = dir.path().join("missing.yaml");
     let cli = Cli::try_parse_from(["lw", "--config", missing.to_str().unwrap(), "status"]).unwrap();
 
     let resolved = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &VARIABLES);
@@ -1004,7 +1077,7 @@ fn a_ci_timeout_no_longer_than_the_grace_period_is_an_error() {
 
 #[test_log::test]
 fn the_earlier_update_branch_key_is_an_unknown_setting() {
-    let error = resolve(&[], &[], Some("update-branch = \"rebase\"\n")).unwrap_err();
+    let error = resolve(&[], &[], Some("update-branch: rebase\n")).unwrap_err();
 
     assert!(
         error.contains("an unknown setting `update-branch`"),
@@ -1018,9 +1091,8 @@ fn auto_merge_is_off_by_default_and_a_bare_flag_turns_it_on() {
     let off = resolve(&[], &[], None).unwrap();
     let flag = resolve(&["--auto-merge"], &[], None).unwrap();
     let env = resolve(&[], &[("LINEWRIGHT_AUTO_MERGE", "true")], None).unwrap();
-    let file = resolve(&[], &[], Some("auto-merge = true\n")).unwrap();
-    let flag_over_file =
-        resolve(&["--auto-merge=false"], &[], Some("auto-merge = true\n")).unwrap();
+    let file = resolve(&[], &[], Some("auto-merge: true\n")).unwrap();
+    let flag_over_file = resolve(&["--auto-merge=false"], &[], Some("auto-merge: true\n")).unwrap();
 
     assert!(!off.auto_merge);
     assert!(flag.auto_merge);
@@ -1044,12 +1116,12 @@ fn the_merge_method_follows_the_repository_unless_set_with_auto_merge_on_or_off(
         merge_method(
             &[],
             &[on, ("LINEWRIGHT_MERGE_METHOD", "rebase")],
-            Some("merge-method = \"merge\"\n"),
+            Some("merge-method: merge\n"),
         ),
         Some(MergeMethod::Rebase)
     );
     assert_eq!(
-        merge_method(&[], &[on], Some("merge-method = \"merge\"\n")),
+        merge_method(&[], &[on], Some("merge-method: merge\n")),
         Some(MergeMethod::Merge)
     );
     assert_eq!(merge_method(&[], &[], None), None);
@@ -1061,7 +1133,7 @@ fn the_merge_method_follows_the_repository_unless_set_with_auto_merge_on_or_off(
         merge_method(
             &["--auto-merge=false"],
             &[],
-            Some("auto-merge = true\nmerge-method = \"rebase\"\n"),
+            Some("auto-merge: true\nmerge-method: rebase\n"),
         ),
         Some(MergeMethod::Rebase)
     );
@@ -1079,10 +1151,21 @@ fn a_bad_auto_merge_or_merge_method_is_an_error_naming_the_setting() {
         .contains("merge-method")
     );
     assert!(
-        resolve(&[], &[], Some("auto-merge = \"yes\"\n"))
+        resolve(&[], &[], Some("auto-merge: \"yes\"\n"))
             .unwrap_err()
             .contains("auto-merge")
     );
+}
+
+/// `docs/specs/operation.md`, Configuration: the file is YAML, whose
+/// booleans are YAML 1.2's.
+#[test_log::test]
+fn auto_merge_on_or_yes_is_text_and_not_a_value_auto_merge_takes() {
+    for file in ["auto-merge: on\n", "auto-merge: yes\n"] {
+        let error = resolve(&[], &[], Some(file)).unwrap_err();
+
+        assert!(error.contains("auto-merge"), "{file}: {error}");
+    }
 }
 
 #[test_log::test]
@@ -1092,10 +1175,10 @@ fn every_issue_is_in_scope_unless_a_label_is_required() {
     let env = resolve(
         &[],
         &[("LINEWRIGHT_REQUIRE_LABEL", "from-env")],
-        Some("require-label = \"from-file\"\n"),
+        Some("require-label: from-file\n"),
     )
     .unwrap();
-    let file = resolve(&[], &[], Some("require-label = \"from-file\"\n")).unwrap();
+    let file = resolve(&[], &[], Some("require-label: from-file\n")).unwrap();
 
     assert_eq!(unset.require_label, None);
     assert_eq!(flag.require_label.as_deref(), Some("linewright"));
@@ -1131,7 +1214,7 @@ fn the_webhook_address_is_a_flag_the_environment_or_the_file() {
             .address
             .to_string()
     };
-    let file = Some("webhook-address = \"127.0.0.1:9000\"\n");
+    let file = Some("webhook-address: \"127.0.0.1:9000\"\n");
 
     assert_eq!(address(&[], &[], file), "127.0.0.1:9000");
     assert_eq!(
@@ -1177,7 +1260,7 @@ fn a_webhook_address_without_the_secret_is_an_error_naming_the_secret() {
         None,
     )
     .unwrap_err();
-    let file = resolve(&[], &[], Some("webhook-address = \"127.0.0.1:9000\"\n")).unwrap_err();
+    let file = resolve(&[], &[], Some("webhook-address: \"127.0.0.1:9000\"\n")).unwrap_err();
     let the_default = resolve(&["--webhook-address", "0.0.0.0:8080"], &[], None).unwrap_err();
 
     for error in [flag, env, file, the_default] {
@@ -1188,7 +1271,7 @@ fn a_webhook_address_without_the_secret_is_an_error_naming_the_secret() {
 #[test_log::test]
 fn the_webhook_secret_is_not_a_flag_or_a_file_key() {
     let flag = Cli::try_parse_from(["lw", "--webhook-secret", "s3cret", "status"]);
-    let file = resolve(&[], &[], Some("webhook-secret = \"s3cret\"\n")).unwrap_err();
+    let file = resolve(&[], &[], Some("webhook-secret: s3cret\n")).unwrap_err();
 
     assert!(flag.is_err());
     assert!(file.contains("webhook-secret"), "{file}");
@@ -1249,7 +1332,7 @@ fn session_env(names: &[&str], values: &[(&str, &str)]) -> SessionEnv {
 
 #[test_log::test]
 fn session_pass_env_joins_the_names_of_the_flag_the_environment_and_the_file() {
-    let file = Some("session-pass-env = [\"CARGO_HOME\", \"RUSTUP_HOME\"]\n");
+    let file = Some("session-pass-env: [CARGO_HOME, RUSTUP_HOME]\n");
     let env = [("LINEWRIGHT_SESSION_PASS_ENV", "CARGO_*,SCCACHE_DIR")];
 
     let from_file = resolve(&[], &[], file).unwrap();
@@ -1278,7 +1361,7 @@ fn session_env_sets_each_name_from_the_flag_over_the_file() {
     let config = resolve(
         &["--session-env", "A=1"],
         &[],
-        Some("session-env = { B = \"2\", A = \"3\" }\n"),
+        Some("session-env: {B: \"2\", A: \"3\"}\n"),
     )
     .unwrap();
 
@@ -1293,7 +1376,7 @@ fn session_env_takes_its_values_as_written() {
     let config = resolve(
         &["--session-env", "URL=a=b,c", "--session-env", "EMPTY="],
         &[],
-        Some("session-env = { HOME_TOO = \"$HOME\", LINES = \"one\\ntwo\" }\n"),
+        Some("session-env: {HOME_TOO: $HOME, LINES: \"one\\ntwo\"}\n"),
     )
     .unwrap();
 
@@ -1313,7 +1396,7 @@ fn session_env_takes_its_values_as_written() {
 
 #[test_log::test]
 fn session_env_takes_a_number_or_a_boolean_as_its_text() {
-    let config = resolve(&[], &[], Some("session-env = { DEBUG = 1, CI = true }\n")).unwrap();
+    let config = resolve(&[], &[], Some("session-env: {DEBUG: 1, CI: true}\n")).unwrap();
 
     assert_eq!(
         config.session_env,
@@ -1353,25 +1436,25 @@ fn a_mistake_in_session_envs_flag_is_a_command_line_error_naming_the_setting() {
 #[test_log::test]
 fn a_mistake_in_session_env_in_the_file_is_an_error_naming_the_file_and_the_setting() {
     for (file, says) in [
-        ("session-env = [\"CARGO_HOME\"]\n", "`session-pass-env`"),
-        ("session-env = { \"\" = \"1\" }\n", "empty name"),
-        ("session-env = { \"A=B\" = \"1\" }\n", "`=`"),
-        ("session-env = { A = \"x\\u0000y\" }\n", "NUL"),
-        ("session-env = { \"A\\u0000\" = \"y\" }\n", "NUL"),
-        ("session-env = { A = [\"1\"] }\n", "string"),
-        ("session-env = \"A=1\"\n", "`session-env`"),
+        ("session-env: [CARGO_HOME]\n", "`session-pass-env`"),
+        ("session-env: {\"\": \"1\"}\n", "empty name"),
+        ("session-env: {\"A=B\": \"1\"}\n", "`=`"),
+        ("session-env: {A: \"x\\u0000y\"}\n", "NUL"),
+        ("session-env: {\"A\\u0000\": \"y\"}\n", "NUL"),
+        ("session-env: {A: [\"1\"]}\n", "string"),
+        ("session-env: \"A=1\"\n", "`session-env`"),
         (
-            "[stage.implement]\nsession-env = { A = [\"1\"] }\n",
+            "stages:\n  implement:\n    session-env: {A: [\"1\"]}\n",
             "string",
         ),
         (
-            "[stage.implement]\nsession-env = [\"A\"]\n",
+            "stages:\n  implement:\n    session-env: [A]\n",
             "`session-pass-env`",
         ),
     ] {
         let error = resolve(&[], &[], Some(file)).unwrap_err();
 
-        assert!(error.contains("linewright.toml"), "{file}: {error}");
+        assert!(error.contains("linewright.yaml"), "{file}: {error}");
         assert!(error.contains("`session-env`"), "{file}: {error}");
         assert!(error.contains(says), "{file}: {error}");
         assert!(!blames_the_command_line(&[], &[], Some(file)), "{file}");
@@ -1386,12 +1469,7 @@ fn session_env_setting_a_variable_linewright_may_set_itself_is_an_error() {
         "GITHUB_TOKEN",
         "CLAUDE_SCRIPTED_SHELL",
     ] {
-        let error = resolve(
-            &[],
-            &[],
-            Some(&format!("session-env = {{ {name} = \"x\" }}\n")),
-        )
-        .unwrap_err();
+        let error = resolve(&[], &[], Some(&format!("session-env:\n  {name}: x\n"))).unwrap_err();
 
         assert!(error.contains(&format!("`{name}`")), "{error}");
         assert!(error.contains("Linewright sets"), "{error}");
@@ -1425,7 +1503,7 @@ fn session_pass_env_naming_a_credential_of_linewrights_is_an_error_saying_why() 
 fn a_wrong_name_in_session_pass_env_is_blamed_on_the_layer_that_gave_it() {
     let flag = ["--session-pass-env", "CARGO_HOME"];
     let bad_env = [("LINEWRIGHT_SESSION_PASS_ENV", "GH_TOKEN")];
-    let bad_file = Some("session-pass-env = [\"RUSTUP_HOME\", \"GH_TOKEN\"]\n");
+    let bad_file = Some("session-pass-env: [RUSTUP_HOME, GH_TOKEN]\n");
 
     assert!(blames_the_command_line(
         &["--session-pass-env", "GH_TOKEN"],
@@ -1435,7 +1513,7 @@ fn a_wrong_name_in_session_pass_env_is_blamed_on_the_layer_that_gave_it() {
     assert!(!blames_the_command_line(&flag, &bad_env, None));
     assert!(!blames_the_command_line(&flag, &[], bad_file));
     let error = resolve(&flag, &[], bad_file).unwrap_err();
-    assert!(error.contains("linewright.toml"), "{error}");
+    assert!(error.contains("linewright.yaml"), "{error}");
     assert!(error.contains("`GH_TOKEN`"), "{error}");
 }
 
@@ -1483,7 +1561,7 @@ fn secrets(names: &[&str]) -> VariableNames {
 
 #[test_log::test]
 fn secrets_joins_the_names_of_the_flag_the_environment_and_the_file() {
-    let file = Some("secrets = [\"AWS_SECRET_ACCESS_KEY\", \"NPM_*\"]\n");
+    let file = Some("secrets: [AWS_SECRET_ACCESS_KEY, NPM_*]\n");
     let env = [("LINEWRIGHT_SECRETS", "SENTRY_*,DATABASE_URL")];
 
     let from_file = resolve(&[], &[], file).unwrap();
@@ -1512,7 +1590,7 @@ fn a_secret_named_at_two_layers_counts_once() {
     let joined = resolve(
         &["--secrets", "A,B"],
         &[("LINEWRIGHT_SECRETS", "B")],
-        Some("secrets = [\"A\", \"C\"]\n"),
+        Some("secrets: [A, C]\n"),
     )
     .unwrap();
 
@@ -1521,11 +1599,11 @@ fn a_secret_named_at_two_layers_counts_once() {
 
 #[test_log::test]
 fn a_secret_that_is_not_a_name_is_an_error_naming_the_layer_that_gave_it() {
-    let file = Some("secrets = [\"*TOKEN\"]\n");
+    let file = Some("secrets: [\"*TOKEN\"]\n");
 
     let error = resolve(&["--secrets", "A"], &[], file).unwrap_err();
 
-    assert!(error.contains("linewright.toml"), "{error}");
+    assert!(error.contains("linewright.yaml"), "{error}");
 }
 
 #[test_log::test]
@@ -1557,7 +1635,7 @@ fn help_lists_secrets_with_its_default() {
 
 #[test_log::test]
 fn only_the_list_settings_are_lists_in_the_file() {
-    let error = resolve(&[], &[], Some("repo = [\"acme/widgets\"]\n")).unwrap_err();
+    let error = resolve(&[], &[], Some("repo: [acme/widgets]\n")).unwrap_err();
 
     assert!(error.contains("`repo`"), "{error}");
 }
@@ -1606,12 +1684,12 @@ fn the_web_ui_is_served_on_127_0_0_1_8081_at_public_url_by_default() {
 
 #[test_log::test]
 fn the_ui_settings_are_keys_in_the_file_or_flags_that_add_to_its_lists() {
-    let file = "public-url = \"https://lw.example.com\"\n\
-                google-client-id = \"google-id\"\n\
-                google-signup-domains = [\"example.com\", \"Example.ORG.\"]\n\
-                github-client-id = \"github-id\"\n\
-                github-signup-orgs = [\"acme\", \"Widgets/Core-Team\"]\n\
-                manager = \"github:Octo-Cat\"\n";
+    let file = "public-url: \"https://lw.example.com\"\n\
+                google-client-id: google-id\n\
+                google-signup-domains: [example.com, Example.ORG.]\n\
+                github-client-id: github-id\n\
+                github-signup-orgs: [acme, Widgets/Core-Team]\n\
+                manager: \"github:Octo-Cat\"\n";
     let secrets = [GOOGLE_SECRET, GITHUB_SECRET];
 
     let from_file = resolve(&[], &secrets, Some(file)).unwrap();
@@ -2008,7 +2086,7 @@ fn a_ui_setting_is_blamed_on_the_command_line_only_when_a_flag_is_at_fault() {
 
 #[test_log::test]
 fn ui_hosts_is_an_unknown_setting() {
-    let error = resolve(&[], &GOOGLE_UI, Some("ui-hosts = [\"a.example\"]\n")).unwrap_err();
+    let error = resolve(&[], &GOOGLE_UI, Some("ui-hosts: [a.example]\n")).unwrap_err();
 
     assert!(error.contains("unknown setting `ui-hosts`"), "{error}");
     assert!(Cli::try_parse_from(["lw", "--ui-hosts", "a.example", "status"]).is_err());
@@ -2024,7 +2102,7 @@ fn the_ui_address_is_a_flag_the_environment_or_the_file() {
             .address
             .to_string()
     };
-    let file = Some("ui-address = \"0.0.0.0:9000\"\n");
+    let file = Some("ui-address: \"0.0.0.0:9000\"\n");
     let env = [("LINEWRIGHT_UI_ADDRESS", "localhost:9001")];
 
     assert_eq!(address(&[], &[], file), "0.0.0.0:9000");
@@ -2070,7 +2148,7 @@ fn maintenance_is_a_flag_a_variable_or_a_key_and_unset_runs_nothing() {
     let maintenance = |args: &[&str], env: &[(&str, &str)], file| {
         session(&resolve(args, env, file).unwrap()).maintenance
     };
-    let file = Some("maintenance = \"make deps\"\n");
+    let file = Some("maintenance: make deps\n");
     let command = |text: &str| Maintenance::from(text.to_string());
 
     assert_eq!(
@@ -2107,9 +2185,9 @@ fn maintenance_is_a_flag_a_variable_or_a_key_and_unset_runs_nothing() {
 #[test_log::test]
 fn the_repositorys_maintenance_ranks_below_the_operators_flag_and_variable_and_above_the_operators_file()
  {
-    let repo = "maintenance = \"npm ci\"\n";
+    let repo = "maintenance: npm ci\n";
     let maintenance = |args: &[&str], env: &[(&str, &str)]| {
-        let config = resolve(args, env, Some("maintenance = \"make deps\"\n")).unwrap();
+        let config = resolve(args, env, Some("maintenance: make deps\n")).unwrap();
         repo_session(&config, repo, WorkKind::Implement).maintenance
     };
 
@@ -2131,16 +2209,16 @@ fn the_repositorys_maintenance_ranks_below_the_operators_flag_and_variable_and_a
 }
 
 #[test_log::test]
-fn maintenance_in_a_stages_table_or_front_matter_is_an_error_naming_it_the_whole_pipelines() {
+fn maintenance_in_a_stages_mapping_or_front_matter_is_an_error_naming_it_the_whole_pipelines() {
     let operators = resolve(
         &[],
         &[],
-        Some("[stage.implement]\nmaintenance = \"make all\"\n"),
+        Some("stages:\n  implement:\n    maintenance: make all\n"),
     )
     .unwrap_err();
     let repositorys = format!(
         "{:#}",
-        RepoSettings::parse("[stage.implement]\nmaintenance = \"make all\"\n").unwrap_err()
+        RepoSettings::parse("stages:\n  implement:\n    maintenance: make all\n").unwrap_err()
     );
     let front_matter = format!(
         "{:#}",
@@ -2157,21 +2235,18 @@ fn maintenance_in_a_stages_table_or_front_matter_is_an_error_naming_it_the_whole
     }
 }
 
+/// `docs/specs/automations.md`, Session settings: the front matter is a
+/// layer as a stage's mapping is, where a key with no value sets nothing.
 #[test_log::test]
-fn a_session_setting_with_no_value_in_front_matter_is_an_error_naming_it() {
-    let error = format!(
-        "{:#}",
-        automation::parse(
-            &"weekly.md".parse().unwrap(),
-            "---\non:\n  schedule: \"0 9 * * 1\"\nmodel:\n---\nLook around.\n",
-        )
-        .unwrap_err()
-    );
+fn a_session_setting_with_no_value_in_front_matter_sets_nothing() {
+    let parsed = automation::parse(
+        &"weekly.md".parse().unwrap(),
+        "---\non:\n  schedule: \"0 9 * * 1\"\nmodel:\neffort: high\n---\nLook around.\n",
+    )
+    .unwrap();
 
-    assert!(
-        error.contains("the setting `model` has no value"),
-        "{error}"
-    );
+    assert_eq!(parsed.session.model, None);
+    assert_eq!(parsed.session.effort, Some(Effort::High));
 }
 
 #[test_log::test]
@@ -2201,16 +2276,13 @@ fn setup_as_a_flag_or_variable_is_an_error_naming_setup_command_and_maintenance(
 }
 
 #[test_log::test]
-fn setup_as_a_plain_value_is_an_error_saying_it_is_a_table_holding_command() {
-    let operators_file = resolve(&[], &[], Some("setup = \"npm ci\"\n")).unwrap_err();
-    let repositorys = format!(
-        "{:#}",
-        RepoSettings::parse("setup = \"npm ci\"\n").unwrap_err()
-    );
+fn setup_as_a_plain_value_is_an_error_saying_it_is_a_mapping_holding_command() {
+    let operators_file = resolve(&[], &[], Some("setup: npm ci\n")).unwrap_err();
+    let repositorys = format!("{:#}", RepoSettings::parse("setup: npm ci\n").unwrap_err());
 
     for error in [operators_file, repositorys] {
         assert!(
-            error.contains("`setup` is a table holding `command`"),
+            error.contains("`setup` is a mapping holding `command`"),
             "{error}"
         );
         assert!(error.contains("`maintenance`"), "{error}");
@@ -2230,8 +2302,8 @@ fn setup(command: &str, max_age: Duration, timeout: Duration) -> SetupSettings {
 }
 
 #[test_log::test]
-fn the_setup_table_is_a_table_in_the_file_and_flags_and_variables_named_with_a_dash() {
-    let file = Some("[setup]\ncommand = \"make deps\"\nmax-age = \"12h\"\n");
+fn the_setup_mapping_is_nested_in_the_file_and_flags_and_variables_named_with_a_dash() {
+    let file = Some("setup:\n  command: make deps\n  max-age: 12h\n");
     let setup_with = |args: &[&str], env: &[(&str, &str)], given| {
         setup_of(&resolve(args, env, given).unwrap(), "")
     };
@@ -2268,10 +2340,10 @@ fn the_setup_table_is_a_table_in_the_file_and_flags_and_variables_named_with_a_d
 }
 
 #[test_log::test]
-fn the_repositorys_setup_table_ranks_below_the_operators_flags_and_variables_and_above_the_operators_file()
+fn the_repositorys_setup_mapping_ranks_below_the_operators_flags_and_variables_and_above_the_operators_file()
  {
-    let file = Some("[setup]\ncommand = \"make deps\"\ntimeout = \"5m\"\n");
-    let repo = "[setup]\ncommand = \"npm ci\"\nmax-age = \"1h\"\n";
+    let file = Some("setup:\n  command: make deps\n  timeout: 5m\n");
+    let repo = "setup:\n  command: npm ci\n  max-age: 1h\n";
 
     assert_eq!(
         setup_of(&resolve(&[], &[], file).unwrap(), repo),
@@ -2295,23 +2367,24 @@ fn the_repositorys_setup_table_ranks_below_the_operators_flags_and_variables_and
     assert_eq!(
         setup_of(
             &resolve(&[], &[], file).unwrap(),
-            "[setup]\ncommand = \"\"\n"
+            "setup:\n  command: \"\"\n"
         ),
         None
     );
 }
 
 #[test_log::test]
-fn setup_in_a_stages_table_or_front_matter_is_an_error_naming_it_the_whole_pipelines() {
+fn setup_in_a_stages_mapping_or_front_matter_is_an_error_naming_it_the_whole_pipelines() {
     let operators = resolve(
         &[],
         &[],
-        Some("[stage.implement]\nsetup = { command = \"make\" }\n"),
+        Some("stages:\n  implement:\n    setup:\n      command: make\n"),
     )
     .unwrap_err();
     let repositorys = format!(
         "{:#}",
-        RepoSettings::parse("[stage.implement.setup]\ncommand = \"make\"\n").unwrap_err()
+        RepoSettings::parse("stages:\n  implement:\n    setup:\n      command: make\n")
+            .unwrap_err()
     );
     let front_matter = format!(
         "{:#}",
@@ -2329,11 +2402,11 @@ fn setup_in_a_stages_table_or_front_matter_is_an_error_naming_it_the_whole_pipel
 }
 
 #[test_log::test]
-fn an_unknown_key_in_the_setup_table_is_refused_with_the_keys_it_holds() {
-    let operators = resolve(&[], &[], Some("[setup]\nscript = \"make\"\n")).unwrap_err();
+fn an_unknown_key_in_the_setup_mapping_is_refused_with_the_keys_it_holds() {
+    let operators = resolve(&[], &[], Some("setup:\n  script: make\n")).unwrap_err();
     let repositorys = format!(
         "{:#}",
-        RepoSettings::parse("[setup]\nscript = \"make\"\n").unwrap_err()
+        RepoSettings::parse("setup:\n  script: make\n").unwrap_err()
     );
 
     for error in [operators, repositorys] {
@@ -2344,10 +2417,10 @@ fn an_unknown_key_in_the_setup_table_is_refused_with_the_keys_it_holds() {
 
 #[test_log::test]
 fn a_setup_duration_that_does_not_parse_is_an_error_naming_it() {
-    let operators = resolve(&[], &[], Some("[setup]\nmax-age = \"soon\"\n")).unwrap_err();
+    let operators = resolve(&[], &[], Some("setup:\n  max-age: soon\n")).unwrap_err();
     let repositorys = format!(
         "{:#}",
-        RepoSettings::parse("[setup]\ntimeout = \"later\"\n").unwrap_err()
+        RepoSettings::parse("setup:\n  timeout: later\n").unwrap_err()
     );
 
     assert!(operators.contains("`setup.max-age`"), "{operators}");
@@ -2355,11 +2428,11 @@ fn a_setup_duration_that_does_not_parse_is_an_error_naming_it() {
 }
 
 #[test_log::test]
-fn an_unknown_key_in_a_stages_table_is_refused_with_the_keys_it_holds() {
+fn an_unknown_key_in_a_stages_mapping_is_refused_with_the_keys_it_holds() {
     let error = resolve(
         &[],
         &[],
-        Some("[stage.implement]\nsetup-command = \"make\"\n"),
+        Some("stages:\n  implement:\n    setup-command: make\n"),
     )
     .unwrap_err();
 
@@ -2381,7 +2454,7 @@ fn an_automations_front_matter_holds_no_maintenance_so_it_runs_the_whole_pipelin
 
     let settings = sessions(&config).for_run(
         RunKind::Automation(&automation),
-        &RepoSettings::parse("maintenance = \"npm ci\"\n").unwrap(),
+        &RepoSettings::parse("maintenance: npm ci\n").unwrap(),
         &Environments::default(),
     );
 

@@ -736,7 +736,7 @@ async fn a_scorer_of_a_trial_with_a_configuration_runs_without_it() {
     let under = tempfile::tempdir().unwrap();
     let configuration = configuration(
         &under.path().join("configuration"),
-        &[("config.toml", "model = \"configuration-model\"\n")],
+        &[("config.yaml", "model: configuration-model\n")],
     );
     let scoreable = ran_trial_with(
         &task,

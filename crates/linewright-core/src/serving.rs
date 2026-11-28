@@ -380,7 +380,7 @@ fn split_environments(config: &Config, harness: &Variables, gh_through_gate: boo
 
 /// What sessions are given of Linewright's environment. Logs the names of
 /// the variables they are not given and, of those, the ones each
-/// `[stage.NAME]` table gives its sessions; and the names, never the values, that
+/// `stages.NAME` gives its sessions; and the names, never the values, that
 /// `session-env` sets.
 fn environments(config: &Config, harness: &Variables) -> Environments {
     let split = split_environments(config, harness, false);
@@ -393,8 +393,8 @@ fn environments(config: &Config, harness: &Variables) -> Environments {
         info!(
             stage = stage.name(),
             variables = added.join(" "),
-            "of those, the sessions of `[stage.NAME]` are given these, which `session-pass-env` \
-             in that table names"
+            "of those, the sessions of `stages.NAME` are given these, which `session-pass-env` \
+             there names"
         );
     }
     if !split.set.is_empty() {
@@ -408,7 +408,7 @@ fn environments(config: &Config, harness: &Variables) -> Environments {
             stage = stage.name(),
             set = set.own.join(" "),
             taken = set.taken.join(" "),
-            "`session-env` in `[stage.NAME]` sets these variables in that table's sessions, \
+            "`session-env` in `stages.NAME` sets these variables in that stage's sessions, \
              besides those it takes from the whole pipeline's"
         );
     }

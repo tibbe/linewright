@@ -27,10 +27,10 @@ fn implementing() -> Running {
     }
 }
 
-/// The hold of a `.linewright/config.toml` that cannot be used.
+/// The hold of a `.linewright/config.yaml` that cannot be used.
 fn broken_config() -> Hold {
     Hold::File(FileError {
-        path: ".linewright/config.toml".into(),
+        path: ".linewright/config.yaml".into(),
         error: "expected a table".into(),
     })
 }
@@ -76,7 +76,7 @@ fn review(author: Option<&str>, stops: Option<Stop>) -> CardLine {
 )]
 #[case::paused_by_a_file(
     CardLine::Held(Held::Paused(broken_config())),
-    "paused until the default branch fixes `.linewright/config.toml`"
+    "paused until the default branch fixes `.linewright/config.yaml`"
 )]
 #[case::queued(CardLine::Held(Held::Queued), "queued")]
 #[case::running(CardLine::Running(implementing()), "implementation · 12m")]

@@ -358,7 +358,7 @@ async fn a_task_directory_is_what_a_capture_leaves() {
 /// The files of the configuration `short`: a setting and a file of the
 /// brief.
 const SHORT: &[(&str, &str)] = &[
-    ("config.toml", "model = \"haiku\"\n"),
+    ("config.yaml", "model: haiku\n"),
     ("briefs/plugin/skills/tdd/SKILL.md", "Test first.\n"),
 ];
 

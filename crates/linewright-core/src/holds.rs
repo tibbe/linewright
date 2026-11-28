@@ -171,7 +171,7 @@ mod tests {
     #[test_log::test]
     fn holds_rank_as_the_spec_lists_them() {
         let file = Hold::File(FileError {
-            path: ".linewright/config.toml".into(),
+            path: ".linewright/config.yaml".into(),
             error: "invalid".into(),
         });
         let mut holds = [

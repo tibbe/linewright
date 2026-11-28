@@ -243,9 +243,7 @@ fn a_conclusion_not_in_the_table_does_not_parse() {
     let error = error("---\non:\n  workflow_run:\n    conclusions: [failed]\n---\nLook.\n");
 
     assert!(
-        error.contains(
-            "unknown variant `failed`, expected one of `success`, `failure`, `cancelled`"
-        ),
+        error.contains("unknown variant `failed`, expected one of success, failure, cancelled"),
         "{error}"
     );
 }
@@ -447,5 +445,26 @@ fn names_that_differ_have_file_names_that_differ_and_hold_no_slash() {
             .iter()
             .all(|f| !f.contains('/') && !f.starts_with('.')),
         "{file_names:?}"
+    );
+}
+
+#[test_log::test]
+fn front_matter_that_does_not_parse_is_named_by_its_line_in_the_file() {
+    let error = error("---\non:\n  schedule: \"0 6 * * 1\"\nmodel: [opus\n---\nLook.\n");
+
+    assert!(error.contains("line 4, column"), "{error}");
+}
+
+#[test_log::test]
+fn the_front_matters_on_key_and_yes_and_no_are_text() {
+    let automation = parse(
+        &name("weekly.md"),
+        "---\non:\n  schedule: \"0 6 * * 1\"\nmodel: no\n---\nLook.\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        automation.session.model,
+        Some(linewright_core::work_settings::Model::new("no".into()).unwrap())
     );
 }

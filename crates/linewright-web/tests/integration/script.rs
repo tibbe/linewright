@@ -1252,7 +1252,7 @@ function control(id, attributes, hint, unrefused, form) {
 }
 const refused = (id) => ({ "aria-invalid": "true", "aria-describedby": `${id}-hint` });
 var name = control("name", refused("name"), "A benchmark named board already exists.", "Required.", making);
-var model = control("model", refused("model"), "config.toml has an error: no model", "", making);
+var model = control("model", refused("model"), "config.yaml has an error: no model", "", making);
 var stage = control("stage", {}, "Required.", "Required.", making);
 var filter = control("filter", {}, "", "", null);
 var create = Object.assign(element("BUTTON", { type: "submit" }), {

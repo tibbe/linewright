@@ -54,7 +54,7 @@ const IN_TURN_RETRY_EVERY_MILLIS: u64 = 10_000;
 const IN_TURN_RESET_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
 
 /// The repository's settings: a setup command.
-const SETTINGS: &str = "[setup]\ncommand = \"echo ready\"\n";
+const SETTINGS: &str = "setup:\n  command: echo ready\n";
 
 /// An automation that runs on Mondays at 06:00, which the clock starts
 /// after.
@@ -97,7 +97,7 @@ pub async fn seed(store: &LocalStore) -> Result<()> {
             DEFAULT_BRANCH,
             &[
                 ("README.md", "# Widgets\n"),
-                (".linewright/config.toml", SETTINGS),
+                (".linewright/config.yaml", SETTINGS),
                 (".linewright/automations/team/weekly.md", WEEKLY),
                 (".linewright/automations/nightly.md", NIGHTLY),
                 (".linewright/automations/fix-ci.md", FIX_CI),
@@ -385,8 +385,8 @@ impl ScorerWhy {
 /// that of a trial whose build failed the task it began on.
 async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Result<()> {
     let terse = Configuration::parse(BTreeMap::from([(
-        "config.toml".to_string(),
-        b"effort = \"low\"\n".to_vec(),
+        "config.yaml".to_string(),
+        b"effort: low\n".to_vec(),
     )]))
     .map_err(|errors| anyhow::anyhow!("the seed's configuration: {errors:?}"))?;
     let launched_at: Timestamp = "2026-03-01T16:00:00Z".parse()?;

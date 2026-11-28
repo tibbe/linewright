@@ -433,7 +433,7 @@ pub(crate) fn gh_answer(spec: &SessionSpec, target: &str) -> String {
         return "no GH_CONFIG_DIR".into();
     };
     let yaml = std::fs::read_to_string(Path::new(config).join("config.yml")).unwrap();
-    let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml: serde_json::Value = serde_saphyr::from_str(&yaml).unwrap();
     let socket = yaml["http_unix_socket"].as_str().unwrap();
     let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
     write!(
@@ -618,7 +618,7 @@ fn commit_to_task(task: &Path, files: &[(&str, &str)]) {
 async fn a_task_whose_default_branch_holds_a_file_that_would_hold_the_run_is_refused_naming_it() {
     let mut world = World::new().await;
     let (_, task) = triage_task(&mut world).await;
-    commit_to_task(&task, &[(".linewright/config.toml", "model = [\n")]);
+    commit_to_task(&task, &[(".linewright/config.yaml", "model: [\n")]);
     let harness = Arc::new(ScriptedHarness::default());
     harness.on(WorkKind::Triage, |_| Ok(triaged()));
     let under = tempfile::tempdir().unwrap();
@@ -627,7 +627,7 @@ async fn a_task_whose_default_branch_holds_a_file_that_would_hold_the_run_is_ref
 
     let error = format!("{:#}", ran_trial.ended.unwrap_err());
     assert!(
-        error.contains(".linewright/config.toml") && error.contains("would hold the run"),
+        error.contains(".linewright/config.yaml") && error.contains("would hold the run"),
         "{error}"
     );
     assert_eq!(harness.prompts(WorkKind::Triage).len(), 0);
@@ -717,8 +717,8 @@ async fn a_configuration_wins_over_the_tasks_files_and_the_flags_leaving_the_res
         &task,
         &[
             (
-                ".linewright/config.toml",
-                "[stage.triage]\nmodel = \"repository-model\"\neffort = \"low\"\n",
+                ".linewright/config.yaml",
+                "stages:\n  triage:\n    model: repository-model\n    effort: low\n",
             ),
             (".linewright/briefs/prompts/triage.md", &repository_triage),
             (
@@ -737,12 +737,12 @@ async fn a_configuration_wins_over_the_tasks_files_and_the_flags_leaving_the_res
         Ok(triaged())
     });
     let under = tempfile::tempdir().unwrap();
-    let settings = "model = \"configuration-model\"\n";
+    let settings = "model: configuration-model\n";
     let configuration_triage = marked("prompts/triage.md", "THE CONFIGURATION'S TRIAGE");
     let configuration = configuration(
         &under.path().join("configuration"),
         &[
-            ("config.toml", settings),
+            ("config.yaml", settings),
             ("briefs/prompts/triage.md", &configuration_triage),
         ],
     );
@@ -776,7 +776,7 @@ async fn a_configuration_wins_over_the_tasks_files_and_the_flags_leaving_the_res
     assert_eq!(layers["settings"]["effort"], "repository");
     assert_eq!(layers["briefs"]["prompts/triage.md"], "configuration");
     assert_eq!(layers["briefs"]["prompts/implement.md"], "repository");
-    assert_eq!(ran_trial.read("configuration/config.toml"), settings);
+    assert_eq!(ran_trial.read("configuration/config.yaml"), settings);
     assert_eq!(
         ran_trial.read("configuration/briefs/prompts/triage.md"),
         configuration_triage
@@ -800,7 +800,7 @@ fn a_configuration_is_refused_naming_each_file_with_an_error_hidden_files_aside(
     write_files(
         dir.path(),
         &[
-            ("config.toml", "model = \"opus\"\ntemperature = 1\n"),
+            ("config.yaml", "model: opus\ntemperature: 1\n"),
             ("briefs/prompts/triage.md", "Triage {{nope}}.\n"),
             ("briefs/results/triage.schema.json", "{}\n"),
             ("notes.md", "Mine.\n"),
@@ -817,7 +817,7 @@ fn a_configuration_is_refused_naming_each_file_with_an_error_hidden_files_aside(
         [
             "briefs/prompts/triage.md",
             "briefs/results/triage.schema.json",
-            "config.toml",
+            "config.yaml",
             "notes.md",
         ],
         "{refused:?}"
@@ -831,18 +831,35 @@ fn a_configuration_is_refused_naming_each_file_with_an_error_hidden_files_aside(
 }
 
 #[test_log::test]
-fn a_configurations_settings_with_a_table_are_refused_naming_it() {
+fn a_configurations_settings_with_a_stages_mapping_are_refused_naming_it() {
     let dir = tempfile::tempdir().unwrap();
     write_files(
         dir.path(),
-        &[("config.toml", "[stage.triage]\nmodel = \"opus\"\n")],
+        &[("config.yaml", "stages:\n  triage:\n    model: opus\n")],
     );
 
     let refused = refused_files(Configuration::read(dir.path()));
 
     assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].0, "config.yaml");
+    assert!(refused[0].1.contains("`stages`"), "{refused:?}");
+}
+
+/// `docs/specs/benchmarks.md`, Configurations: the settings are in
+/// `config.yaml`, so a `config.toml` is a file a configuration may not hold.
+#[test_log::test]
+fn a_configurations_config_toml_is_refused_as_a_file_it_may_not_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(dir.path(), &[("config.toml", "model = \"opus\"\n")]);
+
+    let refused = refused_files(Configuration::read(dir.path()));
+
+    assert_eq!(refused.len(), 1, "{refused:?}");
     assert_eq!(refused[0].0, "config.toml");
-    assert!(refused[0].1.contains("`stage`"), "{refused:?}");
+    assert!(
+        refused[0].1.contains("not a file a configuration may hold"),
+        "{refused:?}"
+    );
 }
 
 #[test_log::test]

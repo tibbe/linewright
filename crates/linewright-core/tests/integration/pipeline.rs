@@ -1090,7 +1090,7 @@ async fn a_pull_request_run_that_ends_unexpectedly_hands_the_pull_request_back()
 }
 
 #[test_log::test(tokio::test)]
-async fn a_stages_table_gives_its_sessions_its_settings_and_a_timeout_from_it_is_named_in_the_hand_back()
+async fn a_stages_mapping_gives_its_sessions_its_settings_and_a_timeout_from_it_is_named_in_the_hand_back()
  {
     let mut world = World::with(|config| {
         edit_work(config, |work| {
@@ -1146,7 +1146,7 @@ async fn a_stages_table_gives_its_sessions_its_settings_and_a_timeout_from_it_is
     assert!(
         comment.starts_with(
             "The session ended unexpectedly: it timed out after 1h 30m. The work may need cutting \
-             smaller, or `session-timeout` in `[stage.implement]` may need to be longer."
+             smaller, or `session-timeout` in `stages.implement` may need to be longer."
         ),
         "{comment}"
     );

@@ -1635,7 +1635,7 @@ fn a_ready_card_says_its_lowest_blocker_then_its_assignee_then_what_holds_it_bac
 fn a_held_card_names_the_first_hold() {
     let resets_at = at(RESETS_AT);
     let file = FileError {
-        path: ".linewright/config.toml".into(),
+        path: ".linewright/config.yaml".into(),
         error: "invalid".into(),
     };
     let broken = vec![Unusable {

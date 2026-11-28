@@ -512,7 +512,7 @@ async fn a_file_of_the_repositorys_linewright_cannot_use_is_a_problem_linking_to
     let pages = Pages::of(View {
         unusable: vec![Unusable {
             file: FileError {
-                path: ".linewright/config.toml".into(),
+                path: ".linewright/config.yaml".into(),
                 error: error.into(),
             },
             holds: Readers::Every,
@@ -534,7 +534,7 @@ async fn a_file_of_the_repositorys_linewright_cannot_use_is_a_problem_linking_to
         facts.get(2),
         Some(&ServerFact {
             label: "Repository file".into(),
-            value: format!("`.linewright/config.toml`: {error}"),
+            value: format!("`.linewright/config.yaml`: {error}"),
             tone: Some("error".into()),
         }),
         "{facts:?}"

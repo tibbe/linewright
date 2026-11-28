@@ -290,7 +290,7 @@ fn with_unusable_files() -> View {
                 "the prompt has no `{{output}}`",
             ),
             unusable(
-                ".linewright/config.toml",
+                ".linewright/config.yaml",
                 "the setting `max-runs` is the operator's",
             ),
         ],
@@ -309,7 +309,7 @@ fn each_file_of_the_repositorys_linewright_cannot_use_is_shown_with_its_error_af
             "usage limit: in force until 2026-10-01 14:30:00 UTC",
             "repository file Linewright cannot use: `.linewright/briefs/prompts/implement.md`: \
              the prompt has no `{{output}}`",
-            "repository file Linewright cannot use: `.linewright/config.toml`: the setting \
+            "repository file Linewright cannot use: `.linewright/config.yaml`: the setting \
              `max-runs` is the operator's",
             "drain: under way since 2026-10-01 12:00:20 UTC",
             "runs in flight: 0 of 4",
@@ -351,7 +351,7 @@ fn the_files_of_the_repositorys_linewright_cannot_use_are_in_the_json_and_a_clie
                 "error": "the prompt has no `{{output}}`",
             },
             {
-                "path": ".linewright/config.toml",
+                "path": ".linewright/config.yaml",
                 "error": "the setting `max-runs` is the operator's",
             },
         ])

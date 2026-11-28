@@ -25,7 +25,7 @@ async fn board(work_dir: &Path) -> PathBuf {
 fn short(dir: &Path) -> PathBuf {
     let configuration = dir.join("short");
     std::fs::create_dir_all(configuration.join("briefs/prompts")).unwrap();
-    std::fs::write(configuration.join("config.toml"), "model = \"haiku\"\n").unwrap();
+    std::fs::write(configuration.join("config.yaml"), "model: haiku\n").unwrap();
     configuration
 }
 
@@ -104,8 +104,8 @@ async fn lw_benchmark_run_launch_keeps_a_copy_of_each_task_and_configuration() {
         Vec::<String>::new()
     );
     assert_eq!(
-        std::fs::read_to_string(kept.join("configurations/2/config.toml")).unwrap(),
-        "model = \"haiku\"\n"
+        std::fs::read_to_string(kept.join("configurations/2/config.yaml")).unwrap(),
+        "model: haiku\n"
     );
     let shown = serve.lw(&["benchmark-run", "show", "1", "--json"]).await;
     let shown: serde_json::Value = serde_json::from_str(&shown.stdout).unwrap();
@@ -160,7 +160,7 @@ async fn lw_benchmark_run_launch_refuses_writing_nothing() {
     let short = short(configurations.path());
     let broken = configurations.path().join("broken");
     std::fs::create_dir_all(&broken).unwrap();
-    std::fs::write(broken.join("config.toml"), "max-runs = 9\n").unwrap();
+    std::fs::write(broken.join("config.yaml"), "max-runs: 9\n").unwrap();
     let short_named = |name: &str| format!("{name}={}", short.display());
 
     let no_benchmark = serve
@@ -210,7 +210,7 @@ async fn lw_benchmark_run_launch_refuses_writing_nothing() {
     assert_eq!(with_an_error.code, Some(1), "{}", with_an_error.stderr);
     assert!(
         with_an_error.stderr.contains("cannot be used")
-            && with_an_error.stderr.contains("config.toml"),
+            && with_an_error.stderr.contains("config.yaml"),
         "{}",
         with_an_error.stderr
     );
@@ -749,9 +749,9 @@ async fn lw_benchmark_run_launch_gives_serve_a_relative_configurations_directory
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert_eq!(
-        std::fs::read_to_string(repo.join("benchmark-runs/1/.kept/configurations/2/config.toml"))
+        std::fs::read_to_string(repo.join("benchmark-runs/1/.kept/configurations/2/config.yaml"))
             .unwrap(),
-        "model = \"haiku\"\n"
+        "model: haiku\n"
     );
 }
 

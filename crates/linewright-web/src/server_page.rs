@@ -387,7 +387,7 @@ mod tests {
                 resets_at: Some(at("2026-10-01T15:00:00Z")),
             }),
             unusable_files: vec![FileError {
-                path: ".linewright/config.toml".into(),
+                path: ".linewright/config.yaml".into(),
                 error: "the setting `max-runs` is the operator's".into(),
             }],
             drain: Some(DrainShown {
@@ -429,7 +429,7 @@ mod tests {
                 ),
                 (
                     "Repository file",
-                    "`.linewright/config.toml`: the setting `max-runs` is the operator's".into(),
+                    "`.linewright/config.yaml`: the setting `max-runs` is the operator's".into(),
                     Some(Status::Failed)
                 ),
                 (

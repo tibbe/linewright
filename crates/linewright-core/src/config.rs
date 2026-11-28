@@ -235,7 +235,7 @@ pub enum BenchmarkRunCommand {
         benchmark: BenchmarkId,
         /// A configuration named NAME, the text before the first `=`, laid
         /// out in the directory DIR as a repository's `.linewright/`: its
-        /// `config.toml` and the files of its `briefs/`.
+        /// `config.yaml` and the files of its `briefs/`.
         #[arg(long = "configuration", value_name = "NAME=DIR", value_parser = parse_configuration)]
         configurations: Vec<(Name, PathBuf)>,
         /// How many trials to make of each task under each configuration.
@@ -434,7 +434,7 @@ pub enum AutomationCommand {
 /// table.
 #[derive(Args, Debug, Default)]
 pub struct Settings {
-    /// The TOML config file [default: linewright.toml in the working directory]
+    /// The YAML config file [default: linewright.yaml in the working directory]
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
     /// The repository, `owner/name` (required)
@@ -498,12 +498,12 @@ pub struct Settings {
     /// Where clones and session transcripts go [default: linewright/ under the user's data directory]
     #[arg(long, global = true)]
     pub work_dir: Option<String>,
-    /// The model for every stage; a stage's table in the config file,
-    /// `[stage.NAME]`, can set its own (required, for `serve`)
+    /// The model for every stage; a stage's mapping in the config file,
+    /// `stages.NAME`, can set its own (required, for `serve`)
     #[arg(long, global = true)]
     pub model: Option<String>,
     /// How hard the agent thinks: `low`, `medium`, `high`, `xhigh` or `max`,
-    /// for every stage; a stage's table in the config file, `[stage.NAME]`,
+    /// for every stage; a stage's mapping in the config file, `stages.NAME`,
     /// can set its own [default: medium]
     #[arg(long, global = true)]
     pub effort: Option<String>,
@@ -513,16 +513,16 @@ pub struct Settings {
     pub briefs: Option<String>,
     /// A variable to set in agent sessions, its value taken as written and
     /// replacing a passed variable of the same name; given once per
-    /// variable, and added to the config file's; a stage's table in the
-    /// config file, `[stage.NAME]`, can add values for its sessions
+    /// variable, and added to the config file's; a stage's mapping in the
+    /// config file, `stages.NAME`, can add values for its sessions
     /// [default: none]
     #[arg(long, global = true, value_name = "NAME=VALUE", action = ArgAction::Append)]
     pub session_env: Vec<String>,
     /// The variables of Linewright's environment that agent sessions are given
     /// besides the ones they always get, comma-separated, and added to those
     /// the environment and the config file name; a name ending in `*` names
-    /// every variable with that prefix; a stage's table in the config file,
-    /// `[stage.NAME]`, can add names for its sessions [default: none]
+    /// every variable with that prefix; a stage's mapping in the config file,
+    /// `stages.NAME`, can add names for its sessions [default: none]
     #[arg(long, global = true, value_name = "NAMES")]
     pub session_pass_env: Option<String>,
     /// The variables of Linewright's environment whose values are secrets,
@@ -532,8 +532,8 @@ pub struct Settings {
     /// with that prefix [default: none]
     #[arg(long, global = true, value_name = "NAMES")]
     pub secrets: Option<String>,
-    /// Each agent session's timeout; a stage's table in the config file,
-    /// `[stage.NAME]`, can set its own [default: 6h]
+    /// Each agent session's timeout; a stage's mapping in the config file,
+    /// `stages.NAME`, can set its own [default: 6h]
     #[arg(long, global = true)]
     pub session_timeout: Option<String>,
     /// The command that makes each agent session's clone ready before the
@@ -735,8 +735,8 @@ const SETUP_MAX_AGE: &str = "setup.max-age";
 const SETUP_TIMEOUT: &str = "setup.timeout";
 
 /// The operator's settings, each with its form. A setting whose name holds
-/// a dot is a key of the table named before the dot
-/// (`docs/specs/operation.md`, Configuration, A table of settings).
+/// a dot is a key of the mapping named before the dot
+/// (`docs/specs/operation.md`, Configuration, A mapping of settings).
 const SETTINGS: [(&str, Form); 35] = [
     ("repo", VALUE),
     ("poll-interval", VALUE),
@@ -803,15 +803,15 @@ fn settings_table(table: &str, value: Value) -> Result<Vec<(String, String)>> {
             String::new()
         };
         bail!(
-            "the setting `{table}` is {value}, not a table: `{table}` is a table holding {holds}, \
-             such as `[{table}]`{maintenance}"
+            "the setting `{table}` is {value}, not a mapping: `{table}` is a mapping holding \
+             {holds}{maintenance}"
         );
     };
     entries
         .into_iter()
         .map(|(key, entry)| {
             if !keys.contains(&key.as_str()) {
-                bail!("`[{table}]` has an unknown setting `{key}`: it holds {holds}");
+                bail!("`{table}` has an unknown setting `{key}`: it holds {holds}");
             }
             let name = format!("{table}.{key}");
             let Some(Form::Text(form)) = form(&name) else {
@@ -823,7 +823,7 @@ fn settings_table(table: &str, value: Value) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
-/// Sets the setting `name` of the `setup` table in `setup` to `text`.
+/// Sets the setting `name` of the `setup` mapping in `setup` to `text`.
 fn set_setup(setup: &mut SetupPartial, name: &str, text: String) -> Result<()> {
     let duration = |given: &str| {
         humantime::parse_duration(given)
@@ -1521,7 +1521,7 @@ struct FileSettings {
     top: BTreeMap<String, String>,
     /// The tables' values, by setting.
     tables: BTreeMap<String, SetEnv>,
-    /// The `[stage.NAME]` tables.
+    /// The `stages.NAME` mappings.
     stages: BTreeMap<StageKey, StageTable>,
 }
 
@@ -1532,7 +1532,7 @@ fn read_file(
 ) -> Result<FileSettings, ResolveError> {
     let path = explicit
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| cwd.join("linewright.toml"));
+        .unwrap_or_else(|| cwd.join("linewright.yaml"));
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if explicit.is_none() && e.kind() == std::io::ErrorKind::NotFound => {
@@ -1554,8 +1554,8 @@ fn read_file(
     settings_in(&path, &text, harness).map_err(ResolveError::Elsewhere)
 }
 
-/// The key of the stages' tables.
-const STAGE: &str = "stage";
+/// The key of the stages' mappings.
+const STAGES: &str = "stages";
 
 /// The error for `setup` given as a command, as `setup` names it where it
 /// was given, and `command` and `maintenance` name those settings there.
@@ -1582,7 +1582,7 @@ pub(crate) fn only_the_whole_pipelines_error(key: &str, at: &str) -> anyhow::Err
     anyhow!("{at} sets `{key}`, which is the whole pipeline's: set it at the top level")
 }
 
-/// Refuses `key`, in a stage's table `at`, when only the whole pipeline
+/// Refuses `key`, in a stage's mapping `at`, when only the whole pipeline
 /// sets it.
 fn not_the_whole_pipelines(key: &str, at: &str) -> Result<()> {
     if key == MAINTENANCE || key == SETUP {
@@ -1591,20 +1591,20 @@ fn not_the_whole_pipelines(key: &str, at: &str) -> Result<()> {
     Ok(())
 }
 
-/// The setting `key` names in a stage's table, `at`, in the operator's
+/// The setting `key` names in a stage's mapping, `at`, in the operator's
 /// file.
 fn operator_stage_setting(key: &str, at: &str) -> Result<StageSetting> {
     not_the_whole_pipelines(key, at)?;
     StageSetting::named(key).ok_or_else(|| {
         let keys = StageSetting::ALL.map(StageSetting::name);
         anyhow!(
-            "{at} has an unknown setting `{key}`: a stage's table holds `{}`",
+            "{at} has an unknown setting `{key}`: a stage's mapping holds `{}`",
             keys.join("`, `")
         )
     })
 }
 
-/// The setting `key` names in a stage's table, `at`, in the repository's
+/// The setting `key` names in a stage's mapping, `at`, in the repository's
 /// file.
 fn repository_stage_setting(key: &str, at: &str) -> Result<RepositorySetting> {
     not_the_whole_pipelines(key, at)?;
@@ -1680,7 +1680,7 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
         stages: BTreeMap::new(),
     };
     for (key, value) in table {
-        if key == STAGE {
+        if key == STAGES {
             settings.stages = stage_tables(value, |stage: &mut StageTable, name, given, at| {
                 set(stage, operator_stage_setting(name, at)?, given, harness)
             })
@@ -1713,7 +1713,7 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
 }
 
 impl RepoSettings {
-    /// The repository's `.linewright/config.toml`. An error names the key
+    /// The repository's `.linewright/config.yaml`. An error names the key
     /// at fault, and says so when the key is the operator's.
     pub fn parse(file: &str) -> Result<RepoSettings> {
         let keys = settings_file::parse(file).context("it does not parse")?;
@@ -1722,7 +1722,7 @@ impl RepoSettings {
         let mut stages = BTreeMap::new();
         for (key, value) in keys {
             match key.as_str() {
-                STAGE => {
+                STAGES => {
                     stages = stage_tables(value, |stage: &mut Partial, name, given, at| {
                         set_session(stage, repository_stage_setting(name, at)?, given)
                     })?;
@@ -1748,7 +1748,7 @@ impl RepoSettings {
     }
 }
 
-/// A trial's configuration's `config.toml`, which holds only `model`,
+/// A trial's configuration's `config.yaml`, which holds only `model`,
 /// `effort` and `session-timeout` (`docs/specs/benchmarks.md`,
 /// Configurations). An error names the key at fault.
 pub fn configuration_settings(file: &str) -> Result<Partial> {
@@ -1757,7 +1757,7 @@ pub fn configuration_settings(file: &str) -> Result<Partial> {
     for (key, value) in keys {
         let setting = repository_setting(
             &key,
-            "the configuration's `config.toml`",
+            "the configuration's `config.yaml`",
             &RepositorySetting::keys(),
         )?;
         set_session(&mut settings, setting, value)?;
@@ -1765,22 +1765,22 @@ pub fn configuration_settings(file: &str) -> Result<Partial> {
     Ok(settings)
 }
 
-/// `[stage.NAME]` tables, each a `Table` whose keys `set` sets, given the
+/// `stages.NAME` mappings, each a `Table` whose keys `set` sets, given the
 /// table, the key, its value and the table's name. An error names the table.
 fn stage_tables<Table: Default>(
     stages: Value,
     set: impl Fn(&mut Table, &str, Value, &str) -> Result<()>,
 ) -> Result<BTreeMap<StageKey, Table>> {
     let Value::Mapping(stages) = stages else {
-        bail!("`{STAGE}` is {stages}, not a table of stages such as `[{STAGE}.implement]`");
+        bail!("`{STAGES}` is {stages}, not a mapping of stages such as `implement`");
     };
     stages
         .into_iter()
         .map(|(name, table)| {
-            let at = format!("`[{STAGE}.{name}]`");
+            let at = format!("`{STAGES}.{name}`");
             let stage: StageKey = name.parse().map_err(|e| anyhow!("{at}: {e}"))?;
             let Value::Mapping(table) = table else {
-                bail!("{at} is {table}, not a table");
+                bail!("{at} is {table}, not a mapping");
             };
             let mut parsed = Table::default();
             for (key, value) in table {
@@ -1834,8 +1834,8 @@ fn set_env(key: &str, value: Value, harness: &Variables) -> Result<SetEnv> {
             Value::Scalar(_) | Value::Mapping(_) => "",
         };
         bail!(
-            "the setting `{key}` is {value}, not a table of variables' values such as \
-             `{{ RUST_LOG = \"info\" }}`{pass}"
+            "the setting `{key}` is {value}, not a mapping of variables' values such as \
+             `RUST_LOG: info`{pass}"
         );
     };
     let entries = table

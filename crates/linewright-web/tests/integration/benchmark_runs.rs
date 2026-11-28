@@ -9,7 +9,7 @@ use super::benchmarks::{BOARD_TASKS, edit_form, saved_regions, with_benchmarks};
 use super::*;
 
 /// The files of a configuration setting the model.
-const HAIKU: &[(&str, &str)] = &[("config.toml", "model = \"haiku\"\n")];
+const HAIKU: &[(&str, &str)] = &[("config.yaml", "model: haiku\n")];
 
 /// Keeps through the back door, as `lw benchmark-run launch` leaves it,
 /// benchmark run `id` on the benchmark `board`, 1, of [`with_benchmarks`]'s
@@ -2375,16 +2375,16 @@ async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benc
         files
     };
     assert_eq!(files("1"), Vec::<String>::new());
-    assert_eq!(files("2"), ["briefs/prompts/design.md", "config.toml"]);
+    assert_eq!(files("2"), ["briefs/prompts/design.md", "config.yaml"]);
     assert_eq!(
-        std::fs::read_to_string(kept.join("2/config.toml")).unwrap(),
-        "model = \"haiku\"\nsession-timeout = \"30m\"\n"
+        std::fs::read_to_string(kept.join("2/config.yaml")).unwrap(),
+        "model: haiku\nsession-timeout: 30m\n"
     );
     assert_eq!(
         std::fs::read_to_string(kept.join("2/briefs/prompts/design.md")).unwrap(),
         design
     );
-    assert_eq!(files("3"), ["config.toml"]);
+    assert_eq!(files("3"), ["config.yaml"]);
     let html = pages.page("/benchmark-runs/1").await;
     let heads: Vec<String> = select(&html, "#grid thead th")
         .into_iter()

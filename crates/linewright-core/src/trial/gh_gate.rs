@@ -88,7 +88,7 @@ impl Gate {
             io::Error::new(e.kind(), format!("listening on {}: {e}", socket.display()))
         })?;
         let config = dir.path().join(CONFIG);
-        let yaml = serde_yaml_ng::to_string(&serde_json::json!({ "http_unix_socket": socket }))
+        let yaml = serde_saphyr::to_string(&serde_json::json!({ "http_unix_socket": socket }))
             .map_err(io::Error::other)?;
         std::fs::write(&config, yaml)
             .map_err(|e| io::Error::new(e.kind(), format!("writing {}: {e}", config.display())))?;
@@ -579,7 +579,7 @@ mod tests {
     async fn ask(gate: &Gate, request: Request<Bytes>) -> (StatusCode, HeaderMap, Bytes) {
         let yaml = std::fs::read_to_string(gate.config().path().join("config.yml"))
             .unwrap_or_else(|e| panic!("reading the configuration: {e}"));
-        let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&yaml).unwrap();
+        let yaml: serde_json::Value = serde_saphyr::from_str(&yaml).unwrap();
         let socket = PathBuf::from(yaml["http_unix_socket"].as_str().unwrap());
         let stream = tokio::net::UnixStream::connect(&socket)
             .await

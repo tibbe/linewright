@@ -207,7 +207,7 @@ pub struct SetEnv {
 }
 
 /// What sessions are given beyond what Linewright sets itself: the whole
-/// pipeline's, or what a stage's table adds to it.
+/// pipeline's, or what a stage's mapping adds to it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionEnv {
     pass: PassEnv,
@@ -381,7 +381,7 @@ impl SessionEnv {
         self.set.names()
     }
 
-    /// This and what a stage's table adds to it, the stage's value winning
+    /// This and what a stage's mapping adds to it, the stage's value winning
     /// for a name both set.
     #[must_use]
     pub fn and(&self, stage: &SessionEnv) -> SessionEnv {

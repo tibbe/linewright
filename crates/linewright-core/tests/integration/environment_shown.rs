@@ -105,7 +105,7 @@ async fn a_config_file_linewright_cannot_use_refuses_a_rebuild_even_from_the_sta
         .await;
     let refused_from_the_start = unusable_from_the_start.rebuild();
 
-    let reason = "`.linewright/config.toml` cannot be used, which holds the builds";
+    let reason = "`.linewright/config.yaml` cannot be used, which holds the builds";
     assert_eq!(
         [none, refused, refused_from_the_start],
         [
