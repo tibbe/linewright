@@ -25,6 +25,7 @@ use crate::reconcile::WorkKind;
 use crate::runs::{RepoWorkDir, RunId};
 use crate::secrets;
 use crate::session_env::{PassEnv, SessionEnv, SetEnv};
+use crate::settings_file::{self, Value};
 use crate::spec_glob::SpecGlob;
 use crate::task::TaskStage;
 use crate::variable_names::{self, VariableNames};
@@ -792,10 +793,10 @@ fn table_keys(table: &str) -> Vec<&'static str> {
 
 /// `value`, of the table of settings `table`, as each setting it sets by
 /// its name, `table.key`, and the text its flag takes.
-fn settings_table(table: &str, value: toml::Value) -> Result<Vec<(String, String)>> {
+fn settings_table(table: &str, value: Value) -> Result<Vec<(String, String)>> {
     let keys = table_keys(table);
     let holds = format!("`{}`", keys.join("`, `"));
-    let toml::Value::Table(entries) = value else {
+    let Value::Mapping(entries) = value else {
         let maintenance = if table == SETUP {
             format!("; the command each session starts with is `{MAINTENANCE}`")
         } else {
@@ -1629,7 +1630,7 @@ fn repository_setting(key: &str, at: &str, holds: &str) -> Result<RepositorySett
 fn set(
     table: &mut StageTable,
     setting: StageSetting,
-    value: toml::Value,
+    value: Value,
     harness: &Variables,
 ) -> Result<()> {
     match setting {
@@ -1656,7 +1657,7 @@ fn set(
 pub(crate) fn set_session(
     settings: &mut Partial,
     setting: RepositorySetting,
-    value: toml::Value,
+    value: Value,
 ) -> Result<()> {
     let text = |given| setting_value(setting.name(), Text::Value, given);
     match setting {
@@ -1670,9 +1671,8 @@ pub(crate) fn set_session(
 }
 
 fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSettings> {
-    let table: toml::Table = text
-        .parse()
-        .with_context(|| format!("parsing {}", path.display()))?;
+    let table =
+        settings_file::parse(text).with_context(|| format!("parsing {}", path.display()))?;
     let mut settings = FileSettings {
         path: path.to_path_buf(),
         top: BTreeMap::new(),
@@ -1716,7 +1716,7 @@ impl RepoSettings {
     /// The repository's `.linewright/config.toml`. An error names the key
     /// at fault, and says so when the key is the operator's.
     pub fn parse(file: &str) -> Result<RepoSettings> {
-        let keys: toml::Table = file.parse().context("it does not parse")?;
+        let keys = settings_file::parse(file).context("it does not parse")?;
         let mut top = Partial::default();
         let mut pipeline = PipelineSettings::default();
         let mut stages = BTreeMap::new();
@@ -1752,7 +1752,7 @@ impl RepoSettings {
 /// `effort` and `session-timeout` (`docs/specs/benchmarks.md`,
 /// Configurations). An error names the key at fault.
 pub fn configuration_settings(file: &str) -> Result<Partial> {
-    let keys: toml::Table = file.parse().context("it does not parse")?;
+    let keys = settings_file::parse(file).context("it does not parse")?;
     let mut settings = Partial::default();
     for (key, value) in keys {
         let setting = repository_setting(
@@ -1768,10 +1768,10 @@ pub fn configuration_settings(file: &str) -> Result<Partial> {
 /// `[stage.NAME]` tables, each a `Table` whose keys `set` sets, given the
 /// table, the key, its value and the table's name. An error names the table.
 fn stage_tables<Table: Default>(
-    stages: toml::Value,
-    set: impl Fn(&mut Table, &str, toml::Value, &str) -> Result<()>,
+    stages: Value,
+    set: impl Fn(&mut Table, &str, Value, &str) -> Result<()>,
 ) -> Result<BTreeMap<StageKey, Table>> {
-    let toml::Value::Table(stages) = stages else {
+    let Value::Mapping(stages) = stages else {
         bail!("`{STAGE}` is {stages}, not a table of stages such as `[{STAGE}.implement]`");
     };
     stages
@@ -1779,7 +1779,7 @@ fn stage_tables<Table: Default>(
         .map(|(name, table)| {
             let at = format!("`[{STAGE}.{name}]`");
             let stage: StageKey = name.parse().map_err(|e| anyhow!("{at}: {e}"))?;
-            let toml::Value::Table(table) = table else {
+            let Value::Mapping(table) = table else {
                 bail!("{at} is {table}, not a table");
             };
             let mut parsed = Table::default();
@@ -1806,26 +1806,20 @@ fn session_timeout(text: &str) -> Result<Duration> {
 
 /// `value`, of the setting `key` with form `form`, as the text its flag
 /// takes.
-fn setting_value(key: &str, form: Text, value: toml::Value) -> Result<String> {
+fn setting_value(key: &str, form: Text, value: Value) -> Result<String> {
     Ok(match (form, value) {
-        (_, toml::Value::String(s)) => s,
-        (_, toml::Value::Integer(i)) => i.to_string(),
-        (_, toml::Value::Boolean(b)) => b.to_string(),
-        (Text::List { holds }, toml::Value::Array(entries)) => entries
+        (_, Value::Scalar(text)) => text,
+        (Text::List { holds }, Value::List(entries)) => entries
             .into_iter()
-            .map(|entry| match entry.as_str() {
-                Some(entry) if !entry.is_empty() && !entry.contains(',') => Ok(entry.to_string()),
-                Some(_) | None => bail!("the setting `{key}` holds {entry}, not {holds}"),
+            .map(|entry| match entry {
+                Value::Scalar(entry) if !entry.is_empty() && !entry.contains(',') => Ok(entry),
+                entry @ (Value::Scalar(_) | Value::List(_) | Value::Mapping(_)) => {
+                    bail!("the setting `{key}` holds {entry}, not {holds}")
+                }
             })
             .collect::<Result<Vec<_>>>()?
             .join(","),
-        (
-            Text::Value | Text::List { .. },
-            other @ (toml::Value::Float(_)
-            | toml::Value::Datetime(_)
-            | toml::Value::Array(_)
-            | toml::Value::Table(_)),
-        ) => {
+        (Text::Value | Text::List { .. }, other @ (Value::List(_) | Value::Mapping(_))) => {
             bail!("the setting `{key}` is {other}, not a string, number or boolean")
         }
     })
@@ -1833,16 +1827,11 @@ fn setting_value(key: &str, form: Text, value: toml::Value) -> Result<String> {
 
 /// `value`, of the table setting `key`, `session-env`, as the values it
 /// sets. The error for an array points to `session-pass-env`.
-fn set_env(key: &str, value: toml::Value, harness: &Variables) -> Result<SetEnv> {
-    let toml::Value::Table(table) = value else {
+fn set_env(key: &str, value: Value, harness: &Variables) -> Result<SetEnv> {
+    let Value::Mapping(table) = value else {
         let pass = match value {
-            toml::Value::Array(_) => "; `session-pass-env` names variables to pass",
-            toml::Value::String(_)
-            | toml::Value::Integer(_)
-            | toml::Value::Float(_)
-            | toml::Value::Boolean(_)
-            | toml::Value::Datetime(_)
-            | toml::Value::Table(_) => "",
+            Value::List(_) => "; `session-pass-env` names variables to pass",
+            Value::Scalar(_) | Value::Mapping(_) => "",
         };
         bail!(
             "the setting `{key}` is {value}, not a table of variables' values such as \
@@ -1852,13 +1841,8 @@ fn set_env(key: &str, value: toml::Value, harness: &Variables) -> Result<SetEnv>
     let entries = table
         .into_iter()
         .map(|(name, entry)| match entry {
-            toml::Value::String(text) => Ok((name, text)),
-            other @ (toml::Value::Integer(_)
-            | toml::Value::Float(_)
-            | toml::Value::Boolean(_)
-            | toml::Value::Datetime(_)
-            | toml::Value::Array(_)
-            | toml::Value::Table(_)) => {
+            Value::Scalar(text) => Ok((name, text)),
+            other @ (Value::List(_) | Value::Mapping(_)) => {
                 bail!("the setting `{key}` sets `{name}` to {other}, not a string")
             }
         })

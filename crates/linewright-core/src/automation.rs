@@ -13,6 +13,7 @@ use crate::config;
 use crate::database::{Database, parse_time, time_text};
 use crate::domain::Timestamp;
 use crate::repo_files;
+use crate::settings_file::Value;
 use crate::store::Store;
 use crate::work_settings::{MAINTENANCE, Partial, RepositorySetting, SETUP};
 use crate::workflow_run::{Filters, null_as_default};
@@ -329,7 +330,7 @@ struct FrontMatter {
     on: On,
     max_issues: Option<u32>,
     #[serde(flatten)]
-    session: BTreeMap<String, serde_yaml_ng::Value>,
+    session: BTreeMap<String, Option<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -375,8 +376,9 @@ pub fn parse(name: &AutomationName, text: &str) -> Result<Automation> {
                 RepositorySetting::keys()
             );
         };
-        let value = toml::Value::try_from(value)
-            .map_err(|e| anyhow!("the setting `{key}` is not a string, number or boolean: {e}"))?;
+        let Some(value) = value else {
+            bail!("the setting `{key}` has no value: it is a string, number or boolean");
+        };
         config::set_session(&mut session, setting, value)?;
     }
     Ok(Automation {

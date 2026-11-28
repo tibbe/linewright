@@ -1312,6 +1312,16 @@ fn session_env_takes_its_values_as_written() {
 }
 
 #[test_log::test]
+fn session_env_takes_a_number_or_a_boolean_as_its_text() {
+    let config = resolve(&[], &[], Some("session-env = { DEBUG = 1, CI = true }\n")).unwrap();
+
+    assert_eq!(
+        config.session_env,
+        session_env(&[], &[("CI", "true"), ("DEBUG", "1")])
+    );
+}
+
+#[test_log::test]
 fn session_env_has_no_environment_variable() {
     let config = resolve(&[], &[("LINEWRIGHT_SESSION_ENV", "A=1")], None).unwrap();
 
@@ -1348,9 +1358,12 @@ fn a_mistake_in_session_env_in_the_file_is_an_error_naming_the_file_and_the_sett
         ("session-env = { \"A=B\" = \"1\" }\n", "`=`"),
         ("session-env = { A = \"x\\u0000y\" }\n", "NUL"),
         ("session-env = { \"A\\u0000\" = \"y\" }\n", "NUL"),
-        ("session-env = { A = 1 }\n", "string"),
+        ("session-env = { A = [\"1\"] }\n", "string"),
         ("session-env = \"A=1\"\n", "`session-env`"),
-        ("[stage.implement]\nsession-env = { A = 1 }\n", "string"),
+        (
+            "[stage.implement]\nsession-env = { A = [\"1\"] }\n",
+            "string",
+        ),
         (
             "[stage.implement]\nsession-env = [\"A\"]\n",
             "`session-pass-env`",
@@ -2142,6 +2155,23 @@ fn maintenance_in_a_stages_table_or_front_matter_is_an_error_naming_it_the_whole
         assert!(error.contains("`maintenance`"), "{error}");
         assert!(error.contains("whole pipeline's"), "{error}");
     }
+}
+
+#[test_log::test]
+fn a_session_setting_with_no_value_in_front_matter_is_an_error_naming_it() {
+    let error = format!(
+        "{:#}",
+        automation::parse(
+            &"weekly.md".parse().unwrap(),
+            "---\non:\n  schedule: \"0 9 * * 1\"\nmodel:\n---\nLook around.\n",
+        )
+        .unwrap_err()
+    );
+
+    assert!(
+        error.contains("the setting `model` has no value"),
+        "{error}"
+    );
 }
 
 #[test_log::test]
