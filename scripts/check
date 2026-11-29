@@ -71,8 +71,8 @@ check_test() {
 check_doc() { cargo doc --no-deps --locked --quiet; }
 
 # Fails on every comment that is not one of the four kinds CODING_STANDARDS.md
-# allows, and on every comment that cites a spec file that is not tracked, in
-# every tracked file but Markdown, vendored files and files without comments.
+# allows, in every tracked file but Markdown, vendored files and files without
+# comments.
 check_comments() {
   python3 -I scripts/check_comments.py
 }

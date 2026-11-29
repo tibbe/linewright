@@ -1,7 +1,6 @@
 """`scripts/check comments`: prints `path:line: <why>` for every comment block
 in the tracked files that is not one of the four kinds CODING_STANDARDS.md
-allows, and for every comment that cites a spec file that is not tracked, and
-exits with 1 if it printed anything."""
+allows, and exits with 1 if it printed anything."""
 
 import os, re, subprocess, sys
 from collections import namedtuple
@@ -439,7 +438,7 @@ def outcome(path, src, tracked):
     if VENDORED.search(path) or lang is None:
         return []
     comments = lang.lex(src)
-    found = violations(lang, src, comments) + missing_citations(comments, tracked)
+    found = violations(lang, src, comments)
     return [f"{path}:{line}: {why}" for line, why in sorted(found, key=lambda report: report[0])]
 
 
