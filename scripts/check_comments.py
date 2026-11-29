@@ -6,8 +6,8 @@ exits with 1 if it printed anything."""
 import os, re, subprocess, sys
 from collections import namedtuple
 
-VENDORED_OR_MODEL = re.compile(
-    r"^quint/|^crates/linewright-web/assets/(htmx\.min|hx-sse)\.js$|^styles/daisyui(-theme)?\.mjs$"
+VENDORED = re.compile(
+    r"^crates/linewright-web/assets/(htmx\.min|hx-sse)\.js$|^styles/daisyui(-theme)?\.mjs$"
 )
 LINK = re.compile(r"https?://")
 LICENSE = re.compile(r"@license|SPDX-License-Identifier")
@@ -436,7 +436,7 @@ def outcome(path, src, tracked):
     """What the check reports for the file at `path` holding `src`, in a
     repository that tracks the paths in `tracked`."""
     lang = language(path, src)
-    if VENDORED_OR_MODEL.search(path) or lang is None:
+    if VENDORED.search(path) or lang is None:
         return []
     comments = lang.lex(src)
     found = violations(lang, src, comments) + missing_citations(comments, tracked)

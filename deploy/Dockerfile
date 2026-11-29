@@ -16,11 +16,9 @@ RUN npm ci --no-audit --no-fund \
 
 FROM debian:trixie-slim AS check-tools
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl npm \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,source=scripts/install,target=/src/scripts/install \
-    --mount=type=bind,source=quint/package.json,target=/src/quint/package.json \
-    --mount=type=bind,source=quint/package-lock.json,target=/src/quint/package-lock.json \
     PREFIX=/opt/check-tools /src/scripts/install
 
 FROM runtime

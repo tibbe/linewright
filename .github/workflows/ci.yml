@@ -47,13 +47,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: scripts/check comments
 
-  model:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: scripts/check model-tables model-quotes model-coverage
-
   clippy:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -127,7 +120,7 @@ jobs:
             echo "base-image=$(changed Dockerfile .dockerignore rust-toolchain.toml \
               $workflows/base-image.yml $workflows/release.yml $workflows/ci.yml)"
             echo "deploy-images=$(changed Dockerfile .dockerignore rust-toolchain.toml \
-              linewright.yaml deploy scripts/install quint/package.json quint/package-lock.json \
+              linewright.yaml deploy scripts/install \
               $workflows/deploy-images.yml $workflows/docker.yml $workflows/ci.yml)"
             echo "binaries=$(changed Cargo.toml 'crates/*/Cargo.toml' Cargo.lock rust-toolchain.toml \
               $workflows/binaries.yml $workflows/release.yml $workflows/ci.yml)"

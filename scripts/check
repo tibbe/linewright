@@ -70,141 +70,11 @@ check_test() {
 }
 check_doc() { cargo doc --no-deps --locked --quiet; }
 
-# Quint, run from a scratch directory: Apalache writes its output under the
-# directory it runs in:
-# https://apalache-mc.org/docs/apalache/running.html#4-detailed-output
-quint() {
-  local tmp status
-  need quint || return 1
-  tmp="$(mktemp -d)"
-  (cd "$tmp" && command quint "$@")
-  status=$?
-  rm -rf "$tmp"
-  return "$status"
-}
-
-models="pipeline cut spec_change pull_request"
-model_args=()
-
-# Checks the definition `name` of the model in `file`, by its kind: a
-# scenario (`run`) with `quint test`, a `temporal` property with TLC, and any
-# other definition as an invariant with TLC. A row's witness
-# (`rowNUnreached`) holds when TLC finds a state that violates it, where the
-# row is the first that holds. S6_noFlap is checked from `initFlaps`.
-check_property() {
-  local file=$1 name=$2 args output
-  if grep -qE "^\s*run $name\b" "$file"; then
-    quint test --max-samples 100 --match "^$name\$" "$file"
-    return
-  elif grep -qE "^\s*temporal $name\b" quint/*.qnt; then
-    args=(--temporal="$name")
-  elif grep -qE "^\s*(pure )?val $name\b" quint/*.qnt; then
-    args=(--invariant="$name")
-  else
-    echo "$(basename "$file"): no scenario, temporal property or invariant $name"
-    return 1
-  fi
-  if [ "$name" = S6_noFlap ]; then
-    args+=(--init=initFlaps)
-  fi
-  if [[ $name =~ ^row([0-9]+)Unreached$ ]]; then
-    output="$(quint verify --backend=tlc "${args[@]}" "$file" 2>&1)"
-    if ! grep -q '^\[violation\]' <<<"$output"; then
-      echo "$output"
-      echo "$(basename "$file"): no state where row ${BASH_REMATCH[1]} is the first that holds"
-      return 1
-    fi
-    return
-  fi
-  quint verify --backend=tlc "${args[@]}" "$file"
-}
-
-# Every check of the model in `file`: its scenarios, then TLC over its
-# invariants, S6's flaps and its temporal properties; for Working a pull
-# request, a witness for each row instead of scenarios.
-check_one_model() {
-  local file=$1 status=0 row
-  if [ "$(basename "$file")" = pull_request.qnt ]; then
-    check_property "$file" invariants || status=1
-    quint verify --backend=tlc --temporal=crashSafety,progress "$file" || status=1
-    for row in $(seq 0 14); do
-      check_property "$file" "row${row}Unreached" || status=1
-    done
-  else
-    quint test --max-samples 100 "$file" || status=1
-    check_property "$file" invariants || status=1
-    check_property "$file" S6_noFlap || status=1
-    quint verify --backend=tlc --temporal=S5_crashSafety,S6_progress "$file" || status=1
-  fi
-  return "$status"
-}
-
-# The checks of every model short of S6's flaps and the temporal properties:
-# its scenarios, its invariants and, for Working a pull request, each row's
-# witness.
-check_model-quick() {
-  local name file status=0 row
-  for name in $models; do
-    file="$PWD/quint/$name.qnt"
-    if [ "$name" = pull_request ]; then
-      for row in $(seq 0 14); do
-        check_property "$file" "row${row}Unreached" || status=1
-      done
-    else
-      quint test --max-samples 100 "$file" || status=1
-    fi
-    check_property "$file" invariants || status=1
-  done
-  return "$status"
-}
-
-# Fails where what a spec-table directive in the model generates is not what
-# the spec's table reads now, on a `when_`, `does_` or `result_` definition a
-# table needs and the model lacks, and on one no table needs
-# (`scripts/model_tables.py` describes the directives).
-check_model-tables() {
-  python3 -I -B scripts/model_tables.py --check
-}
-
-# Fails on a clause the model's comments quote that is not in the spec. A
-# quote may elide with "...", and leave out the spec's parenthetical links and
-# code. Whitespace and Markdown's emphasis, code and links are not compared.
-check_model-quotes() {
-  python3 -I -B scripts/check_model.py quotes
-}
-
-# Fails on a sentence of a section the model says it encodes in full that the
-# model does not quote, and on a table in one without a spec-table directive.
-check_model-coverage() {
-  python3 -I -B scripts/check_model.py coverage
-}
-
 # Fails on every comment that is not one of the four kinds CODING_STANDARDS.md
 # allows, and on every comment that cites a spec file that is not tracked, in
-# every tracked file but Markdown, the spec's model, vendored files and files
-# without comments.
+# every tracked file but Markdown, vendored files and files without comments.
 check_comments() {
   python3 -I scripts/check_comments.py
-}
-
-# Every model, or only the model and definitions named after `model`.
-check_model() {
-  local name status=0 file
-  if [ ${#model_args[@]} -eq 0 ]; then
-    for name in $models; do
-      check_one_model "$PWD/quint/$name.qnt" || status=1
-    done
-    return "$status"
-  fi
-  file="$PWD/quint/${model_args[0]}.qnt"
-  if [ ${#model_args[@]} -eq 1 ]; then
-    check_one_model "$file"
-    return
-  fi
-  for name in "${model_args[@]:1}"; do
-    check_property "$file" "$name" || status=1
-  done
-  return "$status"
 }
 
 # Runs the way `way` to `operation` (copy or remove) the tree `tree` once,
@@ -282,19 +152,15 @@ check_bench() {
   )
 }
 
-stages=("fmt markdown compose css comments model-tables model-quotes model-coverage" "clippy" "test doc")
-named_only="model-quick model bench"
+stages=("fmt markdown compose css comments" "clippy" "test doc")
+named_only="bench"
 stylesheet=crates/linewright-web/assets/linewright.css
 
 usage() {
   echo "usage: scripts/check [NAME...]"
-  echo "       scripts/check model MODEL [DEFINITION...]"
   echo "Runs every check CI runs, or only the named ones: ${stages[*]} $named_only."
   echo "Without names it leaves out: $named_only."
   echo "It changes nothing: scripts/fix applies the fixes the checks name."
-  echo "With a model ($models),"
-  echo "it checks only that model, or only its named scenarios, invariants and"
-  echo "temporal properties."
   echo "bench times Linewright's copy and removal of a tree against the known ways,"
   echo "on the filesystem of BENCH_DIR (default TMPDIR), on the tree BENCH_TREE or a"
   echo "generated one. It needs hyperfine and takes minutes."
@@ -303,15 +169,6 @@ usage() {
 if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
   usage
   exit 0
-fi
-if [ "${1:-}" = model ] && [ $# -gt 1 ]; then
-  if [[ " $models " != *" $2 "* ]]; then
-    echo "scripts/check model: no model $2; the models are: $models" >&2
-    exit 2
-  fi
-  shift
-  model_args=("$@")
-  set -- model
 fi
 if [ $# -gt 0 ]; then
   for name in "$@"; do
