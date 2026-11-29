@@ -195,10 +195,9 @@ fn what_only_looks_like_a_comment_inside_a_string_passes() {
 }
 
 #[test_log::test]
-fn the_model_vendored_files_and_files_without_comments_are_not_checked() {
+fn vendored_files_and_files_without_comments_are_not_checked() {
     assert_eq!(
         reports(&[
-            ("quint/x.qnt", "// Narrates.\n"),
             ("crates/linewright-web/assets/htmx.min.js", "// Narrates.\n"),
             ("styles/daisyui.mjs", "// Narrates.\n"),
             ("README.md", "<!-- Narrates. -->\n"),
