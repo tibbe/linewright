@@ -1,14 +1,16 @@
 # Tuning the briefs
 
-Each stage's agent works from a brief in [`briefs/`](../briefs/): the skills in
-`plugin/`, the prompts in `prompts/`, and Linewright's wording of what it fills
-into the prompts' placeholders in `parts/` and `outputs/`, as its README
-describes. A `--briefs` directory is laid out as `briefs/` is, such as
+Each stage's agent works from a brief in
+[`briefs/`](../crates/linewright-core/briefs/): the skills in `plugin/`, the
+prompts in `prompts/`, and Linewright's wording of what it fills into the
+prompts' placeholders in `parts/` and `outputs/`, as its README describes. A
+`--briefs` directory is laid out as `briefs/` is, such as
 `prompts/implement.md`, `parts/result-no-json.md` and
 `plugin/skills/tdd/SKILL.md`, and holds only the files it changes: the rest are
 Linewright's own. A file under `results/`, or any other file that is not one of
 Linewright's own under those four directories, is an error, so a change to a
-result schema is tried by editing `briefs/results/` and rebuilding.
+result schema is tried by editing `crates/linewright-core/briefs/results/` and
+rebuilding.
 
 A change to a file's placeholders, which Linewright refuses unless the code
 changes with it, is a change to the spec (`docs/specs/runs.md`, "Contract").

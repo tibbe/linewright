@@ -149,7 +149,7 @@ Keep it quick when nothing has changed: every session runs it.
 
 `briefs` names a directory of your own versions of the files of the briefs
 Linewright sends sessions, laid out as Linewright's own
-[`briefs/`](../briefs/), such as `prompts/implement.md`,
+[`briefs/`](../crates/linewright-core/briefs/), such as `prompts/implement.md`,
 `parts/result-no-json.md` or `plugin/skills/tdd/SKILL.md`. Each file in it is
 taken in place of Linewright's, and the rest stay Linewright's. It may hold any
 file under `prompts/`, `parts/`, `outputs/` and `plugin/`, but not the result

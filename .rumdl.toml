@@ -9,7 +9,8 @@ code-blocks = false
 reflow = true
 
 [per-file-ignores]
-"briefs/prompts/**" = ["MD013"]
-"briefs/parts/**" = ["MD013"]
-"briefs/outputs/**" = ["MD013"]
-"briefs/plugin/skills/**" = ["MD013"]
+"crates/linewright-core/briefs/prompts/**" = ["MD013"]
+"crates/linewright-core/briefs/parts/**" = ["MD013"]
+"crates/linewright-core/briefs/outputs/**" = ["MD013"]
+"crates/linewright-core/briefs/plugin/skills/**" = ["MD013"]
+"docs/specs/prompts/**" = ["MD013"]

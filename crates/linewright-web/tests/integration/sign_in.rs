@@ -460,16 +460,14 @@ async fn sign_in_offers_google_then_github_as_daisyuis_login_buttons() {
     let svg = src
         .strip_prefix("data:image/svg+xml,")
         .unwrap_or_else(|| panic!("{src}"));
-    let spec_g = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/specs/assets/google-g.svg"
-    ))
-    .unwrap();
+    let google_g =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/google-g.svg"))
+            .unwrap();
     assert_eq!(
         percent_encoding::percent_decode_str(svg)
             .decode_utf8()
             .unwrap(),
-        spec_g.trim()
+        google_g.trim()
     );
     let github = select(&sign_in.html, "form[action='/auth/github'] button")[0];
     assert!(

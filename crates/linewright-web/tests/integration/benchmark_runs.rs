@@ -1689,13 +1689,13 @@ async fn the_benchmark_run_pages_stream_sends_the_benchmark_run_as_it_changes() 
 
 /// Linewright's own text of the brief's file `prompts/design.md`, which a
 /// session gets as it is written.
-const DESIGN: &str = include_str!("../../../../briefs/prompts/design.md");
+const DESIGN: &str = include_str!("../../../linewright-core/briefs/prompts/design.md");
 
 /// Linewright's own text of the brief's file `prompts/implement.md`.
-const IMPLEMENT: &str = include_str!("../../../../briefs/prompts/implement.md");
+const IMPLEMENT: &str = include_str!("../../../linewright-core/briefs/prompts/implement.md");
 
 /// Linewright's own text of the brief's file `prompts/fix-ci.md`.
-const FIX_CI: &str = include_str!("../../../../briefs/prompts/fix-ci.md");
+const FIX_CI: &str = include_str!("../../../linewright-core/briefs/prompts/fix-ci.md");
 
 /// A configuration of the New benchmark run dialog but `as-is`, as a reader
 /// meets it: its name, model, effort and session-timeout, and each file of
@@ -2040,7 +2040,7 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     );
     assert_eq!(
         texts["plugin/skills/tdd/SKILL.md"],
-        include_str!("../../../../briefs/plugin/skills/tdd/SKILL.md")
+        include_str!("../../../linewright-core/briefs/plugin/skills/tdd/SKILL.md")
     );
 }
 

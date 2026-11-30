@@ -67,6 +67,7 @@ mod secrets;
 mod sent_back;
 mod session_clone;
 mod session_end;
+mod spec_check;
 mod startup;
 mod status;
 mod store;

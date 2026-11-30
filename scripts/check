@@ -71,10 +71,21 @@ check_test() {
 check_doc() { cargo doc --no-deps --locked --quiet; }
 
 # Fails on every comment that is not one of the four kinds CODING_STANDARDS.md
-# allows, and on every comment that cites a spec file that is not tracked, in
-# every tracked file but Markdown, vendored files and files without comments.
+# allows, and on every comment that cites the spec, in every tracked file but
+# Markdown, vendored files and files without comments.
 check_comments() {
   python3 -I scripts/check_comments.py
+}
+
+# Fails on every line outside Markdown that reaches the spec by a path relative
+# to it, and on every line of the image's build that names the spec: the code
+# builds and tests from its own copies of the spec's files, so that a spec
+# change passes every check on its own.
+check_spec() {
+  local status=0
+  git grep -n -E '(\.\./)+(docs/specs/|GLOSSARY\.md)' -- ':!*.md' && status=1
+  git grep -n -E 'docs/specs|GLOSSARY\.md' -- Dockerfile .dockerignore && status=1
+  return "$status"
 }
 
 # Runs the way `way` to `operation` (copy or remove) the tree `tree` once,
@@ -152,7 +163,7 @@ check_bench() {
   )
 }
 
-stages=("fmt markdown compose css comments" "clippy" "test doc")
+stages=("fmt markdown compose css comments spec" "clippy" "test doc")
 named_only="bench"
 stylesheet=crates/linewright-web/assets/linewright.css
 

@@ -1,13 +1,19 @@
 //! `scripts/check comments`: every comment is one of the four kinds
-//! `CODING_STANDARDS.md` allows, and cites no spec file that is not tracked.
+//! `CODING_STANDARDS.md` allows, and none cites the spec.
 
 use std::path::Path;
 use std::process::Command;
 
 /// What `scripts/check comments` reports on a repository that tracks
 /// `files`, each a path and its content: one line per comment block or file
-/// it fails, and per spec file that a comment cites and that is not tracked.
+/// it fails, and per comment that cites the spec.
 fn reports(files: &[(&str, &str)]) -> Vec<String> {
+    reports_of("comments", files)
+}
+
+/// What `scripts/check CHECK` reports on a repository that tracks `files`,
+/// each a path and its content: every line it prints but its verdict.
+pub(crate) fn reports_of(check: &str, files: &[(&str, &str)]) -> Vec<String> {
     let tree = tempfile::tempdir().unwrap();
     let dir = tree.path();
     git(dir, &["init", "--quiet"]);
@@ -30,7 +36,7 @@ fn reports(files: &[(&str, &str)]) -> Vec<String> {
         .unwrap();
     }
     let output = Command::new("bash")
-        .args([dir.join("scripts/check").as_os_str(), "comments".as_ref()])
+        .args([dir.join("scripts/check").as_os_str(), check.as_ref()])
         .output()
         .unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -208,19 +214,20 @@ fn vendored_files_and_files_without_comments_are_not_checked() {
 }
 
 #[test_log::test]
-fn a_comment_that_cites_a_spec_file_that_is_not_tracked_fails_at_the_citation() {
-    let rust = "/// Draws it (`docs/specs/gone.md`, Cards).\n\
+fn a_comment_that_cites_the_spec_fails_at_the_citation() {
+    let rust = "/// Draws it (`docs/specs/board.md`, Cards).\n\
                 fn f() {}\n\
-                /// Lists it ([Runs](docs/specs/runs.md#runs-1)), as\n\
-                /// [Tables](docs/specs/old/ui.md#tables) says.\n\
-                fn g() {}\n";
-    let template = "{# Cites `docs/specs/gone.md`, Cards. #}\n{% macro m() %}{% endmacro %}\n";
-    let script = "#!/bin/sh\nx=$'a\nb'\n# Cites docs/specs/gone.md and docs/specs/gone.md.\n";
-    let js = "/* One,\n * then docs/specs/gone.md. */\nf(); // docs/specs/runs.md\n";
+                /// Lists it, as\n\
+                /// [Tables](docs/specs/ui.md#tables) says.\n\
+                fn g() {}\n\
+                /// A lane (`GLOSSARY.md`, **Lane**).\n\
+                fn h() {}\n";
+    let template = "{# Cites `docs/specs/board.md`, Cards. #}\n{% macro m() %}{% endmacro %}\n";
+    let script = "#!/bin/sh\nx=$'a\nb'\n# Cites docs/specs/runs.md and docs/specs/runs.md.\n";
+    let js = "/* One,\n * then docs/specs/runs.md. */\nf(); // docs/specs/runs.md\n";
 
     assert_eq!(
         reports(&[
-            ("docs/specs/runs.md", "# Runs\n"),
             ("src/lib.rs", rust),
             ("templates/m.html", template),
             ("run", script),
@@ -228,19 +235,21 @@ fn a_comment_that_cites_a_spec_file_that_is_not_tracked_fails_at_the_citation() 
         ]),
         [
             format!("assets/app.js:1: {NOT_ALLOWED}"),
-            "assets/app.js:2: cites docs/specs/gone.md, which does not exist".to_string(),
+            "assets/app.js:2: cites the spec".to_string(),
             format!("assets/app.js:3: {NOT_ALLOWED}"),
+            "assets/app.js:3: cites the spec".to_string(),
             format!("run:4: {NOT_ALLOWED}"),
-            "run:4: cites docs/specs/gone.md, which does not exist".to_string(),
-            "src/lib.rs:1: cites docs/specs/gone.md, which does not exist".to_string(),
-            "src/lib.rs:4: cites docs/specs/old/ui.md, which does not exist".to_string(),
-            "templates/m.html:1: cites docs/specs/gone.md, which does not exist".to_string(),
+            "run:4: cites the spec".to_string(),
+            "src/lib.rs:1: cites the spec".to_string(),
+            "src/lib.rs:4: cites the spec".to_string(),
+            "src/lib.rs:6: cites the spec".to_string(),
+            "templates/m.html:1: cites the spec".to_string(),
         ]
     );
 }
 
 #[test_log::test]
-fn a_string_that_names_a_spec_file_that_is_not_tracked_passes() {
+fn a_string_that_names_a_spec_file_passes() {
     let rust = "fn f() -> &'static str {\n    \"docs/specs/invoices.md\"\n}\n";
 
     assert_eq!(reports(&[("src/f.rs", rust)]), Vec::<String>::new());

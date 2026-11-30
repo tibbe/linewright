@@ -698,7 +698,7 @@ async fn a_trial_removes_the_directory_of_one_a_signal_ended() {
 /// line `marker`.
 fn marked(path: &str, marker: &str) -> String {
     let own = linewright_core::testing::repository()
-        .join("briefs")
+        .join("crates/linewright-core/briefs")
         .join(path);
     let own =
         std::fs::read_to_string(&own).unwrap_or_else(|e| panic!("reading {}: {e}", own.display()));

@@ -1,7 +1,7 @@
 """`scripts/check comments`: prints `path:line: <why>` for every comment block
 in the tracked files that is not one of the four kinds CODING_STANDARDS.md
-allows, and for every comment that cites a spec file that is not tracked, and
-exits with 1 if it printed anything."""
+allows, and for every comment that cites the spec, and exits with 1 if it
+printed anything."""
 
 import os, re, subprocess, sys
 from collections import namedtuple
@@ -14,7 +14,7 @@ LICENSE = re.compile(r"@license|SPDX-License-Identifier")
 SHELLCHECK = re.compile(r"shellcheck disable=")
 SHELLCHECK_DIRECTIVE = re.compile(r"^\s*shellcheck (shell|source|source-path)=\S+\s*$")
 SHELLCHECK_REASON = re.compile(r"shellcheck disable=\S+\s+#\s*\S")
-SPEC_FILE = re.compile(r"(?<![\w/.-])docs/specs/[\w/.-]+?\.md\b")
+SPEC = re.compile(r"docs/specs/|GLOSSARY\.md")
 NOT_ALLOWED = "not a contract, a linked outside constraint, a directive or a license notice"
 
 
@@ -416,30 +416,24 @@ def violations(lang, src, comments):
     return found
 
 
-def missing_citations(comments, tracked):
-    """The line and the reason of each spec file that a comment in `comments`
-    cites and that is not in `tracked`, once per comment."""
+def citations(comments):
+    """The line and the reason of each comment in `comments` that cites the
+    spec, at its first citation."""
     found = []
     for comment in comments:
-        cited = set()
-        for m in SPEC_FILE.finditer(comment.text):
-            spec = m.group()
-            if spec in tracked or spec in cited:
-                continue
-            cited.add(spec)
-            line = comment.line + comment.text.count("\n", 0, m.start())
-            found.append((line, f"cites {spec}, which does not exist"))
+        m = SPEC.search(comment.text)
+        if m:
+            found.append((comment.line + comment.text.count("\n", 0, m.start()), "cites the spec"))
     return found
 
 
-def outcome(path, src, tracked):
-    """What the check reports for the file at `path` holding `src`, in a
-    repository that tracks the paths in `tracked`."""
+def outcome(path, src):
+    """What the check reports for the file at `path` holding `src`."""
     lang = language(path, src)
     if VENDORED.search(path) or lang is None:
         return []
     comments = lang.lex(src)
-    found = violations(lang, src, comments) + missing_citations(comments, tracked)
+    found = violations(lang, src, comments) + citations(comments)
     return [f"{path}:{line}: {why}" for line, why in sorted(found, key=lambda report: report[0])]
 
 
@@ -450,7 +444,7 @@ def main():
     for path in sorted(tracked):
         if not os.path.islink(path) and os.path.isfile(path):
             with open(path, encoding="utf-8", errors="replace") as file:
-                reports += outcome(path, file.read(), tracked)
+                reports += outcome(path, file.read())
     print("\n".join(reports), end="\n" if reports else "")
     sys.exit(1 if reports else 0)
 

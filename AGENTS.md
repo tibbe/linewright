@@ -18,8 +18,19 @@ The specs are in `docs/specs/`. `product.md` is the entry point: it says what
 Linewright is and links the rest.
 
 Write and change the specs with the `spec-writing` skill. Their supporting
-material, the files they name by path such as the briefs in `briefs/`, is part
-of what they decide, each in its own form rather than spec prose.
+material, the files they name by path, is part of what they decide, each in its
+own form rather than spec prose.
+
+Linewright's code never refers to a file in `docs/specs/`. Where it needs one
+of the spec's files, such as the store's schemas, it has its own copy, at the
+same path below the crate that uses it as the original has below
+`docs/specs/`. The change that implements a spec change brings the copies in
+step. So a spec change passes every check on its own, and Linewright's own
+deployment can implement it.
+
+Only the spec leads the code. The guides and `examples/` describe the product
+as it is, so they change with the code that makes them true, or after it, never
+before: a change that makes one of them wrong brings it in step.
 
 Keep the specs in step with user-visible behavior changes. Changes to specs
 require human approval. In an interactive session, a spec change ends at its
@@ -27,9 +38,9 @@ PR: Linewright implements it once it is merged.
 
 ## Briefs
 
-The briefs are what people write for Linewright's agents: the skills, the
-prompts, Linewright's own wording of what it fills into them, and the result
-schemas. All of it lives in `briefs/`. Edit it only in an interactive session.
+The briefs are Linewright's wording to its agents: the skills, the prompts,
+what it fills into them, and the result schemas. They are in
+`crates/linewright-core/briefs/`.
 
 ## Ownership
 

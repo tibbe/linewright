@@ -875,7 +875,9 @@ impl Serving {
 /// A `briefs` directory holding only the shipped file at `path` under
 /// `briefs/`, changed by `edit`.
 pub fn briefs_with(path: &str, edit: impl FnOnce(String) -> String) -> tempfile::TempDir {
-    let shipped = super::files::repository().join("briefs").join(path);
+    let shipped = super::files::repository()
+        .join("crates/linewright-core/briefs")
+        .join(path);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();

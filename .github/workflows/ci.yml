@@ -47,6 +47,13 @@ jobs:
       - uses: actions/checkout@v7
       - run: scripts/check comments
 
+  spec:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/check spec
+
   clippy:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
@@ -153,7 +160,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [fmt, markdown, compose, css, comments, clippy, test, doc, changes, base-image, deploy-images, binaries]
+    needs: [fmt, markdown, compose, css, comments, spec, clippy, test, doc, changes, base-image, deploy-images, binaries]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:

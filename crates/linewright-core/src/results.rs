@@ -793,27 +793,27 @@ impl ResultSchema {
         match self {
             ResultSchema::Triage => (
                 "triage.schema.json",
-                include_str!("../../../briefs/results/triage.schema.json"),
+                include_str!("../briefs/results/triage.schema.json"),
             ),
             ResultSchema::DesignIssue => (
                 "design-issue.schema.json",
-                include_str!("../../../briefs/results/design-issue.schema.json"),
+                include_str!("../briefs/results/design-issue.schema.json"),
             ),
             ResultSchema::Implement => (
                 "implement.schema.json",
-                include_str!("../../../briefs/results/implement.schema.json"),
+                include_str!("../briefs/results/implement.schema.json"),
             ),
             ResultSchema::PullRequest => (
                 "pull-request.schema.json",
-                include_str!("../../../briefs/results/pull-request.schema.json"),
+                include_str!("../briefs/results/pull-request.schema.json"),
             ),
             ResultSchema::Automation => (
                 "automation.schema.json",
-                include_str!("../../../briefs/results/automation.schema.json"),
+                include_str!("../briefs/results/automation.schema.json"),
             ),
             ResultSchema::Scorer => (
                 "scorer.schema.json",
-                include_str!("../../../briefs/results/scorer.schema.json"),
+                include_str!("../briefs/results/scorer.schema.json"),
             ),
         }
     }
@@ -822,7 +822,7 @@ impl ResultSchema {
 /// What every result schema shares, reached through their `$ref`s.
 const COMMON: (&str, &str) = (
     "common.schema.json",
-    include_str!("../../../briefs/results/common.schema.json"),
+    include_str!("../briefs/results/common.schema.json"),
 );
 
 /// Where the schemas are registered, so that their relative `$ref`s resolve

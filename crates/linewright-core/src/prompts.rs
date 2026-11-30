@@ -507,7 +507,7 @@ macro_rules! templates {
             path: $path,
             readers: $readers,
             ending: Ending::$ending,
-            shipped: include_str!(concat!("../../../briefs/", $path)),
+            shipped: include_str!(concat!("../briefs/", $path)),
         },)*];
 
         impl Templates {
