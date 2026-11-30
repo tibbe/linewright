@@ -448,27 +448,16 @@ async fn sign_in_offers_google_then_github_as_daisyuis_login_buttons() {
         google.html()
     );
     assert_eq!(text(google), "Sign in with Google");
-    let g = select_in(google, "img:first-child")[0];
+    let g = select_in(google, "svg:first-child")[0];
     assert_eq!(g.attr("data-logo"), Some("google"));
+    assert_eq!(g.attr("aria-hidden"), Some("true"));
     assert!(has_classes(g, &["size-4", "shrink-0"]), "{}", g.html());
-    assert_eq!(g.attr("alt"), Some(""));
-    assert_eq!(
-        (g.attr("width"), g.attr("height")),
-        (Some("16"), Some("16"))
-    );
-    let src = g.attr("src").unwrap_or_default();
-    let svg = src
-        .strip_prefix("data:image/svg+xml,")
-        .unwrap_or_else(|| panic!("{src}"));
+    assert_eq!(g.attr("viewBox"), Some("0 0 48 48"));
     let google_g =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/google-g.svg"))
             .unwrap();
-    assert_eq!(
-        percent_encoding::percent_decode_str(svg)
-            .decode_utf8()
-            .unwrap(),
-        google_g.trim()
-    );
+    let file = Html::parse_fragment(&google_g);
+    assert_eq!(g.inner_html(), select(&file, "svg")[0].inner_html());
     let github = select(&sign_in.html, "form[action='/auth/github'] button")[0];
     assert!(
         has_classes(
