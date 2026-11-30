@@ -160,8 +160,7 @@ fn board_shown(html: &Html) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The icon beside a card's number (`docs/specs/board.md`, Cards, Issue or
-/// pull request), and what a screen reader reads of it.
+/// The icon beside a card's number, and what a screen reader reads of it.
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
     Issue,
@@ -362,8 +361,8 @@ fn person_select(html: &Html) -> Vec<String> {
         .collect()
 }
 
-/// The Person filter (`docs/specs/board.md`, Filtering by person):
-/// alice, asked on #3, is party to it alone, and the maintainer, who opened
+/// The Person filter: alice, asked on #3, is party to it alone, and the
+/// maintainer, who opened
 /// #1, #2 and so #3, to all three. Linewright, who filed #4, is party to
 /// nothing.
 #[test_log::test(tokio::test)]
@@ -411,8 +410,7 @@ async fn the_board_narrowed_to_a_person_shows_their_cards_and_counts_the_whole_b
     assert_eq!(select(&html, "#board form, #people form").len(), 0);
 }
 
-/// A ticket's card matches whoever is party to its tracking issue
-/// (`docs/specs/board.md`, Filtering by person).
+/// A ticket's card matches whoever is party to its tracking issue.
 #[test_log::test(tokio::test)]
 async fn the_board_narrowed_to_a_tracking_issues_assignee_shows_its_lane() {
     let mut view = a_board();
@@ -437,8 +435,7 @@ async fn the_board_narrowed_to_a_tracking_issues_assignee_shows_its_lane() {
     assert_eq!(people, ["alice", "carol", "maintainer"]);
 }
 
-/// `docs/specs/board.md`, Filtering by person, The people: whoever is chosen is
-/// listed, though no card matches them.
+/// Whoever is chosen is listed, though no card matches them.
 #[test_log::test(tokio::test)]
 async fn a_chosen_person_no_card_matches_is_listed_and_chosen() {
     let pages = Pages::of(a_board()).await;
@@ -693,8 +690,8 @@ async fn the_board_shows_what_a_hover_shows_in_the_pages_tooltip_never_in_a_titl
     }
 }
 
-/// `docs/specs/board.md`, Board: the column heads are a row in
-/// `bg-base-100`, `h-8` tall, each name in `font-semibold`.
+/// The column heads are a row in `bg-base-100`, `h-8` tall, each name in
+/// `font-semibold`.
 #[test_log::test(tokio::test)]
 async fn the_column_heads_are_a_row_in_the_page_colour_with_each_name_in_semibold() {
     let pages = Pages::of(a_board()).await;
@@ -715,11 +712,11 @@ async fn the_column_heads_are_a_row_in_the_page_colour_with_each_name_in_semibol
     }
 }
 
-/// `docs/specs/board.md`, Board, Lanes: a lane is drawn as a card is, with
-/// `px-2` at its sides and `pb-2` at its foot, its columns and the cards in a
-/// column `gap-2` apart; its head is its top row in `bg-base-200`, at least
-/// `h-10` tall, with `pt-2` above its text in `font-semibold`, and no
-/// `card-title`; and its cards are `card-sm` cards in `bg-base-100`.
+/// A lane is drawn as a card is, with `px-2` at its sides and `pb-2` at its
+/// foot, its columns and the cards in a column `gap-2` apart; its head is its
+/// top row in `bg-base-200`, at least `h-10` tall, with `pt-2` above its text
+/// in `font-semibold`, and no `card-title`; and its cards are `card-sm` cards
+/// in `bg-base-100`.
 #[test_log::test(tokio::test)]
 async fn each_lane_is_drawn_as_a_card_and_its_cards_as_cards_in_the_page_colour() {
     let pages = Pages::of(a_board_with_a_finished_lane()).await;
@@ -775,14 +772,11 @@ fn icons(element: ElementRef) -> Vec<String> {
 /// it is a card of its own.
 const OFF_THE_BOARD: u64 = 9;
 
-/// `docs/specs/board.md`, Cards, Card status, and
-/// `docs/specs/design_system.md`, Status: waiting for a person shows as
-/// waiting, which is `warning`.
+/// Waiting for a person shows as waiting, which is `warning`.
 const WAITING_FOR_A_PERSON: &str = "[--tone:var(--color-warning)]";
 
-/// `docs/specs/board.md`, Lanes: a lane's head is its number and title, with
-/// its tickets closed of total and when it finished, and no status of its own
-/// (Out of scope); `docs/specs/board.md`, Board, Lanes: a bar in `bg-base-200`.
+/// A lane's head is a bar in `bg-base-200` with its number and title, its
+/// tickets closed of total and when it finished, and no status of its own.
 #[test_log::test(tokio::test)]
 async fn a_lane_head_shows_no_status_of_its_own() {
     let pages = Pages::of(a_board_with_a_finished_lane()).await;
@@ -804,16 +798,13 @@ async fn a_lane_head_shows_no_status_of_its_own() {
     }
 }
 
-/// `docs/specs/board.md`, Cards, Card status, and
-/// `docs/specs/design_system.md`, Status: paused or queued shows as
-/// paused, which is `base-content/60`.
+/// Paused or queued shows as paused, which is `base-content/60`.
 const PAUSED_OR_QUEUED: &str =
     "[--tone:color-mix(in_oklab,var(--color-base-content)_60%,transparent)]";
 
-/// `docs/specs/board.md`, Cards: a card shows its column, its line, the
-/// tone of its card status with that status's icon before its line, and
-/// the icon of an issue beside its number. The status's icon is in
-/// `base-content`.
+/// A card shows its column, its line, the tone of its card status with that
+/// status's icon before its line, and the icon of an issue beside its number.
+/// The status's icon is in `base-content`.
 #[test_log::test(tokio::test)]
 async fn a_card_paused_for_the_usage_limit_shows_its_column_line_tone_and_icons() {
     let claimed = assigned(ticket(1, "Do the thing"), &[LINEWRIGHT]);
@@ -848,8 +839,7 @@ async fn a_card_paused_for_the_usage_limit_shows_its_column_line_tone_and_icons(
     assert_no_status_by_colour_alone(&html);
 }
 
-/// `docs/specs/design_system.md`, Additional design tokens: secondary text is
-/// in `text-base-content/60`.
+/// Secondary text is in `text-base-content/60`.
 #[test_log::test(tokio::test)]
 async fn a_cards_line_under_its_title_is_in_secondary_text() {
     let pages = Pages::of(a_board()).await;
@@ -933,9 +923,8 @@ async fn a_board_whose_lanes_are_all_finished_shows_the_column_heads_and_one_clo
     assert_eq!(lanes, [Some("lane-1")]);
 }
 
-/// `docs/specs/board.md`, Cards, Its line: an issue in review names its
-/// pull request in its line by its number, after its icon, linking to it on
-/// GitHub.
+/// An issue in review names its pull request in its line by its number, after
+/// its icon, linking to it on GitHub.
 #[test_log::test(tokio::test)]
 async fn an_issue_in_review_links_its_pull_request_in_its_line() {
     let pages = Pages::of(view(
@@ -988,7 +977,7 @@ async fn a_merged_pull_request_of_linewrights_closing_no_issue_is_a_pull_request
     assert_eq!(
         head_icons,
         [(Some("git-pull-request"), Some("pull request"))],
-        "its lane's head has a pull request's icon (`docs/specs/board.md`, Lanes)"
+        "its lane's head has a pull request's icon"
     );
 }
 
@@ -1162,9 +1151,8 @@ async fn with_the_spec_lookback_shorter_than_the_done_window_what_finished_betwe
     web.stop().await;
 }
 
-/// `docs/specs/board.md`, Cards, What stops a pull request merging: a
-/// pull request Linewright opened and is not assigned to says "unassigned"
-/// on its own card.
+/// A pull request Linewright opened and is not assigned to says "unassigned" on
+/// its own card.
 #[test_log::test(tokio::test)]
 async fn a_pull_request_of_linewrights_it_is_not_assigned_to_says_unassigned_on_its_own_card() {
     let pages = Pages::of(view(
@@ -1178,11 +1166,10 @@ async fn a_pull_request_of_linewrights_it_is_not_assigned_to_says_unassigned_on_
     assert_eq!(shown, ["In review: Pull 5 #5 | unassigned"]);
 }
 
-/// `docs/specs/board.md`, Cards: a card's `card-title` holds its icon,
-/// then its title and its number, `gap-1` apart, at daisyUI's own gap from
-/// the icon; its line is `gap-1` under its `card-title`, its card status's
-/// icon `gap-1` before it, and a pull request's icon `gap-1` before its
-/// number in it.
+/// A card's `card-title` holds its icon, then its title and its number, `gap-1`
+/// apart, at daisyUI's own gap from the icon; its line is `gap-1` under its
+/// `card-title`, its card status's icon `gap-1` before it, and a pull request's
+/// icon `gap-1` before its number in it.
 #[test_log::test(tokio::test)]
 async fn a_card_holds_its_icon_title_number_and_line_their_gaps_apart() {
     let pages = Pages::of(view(
@@ -1240,9 +1227,8 @@ async fn a_card_holds_its_icon_title_number_and_line_their_gaps_apart() {
     assert_no_words_loose_in_a_flex(&html, "#board");
 }
 
-/// `docs/specs/board.md`, Lanes, A lane's head: its icon, title, number
-/// and rest are `gap-1` apart, its number in `font-normal`, and its rest
-/// starts with no space.
+/// Its icon, title, number and rest are `gap-1` apart, its number in
+/// `font-normal`, and its rest starts with no space.
 #[test_log::test(tokio::test)]
 async fn a_lane_heads_icon_title_number_and_rest_are_gap_1_apart() {
     let pages = Pages::of(a_board_with_a_finished_lane()).await;
@@ -1279,9 +1265,8 @@ async fn a_lane_heads_icon_title_number_and_rest_are_gap_1_apart() {
     assert_no_words_loose_in_a_flex(&html, "#board");
 }
 
-/// `docs/specs/board.md`, Item, Related items: a related tracking issue
-/// whose lane is finished has its lane head's rest, its tickets closed and
-/// when it finished, after its number.
+/// A related tracking issue whose lane is finished has its lane head's rest,
+/// its tickets closed and when it finished, after its number.
 #[test_log::test(tokio::test)]
 async fn a_finished_related_tracking_issue_shows_when_it_finished_after_its_number() {
     let pages = Pages::of(a_board_with_a_finished_lane()).await;

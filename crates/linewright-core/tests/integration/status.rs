@@ -170,7 +170,6 @@ fn with_trials(trials: TrialsInFlight) -> Status {
     })
 }
 
-/// `docs/specs/operation.md`, `lw status`.
 #[test_log::test]
 fn the_trials_and_scorers_of_benchmark_runs_in_flight_follow_the_runs_in_flight_while_there_are_any()
  {
@@ -667,8 +666,7 @@ fn an_issue_cut_into_tickets_shows_as_their_tracking_issue_with_its_closed_ticke
     );
 }
 
-/// `docs/specs/operation.md`, `lw status`: only the open managed items; a
-/// closed tracking issue is done.
+/// Only the open managed items; a closed tracking issue is done.
 #[test_log::test]
 fn a_closed_tracking_issue_is_not_among_the_items() {
     let closed = Issue {

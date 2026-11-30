@@ -16,8 +16,7 @@ use crate::logs::KeptRuns;
 use crate::runs::{self, ListError, Listing};
 use crate::status::Linewright;
 
-/// The runs `query` asks for, as of `now` (`docs/specs/runs.md`, Runs):
-/// none for an item without runs.
+/// The runs `query` asks for, as of `now`: none for an item without runs.
 pub async fn list_runs(
     _: &Permit<Read>,
     sources: &Sources,
@@ -45,8 +44,8 @@ pub fn run_transcripts(_: &Permit<Read>, sources: &Sources) -> KeptRuns {
     KeptRuns::Database(sources.runs.clone())
 }
 
-/// Linewright itself as Server shows it (`docs/specs/operation.md`,
-/// Server), with the names `status` and `environment` give the same facts.
+/// Linewright itself as Server shows it, with the names `status` and
+/// `environment` give the same facts.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ServerScreen {
     /// The facts about Linewright that `status` shows.

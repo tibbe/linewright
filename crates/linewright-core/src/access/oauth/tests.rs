@@ -106,9 +106,8 @@ fn a_redirect_uri_matches_exactly_as_registered() {
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Loopback: a loopback
-/// redirect URI matches with any port, `localhost` included, and the rest
-/// as the client registered it.
+/// A loopback redirect URI matches with any port, `localhost` included, and the
+/// rest as the client registered it.
 /// <https://www.rfc-editor.org/rfc/rfc8252#section-7.3>
 #[test_log::test]
 fn a_loopback_redirect_uri_matches_with_any_port() {
@@ -164,8 +163,7 @@ fn a_loopback_redirect_uri_matches_with_any_port() {
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Loopback: the request
-/// keeps the redirect URI it gave, with its port.
+/// The request keeps the redirect URI it gave, with its port.
 #[test_log::test]
 fn a_request_keeps_the_loopback_redirect_uri_it_gave() {
     let request = AuthorizeRequest {
@@ -192,7 +190,6 @@ fn a_request_keeps_the_loopback_redirect_uri_it_gave() {
     }
 }
 
-/// `docs/specs/access.md`, Authorization error, The message.
 #[test_log::test]
 fn an_unknown_client_an_unusable_metadata_document_or_an_unregistered_redirect_uri_is_not_sent_back()
  {
@@ -262,7 +259,6 @@ fn sent_back(request: &AuthorizeRequest) -> &'static str {
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Grants.
 #[test_log::test]
 fn a_method_other_than_s256_or_no_pkce_is_refused() {
     let plain = AuthorizeRequest {
@@ -296,8 +292,7 @@ fn a_method_other_than_s256_or_no_pkce_is_refused() {
 }
 
 /// A parameter given more than once is refused, and one Linewright does not
-/// take, such as a scope, is ignored (`docs/specs/access.md`, The
-/// authorization server, Scopes).
+/// take, such as a scope, is ignored.
 /// <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13#section-3.1>
 #[test_log::test]
 fn a_request_reads_from_its_query_ignoring_a_scope_and_refusing_a_repeated_parameter() {
@@ -326,7 +321,6 @@ fn a_request_reads_from_its_query_ignoring_a_scope_and_refusing_a_repeated_param
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, Resource.
 #[test_log::test]
 fn a_resource_other_than_the_mcp_server_is_refused() {
     for resource in [
@@ -355,7 +349,6 @@ fn sending_back_adds_the_state_and_the_issuer_to_the_redirect_uri() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, Loopback.
 /// <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13#section-2.3.1>
 #[test_log::test]
 fn a_redirect_uri_is_https_or_http_to_a_loopback_address() {
@@ -379,8 +372,6 @@ fn a_redirect_uri_is_https_or_http_to_a_loopback_address() {
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Loopback, and
-/// Consent, The warning.
 #[test_log::test]
 fn a_redirect_uri_to_a_loopback_address_or_localhost_is_loopback() {
     for (uri, loopback) in [
@@ -399,7 +390,6 @@ fn a_redirect_uri_to_a_loopback_address_or_localhost_is_loopback() {
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Clients.
 #[test_log::test]
 fn a_registration_is_public_with_its_redirect_uris_and_refused_with_any_other() {
     let request = |uris: &[&str]| RegistrationRequest {
@@ -434,10 +424,7 @@ fn a_registration_is_public_with_its_redirect_uris_and_refused_with_any_other() 
         "scope": "mcp:tools",
     }))
     .unwrap();
-    assert!(
-        registration(&with_scope).is_ok(),
-        "a scope is ignored (`docs/specs/access.md`, The authorization server, Scopes)"
-    );
+    assert!(registration(&with_scope).is_ok(), "a scope is ignored");
     let unnamed = RegistrationRequest {
         client_name: Some(String::new()),
         ..request(&["https://agent.example/cb"])
@@ -517,8 +504,7 @@ fn issued(used: Used) -> TokenDecision {
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, A second use: a code
-/// works once, and a second use ends its authorization. A code that has
+/// A code works once, and a second use ends its authorization. A code that has
 /// expired and been forgotten is no code Linewright knows.
 #[test_log::test]
 fn a_code_with_its_verifier_is_exchanged_once_and_a_second_use_ends_its_authorization() {
@@ -625,7 +611,6 @@ fn a_code_is_refused_to_another_client_after_it_expires_or_to_another_redirect_u
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Resource.
 #[test_log::test]
 fn a_token_for_another_resource_is_refused() {
     let request = TokenRequest {
@@ -639,8 +624,7 @@ fn a_token_for_another_resource_is_refused() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, A second use: the
-/// current refresh token works once, and a second use of one ends its
+/// The current refresh token works once, and a second use of one ends its
 /// authorization.
 /// <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13#section-4.3.1>
 #[test_log::test]
@@ -700,8 +684,6 @@ fn a_refresh_token_works_once_and_a_second_use_ends_its_authorization() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, An access token and
-/// How long it lasts.
 #[test_log::test]
 fn an_access_token_lasts_an_hour_and_an_authorization_30_days_from_its_sign_in() {
     let signed_in_at = at(NOW) - TimeDelta::minutes(5);
@@ -759,7 +741,6 @@ fn an_access_token_lasts_an_hour_and_an_authorization_30_days_from_its_sign_in()
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, Grants and Scopes.
 #[test_log::test]
 fn a_token_request_names_its_client_and_a_grant_linewright_takes() {
     let form = |pairs: &[(&str, &str)]| -> TokenForm {
@@ -798,8 +779,6 @@ fn a_token_request_names_its_client_and_a_grant_linewright_takes() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, An access token and An
-/// ended authorization.
 #[test_log::test]
 fn an_access_token_works_until_it_expires_or_its_authorization_ends() {
     let expires_at = at(NOW) + TimeDelta::hours(1);

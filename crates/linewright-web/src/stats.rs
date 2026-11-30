@@ -1,5 +1,4 @@
-//! A screen's facts side by side, as a daisyUI `stats`
-//! (`docs/specs/benchmarks.md`, Benchmark run and Task).
+//! A screen's facts side by side, as a daisyUI `stats`.
 
 use super::html::{self, Html};
 
@@ -9,8 +8,7 @@ pub(super) struct Stat {
     pub(super) value: Html,
 }
 
-/// What a screen shows of a figure that is absent
-/// (`docs/specs/design_system.md`, Figures, Absent).
+/// What a screen shows of a figure that is absent.
 pub(super) const ABSENT: &str = "–";
 
 /// [`ABSENT`], as a value.

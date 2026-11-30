@@ -1238,8 +1238,6 @@ async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessio
 
 static BEFORE_CLEAN_NAMES: &[Migration] = MIGRATIONS.split_at(18).0;
 
-/// `docs/specs/benchmarks.md`, Names and IDs, Cleaning a name and One of
-/// each name.
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_names_were_clean_opens_with_each_name_clean_or_named_by_its_kind_and_id()
  {
@@ -1406,8 +1404,7 @@ async fn a_sign_in_begun_before_sign_ins_had_purposes_is_for_its_screen_or_the_r
 
 static BEFORE_USED_REFRESH_TOKENS: &[Migration] = MIGRATIONS.split_at(22).0;
 
-/// `docs/specs/access.md`, The authorization server, A second use: each
-/// refresh token a release before kept as previous or retired is a used
+/// Each refresh token a release before kept as previous or retired is a used
 /// one, whose use ends its authorization, and a current one still works.
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_refresh_tokens_were_current_or_used_opens_with_each_earlier_one_used()
@@ -1483,9 +1480,8 @@ async fn a_database_from_before_refresh_tokens_were_current_or_used_opens_with_e
 
 static BEFORE_ALLOWED_REQUESTS: &[Migration] = MIGRATIONS.split_at(24).0;
 
-/// `docs/specs/access.md`, The authorization server: a request that waited
-/// for its person's sign-in before Consent came first is asked again, and
-/// its handle signs no one in.
+/// A request that waited for its person's sign-in before Consent came first is
+/// asked again, and its handle signs no one in.
 #[test_log::test(tokio::test)]
 async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
     let work_dir = tempfile::tempdir().unwrap();

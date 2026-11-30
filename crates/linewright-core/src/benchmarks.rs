@@ -1,6 +1,5 @@
 //! Benchmarks, the tasks they hold and the benchmark runs on them, kept in the
-//! database (`docs/specs/benchmarks.md`, "Benchmarks" and "Benchmark runs"):
-//! every write to them, each in one transaction.
+//! database: every write to them, each in one transaction.
 
 mod answers;
 pub mod results;
@@ -35,8 +34,7 @@ use crate::name::{self, Name};
 use crate::runs::RunId;
 use crate::task::{self, CaptureError, Criteria, TaskFacts, TaskRefusal, TaskStage};
 
-/// An ID that Linewright gives: a positive number, the next of its counter
-/// (`docs/specs/benchmarks.md`, Names and IDs).
+/// An ID that Linewright gives: a positive number, the next of its counter.
 macro_rules! given_id {
     ($(#[$doc:meta])* $id:ident, $whose:literal) => {
         $(#[$doc])*

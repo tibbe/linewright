@@ -1,5 +1,4 @@
-//! A request by hand for an automation's run, and `serve`'s answer to it
-//! (`docs/specs/automations.md`, By hand).
+//! A request by hand for an automation's run, and `serve`'s answer to it.
 
 use serde::{Deserialize, Serialize};
 

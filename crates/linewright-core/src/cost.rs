@@ -1,5 +1,5 @@
 //! What sessions and runs cost: their time, their tokens for each model and
-//! the harness's estimate of what those cost (`docs/specs/runs.md`, Cost).
+//! the harness's estimate of what those cost.
 
 use std::collections::BTreeMap;
 use std::time::Duration;

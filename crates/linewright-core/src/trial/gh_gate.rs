@@ -1,5 +1,5 @@
 //! What keeps a trial's sessions' `gh` from the task's repository on
-//! GitHub (`docs/specs/benchmarks.md`, The repository on GitHub).
+//! GitHub.
 
 use std::convert::Infallible;
 use std::io;

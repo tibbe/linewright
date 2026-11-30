@@ -36,6 +36,8 @@ A comment never says what the code does, refers to the task, fix, change or
 callers ("added for the Y flow", "now uses X"), marks a section or holds
 commented-out code.
 
+A comment never cites the spec.
+
 ## Testing
 
 ### Where tests go

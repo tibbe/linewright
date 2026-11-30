@@ -1,5 +1,5 @@
-//! The actions on people (`docs/specs/access.md`, People): seeing them,
-//! changing their roles, and disabling and enabling them.
+//! The actions on people: seeing them, changing their roles, and disabling and
+//! enabling them.
 
 use anyhow::Result;
 
@@ -24,7 +24,7 @@ pub struct PersonListed {
 }
 
 /// Everyone, in the order of their names, under the `manager` setting
-/// `manager` (`docs/specs/access.md`, People).
+/// `manager`.
 pub async fn list_people(
     _: &Permit<Read>,
     sources: &Sources,
@@ -40,7 +40,7 @@ pub async fn list_people(
         .collect())
 }
 
-/// Gives person `id` the role `role` (`docs/specs/access.md`, Edit person).
+/// Gives person `id` the role `role`.
 ///
 /// # Errors
 ///
@@ -70,7 +70,7 @@ pub async fn edit_person(
 }
 
 /// Disables person `id`, signing them out of every browser and ending
-/// their authorizations (`docs/specs/access.md`, Disable person).
+/// their authorizations.
 ///
 /// # Errors
 ///
@@ -95,7 +95,7 @@ pub async fn disable_person(
     disabled
 }
 
-/// Enables person `id` (`docs/specs/access.md`, People, "Enable").
+/// Enables person `id`.
 ///
 /// # Errors
 ///

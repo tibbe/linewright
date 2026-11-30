@@ -1,6 +1,5 @@
 //! The clones runs work in, each a directory under the work directory's
-//! `clones` (`docs/specs/runs.md`, "A clone's end" and "Clones left
-//! behind").
+//! `clones`.
 //!
 //! A clone `clones/<name>/` is in use while a lock on `clones/<name>.lock`
 //! is held. The lock file is made and locked before the directory is, and

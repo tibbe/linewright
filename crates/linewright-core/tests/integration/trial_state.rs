@@ -1,7 +1,4 @@
-//! The state a trial moves to on a change (`docs/specs/benchmarks.md`,
-//! Trials, "A failed build"; Scoring, "Which trials"; Benchmark runs, "A
-//! trial without a score" and "Cancelled trials"), decided by
-//! `TrialState::changed`.
+//! The state a trial moves to on a change, decided by `TrialState::changed`.
 
 use std::time::Duration;
 

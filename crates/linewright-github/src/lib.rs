@@ -1090,12 +1090,11 @@ impl GitHub {
             .body(bytes)
     }
 
-    /// The open items Linewright's own filters find
-    /// (`docs/specs/sources_of_work.md`, Polling, Linewright's work): the
-    /// issues with any of its labels and those assigned to it, through the
-    /// repository's connections, and the issues and pull requests that
-    /// involve it, through a search. All three are asked in one query
-    /// ([`discovery_query`]), and each is paged to its end.
+    /// The open items Linewright's own filters find: the issues with any of its
+    /// labels and those assigned to it, through the repository's connections,
+    /// and the issues and pull requests that involve it, through a search. All
+    /// three are asked in one query ([`discovery_query`]), and each is paged to
+    /// its end.
     async fn discovered(&self) -> Result<BTreeSet<Item>> {
         let mut cursors: BTreeMap<Finder, Option<String>> =
             Finder::ALL.iter().map(|&f| (f, None)).collect();
@@ -6283,8 +6282,8 @@ mod tests {
         }
     }
 
-    /// `docs/specs/sources_of_work.md`, Polling: what a poll reads grows with
-    /// the branches Linewright pushed, not with the repository's others.
+    /// What a poll reads grows with the branches Linewright pushed, not with
+    /// the repository's others.
     #[test_log::test(tokio::test)]
     async fn ticket_branches_are_read_by_name_a_hundred_to_a_request_without_listing_every_branch()
     {
@@ -6760,15 +6759,13 @@ mod tests {
         })
     }
 
-    /// `docs/specs/repository.md`, Managed items, and
-    /// `docs/specs/sources_of_work.md`, Polling: a snapshot holds the items
-    /// Linewright manages, found through its own filters and the items it
-    /// knows, and no request it makes lists every open issue or pull request.
-    /// Among the open issues, a person labeled #1 `ready-for-agent` and
-    /// assigned Linewright to #2; #3 and #6 carry only a person's labels,
-    /// and Linewright only commented on #4. Linewright labeled #5 as a run
-    /// on it ended, and a person has since replaced the label: no filter
-    /// finds it, and Linewright knows it. #900 is Linewright's tracking
+    /// A snapshot holds the items Linewright manages, found through its own
+    /// filters and the items it knows, and no request it makes lists every open
+    /// issue or pull request. Among the open issues, a person labeled #1
+    /// `ready-for-agent` and assigned Linewright to #2; #3 and #6 carry only a
+    /// person's labels, and Linewright only commented on #4. Linewright labeled
+    /// #5 as a run on it ended, and a person has since replaced the label: no
+    /// filter finds it, and Linewright knows it. #900 is Linewright's tracking
     /// issue. Of the pull requests, #10 is Linewright's, a person assigned
     /// Linewright to their #11, #12 is a person's alone and Linewright's #13,
     /// which it knows, is closed.
@@ -6882,9 +6879,8 @@ mod tests {
         assert_eq!(requests, 1);
     }
 
-    /// A repository holding Linewright's work at the bound of
-    /// `docs/specs/sources_of_work.md`, Polling, Reaction time: 100 items
-    /// and 100 branches. A person labeled the open issues #1 to #50
+    /// A repository holding 100 items and 100 branches of Linewright's work.
+    /// A person labeled the open issues #1 to #50
     /// `ready-for-agent`; Linewright opened the pull requests #101 to #150,
     /// each blocked from merging into `main`, and pushed the branch `N-work`
     /// for each issue `N` of #1 to #100, of which #51 to #100 are closed.
@@ -6925,9 +6921,8 @@ mod tests {
         (repository, scope)
     }
 
-    /// `docs/specs/sources_of_work.md`, Polling, Reaction time: at 100 items
-    /// and branches, with GitHub answering each request within 1 s, a
-    /// snapshot takes at most about 10 s, which is 10 rounds of requests,
+    /// At 100 items and branches, with GitHub answering each request within 1
+    /// s, a snapshot takes at most about 10 s, which is 10 rounds of requests,
     /// sent at most 16 at once. The default branch's rules are read once.
     #[test_log::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
     async fn a_snapshot_at_a_hundred_items_and_branches_takes_at_most_about_ten_rounds_of_requests_sixteen_at_once()

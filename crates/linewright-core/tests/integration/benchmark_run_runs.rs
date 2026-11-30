@@ -1,6 +1,5 @@
 //! Benchmark runs run under `serve`, through the system: their trials and
-//! scorers, a restart and a drain (`docs/specs/benchmarks.md`, Benchmark runs:
-//! Under `serve`, After a restart; `docs/specs/operation.md`, Stopping).
+//! scorers, a restart and a drain.
 
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -108,8 +107,7 @@ async fn with_setup(world: World, repo: &Path, command: &str) -> Factory {
     .await
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, A trial without a score: its
-/// build failed, which is kept as its reason and not as a run that failed.
+/// Its build failed, which is kept as its reason and not as a run that failed.
 #[test_log::test(tokio::test)]
 async fn a_trial_whose_build_fails_ends_with_no_score_for_its_build() {
     let (world, work_dir) = with_benchmark(1).await;

@@ -1,5 +1,5 @@
 //! The work Linewright must finish before it exits, such as the removal of
-//! its runs' clones (`docs/specs/operation.md`, Stopping, "Exiting").
+//! its runs' clones.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

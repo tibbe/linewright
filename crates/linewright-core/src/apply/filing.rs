@@ -69,8 +69,7 @@ pub struct Published {
     /// The design, posted on the tracking issue.
     pub design_comment: String,
     /// What each ticket asks for: `ready-for-agent` and
-    /// `linewright:designed`, after the design is on the tracking issue
-    /// (docs/specs/implementation.md, "What the implementer reads").
+    /// `linewright:designed`, after the design is on the tracking issue.
     pub ticket_asks: Asks,
 }
 
@@ -92,8 +91,7 @@ pub fn published(design: &str, comment: &str, filed: &[FiledTicket]) -> Publishe
     }
 }
 
-/// The issue taking up `spec_change` opens, labeled `required` as well
-/// (`docs/specs/sources_of_work.md`, Spec changes).
+/// The issue taking up `spec_change` opens, labeled `required` as well.
 pub fn spec_change_issue(spec_change: &MergedPull, required: Option<&str>) -> NewIssue {
     NewIssue {
         title: tracking::title(&spec_change.title),
@@ -103,7 +101,7 @@ pub fn spec_change_issue(spec_change: &MergedPull, required: Option<&str>) -> Ne
 }
 
 /// The issues filing `gaps`, found while working on `item`, makes, labeled
-/// `required` as well (docs/specs/runs.md, "Spec gaps").
+/// `required` as well.
 pub fn spec_gap_issues(gaps: &[SpecGap], item: Number, required: Option<&str>) -> Vec<NewIssue> {
     gaps.iter()
         .map(|gap| NewIssue {
@@ -122,8 +120,7 @@ pub struct AlreadyFiled {
 }
 
 /// Drops from `result`'s spec gaps those already filed and still open,
-/// which are not filed again (docs/specs/runs.md, "Spec gaps"), and returns
-/// them.
+/// which are not filed again, and returns them.
 pub fn unfiled_gaps(result: &mut impl SpecGaps, filed: &FiledGaps<'_>) -> Vec<AlreadyFiled> {
     let Some(gaps) = result.spec_gaps_mut() else {
         return vec![];

@@ -305,9 +305,9 @@ async fn push_result(
     }
 }
 
-/// Records what a triage, design or implement run is given, as it starts
-/// (`docs/specs/benchmarks.md`, "Recording a run's input"), where its run
-/// records input. A failure is logged, and the run goes on without input.
+/// Records what a triage, design or implement run is given, as it starts, where
+/// its run records input. A failure is logged, and the run goes on without
+/// input.
 async fn record_input(shell: &Shell, work: &Work, snapshot: &Snapshot, ctx: &Ctx) {
     let Some(recorder) = ctx.run.input_recorder() else {
         return;
@@ -549,9 +549,9 @@ fn stopped(pr: &Pull, linewright: &Login) -> Option<PullStop> {
     Some(stop)
 }
 
-/// Makes `asks`' writes on `number` in the order docs/specs/repository.md,
-/// Writes, "Order", asks for: `linewright:designed`, the stall, the
-/// new status label, the removal of the others, the unassignment.
+/// Makes `asks`' writes on `number` in this order: `linewright:designed`,
+/// the stall, the new status label, the removal of the others, the
+/// unassignment.
 pub(crate) async fn ask(store: &dyn Store, number: Number, asks: &Asks) -> Result<()> {
     match asks.designed {
         Some(Designed::Add) => store.add_label(number, label::DESIGNED).await?,
@@ -614,9 +614,8 @@ async fn write_hand_back(
 }
 
 /// Uploads each attachment `result`'s posted Markdown refers to in `dir`
-/// and puts its URL in place of its path (docs/specs/runs.md,
-/// "Attachments"). A reference or a file the session can fix sends the
-/// result back to it.
+/// and puts its URL in place of its path. A reference or a file the session can
+/// fix sends the result back to it.
 async fn post_attachments(
     shell: &Shell,
     ctx: &Ctx,
@@ -831,9 +830,8 @@ async fn design_blocked(
 
 /// An issue that fits one session has its design posted on it, where its
 /// implementer reads it; one cut into tickets becomes their tracking issue,
-/// and its design goes there with them (docs/specs/design.md, "Designing").
-/// A spec change's issue is designed from its spec change and spec diff as
-/// well.
+/// and its design goes there with them. A spec change's issue is designed from
+/// its spec change and spec diff as well.
 async fn design_issue(
     shell: &Shell,
     ctx: &Ctx,
@@ -930,8 +928,7 @@ async fn spec_diff(shell: &Shell, pr: &MergedPull) -> Result<String, Failure> {
 /// Files `cut`, made from the design of `tracking_issue`, and publishes
 /// `design` with its tickets there. It readies the tickets last, once every
 /// edge between them exists, so that no poll sees a ticket unblocked before
-/// its blockers are linked, and the design is on the tracking issue
-/// (docs/specs/implementation.md, "What the implementer reads"). It labels
+/// its blockers are linked, and the design is on the tracking issue. It labels
 /// each designed as it readies it.
 async fn file_cut(
     shell: &Shell,
@@ -974,7 +971,7 @@ async fn file_tickets_under(
 }
 
 /// Keeps the work of an implement run that stopped before it finished on the
-/// ticket's branch: docs/specs/runs.md, "Ending".
+/// ticket's branch.
 async fn keep_unfinished_work(shell: &Shell, dir: &Path, upstream: &str, branch: &str) -> Kept {
     reported(
         shell,
@@ -986,7 +983,7 @@ async fn keep_unfinished_work(shell: &Shell, dir: &Path, upstream: &str, branch:
 /// Keeps the work of a run on a pull request that stopped before it finished
 /// on the pull request's branch, unless its session changed nothing since
 /// the clone stood at `before`, the pull request closed or the work holds a
-/// secret: docs/specs/runs.md, "Ending". The work is what the branch holds
+/// secret. The work is what the branch holds
 /// past `start`, and the push leases the branch at `pushed`, what the run
 /// last pushed to it, so commits others pushed since are not overwritten.
 async fn keep_unfinished_pull_work(
@@ -1042,7 +1039,7 @@ async fn push_unfinished(
 }
 
 /// The first secret the commits on the clone's `HEAD` past each of
-/// `past` add: docs/specs/runs.md, "A result Linewright can't accept".
+/// `past` add.
 async fn held_secret(shell: &Shell, dir: &Path, past: &[&str]) -> Result<Option<Held>> {
     let additions = git::additions(dir, "HEAD", past).await?;
     Ok(shell.sessions.secrets.held(&additions))
@@ -1074,9 +1071,8 @@ fn reported(shell: &Shell, branch: &str, kept: Result<Kept>) -> Kept {
 
 /// Implements `ticket` on `branch`, from `branch` as the clone holds it if
 /// it exists there, whatever the snapshot holds. A finished result files
-/// its spec gaps before it opens the pull request (docs/specs/repository.md,
-/// Writes, "Order"), and a failure to assign the pull request is only
-/// logged.
+/// its spec gaps before it opens the pull request, and a failure to assign the
+/// pull request is only logged.
 async fn implement(
     shell: &Shell,
     ctx: &Ctx,
@@ -1308,10 +1304,9 @@ async fn update_branch(shell: &Shell, dir: &Path) -> Result<git::Updated, Failur
 /// for an update or a fix-ci and for a rework that asks for it. An update is
 /// tried in a clone of the run's own, and only one with a conflict opens a
 /// session, which repeats it in the session's clone. The maintenance command
-/// runs on the branch as it was cloned, before any update
-/// (docs/specs/runs.md, "Maintenance").
-/// Feedback that arrives while the session works goes to it before anything
-/// is pushed, for as long as it keeps coming within the session's time.
+/// runs on the branch as it was cloned, before any update. Feedback that
+/// arrives while the session works goes to it before anything is pushed, for as
+/// long as it keeps coming within the session's time.
 async fn pull_work(
     shell: &Shell,
     ctx: &Ctx,

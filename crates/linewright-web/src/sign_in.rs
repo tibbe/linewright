@@ -1,6 +1,5 @@
-//! Signing in and out of the web UI (`docs/specs/access.md`, Signing in and
-//! Sign in): Sign in, the sign-in with each identity provider from it to
-//! the provider's callback, and "Sign out".
+//! Signing in and out of the web UI: Sign in, the sign-in with each identity
+//! provider from it to the provider's callback, and "Sign out".
 
 use std::sync::Arc;
 
@@ -41,8 +40,7 @@ pub(super) const SIGN_IN_PATH: &str = "/sign-in";
 /// `{provider}`, such as `google`.
 pub(super) const BEGIN_PATH: &str = "/auth/{provider}";
 
-/// The path a provider sends the browser back to (`docs/specs/access.md`,
-/// Signing in, Callbacks).
+/// The path a provider sends the browser back to.
 pub(super) const CALLBACK_PATH: &str = "/auth/{provider}/callback";
 
 /// The path Sign in posts to, to sign in with `provider`.
@@ -159,8 +157,7 @@ impl QueryReason {
     }
 }
 
-/// What Sign in says for `reason` (`docs/specs/access.md`, Sign in, The
-/// message).
+/// What Sign in says for `reason`.
 fn reason_message(reason: &Reason) -> Message {
     let (text, error) = match reason {
         Reason::SignedOut => ("You signed out.".to_string(), false),
@@ -328,7 +325,7 @@ pub(super) async fn sign_in_page(
 
 /// Sign in, in place of the screen at `return_to` of a browser whose
 /// sign-in ended for `reason`, saying why, to come back to the screen once
-/// signed in (`docs/specs/access.md`, Signing in, An open screen).
+/// signed in.
 pub(super) fn ended_page(
     sign_in: &SignIn,
     sources: &Sources,
@@ -427,8 +424,7 @@ pub(super) struct Callback {
 /// Finishes the sign-in with the provider of the key `key` that the
 /// browser began: signs it in and sends it where it was going, or says on
 /// Sign in why not. A sign-in for an authorization request then ends the
-/// request, whatever the browser was signed in to before
-/// (`docs/specs/access.md`, The authorization server, 2).
+/// request, whatever the browser was signed in to before.
 pub(super) async fn callback(
     Extension(sign_in): Extension<Arc<SignIn>>,
     Extension(server): Extension<Arc<Server>>,
@@ -516,9 +512,8 @@ pub(super) async fn callback(
     }
 }
 
-/// Signs a browser in as the person of `claims`, as Linewright decides
-/// (`docs/specs/access.md`, Signing in, 3a to 3e), giving its cookie and
-/// the person, or else why Linewright refuses, which it logs.
+/// Signs a browser in as the person of `claims`, as Linewright decides, giving
+/// its cookie and the person, or else why Linewright refuses, which it logs.
 async fn sign_in_as_decided(
     sign_in: &SignIn,
     sources: &Sources,
@@ -554,7 +549,7 @@ async fn sign_in_as_decided(
 }
 
 /// Sign in, saying that signing in with `provider` failed for `e`, which it
-/// logs (`docs/specs/access.md`, Signing in, 2a).
+/// logs.
 fn failed(
     sign_in: &SignIn,
     sources: &Sources,

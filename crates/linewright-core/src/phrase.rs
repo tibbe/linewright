@@ -11,9 +11,7 @@ use crate::domain::{ItemKind, Number, Timestamp};
 #[schemars(with = "String")]
 pub struct Phrase(Vec<Segment>);
 
-/// What an outcome or a state shows as (`docs/specs/design_system.md`, Status),
-/// each with its own icon and colour
-/// (`docs/specs/design_system.md`, Status).
+/// What an outcome or a state shows as, each with its own icon and colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Done,
@@ -25,14 +23,13 @@ pub enum Status {
 }
 
 impl Status {
-    /// Its badge, as the classes of the spec's table
-    /// (`docs/specs/components.md`, Status badge): a badge gives each daisyUI
-    /// colour its own colour of text, which reads on it in either theme
-    /// (<https://daisyui.com/docs/colors/>), while paused, whose `base-content/60` is a text colour with no
-    /// content colour of its own, is a paused badge
-    /// (`docs/specs/components.md`, Status badge), an outline in that colour
-    /// with no fill. Written whole, since Tailwind finds the classes the
-    /// stylesheet needs by scanning the sources' text
+    /// Its badge, as the classes of the spec's table: a badge gives each
+    /// daisyUI colour its own colour of text, which reads on it in either theme
+    /// (<https://daisyui.com/docs/colors/>), while paused, whose
+    /// `base-content/60` is a text colour with no content colour of its own, is
+    /// a paused badge, an outline in that colour with no fill. Written whole,
+    /// since Tailwind finds the classes the stylesheet needs by scanning the
+    /// sources' text
     /// (<https://tailwindcss.com/docs/detecting-classes-in-source-files>).
     pub fn badge(self) -> &'static str {
         match self {
@@ -46,9 +43,8 @@ impl Status {
     }
 
     /// The classes of a daisyUI `status` dot in its colour, for a status
-    /// among facts (`docs/specs/components.md`, Facts): a dot is a fill
-    /// with nothing on it, so `base-content/60` is its background. Written
-    /// whole, as `badge` says why.
+    /// among facts: a dot is a fill with nothing on it, so `base-content/60` is
+    /// its background. Written whole, as `badge` says why.
     pub fn dot(self) -> &'static str {
         match self {
             Status::Done => "status status-success",
@@ -77,9 +73,7 @@ impl Status {
     }
 
     /// The class of text in its colour, such as a status's icon beside
-    /// words (`docs/specs/board.md`, Item, Related items, and
-    /// `docs/specs/components.md`, Transcript). Written whole, as `badge`
-    /// says why.
+    /// words. Written whole, as `badge` says why.
     pub fn text(self) -> &'static str {
         match self {
             Status::Done => "text-success",
@@ -247,8 +241,7 @@ impl fmt::Display for Phrase {
 }
 
 /// `seconds` to its two largest units that are not zero, in narrow units, and
-/// `0s` for none (`docs/specs/design_system.md`, Times, Durations): the twin of
-/// `duration()` in `assets/linewright.js`.
+/// `0s` for none: the twin of `duration()` in `assets/linewright.js`.
 fn write_duration(f: &mut fmt::Formatter<'_>, seconds: u64) -> fmt::Result {
     if seconds == 0 {
         return f.write_str("0s");
@@ -273,8 +266,7 @@ fn write_duration(f: &mut fmt::Formatter<'_>, seconds: u64) -> fmt::Result {
 mod tests {
     use super::*;
 
-    /// `docs/specs/design_system.md`, Status: paused is `base-content/60`,
-    /// cancelled `neutral`.
+    /// Paused is `base-content/60`, cancelled `neutral`.
     #[test_log::test]
     fn each_status_has_the_colour_of_the_states_it_shows() {
         let statuses = [

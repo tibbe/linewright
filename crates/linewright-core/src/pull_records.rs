@@ -1,7 +1,6 @@
 //! Linewright's record of what it wrote to each open pull request that
 //! GitHub does not keep: when it last commented naming what GitHub requires
-//! to merge it, and its failed merges (`docs/specs/pull_requests.md`,
-//! Working a pull request).
+//! to merge it, and its failed merges.
 
 use std::collections::{BTreeMap, BTreeSet};
 

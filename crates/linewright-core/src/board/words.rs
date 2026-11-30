@@ -1,5 +1,5 @@
-//! A card's words (`docs/specs/board.md`, Cards): the line under its
-//! title, as the screens and the tools show it.
+//! A card's words: the line under its title, as the screens and the tools show
+//! it.
 
 use super::{Card, CardLine, Elapsed, Held, Running, Stop};
 use crate::holds::Hold;
@@ -17,7 +17,7 @@ pub fn card_line(card: &Card) -> Option<Phrase> {
     }
 }
 
-/// What ends `hold` (`docs/specs/runs.md`, Holds, Ends when).
+/// What ends `hold`.
 fn ends(hold: &Hold) -> Phrase {
     match hold {
         Hold::Drain => Phrase::default().code("serve").text(" restarts"),

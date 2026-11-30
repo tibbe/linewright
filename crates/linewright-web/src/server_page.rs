@@ -1,5 +1,4 @@
-//! The server page (`docs/specs/operation.md`, Server): the
-//! facts about Linewright itself, in the page's own words.
+//! The server page: the facts about Linewright itself, in the page's own words.
 
 use std::num::NonZeroU64;
 
@@ -343,7 +342,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/operation.md`, Server.
     #[test_log::test]
     fn before_the_first_poll_ends_the_facts_always_shown_say_the_next_is_due() {
         assert_eq!(
@@ -356,7 +354,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/runs.md`, Usage limit, No reset time.
     #[test_log::test]
     fn a_usage_limit_with_no_reset_time_shows_in_force_without_one() {
         let linewright = Linewright {
@@ -470,8 +467,7 @@ mod tests {
         }
     }
 
-    /// `docs/specs/operation.md`, Server, The environment's status: a build
-    /// running comes first, even after a failed latest build.
+    /// A build running comes first, even after a failed latest build.
     #[test_log::test]
     fn the_environment_shows_in_flight_on_its_building_line_while_a_build_runs() {
         let environment = EnvironmentShown {

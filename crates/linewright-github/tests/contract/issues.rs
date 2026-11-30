@@ -433,8 +433,8 @@ async fn a_snapshot_holds_an_issue_closed_within_its_windows(sandbox: Sandbox) -
 
 /// A spec change's issue is found again by its title and the link its body
 /// begins with, closed as well as open, so that the spec change is not
-/// taken up again (`docs/specs/sources_of_work.md`, Spec changes). The
-/// spec change it links need not exist for the link to be read.
+/// taken up again. The spec change it links need not exist for the link to be
+/// read.
 async fn a_snapshot_holds_a_spec_changes_issue_closed(sandbox: Sandbox) -> Result<()> {
     let spec_change = Number(1);
     let number = sandbox

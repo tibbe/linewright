@@ -1,5 +1,4 @@
-//! The title and body of a spec change's issue
-//! (`docs/specs/sources_of_work.md`, "Spec changes").
+//! The title and body of a spec change's issue.
 
 use crate::domain::{Filed, Number};
 

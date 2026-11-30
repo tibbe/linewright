@@ -1,5 +1,4 @@
-//! The repository's properties, read from GitHub's answers as recorded
-//! (`docs/specs/repository.md`, "The repository's properties").
+//! The repository's properties, read from GitHub's answers as recorded.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -105,7 +104,7 @@ pub struct Properties {
 
 impl Properties {
     /// Who Linewright acts as, refused when its account cannot push to the
-    /// repository (`docs/specs/repository.md`, "Startup").
+    /// repository.
     pub fn pushing_identity(self) -> anyhow::Result<Identity> {
         if !self.can_push {
             anyhow::bail!(

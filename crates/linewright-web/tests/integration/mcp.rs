@@ -1,6 +1,5 @@
-//! The MCP server (`docs/specs/access.md`, The MCP server and The
-//! authorization server, No token), driven at `/mcp` through the router
-//! with access tokens that the authorization server issued.
+//! The MCP server, driven at `/mcp` through the router with access tokens that
+//! the authorization server issued.
 
 use serde_json::{Value, json};
 
@@ -152,8 +151,7 @@ async fn token_of(pages: &Pages, role: Role, name: &str) -> String {
     tokens.access
 }
 
-/// `docs/specs/access.md`, The authorization server, No token;
-/// `docs/specs/operation.md`, The log: each request it refuses and why.
+/// Each request it refuses and why.
 #[test_log::test(tokio::test)]
 async fn a_request_without_a_valid_access_token_gets_401_pointing_to_the_resource_metadata() {
     let pages = Pages::of(a_ticket()).await;
@@ -186,7 +184,6 @@ async fn a_request_without_a_valid_access_token_gets_401_pointing_to_the_resourc
     }
 }
 
-/// `docs/specs/access.md`, The MCP server: the versions from 2025-06-18 on.
 #[test_log::test(tokio::test)]
 async fn a_client_initializes_at_2025_06_18_and_later() {
     let pages = Pages::of(a_ticket()).await;
@@ -225,8 +222,7 @@ async fn a_client_initializes_at_2025_06_18_and_later() {
     assert_ne!(older["protocolVersion"], "2025-03-26", "{older}");
 }
 
-/// `docs/specs/access.md`, The MCP server: versions 2025-06-18 and
-/// 2025-11-25 alone, so a request at another gets 400.
+/// Versions 2025-06-18 and 2025-11-25 alone, so a request at another gets 400.
 /// <https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#protocol-version-header>
 #[test_log::test(tokio::test)]
 async fn a_request_at_another_version_gets_400() {
@@ -280,7 +276,6 @@ async fn a_body_longer_than_4_mib_gets_413() {
     assert_eq!(answered.status, 413, "{}", answered.body);
 }
 
-/// `docs/specs/access.md`, The MCP server, Origin.
 #[test_log::test(tokio::test)]
 async fn a_request_is_taken_without_an_origin_or_from_the_public_urls_alone() {
     let pages = Pages::of(a_ticket()).await;
@@ -337,7 +332,6 @@ const CONTRIBUTORS: [&str; 8] = [
 /// The tools a manager is listed besides a contributor's.
 const MANAGERS: [&str; 3] = ["edit_person", "disable_person", "enable_person"];
 
-/// `docs/specs/access.md`, The MCP server, Listed tools.
 #[test_log::test(tokio::test)]
 async fn the_tools_listed_are_those_the_persons_role_allows() {
     let pages = Pages::of(a_ticket()).await;
@@ -365,7 +359,6 @@ async fn the_tools_listed_are_those_the_persons_role_allows() {
     }
 }
 
-/// `docs/specs/access.md`, The MCP server, Tools and Arguments.
 #[test_log::test(tokio::test)]
 async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
     let pages = Pages::of(a_ticket()).await;
@@ -469,8 +462,7 @@ async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
 }
 
 /// What a call returned, as structured content, once checked to come with
-/// no other content (`docs/specs/access.md`, The MCP server, What a tool
-/// shows).
+/// no other content.
 fn done(result: &Value) -> Value {
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(result["content"], json!([]), "{result}");
@@ -486,8 +478,6 @@ fn refusal(result: &Value) -> String {
         .to_string()
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool changes; Actions,
-/// Logged.
 #[test_log::test(tokio::test)]
 async fn a_contributor_makes_a_benchmark_and_gets_it_back_which_is_logged() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -516,9 +506,7 @@ async fn a_contributor_makes_a_benchmark_and_gets_it_back_which_is_logged() {
     );
 }
 
-/// `docs/specs/access.md`, Actions, An access level that is too low, and
-/// Logged; The MCP server, An access level that is too low: a tool that
-/// does not exist is the protocol's error still.
+/// A tool that does not exist is the protocol's error still.
 #[test_log::test(tokio::test)]
 async fn a_call_above_the_persons_access_level_gets_403_with_the_level_it_needs() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -594,9 +582,8 @@ async fn a_call_above_the_persons_access_level_gets_403_with_the_level_it_needs(
     assert!(!html.html().contains("gadgets"));
 }
 
-/// `docs/specs/access.md`, The MCP server, Too many calls: a person's
-/// clients call tools 120 times in a minute, and each further call in that
-/// minute gets 429 until the minute is over, whoever else calls, with a
+/// A person's clients call tools 120 times in a minute, and each further call
+/// in that minute gets 429 until the minute is over, whoever else calls, with a
 /// JSON-RPC error for the call that says how long to wait; one from another
 /// origin is refused for its origin alone.
 #[test_log::test(tokio::test)]
@@ -687,8 +674,6 @@ async fn a_persons_121st_call_in_a_minute_gets_429_until_the_minute_is_over() {
     assert_eq!(past.status, 200, "{}", past.body);
 }
 
-/// `docs/specs/access.md`, The MCP server, A refused call:
-/// `docs/specs/benchmarks.md`, New benchmark and Edit benchmark, Refusals.
 #[test_log::test(tokio::test)]
 async fn a_refused_change_is_a_tool_error_with_the_message_the_ui_shows() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -719,8 +704,6 @@ async fn a_refused_change_is_a_tool_error_with_the_message_the_ui_shows() {
     assert_eq!(refusal(&blank), "name: Required.");
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool changes;
-/// `docs/specs/benchmarks.md`, Edit benchmark, Edit task and Remove task.
 #[test_log::test(tokio::test)]
 async fn a_contributor_renames_a_benchmark_changes_a_task_and_removes_one() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -765,8 +748,6 @@ async fn a_contributor_renames_a_benchmark_changes_a_task_and_removes_one() {
     );
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool changes;
-/// `docs/specs/benchmarks.md`, Capturing.
 #[test_log::test(tokio::test)]
 async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
     use super::capture::{IMPLEMENTS, Recorded, implemented};
@@ -828,8 +809,6 @@ async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
     );
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool changes;
-/// `docs/specs/benchmarks.md`, New benchmark run.
 #[test_log::test(tokio::test)]
 async fn a_contributor_launches_a_benchmark_run_with_configurations_and_repetitions() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -875,8 +854,6 @@ async fn a_contributor_launches_a_benchmark_run_with_configurations_and_repetiti
     assert_eq!(refusal(&empty), "The benchmark triage-basics has no tasks.");
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool changes;
-/// `docs/specs/benchmarks.md`, Edit configuration and Cancel benchmark run.
 #[test_log::test(tokio::test)]
 async fn a_contributor_renames_a_configuration_and_cancels_a_benchmark_run() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -913,7 +890,6 @@ async fn a_contributor_renames_a_configuration_and_cancels_a_benchmark_run() {
     assert_eq!(cancelled["launched_at"], "2026-11-17T12:00:00Z");
 }
 
-/// `docs/specs/access.md`, The MCP server, Lists; People.
 #[test_log::test(tokio::test)]
 async fn people_are_listed_100_or_limit_at_a_time_in_the_order_of_their_names() {
     let pages = Pages::of(a_ticket()).await;
@@ -962,10 +938,9 @@ async fn people_are_listed_100_or_limit_at_a_time_in_the_order_of_their_names() 
     );
 }
 
-/// `docs/specs/access.md`, The MCP server, A wrong argument: one the tool's
-/// input schema does not allow, named as the schema names it. Where several
-/// are wrong, one the call gives comes ahead of a missing one, and the first
-/// by name within each.
+/// One the tool's input schema does not allow, named as the schema names it.
+/// Where several are wrong, one the call gives comes ahead of a missing one,
+/// and the first by name within each.
 #[test_log::test(tokio::test)]
 async fn a_call_with_an_argument_its_input_schema_does_not_allow_names_the_argument() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -1000,8 +975,8 @@ async fn a_call_with_an_argument_its_input_schema_does_not_allow_names_the_argum
     }
 }
 
-/// `docs/specs/access.md`, People: the named manager and the last manager,
-/// whose "Edit" and "Disable" say why only a manager may use them.
+/// The named manager and the last manager, whose "Edit" and "Disable" say why
+/// only a manager may use them.
 #[test_log::test(tokio::test)]
 async fn a_manager_is_listed_why_a_person_cannot_lose_the_role() {
     let pages = Pages::of(a_ticket()).await;
@@ -1017,8 +992,6 @@ async fn a_manager_is_listed_why_a_person_cannot_lose_the_role() {
     );
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool changes; Edit
-/// person, Disable person and People, "Enable"; Roles, At each request.
 #[test_log::test(tokio::test)]
 async fn a_manager_changes_a_role_and_disables_and_enables_a_person_at_once() {
     let pages = Pages::of(a_ticket()).await;
@@ -1055,8 +1028,7 @@ async fn a_manager_changes_a_role_and_disables_and_enables_a_person_at_once() {
     );
 }
 
-/// `docs/specs/access.md`, Edit person, Refusals: a tool that disables such
-/// a person gets the same message.
+/// A tool that disables such a person gets the same message.
 #[test_log::test(tokio::test)]
 async fn disabling_the_last_manager_is_refused_with_edit_persons_message() {
     let pages = Pages::of(a_ticket()).await;
@@ -1069,8 +1041,6 @@ async fn disabling_the_last_manager_is_refused_with_edit_persons_message() {
     assert_eq!(refusal(&refused), "Mona Manager is the last manager.");
 }
 
-/// `docs/specs/access.md`, Authorizations and End authorization; The
-/// authorization server, How long it lasts.
 #[test_log::test(tokio::test)]
 async fn a_viewer_lists_their_authorizations_and_ends_one_which_stops_its_token_at_once() {
     let pages = Pages::of(a_ticket()).await;
@@ -1113,9 +1083,8 @@ async fn a_viewer_lists_their_authorizations_and_ends_one_which_stops_its_token_
     assert_eq!(Mcp::new(&pages, &other).tool_names().await, VIEWERS);
 }
 
-/// `docs/specs/access.md`, The authorization server, 1 to 6, and The MCP
-/// server: a token issued at the token endpoint acts as the person who
-/// signed in and allowed the client, with their role at each call.
+/// A token issued at the token endpoint acts as the person who signed in and
+/// allowed the client, with their role at each call.
 #[test_log::test(tokio::test)]
 async fn tokens_issued_through_sign_in_and_consent_list_the_tools_of_each_role() {
     let signing = signing(Some("google:boss@elsewhere.example")).await;
@@ -1158,8 +1127,7 @@ async fn tokens_issued_through_sign_in_and_consent_list_the_tools_of_each_role()
     );
 }
 
-/// `docs/specs/access.md`, The MCP server: the `Bearer` scheme whatever its
-/// letter case.
+/// The `Bearer` scheme whatever its letter case.
 /// <https://www.rfc-editor.org/rfc/rfc7235#section-2.1>
 #[test_log::test(tokio::test)]
 async fn an_access_token_is_taken_whatever_the_letter_case_of_its_scheme() {

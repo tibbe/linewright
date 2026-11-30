@@ -373,10 +373,9 @@ const WORKFLOW_RUN_TRIGGERS: &str = "CREATE TABLE workflow_attempts (
     CREATE UNIQUE INDEX runs_of_items ON runs (item, stage, n) WHERE kind = 'item';
     CREATE UNIQUE INDEX runs_of_automations ON runs (automation, n) WHERE kind = 'automation';";
 
-/// The people Linewright signs in (`docs/specs/access.md`, People), each
-/// browser's sign-in as the SHA-256 of its cookie, and each sign-in begun
-/// at an identity provider and not yet back, by the SHA-256 of its `state`
-/// and of the cookie of the browser that began it.
+/// The people Linewright signs in, each browser's sign-in as the SHA-256 of its
+/// cookie, and each sign-in begun at an identity provider and not yet back, by
+/// the SHA-256 of its `state` and of the cookie of the browser that began it.
 const SIGN_IN_TABLES: &str = "CREATE TABLE people (
         id INTEGER PRIMARY KEY CHECK (id > 0),
         provider TEXT NOT NULL CHECK (provider IN ('google', 'github')),
@@ -405,12 +404,11 @@ const SIGN_IN_TABLES: &str = "CREATE TABLE people (
         expires_at TEXT NOT NULL
     ) STRICT;";
 
-/// The authorization server's records (`docs/specs/access.md`, The
-/// authorization server and Tokens): the clients, each by its ID, with
-/// when Linewright last fetched the metadata document of one that has one;
-/// each authorization request waiting for its person to sign in and
-/// allow or deny its client; the authorizations; and the codes, access
-/// tokens and refresh tokens, each only as its SHA-256.
+/// The authorization server's records: the clients, each by its ID, with when
+/// Linewright last fetched the metadata document of one that has one; each
+/// authorization request waiting for its person to sign in and allow or deny
+/// its client; the authorizations; and the codes, access tokens and refresh
+/// tokens, each only as its SHA-256.
 const OAUTH_TABLES: &str = "CREATE TABLE clients (
         id TEXT PRIMARY KEY,
         registration TEXT NOT NULL CHECK (registration IN ('dynamic', 'metadata-document')),
@@ -495,9 +493,8 @@ const SIGN_IN_PURPOSES: &str = "CREATE TABLE pending_sign_ins_with_purposes (
     DROP TABLE pending_sign_ins;
     ALTER TABLE pending_sign_ins_with_purposes RENAME TO pending_sign_ins;";
 
-/// Each refresh token as current or used (`docs/specs/access.md`, The
-/// authorization server, A second use): one that was previous or retired
-/// is used. SQLite changes a `CHECK` only by making the table again.
+/// Each refresh token as current or used: one that was previous or retired is
+/// used. SQLite changes a `CHECK` only by making the table again.
 /// <https://www.sqlite.org/lang_altertable.html#otheralter>
 const USED_REFRESH_TOKENS: &str = "CREATE TABLE refresh_tokens_used (
         hash BLOB PRIMARY KEY,
@@ -513,8 +510,7 @@ const USED_REFRESH_TOKENS: &str = "CREATE TABLE refresh_tokens_used (
 
 /// Why each browser's sign-in that ended before its 30 days ended: the
 /// person signed out, or was disabled. Such a sign-in's `expires_at` is
-/// when it ended, so that Linewright knows it as long as an expired one
-/// (`docs/specs/access.md`, Signing in, An open screen).
+/// when it ended, so that Linewright knows it as long as an expired one.
 const ENDED_BROWSER_SESSIONS: &str = "ALTER TABLE browser_sessions
     ADD COLUMN ended TEXT CHECK (ended IN ('signed-out', 'disabled'))";
 

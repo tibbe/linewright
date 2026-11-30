@@ -1,5 +1,5 @@
 //! The environments of trials: one per task head and setup command, shared
-//! and aged out across trials (`docs/specs/benchmarks.md`, Trials).
+//! and aged out across trials.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

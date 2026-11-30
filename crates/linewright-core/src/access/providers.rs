@@ -1,5 +1,5 @@
 //! The identity providers Linewright signs people in through, as the
-//! operator configures them (`docs/specs/access.md`, Signing in).
+//! operator configures them.
 
 #[cfg(feature = "test-utils")]
 pub mod fake;
@@ -19,12 +19,10 @@ use super::people::{Claims, Vouched};
 use crate::domain::Timestamp;
 use crate::host::domain_name;
 
-/// The variable Linewright reads Google's client secret from
-/// (`docs/specs/operation.md`, Configuration).
+/// The variable Linewright reads Google's client secret from.
 pub const GOOGLE_SECRET_VARIABLE: &str = "LINEWRIGHT_GOOGLE_CLIENT_SECRET";
 
-/// The variable Linewright reads GitHub's client secret from
-/// (`docs/specs/operation.md`, Configuration).
+/// The variable Linewright reads GitHub's client secret from.
 pub const GITHUB_SECRET_VARIABLE: &str = "LINEWRIGHT_GITHUB_CLIENT_SECRET";
 
 /// An identity provider Linewright can sign people in through.

@@ -1,8 +1,7 @@
-//! Changing a thing in the dialog that "Edit" opens
-//! (`docs/specs/components.md`, Edit dialog): Edit benchmark, Edit task and
-//! Edit configuration (`docs/specs/benchmarks.md`), each the dialog that makes
-//! a thing, holding the thing's values as its page's stream last sent them,
-//! with "Save" in place of the button that makes it.
+//! Changing a thing in the dialog that "Edit" opens: Edit benchmark, Edit task
+//! and Edit configuration, each the dialog that makes a thing, holding the
+//! thing's values as its page's stream last sent them, with "Save" in place of
+//! the button that makes it.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -120,8 +119,7 @@ fn failed<F: Field>(e: &anyhow::Error) -> (StatusCode, Refusal<F>) {
 }
 
 /// The refusal of a thing that does not exist, which the dialog shows
-/// above its buttons (`docs/specs/components.md`, Edit dialog, A thing that is
-/// gone).
+/// above its buttons.
 pub(super) fn gone<F: Field>(missing: &Missing) -> (StatusCode, Refusal<F>) {
     (StatusCode::NOT_FOUND, Refusal::Whole(missing.to_string()))
 }
@@ -151,8 +149,7 @@ impl Field for NameField {
     }
 }
 
-/// The name `sent`, or else its refusal, of a name that is no name
-/// (`docs/specs/benchmarks.md`, Names and IDs).
+/// The name `sent`, or else its refusal, of a name that is no name.
 fn sent_name(sent: &NameFields) -> Result<Name, (StatusCode, Refusal<NameField>)> {
     making::parse_name(&sent.name).map_err(|why| {
         (
@@ -195,8 +192,7 @@ fn benchmark_form(making: Making<NameFields>) -> EditNameForm {
     }
 }
 
-/// The Edit benchmark dialog of `benchmark` (`docs/specs/benchmarks.md`,
-/// Edit benchmark), holding its name.
+/// The Edit benchmark dialog of `benchmark`, holding its name.
 pub(super) fn edit_benchmark(benchmark: &Benchmark) -> EditDialog {
     EditDialog {
         id: EDIT_BENCHMARK.into(),
@@ -223,10 +219,9 @@ pub(super) fn edit_benchmark_button() -> ScreenButton {
 
 /// Renames benchmark `id`, as the path gives it, to the name the form in
 /// `body` sends, and answers with the dialog's form: holding the name saved,
-/// or as sent with why it was refused (`docs/specs/benchmarks.md`, Edit
-/// benchmark, Refusals). A benchmark that does not exist is refused above
-/// the buttons, whatever the name. Refused, writing nothing, unless the
-/// browser shows the request came from the web UI's own pages.
+/// or as sent with why it was refused. A benchmark that does not exist is
+/// refused above the buttons, whatever the name. Refused, writing nothing,
+/// unless the browser shows the request came from the web UI's own pages.
 pub(super) async fn save_benchmark(
     State(sources): State<Sources>,
     asking: Asking,
@@ -288,8 +283,8 @@ pub(super) struct EditTaskForm {
     making: Making<TaskFields>,
 }
 
-/// The Edit task dialog of `task` (`docs/specs/benchmarks.md`, Edit task),
-/// holding its name and its criteria, or no criteria where they do not read.
+/// The Edit task dialog of `task`, holding its name and its criteria, or no
+/// criteria where they do not read.
 pub(super) fn edit_task(task: &TaskAnswer) -> EditDialog {
     let fields = TaskFields {
         name: task.name.to_string(),
@@ -327,11 +322,10 @@ pub(super) fn edit_task_button() -> ScreenButton {
 
 /// Changes task `id`, as the path gives it, to the name and criteria the
 /// form in `body` sends, and answers with the dialog's form: holding what
-/// was saved, or as sent with why it was refused (`docs/specs/benchmarks.md`,
-/// Edit task, Refusals). A task that does not exist, such as one another
-/// reader removed, is refused above the buttons, whatever the fields.
-/// Refused, writing nothing, unless the browser shows the request came from
-/// the web UI's own pages.
+/// was saved, or as sent with why it was refused. A task that does not exist,
+/// such as one another reader removed, is refused above the buttons, whatever
+/// the fields. Refused, writing nothing, unless the browser shows the request
+/// came from the web UI's own pages.
 pub(super) async fn save_task(
     State(sources): State<Sources>,
     asking: Asking,
@@ -395,8 +389,7 @@ pub(super) async fn save_task(
 }
 
 /// The id of the Edit configuration dialog of `configuration`, or `None`
-/// for `as-is`, whose name no one changes (`docs/specs/benchmarks.md`,
-/// Benchmark runs, The configurations).
+/// for `as-is`, whose name no one changes.
 pub(super) fn edit_configuration_id(configuration: ConfigurationId) -> Option<String> {
     (configuration != ConfigurationId::AS_IS).then(|| configuration_dialog(configuration))
 }
@@ -435,8 +428,7 @@ fn editable(
 }
 
 /// The Edit configuration dialog of each configuration of `benchmark_run`
-/// but `as-is` (`docs/specs/benchmarks.md`, Edit configuration), holding its
-/// name.
+/// but `as-is`, holding its name.
 pub(super) fn edit_configurations(benchmark_run: &BenchmarkRunScreen) -> Vec<EditDialog> {
     editable(benchmark_run)
         .map(|(configuration, dialog, name)| EditDialog {
@@ -494,11 +486,10 @@ fn unrenamable(
 /// Renames configuration `configuration` of benchmark run `id`, both as the
 /// path gives them, to the name the form in `body` sends, while the
 /// benchmark run runs or after it ends, and answers with the dialog's form:
-/// holding the name saved, or as sent with why it was refused
-/// (`docs/specs/benchmarks.md`, Edit configuration, Refusals). `as-is`, and a
-/// benchmark run or configuration that does not exist, are refused above
-/// the buttons, whatever the name. Refused, writing nothing, unless the
-/// browser shows the request came from the web UI's own pages.
+/// holding the name saved, or as sent with why it was refused. `as-is`, and a
+/// benchmark run or configuration that does not exist, are refused above the
+/// buttons, whatever the name. Refused, writing nothing, unless the browser
+/// shows the request came from the web UI's own pages.
 pub(super) async fn save_configuration(
     State(sources): State<Sources>,
     asking: Asking,

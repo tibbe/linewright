@@ -1,5 +1,4 @@
-//! Redacting a secret in each form a kept text may hold it in
-//! (`docs/specs/operation.md`, Secrets).
+//! Redacting a secret in each form a kept text may hold it in.
 
 use linewright_core::testing::*;
 

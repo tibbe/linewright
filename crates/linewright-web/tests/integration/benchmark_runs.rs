@@ -154,8 +154,6 @@ pub(super) async fn with_benchmark_run() -> Pages {
     pages
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark, Runs; `docs/specs/components.md`,
-/// Table and Status badge.
 #[test_log::test(tokio::test)]
 async fn the_benchmark_page_lists_its_benchmark_runs_latest_first_each_viewed_from_its_end() {
     let pages = with_benchmark_run().await;
@@ -245,7 +243,6 @@ async fn the_benchmark_page_lists_its_benchmark_runs_latest_first_each_viewed_fr
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark, Runs, and New benchmark run.
 #[test_log::test(tokio::test)]
 async fn new_benchmark_run_shows_in_the_benchmark_runs_bar_only_on_a_benchmark_with_tasks() {
     let pages = with_benchmarks().await;
@@ -323,13 +320,11 @@ fn benchmark_run_heading(html: &Html) -> (String, Vec<String>, Vec<String>) {
     )
 }
 
-/// The benchmark run page's facts (`docs/specs/benchmarks.md`,
-/// Benchmark run), each its `stat-title` and its `stat-value`.
+/// The benchmark run page's facts, each its `stat-title` and its `stat-value`.
 fn benchmark_run_facts(html: &Html) -> Vec<(String, String)> {
     stats(html, "#benchmark-run")
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, Heading, State and Facts.
 #[test_log::test(tokio::test)]
 async fn a_waiting_benchmark_runs_heading_and_facts_say_what_it_waits_for() {
     let pages = with_benchmark_run().await;
@@ -385,7 +380,6 @@ async fn a_waiting_benchmark_runs_heading_and_facts_say_what_it_waits_for() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, Heading, State and Facts.
 #[test_log::test(tokio::test)]
 async fn a_running_benchmark_runs_heading_offers_to_cancel_it_and_its_facts_wait_for_nothing() {
     let pages = with_benchmark_run().await;
@@ -412,7 +406,6 @@ async fn a_running_benchmark_runs_heading_offers_to_cancel_it_and_its_facts_wait
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, Heading, State and Facts.
 #[test_log::test(tokio::test)]
 async fn an_ended_benchmark_run_says_when_it_ended_and_how_long_it_took() {
     let pages = with_benchmark_run().await;
@@ -455,8 +448,7 @@ async fn an_ended_benchmark_run_says_when_it_ended_and_how_long_it_took() {
     );
 }
 
-/// `docs/specs/design_system.md`, Figures, Absent: a benchmark run that
-/// ended before its end was kept.
+/// A benchmark run that ended before its end was kept.
 #[test_log::test(tokio::test)]
 async fn a_benchmark_run_whose_end_was_not_kept_shows_its_end_and_duration_absent() {
     let pages = with_benchmark_run().await;
@@ -473,8 +465,6 @@ async fn a_benchmark_run_whose_end_was_not_kept_shows_its_end_and_duration_absen
     assert_eq!(facts[2], ("Duration".into(), "–".into()));
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, Heading, and Cancel benchmark
-/// run; `docs/specs/components.md`, Confirmation.
 #[test_log::test(tokio::test)]
 async fn the_benchmark_run_page_offers_to_cancel_an_open_benchmark_run_and_cancelling_ends_it() {
     let pages = with_benchmark_run().await;
@@ -510,7 +500,6 @@ async fn the_benchmark_run_page_offers_to_cancel_an_open_benchmark_run_and_cance
     assert_eq!(confirmations(&cancelled), []);
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, Heading, State and Facts.
 #[test_log::test(tokio::test)]
 async fn a_cancelled_benchmark_run_says_when_it_was_cancelled_and_how_long_it_took() {
     let pages = with_benchmark_run().await;
@@ -573,8 +562,6 @@ fn drawn_at(html: &Html, id: &str) -> (f64, f64) {
     (at("x"), at("y"))
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The chart, The chart's look
-/// and A point.
 #[test_log::test(tokio::test)]
 async fn the_chart_puts_each_configuration_at_its_pass_rate_against_the_mean_the_reader_chooses() {
     let pages = with_benchmark_run().await;
@@ -657,11 +644,10 @@ async fn the_chart_puts_each_configuration_at_its_pass_rate_against_the_mean_the
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The plot: the plot is as wide as
-/// its card in the proportions 480:260, its axes are in `base-content/60` and
-/// its grid lines in `base-content/10`, its ticks in `text-xs` and secondary
-/// text, and a point is a `size-4` dot in `bg-primary` with a `border-2` in
-/// `base-200`, its name beside it in `text-xs`.
+/// The plot is as wide as its card in the proportions 480:260, its axes are in
+/// `base-content/60` and its grid lines in `base-content/10`, its ticks in
+/// `text-xs` and secondary text, and a point is a `size-4` dot in `bg-primary`
+/// with a `border-2` in `base-200`, its name beside it in `text-xs`.
 #[test_log::test(tokio::test)]
 async fn the_chart_is_drawn_in_the_specs_classes() {
     let pages = with_benchmark_run().await;
@@ -722,7 +708,6 @@ async fn the_chart_is_drawn_in_the_specs_classes() {
     }
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, A point.
 #[test_log::test(tokio::test)]
 async fn a_chart_with_no_points_says_no_results_with_no_ticks() {
     let pages = with_benchmark_run().await;
@@ -770,8 +755,6 @@ fn fold_rows(html: &Html, of: Option<&str>) -> Vec<(String, bool, Vec<String>)> 
         .collect()
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The table;
-/// `docs/specs/components.md`, Table.
 #[test_log::test(tokio::test)]
 async fn the_configurations_table_shows_each_configurations_figures() {
     let pages = with_benchmark_run().await;
@@ -868,9 +851,8 @@ async fn the_configurations_table_shows_each_configurations_figures() {
     assert_eq!(select(&html, "#configurations details").len(), 0);
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The table: a configuration opens
-/// to its tasks, and a task to its trials, in the order the benchmark run
-/// starts them.
+/// A configuration opens to its tasks, and a task to its trials, in the order
+/// the benchmark run starts them.
 #[test_log::test(tokio::test)]
 async fn a_configuration_opens_to_its_tasks_and_a_task_to_its_trials() {
     let pages = with_benchmark_run().await;
@@ -1017,8 +999,6 @@ fn texts_in(element: scraper::ElementRef<'_>, selector: &str) -> Vec<String> {
     select_in(element, selector).into_iter().map(text).collect()
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, A trial's row, A trial's score,
-/// A trial's reason and A trial's transcripts.
 #[test_log::test(tokio::test)]
 async fn a_trial_opens_to_its_score_or_its_reason_and_the_transcripts_that_have_started() {
     let pages = with_benchmark_run().await;
@@ -1118,10 +1098,9 @@ async fn a_trial_opens_to_its_score_or_its_reason_and_the_transcripts_that_have_
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, A trial's status and A trial's
-/// reason: a trial whose build failed has no score, its time and no cost, and
-/// opens to its reason alone, as its run never started (A trial's
-/// transcripts), though its output began.
+/// A trial whose build failed has no score, its time and no cost, and opens to
+/// its reason alone, as its run never started (A trial's transcripts), though
+/// its output began.
 #[test_log::test(tokio::test)]
 async fn a_trial_whose_build_failed_shows_no_score_and_opens_to_its_reason() {
     let pages = with_benchmark_run().await;
@@ -1152,9 +1131,8 @@ async fn a_trial_whose_build_failed_shows_no_score_and_opens_to_its_reason() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, Cancelled trials: once the
-/// benchmark run is cancelled, a trial whose run the cancel is still stopping
-/// shows "cancelled".
+/// Once the benchmark run is cancelled, a trial whose run the cancel is still
+/// stopping shows "cancelled".
 #[test_log::test(tokio::test)]
 async fn a_trial_of_a_cancelled_benchmark_run_shows_cancelled_while_the_cancel_stops_its_run() {
     let pages = with_benchmark_run().await;
@@ -1173,9 +1151,8 @@ async fn a_trial_of_a_cancelled_benchmark_run_shows_cancelled_while_the_cancel_s
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The table and The grid: highest
-/// pass rate first, ties in the benchmark run's order, and those with none
-/// last.
+/// Highest pass rate first, ties in the benchmark run's order, and those with
+/// none last.
 #[test_log::test(tokio::test)]
 async fn configurations_are_in_the_order_of_their_pass_rates_in_the_table_and_the_grid() {
     let pages = with_benchmarks().await;
@@ -1225,8 +1202,8 @@ async fn configurations_are_in_the_order_of_their_pass_rates_in_the_table_and_th
     assert_eq!(named, ["b", "a", "c"]);
 }
 
-/// `docs/specs/components.md`, Table, Pages: the table pages its
-/// configurations alone, each carrying its rows, and the grid its tasks.
+/// The table pages its configurations alone, each carrying its rows, and the
+/// grid its tasks.
 #[test_log::test(tokio::test)]
 async fn the_configurations_and_the_grid_each_show_their_rows_25_at_a_time_on_a_page_of_their_own()
 {
@@ -1306,7 +1283,6 @@ async fn the_configurations_and_the_grid_each_show_their_rows_25_at_a_time_on_a_
     assert_eq!(rows(region_of(&sent, "grid"), "#grid").len(), 3);
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The grid.
 #[test_log::test(tokio::test)]
 async fn the_grid_shows_the_passes_leaks_and_unscored_of_each_task_and_configuration() {
     let pages = with_benchmark_run().await;
@@ -1371,8 +1347,7 @@ async fn a_trial_opens_to_the_transcripts_of_its_run_and_of_its_scorer() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run: a trial's transcripts are
-/// each a transcript (`docs/specs/components.md`, Transcript).
+/// A trial's transcripts are each a transcript.
 #[test_log::test(tokio::test)]
 async fn a_trials_transcripts_are_drawn_as_the_run_pages_is() {
     let pages = with_benchmark_run().await;
@@ -1440,9 +1415,8 @@ async fn no_trial(pages: &Pages, at: TrialAt) -> Option<NoTrial> {
         .err()
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs: a benchmark run makes a
-/// trial of each task under each configuration, as many times as its
-/// repetitions.
+/// A benchmark run makes a trial of each task under each configuration, as many
+/// times as its repetitions.
 #[test_log::test(tokio::test)]
 async fn a_trial_is_found_only_of_a_benchmark_run_that_has_it() {
     let pages = with_benchmark_run().await;
@@ -1518,8 +1492,7 @@ fn running_trial(pages: &Pages) -> &'static str {
     output
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, A trial's transcripts: each
-/// once it has started.
+/// Each once it has started.
 #[test_log::test(tokio::test)]
 async fn a_trial_shows_its_transcripts_as_its_pages_do_once_each_has_begun() {
     let pages = with_benchmark_run().await;
@@ -1574,8 +1547,7 @@ fn ids(shown: &TrialTranscripts) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `docs/specs/access.md`, The MCP server, Transcripts: a trial's
-/// transcripts as one list, the run's entries then the scorer's, each
+/// A trial's transcripts as one list, the run's entries then the scorer's, each
 /// named among them by its transcript and its own ID there.
 #[test_log::test(tokio::test)]
 async fn a_trials_entries_are_its_runs_then_its_scorers_each_named_by_its_transcript() {
@@ -1656,7 +1628,6 @@ async fn a_trials_entries_are_its_runs_then_its_scorers_each_named_by_its_transc
     assert_eq!(pending.entries, []);
 }
 
-/// `docs/specs/shell.md`, No such thing.
 #[test_log::test(tokio::test)]
 async fn a_trial_whose_output_names_an_automations_run_is_no_trial() {
     let pages = with_benchmark_run().await;
@@ -1667,7 +1638,6 @@ async fn a_trial_whose_output_names_an_automations_run_is_no_trial() {
     super::shell::assert_not_found(status, &body, "/benchmark-runs/1/2/2/2/run");
 }
 
-/// `docs/specs/shell.md`, No such thing.
 #[test_log::test(tokio::test)]
 async fn the_page_of_no_benchmark_run_is_no_such_thing() {
     let pages = with_benchmark_run().await;
@@ -1826,7 +1796,6 @@ fn read_in_order(form: ElementRef) -> Vec<String> {
     .collect()
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Settings.
 #[test_log::test(tokio::test)]
 async fn before_the_first_poll_a_new_configuration_starts_with_no_effort_chosen() {
     let pages = with_benchmarks().await;
@@ -1858,8 +1827,6 @@ async fn before_the_first_poll_a_new_configuration_starts_with_no_effort_chosen(
     );
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run;
-/// `docs/specs/components.md`, Dialog and Form dialog.
 #[test_log::test(tokio::test)]
 async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions_and_the_trials_they_make()
  {
@@ -2077,9 +2044,8 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     );
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Settings and Files of the
-/// brief: the page's stream sends the settings and the texts a run of the
-/// stage uses, from which the dialog starts a configuration and a file.
+/// The page's stream sends the settings and the texts a run of the stage uses,
+/// from which the dialog starts a configuration and a file.
 #[test_log::test(tokio::test)]
 async fn the_benchmark_pages_stream_sends_the_stages_settings_and_the_texts_of_the_files_of_the_brief()
  {
@@ -2163,10 +2129,8 @@ fn named(name: &str) -> ConfigurationShown {
     }
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Refusals;
-/// `docs/specs/components.md`, Form dialog, A field and A refusal: a refused
-/// launch answers the form as sent, with the reason under the field it
-/// refuses, here a file of the brief.
+/// A refused launch answers the form as sent, with the reason under the field
+/// it refuses, here a file of the brief.
 #[test_log::test(tokio::test)]
 async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_field() {
     let pages = with_benchmarks().await;
@@ -2209,8 +2173,7 @@ async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_fie
     assert!(!pages.path("benchmark-runs/1").exists());
 }
 
-/// `docs/specs/components.md`, Form dialog, A refusal: the fields keep every
-/// configuration, its settings and its files' texts.
+/// The fields keep every configuration, its settings and its files' texts.
 #[test_log::test(tokio::test)]
 async fn a_refused_launch_keeps_every_configuration_with_its_settings_and_its_files() {
     let pages = with_benchmarks().await;
@@ -2309,8 +2272,6 @@ async fn a_launch_from_another_site_is_refused_keeping_the_form_as_sent() {
     assert!(!pages.path("benchmark-runs/1").exists());
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run;
-/// `docs/specs/components.md`, Form dialog, Done.
 #[test_log::test(tokio::test)]
 async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benchmark_run_shows() {
     let pages = with_benchmarks().await;
@@ -2415,10 +2376,9 @@ fn settings_started(form: &Html) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Settings: a setting left
-/// as it started when the dialog opened is not part of the configuration,
-/// even once `serve` has read other settings since, and a refused form
-/// keeps what each setting started with.
+/// A setting left as it started when the dialog opened is not part of the
+/// configuration, even once `serve` has read other settings since, and a
+/// refused form keeps what each setting started with.
 #[test_log::test(tokio::test)]
 async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_poll_changes_the_stages()
  {
@@ -2524,10 +2484,7 @@ fn row_buttons(html: &Html) -> Vec<(String, Vec<RowButton>)> {
         .collect()
 }
 
-/// `docs/specs/benchmarks.md`, Edit configuration and Benchmark runs, The
-/// configurations: "Edit" at the end of each configuration's row but
-/// `as-is`'s; `docs/specs/design_system.md`, Actions, Changing, and
-/// `docs/specs/components.md`, Edit dialog.
+/// "Edit" at the end of each configuration's row but `as-is`'s.
 #[test_log::test(tokio::test)]
 async fn each_configuration_but_as_is_has_edit_at_the_end_of_its_row() {
     let pages = with_benchmark_run().await;
@@ -2571,9 +2528,8 @@ async fn each_configuration_but_as_is_has_edit_at_the_end_of_its_row() {
     );
 }
 
-/// `docs/specs/components.md`, Form dialog, Done: the dialog closes holding
-/// what was saved, and the table names the configuration so, while the
-/// benchmark run runs and after it ends.
+/// The dialog closes holding what was saved, and the table names the
+/// configuration so, while the benchmark run runs and after it ends.
 #[test_log::test(tokio::test)]
 async fn saving_a_configurations_name_closes_the_dialog_and_the_table_shows_it() {
     let pages = with_benchmark_run().await;
@@ -2643,9 +2599,6 @@ async fn saving_a_configurations_name_closes_the_dialog_and_the_table_shows_it()
     );
 }
 
-/// `docs/specs/benchmarks.md`, Edit configuration, Refusals;
-/// `docs/specs/components.md`, Form dialog, Required and A refusal, and Edit
-/// dialog, A thing that is gone.
 #[test_log::test(tokio::test)]
 async fn a_refused_configuration_name_keeps_what_the_reader_typed_with_its_reason() {
     let pages = with_benchmark_run().await;

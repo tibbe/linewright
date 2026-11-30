@@ -1,5 +1,4 @@
-//! Benchmark runs as the commands answer them (`docs/specs/benchmarks.md`,
-//! Benchmarks and benchmark runs on the command line).
+//! Benchmark runs as the commands answer them.
 
 use std::fmt::Write as _;
 use std::num::NonZeroU32;

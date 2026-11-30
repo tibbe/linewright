@@ -13,8 +13,7 @@ use crate::store::FoundSecrets;
 /// How many of a log's last lines a hand-back gives.
 const TAIL_LINES: usize = 40;
 
-/// Linewright's letting go of an item it cannot finish (`GLOSSARY.md`,
-/// **Hand-back**).
+/// Linewright's letting go of an item it cannot finish.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HandBack {
     pub kind: HandBackKind,
@@ -104,9 +103,8 @@ pub struct HandBackWrites {
 
 /// What handing `item` back for `hand_back` writes on it. An issue's own
 /// design goes with it, while a ticket keeps the design of the item it was
-/// cut from
-/// (docs/specs/repository.md, "Handing back"). A pull request's comment
-/// says that assigning `linewright` again tries again.
+/// cut from. A pull request's comment says that assigning `linewright` again
+/// tries again.
 pub fn hand_back(item: HandedBack<'_>, hand_back: &HandBack, linewright: &Login) -> HandBackWrites {
     let stall = stalls(hand_back);
     match item {
@@ -133,8 +131,7 @@ pub fn hand_back(item: HandedBack<'_>, hand_back: &HandBack, linewright: &Login)
     }
 }
 
-/// Whether `hand_back` labels its item a stall (docs/specs/repository.md,
-/// "Stalls").
+/// Whether `hand_back` labels its item a stall.
 fn stalls(hand_back: &HandBack) -> bool {
     match hand_back.kind {
         HandBackKind::Stall => true,
@@ -164,8 +161,7 @@ pub enum SendBack {
 }
 
 /// The follow-ups a session's result was sent back with, counted against
-/// `result-retries` (docs/specs/runs.md, Ending, "A result Linewright can't
-/// accept").
+/// `result-retries`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FollowUps(u32);
 
@@ -392,8 +388,7 @@ pub fn gave_up(
     }
 }
 
-/// What a design that found nothing to build in an issue does
-/// (docs/specs/repository.md, "Working an item").
+/// What a design that found nothing to build in an issue does.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NothingToBuild {
     /// It closes the issue as completed, after `comment`.
@@ -422,8 +417,7 @@ pub fn nothing_to_build(author: &Login, linewright: &Login, reason: &str) -> Not
 }
 
 /// The hand-back of a session that `ended` unexpectedly, its reason then
-/// `note`, with the end of its log (docs/specs/runs.md, Ending, "Unexpected
-/// ends").
+/// `note`, with the end of its log.
 pub fn unexpected(ended: Ended, note: &str) -> HandBack {
     HandBack {
         kind: HandBackKind::Stall,
@@ -433,8 +427,7 @@ pub fn unexpected(ended: Ended, note: &str) -> HandBack {
 }
 
 /// Why a session ended unexpectedly, for `end`, as a hand-back says it. A
-/// timeout names the setting that would give the next session longer
-/// (docs/specs/runs.md, "Limits", Session timeout).
+/// timeout names the setting that would give the next session longer.
 fn ended_reason(end: &UnexpectedEnd) -> String {
     let ended = sentence(&format!("The session ended unexpectedly: {end}"));
     if let UnexpectedEnd::TimedOut { setting, .. } = end {
@@ -455,8 +448,7 @@ fn sentence(text: &str) -> String {
 }
 
 /// Whether a run that failed on its infrastructure, having tried again
-/// `retries` times, tries again: once (docs/specs/runs.md, Ending,
-/// "Retries").
+/// `retries` times, tries again: once.
 pub fn retries_infrastructure_failure(retries: u32) -> bool {
     retries < 1
 }

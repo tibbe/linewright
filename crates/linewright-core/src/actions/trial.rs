@@ -1,5 +1,4 @@
-//! The action that shows a trial's transcripts (`docs/specs/benchmarks.md`,
-//! Benchmark run, A trial's transcripts), and the lookup of a benchmark
+//! The action that shows a trial's transcripts, and the lookup of a benchmark
 //! run's trial.
 
 use std::num::NonZeroU32;
@@ -87,8 +86,7 @@ pub enum NoTrial {
 
 impl NoTrial {
     /// What a call for a trial of benchmark run `benchmark_run` gets where
-    /// there is none (`docs/specs/access.md`, The MCP server, A trial that
-    /// does not exist).
+    /// there is none.
     pub fn message(self, benchmark_run: BenchmarkRunId) -> String {
         match self {
             NoTrial::BenchmarkRun => Missing::BenchmarkRun(benchmark_run.to_string()).to_string(),
@@ -269,9 +267,8 @@ pub async fn get_trial_transcripts(
         .map(TrialTranscripts::from))
 }
 
-/// A trial's transcripts as one list (`docs/specs/access.md`, The MCP
-/// server, Transcripts): each that has started, with its sessions, and
-/// their entries in the order of its screen, the run's then the scorer's.
+/// A trial's transcripts as one list: each that has started, with its sessions,
+/// and their entries in the order of its screen, the run's then the scorer's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrialTranscripts {
     pub transcripts: Vec<TranscriptScreen>,

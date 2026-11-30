@@ -1,6 +1,5 @@
 //! Which of the repository's files under `.linewright/` Linewright can use,
-//! as `RepoLayer` reads them (docs/specs/repository.md, "Linewright's
-//! files").
+//! as `RepoLayer` reads them.
 
 use linewright_core::briefs::OperatorBriefs;
 use linewright_core::layer::Layer;

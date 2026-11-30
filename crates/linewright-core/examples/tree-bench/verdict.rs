@@ -1,11 +1,10 @@
-//! Whether Linewright's way is within the margin of the fastest known way
-//! (`docs/specs/runs.md`, Performance), from hyperfine's timings.
+//! Whether Linewright's way is within the margin of the fastest known way, from
+//! hyperfine's timings.
 
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
-/// How many times as long as the fastest known way Linewright's way may take
-/// (`docs/specs/runs.md`, Performance, The margin).
+/// How many times as long as the fastest known way Linewright's way may take.
 pub const MARGIN: f64 = 1.2;
 
 /// What hyperfine's `--export-json` holds, as far as the verdict reads it

@@ -1,5 +1,4 @@
-//! Capturing a run of a stage as a task (`docs/specs/benchmarks.md`, "Tasks"
-//! and "Capturing").
+//! Capturing a run of a stage as a task.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,7 +29,7 @@ pub const TASKS: &str = "tasks";
 
 /// What a good result is, in the capturer's words: text holding something
 /// other than white space, for criteria that hold only white space are no
-/// criteria (`docs/specs/benchmarks.md`, "Tasks").
+/// criteria.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Criteria(String);
 
@@ -64,7 +63,7 @@ impl<'de> serde::Deserialize<'de> for Criteria {
 pub const CRITERIA_REQUIRED: &str =
     "the criteria are required: what a good result is, not only white space";
 
-/// A part of a task (`docs/specs/benchmarks.md`, "Tasks").
+/// A part of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskPart {
     Stage,

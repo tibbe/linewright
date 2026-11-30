@@ -1,8 +1,7 @@
 //! Every action a person can do, defined once with the access level it
-//! needs (`docs/specs/access.md`, Actions;
-//! `docs/specs/architecture.md`, Actions), and the reads its screens are
-//! made of. Each takes a [`Permit`] of its level, and each that changes
-//! something logs who did it, what it changed and how it ended.
+//! needs, and the reads its screens are made of. Each takes a [`Permit`] of its
+//! level, and each that changes something logs who did it, what it changed and
+//! how it ended.
 
 mod authorizations;
 mod automations;
@@ -37,7 +36,7 @@ use tracing::{info, warn};
 use crate::access::{Caller, Holder, LevelMarker, Logged, NeedsLevel, Permit, Person};
 use crate::domain::Number;
 
-/// An action of `docs/specs/access.md`'s table.
+/// An action, with its title, its access level and its MCP tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     GetBoard,
@@ -157,8 +156,7 @@ impl Action {
         }
     }
 
-    /// The action, as a title, such as of its tool
-    /// (`docs/specs/access.md`, The MCP server, Tools).
+    /// The action, as a title, such as of its tool.
     pub fn title(self) -> &'static str {
         match self {
             Action::GetBoard => "See the board",
@@ -246,8 +244,7 @@ impl Action {
     }
 }
 
-/// How an action that changes something ended (`docs/specs/access.md`,
-/// Actions, Logged).
+/// How an action that changes something ended.
 #[derive(Clone, Copy)]
 enum Ended<'a> {
     Done,
@@ -312,12 +309,11 @@ fn logged(holder: &dyn Holder, action: Action, changed: &str, ended: Ended) {
 }
 
 /// The refusal of a required field, or argument, that is empty or holds
-/// only white space (`docs/specs/components.md`, Form dialog, Required).
+/// only white space.
 pub const REQUIRED: &str = "Required.";
 
 /// What an action or a link named that does not exist, and the refusal
-/// that names it (`docs/specs/shell.md`, No such thing). A thing is named as it
-/// was given, whether or not it parses.
+/// that names it. A thing is named as it was given, whether or not it parses.
 #[derive(Clone, Debug)]
 pub enum Missing {
     Item(Number),
@@ -355,8 +351,7 @@ mod tests {
     use crate::task::TaskStage;
     use crate::testing::{Log, sources_before_polling, work_dir_holding};
 
-    /// `docs/specs/access.md`, The MCP server, Tools: a tool that only shows
-    /// something is marked read-only.
+    /// A tool that only shows something is marked read-only.
     #[test_log::test]
     fn the_actions_that_only_show_something_are_read_only() {
         let read_only: Vec<&str> = Action::ALL
@@ -385,8 +380,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/access.md`, Actions, Logged, and Out of scope: who can
-    /// open the socket can use the commands, and has no person.
+    /// Who can open the socket can use the commands, and has no person.
     #[test_log::test(tokio::test)]
     async fn an_action_done_by_the_operator_logs_the_operator_with_no_person() {
         let (_dir, work_dir) = work_dir_holding(&[]);

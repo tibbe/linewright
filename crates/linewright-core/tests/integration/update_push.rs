@@ -1,6 +1,5 @@
 //! A run that brings its branch up to date and then changes it further
 //! pushes the update on its own first and its other work right after:
-//! `docs/specs/pull_requests.md`, "Keeping up to date", "Its own push".
 
 use std::path::Path;
 

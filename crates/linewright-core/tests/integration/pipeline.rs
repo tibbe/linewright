@@ -487,9 +487,9 @@ fn spec_change_issues(world: &World) -> Vec<Number> {
         .collect()
 }
 
-/// `docs/specs/sources_of_work.md`, Spec changes: a merged spec change is
-/// taken up by opening its issue, which is then worked as any issue is, and
-/// no later poll, before or after a restart, opens another.
+/// A merged spec change is taken up by opening its issue, which is then worked
+/// as any issue is, and no later poll, before or after a restart, opens
+/// another.
 #[test_log::test(tokio::test)]
 async fn a_merged_spec_change_opens_one_issue_which_is_claimed_and_designed() {
     let mut world = World::new().await;
@@ -530,9 +530,8 @@ async fn a_merged_spec_change_opens_one_issue_which_is_claimed_and_designed() {
     assert_eq!(world.store.snapshot_pull(spec_pr).await.comments, []);
 }
 
-/// `docs/specs/repository.md`, Steering: assigned to a spec change not yet
-/// taken up, here one merged before the lookback window opened, Linewright
-/// opens its issue, then unassigns itself.
+/// Assigned to a spec change not yet taken up, here one merged before the
+/// lookback window opened, Linewright opens its issue, then unassigns itself.
 #[test_log::test(tokio::test)]
 async fn linewright_assigned_to_a_spec_change_not_yet_taken_up_opens_its_issue_then_unassigns_itself()
  {
@@ -556,9 +555,8 @@ async fn linewright_assigned_to_a_spec_change_not_yet_taken_up_opens_its_issue_t
     assert_eq!(world.store.snapshot_pull(spec_pr).await.comments, []);
 }
 
-/// `docs/specs/sources_of_work.md`, Spec changes: a spec change whose issue
-/// closed before the Done window opened, while it is still in the lookback
-/// window, is taken up already.
+/// A spec change whose issue closed before the Done window opened, while it is
+/// still in the lookback window, is taken up already.
 #[test_log::test(tokio::test)]
 async fn a_spec_change_whose_issue_closed_before_the_done_window_is_not_taken_up_again() {
     let mut world = World::with(|config| {
@@ -1559,9 +1557,8 @@ fn asks_written(issue: &Issue) -> Vec<String> {
         .collect()
 }
 
-/// `docs/specs/repository.md`, Working an item and Writes: an issue goes
-/// from `needs-triage` to in review a row at a time, and a person closing
-/// Linewright's pull request has it handed back.
+/// An issue goes from `needs-triage` to in review a row at a time, and a person
+/// closing Linewright's pull request has it handed back.
 #[test_log::test(tokio::test)]
 async fn an_issue_is_worked_from_needs_triage_to_in_review_and_handed_back_when_its_pull_request_is_closed()
  {
@@ -1790,8 +1787,7 @@ async fn a_session_that_blocks_or_gives_up_leaves_its_uncommitted_edits_as_an_un
     assert!(comment.contains(&kept_on(&branch)), "{comment}");
 }
 
-/// `docs/specs/runs.md`, Ending: a run that could not finish and handed its
-/// item back ends handed back.
+/// A run that could not finish and handed its item back ends handed back.
 #[test_log::test(tokio::test)]
 async fn a_run_whose_session_gives_up_ends_handed_back() {
     let mut world = World::new().await;

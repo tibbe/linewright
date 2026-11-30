@@ -1,5 +1,4 @@
-//! An MCP client's authorization, as the authorization server gives it
-//! (`docs/specs/access.md`, The authorization server).
+//! An MCP client's authorization, as the authorization server gives it.
 
 use form_urlencoded::Serializer;
 

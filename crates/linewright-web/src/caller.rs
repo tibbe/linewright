@@ -1,9 +1,8 @@
 //! Who a request to the web UI is from: the person its browser's session
-//! cookie signs in, as their record has them at the time of the request
-//! (`docs/specs/access.md`, Roles, At each request). A request of an unsafe
-//! method that its browser does not show came from the web UI's own pages
-//! gets no permit for an action that changes something, so that none runs
-//! for it.
+//! cookie signs in, as their record has them at the time of the request. A
+//! request of an unsafe method that its browser does not show came from the web
+//! UI's own pages gets no permit for an action that changes something, so that
+//! none runs for it.
 
 use std::sync::Arc;
 
@@ -120,8 +119,7 @@ fn not_signed_in(sources: &Sources, request: &Request, reason: Option<&Reason>) 
 }
 
 /// The event that tells a page its browser no longer signs anyone in, on
-/// which the page loads again (`docs/specs/access.md`, Signing in, An open
-/// screen).
+/// which the page loads again.
 pub(super) fn signed_out() -> Event {
     Event::default().event("signed-out")
 }
@@ -200,8 +198,7 @@ impl<S: Sync> FromRequestParts<S> for Asking {
 }
 
 /// What ends an event stream: `serve` stopping, or its reader's browser no
-/// longer signing anyone in (`docs/specs/access.md`, Roles, At each
-/// request).
+/// longer signing anyone in.
 #[derive(Clone)]
 pub(super) struct Watch {
     stopping: CancellationToken,

@@ -132,8 +132,6 @@ fn above_buttons<'a>(reason: &str) -> (Vec<(&'a str, String)>, Option<String>) {
     (vec![], Some(reason.to_string()))
 }
 
-/// `docs/specs/runs.md`, Run, Capturing; `docs/specs/components.md`, Form
-/// dialog.
 #[test_log::test(tokio::test)]
 async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under_its_label() {
     let pages = implemented(Recorded::Whole).await;
@@ -196,10 +194,10 @@ async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under
     assert_eq!(actions, ["Cancel", "Add task"]);
 }
 
-/// `docs/specs/runs.md`, Run, Capturing: "Benchmark name" shows while "New
-/// benchmark" is chosen, as the stylesheet hides the `.new-benchmark-name`
-/// of a capture's form without it, its label, hint and all; and it is
-/// disabled while hidden, so that the browser neither checks nor sends it.
+/// "Benchmark name" shows while "New benchmark" is chosen, as the stylesheet
+/// hides the `.new-benchmark-name` of a capture's form without it, its label,
+/// hint and all; and it is disabled while hidden, so that the browser neither
+/// checks nor sends it.
 #[test_log::test(tokio::test)]
 async fn the_benchmark_name_is_hidden_and_disabled_but_with_new_benchmark_chosen() {
     let pages = implemented(Recorded::Whole).await;
@@ -373,9 +371,6 @@ async fn made(pages: &Pages, into: Chosen<'_>) -> (u16, bool, Html, Vec<(String,
     (status, closes, answer, messages)
 }
 
-/// `docs/specs/runs.md`, Run, Capturing, What was made;
-/// `docs/specs/components.md`, Form dialog, Done, and
-/// `docs/specs/design_system.md`, Actions, What was made.
 #[test_log::test(tokio::test)]
 async fn a_capture_closes_the_dialog_and_says_under_the_heading_what_it_made_linking_to_the_benchmarks_tasks()
  {
@@ -425,7 +420,6 @@ async fn a_taken_name_is_refused_under_the_name() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Names and IDs, Cleaning a name.
 #[test_log::test(tokio::test)]
 async fn a_name_is_kept_clean() {
     let pages = implemented(Recorded::Whole).await;
@@ -443,8 +437,7 @@ async fn a_name_is_kept_clean() {
     );
 }
 
-/// `docs/specs/components.md`, Form dialog, Required: every empty required
-/// field is refused at once, each under it.
+/// Every empty required field is refused at once, each under it.
 #[test_log::test(tokio::test)]
 async fn empty_fields_are_each_refused_as_required_at_once() {
     let pages = implemented(Recorded::Whole).await;
@@ -508,7 +501,6 @@ async fn a_cross_site_capture_is_refused_and_writes_nothing() {
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 
-/// `docs/specs/benchmarks.md`, Capturing, Before the first poll.
 #[test_log::test(tokio::test)]
 async fn before_the_first_poll_add_task_is_offered_and_the_capture_refused() {
     let pages = implemented(Recorded::Whole).await;
@@ -553,8 +545,7 @@ async fn the_form_offers_the_benchmarks_of_the_runs_stage_or_a_new_one() {
     );
 }
 
-/// `docs/specs/runs.md`, Run, Capturing, What was made: the dialog opens
-/// again offering the benchmark the capture made.
+/// The dialog opens again offering the benchmark the capture made.
 #[test_log::test(tokio::test)]
 async fn a_capture_into_a_new_benchmark_makes_it_says_so_and_offers_it_next_time() {
     let pages = implemented(Recorded::Whole).await;
@@ -583,9 +574,8 @@ async fn a_capture_into_a_new_benchmark_makes_it_says_so_and_offers_it_next_time
     assert_eq!(offered(&page_form), ["fresh", IMPLEMENTS, "New benchmark"]);
 }
 
-/// `docs/specs/components.md`, Form dialog, A refusal: the dialog stays open,
-/// the reason of a refusal of no field above its buttons, and the fields
-/// keep what was typed and chosen.
+/// The dialog stays open, the reason of a refusal of no field above its
+/// buttons, and the fields keep what was typed and chosen.
 #[test_log::test(tokio::test)]
 async fn a_refused_capture_answers_the_form_as_sent_with_the_reason_and_leaves_the_dialog_open() {
     let pages = implemented(Recorded::Nothing).await;
@@ -674,9 +664,9 @@ async fn a_run_that_does_not_exist_is_refused_and_says_so() {
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 
-/// `docs/specs/runs.md`, Run, Capturing: with no benchmark offered, "New
-/// benchmark" is chosen and its name enabled; and Benchmark has no
-/// `required`, which the browser would take its empty choice to fail.
+/// With no benchmark offered, "New benchmark" is chosen and its name enabled;
+/// and Benchmark has no `required`, which the browser would take its empty
+/// choice to fail.
 #[test_log::test(tokio::test)]
 async fn with_no_benchmark_offered_new_benchmark_is_chosen_and_its_name_enabled() {
     let pages = implemented(Recorded::Whole).await;
@@ -700,8 +690,8 @@ async fn with_no_benchmark_offered_new_benchmark_is_chosen_and_its_name_enabled(
     assert_eq!(name.attr("disabled"), None, "{}", answer.html());
 }
 
-/// `docs/specs/benchmarks.md`, Capturing: a run that is not a triage, design
-/// or implement run is refused above the buttons.
+/// A run that is not a triage, design or implement run is refused above the
+/// buttons.
 #[test_log::test(tokio::test)]
 async fn a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
     let pages = implemented(Recorded::Whole).await;
@@ -731,8 +721,7 @@ async fn a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 
-/// `docs/specs/runs.md`, Run, Capturing: a benchmark chosen that no longer
-/// exists is refused under "Benchmark".
+/// A benchmark chosen that no longer exists is refused under "Benchmark".
 #[test_log::test(tokio::test)]
 async fn a_benchmark_that_no_longer_exists_is_refused_under_benchmark() {
     let pages = implemented(Recorded::Whole).await;

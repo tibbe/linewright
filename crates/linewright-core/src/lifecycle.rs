@@ -1,7 +1,7 @@
-//! An item's state (`docs/specs/repository.md`, State): the first row of
-//! its table that holds, derived from what GitHub shows and the run in
-//! flight on the item; the row of the Working an item table that holds for
-//! it ([`row`]); and whether Steering cancels its run ([`cancels`]).
+//! An item's state: the first row of its table that holds, derived from what
+//! GitHub shows and the run in flight on the item; the row of the Working an
+//! item table that holds for it ([`row`]); and whether Steering cancels its run
+//! ([`cancels`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -32,8 +32,8 @@ pub enum State {
 }
 
 impl State {
-    /// The column of a card in this state (`docs/specs/board.md`, Board): none
-    /// for tracking, since a tracking issue has no card.
+    /// The column of a card in this state: none for tracking, since a tracking
+    /// issue has no card.
     pub fn column(self) -> Option<Column> {
         Some(match self {
             State::NeedsTriage => Column::Triage,
@@ -63,7 +63,7 @@ impl State {
         }
     }
 
-    /// How it is shown (`docs/specs/board.md`, States).
+    /// How it is shown.
     pub fn shown(self) -> &'static str {
         match self {
             State::NeedsTriage => "Waiting for triage",
@@ -220,12 +220,11 @@ pub struct IssueFacts<'a> {
     pub discard: Option<&'a Discard>,
 }
 
-/// A row of the Working an item table (`docs/specs/repository.md`) for an
-/// issue, other than the rows for how a run ends, with what it writes. A
-/// pull request's rows are [`PullRow`]s.
+/// A row of the Working an item table for an issue, other than the rows for how
+/// a run ends, with what it writes. A pull request's rows are [`PullRow`]s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
-    /// Discards the cut (`docs/specs/design.md`, "Discarding a cut").
+    /// Discards the cut.
     DiscardCut(Discard),
     /// Hands the issue back: a person closed `pull`, Linewright's, unmerged.
     HandBack {
@@ -252,7 +251,7 @@ pub enum Row {
     Start(IssueStage),
     RemoveStaleStatusLabels(Vec<StatusLabel>),
     /// Removes `linewright:stalled`, before any run starts on the issue
-    /// again (`docs/specs/repository.md`, Working an item, "Stalls").
+    /// again.
     ClearStall,
 }
 
@@ -350,8 +349,8 @@ pub enum NotClaimed {
     Unmarked,
 }
 
-/// Whether Linewright may claim `issue`, holding `status`, on its own
-/// (`docs/specs/repository.md`, Working an item, "Claiming"), or why not.
+/// Whether Linewright may claim `issue`, holding `status`, on its own, or why
+/// not.
 pub fn may_claim(issue: &Issue, status: StatusLabel, policy: &Policy) -> Result<(), NotClaimed> {
     let blockers = issue.open_blockers();
     if !blockers.is_empty() {
@@ -397,10 +396,9 @@ fn refused(issue: &Issue, closing: &[ClosingPull], linewright: &Login) -> Option
         .min()
 }
 
-/// Whether a reply to Linewright's question has come on `issue`
-/// (`docs/specs/triage.md`, Answers): a comment from anyone other than
-/// Linewright posted after its question, the later of its last comment and
-/// the last `needs-info` labeling.
+/// Whether a reply to Linewright's question has come on `issue`: a comment from
+/// anyone other than Linewright posted after its question, the later of its
+/// last comment and the last `needs-info` labeling.
 fn has_reply(issue: &Issue, linewright: &Login) -> bool {
     let Some(last) = issue
         .comments
@@ -493,8 +491,7 @@ pub enum Opener {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PullWorking {
     RunInFlight,
-    /// Pull requests (`docs/specs/pull_requests.md`) asks for a run, a merge
-    /// or another write on it.
+    /// Pull requests asks for a run, a merge or another write on it.
     Asked,
     /// Pull requests asks for nothing yet, or it is not Linewright's.
     Waiting,
@@ -522,7 +519,7 @@ pub enum PullRow {
     /// `comment` first.
     LetGo { comment: String },
     /// Removes `linewright:stalled`, before any run starts on the pull
-    /// request again (`docs/specs/repository.md`, Working an item, "Stalls").
+    /// request again.
     ClearStall,
 }
 
@@ -602,11 +599,10 @@ pub enum Cancel {
     Unassigned,
 }
 
-/// Whether a run of `stage` on `issue` is cancelled, and why
-/// (`docs/specs/repository.md`, Steering): the issue was closed, its status
-/// label no longer asks for the run, or Linewright was unassigned from it.
-/// `ready-for-agent` asks for both the design and the implement run, so
-/// `linewright:designed` changing cancels neither.
+/// Whether a run of `stage` on `issue` is cancelled, and why: the issue was
+/// closed, its status label no longer asks for the run, or Linewright was
+/// unassigned from it. `ready-for-agent` asks for both the design and the
+/// implement run, so `linewright:designed` changing cancels neither.
 pub fn cancels(stage: WorkKind, issue: &Issue, linewright: &Login) -> Option<Cancel> {
     let wanted = match stage {
         WorkKind::Triage => Asked::Triage,

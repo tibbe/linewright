@@ -1,5 +1,5 @@
 //! The maintenance command, run in each session's clone before the agent's
-//! first prompt (`docs/specs/runs.md`, Maintenance).
+//! first prompt.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -145,7 +145,6 @@ async fn triaged_maintaining_with(command: &str) -> (Vec<Triaged>, Vec<String>) 
     (std::mem::take(&mut *triaged.lock().unwrap()), labels)
 }
 
-/// `docs/specs/runs.md`, Stages, 2a, and Out of scope: the agent is not told.
 #[test_log::test(tokio::test)]
 async fn a_maintenance_command_that_exits_non_zero_runs_once_and_its_session_goes_on_as_after_one_that_succeeded()
  {
@@ -174,8 +173,8 @@ async fn a_maintenance_command_that_exits_non_zero_runs_once_and_its_session_goe
     assert!(labels.iter().any(|l| l == "ready-for-agent"), "{labels:?}");
 }
 
-/// `docs/specs/runs.md`, Stages, 2a: a command that does not exit with
-/// status 0 fails, and its session goes on all the same.
+/// A command that does not exit with status 0 fails, and its session goes on
+/// all the same.
 #[rstest]
 #[case::exiting_with_status_0(MaintenanceStatus::Exited(0), AfterMaintenance::GoesOn)]
 #[case::exiting_with_another_status(

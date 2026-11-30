@@ -1,8 +1,5 @@
-//! What a button is (`docs/specs/design_system.md`, Words, Buttons;
-//! `docs/specs/components.md`, Button and Form dialog;
-//! `docs/specs/design_system.md`, Buttons, Icons), and the buttons a screen
-//! gives for itself, which the shell draws (`docs/specs/shell.md`, The screen's
-//! buttons).
+//! What a button is, and the buttons a screen gives for itself, which the shell
+//! draws.
 
 use linewright_core::actions::Action;
 
@@ -102,7 +99,7 @@ pub(super) enum ScreenButton {
 
 impl ScreenButton {
     /// The action it is for, which a reader's role must allow for the
-    /// screen to show it (`docs/specs/access.md`, Actions).
+    /// screen to show it.
     pub(super) fn action(&self) -> Action {
         match self {
             ScreenButton::New { action, .. } | ScreenButton::Act { action, .. } => *action,

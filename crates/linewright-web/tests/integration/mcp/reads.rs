@@ -1,10 +1,7 @@
-//! The tools that show the work (`docs/specs/access.md`, The MCP server,
-//! What a tool shows): each returns what its screen shows.
+//! The tools that show the work: each returns what its screen shows.
 
 use super::*;
 
-/// `docs/specs/access.md`, The MCP server, What a tool shows;
-/// `docs/specs/board.md`, Board.
 #[test_log::test(tokio::test)]
 async fn get_board_returns_the_board_its_screen_shows() {
     let pages = Pages::of(a_ticket()).await;
@@ -34,9 +31,8 @@ async fn get_board_returns_the_board_its_screen_shows() {
     );
 }
 
-/// `docs/specs/board.md`, Filtering by person: the board narrowed to the
-/// cards a person matches, and the people to choose from, whoever is
-/// chosen among them.
+/// The board narrowed to the cards a person matches, and the people to choose
+/// from, whoever is chosen among them.
 #[test_log::test(tokio::test)]
 async fn get_board_narrows_the_board_to_a_person() {
     let pages = Pages::of(a_ticket()).await;
@@ -50,8 +46,7 @@ async fn get_board_narrows_the_board_to_a_person() {
     assert_eq!(narrowed["people"], json!(["bob", "maintainer"]));
 }
 
-/// `docs/specs/board.md`, Item: its heading, its facts and its runs;
-/// `docs/specs/shell.md`, No such thing.
+/// Its heading, its facts and its runs.
 #[test_log::test(tokio::test)]
 async fn get_item_returns_the_item_its_screen_shows() {
     let pages = Pages::of(a_ticket()).await;
@@ -82,8 +77,7 @@ async fn get_item_returns_the_item_its_screen_shows() {
     );
 }
 
-/// `docs/specs/runs.md`, Runs: the runs newest first, narrowed by the
-/// screen's filters; `docs/specs/access.md`, The MCP server, Lists.
+/// The runs newest first, narrowed by the screen's filters.
 #[test_log::test(tokio::test)]
 async fn list_runs_lists_the_runs_newest_first_narrowed_and_100_or_limit_at_a_time() {
     let pages = super::super::runs::two_issues_triaged().await;
@@ -133,9 +127,9 @@ async fn list_runs_lists_the_runs_newest_first_narrowed_and_100_or_limit_at_a_ti
     );
 }
 
-/// `docs/specs/automations.md`, Automations: each automation file that does
-/// not parse, then each automation by name, with its trigger in words, its
-/// last run or when it was first seen, and its next run.
+/// Each automation file that does not parse, then each automation by name, with
+/// its trigger in words, its last run or when it was first seen, and its next
+/// run.
 #[test_log::test(tokio::test)]
 async fn list_automations_lists_the_unparsed_files_then_each_automation() {
     use super::super::automations::{WEEKLY, with};
@@ -202,8 +196,8 @@ async fn list_automations_lists_the_unparsed_files_then_each_automation() {
     );
 }
 
-/// `docs/specs/access.md`, The MCP server: a tool that shows something
-/// before the first poll says why it shows nothing yet, as its screen does.
+/// A tool that shows something before the first poll says why it shows nothing
+/// yet, as its screen does.
 #[test_log::test(tokio::test)]
 async fn list_automations_before_the_first_poll_is_refused_as_its_screen_is() {
     let pages = Pages::of(a_ticket()).await;
@@ -222,8 +216,8 @@ async fn list_automations_before_the_first_poll_is_refused_as_its_screen_is() {
     );
 }
 
-/// `docs/specs/operation.md`, Server: the facts about Linewright that
-/// `status` shows, when it shows them, and the environment's builds.
+/// The facts about Linewright that `status` shows, when it shows them, and the
+/// environment's builds.
 #[test_log::test(tokio::test)]
 async fn get_server_returns_the_facts_about_linewright_its_screen_shows() {
     let pages = Pages::of(a_ticket()).await;
@@ -242,10 +236,9 @@ async fn get_server_returns_the_facts_about_linewright_its_screen_shows() {
     assert_eq!(server["linewright"]["drain"], Value::Null);
 }
 
-/// `docs/specs/runs.md`, Run: its heading and its sessions' settings;
-/// `docs/specs/access.md`, The MCP server, Transcripts: the latest 100
-/// entries, or the latest `limit`, with how many were left out and the
-/// `before` that gives the ones before them, in full with `verbose`.
+/// Its heading, its sessions' settings and its transcripts: the latest 100
+/// entries, or the latest `limit`, with how many were left out and the `before`
+/// that gives the ones before them, in full with `verbose`.
 #[test_log::test(tokio::test)]
 async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_before_them() {
     let pages = super::super::run::implemented_as_recorded().await;
@@ -339,9 +332,8 @@ async fn answered(pages: &Pages, path: &str) -> Value {
     serde_json::from_str(&body).unwrap_or_else(|e| panic!("{path}: {e}: {body}"))
 }
 
-/// `docs/specs/access.md`, The MCP server, What a tool shows: a fact that
-/// `status`, `runs`, `explain` and `logs` also give in `--json` has the
-/// name it has there, here with the same value on the same world.
+/// A fact that `status`, `runs`, `explain` and `logs` also give in `--json` has
+/// the name it has there, here with the same value on the same world.
 #[test_log::test(tokio::test)]
 async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     let pages = super::super::run::implemented_as_recorded().await;
@@ -469,8 +461,7 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     }
 }
 
-/// `docs/specs/automations.md`, Automations, and `lw status`: an
-/// automation's facts by the names `status --json` gives them.
+/// An automation's facts by the names `status --json` gives them.
 #[test_log::test(tokio::test)]
 async fn an_automations_facts_have_the_names_status_gives_them() {
     use super::super::automations::{WEEKLY, with};
@@ -509,9 +500,8 @@ async fn an_automations_facts_have_the_names_status_gives_them() {
     );
 }
 
-/// `docs/specs/board.md`, Item, and `lw explain`: an item Linewright
-/// leaves, by the names `explain --json` gives its facts, and what keeps it
-/// out as Item words it.
+/// An item Linewright leaves, by the names `explain --json` gives its facts,
+/// and what keeps it out as Item words it.
 #[test_log::test(tokio::test)]
 async fn get_item_says_what_keeps_an_item_linewright_leaves_out() {
     let pages = Pages::of(view(vec![], vec![])).await;

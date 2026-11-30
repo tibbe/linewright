@@ -1,6 +1,5 @@
 //! Which variables of Linewright's environment an agent session is given,
-//! and the values set for it: "Environment" in
-//! `docs/specs/sessions.md`.
+//! and the values set for it.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

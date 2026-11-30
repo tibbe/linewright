@@ -997,9 +997,8 @@ fn a_wrong_value_is_blamed_on_the_command_line_only_when_a_flag_gave_it() {
     );
 }
 
-/// `docs/specs/operation.md`, Configuration: the operator's file is
-/// `linewright.yaml` in the working directory, and a `linewright.toml`
-/// there is not read.
+/// The operator's file is `linewright.yaml` in the working directory, and a
+/// `linewright.toml` there is not read.
 #[test_log::test]
 fn the_operators_file_is_linewright_yaml_in_the_working_directory() {
     let dir = tempfile::tempdir().unwrap();
@@ -1015,7 +1014,6 @@ fn the_operators_file_is_linewright_yaml_in_the_working_directory() {
     );
 }
 
-/// `docs/specs/operation.md`, Configuration, No value.
 #[test_log::test]
 fn a_key_with_no_value_or_a_file_of_comments_alone_sets_nothing() {
     for file in [
@@ -1157,8 +1155,7 @@ fn a_bad_auto_merge_or_merge_method_is_an_error_naming_the_setting() {
     );
 }
 
-/// `docs/specs/operation.md`, Configuration: the file is YAML, whose
-/// booleans are YAML 1.2's.
+/// The file is YAML, whose booleans are YAML 1.2's.
 #[test_log::test]
 fn auto_merge_on_or_yes_is_text_and_not_a_value_auto_merge_takes() {
     for file in ["auto-merge: on\n", "auto-merge: yes\n"] {
@@ -2235,8 +2232,8 @@ fn maintenance_in_a_stages_mapping_or_front_matter_is_an_error_naming_it_the_who
     }
 }
 
-/// `docs/specs/automations.md`, Session settings: the front matter is a
-/// layer as a stage's mapping is, where a key with no value sets nothing.
+/// The front matter is a layer as a stage's mapping is, where a key with no
+/// value sets nothing.
 #[test_log::test]
 fn a_session_setting_with_no_value_in_front_matter_sets_nothing() {
     let parsed = automation::parse(

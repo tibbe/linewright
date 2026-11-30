@@ -1,6 +1,6 @@
 //! Copying and removing a directory tree, each within the margin of the
-//! fastest known way (`docs/specs/runs.md`, Performance), which
-//! `scripts/check bench` checks on the host it runs on.
+//! fastest known way, which `scripts/check bench` checks on the host it runs
+//! on.
 
 use std::collections::HashMap;
 use std::fs::{self, Metadata, Permissions};
@@ -19,7 +19,7 @@ mod removal;
 
 /// Copies the directory `from` to `to`, which does not exist, sharing disk
 /// space where the filesystem allows, within the margin of the fastest
-/// known way (`docs/specs/runs.md`, Performance).
+/// known way.
 ///
 /// On failure, `to` may hold a partial copy, which is the caller's to
 /// remove.
@@ -220,12 +220,11 @@ async fn clone_whole(from: &Path, to: &Path) -> Result<bool> {
 }
 
 /// Removes the tree at `path` and all it holds, within the margin of the
-/// fastest known way (`docs/specs/runs.md`, Performance), whatever its
-/// entries are (directories, regular files, symlinks, sockets, FIFOs and
-/// device nodes) and whatever their owner permissions, where the user
-/// removing them owns them. Never blocks on an entry, such as a FIFO with no
-/// writer, and blocks until it is done. Runs in parallel on Linux and
-/// serially elsewhere.
+/// fastest known way, whatever its entries are (directories, regular files,
+/// symlinks, sockets, FIFOs and device nodes) and whatever their owner
+/// permissions, where the user removing them owns them. Never blocks on an
+/// entry, such as a FIFO with no writer, and blocks until it is done. Runs in
+/// parallel on Linux and serially elsewhere.
 ///
 /// It may give the owner of a directory in the tree read, write and search
 /// permission, but never changes a file's mode, never follows a symlink and

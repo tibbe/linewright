@@ -1,5 +1,4 @@
-//! The tools on one's own authorizations (`docs/specs/access.md`,
-//! Authorizations and End authorization).
+//! The tools on one's own authorizations.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -40,8 +39,7 @@ impl From<AuthorizationListed> for AuthorizationOut {
 }
 
 /// See one's own authorizations, newest first, which is the order of
-/// their IDs from the highest (`docs/specs/access.md`,
-/// Authorizations).
+/// their IDs from the highest.
 #[derive(Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub(in crate::mcp) struct ListAuthorizations {
@@ -75,7 +73,7 @@ impl Tool for ListAuthorizations {
 }
 
 /// End one of one's own authorizations: its client can no longer act as
-/// one (`docs/specs/access.md`, End authorization).
+/// one.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct EndAuthorization {

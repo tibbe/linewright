@@ -37,8 +37,6 @@ async fn lw_capture_with(
     serve.lw(&args).await
 }
 
-/// `docs/specs/operation.md`, Commands, `serve` does the work; and
-/// `docs/specs/access.md`, Actions, Logged.
 #[test_log::test(tokio::test)]
 async fn lw_capture_asks_serve_which_captures_the_run_as_the_operator_once() {
     let (world, work_dir) = world_in_work_dir().await;
@@ -99,7 +97,6 @@ async fn lw_capture_json_prints_serves_answer() {
     serve.stop().await;
 }
 
-/// `docs/specs/benchmarks.md`, Capturing, Before the first poll.
 #[test_log::test(tokio::test)]
 async fn lw_capture_before_serves_first_poll_exits_1_saying_why() {
     let work_dir = tempfile::tempdir().unwrap();

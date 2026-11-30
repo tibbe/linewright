@@ -1,7 +1,7 @@
 //! The migration that gives each benchmark and each task an ID, and keys
-//! the rows and the files of benchmarks, tasks and benchmark runs by IDs
-//! (`docs/specs/benchmarks.md`, Names and IDs). Its names are those of the
-//! releases on either side of it, whatever later releases call them.
+//! the rows and the files of benchmarks, tasks and benchmark runs by IDs. Its
+//! names are those of the releases on either side of it, whatever later
+//! releases call them.
 
 use super::Migration;
 

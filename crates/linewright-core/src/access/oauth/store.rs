@@ -20,8 +20,7 @@ use crate::database::{Database, parse_time, time_text};
 use crate::domain::Timestamp;
 
 /// How long an authorization request lasts from when its client makes it,
-/// whatever happens to it in between (`docs/specs/access.md`, The
-/// authorization server, When a request ends).
+/// whatever happens to it in between.
 const LASTS: TimeDelta = TimeDelta::minutes(10);
 
 /// The name of the cookie that holds the handle "Allow" gives a request,
@@ -365,7 +364,7 @@ impl Authorizations {
     }
 
     /// The authorizations of `person` that have not ended at `now`, newest
-    /// first (`docs/specs/access.md`, Authorizations).
+    /// first.
     pub async fn list_of(
         &self,
         person: PersonId,

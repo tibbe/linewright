@@ -1,5 +1,5 @@
 //! The environment's lifecycle as the spec's table has it, and what
-//! triggers a build (`docs/specs/sessions.md`, Building).
+//! triggers a build.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
@@ -100,9 +100,7 @@ pub fn on(state: State, event: Event) -> (State, Vec<Effect>) {
 }
 
 /// `state` with no build queued, as when builds are held: by a drain, which
-/// starts none (`docs/specs/sessions.md`, Building, Stopping), or by a
-/// `config.yaml` Linewright cannot use (`docs/specs/repository.md`,
-/// Linewright's files).
+/// starts none, or by a `config.yaml` Linewright cannot use.
 pub fn unqueued(state: State) -> State {
     match state {
         State::Building { .. } => State::Building { queued: false },

@@ -1,6 +1,5 @@
-//! A browser's sign-in (`docs/specs/access.md`, Signing in, Signed in): an
-//! opaque cookie, kept in the database only as its SHA-256, for 30 days or
-//! until the person signs out.
+//! A browser's sign-in: an opaque cookie, kept in the database only as its
+//! SHA-256, for 30 days or until the person signs out.
 
 use anyhow::Context as _;
 use chrono::TimeDelta;
@@ -18,8 +17,7 @@ pub const SESSION_COOKIE: &str = "__Host-linewright-session";
 pub const SIGNED_IN_FOR: TimeDelta = TimeDelta::days(30);
 
 /// How long Linewright knows a sign-in after it ended, and a browser keeps
-/// its cookie after that, so that Sign in can say that it ended
-/// (`docs/specs/access.md`, Sign in, The message).
+/// its cookie after that, so that Sign in can say that it ended.
 pub const KNOWN_ENDED_FOR: TimeDelta = TimeDelta::days(30);
 
 /// The browsers' sign-ins, in the database.
@@ -73,8 +71,7 @@ impl Resolved {
     }
 }
 
-/// Why a browser's sign-in ended (`docs/specs/access.md`, Sign in, The
-/// message).
+/// Why a browser's sign-in ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
     SignedOut,
@@ -174,7 +171,7 @@ impl Sessions {
 }
 
 /// Ends, at `now`, every sign-in of `person` that still signs them in, as
-/// disabling them does (`docs/specs/access.md`, People, Disabling).
+/// disabling them does.
 pub(crate) async fn end_all_of(
     conn: &mut sqlx::SqliteConnection,
     person: PersonId,
@@ -269,8 +266,6 @@ mod tests {
     use crate::access::people::tests::person;
     use crate::access::people::{Claims, Vouched};
 
-    /// `docs/specs/access.md`, Signing in, Signed in and An open screen;
-    /// Sign in, The message.
     #[test_log::test]
     fn a_sign_in_resolves_to_its_person_or_why_it_ended_while_linewright_knows_it() {
         let now = chrono::DateTime::UNIX_EPOCH + TimeDelta::days(100);
@@ -333,8 +328,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/access.md`, Signing in, Signed in and An open screen;
-    /// People, Disabling.
     #[test_log::test(tokio::test)]
     async fn signing_out_or_disabling_ends_only_a_sign_in_that_still_signs_someone_in() {
         let dir = tempfile::tempdir().unwrap();

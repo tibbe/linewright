@@ -1,5 +1,5 @@
-//! The board (`docs/specs/board.md`, Board): the managed items
-//! as cards, in a lane per piece of work and a column per stage.
+//! The board: the managed items as cards, in a lane per piece of work and a
+//! column per stage.
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -20,7 +20,7 @@ use super::shell::{self, Area, Frame, Navigation, Place};
 use super::{Page, events, render, with_filters};
 
 /// The Person filter as the page's address carries it, an empty or blank one
-/// leaving the board unnarrowed (`docs/specs/board.md`, Filtering by person).
+/// leaving the board unnarrowed.
 #[derive(Deserialize)]
 pub(super) struct FilterQuery {
     #[serde(default)]
@@ -34,7 +34,7 @@ impl FilterQuery {
     }
 }
 
-/// The board (`docs/specs/board.md`, Board), ready for the page.
+/// The board, ready for the page.
 struct BoardShown {
     columns: [&'static str; Column::ALL.len()],
     /// The lanes not finished, in the board's order.
@@ -57,7 +57,7 @@ struct CellShown {
     cards: Vec<CardShown>,
 }
 
-/// A card (`docs/specs/board.md`, Cards).
+/// A card.
 struct CardShown {
     number: Number,
     title: String,

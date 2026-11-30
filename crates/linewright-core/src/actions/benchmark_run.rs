@@ -1,5 +1,4 @@
-//! The action that shows a benchmark run (`docs/specs/benchmarks.md`,
-//! Benchmark run), and what it shows.
+//! The action that shows a benchmark run, and what it shows.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -57,8 +56,7 @@ pub struct BenchmarkRunScreen {
     pub results: Results,
 }
 
-/// A trial of a benchmark run (`docs/specs/benchmarks.md`, Benchmark run,
-/// A trial's status, A trial's score and A trial's reason).
+/// A trial of a benchmark run.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct TrialScreen {
     #[serde(flatten)]

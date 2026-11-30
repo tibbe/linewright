@@ -1,6 +1,4 @@
-//! What `serve` starts next of the benchmark runs, through the functional core
-//! (`docs/specs/benchmarks.md`, Benchmark runs: Order, Trials at once, and the
-//! state table).
+//! What `serve` starts next of the benchmark runs, through the functional core.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;

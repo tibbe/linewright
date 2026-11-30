@@ -1,7 +1,5 @@
-//! Signing in to the web UI with Google and GitHub (`docs/specs/access.md`,
-//! Signing in and Sign in; `docs/specs/access.md`, Sign in), and what
-//! each role is shown and allowed (`docs/specs/access.md`, Roles and
-//! Actions), through the router, against fakes of Google and GitHub served
+//! Signing in to the web UI with Google and GitHub, and what each role is shown
+//! and allowed, through the router, against fakes of Google and GitHub served
 //! over HTTP.
 
 use std::collections::BTreeMap;
@@ -421,8 +419,6 @@ async fn a_screen_opened_without_a_sign_in_goes_to_sign_in_and_back_to_it_after(
     );
 }
 
-/// `docs/specs/access.md`, Sign in, Identity providers, Google's button and
-/// GitHub's button.
 #[test_log::test(tokio::test)]
 async fn sign_in_offers_google_then_github_as_daisyuis_login_buttons() {
     let both = signing(None).await;
@@ -506,9 +502,8 @@ async fn sign_in_offers_google_then_github_as_daisyuis_login_buttons() {
     );
 }
 
-/// `docs/specs/access.md`, Signing in: GitHub's identity shown as its login,
-/// a member of a team of an organization its sign-up rule names, and its
-/// token revoked once read.
+/// GitHub's identity shown as its login, a member of a team of an organization
+/// its sign-up rule names, and its token revoked once read.
 #[test_log::test(tokio::test)]
 async fn a_member_signs_in_with_github_by_their_login_and_its_token_is_revoked() {
     let signing = signing(None).await;
@@ -546,8 +541,8 @@ async fn a_member_signs_in_with_github_by_their_login_and_its_token_is_revoked()
     assert_eq!(signing.github.tokens_not_revoked(), 0);
 }
 
-/// `docs/specs/access.md`, Signing in, A team's members: a member of a team
-/// the sign-up rule names signs in, read from the team's membership.
+/// A member of a team the sign-up rule names signs in, read from the team's
+/// membership.
 #[test_log::test(tokio::test)]
 async fn a_member_of_a_team_the_rule_names_signs_in_with_github() {
     let signing = signing(None).await;
@@ -560,7 +555,6 @@ async fn a_member_of_a_team_the_rule_names_signs_in_with_github() {
     assert_eq!(account(&runs.html).0, "Bob the Builder");
 }
 
-/// `docs/specs/access.md`, Signing in, 2a, at GitHub.
 #[test_log::test(tokio::test)]
 async fn a_sign_in_github_turns_down_fails() {
     let signing = signing(None).await;
@@ -574,8 +568,7 @@ async fn a_sign_in_github_turns_down_fails() {
     );
 }
 
-/// `docs/specs/access.md`, Signing in, 3b: the `manager` setting naming a
-/// GitHub login, ignoring case.
+/// The `manager` setting naming a GitHub login, ignoring case.
 #[test_log::test(tokio::test)]
 async fn the_login_manager_names_signs_in_with_github_as_a_manager() {
     let signing = signing(Some("github:octocat")).await;
@@ -594,7 +587,6 @@ async fn the_login_manager_names_signs_in_with_github_as_a_manager() {
     );
 }
 
-/// `docs/specs/access.md`, Signing in, 3c, as each refusal is shown.
 #[test_log::test(tokio::test)]
 async fn a_refused_sign_in_says_why_on_sign_in_and_is_logged() {
     let signing = signing(None).await;
@@ -619,7 +611,6 @@ async fn a_refused_sign_in_says_why_on_sign_in_and_is_logged() {
     );
 }
 
-/// `docs/specs/access.md`, Signing in, 2a.
 #[test_log::test(tokio::test)]
 async fn a_sign_in_the_provider_refuses_or_that_does_not_come_back_to_its_browser_fails() {
     let signing = signing(None).await;
@@ -651,8 +642,8 @@ async fn a_sign_in_the_provider_refuses_or_that_does_not_come_back_to_its_browse
     assert!(!another.cookies.contains_key("__Host-linewright-session"));
 }
 
-/// `docs/specs/access.md`, Signing in, 3b, whatever the sign-up rule says;
-/// People, How a person is shown, with their avatar.
+/// They sign in whatever the sign-up rule says, and are shown with their
+/// avatar.
 #[test_log::test(tokio::test)]
 async fn the_identity_manager_names_signs_in_as_a_manager() {
     let signing = signing(Some("google:boss@elsewhere.example")).await;
@@ -708,8 +699,6 @@ async fn streamed(signing: &Signing, path: &str, cookie: &str) -> String {
     sent_until_it_ends(response).await
 }
 
-/// `docs/specs/access.md`, Signing in, Signed in and An open screen; Sign
-/// in, The message.
 #[test_log::test(tokio::test)]
 async fn after_30_days_a_screen_shows_sign_in_saying_the_sign_in_ended() {
     let signing = signing(None).await;
@@ -743,8 +732,6 @@ async fn after_30_days_a_screen_shows_sign_in_saying_the_sign_in_ended() {
     assert_eq!(browser.get("/runs").await.status, 200);
 }
 
-/// `docs/specs/shell.md`, The account; `docs/specs/access.md`, Signing in,
-/// Signed in, An open screen and Logged.
 #[test_log::test(tokio::test)]
 async fn sign_out_in_the_accounts_menu_signs_every_tab_of_the_browser_out() {
     let signing = signing(None).await;
@@ -807,8 +794,6 @@ async fn sign_out_in_the_accounts_menu_signs_every_tab_of_the_browser_out() {
     );
 }
 
-/// `docs/specs/access.md`, People, Disabling; Signing in, An open screen;
-/// Sign in, The message.
 #[test_log::test(tokio::test)]
 async fn a_screen_of_a_disabled_person_shows_sign_in_saying_so() {
     let signing = signing(None).await;
@@ -848,8 +833,6 @@ async fn a_screen_of_a_disabled_person_shows_sign_in_saying_so() {
     assert_eq!(stream, "event: signed-out\n\n");
 }
 
-/// `docs/specs/access.md`, Roles, At each request; Signing in, An open
-/// screen.
 #[test_log::test(tokio::test)]
 async fn an_event_stream_says_its_reader_signed_out_and_ends() {
     let signing = signing(None).await;
@@ -885,8 +868,7 @@ async fn an_event_stream_says_its_reader_signed_out_and_ends() {
     assert_eq!(no_one.post("/events/runs", &[]).await.status, 401);
 }
 
-/// `docs/specs/access.md`, Roles, At each request: a role changed, or a
-/// person disabled, between two requests of one sign-in.
+/// A role changed, or a person disabled, between two requests of one sign-in.
 #[test_log::test(tokio::test)]
 async fn each_request_is_taken_as_the_persons_record_has_them_then() {
     let pages = Pages::of(a_ticket()).await;
@@ -919,8 +901,7 @@ async fn each_request_is_taken_as_the_persons_record_has_them_then() {
     );
 }
 
-/// `docs/specs/access.md`, Actions: what the reader's role does not allow,
-/// and an access level that is too low.
+/// What the reader's role does not allow, and an access level that is too low.
 #[test_log::test(tokio::test)]
 async fn a_viewer_is_shown_no_button_of_an_action_it_may_not_do_and_is_refused_it() {
     let pages = Pages::of(a_ticket()).await;
@@ -961,7 +942,6 @@ async fn a_viewer_is_shown_no_button_of_an_action_it_may_not_do_and_is_refused_i
     );
 }
 
-/// `docs/specs/access.md`, Actions, Logged.
 #[test_log::test(tokio::test)]
 async fn an_action_that_changes_something_logs_the_person() {
     let pages = Pages::of(a_ticket()).await;

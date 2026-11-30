@@ -1,6 +1,4 @@
-//! A push GitHub's push protection refuses over a secret in the work:
-//! docs/specs/runs.md, "A result Linewright can't accept" and "Unfinished
-//! work".
+//! A push GitHub's push protection refuses over a secret in the work.
 
 use std::path::Path;
 

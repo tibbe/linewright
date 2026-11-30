@@ -783,10 +783,9 @@ fn a_merged_pull_request_that_touches_the_spec_is_taken_up_by_opening_its_issue(
     assert_eq!(decide(&world), vec![take_up(5)]);
 }
 
-/// `docs/specs/sources_of_work.md`, Spec changes, "Taken up": #5's issue is
-/// open, #6's closed before the Done window opened, so the snapshot holds
-/// it only among the spec changes' issues, and #7's was read since the
-/// snapshot was taken.
+/// #5's issue is open, #6's closed before the Done window opened, so the
+/// snapshot holds it only among the spec changes' issues, and #7's was read
+/// since the snapshot was taken.
 #[test_log::test]
 fn a_spec_change_whose_issue_linewright_opened_open_or_closed_is_not_taken_up_again() {
     let mut world = snapshot_of(vec![spec_change_issue(9, 5), spec_change_issue(12, 7)]);
@@ -1986,7 +1985,6 @@ fn checks_that_never_complete_hand_the_pull_request_back_at_the_ci_timeout() {
     ));
 }
 
-/// `docs/specs/design_system.md`, Times, Durations.
 #[test_log::test]
 fn the_ci_timeout_hand_back_says_the_timeout_to_its_two_largest_units() {
     let mut pr = pull(20, 2);
@@ -5495,8 +5493,8 @@ fn a_discarded_cut_says_on_each_pull_request_and_ticket_it_closes_what_is_design
     );
 }
 
-/// `docs/specs/repository.md`, Steering: Linewright assigned to an open
-/// pull request it did not open unassigns itself with a comment.
+/// Linewright assigned to an open pull request it did not open unassigns itself
+/// with a comment.
 #[test_log::test]
 fn linewright_assigned_to_an_open_pull_request_it_did_not_open_lets_go_of_it_with_a_comment() {
     let mut theirs = pull(30, 2);
@@ -5522,9 +5520,8 @@ fn linewright_assigned_to_an_open_pull_request_it_did_not_open_lets_go_of_it_wit
     assert_eq!(let_go, [Number(30)]);
 }
 
-/// `docs/specs/repository.md`, Steering and Working an item: Linewright
-/// assigned to a merged pull request it does not take up neither comments on
-/// it nor unassigns itself.
+/// Linewright assigned to a merged pull request it does not take up neither
+/// comments on it nor unassigns itself.
 #[test_log::test]
 fn linewright_assigned_to_a_merged_pull_request_it_does_not_take_up_leaves_it_as_it_is() {
     let mut code = merged(31, &["src/main.rs"]);
@@ -5615,8 +5612,8 @@ fn the_drain_and_the_usage_limit_outrank_the_environment_and_the_environment_the
     );
 }
 
-/// `docs/specs/runs.md`, Holds, Rank: a start held by a file and by holds
-/// over every run notes each, the file last.
+/// A start held by a file and by holds over every run notes each, the file
+/// last.
 #[test_log::test]
 fn a_start_held_by_a_file_notes_the_holds_over_every_run_before_it() {
     let world = snapshot_of(vec![claimed(ticket(1))]);

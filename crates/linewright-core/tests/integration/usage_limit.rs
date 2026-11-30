@@ -136,7 +136,6 @@ async fn a_restart_forgets_the_limit_and_drops_the_waiting_run() {
     assert_eq!(world.store.pulls().len(), 1);
 }
 
-/// `docs/specs/runs.md`, Usage limit, The refused session and Resuming.
 #[test_log::test(tokio::test)]
 async fn a_refused_session_resumes_after_the_reset_in_the_same_clone_with_the_reset_follow_up() {
     let (log, _guard) = Log::capture();
@@ -214,8 +213,7 @@ async fn cancelling_the_issue_during_the_wait_cancels_the_run_and_keeps_its_bran
     assert_eq!(cancelled.len(), 1, "{cancelled:?}");
 }
 
-/// `docs/specs/runs.md`, Holds: the usage limit ends when no session waits
-/// for it.
+/// The usage limit ends when no session waits for it.
 #[test_log::test(tokio::test)]
 async fn cancelling_the_waiting_run_ends_the_hold_before_the_reset() {
     let (mut world, ticket) = refused().await;
@@ -241,7 +239,6 @@ fn refused_an_hour_later(call: &Call) -> Answer {
     refused_until(an_hour_after_the_reset(), call)
 }
 
-/// `docs/specs/runs.md`, Holds and Usage limit.
 #[test_log::test(tokio::test)]
 async fn two_sessions_waiting_hold_runs_until_both_have_stopped_waiting() {
     let mut world = World::new().await;
@@ -351,8 +348,6 @@ async fn while_serve_waits_out_the_limit_its_view_holds_it_until_the_reset() {
     served.stop().await;
 }
 
-/// `docs/specs/runs.md`, Usage limit, The reset time and A reset time
-/// already passed.
 #[test_log::test(tokio::test)]
 async fn a_reset_already_passed_is_shown_as_the_harness_stated_it_while_it_is_waited_out() {
     let world = World::new().await;
@@ -372,7 +367,6 @@ async fn a_reset_already_passed_is_shown_as_the_harness_stated_it_while_it_is_wa
     served.stop().await;
 }
 
-/// `docs/specs/runs.md`, Run, Working.
 #[test_log::test(tokio::test)]
 async fn a_wait_for_the_usage_limit_is_in_its_sessions_transcript_from_its_start_to_its_end() {
     let mut world = World::new().await;
@@ -405,7 +399,6 @@ async fn a_wait_for_the_usage_limit_is_in_its_sessions_transcript_from_its_start
     assert!(at(ours[1]) >= usage_limit_resets_at(), "{ours:#?}");
 }
 
-/// `docs/specs/runs.md`, Holds, and Usage limit, Waiting and No reset time.
 #[test_log::test(tokio::test)]
 async fn a_session_waiting_in_its_turn_holds_runs_until_it_carries_on_with_no_follow_up() {
     let world = World::new().await;

@@ -647,7 +647,6 @@ fn serve_first_logs_the_version_and_the_commit() {
     );
 }
 
-/// `docs/specs/operation.md`, The log: "The first line" and "The last line".
 #[test_log::test]
 fn serve_logs_the_version_first_and_the_exit_last() {
     let (lines, log) = json_log(&["serve"]);
@@ -663,7 +662,6 @@ fn serve_logs_the_version_first_and_the_exit_last() {
     );
 }
 
-/// `docs/specs/operation.md`, Commands, Without `serve`, and The log:
 /// `environment rebuild` asks `serve` to act, so it fails without it, needing
 /// neither Linewright's token nor a model, and logs nothing.
 #[test_log::test]

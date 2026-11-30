@@ -10,7 +10,7 @@ pub mod triage;
 use crate::domain::{Number, StatusLabel, closing_references};
 
 /// The writes that change what an item asks for, made after the item's
-/// other writes (docs/specs/repository.md, Writes, "Order").
+/// other writes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Asks {
     pub designed: Option<Designed>,

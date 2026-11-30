@@ -1,5 +1,5 @@
-//! The holds (`docs/specs/runs.md`, Holds): which are in force at a poll,
-//! which runs and claims each holds, and their rank.
+//! The holds: which are in force at a poll, which runs and claims each holds,
+//! and their rank.
 
 use std::cmp::Ordering;
 
@@ -73,7 +73,7 @@ impl From<Hold> for Wait {
 
 /// A hold over the trials and the scorers of a benchmark run: a drain and the
 /// usage limit, which hold them as they hold runs, while the other holds do
-/// not (`docs/specs/benchmarks.md`, Benchmark runs: Under `serve`).
+/// not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum BenchmarkRunHold {

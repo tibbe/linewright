@@ -1,6 +1,5 @@
 //! The response of every event stream, so that each passes through a reverse
-//! proxy in front unbuffered, unchanged and uncached (docs/specs/operation.md,
-//! Running: Behind a proxy).
+//! proxy in front unbuffered, unchanged and uncached.
 
 #![allow(
     clippy::disallowed_types,
@@ -16,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 
 /// The longest a stream goes without sending anything: "at least every 15
-/// seconds" (docs/specs/operation.md, Running: Behind a proxy).
+/// seconds".
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// Asks nginx to pass each event on as it is sent

@@ -1,6 +1,5 @@
 //! The tools: one for each action, built from the action, with the
-//! arguments that its screen takes and what it returns
-//! (`docs/specs/access.md`, The MCP server, Tools and Arguments).
+//! arguments that its screen takes and what it returns.
 
 mod authorizations;
 mod benchmark_screens;
@@ -111,11 +110,9 @@ fn permitted<T: Tool>(
     (read, permit)
 }
 
-/// `arguments` as `T`, or else the refusal of a wrong argument
-/// (`docs/specs/access.md`, The MCP server, A wrong argument). Where
-/// several are wrong, it names one the call gives ahead of a missing one,
-/// and the first by name within each, whatever order the validator reports
-/// its errors in.
+/// `arguments` as `T`, or else the refusal of a wrong argument. Where several
+/// are wrong, it names one the call gives ahead of a missing one, and the first
+/// by name within each, whatever order the validator reports its errors in.
 fn read<T: Tool>(arguments: serde_json::Value) -> Result<T, String> {
     let schema = schema_for_input::<T>().expect("the arguments of a tool are an object");
     let schema = serde_json::Value::Object(schema.as_ref().clone());
@@ -246,8 +243,7 @@ registry!(
     people::EnablePerson,
 );
 
-/// The tools that `caller`'s role allows (`docs/specs/access.md`, The MCP
-/// server, Listed tools).
+/// The tools that `caller`'s role allows.
 pub(super) fn allowed(caller: &Caller) -> Vec<Listed> {
     every()
         .into_iter()

@@ -13,8 +13,8 @@ use linewright_core::store::AnyItem;
 use linewright_core::testing::*;
 use rstest::rstest;
 
-/// Every item of a snapshot varied over the managed-items rule
-/// (`docs/specs/repository.md`, Managed items), as a store reads each.
+/// Every item of a snapshot varied over the managed-items rule, as a store
+/// reads each.
 fn varied_items() -> Vec<AnyItem> {
     let labeled = |number, label: &str| {
         labeled_by_linewright(Issue {
@@ -114,7 +114,7 @@ fn varied_items() -> Vec<AnyItem> {
     ]
 }
 
-/// Where the board shows an item (`docs/specs/board.md`, Board).
+/// Where the board shows an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown {
     /// A card of its own in the column.
@@ -376,10 +376,9 @@ fn left_alone_unmarked() -> Classified {
     })
 }
 
-/// `docs/specs/repository.md`, Managed items: Linewright manages an item it
-/// has worked or that asks for its work, while the item has a state. A
-/// managed item's card is in its state's column (`docs/specs/board.md`,
-/// Board), and a tracking issue heads its lane with none.
+/// Linewright manages an item it has worked or that asks for its work, while
+/// the item has a state. A managed item's card is in its state's column, and a
+/// tracking issue heads its lane with none.
 #[rstest]
 #[case::an_issue_linewright_labeled_as_a_run_ended(
     issues(vec![labeled_by_linewright(persons_issue("needs-info"))]),

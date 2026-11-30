@@ -1,5 +1,4 @@
-//! What a run of a stage was given as it started, as GitHub gave it then
-//! (`docs/specs/benchmarks.md`, "Recording a run's input").
+//! What a run of a stage was given as it started, as GitHub gave it then.
 
 use std::collections::{BTreeMap, BTreeSet};
 

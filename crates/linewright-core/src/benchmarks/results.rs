@@ -1,5 +1,5 @@
-//! A benchmark run's results (`docs/specs/benchmarks.md`, Results): figures of
-//! the trials that have ended, worked out on each read.
+//! A benchmark run's results: figures of the trials that have ended, worked out
+//! on each read.
 
 use std::num::NonZeroUsize;
 use std::time::Duration;
@@ -81,7 +81,7 @@ pub struct Passes {
 }
 
 impl std::fmt::Display for Passes {
-    /// As "2 of 3" (`docs/specs/benchmarks.md`, Benchmark run, The table).
+    /// As "2 of 3".
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} of {}", self.pass, self.of)
     }
@@ -649,8 +649,7 @@ mod tests {
         assert_eq!(as_is.tasks[0].figures.unscored, 2);
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, A trial without a score: a
-    /// trial whose build failed has no run, so it has its time and no cost.
+    /// A trial whose build failed has no run, so it has its time and no cost.
     #[test_log::test]
     fn a_trial_whose_build_failed_is_unscored_with_its_time_and_no_cost() {
         let record = benchmark_run(
@@ -688,9 +687,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, Cancelled trials: a
-    /// cancelled trial has no reason, but its run's cost and time count, and it
-    /// has ended once its run has.
+    /// A cancelled trial has no reason, but its run's cost and time count, and
+    /// it has ended once its run has.
     #[test_log::test]
     fn a_cancelled_trial_is_not_unscored_and_the_run_it_had_counts() {
         let record = benchmark_run(
@@ -722,9 +720,8 @@ mod tests {
         assert_eq!(results.trials_ended, 1);
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, Cancelled trials: the run
-    /// of a trial in flight that the cancel stopped has ended and keeps its
-    /// cost, which counts in the benchmark run's, but in no configuration's
+    /// The run of a trial in flight that the cancel stopped has ended and keeps
+    /// its cost, which counts in the benchmark run's, but in no configuration's
     /// figures.
     #[test_log::test]
     fn a_run_the_cancel_stopped_has_ended_and_counts_in_the_benchmark_runs_cost_alone() {

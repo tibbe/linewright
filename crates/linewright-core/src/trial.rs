@@ -1,5 +1,4 @@
-//! Running a task's stage on the task, in place of GitHub
-//! (`docs/specs/benchmarks.md`, Trials).
+//! Running a task's stage on the task, in place of GitHub.
 
 mod configuration;
 mod gh_gate;
@@ -103,13 +102,11 @@ struct Parts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spent {
     pub time: std::time::Duration,
-    /// `None` when its run has no cost (`docs/specs/runs.md`, Cost), or did
-    /// not begin.
+    /// `None` when its run has no cost, or did not begin.
     pub money: Option<Usd>,
 }
 
-/// The cost of a trial, as its output keeps it (`docs/specs/benchmarks.md`,
-/// The output of a trial).
+/// The cost of a trial, as its output keeps it.
 #[derive(Serialize)]
 struct TrialCost {
     seconds: f64,
@@ -157,8 +154,7 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
 /// Why [`run()`] gives no ending, or [`Setting::prepare`] no setting.
 #[derive(Debug, thiserror::Error)]
 pub enum Unrun {
-    /// The build of its environment failed (`docs/specs/benchmarks.md`,
-    /// Benchmark runs, A trial without a score).
+    /// The build of its environment failed.
     #[error(transparent)]
     BuildFailed(#[from] trials::BuildFailed),
     /// Anything else, such as an environment that cannot be had, or an ending
@@ -369,12 +365,12 @@ fn write_whole_new(path: &Path, partial: &Path, text: impl AsRef<[u8]>) -> std::
 /// of GitHub, and keeps what it did in `out`: the version, the ID of the task's
 /// run and a copy of `configuration` first, `in-flight` as the outcome once the
 /// run begins, its ending once it ends, and the cost once it returns, however
-/// it does. Its sessions' `gh` cannot read the task's repository on GitHub
-/// (`docs/specs/benchmarks.md`, The repository on GitHub). `config`'s work
-/// directory is that of the task's repository. The run's clones are kept in a
-/// directory of this trial's own under it, removed through `config`'s winding
-/// up once the run ends, or by a later trial when a signal ends this one first.
-/// `under` cancels the run, and says what its sessions do at the usage limit.
+/// it does. Its sessions' `gh` cannot read the task's repository on GitHub.
+/// `config`'s work directory is that of the task's repository. The run's clones
+/// are kept in a directory of this trial's own under it, removed through
+/// `config`'s winding up once the run ends, or by a later trial when a signal
+/// ends this one first. `under` cancels the run, and says what its sessions do
+/// at the usage limit.
 ///
 /// # Errors
 ///
@@ -567,11 +563,10 @@ async fn run_in(
     Ok(ended)
 }
 
-/// What a task gives the sessions run on it in place of GitHub
-/// (`docs/specs/benchmarks.md`, Trials): a model of GitHub seeded from
-/// the task, Linewright's files on its default branch, its environment and
-/// a `gh` kept from the task's repository. That `gh` reaches GitHub only
-/// while the setting lives.
+/// What a task gives the sessions run on it in place of GitHub: a model of
+/// GitHub seeded from the task, Linewright's files on its default branch, its
+/// environment and a `gh` kept from the task's repository. That `gh` reaches
+/// GitHub only while the setting lives.
 pub struct Setting {
     /// The model of GitHub, as the task's run found it.
     pub store: Arc<dyn Store>,

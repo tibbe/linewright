@@ -1,4 +1,4 @@
-//! A page's facts about one thing (`docs/specs/components.md`, Facts).
+//! A page's facts about one thing.
 
 use linewright_core::domain::{ItemKind, Number};
 use linewright_core::phrase::Status;
@@ -20,15 +20,13 @@ pub(super) enum Piece<Words = Html> {
         status: Status,
         words: Words,
     },
-    /// The items a fact lists, the whole of its line
-    /// (`docs/specs/board.md`, Item, Related items).
+    /// The items a fact lists, the whole of its line.
     Items(Vec<RelatedItem>),
     /// Markup of its own, such as a build of the environment's.
     Markup(Html),
 }
 
-/// An item a fact lists (`docs/specs/board.md`, Item, Related items), in
-/// the repo `repo`.
+/// An item a fact lists, in the repo `repo`.
 pub(super) enum RelatedItem {
     /// An item that Linewright has read, on one line: the icon of an issue
     /// or a pull request, then its card status's icon, if its card shows

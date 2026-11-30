@@ -201,7 +201,6 @@ async fn an_automation_on_workflow_runs_shows_its_trigger_in_words_and_no_first_
     );
 }
 
-/// `docs/specs/components.md`, Table.
 #[test_log::test(tokio::test)]
 async fn the_automations_table_is_in_a_card_showing_no_name_under_the_unparsed_files_its_rows_named_by_their_headers()
  {
@@ -308,7 +307,6 @@ async fn a_run_handed_back_is_a_failed_last_run() {
     );
 }
 
-/// `docs/specs/components.md`, Table, Empty.
 #[test_log::test(tokio::test)]
 async fn the_automations_page_with_no_automations_says_so() {
     let pages = Pages::of(with(&[], false)).await;
@@ -417,7 +415,6 @@ async fn the_automations_pages_stream_sends_the_frame_and_the_automations_then_w
     web.stop().await;
 }
 
-/// `docs/specs/components.md`, Table, Pages.
 #[test_log::test(tokio::test)]
 async fn the_automations_page_shows_its_automations_25_at_a_time() {
     let names: Vec<String> = (1..=27).map(|n| format!("weekly-{n:02}.md")).collect();
@@ -451,10 +448,8 @@ async fn the_automations_page_shows_its_automations_25_at_a_time() {
     assert_eq!(events_path(&second), Some("/events/automations?page=2"));
 }
 
-/// `docs/specs/design_system.md`, Colour; `docs/specs/automations.md`,
-/// Automations, A file that does not parse; `docs/specs/shell.md`, Notices,
-/// Their look: an automation file that does not parse is a problem, an `alert`
-/// in `alert-error` with `failed`'s icon first, not text coloured `error`.
+/// An automation file that does not parse is a problem, an `alert` in
+/// `alert-error` with `failed`'s icon first, not text coloured `error`.
 #[test_log::test(tokio::test)]
 async fn an_unparsed_automation_file_is_an_error_alert_with_faileds_icon_first() {
     let pages = Pages::of(with(&[("weekly.md", WEEKLY)], true)).await;
@@ -479,9 +474,9 @@ async fn an_unparsed_automation_file_is_an_error_alert_with_faileds_icon_first()
     );
 }
 
-/// `docs/specs/automations.md`, Automations: a file that does not parse is
-/// named by its name in the automations' directory, which tells a file in a
-/// directory of its own from one directly in it.
+/// A file that does not parse is named by its name in the automations'
+/// directory, which tells a file in a directory of its own from one directly in
+/// it.
 #[test_log::test(tokio::test)]
 async fn a_file_in_a_directory_of_the_automations_is_named_with_its_directory() {
     let pages = Pages::of(View {
@@ -508,9 +503,8 @@ async fn a_file_in_a_directory_of_the_automations_is_named_with_its_directory() 
     );
 }
 
-/// `docs/specs/automations.md`, The automation file: an automation is named
-/// by its path, so `a%2Fb.md` and `a/b.md` are two automations, and the link
-/// to each one's run opens that run.
+/// An automation is named by its path, so `a%2Fb.md` and `a/b.md` are two
+/// automations, and the link to each one's run opens that run.
 #[test_log::test(tokio::test)]
 async fn the_link_to_a_run_opens_that_automations_run_whatever_its_names_characters() {
     let names = ["a%2Fb.md", "a/b.md", "100% #1?.md"];

@@ -1,6 +1,5 @@
 //! Scoring a trial's output, through the system: the scorer's session on
-//! what the trial left, and the score it keeps in the output
-//! (`docs/specs/benchmarks.md`, Scoring).
+//! what the trial left, and the score it keeps in the output.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -362,9 +361,7 @@ async fn a_score_is_not_kept_over_one_the_output_came_to_hold_while_it_was_made(
     assert_eq!(entries(&out), vec!["outcome", "score.json", "task"]);
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, Holds: the usage limit
-/// applies to a scorer as to a run of the pipeline (`docs/specs/runs.md`,
-/// Usage limit).
+/// The usage limit applies to a scorer as to a run of the pipeline.
 #[test_log::test(tokio::test)]
 async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits_and_resumes_once_it_resets()
  {

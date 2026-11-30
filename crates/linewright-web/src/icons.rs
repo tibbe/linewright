@@ -1,7 +1,6 @@
-//! The icon set the web UI draws from (`docs/specs/design_system.md`,
-//! Icons): Heroicons 2's 20 solid icons and two of GitHub's Octicons,
-//! vendored beside this file with their licences, and which icon each part
-//! has.
+//! The icon set the web UI draws from: Heroicons 2's 20 solid icons and two of
+//! GitHub's Octicons, vendored beside this file with their licences, and which
+//! icon each part has.
 
 use linewright_core::domain::ItemKind;
 use linewright_core::phrase::Status;
@@ -85,8 +84,7 @@ icons! {
 }
 
 /// Where an icon sits, which sizes it as daisyUI's examples of that
-/// component do (`docs/specs/design_system.md`, Icons, Sizes), and aligns
-/// it.
+/// component do, and aligns it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum IconSize {
     /// In an `alert`.
@@ -99,13 +97,11 @@ pub(super) enum IconSize {
     Input,
     /// In a `menu`.
     Menu,
-    /// Before the `card-title` of a card with icon
-    /// (`docs/specs/components.md`, Card with icon).
+    /// Before the `card-title` of a card with icon.
     CardTitle,
-    /// In a line of text, centred on it (`docs/specs/design_system.md`,
-    /// Icons, Alignment).
+    /// In a line of text, centred on it.
     Text,
-    /// A transcript's chevron (`docs/specs/components.md`, Transcript).
+    /// A transcript's chevron.
     Chevron,
 }
 
@@ -266,7 +262,7 @@ fn view_box_and_paths(source: &'static str) -> (&'static str, String) {
     (view_box, paths)
 }
 
-/// The icon of a status (`docs/specs/design_system.md`, Status).
+/// The icon of a status.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "askama passes a template's values by reference, at any depth"
@@ -282,9 +278,8 @@ pub(super) fn status_icon(status: &Status) -> Icon {
     }
 }
 
-/// The icon of a status, named by the status (`docs/specs/design_system.md`,
-/// Status), as tall as a line and centred on the first line of a flex
-/// container, even where the words beside it wrap.
+/// The icon of a status, named by the status, as tall as a line and centred on
+/// the first line of a flex container, even where the words beside it wrap.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "askama passes a template's values by reference, at any depth"
@@ -301,8 +296,7 @@ pub(super) fn named_status_icon(status: &Status) -> Html {
     status_icon(status).drawn(IconSize::Text, Some("self-start h-lh"), Read::Named(name))
 }
 
-/// The icon of a card with icon, which its screen gives it
-/// (`docs/specs/components.md`, Card with icon).
+/// The icon of a card with icon, which its screen gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CardIcon {
     /// An item, by its kind.
@@ -353,8 +347,7 @@ impl CardIcon {
     }
 }
 
-/// The icon of an item of `kind`, which its card carries beside its number
-/// (`docs/specs/board.md`, Cards).
+/// The icon of an item of `kind`, which its card carries beside its number.
 fn item_kind_icon(kind: ItemKind) -> Icon {
     match kind {
         ItemKind::Issue => Icon::IssueOpened,
@@ -396,8 +389,7 @@ mod tests {
     use super::super::shell::Area;
     use super::*;
 
-    /// `docs/specs/shell.md`, Navigation, and `docs/specs/design_system.md`,
-    /// Status: each part has the icon that its section gives it.
+    /// Each part has the icon that its section gives it.
     #[test_log::test]
     fn each_part_has_the_icon_the_specs_table_gives_it() {
         for (area, icon) in [
@@ -417,9 +409,8 @@ mod tests {
         }
     }
 
-    /// `docs/specs/design_system.md`, Icons, Sizes and Alignment: an icon is
-    /// the size daisyUI's examples give it in the component it sits in, and
-    /// one in a line of text is centred on it.
+    /// An icon is the size daisyUI's examples give it in the component it sits
+    /// in, and one in a line of text is centred on it.
     #[test_log::test]
     fn an_icon_is_sized_by_where_it_sits_and_takes_the_colour_of_its_text() {
         for (size, class) in [

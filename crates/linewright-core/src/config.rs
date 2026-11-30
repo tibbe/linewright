@@ -37,7 +37,7 @@ use crate::work_settings::{
 };
 
 /// Where the web UI is served, where people reach it, and how it signs
-/// them in (`docs/specs/operation.md`, Serving the UI).
+/// them in.
 #[derive(Clone, Debug)]
 pub struct Ui {
     pub address: Address,
@@ -669,8 +669,7 @@ impl Settings {
     }
 }
 
-/// What a setting holds, which says how it is given
-/// (`docs/specs/operation.md`, Configuration).
+/// What a setting holds, which says how it is given.
 #[derive(Clone, Copy, Debug)]
 enum Form {
     /// Held as the text its flag takes, and also an environment variable,
@@ -735,8 +734,7 @@ const SETUP_MAX_AGE: &str = "setup.max-age";
 const SETUP_TIMEOUT: &str = "setup.timeout";
 
 /// The operator's settings, each with its form. A setting whose name holds
-/// a dot is a key of the mapping named before the dot
-/// (`docs/specs/operation.md`, Configuration, A mapping of settings).
+/// a dot is a key of the mapping named before the dot.
 const SETTINGS: [(&str, Form); 35] = [
     ("repo", VALUE),
     ("poll-interval", VALUE),
@@ -838,8 +836,7 @@ fn set_setup(setup: &mut SetupPartial, name: &str, text: String) -> Result<()> {
     Ok(())
 }
 
-/// An operator's layer a setting is set in, highest first
-/// (`docs/specs/operation.md`, Configuration).
+/// An operator's layer a setting is set in, highest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OperatorLayer {
     Flag,
@@ -889,8 +886,7 @@ impl Layers {
 
     /// The setting's value: a value is the highest layer's, a list every
     /// layer's entries and a table every layer's names, each with the
-    /// highest layer's value (`docs/specs/operation.md`, Configuration,
-    /// Combining layers).
+    /// highest layer's value.
     fn combine(self) -> Combined {
         match self {
             Layers::Text {
@@ -939,8 +935,7 @@ fn joined<T: Default>(
 }
 
 /// A feature and what turns it on or off: a setting only it uses is an
-/// error while it is off unless the setting is at its default
-/// (`docs/specs/operation.md`, Configuration, A feature's settings).
+/// error while it is off unless the setting is at its default.
 struct Feature {
     setting: &'static str,
     /// The settings that turn it on or off, which an error is blamed on.
@@ -981,8 +976,7 @@ fn refuse_while_off<T>(
     }
 }
 
-/// An identity provider's settings and the variable of its client secret
-/// (`docs/specs/operation.md`, Configuration).
+/// An identity provider's settings and the variable of its client secret.
 struct ProviderSettings {
     provider: Provider,
     client_id: &'static str,
@@ -1749,8 +1743,7 @@ impl RepoSettings {
 }
 
 /// A trial's configuration's `config.yaml`, which holds only `model`,
-/// `effort` and `session-timeout` (`docs/specs/benchmarks.md`,
-/// Configurations). An error names the key at fault.
+/// `effort` and `session-timeout`. An error names the key at fault.
 pub fn configuration_settings(file: &str) -> Result<Partial> {
     let keys = settings_file::parse(file).context("it does not parse")?;
     let mut settings = Partial::default();

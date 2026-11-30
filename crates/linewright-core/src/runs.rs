@@ -219,9 +219,8 @@ pub enum Ending {
     Failed,
 }
 
-/// Why a session ended unexpectedly, other than its agent giving up: one
-/// variant for each row of docs/specs/runs.md, Ending, "Unexpected ends", in
-/// its order. `Display` gives the row's reason.
+/// Why a session ended unexpectedly, other than its agent giving up.
+/// `Display` gives the reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnexpectedEnd {
     /// It reached its timeout, `after`, which `setting` gives.
@@ -930,7 +929,7 @@ pub enum State {
 
 impl State {
     /// Whether the run ended with an outcome that does not show as
-    /// cancelled (`docs/specs/runs.md`, Ending).
+    /// cancelled.
     pub fn ended_not_cancelled(self) -> bool {
         match self {
             State::Ended { ending, .. } => OutcomeName::Ended(ending).status() != Status::Cancelled,
@@ -1045,7 +1044,7 @@ struct RunAnswer {
     sessions: Option<Vec<Option<Ran>>>,
 }
 
-/// A run's outcome by its name in JSON (`docs/specs/runs.md`, Ending).
+/// A run's outcome by its name in JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum OutcomeName {
@@ -1069,7 +1068,7 @@ impl OutcomeName {
         )
     }
 
-    /// Its words (`docs/specs/runs.md`, Ending, the Outcome column).
+    /// Its words.
     pub fn word(self) -> &'static str {
         match self {
             OutcomeName::Ended(ending) => match ending {
@@ -1083,7 +1082,7 @@ impl OutcomeName {
         }
     }
 
-    /// The status it shows as (`docs/specs/runs.md`, Ending).
+    /// The status it shows as.
     pub fn status(self) -> Status {
         match self {
             OutcomeName::Ended(ending) => match ending {
@@ -1359,7 +1358,7 @@ impl Outcome {
         }
     }
 
-    /// The status it shows as (`docs/specs/runs.md`, Ending).
+    /// The status it shows as.
     pub fn status(self) -> Status {
         self.name().status()
     }
@@ -1498,8 +1497,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("keeping the record: {e:#}"));
     }
 
-    /// `docs/specs/runs.md`, Ending: each outcome, by its name in JSON, and
-    /// the status it shows as.
+    /// Each outcome, by its name in JSON, and the status it shows as.
     #[test_log::test]
     fn each_outcome_shows_as_the_status_the_ending_table_gives_it() {
         let shown: Vec<(&str, Status)> = [

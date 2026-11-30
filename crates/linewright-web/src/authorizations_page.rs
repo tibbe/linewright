@@ -1,7 +1,5 @@
-//! Authorizations (`docs/specs/access.md`, Authorizations and End
-//! authorization): a row per
-//! authorization of the reader, newest first, each with "End", which asks
-//! first in End authorization.
+//! Authorizations: a row per authorization of the reader, newest first, each
+//! with "End", which asks first in End authorization.
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -26,8 +24,7 @@ use super::table::{Align, TableRows};
 use super::write::{Refused, Write};
 use super::{ErrorPage, Page, events, render, with_filters};
 
-/// The path of Authorizations (`docs/specs/access.md`, Authorizations,
-/// Address).
+/// The path of Authorizations.
 pub(crate) const PATH: &str = "/authorizations";
 
 /// The id of where Authorizations says why an end was refused.
@@ -127,8 +124,7 @@ impl AuthorizationsShown {
     }
 }
 
-/// End authorization of `authorization` (`docs/specs/access.md`, End
-/// authorization).
+/// End authorization of `authorization`.
 fn end_authorization(authorization: &AuthorizationListed) -> Confirmation {
     let name = client_name(authorization.client_name.as_deref());
     let mut first = name.chars();
@@ -272,10 +268,9 @@ pub(super) async fn authorizations_events(
     events(regions, watch)
 }
 
-/// Ends the reader's authorization `id`, as the path gives it
-/// (`docs/specs/access.md`, End authorization): 200 with nothing to say,
-/// as the table shows it, or else why not. Refused, writing nothing, unless
-/// the browser shows the request came from the web UI's own pages.
+/// Ends the reader's authorization `id`, as the path gives it: 200 with nothing
+/// to say, as the table shows it, or else why not. Refused, writing nothing,
+/// unless the browser shows the request came from the web UI's own pages.
 pub(super) async fn end(
     State(sources): State<Sources>,
     asking: Asking,

@@ -1,5 +1,4 @@
-//! The migration that cleans each name kept before Linewright cleaned names
-//! (`docs/specs/benchmarks.md`, Names and IDs).
+//! The migration that cleans each name kept before Linewright cleaned names.
 
 use std::collections::HashSet;
 

@@ -1,7 +1,6 @@
-//! Linewright as the OAuth authorization server of the MCP server
-//! (`docs/specs/access.md`, The authorization server, Tokens, Consent and
-//! Authorization error): its metadata, registration, the authorization
-//! request through Consent to its sign-in, and the token endpoint.
+//! Linewright as the OAuth authorization server of the MCP server: its
+//! metadata, registration, the authorization request through Consent to its
+//! sign-in, and the token endpoint.
 
 use std::sync::Arc;
 
@@ -115,9 +114,8 @@ fn log_failed(what: &str, e: &anyhow::Error) {
     error!(error, "{what} failed");
 }
 
-/// Registers the client `body` describes as a public client
-/// (`docs/specs/access.md`, The authorization server, Clients): 201 with
-/// its registration, or 400 with why not.
+/// Registers the client `body` describes as a public client: 201 with its
+/// registration, or 400 with why not.
 /// <https://www.rfc-editor.org/rfc/rfc7591#section-3.2>
 pub(super) async fn register(State(sources): State<Sources>, body: Bytes) -> Response {
     let request: RegistrationRequest = match serde_json::from_slice(&body) {
@@ -156,8 +154,7 @@ pub(super) async fn register(State(sources): State<Sources>, body: Bytes) -> Res
     uncached_json(StatusCode::CREATED, &registered)
 }
 
-/// Answers a token request (`docs/specs/access.md`, Tokens): the tokens it
-/// is issued, or 400 with why not.
+/// Answers a token request: the tokens it is issued, or 400 with why not.
 pub(super) async fn token(
     State(sources): State<Sources>,
     Extension(server): Extension<Arc<Server>>,
@@ -242,8 +239,7 @@ struct ConsentPage {
 const LOOPBACK_WARNING: &str =
     "This client is an app on this computer. Linewright cannot check which app.";
 
-/// Consent of `asked`, the request `handle` finds (`docs/specs/access.md`,
-/// Consent).
+/// Consent of `asked`, the request `handle` finds.
 fn consent(sources: &Sources, asked: &Asked, handle: &str) -> Response {
     let facts = asked
         .client_host
@@ -279,10 +275,9 @@ fn without_referrer(mut response: Response) -> Response {
     response
 }
 
-/// An authorization request (`docs/specs/access.md`, The authorization
-/// server): one from a client goes to Consent, unless Linewright refuses
-/// it; one that names a request is its Consent, until the request ends.
-/// Neither needs a sign-in.
+/// An authorization request: one from a client goes to Consent, unless
+/// Linewright refuses it; one that names a request is its Consent, until the
+/// request ends. Neither needs a sign-in.
 pub(super) async fn authorize(
     State(sources): State<Sources>,
     Extension(server): Extension<Arc<Server>>,
@@ -377,12 +372,11 @@ async fn from_client(sources: &Sources, server: &Server, query: &str) -> Respons
     }
 }
 
-/// Takes "Allow" or "Deny" on Consent (`docs/specs/access.md`, The
-/// authorization server, 1, and When a request ends), from the web UI's
-/// own pages alone, and logs it with the client. "Allow" gives the browser
-/// the request's new handle in `__Host-linewright-authorization` and sends it to
-/// Sign in for the authorization; "Deny" ends the request and sends the
-/// browser back to the client with `access_denied`.
+/// Takes "Allow" or "Deny" on Consent, from the web UI's own pages alone, and
+/// logs it with the client. "Allow" gives the browser the request's new handle
+/// in `__Host-linewright-authorization` and sends it to Sign in for the
+/// authorization; "Deny" ends the request and sends the browser back to the
+/// client with `access_denied`.
 pub(super) async fn decide(
     State(sources): State<Sources>,
     Extension(server): Extension<Arc<Server>>,
@@ -436,10 +430,9 @@ pub(super) async fn decide(
 }
 
 /// Ends the request that `allowed`, the handle in the browser's
-/// `__Host-linewright-authorization`, finds, with `person` just signed in for it
-/// (`docs/specs/access.md`, The authorization server, 2): sends the
-/// browser back to the client with a code, and logs the authorization; or
-/// Authorization error once the request has ended.
+/// `__Host-linewright-authorization`, finds, with `person` just signed in for
+/// it: sends the browser back to the client with a code, and logs the
+/// authorization; or Authorization error once the request has ended.
 pub(super) async fn signed_in_for(
     sources: &Sources,
     server: &Server,

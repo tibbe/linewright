@@ -1,5 +1,4 @@
-//! What `lw drain` says as it waits for `serve` to drain
-//! (`docs/specs/operation.md`, "Stopping").
+//! What `lw drain` says as it waits for `serve` to drain.
 
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};

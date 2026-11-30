@@ -34,8 +34,7 @@ impl HostName {
         HostName(name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase())
     }
 
-    /// `localhost` or a loopback address
-    /// (`docs/specs/operation.md`, Monitoring commands).
+    /// `localhost` or a loopback address.
     pub fn is_local(&self) -> bool {
         self.0 == "localhost" || self.is_loopback_address()
     }
@@ -72,10 +71,8 @@ pub fn domain_name(name: &str) -> Option<String> {
     labels.then(|| name.to_ascii_lowercase())
 }
 
-/// The URL people reach the web UI at, `public-url`
-/// (`docs/specs/operation.md`, Serving the UI): HTTPS, as RFC 8414 has the
-/// issuer that `docs/specs/access.md`, The authorization server, makes it, with
-/// nothing after its host and port.
+/// The URL people reach the web UI at, `public-url`: HTTPS, as RFC 8414 has an
+/// issuer, with nothing after its host and port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicUrl {
     url: Url,

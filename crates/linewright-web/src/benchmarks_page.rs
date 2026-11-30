@@ -1,6 +1,5 @@
-//! The benchmarks page (`docs/specs/benchmarks.md`, Benchmarks): a row per
-//! benchmark, narrowed by its filters, and the New benchmark dialog that makes
-//! one.
+//! The benchmarks page: a row per benchmark, narrowed by its filters, and the
+//! New benchmark dialog that makes one.
 
 use std::sync::Arc;
 
@@ -193,8 +192,7 @@ enum BenchmarksShown {
     Unlisted(String),
 }
 
-/// The New benchmark dialog's fields (`docs/specs/benchmarks.md`, New
-/// benchmark).
+/// The New benchmark dialog's fields.
 pub(super) struct NewBenchmarkFields {
     name: String,
     stage: TaskStage,
@@ -294,8 +292,7 @@ async fn listed(
 }
 
 /// The benchmarks page, its stream's narrowed as `narrowing` says, with
-/// "New" among the screen's buttons (`docs/specs/benchmarks.md`, Benchmarks,
-/// New).
+/// "New" among the screen's buttons.
 fn page(narrowing: &Narrowing, navigation: Navigation) -> Page {
     Page::new(
         Place::Navigation(Area::Benchmarks),
@@ -367,8 +364,7 @@ struct MakeForm {
 
 impl MakeForm {
     /// The name and stage it sends, or the refusal of each field that does
-    /// not hold one (`docs/specs/benchmarks.md`, New benchmark, Refusals;
-    /// `docs/specs/components.md`, Form dialog, Required).
+    /// not hold one.
     fn checked(&self) -> Result<(Name, TaskStage), FieldRefusals<NewBenchmarkField>> {
         let name = making::parse_name(&self.name);
         let stage = self.stage.parse::<TaskStage>();

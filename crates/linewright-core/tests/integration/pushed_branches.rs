@@ -215,9 +215,8 @@ async fn branch_pushed_unrecorded(world: &World, ticket: Number, slug: &str) -> 
     branch
 }
 
-/// `docs/specs/sources_of_work.md`, Polling: what a poll reads grows with
-/// the branches Linewright pushed, so every branch is listed only once, to
-/// adopt those pushed before the record began.
+/// What a poll reads grows with the branches Linewright pushed, so every branch
+/// is listed only once, to adopt those pushed before the record began.
 #[test_log::test(tokio::test)]
 async fn polls_after_the_first_read_the_recorded_branches_without_listing_every_branch() {
     let mut world = World::new().await;

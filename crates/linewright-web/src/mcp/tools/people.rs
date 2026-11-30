@@ -1,5 +1,4 @@
-//! The tools on people (`docs/specs/access.md`, People, Edit person and
-//! Disable person): seeing them, changing their roles, and disabling and
+//! The tools on people: seeing them, changing their roles, and disabling and
 //! enabling them.
 
 use schemars::JsonSchema;
@@ -63,8 +62,7 @@ pub(super) struct PersonListedOut {
     protected: Option<String>,
 }
 
-/// See the people, in the order of their names (`docs/specs/access.md`,
-/// People).
+/// See the people, in the order of their names.
 #[derive(Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub(in crate::mcp) struct ListPeople {
@@ -113,7 +111,7 @@ fn said(id: PersonId, refusal: &ChangeRefusal) -> String {
     }
 }
 
-/// Change a person's role (`docs/specs/access.md`, Edit person).
+/// Change a person's role.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct EditPerson {
@@ -147,8 +145,7 @@ impl Tool for EditPerson {
     }
 }
 
-/// Disable a person, signing them out and ending their authorizations
-/// (`docs/specs/access.md`, Disable person).
+/// Disable a person, signing them out and ending their authorizations.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct DisablePerson {
@@ -177,7 +174,7 @@ impl Tool for DisablePerson {
     }
 }
 
-/// Enable a person (`docs/specs/access.md`, People, "Enable").
+/// Enable a person.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct EnablePerson {

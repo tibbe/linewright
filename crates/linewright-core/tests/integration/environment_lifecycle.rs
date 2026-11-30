@@ -1,5 +1,4 @@
-//! The environment's lifecycle and what triggers a build
-//! (`docs/specs/sessions.md`, Building).
+//! The environment's lifecycle and what triggers a build.
 
 use std::time::Duration;
 

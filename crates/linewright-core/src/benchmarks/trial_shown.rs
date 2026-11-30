@@ -1,5 +1,5 @@
-//! The state a trial shows (`docs/specs/benchmarks.md`, Benchmark run, A
-//! trial's status), decided from what is kept of it and of its benchmark run.
+//! The state a trial shows, decided from what is kept of it and of its
+//! benchmark run.
 
 use crate::phrase::Status;
 use crate::results::Verdict;
@@ -51,8 +51,7 @@ impl TrialShown<'_> {
         }
     }
 
-    /// The name of its state, which gives no reason or detail
-    /// (`docs/specs/components.md`, Status badge).
+    /// The name of its state, which gives no reason or detail.
     pub fn name(&self) -> &'static str {
         match self {
             TrialShown::Cancelled => "cancelled",
@@ -66,8 +65,7 @@ impl TrialShown<'_> {
         }
     }
 
-    /// Its reason for no score, if it has one (`docs/specs/benchmarks.md`,
-    /// Benchmark run, A trial's reason).
+    /// Its reason for no score, if it has one.
     pub fn reason(&self) -> Option<String> {
         match self {
             TrialShown::NoScore(no_score) => Some(no_score.reason()),
@@ -82,8 +80,7 @@ impl TrialShown<'_> {
     }
 
     /// The status it shows as: a run not done or handed back shows as its
-    /// outcome does (`docs/specs/runs.md`, Ending), and the other causes of
-    /// no score as failed.
+    /// outcome does, and the other causes of no score as failed.
     pub fn status(&self) -> Status {
         match self {
             TrialShown::Cancelled => Status::Cancelled,
@@ -139,8 +136,7 @@ mod tests {
 
     const CANCELLED: BenchmarkRunState = BenchmarkRunState::Cancelled { at: None };
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, A trial's status: each row
-    /// of the table, in its order, with its name and status.
+    /// Each row of the table, in its order, with its name and status.
     #[test_log::test]
     fn each_row_of_the_spec_s_table_gives_its_name_and_status() {
         let rows = [
@@ -250,8 +246,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, A trial's status: a leak
-    /// is the first row that fits a score that passes with one.
+    /// A leak is the first row that fits a score that passes with one.
     #[test_log::test]
     fn a_scored_trial_with_a_leak_that_passes_shows_leak_failed() {
         assert_eq!(
@@ -260,9 +255,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, Cancelled trials: at once,
-    /// also while the cancel stops its run or its scorer; a trial with a
-    /// score or a reason keeps them.
+    /// At once, also while the cancel stops its run or its scorer; a trial with
+    /// a score or a reason keeps them.
     #[test_log::test]
     fn every_trial_of_a_cancelled_benchmark_run_with_no_score_and_no_reason_shows_cancelled() {
         let states = [
@@ -291,8 +285,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, A trial's status: as its
-    /// run's outcome does (`docs/specs/runs.md`, Ending).
+    /// As its run's outcome does.
     #[test_log::test]
     fn a_trial_whose_run_is_not_done_or_handed_back_shows_no_score_as_its_runs_outcome() {
         let outcomes = ["failed", "cancelled", "usage-limit", "interrupted"];
@@ -310,7 +303,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, A trial's reason.
     #[test_log::test]
     fn a_trial_without_a_score_gives_the_spec_s_reason() {
         let reasons = [

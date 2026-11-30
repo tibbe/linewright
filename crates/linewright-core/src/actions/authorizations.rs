@@ -1,5 +1,4 @@
-//! The actions on one's own authorizations (`docs/specs/access.md`,
-//! Authorizations and End authorization): seeing them, and ending one.
+//! The actions on one's own authorizations: seeing them, and ending one.
 
 use super::{Action, Ended, Ending, logged};
 use crate::access::oauth::store::{AuthorizationListed, Authorizations, EndRefusal};
@@ -13,7 +12,7 @@ fn authorizations(sources: &Sources) -> Authorizations {
 }
 
 /// The authorizations of `permit`'s caller that have not ended, newest
-/// first (`docs/specs/access.md`, Authorizations).
+/// first.
 pub async fn list_authorizations(
     permit: &Permit<Read>,
     sources: &Sources,
@@ -23,8 +22,7 @@ pub async fn list_authorizations(
         .await
 }
 
-/// Ends authorization `id` of `permit`'s caller, and gives it as it was
-/// (`docs/specs/access.md`, End authorization).
+/// Ends authorization `id` of `permit`'s caller, and gives it as it was.
 ///
 /// # Errors
 ///

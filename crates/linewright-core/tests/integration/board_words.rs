@@ -1,5 +1,4 @@
-//! A card's words (`docs/specs/board.md`, Cards): the line under its
-//! title, as `card_line` gives it.
+//! A card's words: the line under its title, as `card_line` gives it.
 
 use linewright_core::board::{CardLine, Elapsed, Ended, Held, Running, Stop, card_line};
 use linewright_core::domain::{IssueCloseReason, ItemKind, Login, Number, Timestamp};
@@ -45,8 +44,8 @@ fn review(author: Option<&str>, stops: Option<Stop>) -> CardLine {
     }
 }
 
-/// `docs/specs/board.md`, Cards: each line in its own words, as the table
-/// of each column and the table of what stops a pull request merging say.
+/// Each line in its own words, as the table of each column and the table of
+/// what stops a pull request merging say.
 #[rstest]
 #[case::stalled(CardLine::Stalled, "stalled")]
 #[case::asked_no_one(CardLine::Asked(vec![]), "people asked")]
@@ -115,8 +114,7 @@ fn each_line_says_what_the_spec_says(#[case] line: CardLine, #[case] expected: &
     assert_eq!(words(Some(line), None).as_deref(), Some(expected));
 }
 
-/// `docs/specs/board.md`, Cards, Done and When: how the item ended, then
-/// when it entered Done.
+/// How the item ended, then when it entered Done.
 #[rstest]
 #[case::closed_in(Ended::ClosedIn(Number(42)), "closed in #42 · 2026-10-01 12:00:00 UTC")]
 #[case::closed_for_no_known_reason(Ended::Closed(None), "closed · 2026-10-01 12:00:00 UTC")]
@@ -146,9 +144,9 @@ fn a_done_line_says_how_it_ended_and_when(#[case] ended: Ended, #[case] expected
     assert_eq!(words(Some(line), None).as_deref(), Some(expected));
 }
 
-/// `docs/specs/board.md`, Cards, When: in Triage, Needs a person and Ready
-/// the line ends with when the item entered its column; with nothing else
-/// to say it is the time alone, and with no time either, nothing.
+/// In Triage, Needs a person and Ready the line ends with when the item entered
+/// its column; with nothing else to say it is the time alone, and with no time
+/// either, nothing.
 #[rstest]
 #[case::a_line_and_the_time(
     Some(CardLine::Stalled),
@@ -171,8 +169,8 @@ fn a_line_ends_with_when_the_card_entered_its_column(
     assert_eq!(words(line, entered).as_deref(), expected);
 }
 
-/// `docs/specs/board.md`, Cards, Its line: an item a line names is an issue
-/// or a pull request, which a pull request's icon before its number tells.
+/// An item a line names is an issue or a pull request, which a pull request's
+/// icon before its number tells.
 #[rstest]
 #[case::blocked_by_an_issue(CardLine::BlockedBy(Number(12)), Number(12), ItemKind::Issue)]
 #[case::in_review_on_a_pull_request(review(None, None), Number(42), ItemKind::PullRequest)]

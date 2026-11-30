@@ -1,5 +1,4 @@
-//! Making a session's clone, the first step of its session
-//! (`docs/specs/runs.md`, Stages).
+//! Making a session's clone, the first step of its session.
 
 use std::time::Duration;
 
@@ -25,7 +24,6 @@ async fn logs(world: &World, args: &[&str]) -> String {
     output.stdout
 }
 
-/// `docs/specs/runs.md`, Transcripts, The clone.
 #[test_log::test(tokio::test)]
 async fn logs_shows_the_making_of_a_sessions_clone_before_its_maintenance_command() {
     let mut world = world_in_work_dir_with(|config| maintaining_with(config, "true")).await;
@@ -48,8 +46,6 @@ async fn logs_shows_the_making_of_a_sessions_clone_before_its_maintenance_comman
     );
 }
 
-/// `docs/specs/runs.md`, Stages, 1a; `docs/specs/runs.md`, `lw logs`, The
-/// clone.
 #[test_log::test(tokio::test)]
 async fn logs_shows_why_a_sessions_clone_could_not_be_made() {
     let mut world = world_in_work_dir_with(|_| {}).await;
@@ -79,7 +75,6 @@ async fn logs_shows_why_a_sessions_clone_could_not_be_made() {
     assert_eq!(json[2]["error"], error);
 }
 
-/// `docs/specs/runs.md`, Stages; Ending.
 #[test_log::test(tokio::test)]
 async fn a_clone_still_being_made_at_its_sessions_deadline_or_when_its_run_is_cancelled_says_so() {
     let mut world = world_in_work_dir_with(|config| {

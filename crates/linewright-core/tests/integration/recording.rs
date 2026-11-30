@@ -1,7 +1,6 @@
 //! A run's writes that change what its item asks for are its last, and a
-//! new status label goes on before the old one comes off
-//! (`docs/specs/repository.md`, Writes, "Order"): paused part way through
-//! them, the item still asks for the run's work.
+//! new status label goes on before the old one comes off: paused part way
+//! through them, the item still asks for the run's work.
 
 use linewright_core::domain::{Login, Number};
 use linewright_core::reconcile::WorkKind;

@@ -1,7 +1,6 @@
-//! A confirmation (`docs/specs/components.md`, Confirmation): an action
-//! that asks first, in a daisyUI `modal` over the page
-//! (`docs/specs/components.md`, Dialog), drawn by the
-//! `confirm_dialog` macro and opened by a button that names its `id`.
+//! A confirmation: an action that asks first, in a daisyUI `modal` over the
+//! page, drawn by the `confirm_dialog` macro and opened by a button that names
+//! its `id`.
 
 use super::buttons::Verb;
 

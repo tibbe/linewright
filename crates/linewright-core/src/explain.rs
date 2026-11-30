@@ -34,7 +34,7 @@ pub struct Explanation {
     pub title: String,
     #[serde(flatten)]
     pub family: Family,
-    /// Its state (`docs/specs/repository.md`, State).
+    /// Its state.
     pub state: State,
     /// What it shows beyond its state.
     #[serde(flatten)]
@@ -42,7 +42,7 @@ pub struct Explanation {
     /// Its tickets, if it is a tracking issue.
     #[serde(flatten)]
     pub tickets: Option<Tickets>,
-    /// Whether it was handed back in a stall (`GLOSSARY.md`, **Stall**).
+    /// Whether it was handed back in a stall.
     #[serde(default)]
     pub stalled: bool,
     pub last_read: Timestamp,
@@ -461,7 +461,7 @@ pub struct LeftAlone {
     pub title: String,
     #[serde(flatten)]
     pub family: Family,
-    /// Its state, where it has one (`docs/specs/repository.md`, State).
+    /// Its state, where it has one.
     pub state: Option<State>,
     #[serde(flatten)]
     pub item: LeftAloneItem,

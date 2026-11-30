@@ -360,7 +360,6 @@ async fn a_name_another_task_of_the_benchmark_has_is_refused_and_the_task_kept()
     assert_eq!(entries(&tasks(&world)), BTreeSet::from(["1".to_string()]));
 }
 
-/// `docs/specs/benchmarks.md`, Names and IDs.
 #[test_log::test(tokio::test)]
 async fn tasks_are_named_in_plain_words_and_names_of_other_letter_case_are_two() {
     let world = World::new().await;
@@ -779,12 +778,11 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
 }
 
-/// `docs/specs/benchmarks.md`, Capturing: `lw capture` exits as the
-/// monitoring commands do (`docs/specs/operation.md`, Output), 4 for no such
-/// run and 1 for any other error; and Benchmarks and benchmark runs on the
-/// command line: a benchmark that does not exist is as a run that does not
-/// exist. Of the others, a refusal is one of Capturing's "Refusals on a
-/// screen", and a failure one of "All or nothing", such as GitHub failing.
+/// `lw capture` exits as the monitoring commands do, 4 for no such run and 1
+/// for any other error; and Benchmarks and benchmark runs on the command line:
+/// a benchmark that does not exist is as a run that does not exist. Of the
+/// others, a refusal is one of Capturing's "Refusals on a screen", and a
+/// failure one of "All or nothing", such as GitHub failing.
 #[rstest]
 #[case::no_such_run(CaptureError::NoSuchRun(id("7/implement-1")), Refusal::NoSuch)]
 #[case::no_such_benchmark(CaptureError::NoSuchBenchmark("9".parse().unwrap()), Refusal::NoSuch)]

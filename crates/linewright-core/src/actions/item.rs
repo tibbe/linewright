@@ -1,5 +1,5 @@
-//! The action that shows an item (`docs/specs/board.md`, Item), and what it
-//! shows: the model that the page renders and the tool returns.
+//! The action that shows an item, and what it shows: the model that the page
+//! renders and the tool returns.
 
 use std::sync::Arc;
 
@@ -19,12 +19,10 @@ use crate::phrase::Phrase;
 use crate::reconcile::{NotSpecChange, Wait};
 use crate::runs::{self, Run};
 
-/// How many of an item's runs its screen lists, the latest
-/// (`docs/specs/board.md`, Item, Runs).
+/// How many of an item's runs its screen lists, the latest.
 const RUNS_SHOWN: usize = 10;
 
-/// An item as its screen shows it (`docs/specs/board.md`, Item): its
-/// facts, and its runs.
+/// An item as its screen shows it: its facts, and its runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ItemScreen {
     #[serde(flatten)]
@@ -33,8 +31,7 @@ pub struct ItemScreen {
     pub runs: ItemRuns,
 }
 
-/// An item's heading and facts (`docs/specs/board.md`, Item, Heading and
-/// Facts).
+/// An item's heading and facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ItemFactsScreen {
     pub number: Number,
@@ -42,8 +39,7 @@ pub struct ItemFactsScreen {
     pub pull_request: bool,
     /// When `serve` last read it.
     pub last_read: Timestamp,
-    /// Its state (`docs/specs/repository.md`, State), `None` for an item
-    /// with none.
+    /// Its state, `None` for an item with none.
     pub state: Option<State>,
     /// What its State fact says after its state.
     #[serde(flatten)]
@@ -69,8 +65,7 @@ pub struct ItemFactsScreen {
     pub closes: Vec<RelatedScreen>,
 }
 
-/// What an item's State fact says after its state (`docs/specs/board.md`,
-/// Item, Facts).
+/// What an item's State fact says after its state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "standing", rename_all = "kebab-case")]
 pub enum Standing {
@@ -93,9 +88,8 @@ pub enum Standing {
     LeftAlone { kept_out_by: Phrase },
 }
 
-/// An item a fact lists (`docs/specs/board.md`, Item, Related items): as
-/// its card shows it, with its card status, or a tracking issue heading a
-/// lane as that lane's head.
+/// An item a fact lists: as its card shows it, with its card status, or a
+/// tracking issue heading a lane as that lane's head.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum RelatedScreen {
@@ -112,7 +106,7 @@ pub enum RelatedScreen {
 }
 
 /// An item's latest runs, newest first, as `runs N` lists them, with how
-/// many earlier ones were left out (`docs/specs/board.md`, Item, Runs).
+/// many earlier ones were left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ItemRuns {
     pub runs: Vec<Run>,

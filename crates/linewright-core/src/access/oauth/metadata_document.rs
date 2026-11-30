@@ -172,15 +172,13 @@ pub fn client_of(url: &Url, body: &[u8]) -> Result<Client, String> {
 }
 
 /// Fetches the document at `url` and gives its client, and how long it
-/// stays fresh (`docs/specs/access.md`, The authorization server, Fetching
-/// a metadata document). Where `host_proxy`, the host's proxy as
-/// [`Matcher::from_env`] reads it, applies to `url` with HTTP to the
-/// proxy, it fetches through the proxy, which the spec has refuse a
-/// private or loopback address, and checks no address of its own. Else it
-/// connects only to the address its host resolves to, and only when every
-/// address it resolves to is public, giving up resolving after
-/// [`TIMEOUT`]. Either way it follows no redirect, gives up fetching after
-/// [`TIMEOUT`], and reads no more than [`LARGEST`].
+/// stays fresh. Where `host_proxy`, the host's proxy as [`Matcher::from_env`]
+/// reads it, applies to `url` with HTTP to the proxy, it fetches through the
+/// proxy, which the spec has refuse a private or loopback address, and checks
+/// no address of its own. Else it connects only to the address its host
+/// resolves to, and only when every address it resolves to is public, giving up
+/// resolving after [`TIMEOUT`]. Either way it follows no redirect, gives up
+/// fetching after [`TIMEOUT`], and reads no more than [`LARGEST`].
 pub async fn fetch(
     DocumentUrl(url): &DocumentUrl,
     host_proxy: &Matcher,
@@ -504,8 +502,6 @@ mod tests {
         RefusingProxy { url, asked }
     }
 
-    /// `docs/specs/access.md`, The authorization server, Fetching a
-    /// metadata document.
     #[test_log::test(tokio::test)]
     async fn through_the_hosts_proxy_a_document_is_fetched_with_no_address_check_of_its_own() {
         let mut proxy = refusing_proxy().await;

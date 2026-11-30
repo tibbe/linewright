@@ -1,6 +1,5 @@
 //! The environment: the repository made ready for agents' work once, by the
-//! setup command, that every session's clone starts from
-//! (`docs/specs/sessions.md`, Environment).
+//! setup command, that every session's clone starts from.
 
 pub(crate) mod kept;
 pub mod lifecycle;
@@ -88,8 +87,7 @@ impl Builder {
 /// The `setup` table as the repository's files gave it at a poll.
 #[derive(Clone, Debug)]
 pub enum SetupRead {
-    /// `config.yaml` cannot be used, which holds the builds too
-    /// (`docs/specs/repository.md`, Linewright's files).
+    /// `config.yaml` cannot be used, which holds the builds too.
     Unusable,
     /// `None` without a setup command.
     Given(Option<SetupSettings>),
@@ -894,10 +892,9 @@ pub struct Lease {
 
 impl Lease {
     /// Copies the build's repository, `.git` included, to `dest`, which
-    /// does not exist, sharing disk space where the filesystem allows
-    /// (`docs/specs/sessions.md`, Environment, "A session's clone"), within
-    /// the bound of [`tree::copy`]. No process removes the build while the
-    /// copy is in progress.
+    /// does not exist, sharing disk space where the filesystem allows, within
+    /// the bound of [`tree::copy`]. No process removes the build while the copy
+    /// is in progress.
     pub async fn copy_to(&self, dest: &Path) -> Result<()> {
         let _copying = kept::lease(self.build.path()).await?;
         tree::copy(&self.build.path().join(kept::REPO), dest)

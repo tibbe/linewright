@@ -1,6 +1,5 @@
-//! People (`docs/specs/access.md`, People): a row per person, and for a
-//! manager, "Edit", which opens Edit person, "Disable", which asks first in
-//! Disable person, and "Enable".
+//! People: a row per person, and for a manager, "Edit", which opens Edit
+//! person, "Disable", which asks first in Disable person, and "Enable".
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -32,7 +31,7 @@ use super::table::{Align, TableRows};
 use super::write::{Refused, Write};
 use super::{ErrorPage, Page, events, render, with_filters};
 
-/// The path of People (`docs/specs/access.md`, People, Address).
+/// The path of People.
 const PATH: &str = "/people";
 
 /// The `manager` setting, as each request of People has it.
@@ -106,7 +105,7 @@ struct RowShown {
     buttons: Option<RowButtons>,
 }
 
-/// A row's buttons (`docs/specs/access.md`, People, A row's buttons).
+/// A row's buttons.
 struct RowButtons {
     /// Why "Edit" and "Disable" are disabled, shown on hover, if they are.
     protected: Option<String>,
@@ -122,7 +121,7 @@ enum StateButton {
     Enable(String),
 }
 
-/// How a state shows (`docs/specs/access.md`, People (the screen), State).
+/// How a state shows.
 fn state_shown(state: PersonState) -> (Status, &'static str) {
     match state {
         PersonState::Enabled => (Status::Done, "enabled"),
@@ -245,8 +244,7 @@ impl EditPersonForm {
     }
 }
 
-/// Edit person of `person` (`docs/specs/access.md`, Edit person), holding
-/// their role.
+/// Edit person of `person`, holding their role.
 fn edit_person(person: &Person) -> EditDialog {
     let id = edit_dialog(person.id);
     EditDialog {
@@ -261,7 +259,7 @@ fn edit_person(person: &Person) -> EditDialog {
     }
 }
 
-/// Disable person of `person` (`docs/specs/access.md`, Disable person).
+/// Disable person of `person`.
 fn disable_person(person: &Person) -> Confirmation {
     Confirmation {
         id: disable_dialog(person.id),
@@ -438,8 +436,7 @@ pub(super) async fn people_page(
 }
 
 /// People's regions: the shell's, the people, their dialogs and the values
-/// Edit person starts from, each as the reader's role allows at the time
-/// (`docs/specs/access.md`, Roles, At each request).
+/// Edit person starts from, each as the reader's role allows at the time.
 pub(super) async fn people_events(
     State(sources): State<Sources>,
     watch: Watch,
@@ -472,9 +469,8 @@ pub(super) async fn people_events(
 
 /// Gives person `id`, as the path gives it, the role the form in `body`
 /// sends, and answers with Edit person's form: holding the role saved, or
-/// as sent with why it was refused (`docs/specs/access.md`, Edit person,
-/// Refusals). Refused, writing nothing, unless the browser shows the request
-/// came from the web UI's own pages.
+/// as sent with why it was refused. Refused, writing nothing, unless the
+/// browser shows the request came from the web UI's own pages.
 pub(super) async fn save_person(
     State(sources): State<Sources>,
     asking: Asking,
@@ -524,10 +520,9 @@ pub(super) async fn save_person(
     }
 }
 
-/// Disables person `id`, as the path gives it (`docs/specs/access.md`,
-/// Disable person): 200 with nothing to say, as the table shows it, or else
-/// why not. Refused, writing nothing, unless the browser shows the request
-/// came from the web UI's own pages.
+/// Disables person `id`, as the path gives it: 200 with nothing to say, as the
+/// table shows it, or else why not. Refused, writing nothing, unless the
+/// browser shows the request came from the web UI's own pages.
 pub(super) async fn disable(
     State(sources): State<Sources>,
     asking: Asking,
@@ -542,10 +537,9 @@ pub(super) async fn disable(
     answer(WRITE, &id, disabled)
 }
 
-/// Enables person `id`, as the path gives it (`docs/specs/access.md`,
-/// People, "Enable"): 200 with nothing to say, as the table shows it, or
-/// else why not. Refused, writing nothing, unless the browser shows the
-/// request came from the web UI's own pages.
+/// Enables person `id`, as the path gives it: 200 with nothing to say, as the
+/// table shows it, or else why not. Refused, writing nothing, unless the
+/// browser shows the request came from the web UI's own pages.
 pub(super) async fn enable(
     State(sources): State<Sources>,
     asking: Asking,

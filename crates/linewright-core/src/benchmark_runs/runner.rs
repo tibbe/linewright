@@ -1,6 +1,5 @@
-//! The trials and scorers of benchmark runs in flight under `serve`
-//! (`docs/specs/benchmarks.md`, Benchmark runs): each step starts as the plan
-//! says, and each of its trial's changes is recorded.
+//! The trials and scorers of benchmark runs in flight under `serve`: each step
+//! starts as the plan says, and each of its trial's changes is recorded.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -554,8 +553,7 @@ mod tests {
         money: None,
     };
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, A trial without a score:
-    /// its build failed, with its time; anything else that kept its run from
+    /// Its build failed, with its time; anything else that kept its run from
     /// running or ending is a run that failed.
     #[test_log::test]
     fn a_failed_build_leaves_a_trial_without_a_score_and_any_other_failure_a_run_that_failed() {

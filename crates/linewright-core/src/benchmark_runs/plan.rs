@@ -1,5 +1,4 @@
-//! What starts next of the open benchmark runs (`docs/specs/benchmarks.md`,
-//! Benchmark runs: Order, Trials at once, and the state table).
+//! What starts next of the open benchmark runs.
 
 use std::collections::BTreeMap;
 

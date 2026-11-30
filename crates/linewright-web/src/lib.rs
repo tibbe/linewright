@@ -1,6 +1,5 @@
-//! The web UI (`docs/specs/architecture.md`, The web UI, Rendering and Live
-//! updates): pages rendered
-//! on the server, each kept up by one event stream of the regions that changed.
+//! The web UI: pages rendered on the server, each kept up by one event stream
+//! of the regions that changed.
 
 mod authorization_server;
 pub(crate) mod authorizations_page;
@@ -364,9 +363,8 @@ struct Page {
     fills_viewport: bool,
     /// The navigation it draws from Tailwind's `lg` width.
     navigation: Navigation,
-    /// What the screen says under its heading of what was made or removed
-    /// (`docs/specs/design_system.md`, Actions, What was made and What was
-    /// removed), as it opens.
+    /// What the screen says under its heading of what was made or removed, as
+    /// it opens.
     said: Option<html::Html>,
     assets: PageAssets,
 }
@@ -412,8 +410,7 @@ impl Page {
         Page { buttons, ..self }
     }
 
-    /// The page, its title led by `count`, of cards in Needs a person
-    /// (`docs/specs/board.md`, Board, Needing a person).
+    /// The page, its title led by `count`, of cards in Needs a person.
     fn needing_a_person(self, count: usize) -> Page {
         Page {
             needing_a_person: Some(count),
@@ -449,8 +446,8 @@ struct ErrorPage {
     error: String,
 }
 
-/// No such thing (`docs/specs/shell.md`, No such thing), standing in for
-/// the region of the screen whose address has nothing at it.
+/// No such thing, standing in for the region of the screen whose address has
+/// nothing at it.
 #[derive(Template, WebTemplate)]
 #[template(path = "nothing_there.html")]
 struct NothingThere {
@@ -488,7 +485,7 @@ fn nothing_there(
 const NOT_FOUND_EVENTS: &str = "/events/not-found";
 
 /// The answer to a signed-in reader at an address that names no screen: No
-/// such thing (`docs/specs/shell.md`, No such thing), at 404.
+/// such thing, at 404.
 async fn no_such_screen(Reader { permit, sources }: Reader, navigation: Navigation) -> Response {
     let frame = Frame::of(&permit, &sources).await;
     nothing_there(NOT_FOUND_EVENTS.into(), navigation, frame, "nothing")
@@ -562,8 +559,7 @@ fn benchmark_path(id: BenchmarkId) -> String {
     format!("/benchmarks/{id}")
 }
 
-/// The path of tab `tab` of benchmark `id`'s page
-/// (`docs/specs/benchmarks.md`, Benchmark, Tabs, Addresses).
+/// The path of tab `tab` of benchmark `id`'s page.
 fn benchmark_tab_path(id: BenchmarkId, tab: BenchmarkTab) -> String {
     format!("{}/{}", benchmark_path(id), tab.segment())
 }
@@ -607,8 +603,7 @@ fn with_query(path: &str, query: &str) -> String {
     }
 }
 
-/// A filter's field, if it is set: an empty one is unset
-/// (`docs/specs/components.md`, Filters, Unset).
+/// A filter's field, if it is set: an empty one is unset.
 fn given(field: &str) -> Option<&str> {
     Some(field).filter(|field| !field.is_empty())
 }

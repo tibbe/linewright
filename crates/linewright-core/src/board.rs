@@ -1,6 +1,5 @@
-//! The board (`docs/specs/board.md`, Board, Cards): every managed
-//! item as a card in a column, in a lane per piece of work, from a view and
-//! the time alone.
+//! The board: every managed item as a card in a column, in a lane per piece of
+//! work, from a view and the time alone.
 
 mod words;
 
@@ -88,8 +87,7 @@ impl Board {
 
     /// It with only the cards `person` is party to, and the lanes left with
     /// a card, each lane's head, finished state and place, and the count of
-    /// cards in Needs a person, as they are on it
-    /// (`docs/specs/board.md`, Filtering by person).
+    /// cards in Needs a person, as they are on it.
     #[must_use]
     pub fn narrowed(&self, person: &Login) -> Board {
         Board {
@@ -124,8 +122,8 @@ impl Board {
     }
 }
 
-/// A lane (`GLOSSARY.md`, **Lane**), its head, its finished state and its
-/// place on the board those of the whole lane, however it is narrowed.
+/// A lane, its head, its finished state and its place on the board those of the
+/// whole lane, however it is narrowed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lane {
     pub head: LaneHead,
@@ -135,9 +133,8 @@ pub struct Lane {
     place: Place,
 }
 
-/// A lane's place on the board (`docs/specs/board.md`, Lanes, Order of lanes):
-/// the unfinished first, latest changed first, then the finished, latest
-/// finished first, then by number.
+/// A lane's place on the board: the unfinished first, latest changed first,
+/// then the finished, latest finished first, then by number.
 type Place = (bool, Reverse<Timestamp>, Number);
 
 impl Lane {
@@ -147,8 +144,7 @@ impl Lane {
 
     /// When it finished, once every card is in Done and its tracking issue,
     /// if it has one, is done: when the last of its cards entered Done or
-    /// its tracking issue became done, whichever is later
-    /// (`docs/specs/board.md`, Lanes, Finished lanes).
+    /// its tracking issue became done, whichever is later.
     pub fn finished(&self) -> Option<Timestamp> {
         self.finished
     }
@@ -223,8 +219,7 @@ impl Gathering {
             .max()
     }
 
-    /// When any of its cards last changed (`docs/specs/board.md`, Lanes, A
-    /// lane's last change).
+    /// When any of its cards last changed.
     fn last_change(&self) -> Timestamp {
         self.columns
             .iter()
@@ -246,7 +241,7 @@ impl Gathering {
     }
 }
 
-/// What a lane is the work of (`GLOSSARY.md`, **Lane**).
+/// What a lane is the work of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaneHead {
     /// Work cut into tickets: the tracking issue, with its tickets as the
@@ -268,13 +263,11 @@ pub enum LaneHead {
     },
 }
 
-/// What a lane's head shows (`docs/specs/board.md`, Lanes, A lane and
-/// Finished lanes).
+/// What a lane's head shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaneHeading {
     pub head: LaneHead,
-    /// When it finished, if it did (`docs/specs/board.md`, Lanes, Finished
-    /// lanes).
+    /// When it finished, if it did.
     pub finished: Option<Timestamp>,
 }
 
@@ -295,14 +288,13 @@ pub struct Card {
     /// What its column does not say; `None` shows the title alone, or
     /// nothing but when it entered its column where it says so.
     pub line: Option<CardLine>,
-    /// When it last entered its column (`docs/specs/board.md`, Cards, When),
-    /// which its line ends with: set in Triage, Needs a person and Ready alone.
+    /// When it last entered its column, which its line ends with: set in
+    /// Triage, Needs a person and Ready alone.
     pub entered: Option<Timestamp>,
     /// When it last changed.
     pub(crate) changed: Timestamp,
-    /// The people it matches (`docs/specs/board.md`, Filtering by person):
-    /// those party to its item ([`party::parties`]) and, for a ticket on the
-    /// board, to its tracking issue ([`party::party_to`]).
+    /// The people it matches: those party to its item ([`party::parties`]) and,
+    /// for a ticket on the board, to its tracking issue ([`party::party_to`]).
     pub people: BTreeSet<Login>,
 }
 
@@ -313,14 +305,13 @@ impl Card {
     }
 }
 
-/// The line under a card's title (`docs/specs/board.md`, Cards):
-/// what sets the item apart from the rest of its column, or what a person
-/// acts on.
+/// The line under a card's title: what sets the item apart from the rest of its
+/// column, or what a person acts on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardLine {
-    /// Handed back in a stall (`GLOSSARY.md`, **Stall**).
+    /// Handed back in a stall.
     Stalled,
-    /// The people asked (`docs/specs/board.md`, Cards).
+    /// The people asked.
     Asked(Vec<Login>),
     HandedBack,
     DecisionNeeded,
@@ -328,8 +319,7 @@ pub enum CardLine {
     AssignedTo(Login),
     /// Linewright was unassigned from it.
     Unassigned,
-    /// It is not marked for Linewright (`GLOSSARY.md`, **Marked for
-    /// Linewright**).
+    /// It is not marked for Linewright.
     NotMarked,
     Held(Held),
     Running(Running),
@@ -351,8 +341,7 @@ pub enum CardLine {
 }
 
 impl CardLine {
-    /// Its card status (`docs/specs/board.md`, Cards, Card status),
-    /// none where the table gives none.
+    /// Its card status, none where the table gives none.
     pub fn status(&self) -> Option<CardStatus> {
         match self {
             CardLine::Stalled => Some(CardStatus::Failed),
@@ -381,15 +370,14 @@ pub enum Held {
 }
 
 impl Held {
-    /// Its card status (`docs/specs/board.md`, Cards, Card status).
+    /// Its card status.
     pub fn status(&self) -> CardStatus {
         CardStatus::PausedOrQueued
     }
 }
 
-/// How pressing what a card's line reports is (`GLOSSARY.md`, **Card
-/// status**; `docs/specs/board.md`, Cards), most pressing first, so
-/// that the least is the most pressing.
+/// How pressing what a card's line reports is, most pressing first, so that
+/// the least is the most pressing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CardStatus {
@@ -426,7 +414,7 @@ impl Elapsed {
 /// What stops a pull request merging.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// Handed back in a stall (`GLOSSARY.md`, **Stall**).
+    /// Handed back in a stall.
     Stalled,
     /// Linewright opened it and is not assigned to it, and its last act on it
     /// was letting go of it.
@@ -452,8 +440,7 @@ pub enum Stop {
 }
 
 impl Stop {
-    /// Its card status, as the table of what stops a merge gives it
-    /// (`docs/specs/board.md`, Cards).
+    /// Its card status, as the table of what stops a merge gives it.
     pub fn status(&self) -> Option<CardStatus> {
         match self {
             Stop::Stalled | Stop::ChecksFailed | Stop::Conflicts => Some(CardStatus::Failed),
@@ -544,12 +531,12 @@ fn card_among(managed: &Managed, all: &[Managed], seen: &Seen) -> Option<(Column
     Some((column, card))
 }
 
-/// The board at `now` (`docs/specs/board.md`, Board). A pull
-/// request shows on the card of each issue it closes that has a card, and
-/// has a card of its own otherwise. Each open tracking issue, and each
-/// managed one, heads the lane of its tickets. A lane with no cards, or that finished
-/// before the Done window opened, is left off. `recorded` is every run's
-/// record, which tells whether a run handed an issue back.
+/// The board at `now`. A pull request shows on the card of each issue it closes
+/// that has a card, and has a card of its own otherwise. Each open tracking
+/// issue, and each managed one, heads the lane of its tickets. A lane with no
+/// cards, or that finished before the Done window opened, is left off.
+/// `recorded` is every run's record, which tells whether a run handed an issue
+/// back.
 pub fn board(view: &View, recorded: &[Recorded], now: Timestamp) -> Board {
     let all = managed::managed(view, now);
     let seen = Seen {
@@ -751,9 +738,9 @@ fn lowest_blocker(issue: Option<&Issue>) -> Option<CardLine> {
     Some(CardLine::BlockedBy(blocker))
 }
 
-/// The first hold among `waits` by rank (`docs/specs/runs.md`, Holds,
-/// Rank), the first noted among files, or, where none is a hold, the runs in
-/// flight at `max-runs`, holding back the run that would start.
+/// The first hold among `waits` by rank, the first noted among files, or, where
+/// none is a hold, the runs in flight at `max-runs`, holding back the run that
+/// would start.
 fn held(waits: &[Wait]) -> Option<Held> {
     let first_hold = waits.iter().filter_map(Hold::of).min_by(Hold::cmp_rank);
     first([
@@ -875,7 +862,7 @@ struct Tracker {
 impl Tracker {
     /// The tracking issue #`number`, open or closed, as the snapshot holds
     /// it. It became done when it closed, or when a pull request closing it
-    /// merged, if that was earlier (`docs/specs/repository.md`, State).
+    /// merged, if that was earlier.
     fn of(number: Number, view: &View) -> Option<Tracker> {
         let snapshot = &view.snapshot;
         let linewright = &view.policy.linewright;
@@ -947,11 +934,10 @@ impl Tracker {
     }
 }
 
-/// When anything last happened to `items`, a card's item and its pull requests
-/// (`docs/specs/board.md`, Lanes, A lane's last change): on GitHub, as it last
-/// updated them and every pull request closing them, and as those merged or
-/// closed, and in Linewright, as its runs on them started and ended. A run in
-/// flight is happening `now`.
+/// When anything last happened to `items`, a card's item and its pull requests:
+/// on GitHub, as it last updated them and every pull request closing them, and
+/// as those merged or closed, and in Linewright, as its runs on them started
+/// and ended. A run in flight is happening `now`.
 fn last_change(seen: &Seen, items: &[Number]) -> Timestamp {
     let Seen {
         view,

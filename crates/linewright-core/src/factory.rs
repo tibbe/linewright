@@ -200,8 +200,7 @@ pub struct Factory {
     /// issues ([`Snapshot::unlabeled_tracking_issues`]).
     labeled_old_tracking_issues: bool,
     /// The automations asked for by hand whose runs have not started, kept
-    /// only in memory: a restart forgets them
-    /// (`docs/specs/automations.md`, A request after a restart).
+    /// only in memory: a restart forgets them.
     asked_by_hand: BTreeSet<AutomationName>,
 }
 
@@ -574,9 +573,8 @@ impl Factory {
     /// completed attempts of the workflow runs created within `ci-timeout`
     /// of `now`, keeps those read within it, and with `pruning`, which only
     /// automation files that were all listed and parsed allow, drops those
-    /// kept that no automation awaits any more and that are past it
-    /// (`docs/specs/automations.md`, Workflow runs). A failure is logged,
-    /// and the next poll reads again.
+    /// kept that no automation awaits any more and that are past it. A failure
+    /// is logged, and the next poll reads again.
     async fn read_attempts(&mut self, defined: &[Automation], pruning: bool, now: Timestamp) {
         if !defined.iter().any(Automation::on_workflow_runs) {
             return;
@@ -755,12 +753,11 @@ impl Factory {
             .await;
     }
 
-    /// Takes a request by hand for the automation `name`
-    /// (`docs/specs/automations.md`, By hand), refused as
+    /// Takes a request by hand for the automation `name`, refused as
     /// [`by_hand::take`] says. A request taken joins those waiting, a second
     /// for the same automation merging into the first, and Linewright
-    /// reconciles at once: the answer names the run that started, or what
-    /// the run waits for.
+    /// reconciles at once: the answer names the run that started, or what the
+    /// run waits for.
     pub async fn ask_by_hand(&mut self, name: AutomationName) -> Result<HandTaken, HandRefusal> {
         self.note_drain();
         by_hand::take(&name, self.memory.drain.is_some(), &self.listing)?;

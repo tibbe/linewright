@@ -223,8 +223,7 @@ fn the_command_that_runs_one_now_is_named_after_automations() {
     assert!(Cli::try_parse_from(["lw", "workflow", "run", "weekly.md"]).is_err());
 }
 
-/// `docs/specs/runs.md`, Usage limit: an automation's run waits it out as
-/// every run does.
+/// An automation's run waits it out as every run does.
 #[test_log::test(tokio::test)]
 async fn a_run_refused_for_the_usage_limit_waits_it_out_and_ends_done() {
     let mut world = with_automation("weekly.md", WEEKLY).await;

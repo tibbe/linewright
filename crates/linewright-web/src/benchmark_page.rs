@@ -1,8 +1,7 @@
-//! The benchmark page (`docs/specs/benchmarks.md`, Benchmark and New task):
-//! benchmark ID's heading, then its benchmark runs and its tasks, each in a
-//! tab of its own at its own address, the New task dialog that captures a run
-//! of the benchmark's stage into it, and the New benchmark run dialog that
-//! launches a benchmark run on it.
+//! The benchmark page: benchmark ID's heading, then its benchmark runs and its
+//! tasks, each in a tab of its own at its own address, the New task dialog that
+//! captures a run of the benchmark's stage into it, and the New benchmark run
+//! dialog that launches a benchmark run on it.
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -229,8 +228,7 @@ struct Shown {
     benchmark_runs_nav: Option<PagesShown>,
 }
 
-/// A tab of the benchmark page (`docs/specs/benchmarks.md`, Benchmark, Tabs),
-/// at its own address (`docs/specs/benchmarks.md`, Benchmark, Tabs, Addresses).
+/// A tab of the benchmark page, at its own address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BenchmarkTab {
     /// The benchmark runs.
@@ -242,8 +240,7 @@ impl BenchmarkTab {
     const ALL: [BenchmarkTab; 2] = [BenchmarkTab::Runs, BenchmarkTab::Tasks];
 
     /// The tab the page opens on: `asked`, the tab its address names, or
-    /// without one, Runs, or Tasks while the benchmark has no benchmark runs
-    /// (`docs/specs/benchmarks.md`, Benchmark, Tabs).
+    /// without one, Runs, or Tasks while the benchmark has no benchmark runs.
     fn opened(asked: Option<BenchmarkTab>, has_benchmark_runs: bool) -> BenchmarkTab {
         asked.unwrap_or(if has_benchmark_runs {
             BenchmarkTab::Runs
@@ -405,7 +402,7 @@ struct NewBenchmarkRunRegion {
     allowed: bool,
 }
 
-/// The New task dialog's fields (`docs/specs/benchmarks.md`, New task).
+/// The New task dialog's fields.
 #[derive(Default)]
 pub(super) struct NewTaskFields {
     /// `None` for the first run offered, as for a run that does not read.
@@ -651,10 +648,9 @@ async fn shown(
     }
 }
 
-/// The page of `benchmark`: its heading, its name with its stage under it
-/// (`docs/specs/benchmarks.md`, Benchmark, Heading), and "Edit" among the
-/// screen's buttons (`docs/specs/design_system.md`, Actions, Changing), its
-/// stream's on the pages `paging` asks for.
+/// The page of `benchmark`: its heading, its name with its stage under it, and
+/// "Edit" among the screen's buttons, its stream's on the pages `paging` asks
+/// for.
 fn page(benchmark: &Benchmark, paging: Paging, navigation: Navigation) -> Page {
     let heading = Heading {
         icon: Some(CardIcon::Beaker),
@@ -670,9 +666,8 @@ fn page(benchmark: &Benchmark, paging: Paging, navigation: Navigation) -> Page {
 }
 
 /// The task, by its ID, that a benchmark's screen says was removed from it,
-/// under its heading, as it opens once (`docs/specs/design_system.md`, Actions,
-/// What was removed): the request's `removed` cookie, which the
-/// removal sets on the benchmark's addresses alone and the screen clears as
+/// under its heading, as it opens once: the request's `removed` cookie, which
+/// the removal sets on the benchmark's addresses alone and the screen clears as
 /// it opens. A value that is no task's ID is no task.
 pub(super) struct Removed(Option<TaskId>);
 
@@ -715,8 +710,8 @@ impl<S: Sync> FromRequestParts<S> for Removed {
 }
 
 /// What benchmark `benchmark`'s screen says of the task `task`, by its ID,
-/// removed from it: "Removed the task NAME." (`docs/specs/benchmarks.md`,
-/// Task, After "Remove"); nothing of a task that was not removed from it.
+/// removed from it: "Removed the task NAME."; nothing of a task that was not
+/// removed from it.
 async fn removed_said(
     permit: &Permit<Read>,
     sources: &Sources,
@@ -962,9 +957,8 @@ struct AddForm {
 
 impl AddForm {
     /// The run it sends and the task, or else the refusal of each field
-    /// that does not hold one (`docs/specs/benchmarks.md`, New task;
-    /// `docs/specs/components.md`, Form dialog, Required); or else, of a run
-    /// that does not read, its refusal above the buttons, as a run's.
+    /// that does not hold one; or else, of a run that does not read, its
+    /// refusal above the buttons, as a run's.
     fn checked(&self) -> Result<(RunId, Task), making::Refusal<NewTaskField>> {
         let run = if self.run.trim().is_empty() {
             Err(FieldRefusals::of(NewTaskField::Run, REQUIRED))
@@ -1071,11 +1065,10 @@ struct RemoveForm {
 }
 
 /// Removes the task the form in `body` names by its ID from benchmark `id`, and
-/// opens the benchmark's Tasks, which says so once
-/// (`docs/specs/design_system.md`, Actions, What was removed): by
-/// `HX-Redirect` for htmx, and otherwise by a redirect. Refused, removing
-/// nothing, unless the browser shows the request came from the web UI's own
-/// pages, and answered then with what the page says of it.
+/// opens the benchmark's Tasks, which says so once: by `HX-Redirect` for htmx,
+/// and otherwise by a redirect. Refused, removing nothing, unless the browser
+/// shows the request came from the web UI's own pages, and answered then with
+/// what the page says of it.
 pub(super) async fn remove_task(
     State(sources): State<Sources>,
     asking: Asking,

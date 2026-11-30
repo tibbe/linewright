@@ -81,8 +81,7 @@ struct TicketDraft {
     blocked_by: Vec<String>,
 }
 
-/// What a design session answers (docs/specs/design.md, "Designing"), with
-/// `C` what a designed item is cut into.
+/// What a design session answers, with `C` what a designed item is cut into.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 pub enum DesignResult<C> {
@@ -137,8 +136,7 @@ impl<C> DesignResult<C> {
     }
 }
 
-/// The tickets an issue's work is cut into (docs/specs/design.md,
-/// "Cutting").
+/// The tickets an issue's work is cut into.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cut {
     pub tickets: Tickets,
@@ -147,7 +145,7 @@ pub struct Cut {
 }
 
 /// What an issue's work is: built as it is, in one session, or cut into
-/// tickets (docs/specs/design.md, "Cutting").
+/// tickets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IssueWork {
     AsItIs,
@@ -348,8 +346,8 @@ fn ordered(drafts: &[TicketDraft]) -> Result<Vec<Ticket>, ContractError> {
 }
 
 /// A result whose fields Linewright posts as Markdown, each of which may
-/// refer to attachments (docs/specs/runs.md, "Attachments"). Titles are not
-/// Markdown, and what Linewright does not post is not listed.
+/// refer to attachments. Titles are not Markdown, and what Linewright does not
+/// post is not listed.
 pub trait Posts {
     fn markdown(&mut self) -> Vec<&mut String>;
 }
@@ -468,7 +466,7 @@ impl Posts for AutomationResult {
     }
 }
 
-/// A result that may hand back spec gaps (docs/specs/runs.md, "Spec gaps").
+/// A result that may hand back spec gaps.
 pub trait SpecGaps {
     fn spec_gaps_mut(&mut self) -> Option<&mut Vec<SpecGap>>;
 }
@@ -505,7 +503,7 @@ impl SpecGaps for PullWorkResult {
     }
 }
 
-/// What a scorer answers (`docs/specs/benchmarks.md`, Scoring).
+/// What a scorer answers.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 pub enum ScorerResult {
@@ -629,8 +627,7 @@ impl From<Leak> for LeakFields {
     }
 }
 
-/// A result type and the JSON Schema its session's result matches
-/// (docs/specs/runs.md, "Contract").
+/// A result type and the JSON Schema its session's result matches.
 pub trait Contract: Sized {
     const SCHEMA: ResultSchema;
 
@@ -694,8 +691,7 @@ impl Contract for ScorerResult {
     }
 }
 
-/// Why a session's final message holds no result Linewright can use
-/// (docs/specs/runs.md, "Contract").
+/// Why a session's final message holds no result Linewright can use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
     /// The message holds no JSON object.
@@ -989,9 +985,9 @@ pub fn json_value(message: &str) -> Option<Value> {
     serde_json::from_str(extract_json(message)?).ok()
 }
 
-/// The result's JSON in `message`, found as docs/specs/runs.md ("Contract")
-/// says: the whole message when it is one object, else its last fenced code
-/// block when that holds one, else from its first `{` to its last `}`.
+/// The result's JSON in `message`: the whole message when it is one object,
+/// else its last fenced code block when that holds one, else from its first
+/// `{` to its last `}`.
 fn extract_json(message: &str) -> Option<&str> {
     let trimmed = message.trim();
     if is_object(trimmed) {

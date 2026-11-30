@@ -276,7 +276,6 @@ session 1: started 2026-10-13 10:00:00 UTC
     );
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Running in JSON.
 #[test_log::test]
 fn json_gives_a_tool_call_null_for_what_it_holds_once_it_returns() {
     let record = SessionRecord {
@@ -891,7 +890,6 @@ fn after_setting_up() -> [SessionRecord; 2] {
     ]
 }
 
-/// `docs/specs/runs.md`, Transcripts, Maintenance, and `lw logs`, Times.
 #[test_log::test]
 fn a_maintenance_command_is_its_sessions_first_entry_at_its_start_with_its_output_only_in_full_or_when_it_failed()
  {
@@ -957,7 +955,6 @@ fn a_maintenance_command_shows_how_it_ended_and_its_output_unless_it_succeeded_o
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running.
 #[test_log::test]
 fn a_maintenance_command_shows_running_until_it_ends() {
     let running = setting_up("2026-10-13T10:00:00Z", "npm ci", None, "");
@@ -973,7 +970,6 @@ fn a_maintenance_command_shows_running_until_it_ends() {
     );
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Maintenance.
 #[test_log::test]
 fn json_gives_a_maintenance_command_with_its_account_and_output_null_until_it_has_ended() {
     let running = setting_up("2026-10-13T10:00:00Z", "npm ci", None, "");
@@ -1060,7 +1056,6 @@ fn json_gives_a_maintenance_command_with_its_account_and_output_null_until_it_ha
     );
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Following in JSON.
 #[test_log::test]
 fn following_gives_a_tool_call_as_the_object_it_has_running_then_the_one_it_has_ended() {
     let recorded = recorded();
@@ -1100,7 +1095,6 @@ fn following_gives_a_tool_call_as_the_object_it_has_running_then_the_one_it_has_
     assert_eq!(unstamped(&objects[1]), unstamped(&snapshot(&recorded)[0]));
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Running in JSON.
 #[test_log::test]
 fn a_maintenance_line_ended_in_part_does_not_read() {
     let line = |ended| {
@@ -1128,7 +1122,6 @@ fn a_maintenance_line_ended_in_part_does_not_read() {
     }
 }
 
-/// `docs/specs/runs.md`, Transcripts, Followed.
 #[test_log::test]
 fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_its_account() {
     let [succeeded, failed] = after_setting_up();
@@ -1251,8 +1244,8 @@ fn a_maintenance_command_recorded_before_its_start_and_end_were_shows_with_no_ti
     assert_eq!(followed[followed.len() - 3..], shown[shown.len() - 3..]);
 }
 
-/// `docs/specs/runs.md`, Transcripts, Followed: a maintenance command's
-/// output shows once it has ended, however its end is read.
+/// A maintenance command's output shows once it has ended, however its end is
+/// read.
 #[test_log::test]
 fn a_maintenance_commands_output_is_read_once_its_end_is_even_when_a_read_stops_inside_the_end() {
     let dir = tempfile::tempdir().unwrap();
@@ -1320,8 +1313,6 @@ fn with_a_sub_agent_of_3h_2m_9s() -> String {
     ])
 }
 
-/// `docs/specs/runs.md`, Transcripts, and `lw logs`, Times;
-/// `docs/specs/design_system.md`, Times, Durations.
 #[test_log::test]
 fn a_sub_agent_that_ran_for_hours_shows_how_long_as_a_duration_and_each_line_its_time_past_the_hour()
  {
@@ -1456,7 +1447,6 @@ fn after_cloning() -> [SessionRecord; 2] {
     ]
 }
 
-/// `docs/specs/runs.md`, Transcripts, The clone.
 #[test_log::test]
 fn the_clone_is_its_sessions_first_entry_at_its_start_with_how_long_it_took_and_its_error_if_it_failed()
  {
@@ -1489,7 +1479,6 @@ fn the_clone_is_its_sessions_first_entry_at_its_start_with_how_long_it_took_and_
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running.
 #[test_log::test]
 fn the_clone_shows_running_until_it_is_made() {
     let running = SessionRecord {
@@ -1508,7 +1497,6 @@ fn the_clone_shows_running_until_it_is_made() {
     );
 }
 
-/// `docs/specs/runs.md`, `lw logs`, The clone and Running in JSON.
 #[test_log::test]
 fn json_gives_the_clone_with_how_long_it_took_and_its_error_null_until_it_is_made() {
     let running = SessionRecord {
@@ -1566,7 +1554,6 @@ fn json_gives_the_clone_with_how_long_it_took_and_its_error_null_until_it_is_mad
     assert!(serde_json::from_value::<transcript::Line>(error_alone).is_err());
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Following in JSON.
 #[test_log::test]
 fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
     let [made, failed] = after_cloning();
@@ -1609,8 +1596,8 @@ fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts: a session recorded before its
-/// clone was an entry starts with its maintenance command, as it did.
+/// A session recorded before its clone was an entry starts with its maintenance
+/// command, as it did.
 #[test_log::test]
 fn a_session_recorded_before_its_clone_was_an_entry_reads_as_before() {
     let [set_up, _] = after_setting_up();
@@ -1651,7 +1638,6 @@ fn session_ended(at: &str) -> serde_json::Value {
     serde_json::from_str(&transcript::session_ended(time(at))).unwrap()
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running.
 #[test_log::test]
 fn a_tool_call_its_session_ends_first_shows_interrupted_where_it_showed_running() {
     let known = calling(&[session_ended("2026-10-13T10:00:09Z")]);
@@ -1695,7 +1681,6 @@ fn call_lasted(record: &SessionRecord, written: Written) -> Option<Lasted> {
     transcript::parse(record, written).lasted(&first)
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running and Followed.
 #[test_log::test]
 fn a_tool_call_runs_until_it_returns_or_ends_in_the_background_or_its_session_ends() {
     let returned_at_5 = calling(&[returned("2026-10-13T10:00:05Z", &json!({}))]);
@@ -1744,7 +1729,6 @@ fn a_tool_call_runs_until_it_returns_or_ends_in_the_background_or_its_session_en
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running.
 #[test_log::test]
 fn the_clone_and_the_maintenance_command_last_until_they_end_or_their_session_does() {
     let cloned = SessionRecord {
@@ -1793,7 +1777,6 @@ fn the_clone_and_the_maintenance_command_last_until_they_end_or_their_session_do
     );
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading.
 #[test_log::test]
 fn a_session_goes_on_until_it_ends_at_the_time_its_record_gives_if_any() {
     let going = transcript::parse(&calling(&[]), Written::SoFar);
@@ -1809,8 +1792,6 @@ fn a_session_goes_on_until_it_ends_at_the_time_its_record_gives_if_any() {
     assert_eq!(ended.end, End::At(time("2026-10-13T12:01:00Z")));
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit, and
-/// Run, A session's heading.
 #[test_log::test]
 fn a_wait_after_a_turn_the_harness_ended_comes_before_its_follow_up() {
     let follow_up = json!({"type": "linewright-turn", "started_at": "2026-10-13T12:00:01Z", "started_by": "follow-up"});
@@ -1927,7 +1908,6 @@ fn session_lasted(record: &SessionRecord, written: Written) -> Option<SessionLas
     transcript::parse(record, written).lasted_so_far()
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading.
 #[test_log::test]
 fn a_session_lasts_from_its_start_to_its_end_leaving_out_its_waits_for_the_usage_limit() {
     let ended_at_9 = calling(&[session_ended("2026-10-13T10:00:09Z")]);
@@ -1949,7 +1929,6 @@ fn a_session_lasts_from_its_start_to_its_end_leaving_out_its_waits_for_the_usage
     );
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading.
 #[test_log::test]
 fn a_session_whose_end_is_not_known_lasts_to_its_last_entry() {
     let returned_at_5 = calling(&[returned("2026-10-13T10:00:05Z", &json!({}))]);
@@ -1977,7 +1956,6 @@ fn a_session_whose_end_is_not_known_lasts_to_its_last_entry() {
     );
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading.
 #[test_log::test]
 fn a_session_that_goes_on_lasts_to_now_and_holds_still_while_it_waits_for_the_usage_limit() {
     let going = calling(&[]);
@@ -2010,7 +1988,6 @@ fn a_session_that_goes_on_lasts_to_now_and_holds_still_while_it_waits_for_the_us
     assert_eq!(waiting_since_5.seconds(now), 5.0);
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading.
 #[test_log::test]
 fn a_session_with_no_start_has_no_duration() {
     let record = SessionRecord {
@@ -2021,7 +1998,6 @@ fn a_session_with_no_start_has_no_duration() {
     assert_eq!(session_lasted(&record, Written::Whole), None);
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Running in JSON.
 #[test_log::test]
 fn json_gives_an_interrupted_entry_the_account_interrupted_and_what_it_holds_as_if_running() {
     let call = calling(&[]);
@@ -2066,7 +2042,6 @@ fn json_gives_an_interrupted_entry_the_account_interrupted_and_what_it_holds_as_
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running and Followed.
 #[test_log::test]
 fn following_shows_each_entry_still_running_again_as_interrupted_once_its_session_ends() {
     let maintaining = cloning("2026-10-13T10:00:00Z", Some((2.0, None)))
@@ -2171,7 +2146,6 @@ fn thinking_between_calls() -> SessionRecord {
     }
 }
 
-/// `docs/specs/runs.md`, Transcripts, Thinking and A turn's length.
 #[test_log::test]
 fn a_thought_lasts_from_the_last_thing_before_it_in_its_agents_work_and_a_turn_ends_with_how_long_it_worked()
  {
@@ -2191,8 +2165,6 @@ fn a_thought_lasts_from_the_last_thing_before_it_in_its_agents_work_and_a_turn_e
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, In full, and
-/// `docs/specs/runs.md`, `lw logs`, The transcripts.
 #[test_log::test]
 fn in_full_a_thought_shows_its_text_and_json_gives_only_the_thinking_the_agent_gave() {
     let transcript = of(&[thinking_between_calls()]);
@@ -2255,7 +2227,6 @@ fn in_full_a_thought_shows_its_text_and_json_gives_only_the_thinking_the_agent_g
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Cut short.
 #[test_log::test]
 fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known() {
     let thinking_after_a_call = |end: &[serde_json::Value]| {
@@ -2320,8 +2291,6 @@ fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, A turn's length and Cut
-/// short.
 #[test_log::test]
 fn a_turn_works_from_its_prompt_to_its_last_entry_once_it_ends() {
     let answered = returned("2026-10-13T10:00:05Z", &json!({}));
@@ -2356,7 +2325,6 @@ fn a_turn_works_from_its_prompt_to_its_last_entry_once_it_ends() {
     );
 }
 
-/// `docs/specs/runs.md`, Run, Working.
 #[test_log::test]
 fn a_turn_goes_on_from_its_prompt_until_it_ends() {
     let so_far = |events: &[serde_json::Value]| {
@@ -2377,7 +2345,6 @@ fn a_turn_goes_on_from_its_prompt_until_it_ends() {
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Followed.
 #[test_log::test]
 fn following_shows_a_thought_once_it_ends_and_a_turns_length_once_it_ends() {
     let record = thinking_between_calls();
@@ -2403,8 +2370,6 @@ fn following_shows_a_thought_once_it_ends_and_a_turns_length_once_it_ends() {
     assert_eq!(at_each_line.last().unwrap(), " 0:35  worked for 34s\n");
 }
 
-/// `docs/specs/runs.md`, Transcripts, Thinking and In full, and
-/// `docs/specs/runs.md`, `lw logs`, The transcripts.
 #[test_log::test]
 fn a_redacted_thought_shows_as_one_and_in_full_gives_the_agents_block() {
     let record = SessionRecord {
@@ -2449,7 +2414,6 @@ fn a_redacted_thought_shows_as_one_and_in_full_gives_the_agents_block() {
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Thinking.
 #[test_log::test]
 fn a_thought_whose_thinking_says_no_time_has_no_duration() {
     let record = calling(&[
@@ -2492,8 +2456,6 @@ fn waiting_in_a_thought(waits: &[serde_json::Value]) -> SessionRecord {
     calling(&events)
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit, and
-/// Usage limit, The reset time.
 #[test_log::test]
 fn a_wait_inside_a_thought_comes_before_it_with_the_reset_time_stated_last_and_its_times_leave_it_out()
  {
@@ -2550,8 +2512,6 @@ fn a_wait_inside_a_thought_comes_before_it_with_the_reset_time_stated_last_and_i
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit and
-/// Running, and Usage limit, No reset time.
 #[test_log::test]
 fn a_call_a_wait_falls_inside_runs_but_for_the_wait_and_holds_still_while_it_goes_on() {
     let waiting = [waiting_with_no_reset("2026-10-13T10:00:03Z")];
@@ -2603,8 +2563,6 @@ fn a_call_a_wait_falls_inside_runs_but_for_the_wait_and_holds_still_while_it_goe
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit and
-/// Thinking.
 #[test_log::test]
 fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started_it() {
     let record = SessionRecord {
@@ -2656,9 +2614,8 @@ fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit: a record
-/// kept before turns' ends were marked, whose wait came inside the turn the
-/// harness ended.
+/// A record kept before turns' ends were marked, whose wait came inside the
+/// turn the harness ended.
 #[test_log::test]
 fn a_wait_recorded_before_turns_ends_were_marked_comes_after_the_turn_the_harness_ended() {
     let mut record = calling(&[
@@ -2695,7 +2652,6 @@ fn a_wait_recorded_before_turns_ends_were_marked_comes_after_the_turn_the_harnes
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Followed.
 #[test_log::test]
 fn following_shows_each_wait_once_it_has_ended_where_logs_shows_it() {
     let answered_after_a_block = json!({

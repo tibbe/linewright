@@ -55,8 +55,7 @@ impl Drop for Routed {
     }
 }
 
-/// `docs/specs/operation.md`, Monitoring commands: the local API answers under
-/// `/api/`, and serves none of the web UI.
+/// The local API answers under `/api/`, and serves none of the web UI.
 #[test_log::test(tokio::test)]
 async fn the_api_answers_under_api_and_nothing_else() {
     let routed = Routed::over(&[]).await;
@@ -85,8 +84,8 @@ async fn the_api_answers_under_api_and_nothing_else() {
     assert_eq!(status, 200, "{body}");
 }
 
-/// `docs/specs/operation.md`, `lw status`: the status answer holds the trials
-/// and scorers of benchmark runs in flight as `serve` last published them.
+/// The status answer holds the trials and scorers of benchmark runs in flight
+/// as `serve` last published them.
 #[test_log::test(tokio::test)]
 async fn the_status_answer_holds_the_trials_and_scorers_serve_has_in_flight() {
     let (_dir, work_dir) = work_dir_keeping(&[], &[]).await;
@@ -172,8 +171,7 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-/// `docs/specs/operation.md`, Monitoring commands: only the user `serve` runs
-/// as can open its socket.
+/// Only the user `serve` runs as can open its socket.
 #[test_log::test(tokio::test)]
 async fn a_claim_lets_only_its_user_open_the_socket() {
     let runtime_dir = tempfile::tempdir().unwrap();
@@ -332,8 +330,8 @@ fn an_answer_naming_what_is_missing_is_missing_a_conflict_is_a_refusal_and_any_o
     assert!(api::check(StatusCode::OK, &Bytes::from("{}")).is_ok());
 }
 
-/// `docs/specs/operation.md`, Output: 3 with no `serve` running, 4 for no
-/// such item or run, and 1 for any other error.
+/// 3 with no `serve` running, 4 for no such item or run, and 1 for any other
+/// error.
 #[test_log::test]
 fn each_refusal_exits_with_its_own_status() {
     let refusals = [

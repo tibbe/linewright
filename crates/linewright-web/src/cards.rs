@@ -1,5 +1,4 @@
-//! A card's line as a page shows it (`docs/specs/board.md`, Cards), and a
-//! lane's head (Lanes).
+//! A card's line as a page shows it, and a lane's head (Lanes).
 
 use askama::Template;
 
@@ -14,15 +13,14 @@ use super::item_parts::{Cut, ItemNumberLink, ItemTitle, Weight};
 use super::names::Naming;
 
 /// A card's line as HTML, naming the items of the repo `repo` by their number
-/// alone (`docs/specs/board.md`, Cards, Its line).
+/// alone.
 pub(super) fn line_html(line: &Phrase, repo: &str) -> Html {
     html::phrase(line, &Naming::CardLine { repo })
 }
 
-/// A lane's head (`docs/specs/board.md`, Lanes, A lane's head, A lane and
-/// Finished lanes), one `inline-flex` line: the item's icon, then the
-/// tracking issue's or the item's title, cut to fit, its number in
-/// `font-normal`, then the rest of the head, `gap-1` apart.
+/// A lane's head, one `inline-flex` line: the item's icon, then the tracking
+/// issue's or the item's title, cut to fit, its number in `font-normal`, then
+/// the rest of the head, `gap-1` apart.
 pub(super) fn lane_head(head: &LaneHeadScreen, repo: &str) -> Html {
     let title = ItemTitle {
         number: head.number,
@@ -70,8 +68,7 @@ pub(super) fn lane_rest(head: &LaneHeadScreen) -> Option<Html> {
     rest.map(|rest| html::span("tail shrink-0 whitespace-nowrap", &rest))
 }
 
-/// The status a card status shows as (`docs/specs/board.md`, Cards, Card
-/// status).
+/// The status a card status shows as.
 pub(super) fn status(card: CardStatus) -> Status {
     match card {
         CardStatus::Failed => Status::Failed,

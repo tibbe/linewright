@@ -82,8 +82,7 @@ impl Schedule {
     }
 }
 
-/// An automation's name: its path under [`DIR`], such as `team/weekly.md`
-/// (`docs/specs/automations.md`, The automation file).
+/// An automation's name: its path under [`DIR`], such as `team/weekly.md`.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -273,10 +272,9 @@ pub struct Unparsed {
     pub reason: String,
 }
 
-/// Every file under [`DIR`], hidden ones aside, is an automation file
-/// (`docs/specs/automations.md`, A file that does not parse). Fails only
-/// when the directory cannot be listed or its files read: a file that cannot
-/// be read as text is one that does not parse.
+/// Every file under [`DIR`], hidden ones aside, is an automation file. Fails
+/// only when the directory cannot be listed or its files read: a file that
+/// cannot be read as text is one that does not parse.
 pub async fn read(store: &dyn Store, branch: &str) -> Result<AutomationFiles> {
     let (names, mut files) = classify(store.list_files(branch, DIR).await?);
     let paths: Vec<String> = names.iter().map(AutomationName::path).collect();
@@ -344,7 +342,7 @@ struct On {
 }
 
 impl On {
-    /// Its one trigger (`docs/specs/automations.md`, The trigger).
+    /// Its one trigger.
     fn trigger(self) -> Result<Trigger> {
         match (self.schedule, self.workflow_run) {
             (Some(schedule), None) => Ok(Trigger::Schedule(Schedule::parse(&schedule)?)),

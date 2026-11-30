@@ -1,5 +1,5 @@
-//! The automations page (`docs/specs/automations.md`, Automations):
-//! each automation file that does not parse, then a row per automation.
+//! The automations page: each automation file that does not parse, then a row
+//! per automation.
 
 use askama::Template;
 use askama_web::WebTemplate;

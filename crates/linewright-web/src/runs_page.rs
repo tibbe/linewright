@@ -1,6 +1,5 @@
-//! The runs page (`docs/specs/runs.md`, Runs): every run,
-//! narrowed by its filters (`docs/specs/components.md`, Filters): the
-//! item, the stage and the time since which runs started.
+//! The runs page: every run, narrowed by its filters: the item, the stage and
+//! the time since which runs started.
 
 use std::sync::Arc;
 

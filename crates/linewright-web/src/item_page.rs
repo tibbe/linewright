@@ -1,5 +1,4 @@
-//! The item page (`docs/specs/board.md`, Item): #N's
-//! heading, its facts in the board's terms and its runs.
+//! The item page: #N's heading, its facts in the board's terms and its runs.
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -37,8 +36,7 @@ impl ItemShown {
 }
 
 /// #N's heading: a card with the icon of an issue or a pull request, its
-/// name, and under it when `serve` last read it (`docs/specs/board.md`, Item,
-/// Heading).
+/// name, and under it when `serve` last read it.
 fn heading(facts: &ItemFactsScreen, repo: &str) -> Heading {
     Heading {
         title: format!("{} {}", facts.title, facts.number),
@@ -55,8 +53,7 @@ fn heading(facts: &ItemFactsScreen, repo: &str) -> Heading {
 }
 
 /// `facts` in the order the item page's table gives them, each while it is
-/// shown (`docs/specs/board.md`, Item), with the items its
-/// phrases name as `naming` names them.
+/// shown, with the items its phrases name as `naming` names them.
 fn shown_facts(facts: &ItemFactsScreen, naming: &Naming) -> Vec<Fact> {
     let repo = naming.repo();
     let text = |phrase: &Phrase| Piece::Text(html::phrase(phrase, naming));
@@ -106,10 +103,9 @@ fn shown_facts(facts: &ItemFactsScreen, naming: &Naming) -> Vec<Fact> {
     .collect()
 }
 
-/// The State fact's line: the item's state in the States words
-/// (`docs/specs/board.md`, States), then the card's line with its
-/// card status; for a tracking issue, its state, then when its lane
-/// finished, if it did; for an item Linewright leaves, its state, where it
+/// The State fact's line: the item's state in the States words, then the card's
+/// line with its card status; for a tracking issue, its state, then when its
+/// lane finished, if it did; for an item Linewright leaves, its state, where it
 /// has one, then "Left alone" and why.
 fn state(facts: &ItemFactsScreen, naming: &Naming) -> Vec<Piece> {
     let mut pieces = vec![];
