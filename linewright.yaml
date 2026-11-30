@@ -1,4 +1,8 @@
 repo: tibbe/linewright
-spec-glob: "{docs/specs/**/*.md,GLOSSARY.md}"
+spec-glob: "{docs/specs/**,GLOSSARY.md}"
 auto-merge: true
 model: claude-opus-5-5
+
+stages:
+  design:
+    effort: xhigh
