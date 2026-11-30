@@ -1,14 +1,10 @@
 //! The logos the web UI draws, which are their owners' own and none of the
-//! icon set: Google's "G", the spec's own `google-g.svg`, and GitHub's mark
-//! from Octicons, vendored beside this file. Their notices are beside this file
-//! too.
-
-use std::sync::LazyLock;
+//! icon set: Google's "G", from `assets/google-g.svg`, and GitHub's mark from
+//! Octicons, vendored beside this file. Their notices are beside this file too.
 
 use linewright_core::access::providers::Provider;
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
-use super::html::{self, Html};
+use super::html::Html;
 use super::icons::{DrawnSize, Fill, IconSize, Marker, Read, drawn_svg};
 
 /// The SVG file of `provider`'s logo.
@@ -46,34 +42,6 @@ pub(super) fn identity_logo(provider: Provider) -> Html {
 /// Google's "G".
 const GOOGLE_G: &str = include_str!("../assets/google-g.svg");
 
-/// What a `data:` URI percent-encodes of an SVG file: what a URI or an HTML
-/// attribute can't hold as it is, and `%`, `#` and `&`.
-const NOT_IN_A_DATA_URI: &AsciiSet = &CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'&')
-    .add(b'\'')
-    .add(b'<')
-    .add(b'>')
-    .add(b'[')
-    .add(b'\\')
-    .add(b']')
-    .add(b'^')
-    .add(b'`')
-    .add(b'{')
-    .add(b'|')
-    .add(b'}');
-
-/// [`GOOGLE_G`] as a `data:` URI.
-static GOOGLE_G_URI: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "data:image/svg+xml,{}",
-        utf8_percent_encode(GOOGLE_G.trim(), NOT_IN_A_DATA_URI)
-    )
-});
-
 /// The size of a mark on Sign in's buttons, which is a logo and so not sized as
 /// an icon of the set in a `btn`.
 #[derive(Clone, Copy)]
@@ -87,17 +55,13 @@ impl DrawnSize for SignInMarkSize {
 
 /// The mark before the label of `provider`'s button on Sign in, in
 /// [`SignInMarkSize`] and hidden from screen readers, since the label names
-/// the provider: Google's "G" and GitHub's mark in white.
+/// the provider: Google's "G" in its own colours and GitHub's mark in white.
 pub(super) fn sign_in_mark(provider: Provider) -> Html {
-    match provider {
-        Provider::Google => html::built(format!(
-            r#"<img src="{src}" width="16" height="16" class="{size} shrink-0" alt="" data-logo="{key}">"#,
-            src = *GOOGLE_G_URI,
-            size = SignInMarkSize.class(),
-            key = provider.key(),
-        )),
-        Provider::GitHub => drawn(provider, SignInMarkSize, Fill::White, Read::Hidden),
-    }
+    let fill = match provider {
+        Provider::Google => Fill::CurrentColor,
+        Provider::GitHub => Fill::White,
+    };
+    drawn(provider, SignInMarkSize, fill, Read::Hidden)
 }
 
 #[cfg(test)]
@@ -117,5 +81,26 @@ mod tests {
             ),
             "{google}"
         );
+    }
+
+    #[test_log::test]
+    fn no_logo_brings_a_style_an_id_or_a_foreign_object_into_the_page() {
+        for provider in Provider::ALL {
+            for drawn in [identity_logo(provider), sign_in_mark(provider)] {
+                let drawn = drawn.to_string();
+                let lower = drawn.to_lowercase();
+                for element in ["<style", "<foreignobject"] {
+                    assert!(!lower.contains(element), "{element} in {drawn}");
+                }
+                for attribute in ["style=", "id="] {
+                    assert!(
+                        !lower
+                            .split(|c: char| c.is_whitespace() || c == '<')
+                            .any(|word| word.starts_with(attribute)),
+                        "{attribute} in {drawn}"
+                    );
+                }
+            }
+        }
     }
 }

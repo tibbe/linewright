@@ -33,6 +33,9 @@ pub enum Provider {
 }
 
 impl Provider {
+    /// Every provider.
+    pub const ALL: [Provider; 2] = [Provider::Google, Provider::GitHub];
+
     /// Its name, as the spec gives it.
     pub fn name(self) -> &'static str {
         match self {
@@ -43,7 +46,7 @@ impl Provider {
 
     /// The provider whose [`Provider::key`] is `key`.
     pub fn named(key: &str) -> Option<Provider> {
-        [Provider::Google, Provider::GitHub]
+        Provider::ALL
             .into_iter()
             .find(|provider| provider.key() == key)
     }
