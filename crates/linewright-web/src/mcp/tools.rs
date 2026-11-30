@@ -111,39 +111,67 @@ fn permitted<T: Tool>(
     (read, permit)
 }
 
-/// `arguments` as `T`, or else the refusal of a wrong argument: the first
-/// that `T`'s input schema does not allow (`docs/specs/access.md`, The MCP
-/// server, A wrong argument).
+/// `arguments` as `T`, or else the refusal of a wrong argument
+/// (`docs/specs/access.md`, The MCP server, A wrong argument). Where
+/// several are wrong, it names one the call gives ahead of a missing one,
+/// and the first by name within each, whatever order the validator reports
+/// its errors in.
 fn read<T: Tool>(arguments: serde_json::Value) -> Result<T, String> {
     let schema = schema_for_input::<T>().expect("the arguments of a tool are an object");
     let schema = serde_json::Value::Object(schema.as_ref().clone());
     let validator = jsonschema::validator_for(&schema).expect("a tool's input schema compiles");
     if let Some(wrong) = validator
         .iter_errors(&arguments)
-        .find_map(|e| wrong_argument(&e))
+        .flat_map(|e| wrong_arguments(&e))
+        .min()
     {
-        return Err(format!("The argument {wrong} is not valid."));
+        return Err(format!("The argument {} is not valid.", wrong.into_name()));
     }
     serde_json::from_value(arguments).map_err(|e| format!("The arguments do not read: {e}."))
 }
 
-/// The argument that `error` is about: the first of its instance path;
+/// An argument that a validation error is about. The variants are in the
+/// order [`read`] prefers them in.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum WrongArgument {
+    /// An argument the call gives that the schema does not allow.
+    Given(String),
+    /// A required argument the call lacks.
+    Missing(String),
+}
+
+impl WrongArgument {
+    /// The argument's name.
+    fn into_name(self) -> String {
+        let (Self::Given(name) | Self::Missing(name)) = self;
+        name
+    }
+}
+
+/// The arguments that `error` is about: the first of its instance path;
 /// or, for an error about the arguments as a whole, the missing one for
-/// `required` and the unexpected one for `additionalProperties`, and else
-/// `None`.
-fn wrong_argument(error: &jsonschema::ValidationError<'_>) -> Option<String> {
+/// `required` and every unexpected one for `additionalProperties`, and
+/// else none.
+fn wrong_arguments(error: &jsonschema::ValidationError<'_>) -> Vec<WrongArgument> {
     use jsonschema::error::ValidationErrorKind;
     use jsonschema::paths::LocationSegment;
     if let Some(LocationSegment::Property(name)) = error.instance_path().iter().next() {
-        return Some(name.into_owned());
+        return vec![WrongArgument::Given(name.into_owned())];
     }
     if let ValidationErrorKind::Required { property } = error.kind() {
-        return property.as_str().map(str::to_string);
+        return property
+            .as_str()
+            .map(|name| WrongArgument::Missing(name.to_string()))
+            .into_iter()
+            .collect();
     }
     if let ValidationErrorKind::AdditionalProperties { unexpected } = error.kind() {
-        return unexpected.first().cloned();
+        return unexpected
+            .iter()
+            .map(|name| WrongArgument::Given(name.clone()))
+            .collect();
     }
-    None
+    Vec::new()
 }
 
 /// The registry of the tools: what lists them, and what runs one by name.
