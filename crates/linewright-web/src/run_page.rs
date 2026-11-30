@@ -1,7 +1,6 @@
-//! The run page (`docs/specs/runs.md`, Run): a run's
-//! transcripts (Transcripts), as the agent's own default or verbose view
-//! shows them, each entry on a line that opens to what it leaves out, and
-//! followed while the run is in flight.
+//! The run page: a run's transcripts (Transcripts), as the agent's own default
+//! or verbose view shows them, each entry on a line that opens to what it
+//! leaves out, and followed while the run is in flight.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -141,8 +140,7 @@ impl Of {
 
 /// What an entry the page shows is, as its session's transcript holds it
 /// now: what the agent's own views show, and never what it was told
-/// besides its prompts, events or blocks Linewright does not know
-/// (`docs/specs/runs.md`, Run, Views).
+/// besides its prompts, events or blocks Linewright does not know.
 enum Kind<'a> {
     Clone(Course<&'a CloneEnded>),
     Maintenance(&'a Maintenance),
@@ -239,8 +237,7 @@ impl SessionView {
     }
 
     /// Its number and when it started, with how long it has run at the
-    /// right (`docs/specs/runs.md`, Run, A session's
-    /// heading).
+    /// right.
     fn heading_html(&self, model: &Session) -> String {
         let n = self.number;
         let Some(started_at) = self.started_at else {
@@ -504,8 +501,7 @@ impl SessionView {
 /// turns, a step that says so and until the reset time stated last, if any;
 /// or else while a turn goes on with no entry running, one that says
 /// "working". Each says how long the turn has gone on so far or, between
-/// turns, how long since the last entry (`docs/specs/components.md`,
-/// Transcript, Working).
+/// turns, how long since the last entry.
 fn working_html(n: usize, model: &Session) -> String {
     let step = model.working().map(|working| {
         let (text, lasted) = match working {
@@ -542,8 +538,7 @@ fn maintenance(model: &Session) -> &Maintenance {
 }
 
 /// A session's model and effort, opening to where each of its settings and
-/// brief files came from; open from the start with `verbose`
-/// (`docs/specs/runs.md`, Run, A session's settings).
+/// brief files came from; open from the start with `verbose`.
 fn settings_html(ran: Option<&Ran>, verbose: bool) -> String {
     let said = format!(
         r#"<span class="ran text-base-content/60">{}</span>"#,
@@ -584,8 +579,7 @@ fn settings_html(ran: Option<&Ran>, verbose: bool) -> String {
     format!(r#"<div class="settings mb-1 text-sm">{row}</div>"#)
 }
 
-/// An entry's line, and what it opens to, if anything
-/// (`docs/specs/components.md`, Transcript).
+/// An entry's line, and what it opens to, if anything.
 pub(super) struct Row<'a> {
     /// The start of the IDs of its line, `{id}-line`, of what holds it and
     /// what it opens to, `{id}-fold`, and of what it opens to,
@@ -628,10 +622,8 @@ pub(super) fn entry_row(row: &Row) -> String {
 }
 
 /// A row's line: the summary of its fold, if it opens, in
-/// `bg-base-content/10` on hover and on keyboard focus
-/// (`docs/specs/components.md`, Transcript, Hover).
-/// The chevron of a fold points right while it is closed and down while it
-/// is open (`docs/specs/components.md`, Transcript, Lines).
+/// `bg-base-content/10` on hover and on keyboard focus. The chevron of a fold
+/// points right while it is closed and down while it is open.
 fn line_html(row: &Row) -> String {
     let (tag, chevron) = if row.fold.is_some() {
         (
@@ -653,12 +645,10 @@ fn line_html(row: &Row) -> String {
     )
 }
 
-/// The class of a block an entry opens to
-/// (`docs/specs/components.md`, Transcript, What an entry opens to).
+/// The class of a block an entry opens to.
 const OPENS_TO: &str = "max-h-[30rem] overflow-auto rounded-box bg-base-200 px-3 py-2 whitespace-pre-wrap wrap-anywhere";
 
-/// The text of the working step while a turn goes on
-/// (`docs/specs/components.md`, Transcript, "working").
+/// The text of the working step while a turn goes on.
 const WORKING: &str = r#"<span class="text-base-content/60"><span class="loading loading-dots loading-xs mr-1 align-middle"></span>working</span>"#;
 
 /// The class of a duration at the right of its line.
@@ -666,8 +656,7 @@ const DURATION: &str =
     "duration pl-4 text-right whitespace-nowrap text-base-content/60 font-normal";
 
 /// How long an entry that runs ran, ticking while it runs, and nothing
-/// where that is not known (`docs/specs/runs.md`, Run,
-/// Durations).
+/// where that is not known.
 fn duration_html(lasted: Option<Lasted>) -> String {
     let Some(lasted) = lasted else {
         return String::new();
@@ -734,10 +723,8 @@ struct Said {
 }
 
 /// The account of an entry that runs as far as `course` says, as markup:
-/// `running` and `interrupted` as their status's icon and word
-/// (`docs/specs/components.md`, Transcript, A status in an entry), and how
-/// it ended when it failed as its status's badge (`docs/specs/runs.md`,
-/// Transcripts, Running).
+/// `running` and `interrupted` as their status's icon and word, and how it
+/// ended when it failed as its status's badge.
 fn account_html(course: Course<Said>) -> String {
     match course {
         Course::Running => render(&EntryStatus {
@@ -916,8 +903,7 @@ impl Drawn<'_> {
     }
 
     /// The brief or a follow-up, labeled `label`: its first line, opening
-    /// to its full `text` where that holds more, and open with `verbose`
-    /// (`docs/specs/runs.md`, Run, Prompts).
+    /// to its full `text` where that holds more, and open with `verbose`.
     fn prompt_row(&self, id: &str, label: &str, text: &str) -> String {
         let text = text.trim();
         let (first, more) = match text.split_once('\n') {
@@ -1028,7 +1014,7 @@ fn clone_text(course: Course<&CloneEnded>) -> String {
 }
 
 /// What the clone opens to: its error, once it has ended with one, open
-/// from the start (`docs/specs/runs.md`, Run, Folding).
+/// from the start.
 fn clone_fold(course: Course<&CloneEnded>) -> Option<Fold> {
     let error = course.ended()?.error.as_ref()?;
     Some(Fold {
@@ -1285,10 +1271,9 @@ fn events(run: &RunId, made: Vec<(Made, Vec<Patch>)>) -> Vec<Event> {
         .collect()
 }
 
-/// A run's heading (`docs/specs/runs.md`, Run, Heading), as `heading` says: its ID,
-/// then ", by hand" for an automation's run by hand, and "(it started no
-/// session)" for a run that ended without a session, with its item under
-/// them.
+/// A run's heading, as `heading` says: its ID, then ", by hand" for an
+/// automation's run by hand, and "(it started no session)" for a run that ended
+/// without a session, with its item under them.
 fn run_heading(permit: &Permit<Read>, sources: &Sources, heading: &RunHeading) -> Heading {
     let id = heading.id.to_string();
     let by_hand = if heading.by_hand() { ", by hand" } else { "" };
@@ -1328,8 +1313,7 @@ async fn run_shown(permit: &Permit<Read>, sources: &Sources, run: &RunId) -> Run
 }
 
 /// The page at `place`, its stream at `events`, with "Add task" among the
-/// screen's buttons where it draws the capture's dialog
-/// (`docs/specs/runs.md`, Run, Capturing).
+/// screen's buttons where it draws the capture's dialog.
 fn transcript_page_at(
     place: shell::Place,
     events: String,
@@ -1347,10 +1331,9 @@ fn transcript_page_at(
     Page::new(place, events, navigation).buttons(buttons)
 }
 
-/// What `id` is of, under its heading (`docs/specs/runs.md`, Run, The
-/// heading's item): its item as Linewright holds it now, its title and
-/// number as one text that wraps, or "automation" and the automation's
-/// name, linking to Automations.
+/// What `id` is of, under its heading: its item as Linewright holds it now, its
+/// title and number as one text that wraps, or "automation" and the
+/// automation's name, linking to Automations.
 fn item_line(permit: &Permit<Read>, sources: &Sources, id: &RunId) -> Html {
     match &id.of {
         RunOf::Work { item, .. } => {

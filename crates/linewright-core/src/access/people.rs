@@ -1,5 +1,4 @@
-//! The people Linewright signs in (`docs/specs/access.md`, People), and how
-//! it decides each sign-in (`docs/specs/access.md`, Signing in).
+//! The people Linewright signs in, and how it decides each sign-in.
 
 use std::fmt;
 
@@ -13,8 +12,7 @@ use crate::domain::Timestamp;
 use crate::host::domain_name;
 
 /// The identity the `manager` setting names, of a provider Linewright
-/// offers: lower-cased, as Linewright compares it ignoring case
-/// (`docs/specs/access.md`, Signing in, Matching an identity).
+/// offers: lower-cased, as Linewright compares it ignoring case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManagerName {
     provider: Provider,
@@ -87,7 +85,7 @@ impl fmt::Display for ManagerName {
     }
 }
 
-/// A person's ID (`docs/specs/access.md`, People, A person's ID).
+/// A person's ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PersonId(i64);
 
@@ -121,15 +119,14 @@ impl fmt::Display for PersonId {
     }
 }
 
-/// Who a person is: an identity provider and the subject it gives them
-/// (`docs/specs/access.md`, People, Who a person is).
+/// Who a person is: an identity provider and the subject it gives them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     pub provider: Provider,
     pub subject: String,
 }
 
-/// Whether a person may sign in (`docs/specs/access.md`, People, State).
+/// Whether a person may sign in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Enabled,
@@ -147,7 +144,7 @@ impl State {
     }
 }
 
-/// A person in Linewright's record (`docs/specs/access.md`, People).
+/// A person in Linewright's record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
     pub id: PersonId,
@@ -163,8 +160,7 @@ pub struct Person {
 }
 
 impl Person {
-    /// What they are shown by: their name, or else their identity
-    /// (`docs/specs/access.md`, People, How a person is shown).
+    /// What they are shown by: their name, or else their identity.
     pub fn shown_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.shown_as)
     }
@@ -240,8 +236,7 @@ impl Claims {
     }
 }
 
-/// An identity provider's sign-up rule (`docs/specs/access.md`, Signing
-/// in, The sign-up rule).
+/// An identity provider's sign-up rule.
 #[derive(Clone, Copy, Debug)]
 pub enum SignUpRule<'a> {
     /// The verified email's domain is one of these.
@@ -272,8 +267,7 @@ impl SignUpRule<'_> {
     }
 }
 
-/// What Linewright does with a sign-in (`docs/specs/access.md`, Signing in,
-/// 3a to 3e).
+/// What Linewright does with a sign-in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignInDecision {
     Refuse(Refusal),
@@ -289,8 +283,7 @@ pub enum SignInDecision {
     },
 }
 
-/// Why Linewright refuses a sign-in, with what Sign in says of it
-/// (`docs/specs/access.md`, Sign in, The message).
+/// Why Linewright refuses a sign-in, with what Sign in says of it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     /// 3a, with the email.
@@ -307,7 +300,7 @@ pub enum Refusal {
 /// What Linewright does with the sign-in of `claims`, under the provider's
 /// sign-up rule `rule` and the `manager` setting `manager`, for the person
 /// `person` with that identity, if there is one: the first of 3a to 3e that
-/// applies (`docs/specs/access.md`, Signing in).
+/// applies.
 pub fn decide_sign_in(
     claims: &Claims,
     rule: &SignUpRule,
@@ -347,16 +340,13 @@ pub fn decide_sign_in(
 }
 
 /// Why a person cannot lose the role of manager or be disabled, with what
-/// Edit person says of it (`docs/specs/access.md`, Edit person, Refusals),
-/// naming them as they are shown.
+/// Edit person says of it, naming them as they are shown.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Protected {
-    /// The identity the `manager` setting names
-    /// (`docs/specs/access.md`, People, The named manager).
+    /// The identity the `manager` setting names.
     #[error("The `manager` setting names {0}.")]
     NamedManager(String),
-    /// The only enabled manager (`docs/specs/access.md`, People, The last
-    /// manager).
+    /// The only enabled manager.
     #[error("{0} is the last manager.")]
     LastManager(String),
 }
@@ -520,8 +510,7 @@ impl People {
     }
 
     /// Everyone in the record, in the order of the names they are shown by,
-    /// by the Unicode Collation Algorithm (`docs/specs/access.md`, People,
-    /// The table).
+    /// by the Unicode Collation Algorithm.
     pub async fn list(&self) -> anyhow::Result<Vec<Person>> {
         let mut people = everyone(self.db.pool()).await?;
         crate::name::collated_by(&mut people, Person::shown_name);
@@ -541,8 +530,7 @@ impl People {
 
     /// Disables the person `id` at `now`, signing them out of every browser
     /// and ending their authorizations at once, unless [`may_change`]
-    /// protects them under `manager` (`docs/specs/access.md`, People,
-    /// Disabling).
+    /// protects them under `manager`.
     pub async fn disable(
         &self,
         id: PersonId,
@@ -606,8 +594,7 @@ impl People {
     }
 
     /// Makes each person whose identity matched `manager` at their last
-    /// sign-in an enabled manager (`docs/specs/access.md`, People, The named
-    /// manager), and gives them.
+    /// sign-in an enabled manager, and gives them.
     pub async fn at_startup(&self, manager: &ManagerName) -> anyhow::Result<Vec<Person>> {
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT ",
@@ -1034,7 +1021,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `docs/specs/access.md`, People, How a person is shown.
     #[test_log::test]
     fn a_person_is_shown_by_their_name_or_else_their_identity() {
         let named = Person {
@@ -1053,8 +1039,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// `docs/specs/access.md`, People, The named manager; Edit person,
-    /// Refusals.
     #[test_log::test]
     fn the_named_manager_cannot_lose_the_role_or_be_disabled() {
         let named = manager("google:ADA@example.com");
@@ -1076,8 +1060,7 @@ pub(crate) mod tests {
         assert_eq!(may_change(&ada, &everyone, None), Ok(()));
     }
 
-    /// `docs/specs/access.md`, People, The last manager: only enabled
-    /// managers count.
+    /// Only enabled managers count.
     #[test_log::test]
     fn the_last_enabled_manager_cannot_lose_the_role_or_be_disabled() {
         let ada = ada(Role::Manager, State::Enabled);
@@ -1114,9 +1097,8 @@ pub(crate) mod tests {
         (dir, people)
     }
 
-    /// `docs/specs/access.md`, People (the screen): in the order of their
-    /// names by the Unicode Collation Algorithm, the identity standing in
-    /// for a name.
+    /// In the order of their names by the Unicode Collation Algorithm, the
+    /// identity standing in for a name.
     #[test_log::test(tokio::test)]
     async fn the_people_are_listed_in_the_order_of_their_names() {
         let (_dir, people) = people_of(&[
@@ -1165,8 +1147,7 @@ pub(crate) mod tests {
         ));
     }
 
-    /// `docs/specs/access.md`, People, Disabling: it signs them out of
-    /// every browser.
+    /// It signs them out of every browser.
     #[test_log::test(tokio::test)]
     async fn disabling_signs_a_person_out_of_every_browser_and_enabling_lets_them_back() {
         let (_dir, people) = people_of(&[
@@ -1226,7 +1207,6 @@ pub(crate) mod tests {
         ));
     }
 
-    /// `docs/specs/access.md`, People, The named manager: at startup.
     #[test_log::test(tokio::test)]
     async fn at_startup_each_person_whose_identity_matches_manager_is_an_enabled_manager() {
         let dir = tempfile::tempdir().unwrap();

@@ -103,8 +103,7 @@ pub struct RepoSettings {
 }
 
 impl RepoSettings {
-    /// The settings GitHub gives, with the default merge method
-    /// (`docs/specs/pull_requests.md`, "Merging").
+    /// The settings GitHub gives, with the default merge method.
     pub fn new(
         repo: Repo,
         default_branch: String,
@@ -127,8 +126,7 @@ impl RepoSettings {
     }
 
     /// The settings with the `merge-method` setting applied over the
-    /// default, refused where the repository cannot merge by it
-    /// (`docs/specs/repository.md`, "Startup").
+    /// default, refused where the repository cannot merge by it.
     pub fn configured(mut self, merge_method: Option<MergeMethod>) -> Result<RepoSettings> {
         let usable = self.usable_merge_methods();
         if usable.is_empty() {
@@ -598,8 +596,7 @@ pub trait Store: Send + Sync {
         mode: PushMode,
     ) -> Result<(), PushError>;
     /// Uploads `file` as an attachment of the repository's Markdown, named
-    /// `name`, and returns the URL to put in place of its path
-    /// (`docs/specs/runs.md`, "Attachments").
+    /// `name`, and returns the URL to put in place of its path.
     async fn attach(
         &self,
         file: &Path,

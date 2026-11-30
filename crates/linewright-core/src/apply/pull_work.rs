@@ -134,7 +134,7 @@ pub enum PullJob<'a> {
 /// `conflict` being where the update it starts with stopped, if it did, and
 /// `history` how it commits;
 /// `None` when the run starts no session, as an update without a conflict
-/// does (docs/specs/runs.md, Stages, "Sessions").
+/// does.
 pub fn session_task<'a>(
     job: PullJob<'a>,
     conflict: Option<&'a Conflict>,
@@ -165,12 +165,11 @@ pub struct ResultPush<'a> {
 }
 
 /// The pushes, in order, that apply the result of a run on a pull request
-/// whose clone is at `head` (`docs/specs/pull_requests.md`, Keeping up to
-/// date, "Its own push"). The branch held `start` when the run began and
-/// holds `on_remote` as the run last pushed it. `update_tip` is where the
-/// run's update ended, if it updated. The update goes first on its own
-/// where it is not pushed yet and the run changed the branch further, and
-/// each push leases on what the one before it left.
+/// whose clone is at `head`. The branch held `start` when the run began and
+/// holds `on_remote` as the run last pushed it. `update_tip` is where the run's
+/// update ended, if it updated. The update goes first on its own where it is
+/// not pushed yet and the run changed the branch further, and each push leases
+/// on what the one before it left.
 pub fn result_pushes<'a>(
     start: &'a CommitId,
     on_remote: &'a CommitId,
@@ -201,8 +200,7 @@ pub fn result_pushes<'a>(
 
 /// Whether a pull request run that stopped before it finished keeps its
 /// work on the pull request's branch: only when its session `changed` it
-/// and the pull request is still `open` (docs/specs/runs.md, Ending,
-/// "Unfinished work" and "Cancelling").
+/// and the pull request is still `open`.
 pub fn keeps_work(changed: bool, open: bool) -> bool {
     changed && open
 }

@@ -214,7 +214,6 @@ async fn a_session_yet_to_write_anything_counts_as_started() {
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running.
 #[test_log::test(tokio::test)]
 async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returned_as_interrupted() {
     let made = |at: &str| {

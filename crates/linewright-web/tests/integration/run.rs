@@ -182,8 +182,6 @@ fn settings_shown(html: &Html) -> (String, Vec<String>, bool) {
     (line, layers, settings[0].attr("open").is_some())
 }
 
-/// `docs/specs/runs.md`, Run, A session's settings and
-/// Verbose.
 #[test_log::test(tokio::test)]
 async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_and_verbose_opens_them()
  {
@@ -217,8 +215,7 @@ async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_an
     assert_eq!(icons, [Some("chevron-right"), Some("chevron-down")]);
 }
 
-/// `docs/specs/design_system.md`, Additional design tokens: secondary text is
-/// in `text-base-content/60`.
+/// Secondary text is in `text-base-content/60`.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_a_sessions_settings_and_each_entrys_duration_in_secondary_text() {
     let pages = implemented_as_recorded().await;
@@ -230,8 +227,6 @@ async fn the_run_page_shows_a_sessions_settings_and_each_entrys_duration_in_seco
     }
 }
 
-/// `docs/specs/runs.md`, Run, Views, Prompts, Durations
-/// and Folding.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_to_its_line() {
     let pages = implemented_as_recorded().await;
@@ -309,7 +304,6 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
     assert_no_status_by_colour_alone(&html);
 }
 
-/// `docs/specs/components.md`, Transcript, Lines.
 #[test_log::test(tokio::test)]
 async fn every_entrys_line_starts_with_a_chevron_column_that_only_an_entry_that_opens_fills() {
     let pages = implemented_as_recorded().await;
@@ -339,8 +333,8 @@ async fn every_entrys_line_starts_with_a_chevron_column_that_only_an_entry_that_
     }
 }
 
-/// `docs/specs/components.md`, Transcript: the run page draws each part
-/// of its transcript in the spec's classes, thinking in secondary text.
+/// The run page draws each part of its transcript in the spec's classes,
+/// thinking in secondary text.
 #[test_log::test(tokio::test)]
 async fn the_run_pages_transcript_is_drawn_in_the_specs_classes() {
     let pages = implemented_as_recorded().await;
@@ -361,8 +355,7 @@ async fn the_run_pages_transcript_is_drawn_in_the_specs_classes() {
     assert_in_secondary_text(&html, "#transcript .entry.thought");
 }
 
-/// `docs/specs/runs.md`, Out of scope: a link of its own to each
-/// transcript entry.
+/// A link of its own to each transcript entry.
 #[test_log::test(tokio::test)]
 async fn no_entry_on_the_run_page_has_a_link_of_its_own() {
     let pages = implemented_as_recorded().await;
@@ -373,7 +366,6 @@ async fn no_entry_on_the_run_page_has_a_link_of_its_own() {
     assert_eq!(select(&html, "a[href^='#']").len(), 0);
 }
 
-/// `docs/specs/runs.md`, Run, Views and Verbose.
 #[test_log::test(tokio::test)]
 async fn the_run_pages_verbose_switch_shows_the_agents_verbose_view_with_everything_open() {
     let pages = implemented_as_recorded().await;
@@ -751,8 +743,7 @@ async fn the_run_page_heads_an_items_run_with_its_whole_id_and_names_its_item_un
     assert_no_words_loose_in_a_flex(&html, "#heading .line");
 }
 
-/// `docs/specs/runs.md`, Run, The heading's item: an item that
-/// Linewright has not read is its number alone, in secondary text.
+/// An item that Linewright has not read is its number alone, in secondary text.
 #[test_log::test(tokio::test)]
 async fn the_run_page_names_an_item_linewright_does_not_hold_by_its_number_alone() {
     let pages = Pages::of(a_ticket()).await;
@@ -772,7 +763,6 @@ async fn the_run_page_names_an_item_linewright_does_not_hold_by_its_number_alone
     assert_in_secondary_text(&html, "#heading .line > a");
 }
 
-/// `docs/specs/runs.md`, Run, Heading, kept up by the page's stream.
 #[test_log::test(tokio::test)]
 async fn the_run_pages_stream_sends_its_heading_with_its_item_under_it() {
     let pages = implemented_as_recorded().await;
@@ -908,7 +898,6 @@ async fn the_page_of_a_run_that_started_no_session_says_so() {
     assert_eq!(events_path(&html), Some("/events/runs/2/update-1"));
 }
 
-/// `docs/specs/shell.md`, No such thing.
 #[test_log::test(tokio::test)]
 async fn the_page_of_no_run_is_no_such_thing() {
     let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
@@ -948,8 +937,6 @@ fn maintenances_shown(html: &Html) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-/// `docs/specs/runs.md`, Transcripts, Maintenance; Run,
-/// Durations, Folding and Verbose.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_a_maintenance_command_as_its_sessions_first_entry_folded_to_its_line() {
     let pages = implemented_after(
@@ -1040,8 +1027,6 @@ async fn the_page_of_a_run_whose_maintenance_command_failed_shows_it_open_under_
     assert_no_status_by_colour_alone(&html);
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running; Run,
-/// Following.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_a_maintenance_command_running_and_patches_its_line_once_it_ends() {
     let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
@@ -1132,8 +1117,6 @@ fn clones_shown(html: &Html) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-/// `docs/specs/runs.md`, Transcripts, The clone; Run,
-/// Folding.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_the_clone_as_its_sessions_first_entry_before_the_maintenance_command() {
     let pages = implemented_after(
@@ -1172,7 +1155,6 @@ async fn the_run_page_shows_the_clone_as_its_sessions_first_entry_before_the_mai
     );
 }
 
-/// `docs/specs/runs.md`, Run, Folding.
 #[test_log::test(tokio::test)]
 async fn the_page_of_a_run_whose_clone_could_not_be_made_shows_its_error_open() {
     let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
@@ -1209,8 +1191,6 @@ async fn the_page_of_a_run_whose_clone_could_not_be_made_shows_its_error_open() 
     assert_no_status_by_colour_alone(&html);
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running; Run,
-/// Following.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_the_clone_running_and_patches_its_line_once_it_is_made() {
     let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
@@ -1260,8 +1240,6 @@ async fn the_run_page_shows_the_clone_running_and_patches_its_line_once_it_is_ma
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running; Run,
-/// Following.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_an_entry_its_session_ends_first_as_interrupted() {
     let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
@@ -1328,8 +1306,6 @@ async fn the_run_page_shows_an_entry_its_session_ends_first_as_interrupted() {
     assert_eq!(lines, ["Bash(cargo test) → interrupted | 10s"]);
 }
 
-/// `docs/specs/runs.md`, Transcripts, Thinking, A turn's length and
-/// Cut short; Run, Folding.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_how_long_the_agent_thought_and_worked_and_what_its_session_cut_short() {
     let thought = json!({
@@ -1370,8 +1346,6 @@ async fn the_run_page_shows_how_long_the_agent_thought_and_worked_and_what_its_s
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running; Run,
-/// Durations.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_no_duration_for_an_entry_interrupted_where_its_sessions_end_is_not_known()
  {
@@ -1422,9 +1396,8 @@ async fn the_run_page_shows_no_duration_for_an_entry_interrupted_where_its_sessi
     );
 }
 
-/// The statuses that `html`'s transcript's entries show
-/// (`docs/specs/components.md`, Transcript, A status in an entry), each as
-/// its icon, its icon's colour and its word.
+/// The statuses that `html`'s transcript's entries show, each as its icon, its
+/// icon's colour and its word.
 fn entry_statuses(html: &Html) -> Vec<(String, String, String)> {
     select(html, "#transcript .inline-flex:has(> svg.icon)")
         .into_iter()
@@ -1521,8 +1494,6 @@ fn working_step(html: &Html) -> Option<String> {
     })
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading;
-/// `docs/specs/components.md`, Transcript, Durations.
 #[test_log::test(tokio::test)]
 async fn an_ended_sessions_heading_shows_how_long_it_ran_at_its_right_in_secondary_text() {
     let output = cloned_and_called() + &session_ended(at("2026-10-14T12:00:40Z")) + "\n";
@@ -1542,8 +1513,6 @@ async fn an_ended_sessions_heading_shows_how_long_it_ran_at_its_right_in_seconda
     assert_in_secondary_text(&html, "#s1-heading time.duration");
 }
 
-/// `docs/specs/runs.md`, Run, A session's heading,
-/// Working and Following.
 #[test_log::test(tokio::test)]
 async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_step_while_no_entry_runs()
  {
@@ -1653,9 +1622,8 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
     assert_eq!(ended_heading, [heading("50s")]);
 }
 
-/// `docs/specs/components.md`, Transcript: "working" is in secondary
-/// text, after a daisyUI `loading` in the `loading-dots` style,
-/// `loading-xs`.
+/// "working" is in secondary text, after a daisyUI `loading` in the
+/// `loading-dots` style, `loading-xs`.
 #[test_log::test(tokio::test)]
 async fn the_working_step_says_working_in_secondary_text_after_small_loading_dots() {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
@@ -1677,7 +1645,6 @@ async fn the_working_step_says_working_in_secondary_text_after_small_loading_dot
     );
 }
 
-/// `docs/specs/runs.md`, Run, Working.
 #[test_log::test(tokio::test)]
 async fn the_working_step_goes_once_the_run_ends() {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
@@ -1724,7 +1691,6 @@ fn thought_at(at: &str) -> serde_json::Value {
     })
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit.
 #[test_log::test(tokio::test)]
 async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_waited_or_the_follow_up()
  {
@@ -1773,9 +1739,6 @@ async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_w
     );
 }
 
-/// `docs/specs/components.md`, Transcript, Working;
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit and
-/// Followed.
 #[test_log::test(tokio::test)]
 async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_stated_last_then_shows_the_wait()
  {
@@ -1879,8 +1842,6 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
     );
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit;
-/// `docs/specs/components.md`, Transcript, Durations.
 #[test_log::test(tokio::test)]
 async fn a_followed_calls_time_holds_still_while_its_session_waits_and_moves_on_by_the_wait() {
     let calling = format!(

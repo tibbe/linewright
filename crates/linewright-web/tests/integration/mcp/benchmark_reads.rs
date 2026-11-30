@@ -1,5 +1,4 @@
-//! The tools that show benchmarks (`docs/specs/access.md`, The MCP server,
-//! What a tool shows): each returns what its screen shows.
+//! The tools that show benchmarks: each returns what its screen shows.
 
 use super::super::benchmark_runs::{board_run, with_benchmark_run};
 use super::super::benchmarks::with_benchmarks;
@@ -34,9 +33,8 @@ fn up_to_now(duration: &Value, up_to_now: i64) {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmarks: the benchmarks by name, narrowed
-/// by the screen's filters, each with its last benchmark run;
-/// `docs/specs/access.md`, The MCP server, Lists.
+/// The benchmarks by name, narrowed by the screen's filters, each with its last
+/// benchmark run.
 #[test_log::test(tokio::test)]
 async fn list_benchmarks_lists_them_by_name_narrowed_and_100_or_limit_at_a_time() {
     let pages = with_benchmarks().await;
@@ -93,8 +91,7 @@ async fn list_benchmarks_lists_them_by_name_narrowed_and_100_or_limit_at_a_time(
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark: its benchmark runs, latest
-/// first, and its tasks; `docs/specs/shell.md`, No such thing.
+/// Its benchmark runs, latest first, and its tasks.
 #[test_log::test(tokio::test)]
 async fn get_benchmark_returns_its_benchmark_runs_and_tasks() {
     let pages = with_benchmark_run().await;
@@ -136,8 +133,8 @@ async fn get_benchmark_returns_its_benchmark_runs_and_tasks() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Task: its heading, its facts and its
-/// criteria, and why its facts do not read where they do not.
+/// Its heading, its facts and its criteria, and why its facts do not read where
+/// they do not.
 #[test_log::test(tokio::test)]
 async fn get_task_returns_its_facts_and_criteria_or_why_they_do_not_read() {
     let pages = with_a_task().await;
@@ -173,9 +170,8 @@ async fn get_task_returns_its_facts_and_criteria_or_why_they_do_not_read() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run: its facts, its results and
-/// each trial with its status, and its score's reasoning or its reason for
-/// none.
+/// Its facts, its results and each trial with its status, and its score's
+/// reasoning or its reason for none.
 #[test_log::test(tokio::test)]
 async fn get_benchmark_run_returns_its_results_and_trials() {
     let pages = with_benchmark_run().await;
@@ -264,9 +260,8 @@ fn entries(shown: &Value) -> Vec<Value> {
         .clone()
 }
 
-/// `docs/specs/access.md`, The MCP server, Arguments and Transcripts: a
-/// trial's transcripts with their headings and sessions, and their entries as one list,
-/// each with its transcript and an ID of its own among them.
+/// A trial's transcripts with their headings and sessions, and their entries as
+/// one list, each with its transcript and an ID of its own among them.
 #[test_log::test(tokio::test)]
 async fn get_trial_returns_its_transcripts_and_their_entries_each_with_its_transcript() {
     let pages = with_benchmark_run().await;
@@ -302,9 +297,8 @@ async fn get_trial_returns_its_transcripts_and_their_entries_each_with_its_trans
     assert_eq!(waiting, json!({ "transcripts": [], "entries": [] }));
 }
 
-/// `docs/specs/access.md`, The MCP server, Transcripts: the latest
-/// `limit`, with how many were left out and the `before` that gives the
-/// ones before them, from the scorer's into the run's, in full with
+/// The latest `limit`, with how many were left out and the `before` that gives
+/// the ones before them, from the scorer's into the run's, in full with
 /// `verbose`.
 #[test_log::test(tokio::test)]
 async fn get_trial_pages_its_entries_from_the_latest_across_its_transcripts() {
@@ -361,7 +355,6 @@ async fn get_trial_pages_its_entries_from_the_latest_across_its_transcripts() {
     );
 }
 
-/// `docs/specs/access.md`, The MCP server, A trial that does not exist.
 #[test_log::test(tokio::test)]
 async fn get_trial_of_a_trial_its_benchmark_run_does_not_have_is_refused() {
     let pages = with_benchmark_run().await;

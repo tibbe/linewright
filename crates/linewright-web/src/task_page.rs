@@ -1,6 +1,5 @@
-//! Task (`docs/specs/benchmarks.md`, Task, Edit task and Remove task): task
-//! ID's heading, its facts and its criteria, the dialog that changes it and
-//! the confirmation that removes it.
+//! Task: task ID's heading, its facts and its criteria, the dialog that changes
+//! it and the confirmation that removes it.
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -58,7 +57,7 @@ struct TaskView {
     captured_from: Html,
     item_and_start: ItemAndStart,
     criteria: CriteriaShown,
-    /// Its removal (`docs/specs/benchmarks.md`, Remove task).
+    /// Its removal.
     remove: Confirmation,
 }
 
@@ -101,8 +100,8 @@ impl TaskView {
         }
     }
 
-    /// Captured from, Item and Started (`docs/specs/benchmarks.md`, Task,
-    /// Facts), Item and Started absent where they do not read.
+    /// Captured from, Item and Started, Item and Started absent where they do
+    /// not read.
     fn facts(&self) -> [Stat; 3] {
         let (item, started) = match &self.item_and_start {
             ItemAndStart::Read { item, started } => (item.clone(), started.clone()),
@@ -164,8 +163,7 @@ struct QuestionRegion<'a> {
 }
 
 /// The page of `task`: under its benchmark, its heading its name with its
-/// stage under it, and "Edit" then "Remove" among the screen's buttons
-/// (`docs/specs/benchmarks.md`, Task, Heading).
+/// stage under it, and "Edit" then "Remove" among the screen's buttons.
 fn page(task: &TaskScreen, navigation: Navigation) -> Page {
     let heading = Heading {
         icon: Some(CardIcon::Beaker),

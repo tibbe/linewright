@@ -1,6 +1,5 @@
 //! The environment: the repository made ready for agents once, by the setup
-//! command, that every session's clone starts from
-//! (`docs/specs/sessions.md`, Environment).
+//! command, that every session's clone starts from.
 
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};

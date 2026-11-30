@@ -43,8 +43,7 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// Whether an item labeled `labels` is marked for Linewright
-    /// (`docs/specs/repository.md`, "Marked for Linewright").
+    /// Whether an item labeled `labels` is marked for Linewright.
     pub(crate) fn marks(&self, labels: &[String]) -> bool {
         self.require_label
             .as_ref()
@@ -272,8 +271,7 @@ pub struct Memory {
     pub usage_limit: Option<UsageLimitHeld>,
     /// Set from when a drain of `serve` begins until it exits.
     pub drain: Option<Drain>,
-    /// Set while there is a setup command and no environment
-    /// (`docs/specs/sessions.md`, Environment).
+    /// Set while there is a setup command and no environment.
     pub awaits_environment: bool,
 }
 
@@ -299,14 +297,13 @@ impl Memory {
     }
 
     /// Whether a drain has ended `serve`, with `runs_in_flight` runs still
-    /// in flight (docs/specs/operation.md, "Stopping", Draining).
+    /// in flight.
     pub fn drained(&self, runs_in_flight: usize) -> bool {
         self.drain.is_some() && runs_in_flight == 0
     }
 }
 
-/// A drain of `serve` under way: no item is claimed and no run starts
-/// (`docs/specs/operation.md`, "Stopping").
+/// A drain of `serve` under way: no item is claimed and no run starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Drain {
     pub since: Timestamp,
@@ -391,9 +388,9 @@ pub struct Automations {
     pub attempts: Vec<CompletedAttempt>,
     /// The runs of automations that attempts started.
     pub triggered: Vec<TriggeredRun>,
-    /// The automations asked for by hand whose runs have not started
-    /// (`docs/specs/automations.md`, By hand), by name. Neither the schedule
-    /// nor the workflow runs act on them unless `defined` holds them too.
+    /// The automations asked for by hand whose runs have not started, by name.
+    /// Neither the schedule nor the workflow runs act on them unless `defined`
+    /// holds them too.
     pub asked: BTreeMap<AutomationName, Automation>,
 }
 
@@ -442,8 +439,7 @@ pub enum Action {
         comment: String,
     },
     /// Take up spec change #`pr` by opening its issue, then unassign
-    /// Linewright from the spec change where `let_go`
-    /// (`docs/specs/sources_of_work.md`, Spec changes).
+    /// Linewright from the spec change where `let_go`.
     OpenSpecChangeIssue {
         pr: Number,
         let_go: bool,
@@ -549,9 +545,8 @@ impl Action {
 
 /// Close `pulls`, then the open `tickets` as not planned, then remove
 /// `tickets` from the sub-issues of `issue`, the issue they were cut from,
-/// leaving it to be designed again (docs/specs/design.md, "Discarding a
-/// cut"). A person's pull request closing a ticket, and a sub-issue a person
-/// added, are left as they are.
+/// leaving it to be designed again. A person's pull request closing a ticket,
+/// and a sub-issue a person added, are left as they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discard {
     pub issue: Number,
@@ -1129,7 +1124,7 @@ pub fn next_run(schedule: &Schedule, last_scheduled_run: Timestamp, now: Timesta
 /// of the last scheduled runs if it changed. A `busy` automation, or one a
 /// hold in `in_force` holds, stays due, to run once it is neither. One not on a
 /// schedule loses its last scheduled run, so that it counts as new when it
-/// comes back to one (`docs/specs/automations.md`, A new automation).
+/// comes back to one.
 fn schedule(
     automations: &Automations,
     now: Timestamp,
@@ -1396,9 +1391,9 @@ fn rank(kind: WorkKind) -> u8 {
     }
 }
 
-/// Works `issue` by the row of the Working an item table that holds for it
-/// (`docs/specs/repository.md`), noting what it waits for. `discard` is the
-/// discard of its cut, where it has one to discard.
+/// Works `issue` by the row of the Working an item table that holds for it,
+/// noting what it waits for. `discard` is the discard of its cut, where it has
+/// one to discard.
 fn work_issue(
     issue: &Issue,
     discard: Option<&Discard>,
@@ -1608,9 +1603,8 @@ fn labeled_waits(issue: &Issue, policy: &Policy) -> Vec<Wait> {
     handed_to.into_iter().chain(unlabeled).collect()
 }
 
-/// Every cut of the snapshot to discard (docs/specs/design.md, "Discarding a
-/// cut"): that of each open issue with no run in flight that has tickets cut
-/// from it but lacks `linewright:designed`.
+/// Every cut of the snapshot to discard: that of each open issue with no run in
+/// flight that has tickets cut from it but lacks `linewright:designed`.
 fn discards(
     snapshot: &Snapshot,
     running: &impl Fn(Subject) -> Option<WorkKind>,
@@ -1673,8 +1667,7 @@ fn wait_for_blockers(issue: &Issue, plan: &mut Plan) -> bool {
     !blockers.is_empty()
 }
 
-/// What Pull requests asks of a pull request Linewright works
-/// (`docs/specs/pull_requests.md`), one at a time.
+/// What Pull requests asks of a pull request Linewright works, one at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PullWork {
     Start(Work),
@@ -1763,8 +1756,7 @@ fn pull_work(
 pub enum PullStop {
     Merged,
     Closed,
-    /// Linewright was unassigned from it: `docs/specs/pull_requests.md`, "The
-    /// pull request".
+    /// Linewright was unassigned from it.
     Unassigned,
 }
 
@@ -1827,9 +1819,8 @@ pub enum NotSpecChange {
 }
 
 /// Whether merged `pr` is a spec change Linewright may take up, of those
-/// `snapshot` holds at `now`, or why not (`docs/specs/sources_of_work.md`,
-/// Spec changes): why it is no spec change, checked first, then why it may
-/// not be taken up.
+/// `snapshot` holds at `now`, or why not: why it is no spec change, checked
+/// first, then why it may not be taken up.
 pub fn spec_change(
     pr: &MergedPull,
     snapshot: &Snapshot,

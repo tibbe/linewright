@@ -50,7 +50,6 @@ async fn lw_benchmarks_with_no_database_lists_none() {
     assert_eq!(output.stdout, "benchmarks: none\n");
 }
 
-/// `docs/specs/operation.md`, Commands, `serve` does the work.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_add_asks_serve_which_makes_a_benchmark_of_its_stage() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -107,7 +106,6 @@ async fn lw_benchmark_add_of_a_stage_no_task_has_or_no_name_is_a_command_line_er
     );
 }
 
-/// `docs/specs/benchmarks.md`, Names and IDs.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_add_tells_names_of_other_letter_case_apart() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -353,7 +351,6 @@ async fn lw_benchmark_remove_task_removes_a_task_whose_directory_is_gone() {
     assert_eq!(listed.stdout, "1 (board): implement, no tasks\n");
 }
 
-/// `docs/specs/benchmarks.md`, Benchmarks, Changing.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_rename_changes_a_benchmarks_name_refusing_one_another_benchmark_has() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -389,7 +386,6 @@ async fn lw_benchmark_rename_changes_a_benchmarks_name_refusing_one_another_benc
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmarks, Changing.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_edit_task_changes_a_tasks_name_its_criteria_or_both() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -456,7 +452,6 @@ async fn lw_benchmark_edit_task_changes_a_tasks_name_its_criteria_or_both() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmarks, Changing.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_edit_task_refused_changes_neither_the_name_nor_the_criteria() {
     let work_dir = tempfile::tempdir().unwrap();

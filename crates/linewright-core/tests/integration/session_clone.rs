@@ -1,5 +1,4 @@
-//! Making a session's clone, the first step of its session
-//! (`docs/specs/runs.md`, Stages).
+//! Making a session's clone, the first step of its session.
 
 use std::time::Duration;
 
@@ -174,7 +173,6 @@ async fn an_update_with_a_conflict_works_in_a_clone_of_its_own() {
     assert_eq!(*sessions_per_run(&world).await.last().unwrap(), 1);
 }
 
-/// `docs/specs/runs.md`, Transcripts, Running.
 #[test_log::test(tokio::test)]
 async fn a_session_whose_clone_could_not_be_made_ends_with_its_end() {
     let mut world = World::new().await;

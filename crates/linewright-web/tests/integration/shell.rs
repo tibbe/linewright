@@ -1,6 +1,5 @@
 //! The shell around every screen: its breadcrumbs, its heading, its buttons
-//! and its title (`docs/specs/shell.md`; `docs/specs/design_system.md`,
-//! Screens, Titles, and `docs/specs/components.md`, Heading).
+//! and its title.
 
 use linewright_core::domain::Issue;
 use serde_json::json;
@@ -184,7 +183,6 @@ async fn every_screen_shows_its_crumbs_and_its_h1_and_is_titled_by_its_heading()
     }
 }
 
-/// `docs/specs/shell.md`, Breadcrumbs: the last crumb is the page's `h1`.
 #[test_log::test(tokio::test)]
 async fn the_last_crumb_is_the_pages_h1_and_links_nowhere() {
     let pages = with_benchmark_run().await;
@@ -219,7 +217,6 @@ async fn the_boards_title_leads_with_its_count_of_cards_in_needs_a_person() {
     assert_eq!(title(&html), "(1) Board · Linewright");
 }
 
-/// `docs/specs/components.md`, Heading.
 #[test_log::test(tokio::test)]
 async fn each_screen_of_one_thing_has_a_heading_card_and_no_other_screen_has_one() {
     let pages = with_a_run().await;
@@ -257,9 +254,6 @@ async fn each_screen_of_one_thing_has_a_heading_card_and_no_other_screen_has_one
     );
 }
 
-/// `docs/specs/shell.md`, Layout and The screen's buttons;
-/// `docs/specs/components.md`, Button, and `docs/specs/benchmarks.md`,
-/// Benchmarks, New.
 #[test_log::test(tokio::test)]
 async fn the_screens_buttons_sit_at_the_right_of_its_breadcrumbs_or_in_its_heading() {
     let pages = with_benchmark_run().await;
@@ -310,8 +304,8 @@ async fn a_screen_without_breadcrumbs_has_its_buttons_in_its_heading_card() {
     );
 }
 
-/// `docs/specs/shell.md`, Breadcrumbs: a trial's transcript that has not
-/// begun is not No such thing, as its trial exists, and keeps its crumbs.
+/// A trial's transcript that has not begun is not No such thing, as its trial
+/// exists, and keeps its crumbs.
 #[test_log::test(tokio::test)]
 async fn a_transcript_that_has_not_begun_keeps_the_crumbs_of_its_trial() {
     let pages = with_benchmark_run().await;
@@ -332,7 +326,6 @@ async fn a_transcript_that_has_not_begun_keeps_the_crumbs_of_its_trial() {
     assert_eq!(select(&html, "h1").len(), 1);
 }
 
-/// `docs/specs/shell.md`, Layout.
 #[test_log::test(tokio::test)]
 async fn the_repositorys_name_then_the_notices_then_the_breadcrumbs_lead_the_content() {
     let pages = Pages::of(a_ticket()).await;
@@ -353,9 +346,8 @@ async fn the_repositorys_name_then_the_notices_then_the_breadcrumbs_lead_the_con
     assert_eq!(text(select(&html, ".drawer-content .repo-name")[0]), REPO);
 }
 
-/// `docs/specs/shell.md`, The repository's name and Breadcrumbs: the rows of
-/// the name at the top and of the breadcrumbs are at least as tall as a small
-/// button.
+/// The rows of the name at the top and of the breadcrumbs are at least as tall
+/// as a small button.
 #[test_log::test(tokio::test)]
 async fn the_rows_of_the_name_at_the_top_and_of_the_breadcrumbs_are_as_tall_as_a_small_button() {
     let pages = Pages::of(a_ticket()).await;
@@ -401,9 +393,8 @@ async fn every_stream_sends_the_shells_regions_first() {
     }
 }
 
-/// `docs/specs/design_system.md`, Actions, What was made: the message a
-/// dialog's answer sends goes under the heading, into a slot that a page
-/// starts empty and that no stream sends, so it stays until the reader
+/// The message a dialog's answer sends goes under the heading, into a slot that
+/// a page starts empty and that no stream sends, so it stays until the reader
 /// leaves.
 #[test_log::test(tokio::test)]
 async fn every_page_starts_an_empty_slot_for_what_was_made_under_its_heading_that_no_stream_sends()
@@ -465,8 +456,8 @@ async fn an_items_heading_and_title_follow_a_change_of_its_title_through_its_str
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, Heading: "Cancel" goes once
-/// the benchmark run ends, and its dialog stays outside every region.
+/// "Cancel" goes once the benchmark run ends, and its dialog stays outside
+/// every region.
 #[test_log::test(tokio::test)]
 async fn cancel_goes_from_the_screens_buttons_through_the_stream_once_the_benchmark_run_ends() {
     let pages = with_benchmark_run().await;
@@ -538,17 +529,15 @@ async fn the_stream_of_a_benchmark_run_page_without_the_cancel_dialog_offers_no_
     );
 }
 
-/// The title of No such thing: its name, then the site's
-/// (`docs/specs/design_system.md`, Screens, Titles).
+/// The title of No such thing: its name, then the site's.
 const NOT_FOUND_TITLE: &str = "Not found · Linewright";
 
-/// The `h1` of No such thing (`docs/specs/shell.md`, No such thing).
+/// The `h1` of No such thing.
 const NOT_FOUND_H1: &str = "Not found";
 
-/// Checks that `status` and `body` are No such thing (`docs/specs/shell.md`,
-/// No such thing), at 404: its page is on No such thing's place, which
-/// decides its title, crumbs and heading card, with its `h1` in `text-xl`
-/// and `font-semibold`.
+/// Checks that `status` and `body` are No such thing, at 404: its page is on No
+/// such thing's place, which decides its title, crumbs and heading card, with
+/// its `h1` in `text-xl` and `font-semibold`.
 pub(super) fn assert_not_found(status: u16, body: &str, address: &str) {
     assert_eq!(status, 404, "{address}: {body}");
     let html = Html::parse_document(body);
@@ -566,8 +555,8 @@ pub(super) fn assert_not_found(status: u16, body: &str, address: &str) {
     );
 }
 
-/// `docs/specs/shell.md`, No such thing: an address that names no screen
-/// opens No such thing, in the shell, with no crumbs and no heading card.
+/// An address that names no screen opens No such thing, in the shell, with no
+/// crumbs and no heading card.
 #[test_log::test(tokio::test)]
 async fn an_address_of_no_screen_opens_no_such_thing_in_the_shell() {
     let pages = with_a_run().await;
@@ -587,8 +576,7 @@ async fn an_address_of_no_screen_opens_no_such_thing_in_the_shell() {
     }
 }
 
-/// `docs/specs/shell.md`, No such thing; `docs/specs/access.md`, Signing in:
-/// an address that names no screen goes to Sign in for a reader who is not
+/// An address that names no screen goes to Sign in for a reader who is not
 /// signed in, as any screen does.
 #[test_log::test(tokio::test)]
 async fn an_address_of_no_screen_goes_to_sign_in_without_a_sign_in() {
@@ -607,8 +595,8 @@ async fn an_address_of_no_screen_goes_to_sign_in_without_a_sign_in() {
     );
 }
 
-/// `docs/specs/shell.md`, No such thing: the stream of a screen of no such
-/// thing keeps it so, with no crumbs, no heading card and its title.
+/// The stream of a screen of no such thing keeps it so, with no crumbs, no
+/// heading card and its title.
 #[test_log::test(tokio::test)]
 async fn the_stream_of_no_such_thing_keeps_it_so() {
     let pages = with_benchmark_run().await;
@@ -637,9 +625,9 @@ async fn the_stream_of_no_such_thing_keeps_it_so() {
     }
 }
 
-/// `docs/specs/shell.md`, No such thing: the stream of a Run page that
-/// followed its run, asked for again once the run is gone, as a browser
-/// reconnecting does, streams No such thing rather than failing.
+/// The stream of a Run page that followed its run, asked for again once the run
+/// is gone, as a browser reconnecting does, streams No such thing rather than
+/// failing.
 #[test_log::test(tokio::test)]
 async fn a_followed_runs_stream_asked_for_once_it_is_gone_streams_no_such_thing() {
     let pages = with_a_run().await;
@@ -653,8 +641,8 @@ async fn a_followed_runs_stream_asked_for_once_it_is_gone_streams_no_such_thing(
     assert_eq!(title(region_of(&regions(&first), "title")), NOT_FOUND_TITLE);
 }
 
-/// `docs/specs/shell.md`, No such thing: a Run page whose run goes away
-/// while it is open shows No such thing from its stream.
+/// A Run page whose run goes away while it is open shows No such thing from its
+/// stream.
 #[test_log::test(tokio::test)]
 async fn a_run_that_goes_away_while_its_page_is_open_becomes_no_such_thing() {
     let pages = with_a_run().await;
@@ -702,10 +690,8 @@ fn navigation(html: &Html) -> Option<String> {
     drawers[0].attr("data-navigation").map(ToString::to_string)
 }
 
-/// `docs/specs/shell.md`, Navigation, Remembered; `docs/specs/architecture.md`,
-/// The web UI, The reader's choice of navigation: every page, "No such" too, is
-/// drawn with the rail for a reader whose cookie chose it, whatever their other
-/// cookies hold, and with the sidebar otherwise.
+/// Every page, "No such" too, is drawn with the rail for a reader whose cookie
+/// chose it, whatever their other cookies hold, and with the sidebar otherwise.
 #[test_log::test(tokio::test)]
 async fn every_page_draws_the_navigation_the_readers_cookie_chose_and_otherwise_the_sidebar() {
     let pages = with_a_run().await;
@@ -735,10 +721,10 @@ async fn every_page_draws_the_navigation_the_readers_cookie_chose_and_otherwise_
     }
 }
 
-/// `docs/specs/shell.md`, Navigation, Remembered: the reader's choice, posted
-/// to `/navigation`, comes back as a first-party cookie for a year, which the
-/// script cannot read, and a page asked for with it is drawn with that choice.
-/// A choice that is neither is refused, with no cookie.
+/// The reader's choice, posted to `/navigation`, comes back as a first-party
+/// cookie for a year, which the script cannot read, and a page asked for with
+/// it is drawn with that choice. A choice that is neither is refused, with no
+/// cookie.
 #[test_log::test(tokio::test)]
 async fn the_server_remembers_the_readers_choice_of_navigation_for_a_year() {
     let pages = with_a_run().await;

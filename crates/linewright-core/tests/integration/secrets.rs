@@ -1,7 +1,5 @@
-//! The secrets Linewright finds in its environment: the credentials the
-//! table of sessions' variables passes, "Credentials passed" in
-//! docs/specs/operation.md, and the variables `secrets` names, "Secrets"
-//! there.
+//! The secrets Linewright finds in its environment: the credentials it passes
+//! to sessions, and the variables `secrets` names.
 
 use linewright_core::git::Addition;
 use linewright_core::secrets::Held;

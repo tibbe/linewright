@@ -1,6 +1,5 @@
-//! Capturing a run as a task from its page (`docs/specs/runs.md`, Run,
-//! Capturing): the making dialog that "Add task" opens, and the `POST` on the
-//! run's path that captures it.
+//! Capturing a run as a task from its page: the making dialog that "Add task"
+//! opens, and the `POST` on the run's path that captures it.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -87,8 +86,7 @@ async fn benchmarks_of_run(
         })
 }
 
-/// The capture's dialog (`docs/specs/runs.md`, Run, Capturing), holding
-/// its form.
+/// The capture's dialog, holding its form.
 #[derive(Template)]
 #[template(path = "capture_dialog.html")]
 struct CaptureDialog {
@@ -120,8 +118,7 @@ impl Form for CaptureFields {
 
 impl CaptureFields {
     /// The benchmark chosen and the task, or else the refusal of each field
-    /// that does not hold one (`docs/specs/runs.md`, Run, Capturing;
-    /// `docs/specs/components.md`, Form dialog, Required).
+    /// that does not hold one.
     fn checked(&self) -> Result<(BenchmarkChoice, Task), FieldRefusals<CaptureField>> {
         let choice = if self.benchmark.is_empty() {
             making::parse_name(&self.new_benchmark)
@@ -254,9 +251,7 @@ impl TaskFields {
     /// The task they name, its criteria with each line break as typed, which
     /// a browser sends as CR LF
     /// (<https://html.spec.whatwg.org/multipage/form-elements.html#the-textarea-element>),
-    /// or else the refusal of each field that does not hold its part
-    /// (`docs/specs/benchmarks.md`, Capturing, Refusals on a screen;
-    /// `docs/specs/components.md`, Form dialog, Required).
+    /// or else the refusal of each field that does not hold its part.
     pub(super) fn checked(&self) -> Result<Task, FieldRefusals<TaskField>> {
         let name =
             making::parse_name(&self.name).map_err(|why| FieldRefusals::of(TaskField::Name, why));
@@ -382,8 +377,8 @@ pub(super) struct Captured {
 }
 
 impl Captured {
-    /// What the screen says of `run` captured as it (`docs/specs/runs.md`,
-    /// Run, Capturing, What was made), linking to the benchmark's Tasks.
+    /// What the screen says of `run` captured as it, linking to the benchmark's
+    /// Tasks.
     fn said(&self, run: &RunId) -> Html {
         let new = if self.made { "new " } else { "" };
         html::built(format!(
@@ -401,9 +396,7 @@ pub(super) struct NotCaptured(AddTaskError);
 
 impl NotCaptured {
     /// The status the capture into `choice` that did not happen is answered
-    /// with, and its refusal in a dialog of the fields `F`
-    /// (`docs/specs/benchmarks.md`, Capturing, Refusals on a screen;
-    /// `docs/specs/components.md`, Form dialog, A refusal): a taken name under
+    /// with, and its refusal in a dialog of the fields `F`: a taken name under
     /// the task's name, a benchmark taken or gone under the field that chose
     /// it, where there is one, and the rest above the buttons.
     pub(super) fn refusal<F: CapturingField>(
@@ -438,7 +431,7 @@ impl NotCaptured {
 }
 
 /// Captures `run` as `task` into the benchmark `choice`; or else says why it
-/// did not (`docs/specs/benchmarks.md`, Capturing, Before the first poll).
+/// did not.
 pub(super) async fn capture_run(
     permit: &Permit<Act>,
     sources: &Sources,

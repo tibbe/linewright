@@ -558,7 +558,6 @@ async fn lw_benchmark_lists_its_benchmark_runs_latest_first() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, At its launch.
 #[test_log::test(tokio::test)]
 async fn a_criteria_edit_reaches_the_benchmark_runs_launched_after_it_and_not_before() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -601,7 +600,6 @@ async fn a_criteria_edit_reaches_the_benchmark_runs_launched_after_it_and_not_be
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, The configurations.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_rename_configuration_changes_its_name_after_the_launch() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -658,7 +656,6 @@ async fn lw_benchmark_run_rename_configuration_changes_its_name_after_the_launch
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, The configurations.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_rename_configuration_refuses_as_is_a_taken_name_and_one_that_does_not_exist()
  {
@@ -723,9 +720,7 @@ async fn lw_benchmark_run_rename_configuration_refuses_as_is_a_taken_name_and_on
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmarks and benchmark runs on the command
-/// line: `serve` reads a configuration given by a path relative to where
-/// `lw` runs.
+/// `serve` reads a configuration given by a path relative to where `lw` runs.
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_gives_serve_a_relative_configurations_directory_whole() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -755,7 +750,6 @@ async fn lw_benchmark_run_launch_gives_serve_a_relative_configurations_directory
     );
 }
 
-/// `docs/specs/operation.md`, Commands, Without `serve`.
 #[test_log::test(tokio::test)]
 async fn each_command_that_changes_a_benchmark_or_a_benchmark_run_exits_3_without_serve() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -797,8 +791,7 @@ async fn each_command_that_changes_a_benchmark_or_a_benchmark_run_exits_3_withou
     assert_eq!(listed.stdout, "1 (board): design, 2 tasks\n");
 }
 
-/// `docs/specs/access.md`, Actions, Logged: `serve` logs each change a
-/// command asks for as an action of the operator.
+/// `serve` logs each change a command asks for as an action of the operator.
 #[test_log::test(tokio::test)]
 async fn serve_logs_each_change_a_command_asks_for_as_the_operators_done_or_refused() {
     let work_dir = tempfile::tempdir().unwrap();

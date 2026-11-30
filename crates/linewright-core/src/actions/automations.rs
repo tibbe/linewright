@@ -1,6 +1,5 @@
-//! The action that shows the automations (`docs/specs/automations.md`,
-//! Automations), and what it shows: the model that the page renders and the
-//! tool returns.
+//! The action that shows the automations, and what it shows: the model that the
+//! page renders and the tool returns.
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -22,7 +21,7 @@ pub struct AutomationsScreen {
     pub automations: Vec<AutomationScreen>,
 }
 
-/// A row of the automations (`docs/specs/automations.md`, Automations).
+/// A row of the automations.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct AutomationScreen {
     pub name: String,

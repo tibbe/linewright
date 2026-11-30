@@ -1,8 +1,7 @@
-//! The New benchmark run dialog (`docs/specs/benchmarks.md`, New benchmark
-//! run): its form, which starts each setting and each file of the brief as a
-//! run of the stage uses it as the dialog opens, and the `POST` that launches
-//! what it sends: a setting or a file left as it started is not part of the
-//! configuration.
+//! The New benchmark run dialog: its form, which starts each setting and each
+//! file of the brief as a run of the stage uses it as the dialog opens, and the
+//! `POST` that launches what it sends: a setting or a file left as it started
+//! is not part of the configuration.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -356,8 +355,7 @@ impl LaunchFields {
 
     /// The repetitions and each configuration but `as-is`, by its name, its
     /// settings and files of the brief given over `starting`, or else every
-    /// refusal of the fields (`docs/specs/benchmarks.md`, New benchmark run,
-    /// Refusals).
+    /// refusal of the fields.
     fn check(&self, starting: &Starting) -> Result<Launch, FieldRefusals<LaunchField>> {
         let mut refused = vec![];
         let names: Vec<Option<Name>> = self
@@ -419,10 +417,9 @@ impl LaunchFields {
 /// each configuration but `as-is`, by its name.
 pub(crate) type Launch = (NonZeroU32, Vec<(Name, Configuration)>);
 
-/// A configuration but `as-is` given as arguments (`docs/specs/access.md`,
-/// The MCP server, Arguments): its name, each setting, empty where it
-/// gives none, and each file of the brief by its path under `briefs/`,
-/// with its text.
+/// A configuration but `as-is` given as arguments: its name, each setting,
+/// empty where it gives none, and each file of the brief by its path under
+/// `briefs/`, with its text.
 pub(crate) struct GivenConfiguration {
     pub(crate) name: String,
     pub(crate) model: String,
@@ -510,7 +507,7 @@ impl ConfigurationFields {
 
     /// The settings it gives, each with its key and its text: those neither
     /// empty nor left as they started in the dialog, or else as `starting`
-    /// has them (`docs/specs/benchmarks.md`, New benchmark run, Settings).
+    /// has them.
     fn settings_given<'a>(&'a self, starting: &'a SettingTexts) -> Vec<(SettingKey, &'a str)> {
         SettingKey::ALL
             .into_iter()
@@ -978,8 +975,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Refusals;
-    /// `docs/specs/components.md`, Form dialog, Required.
     #[test_log::test]
     fn repetitions_that_are_empty_are_required_and_any_other_but_a_whole_number_1_or_more_refused()
     {
@@ -1000,8 +995,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/benchmarks.md`, Names and IDs, A name;
-    /// `docs/specs/components.md`, Form dialog, Required.
     #[test_log::test]
     fn a_name_that_is_no_name_once_clean_is_required() {
         for (typed, reason) in [
@@ -1017,7 +1010,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/benchmarks.md`, Names and IDs, A name.
     #[test_log::test]
     fn a_configuration_is_named_in_plain_words() {
         let launch = sent(&[
@@ -1038,8 +1030,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Refusals: a name that
-    /// another configuration has, `as-is` among them, under each such name.
+    /// A name that another configuration has, `as-is` among them, under each
+    /// such name.
     #[test_log::test]
     fn a_name_another_configuration_has_is_refused_under_each_configuration_of_that_name() {
         assert_eq!(
@@ -1065,9 +1057,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Refusals: each setting
-    /// is checked on its own, its error under it, a session timeout that is
-    /// not a duration saying so.
+    /// Each setting is checked on its own, its error under it, a session
+    /// timeout that is not a duration saying so.
     #[test_log::test]
     fn a_setting_with_an_error_is_refused_under_it() {
         let refusals = refused(&[
@@ -1092,9 +1083,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Refusals: a file of
-    /// the brief with an error, named by its path under `briefs/`, as its
-    /// box's label shows it.
+    /// A file of the brief with an error, named by its path under `briefs/`, as
+    /// its box's label shows it.
     #[test_log::test]
     fn a_file_of_the_brief_with_an_error_is_refused_under_its_box() {
         assert_eq!(
@@ -1110,8 +1100,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/components.md`, Form dialog, A refusal: each field refused
-    /// shows its reason, all at once.
+    /// Each field refused shows its reason, all at once.
     #[test_log::test]
     fn every_refusal_of_the_form_comes_at_once() {
         let another_twin = "Another configuration is named twin.";
@@ -1157,8 +1146,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Refusals: the
-    /// domain's refusal of two configurations of one name goes under each
+    /// The domain's refusal of two configurations of one name goes under each
     /// configuration of that name, and a benchmark with no tasks above the
     /// buttons.
     #[test_log::test]
@@ -1199,10 +1187,9 @@ mod tests {
         assert_eq!(why, "The benchmark board has no tasks.");
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run: a launch that passes
-    /// gives its repetitions and each configuration, by its name, with the
-    /// files it gives: its settings, and each file of the brief whose text
-    /// is not the one it started with.
+    /// A launch that passes gives its repetitions and each configuration, by
+    /// its name, with the files it gives: its settings, and each file of the
+    /// brief whose text is not the one it started with.
     #[test_log::test]
     fn a_launch_that_passes_gives_its_repetitions_and_configurations() {
         let starting = BTreeMap::from([("prompts/fix-ci.md".to_string(), "Fix CI.\n".to_string())]);
@@ -1275,9 +1262,8 @@ mod tests {
             .collect()
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Settings: a setting
-    /// left as it started in the dialog, or emptied, is not part of the
-    /// configuration, even where a run of the stage now uses another.
+    /// A setting left as it started in the dialog, or emptied, is not part of
+    /// the configuration, even where a run of the stage now uses another.
     #[test_log::test]
     fn a_setting_left_as_it_started_or_emptied_is_not_part_of_the_configuration() {
         let polled_since = Starting {
@@ -1349,9 +1335,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, New benchmark run, Settings: a setting
-    /// the dialog sent no starting value of is compared with the one a run
-    /// of the stage uses now.
+    /// A setting the dialog sent no starting value of is compared with the one
+    /// a run of the stage uses now.
     #[test_log::test]
     fn a_setting_sent_without_its_start_is_compared_with_the_stages() {
         let starting = Starting {

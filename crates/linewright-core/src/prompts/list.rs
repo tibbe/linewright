@@ -1,4 +1,4 @@
-//! A list Linewright fills into a prompt (docs/specs/runs.md, "Contract").
+//! A list Linewright fills into a prompt.
 
 /// One or more items, each data in its form, such as `` `abc1234` `` or
 /// `"done"`, or a filled part. It has no text of its own: it is rendered by

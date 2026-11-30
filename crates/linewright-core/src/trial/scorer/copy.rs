@@ -1,5 +1,4 @@
-//! A scorer's copy of the parts of a trial's output that it scores
-//! (`docs/specs/benchmarks.md`, Scoring, "What the scorer reads").
+//! A scorer's copy of the parts of a trial's output that it scores.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

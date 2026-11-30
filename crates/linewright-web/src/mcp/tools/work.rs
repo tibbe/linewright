@@ -1,6 +1,5 @@
-//! The tools that show the work (`docs/specs/access.md`, The MCP server,
-//! What a tool shows): each returns what its screen shows, as the model
-//! its page renders.
+//! The tools that show the work: each returns what its screen shows, as the
+//! model its page renders.
 
 use std::num::NonZeroUsize;
 
@@ -23,12 +22,11 @@ use linewright_core::transcript::lines::Verbosity;
 use super::{Context, Tool, refused};
 use crate::mcp::page::{Earlier, Latest, Paging, missing};
 
-/// See the board (`docs/specs/board.md`, Board).
+/// See the board.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetBoard {
-    /// The login of the person to narrow the board to
-    /// (`docs/specs/board.md`, Filtering by person).
+    /// The login of the person to narrow the board to.
     person: Option<String>,
 }
 
@@ -47,7 +45,7 @@ impl Tool for GetBoard {
     }
 }
 
-/// See an item (`docs/specs/board.md`, Item).
+/// See an item.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetItem {
@@ -69,10 +67,9 @@ impl Tool for GetItem {
     }
 }
 
-/// See the runs, newest first, narrowed by the filters of Runs
-/// (`docs/specs/runs.md`, Runs). It holds the fields of [`Paging`] rather
-/// than flattening it, since serde reads no unknown field of a struct that
-/// flattens another as refused
+/// See the runs, newest first, narrowed by the filters of Runs. It holds the
+/// fields of [`Paging`] rather than flattening it, since serde reads no unknown
+/// field of a struct that flattens another as refused
 /// (<https://serde.rs/container-attrs.html#deny_unknown_fields>).
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -166,14 +163,13 @@ async fn run_after(
 }
 
 /// Where the run `id`, started at `started_at`, is in a list of runs,
-/// newest first: after each run whose place is greater
-/// (`docs/specs/runs.md`, Runs).
+/// newest first: after each run whose place is greater.
 fn newest_first(started_at: Timestamp, id: &RunId) -> (Timestamp, u32, String) {
     (started_at, id.n, id.to_string())
 }
 
 /// See a run: its heading, its sessions and the latest entries of its
-/// transcripts (`docs/specs/runs.md`, Run).
+/// transcripts.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetRun {
@@ -226,7 +222,7 @@ impl Tool for GetRun {
     }
 }
 
-/// See the automations, by name (`docs/specs/automations.md`, Automations).
+/// See the automations, by name.
 #[derive(Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub(in crate::mcp) struct ListAutomations {
@@ -274,7 +270,7 @@ impl Tool for ListAutomations {
     }
 }
 
-/// See Linewright itself (`docs/specs/operation.md`, Server).
+/// See Linewright itself.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[expect(

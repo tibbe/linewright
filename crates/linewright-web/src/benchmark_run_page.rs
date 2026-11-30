@@ -1,7 +1,6 @@
-//! The benchmark run page (`docs/specs/benchmarks.md`, Benchmark run):
-//! benchmark run ID's heading, then its results as a chart, a grid and a table
-//! whose trials open to the transcripts of their runs and their scorers; and
-//! the cancelling of an open benchmark run.
+//! The benchmark run page: benchmark run ID's heading, then its results as a
+//! chart, a grid and a table whose trials open to the transcripts of their runs
+//! and their scorers; and the cancelling of an open benchmark run.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -50,8 +49,7 @@ use super::{
 };
 
 /// The status and the word a benchmark run's state shows with: that of the
-/// status with the same meaning (`docs/specs/benchmarks.md`, Benchmark run,
-/// State).
+/// status with the same meaning.
 pub(super) fn state_status(shown: &Shown) -> (Status, &'static str) {
     match shown {
         Shown::Running => (Status::InFlight, "running"),
@@ -66,8 +64,7 @@ struct BenchmarkRunView {
     id: BenchmarkRunId,
     status: Status,
     state: &'static str,
-    /// Its cancelling, while it is open (`docs/specs/benchmarks.md`,
-    /// Benchmark run, Heading).
+    /// Its cancelling, while it is open.
     cancel: Option<Confirmation>,
     facts: Vec<Stat>,
     chart: [Plot; 2],
@@ -96,8 +93,7 @@ impl Axis {
         }
     }
 
-    /// Its option's label (`docs/specs/benchmarks.md`, Benchmark run, The
-    /// chart).
+    /// Its option's label.
     fn label(self) -> &'static str {
         match self {
             Axis::Cost => "Mean cost",
@@ -114,7 +110,7 @@ impl Axis {
     }
 
     /// Its scale where the largest mean is 0: $1 for cost and 1 second for
-    /// time (`docs/specs/benchmarks.md`, Benchmark run, The plot, The scale).
+    /// time.
     fn least_scale(self) -> f64 {
         match self {
             Axis::Cost | Axis::Time => 1.0,
@@ -182,9 +178,8 @@ struct Tick {
     label: String,
 }
 
-/// A configuration's point (`docs/specs/benchmarks.md`, Benchmark run, A
-/// point), at `x`, `y` in percent of the frame. It is drawn in a
-/// `foreignObject` `POINT_WIDTH` by `POINT_HEIGHT` pixels, `dx`, `dy` pixels
+/// A configuration's point, at `x`, `y` in percent of the frame. It is drawn in
+/// a `foreignObject` `POINT_WIDTH` by `POINT_HEIGHT` pixels, `dx`, `dy` pixels
 /// from its place, so that its dot sits at that place.
 struct Point {
     id: String,
@@ -211,8 +206,7 @@ struct GridRow {
     cells: Vec<String>,
 }
 
-/// A row of the configurations table (`docs/specs/benchmarks.md`,
-/// Benchmark run, The table).
+/// A row of the configurations table.
 enum Row {
     Figures(FiguresRow),
     /// What a trial's row opens to.
@@ -230,8 +224,7 @@ struct FiguresRow {
     pass_rate: PassRate,
     /// Its cells under `ConfigurationsColumn::FIGURES`.
     figures: [String; 6],
-    /// The id of the dialog its "Edit" opens: a configuration's but `as-is`
-    /// (`docs/specs/benchmarks.md`, Benchmark runs, The configurations).
+    /// The id of the dialog its "Edit" opens: a configuration's but `as-is`.
     edit: Option<String>,
 }
 
@@ -266,17 +259,15 @@ impl Level {
 /// What a row's Pass rate shows.
 enum PassRate {
     Text(String),
-    /// A trial's, as a status (`docs/specs/benchmarks.md`, Benchmark run, A
-    /// trial's status).
+    /// A trial's, as a status.
     Status {
         status: Status,
         words: &'static str,
     },
 }
 
-/// What a trial's row opens to (`docs/specs/benchmarks.md`, Benchmark run,
-/// A trial's row): its score's lines or its reason for none, and the links
-/// to the transcripts that have started, each under its heading.
+/// What a trial's row opens to: its score's lines or its reason for none, and
+/// the links to the transcripts that have started, each under its heading.
 struct TrialDetails {
     id: String,
     of: String,
@@ -292,8 +283,7 @@ impl TrialDetails {
     }
 }
 
-/// What a trial's details say of its score: its lines (`docs/specs/benchmarks.md`,
-/// Benchmark run, A trial's score), or its reason for none.
+/// What a trial's details say of its score: its lines, or its reason for none.
 enum Said {
     Score {
         correctness: ScoreLine,
@@ -495,8 +485,7 @@ impl BenchmarkRunView {
     }
 }
 
-/// The facts of `benchmark_run` (`docs/specs/benchmarks.md`, Benchmark
-/// run, Facts), each where the spec's table shows it.
+/// The facts of `benchmark_run`, each where the spec's table shows it.
 fn facts(benchmark_run: &BenchmarkRunScreen, naming: &Naming) -> Vec<Stat> {
     let results = &benchmark_run.results;
     let mut facts = vec![Stat {
@@ -542,8 +531,7 @@ fn facts(benchmark_run: &BenchmarkRunScreen, naming: &Naming) -> Vec<Stat> {
 
 /// `configurations` with their places in the benchmark run, highest pass rate
 /// first, those with the same pass rate in the benchmark run's order, and
-/// those with none last (`docs/specs/benchmarks.md`, Benchmark run, The
-/// table).
+/// those with none last.
 fn ranked(configurations: &[ConfigurationResults]) -> Vec<(usize, &ConfigurationResults)> {
     let mut ranked: Vec<_> = configurations.iter().enumerate().collect();
     ranked.sort_by(|(_, a), (_, b)| match (a.pass_rate, b.pass_rate) {
@@ -870,8 +858,7 @@ struct BenchmarkRunPage {
     edit_values: Html,
 }
 
-/// The chart's card's title, the label of the choice of its horizontal axis
-/// (`docs/specs/benchmarks.md`, Benchmark run, The chart's look).
+/// The chart's card's title, the label of the choice of its horizontal axis.
 pub(super) fn chart_title() -> CardTitle {
     CardTitle {
         level: HeadingLevel::H2,
@@ -960,10 +947,9 @@ const BENCHMARK_RUN: &str = "Benchmark run";
 
 impl BenchmarkRunView {
     /// Its page, of `record`: under its benchmark, its heading its name and
-    /// its state, and "Cancel" among the screen's buttons while it is open
-    /// (`docs/specs/benchmarks.md`, Benchmark run, Heading), where `cancels`,
-    /// the page drawing the dialog "Cancel" opens; its stream's on the pages
-    /// `paging` asks for.
+    /// its state, and "Cancel" among the screen's buttons while it is open,
+    /// where `cancels`, the page drawing the dialog "Cancel" opens; its
+    /// stream's on the pages `paging` asks for.
     fn page(
         &self,
         benchmark: &BenchmarkOfRun,
@@ -1074,7 +1060,7 @@ fn benchmark_run_name(id: impl std::fmt::Display) -> String {
 }
 
 /// The crumbs of the screens of a benchmark run of `benchmark`:
-/// Benchmarks, then its benchmark (`docs/specs/shell.md`, Breadcrumbs).
+/// Benchmarks, then its benchmark.
 fn benchmark_crumbs(benchmark: &BenchmarkOfRun) -> Within {
     Place::within(Area::Benchmarks).under(benchmark.name.to_string(), benchmark_path(benchmark.id))
 }
@@ -1263,8 +1249,7 @@ fn trial_crumbs(record: &BenchmarkRunRecord) -> Within {
 /// there being none.
 type Lookup = Result<(TrialShown, Transcribed), (StatusCode, String)>;
 
-/// That an address names nothing: no benchmark run, or no trial of one
-/// (`docs/specs/shell.md`, No such thing).
+/// That an address names nothing: no benchmark run, or no trial of one.
 struct NoSuchTrial;
 
 /// The crumbs of the page of the trial's transcript that `path` names, of
@@ -1446,9 +1431,8 @@ mod tests {
             .collect()
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, The plot, The scale and
-    /// Ticks: the horizontal axis runs from 0 to 110% of the largest mean, with
-    /// ticks at 0, half the scale and the scale.
+    /// The horizontal axis runs from 0 to 110% of the largest mean, with ticks
+    /// at 0, half the scale and the scale.
     #[test_log::test]
     fn the_horizontal_scale_runs_to_110_percent_of_the_largest_mean() {
         assert_eq!(
@@ -1461,9 +1445,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, The plot, The scale: where
-    /// the largest mean is 0, the scale runs to $1 for cost and to 1 second for
-    /// time.
+    /// Where the largest mean is 0, the scale runs to $1 for cost and to 1
+    /// second for time.
     #[test_log::test]
     fn with_a_largest_mean_of_0_the_scale_runs_to_a_dollar_or_a_second() {
         assert_eq!(

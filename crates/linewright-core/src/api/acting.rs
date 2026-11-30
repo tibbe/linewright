@@ -1,6 +1,5 @@
 //! The local API's routes that change something, each doing its action as
-//! the operator (`docs/specs/operation.md`, Commands, `serve` does the
-//! work), and what they take and answer.
+//! the operator, and what they take and answer.
 
 use std::path::{Path, PathBuf};
 

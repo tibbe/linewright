@@ -1,7 +1,6 @@
 //! The attachments a session's result refers to in the Markdown Linewright
-//! posts (`docs/specs/runs.md`, "Attachments"): finding the references,
-//! reading them as URLs, judging their paths, refusing secrets and
-//! rewriting each reference to its URL.
+//! posts: finding the references, reading them as URLs, judging their paths,
+//! refusing secrets and rewriting each reference to its URL.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -212,9 +211,8 @@ enum Read {
     Other,
 }
 
-/// What `reference`, written in `syntax`, refers to (`docs/specs/runs.md`,
-/// "References" and "Reading a reference"): an attachment when it is a file
-/// URL or an absolute path, read with the URL Standard's parser against
+/// What `reference`, written in `syntax`, refers to: an attachment when it is a
+/// file URL or an absolute path, read with the URL Standard's parser against
 /// `file:///`, its path the URL's path percent-decoded.
 fn read(reference: &str, syntax: Syntax) -> Result<Read, BadReference> {
     let is_file_url = reference

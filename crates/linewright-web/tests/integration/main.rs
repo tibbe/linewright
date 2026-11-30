@@ -598,9 +598,9 @@ fn select_in<'a>(element: ElementRef<'a>, selector: &str) -> Vec<ElementRef<'a>>
         .collect()
 }
 
-/// A confirmation (`docs/specs/components.md`, Confirmation) as a reader
-/// meets it: the label of the button that asks, the question, the label of
-/// the button that turns it down, and where going ahead posts and what.
+/// A confirmation as a reader meets it: the label of the button that asks, the
+/// question, the label of the button that turns it down, and where going ahead
+/// posts and what.
 #[derive(Debug, PartialEq, Eq)]
 struct Confirmation {
     asking: String,
@@ -660,8 +660,7 @@ fn confirmations(html: &Html) -> Vec<Confirmation> {
     confirmations
 }
 
-/// The facts in the `stats` of `section` on `html`
-/// (`docs/specs/benchmarks.md`, Benchmark run), each its `stat-title` and
+/// The facts in the `stats` of `section` on `html`, each its `stat-title` and
 /// its `stat-value`.
 fn stats(html: &Html, section: &str) -> Vec<(String, String)> {
     select(html, &format!("{section} .stats > .stat"))
@@ -694,9 +693,8 @@ fn has_classes(element: ElementRef, classes: &[&str]) -> bool {
 }
 
 /// Asserts that `selector` selects something in `html`, all of it in
-/// secondary text and in no other translucent text colour:
-/// `docs/specs/design_system.md`, Additional design tokens: secondary text is
-/// in `text-base-content/60`.
+/// secondary text, `text-base-content/60`, and in no other translucent text
+/// colour.
 fn assert_in_secondary_text(html: &Html, selector: &str) {
     let selected = select(html, selector);
     assert!(!selected.is_empty(), "{selector}");
@@ -727,9 +725,9 @@ fn classes_starting_with<'a>(element: ElementRef<'a>, prefixes: &[&str]) -> Vec<
 }
 
 /// Asserts that every part of the transcript on `html` that it shows is
-/// drawn in the classes of `docs/specs/components.md`, Transcript: a
-/// session's heading, its settings, its entries and their lines, what an
-/// entry opens to, a sub-agent's work and its count, and thinking.
+/// drawn in its classes: a session's heading, its settings, its entries and
+/// their lines, what an entry opens to, a sub-agent's work and its count, and
+/// thinking.
 fn assert_transcript_drawn_as_the_spec_says(html: &Html) {
     let headings = select(html, "#transcript .session > h2");
     assert_ne!(headings.len(), 0, "{}", html.html());
@@ -832,8 +830,7 @@ fn links_in(holder: ElementRef) -> Vec<(String, String)> {
 
 /// Asserts that `holder` holds an item's title and number on one line,
 /// with only its title cut to fit, whole in the page's tooltip while it is
-/// cut, and its number, in secondary text, always shown
-/// (`docs/specs/design_system.md`, Layout, Hover and focus).
+/// cut, and its number, in secondary text, always shown.
 fn assert_cuts_only_the_title(holder: ElementRef) {
     let html = holder.html();
     let cut = select_in(holder, "[data-tip-cut]");
@@ -926,7 +923,7 @@ async fn with_ticket() -> World {
     world
 }
 
-/// An icon of a status (`docs/specs/design_system.md`, Status).
+/// An icon of a status.
 const STATUS_ICON: &str = "svg:is([data-icon=check-circle], [data-icon=x-circle], [data-icon=hand-raised], [data-icon=arrow-path], [data-icon=pause-circle], [data-icon=no-symbol])";
 
 /// Each status's icon beside the words it stands for, in its parent.
@@ -941,8 +938,7 @@ fn assert_no_status_by_colour_alone(html: &Html) {
     }
 }
 
-/// `docs/specs/components.md`, Status badge: a badge within
-/// `within` holds no reason or detail, here no words at all.
+/// A badge within `within` holds no reason or detail, here no words at all.
 fn assert_badges_hold_no_words(html: &Html, within: &str) {
     for badge in select(html, &format!("{within} .badge")) {
         assert_eq!(text(badge), "", "{}", badge.html());
@@ -1051,8 +1047,7 @@ fn field_values(fields: Vec<ElementRef<'_>>) -> Vec<(&str, String)> {
         .collect()
 }
 
-/// A making dialog's form (`docs/specs/components.md`, Form dialog) as a reader
-/// meets it.
+/// A making dialog's form as a reader meets it.
 #[derive(Debug, PartialEq, Eq)]
 struct MakingShown<'a> {
     /// The name and value of each field, as [`field_values`] gives them.
@@ -1134,10 +1129,9 @@ fn placed(form: &Html) -> (Vec<(&str, String)>, Option<String>) {
     (shown.refused, shown.whole)
 }
 
-/// A table card (`docs/specs/components.md`, Table) as a reader reads
-/// it: the name at the left of its top, if it shows one, the labels of the
-/// buttons at the right of its top, and the names of the filters in the row
-/// under the top, each in order.
+/// A table card as a reader reads it: the name at the left of its top, if it
+/// shows one, the labels of the buttons at the right of its top, and the names
+/// of the filters in the row under the top, each in order.
 #[derive(Debug, PartialEq, Eq)]
 struct TableCard {
     name: Option<String>,
@@ -1208,9 +1202,8 @@ fn unnamed_card(buttons: &[&str], filters: &[&str]) -> TableCard {
     }
 }
 
-/// The links at the ends of the rows of the table `table` on `html`
-/// (`docs/specs/components.md`, Table, A row's screen), each as a reader
-/// meets it: its text, its accessible name and where it goes.
+/// The links at the ends of the rows of the table `table` on `html`, each as a
+/// reader meets it: its text, its accessible name and where it goes.
 fn views(html: &Html, table: &str) -> Vec<(String, String, String)> {
     select(
         html,
@@ -1285,8 +1278,7 @@ async fn record_interrupted(pages: &Pages, item: u64, n: u32, started_at: &str) 
     pages.record(&record).await;
 }
 
-/// The pages under a table (`docs/specs/components.md`, Table, Pages), as
-/// a reader meets them.
+/// The pages under a table, as a reader meets them.
 #[derive(Debug, PartialEq)]
 struct PagesNav {
     label: String,
@@ -1413,9 +1405,7 @@ fn assert_no_words_loose_in_a_flex(html: &Html, within: &str) {
 /// Asserts that `holder` names a read item by its title, then a space, then
 /// its number, as one text that wraps between words: the two links and the
 /// space between them in one element that is not flex, the number in
-/// secondary text (`docs/specs/board.md`, Item, Heading, and Items in
-/// Waiting for and in what keeps #N out; `docs/specs/runs.md`, Run, The
-/// heading's item). Returns the element that holds them.
+/// secondary text. Returns the element that holds them.
 fn assert_title_then_number_as_one_text(holder: ElementRef) -> ElementRef {
     let shown = holder.html();
     let name = select_in(holder, ":has(> a[href^='/items/'])");
@@ -1443,8 +1433,7 @@ fn assert_title_then_number_as_one_text(holder: ElementRef) -> ElementRef {
 
 /// Asserts that `holder` names a read item by its title, then its number,
 /// `gap-1` apart, the number in secondary text and in the weight of the
-/// text around it (`docs/specs/runs.md`, Runs, The item;
-/// `docs/specs/benchmarks.md`, Task, The task's item).
+/// text around it.
 fn assert_title_then_number_gap_1_apart(holder: ElementRef) {
     let shown = holder.html();
     let name = select_in(holder, ":is(.flex, .inline-flex):has(> a[href^='/items/'])");

@@ -1,5 +1,5 @@
 //! Benchmark runs, kept in the database and in `benchmark-runs/` under the work
-//! directory (`docs/specs/benchmarks.md`, Benchmark runs).
+//! directory.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -76,8 +76,7 @@ pub fn as_is_name() -> Name {
     Name::parse("as-is").expect("as-is is a name")
 }
 
-/// A configuration's ID: its place in its benchmark run, from 1 for `as-is`
-/// (`docs/specs/benchmarks.md`, Names and IDs).
+/// A configuration's ID: its place in its benchmark run, from 1 for `as-is`.
 #[derive(
     Clone,
     Copy,
@@ -359,14 +358,13 @@ impl Cancelled {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrialFigures {
     pub outcome: OutcomeName,
-    /// `None` when its run has no cost (`docs/specs/runs.md`, Cost).
+    /// `None` when its run has no cost.
     pub money: Option<Usd>,
     pub time: Duration,
 }
 
 impl TrialFigures {
-    /// Whether the scorer scores its run: done or handed back
-    /// (`docs/specs/benchmarks.md`, Benchmark runs).
+    /// Whether the scorer scores its run: done or handed back.
     fn scoreable(&self) -> bool {
         matches!(
             self.outcome,
@@ -384,8 +382,7 @@ pub struct ScoreFigures {
     pub scorer_money: Option<Usd>,
 }
 
-/// Why a trial that ended has no score (`docs/specs/benchmarks.md`, Benchmark
-/// runs, A trial without a score), with the figures it has.
+/// Why a trial that ended has no score, with the figures it has.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoScore {
     /// The build of its environment failed, so it has no run, and no cost:
@@ -411,8 +408,7 @@ impl NoScore {
         }
     }
 
-    /// The reason the trial shows (`docs/specs/benchmarks.md`, Benchmark run,
-    /// A trial's reason).
+    /// The reason the trial shows.
     pub fn reason(&self) -> String {
         match self {
             NoScore::BuildFailed { .. } => "No score. The build of its environment failed.".into(),
@@ -622,8 +618,7 @@ impl BenchmarkRuns {
     }
 
     /// The output of the trial of `task` under `configuration` in the
-    /// repetition `repetition` of the benchmark run `id`
-    /// (`docs/specs/benchmarks.md`, Benchmark runs, The output).
+    /// repetition `repetition` of the benchmark run `id`.
     pub fn output_dir(
         &self,
         id: BenchmarkRunId,
@@ -1123,8 +1118,7 @@ async fn end_if_done(conn: &mut SqliteConnection, id: BenchmarkRunId, at: Timest
 }
 
 impl TrialState {
-    /// The state `change` leads to from this one (`docs/specs/benchmarks.md`,
-    /// Trials, Scoring and Benchmark runs).
+    /// The state `change` leads to from this one.
     ///
     /// # Errors
     ///
@@ -1592,7 +1586,7 @@ impl Columns {
     }
 }
 
-/// `outcome`'s name in JSON (`docs/specs/runs.md`, Ending).
+/// `outcome`'s name in JSON.
 pub(super) fn outcome_name(outcome: OutcomeName) -> String {
     match serde_json::to_value(outcome) {
         Ok(serde_json::Value::String(name)) => name,
@@ -1671,8 +1665,7 @@ mod tests {
         }
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark run, A trial's transcripts: the
-    /// scorer's, once it has started.
+    /// The scorer's, once it has started.
     #[test_log::test]
     fn a_trials_scorer_has_begun_once_it_is_scoring_unless_a_cancel_stopped_it() {
         let states = [
@@ -1806,8 +1799,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, A trial without a score:
-    /// its build failed, kept with its time, read the same after a restart.
+    /// Its build failed, kept with its time, read the same after a restart.
     #[test_log::test(tokio::test)]
     async fn a_trial_whose_build_fails_ends_without_a_score_kept_across_a_restart() {
         let work_dir = tempfile::tempdir().unwrap();
@@ -1829,8 +1821,7 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, Cancelled trials: a
-    /// trial whose run never started is kept cancelled.
+    /// A trial whose run never started is kept cancelled.
     #[test_log::test(tokio::test)]
     async fn a_trial_cancelled_before_its_run_is_kept_cancelled() {
         let work_dir = tempfile::tempdir().unwrap();
@@ -1946,9 +1937,8 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmark runs, Cancelled trials: a run
-    /// that a stop left in flight, of a benchmark run cancelled while `serve`
-    /// was down, stopped and keeps what its output says it cost.
+    /// A run that a stop left in flight, of a benchmark run cancelled while
+    /// `serve` was down, stopped and keeps what its output says it cost.
     #[test_log::test(tokio::test)]
     async fn the_trials_a_stop_interrupted_of_a_cancelled_benchmark_run_end_cancelled() {
         let work_dir = tempfile::tempdir().unwrap();

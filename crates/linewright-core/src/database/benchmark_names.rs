@@ -1,7 +1,7 @@
 //! The migration that keeps the suites, cases and experiments of Linewright
-//! 0.24.0 as benchmarks, tasks and benchmark runs (`docs/specs/benchmarks.md`),
-//! in the database and in the work directory. Its names are those of the
-//! releases on either side of it, whatever later releases call them.
+//! 0.24.0 as benchmarks, tasks and benchmark runs, in the database and in the
+//! work directory. Its names are those of the releases on either side of it,
+//! whatever later releases call them.
 
 use std::path::Path;
 

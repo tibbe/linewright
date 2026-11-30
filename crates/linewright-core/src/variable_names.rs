@@ -1,5 +1,4 @@
-//! A list of variable names, as a setting such as `session-pass-env` gives it
-//! (`docs/specs/operation.md`, "Configuration").
+//! A list of variable names, as a setting such as `session-pass-env` gives it.
 
 use crate::layer;
 

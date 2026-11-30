@@ -1,5 +1,5 @@
 //! Exporting a run, through the system: `lw export ID DIR` writes it as the
-//! output of a trial gives its run (`docs/specs/runs.md`, `lw export`).
+//! output of a trial gives its run.
 
 use std::path::Path;
 

@@ -1,6 +1,5 @@
-//! Which items Linewright manages (`GLOSSARY.md`, **Managed**), and for
-//! each its state and what its card says beyond it, or why Linewright
-//! leaves it alone.
+//! Which items Linewright manages, and for each its state and what its card
+//! says beyond it, or why Linewright leaves it alone.
 
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +48,7 @@ pub struct Managed {
     pub state: State,
     pub detail: Option<Detail>,
     /// Its tickets, if it is a tracking issue, which heads its lane and has
-    /// no card (`docs/specs/board.md`, Board).
+    /// no card.
     pub tickets: Option<Tickets>,
     pub waiting_for: Vec<Wait>,
 }
@@ -66,8 +65,7 @@ impl Managed {
         matches!(self.detail, Some(Detail::Ended { .. }))
     }
 
-    /// The column of its card (`docs/specs/board.md`, Board):
-    /// none for a tracking issue.
+    /// The column of its card: none for a tracking issue.
     pub fn column(&self) -> Option<Column> {
         match self.tickets {
             Some(_) => None,
@@ -185,7 +183,7 @@ pub enum Ended {
 }
 
 impl Ended {
-    /// How it ended, as a card in Done says (`docs/specs/board.md`, Cards).
+    /// How it ended, as a card in Done says.
     pub(crate) fn worded(self) -> Phrase {
         match self {
             Ended::ClosedIn(pull) => Phrase::from("closed in ").pull_request(pull),
@@ -245,8 +243,7 @@ pub enum IssueExclusion {
     /// It holds `label`, which asks for a person's work, and Linewright has
     /// not worked it.
     WaitsOnAPerson { label: StatusLabel },
-    /// It holds no status label, and has no state otherwise
-    /// (`docs/specs/repository.md`, State).
+    /// It holds no status label, and has no state otherwise.
     NoPipelineLabel,
 }
 
@@ -334,7 +331,7 @@ pub fn managed(view: &View, now: Timestamp) -> Vec<Managed> {
 
 /// [`classify`], with `waiting_for` what the decisions wait for on `held`.
 /// Linewright manages an item it has worked or that asks for its work,
-/// while the item has a state (`docs/specs/repository.md`, Managed items).
+/// while the item has a state.
 fn judge(
     view: &View,
     held: Held<'_>,
@@ -481,9 +478,8 @@ fn judge(
 }
 
 /// Open `issue`'s state, `state`, if Linewright manages it; otherwise why it
-/// leaves the issue alone (`docs/specs/repository.md`, Managed items): it
-/// has not worked the issue and the issue does not ask for its work, or the
-/// issue has no state.
+/// leaves the issue alone: it has not worked the issue and the issue does not
+/// ask for its work, or the issue has no state.
 fn managed_state(
     issue: &Issue,
     state: Option<State>,
@@ -541,10 +537,9 @@ fn open_issue_state(issue: &Issue, view: &View) -> (Option<State>, Option<Detail
     (state, detail)
 }
 
-/// How a closed issue Linewright worked ended (`docs/specs/board.md`, Board,
-/// Cards) and when it entered Done, from `merge`, the merge that made it done
-/// ([`done_by_merge`]), and `closing`: "closed in" names that pull request
-/// before the closer.
+/// How a closed issue Linewright worked ended and when it entered Done, from
+/// `merge`, the merge that made it done ([`done_by_merge`]), and `closing`:
+/// "closed in" names that pull request before the closer.
 fn issue_ended(merge: Option<Merge>, closing: IssueClosing) -> (Ended, Timestamp) {
     match merge {
         Some(merge) => (

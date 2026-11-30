@@ -122,8 +122,7 @@ const morphed = (tagName, attributes, attrName, newValue) => {
     );
 }
 
-/// `docs/specs/components.md`, Confirmation and Form dialog: a dialog that
-/// makes a thing closes once it is made, not as it is sent.
+/// A dialog that makes a thing closes once it is made, not as it is sent.
 #[test_log::test(tokio::test)]
 async fn going_ahead_closes_the_confirmation_but_not_a_making_dialog_and_turning_it_down_is_left_to_the_browser()
  {
@@ -716,16 +715,14 @@ async fn a_runs_duration_reads_its_two_largest_units_that_are_not_zero() {
     );
 }
 
-/// Stand-ins for a page with filters (`docs/specs/components.md`, Filters) and
-/// folds: `form` holds the fields `field(tagName, name,
-/// options)` makes, a select with `options` the values of its options,
-/// `fire(type, event)` sends an event to the listeners the script added,
-/// `event(target, more)` makes one, `fold(id, open)` puts a fold on the page
-/// in place of any with its id, and `source(id, values)` puts an element
-/// holding options of `values` there. `applied()` is each address the page
-/// took and each stream it restarted since it was last asked, or `-` for
-/// none, and `listed(select)` is its options' values, its chosen one marked
-/// `*`.
+/// Stand-ins for a page with filters and folds: `form` holds the fields
+/// `field(tagName, name, options)` makes, a select with `options` the values of
+/// its options, `fire(type, event)` sends an event to the listeners the script
+/// added, `event(target, more)` makes one, `fold(id, open)` puts a fold on the
+/// page in place of any with its id, and `source(id, values)` puts an element
+/// holding options of `values` there. `applied()` is each address the page took
+/// and each stream it restarted since it was last asked, or `-` for none, and
+/// `listed(select)` is its options' values, its chosen one marked `*`.
 const FILTERS: &str = r#"
 var listeners = {};
 function listen(type, listener) { (listeners[type] = listeners[type] || []).push(listener); }
@@ -883,9 +880,9 @@ async fn a_typed_filter_applies_on_enter_alone_with_the_others_set() {
     );
 }
 
-/// `docs/specs/components.md`, Table, Pages, Links: a page link applies
-/// to the address and the stream as a filter does, a link opened in a new tab
-/// is left to the browser, and changing a filter goes back to the first page.
+/// A page link applies to the address and the stream as a filter does, a link
+/// opened in a new tab is left to the browser, and changing a filter goes back
+/// to the first page.
 #[test_log::test(tokio::test)]
 async fn a_page_link_applies_to_the_address_and_the_stream_and_a_filter_then_drops_the_page() {
     let applied = applied_after_each(&[
@@ -949,10 +946,9 @@ function tabs() {
 }
 "#;
 
-/// `docs/specs/benchmarks.md`, Benchmark, Tabs, Addresses and Links: a tab
-/// opens in place, its panel shown and the other's hidden, and the address
-/// becomes its with no reload; one the reader opens elsewhere is left to the
-/// browser.
+/// A tab opens in place, its panel shown and the other's hidden, and the
+/// address becomes its with no reload; one the reader opens elsewhere is left
+/// to the browser.
 #[test_log::test(tokio::test)]
 async fn a_tab_opens_in_place_and_the_address_becomes_its() {
     let applied = applied_after_each(&[
@@ -976,8 +972,7 @@ async fn a_tab_opens_in_place_and_the_address_becomes_its() {
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark, Tabs, Links: a tab's link carries the
-/// pages a page link applied.
+/// A tab's link carries the pages a page link applied.
 #[test_log::test(tokio::test)]
 async fn a_page_link_carries_its_pages_into_the_tab_links() {
     let applied = applied_after_each(&[
@@ -1013,10 +1008,9 @@ steps.push(tabs());"#,
     );
 }
 
-/// `docs/specs/components.md`, Filters, Applying and Unset: a search the reader
-/// clears by its own button or by Escape, which fire `search` and no Enter,
-/// unsets its filter; a `search` the reader's Enter already applied applies
-/// nothing more.
+/// A search the reader clears by its own button or by Escape, which fire
+/// `search` and no Enter, unsets its filter; a `search` the reader's Enter
+/// already applied applies nothing more.
 #[test_log::test(tokio::test)]
 async fn a_search_cleared_by_its_button_unsets_its_filter_once() {
     let applied = applied_after_each(&[
@@ -1042,8 +1036,6 @@ async fn a_search_cleared_by_its_button_unsets_its_filter_once() {
     );
 }
 
-/// `docs/specs/board.md`, Filtering by person, The people, and
-/// `docs/specs/components.md`, Filters, Kept.
 #[test_log::test(tokio::test)]
 async fn a_select_takes_its_sources_options_after_a_message_and_keeps_its_choice() {
     let page = r#"
@@ -1077,7 +1069,6 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/components.md`, Filters: Opened and closed.
 #[test_log::test(tokio::test)]
 async fn a_fold_the_reader_opened_or_closed_stays_so_when_an_update_brings_it_back() {
     let page = r#"
@@ -1098,10 +1089,9 @@ fire("htmx:sse:after:message", { detail: { message: { id: "" } } });
     assert_eq!(folds, ["lane-1: true", "lane-2: false", "lane-3: true"]);
 }
 
-/// `docs/specs/components.md`, Form dialog, Done: a dialog that makes a thing
-/// closes once Linewright has made it, and opens again as it starts however it
-/// was closed, as the answer to the last thing made started it: Run's "Add
-/// task" offers the benchmark it made (`docs/specs/runs.md`, Run, Capturing).
+/// A dialog that makes a thing closes once Linewright has made it, and opens
+/// again as it starts however it was closed, as the answer to the last thing
+/// made started it: Run's "Add task" offers the benchmark it made.
 #[test_log::test(tokio::test)]
 async fn a_making_dialog_closes_once_made_and_opens_again_with_its_form_as_the_last_made_started_it()
  {
@@ -1154,8 +1144,7 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/components.md`, Edit dialog, and Form dialog, Done: a dialog
-/// that changes a thing opens holding the thing's values as the page's
+/// A dialog that changes a thing opens holding the thing's values as the page's
 /// stream last sent them, whatever the reader typed before, and once saved
 /// holds what was saved until the stream sends it.
 #[test_log::test(tokio::test)]
@@ -1221,12 +1210,11 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/components.md`, Form dialog, Required and A refusal: the
-/// browser's message for a making dialog's field it finds empty or of white
-/// space alone is "Required.", as the field's hint says, until the reader
-/// edits it or sends the form again; and editing a field Linewright refused
-/// drops the refusal, its hint saying again what it said before: "Required."
-/// for a required field, and nothing for an optional one.
+/// The browser's message for a making dialog's field it finds empty or of white
+/// space alone is "Required.", as the field's hint says, until the reader edits
+/// it or sends the form again; and editing a field Linewright refused drops the
+/// refusal, its hint saying again what it said before: "Required." for a
+/// required field, and nothing for an optional one.
 #[test_log::test(tokio::test)]
 async fn a_making_dialogs_field_reads_required_when_the_browser_finds_it_empty_and_drops_a_refusal_once_edited()
  {
@@ -1296,9 +1284,9 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/benchmarks.md`, New task: a "New" dialog starts afresh
-/// with the regions of the page's stream it holds as the stream last sent
-/// them, New task's run chosen as it starts and its name empty.
+/// A "New" dialog starts afresh with the regions of the page's stream it holds
+/// as the stream last sent them, New task's run chosen as it starts and its
+/// name empty.
 #[test_log::test(tokio::test)]
 async fn a_new_dialog_starts_afresh_keeping_its_regions_as_the_stream_last_sent_them() {
     let page = r#"
@@ -1362,11 +1350,9 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark run, The table: a row opens to the
-/// rows under it, and those to theirs, each staying as the reader left it
-/// through updates; `docs/specs/benchmarks.md`, Benchmark run, Opening in
-/// place, and `docs/specs/components.md`, Table, A row's buttons: only its
-/// chevron button opens it, and no other part of the row acts on a click.
+/// A row opens to the rows under it, and those to theirs, each staying as the
+/// reader left it through updates. Only its chevron button opens it, and no
+/// other part of the row acts on a click.
 #[test_log::test(tokio::test)]
 async fn a_fold_row_opens_to_its_rows_by_its_button_alone_and_stays_as_the_reader_left_it_through_updates()
  {
@@ -1433,9 +1419,9 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/runs.md`, Run, Capturing: "Benchmark name" is enabled while
-/// "New benchmark" is chosen alone, so that while it is hidden the browser
-/// neither checks nor sends it; another dialog's choice leaves it be.
+/// "Benchmark name" is enabled while "New benchmark" is chosen alone, so that
+/// while it is hidden the browser neither checks nor sends it; another dialog's
+/// choice leaves it be.
 #[test_log::test(tokio::test)]
 async fn choosing_new_benchmark_enables_the_benchmark_name_and_choosing_another_disables_it() {
     let page = r#"
@@ -1465,7 +1451,6 @@ steps.join("\n")
     assert_eq!(disabled, ["false", "true", "false", "false", "undefined"]);
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark: Adding a task.
 #[test_log::test(tokio::test)]
 async fn the_run_chosen_to_capture_stays_chosen_when_an_update_brings_new_runs() {
     let page = r#"
@@ -1498,9 +1483,8 @@ steps.join("\n")
     assert_eq!(chosen, ["1/implement-1", "1/implement-3"]);
 }
 
-/// `docs/specs/benchmarks.md`, New task, Fields, and
-/// `docs/specs/components.md`, Form dialog, A refusal: the name stays as the
-/// reader typed it through updates, and the run sent stays chosen.
+/// The name stays as the reader typed it through updates, and the run sent
+/// stays chosen.
 #[test_log::test(tokio::test)]
 async fn the_name_typed_stays_through_updates_and_the_run_sent_stays_chosen() {
     let page = r#"
@@ -1544,8 +1528,7 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Fields: the dialog counts
-/// its trials with the tasks the benchmark has as it opens.
+/// The dialog counts its trials with the tasks the benchmark has as it opens.
 #[test_log::test(tokio::test)]
 async fn opening_the_launch_counts_its_trials_with_the_benchmarks_tasks_as_the_stream_last_sent_them()
  {
@@ -1645,9 +1628,8 @@ const boxes = () => files.boxes.map((box) => {
 }).join(" | ");
 "#;
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Files of the brief: choosing
-/// a file opens a box for its text, which starts as the text a run of the
-/// stage used when the dialog opened. Choosing another closes the box the
+/// Choosing a file opens a box for its text, which starts as the text a run of
+/// the stage used when the dialog opened. Choosing another closes the box the
 /// last choice opened while its text is unchanged, so that a file the arrow
 /// keys pass opens no box.
 #[test_log::test(tokio::test)]
@@ -1687,10 +1669,9 @@ steps.join("\n")
     );
 }
 
-/// `docs/specs/benchmarks.md`, New benchmark run, Settings: a configuration
-/// that "Add a configuration" adds starts each setting, and what it started
-/// with, as a run of the stage used it when the dialog opened, not as the
-/// page drew it or as `serve` read it later.
+/// A configuration that "Add a configuration" adds starts each setting, and
+/// what it started with, as a run of the stage used it when the dialog opened,
+/// not as the page drew it or as `serve` read it later.
 #[test_log::test(tokio::test)]
 async fn an_added_configuration_starts_its_settings_as_the_stage_used_them_when_the_dialog_opened()
 {
@@ -1753,8 +1734,7 @@ held[0].fields.map((field) => `${field.name}=${field.value}`).join(" ")
     );
 }
 
-/// `docs/specs/shell.md`, Navigation, Expanding and collapsing and Remembered:
-/// the foot button collapses the sidebar to the rail and expands it again at
+/// The foot button collapses the sidebar to the rail and expands it again at
 /// once, naming what it does next, and posts each choice to the URL it holds
 /// for the server to remember, once the one before is answered, without writing
 /// a cookie itself.
@@ -1817,8 +1797,7 @@ var click = () => {
     );
 }
 
-/// `docs/specs/access.md`, Signing in, An open screen: the page loads again,
-/// rather than saying it lost `serve` as its stream ends.
+/// The page loads again, rather than saying it lost `serve` as its stream ends.
 #[test_log::test(tokio::test)]
 async fn a_page_whose_stream_says_its_browser_signed_out_loads_again() {
     let page = r#"

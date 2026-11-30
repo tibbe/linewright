@@ -1747,7 +1747,6 @@ fn transcript_of(dir: &Path) -> transcript::Session {
     transcript::parse(&record, transcript::Written::Whole)
 }
 
-/// `docs/specs/runs.md`, Usage limit, Waiting.
 #[test_log::test(tokio::test)]
 async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -1773,7 +1772,6 @@ async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on
     assert_eq!(the_ended_wait(&session).until, Some(resets_at));
 }
 
-/// `docs/specs/runs.md`, Holds.
 #[test_log::test(tokio::test)]
 async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
     let dir = tempfile::tempdir().unwrap();
@@ -1815,7 +1813,6 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
     assert_eq!(after, None);
 }
 
-/// `docs/specs/runs.md`, Usage limit, The session timeout.
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
     let dir = tempfile::tempdir().unwrap();
@@ -1840,7 +1837,6 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
     assert!(counted < Duration::from_secs(2), "{counted:?}");
 }
 
-/// `docs/specs/runs.md`, Transcripts, Waits for the usage limit.
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_comes_before_the_thought_that_waited() {
     let dir = tempfile::tempdir().unwrap();
@@ -1874,7 +1870,6 @@ async fn a_wait_in_its_turn_comes_before_the_thought_that_waited() {
     );
 }
 
-/// `docs/specs/runs.md`, Usage limit, No reset time.
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_waits() {
     let dir = tempfile::tempdir().unwrap();
@@ -1898,8 +1893,7 @@ async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_wait
     assert_eq!(the_ended_wait(&transcript_of(dir.path())).until, None);
 }
 
-/// `docs/specs/runs.md`, Usage limit, Waiting: the limit lifted, so a later
-/// failure is not the usage limit.
+/// The limit lifted, so a later failure is not the usage limit.
 #[test_log::test(tokio::test)]
 async fn a_turn_that_carried_on_from_the_usage_limit_and_then_failed_is_not_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -1949,7 +1943,6 @@ fn retried() -> Value {
     json!({"type": "system", "subtype": "api_retry", "retry_delay_ms": 30_000, "error": "rate_limit"})
 }
 
-/// `docs/specs/runs.md`, Usage limit, The reset time.
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_takes_the_reset_time_the_harness_stated_last() {
     let dir = tempfile::tempdir().unwrap();
@@ -1972,7 +1965,6 @@ async fn a_wait_in_its_turn_takes_the_reset_time_the_harness_stated_last() {
     assert_eq!(untils, [Some(later)]);
 }
 
-/// `docs/specs/runs.md`, Usage limit, A turn the harness ends.
 #[test_log::test(tokio::test)]
 async fn a_turn_the_harness_ends_after_waiting_in_it_is_refused_for_the_usage_limit() {
     let dir = tempfile::tempdir().unwrap();
@@ -1992,8 +1984,8 @@ async fn a_turn_the_harness_ends_after_waiting_in_it_is_refused_for_the_usage_li
     assert_eq!(transcript_of(dir.path()).waits.len(), 1);
 }
 
-/// `docs/specs/runs.md`, Usage limit, Waiting: the harness went on past the
-/// refusal, so a later failure is not the usage limit.
+/// The harness went on past the refusal, so a later failure is not the usage
+/// limit.
 #[test_log::test(tokio::test)]
 async fn a_turn_that_went_on_past_a_refusal_and_then_failed_is_not_refused() {
     let dir = tempfile::tempdir().unwrap();

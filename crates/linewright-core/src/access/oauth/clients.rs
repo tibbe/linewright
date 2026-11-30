@@ -1,6 +1,5 @@
-//! The clients Linewright knows (`docs/specs/access.md`, The authorization
-//! server, Clients): those it registered, and those whose metadata document
-//! it fetched, kept for as long as the document stays fresh.
+//! The clients Linewright knows: those it registered, and those whose metadata
+//! document it fetched, kept for as long as the document stays fresh.
 
 use anyhow::Context as _;
 use hyper_util::client::proxy::matcher::Matcher;
@@ -46,8 +45,7 @@ impl Registration {
     }
 }
 
-/// What a client ID names (`docs/specs/access.md`, Authorization error,
-/// The message).
+/// What a client ID names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
     /// The client Linewright knows by it.

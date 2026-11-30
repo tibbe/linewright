@@ -1,6 +1,5 @@
-//! Who is asking, and what they may do (`docs/specs/access.md`, Roles): the
-//! access levels and roles, the caller a request resolves to, and the permit
-//! that every action needs.
+//! Who is asking, and what they may do: the access levels and roles, the caller
+//! a request resolves to, and the permit that every action needs.
 
 pub mod oauth;
 pub mod people;
@@ -14,8 +13,7 @@ use std::marker::PhantomData;
 
 use people::{PersonId, State};
 
-/// An access level (`docs/specs/access.md`, Roles), each including the
-/// ones before it.
+/// An access level, each including the ones before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Read,
@@ -40,7 +38,7 @@ impl fmt::Display for Level {
     }
 }
 
-/// A person's role (`docs/specs/access.md`, Roles), by its name.
+/// A person's role, by its name.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
@@ -81,7 +79,7 @@ impl Role {
 }
 
 /// Who a request is from: an enabled person, with the role they have at
-/// the time of the request (`docs/specs/access.md`, Roles, At each request).
+/// the time of the request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {
     person: people::Person,
@@ -102,7 +100,7 @@ impl Caller {
     }
 
     /// Whether its role reaches `level`, such as for whether a screen shows
-    /// a button (`docs/specs/access.md`, Actions).
+    /// a button.
     pub fn can(&self, level: Level) -> bool {
         self.role().level() >= level
     }
@@ -122,7 +120,7 @@ impl Caller {
 }
 
 /// The refusal of an action whose access level the caller's role does not
-/// reach (`docs/specs/access.md`, Actions, An access level that is too low).
+/// reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("This needs the {0} access level.")]
 pub struct NeedsLevel(pub Level);
@@ -157,9 +155,7 @@ impl<L> Permit<L, Person> {
 }
 
 impl<L: LevelMarker> Permit<L, Operator> {
-    /// The operator's permit, which is of every level
-    /// (`docs/specs/access.md`, Out of scope: who can open the socket can use
-    /// the commands).
+    /// The operator's permit, which is of every level.
     pub(crate) fn operator() -> Permit<L, Operator> {
         Permit {
             holder: Operator,
@@ -170,7 +166,7 @@ impl<L: LevelMarker> Permit<L, Operator> {
 
 /// Who holds a [`Permit`].
 pub trait Holder: sealed::SealedHolder {
-    /// Who they are in the log (`docs/specs/access.md`, Actions, Logged).
+    /// Who they are in the log.
     fn logged(&self) -> Logged;
 }
 
@@ -277,8 +273,7 @@ mod tests {
         Caller::of(people::tests::person(1, role, State::Enabled)).unwrap()
     }
 
-    /// `docs/specs/access.md`, Roles: each level includes the ones above it
-    /// in the table.
+    /// Each level includes the ones above it in the table.
     #[test_log::test]
     fn a_role_permits_its_own_level_and_the_ones_above_it_in_the_table() {
         let viewer = caller(Role::Viewer);
@@ -307,7 +302,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/access.md`, Actions, An access level that is too low.
     #[test_log::test]
     fn a_refusal_names_the_level_it_needs() {
         let refused = caller(Role::Viewer).permit::<Act>().unwrap_err();
@@ -331,8 +325,7 @@ mod tests {
         assert_eq!(read_directly.caller(), &manager);
     }
 
-    /// `docs/specs/access.md`, People, State: a disabled person asks
-    /// nothing.
+    /// A disabled person asks nothing.
     #[test_log::test]
     fn a_disabled_person_is_no_caller() {
         let disabled = people::tests::person(1, Role::Manager, State::Disabled);

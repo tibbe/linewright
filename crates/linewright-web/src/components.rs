@@ -1,6 +1,6 @@
-//! Linewright's own components of the web UI (`docs/specs/components.md`).
-//! Each is a `Template` that is `HtmlSafe`, drawn in a template with
-//! `{{ … }}` and from Rust with [`html::rendered`](super::html::rendered).
+//! Linewright's own components of the web UI. Each is a `Template` that is
+//! `HtmlSafe`, drawn in a template with `{{ … }}` and from Rust with
+//! [`html::rendered`](super::html::rendered).
 
 use std::fmt;
 
@@ -28,8 +28,8 @@ impl fmt::Display for HeadingLevel {
     }
 }
 
-/// A card's `card-title`. A card with icon has its icon first
-/// (`docs/specs/components.md`, Card with icon); every other card has none.
+/// A card's `card-title`. A card with icon has its icon first; every other card
+/// has none.
 #[derive(Template)]
 #[template(
     source = r#"<{{ level }} class="card-title">{% if let Some(icon) = icon %}{{ icon.svg() }}{% endif %}{{ name }}</{{ level }}>"#,
@@ -56,11 +56,10 @@ impl CardTitle {
     }
 }
 
-/// A status's badge (`docs/specs/components.md`, Status badge): the badge of
-/// the spec's table, `badge-sm`, holding the status's icon, then `word`, so
-/// that it is never told by colour alone. Paused's is a paused badge
-/// (`docs/specs/components.md`, Status badge). It is of class `tone`, which
-/// a badge that is no status's is not.
+/// A status's badge: the badge of the spec's table, `badge-sm`, holding the
+/// status's icon, then `word`, so that it is never told by colour alone.
+/// Paused's is a paused badge. It is of class `tone`, which a badge that is no
+/// status's is not.
 #[derive(Template)]
 #[template(
     source = r#"<span class="tone {{ status.badge() }} badge-sm">{{ crate::icons::status_icon(status).svg(crate::icons::IconSize::Badge) }}<span>{{ word }}</span></span>"#,
@@ -87,9 +86,8 @@ impl<'a> StatusBadge<'a> {
     }
 }
 
-/// A status in a transcript's entry (`docs/specs/components.md`,
-/// Transcript, A status in an entry): the status's icon, `size-[1em]`, in
-/// its colour, then `word`, `gap-1` apart, on the line's baseline.
+/// A status in a transcript's entry: the status's icon, `size-[1em]`, in its
+/// colour, then `word`, `gap-1` apart, on the line's baseline.
 #[derive(Template)]
 #[template(
     source = r#"<span class="inline-flex items-baseline gap-1">{{ self.icon() }}<span>{{ word }}</span></span>"#,
@@ -117,7 +115,6 @@ mod tests {
     use super::super::html;
     use super::*;
 
-    /// `docs/specs/components.md`, Status badge.
     #[test_log::test]
     fn a_status_badge_is_its_statuss_small_badge_with_its_icon_first() {
         let done = html::rendered(&StatusBadge::of(&Status::Done, "done")).to_string();
@@ -142,7 +139,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/components.md`, Transcript, A status in an entry.
     #[test_log::test]
     fn a_status_in_an_entry_is_its_icon_in_its_colour_then_its_word_gap_1_apart() {
         let running = html::rendered(&EntryStatus {

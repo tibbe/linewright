@@ -22,7 +22,7 @@ use crate::workflow_run::{AttemptId, CompletedAttempt};
 
 /// A [`Store`] that keeps each write made through it as plain files under
 /// its output, in the order of the calls, and answers every read from the
-/// store it wraps (`docs/specs/benchmarks.md`, The output of a trial).
+/// store it wraps.
 ///
 /// Each write is kept as `writes/NNNN-<kind>.json`, numbered from `0001`,
 /// holding its fields, with the Markdown it carries, if any, beside it as

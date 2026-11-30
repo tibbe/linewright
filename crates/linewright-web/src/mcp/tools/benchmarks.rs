@@ -1,6 +1,6 @@
-//! The tools that change benchmarks, their tasks and their benchmark runs
-//! (`docs/specs/benchmarks.md`, Screens), each returning what it made,
-//! changed or removed, with the names that `--json` gives its facts.
+//! The tools that change benchmarks, their tasks and their benchmark runs, each
+//! returning what it made, changed or removed, with the names that `--json`
+//! gives its facts.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -97,8 +97,7 @@ async fn shown_task(
     }
 }
 
-/// Capture a run as a task, into a benchmark of its stage or a new one
-/// (`docs/specs/benchmarks.md`, Capturing).
+/// Capture a run as a task, into a benchmark of its stage or a new one.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct AddTask {
@@ -148,7 +147,7 @@ impl Tool for AddTask {
     }
 }
 
-/// Make a benchmark (`docs/specs/benchmarks.md`, New benchmark).
+/// Make a benchmark.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct CreateBenchmark {
@@ -181,7 +180,7 @@ impl Tool for CreateBenchmark {
     }
 }
 
-/// Change a benchmark's name (`docs/specs/benchmarks.md`, Edit benchmark).
+/// Change a benchmark's name.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct EditBenchmark {
@@ -223,8 +222,7 @@ impl Tool for EditBenchmark {
     }
 }
 
-/// Change a task's name and criteria (`docs/specs/benchmarks.md`, Edit
-/// task).
+/// Change a task's name and criteria.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct EditTask {
@@ -279,8 +277,7 @@ pub(super) struct RemovedOut {
     name: Name,
 }
 
-/// Remove a task and its directory (`docs/specs/benchmarks.md`, Remove
-/// task).
+/// Remove a task and its directory.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct RemoveTask {
@@ -313,8 +310,7 @@ impl Tool for RemoveTask {
     }
 }
 
-/// A configuration but `as-is` of a benchmark run to launch
-/// (`docs/specs/benchmarks.md`, New benchmark run, Configurations).
+/// A configuration but `as-is` of a benchmark run to launch.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ConfigurationIn {
@@ -344,7 +340,7 @@ pub(super) struct LaunchedOut {
 }
 
 /// Launch a benchmark run on a benchmark, with `as-is` and the
-/// configurations given (`docs/specs/benchmarks.md`, New benchmark run).
+/// configurations given.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct RunBenchmark {
@@ -427,8 +423,7 @@ pub(super) struct ConfigurationOut {
     name: Name,
 }
 
-/// Change the name of a configuration of a benchmark run
-/// (`docs/specs/benchmarks.md`, Edit configuration).
+/// Change the name of a configuration of a benchmark run.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct EditConfiguration {
@@ -535,8 +530,7 @@ impl CancelledOut {
     }
 }
 
-/// Cancel a benchmark run, stopping its running trials and scorers
-/// (`docs/specs/benchmarks.md`, Cancel benchmark run).
+/// Cancel a benchmark run, stopping its running trials and scorers.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct CancelBenchmarkRun {

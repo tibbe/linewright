@@ -1,5 +1,4 @@
-//! The CLI's layout of a transcript (`docs/specs/runs.md`, `lw logs`): its
-//! lines, as text and as JSON.
+//! The CLI's layout of a transcript: its lines, as text and as JSON.
 
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
@@ -163,8 +162,7 @@ pub(crate) enum EntryLine {
     Clone(CloneLine),
     Maintenance(SessionMaintenanceLine),
     /// A wait for the usage limit that has ended, and how long it lasted,
-    /// where that is known (`docs/specs/runs.md`, Transcripts, Waits for the
-    /// usage limit).
+    /// where that is known.
     Waited {
         duration_seconds: Option<f64>,
     },
@@ -192,8 +190,7 @@ pub(crate) enum ThoughtInFull {
 }
 
 /// How long a thought or a turn went on, where that is known, and whether
-/// what it is of was cut short (`docs/specs/runs.md`, Transcripts,
-/// Cut short).
+/// what it is of was cut short.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(crate) struct Span {
     pub(crate) duration_seconds: Option<f64>,
@@ -282,8 +279,7 @@ pub(crate) struct CloneLine {
 }
 
 /// A clone line as JSON: both null while the clone is being made or once it
-/// was interrupted, and the error null when it was made
-/// (`docs/specs/runs.md`, `lw logs`, The clone).
+/// was interrupted, and the error null when it was made.
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 struct CloneFields {
     duration_seconds: Option<f64>,
@@ -346,8 +342,7 @@ pub(crate) struct SessionMaintenanceLine {
 }
 
 /// A maintenance line as JSON: what it holds once the command has ended is null
-/// until then, and once it was interrupted (`docs/specs/runs.md`, `lw logs`,
-/// Running in JSON).
+/// until then, and once it was interrupted.
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 struct MaintenanceFields {
     command: String,
@@ -481,8 +476,8 @@ impl ToolLine {
 
 /// A tool line as JSON: `error`, and in full `result`, `content` and
 /// `details`, are null while the call runs, and `content` and `details`
-/// also when it returned none (`docs/specs/runs.md`, `lw logs`, Running in
-/// JSON). A compact line has none of the keys only a line in full has.
+/// also when it returned none. A compact line has none of the keys only a line
+/// in full has.
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 struct ToolFields {
     tool_use_id: String,
@@ -657,11 +652,10 @@ impl TryFrom<ToolFields> for ToolLine {
 /// Whose view of a transcript its lines are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reader {
-    /// `logs` (`docs/specs/runs.md`, `lw logs`).
+    /// `logs`.
     Logs,
     /// Run, which shows the brief as its first line, and nothing that the
-    /// agent was told besides its prompts (`docs/specs/runs.md`, Run, Views
-    /// and Prompts).
+    /// agent was told besides its prompts.
     Run,
 }
 
@@ -1333,8 +1327,7 @@ pub fn json_lines(transcript: &Transcript, verbosity: Verbosity) -> String {
 
 /// `line` as `logs --json` gives it, ending in a newline, following the
 /// agent's own JSON output: none of a turn's "worked for" line, and of a
-/// thought only its text, in full, where its record holds any
-/// (`docs/specs/runs.md`, `lw logs`, The transcripts).
+/// thought only its text, in full, where its record holds any.
 pub fn json_line(line: &Line) -> Option<String> {
     let json = match line {
         Line::Entry(stamped) => match &stamped.what {

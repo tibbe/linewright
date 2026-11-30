@@ -1,6 +1,5 @@
 //! The environment on the server page, and the hold while there is none or
-//! its latest build failed (`docs/specs/operation.md`, Server, and
-//! `docs/specs/shell.md`, Notices).
+//! its latest build failed.
 
 use super::frame::{holds, server_facts};
 use super::*;

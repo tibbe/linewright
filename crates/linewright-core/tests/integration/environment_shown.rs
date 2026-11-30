@@ -1,6 +1,5 @@
 //! Showing and rebuilding the environment: `environment`, `environment
-//! rebuild`, `status` and the server page (`docs/specs/sessions.md`, `lw
-//! environment`, and `docs/specs/sessions.md`, Building).
+//! rebuild`, `status` and the server page.
 
 use std::path::Path;
 use std::sync::Arc;

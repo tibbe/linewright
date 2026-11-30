@@ -1,5 +1,4 @@
-//! Who is party to an item (`GLOSSARY.md`, **Party**;
-//! `docs/specs/board.md`, Filtering by person).
+//! Who is party to an item.
 
 use std::collections::BTreeSet;
 

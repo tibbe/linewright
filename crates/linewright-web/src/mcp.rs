@@ -1,6 +1,6 @@
-//! The MCP server (`docs/specs/access.md`, The MCP server): a tool for each
-//! action, served at `/mcp` over Streamable HTTP to the clients that act
-//! as a person with an access token of the authorization server.
+//! The MCP server: a tool for each action, served at `/mcp` over Streamable
+//! HTTP to the clients that act as a person with an access token of the
+//! authorization server.
 //! <https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http>
 
 mod gate;

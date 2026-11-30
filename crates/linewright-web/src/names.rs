@@ -1,7 +1,5 @@
 //! How a page names the items of its phrases: by their title and number
-//! where Linewright knows the title (`docs/specs/board.md`, Item, Items in
-//! Waiting for and in what keeps #N out), and in a card's line by number
-//! alone (`docs/specs/board.md`, Cards, Its line).
+//! where Linewright knows the title, and in a card's line by number alone.
 
 use linewright_core::domain::{ItemKind, Number, Snapshot};
 

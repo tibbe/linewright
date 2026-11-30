@@ -9,7 +9,7 @@ use crate::prompts::{self, OwnTemplates, Readers, Templates};
 use crate::store::Blob;
 
 /// The brief a session is sent: its templates and its plugin, each file
-/// from the first layer that has it (docs/specs/operation.md, "Briefs").
+/// from the first layer that has it.
 #[derive(Clone, Debug)]
 pub struct Briefs {
     pub templates: Templates,
@@ -151,8 +151,7 @@ fn readers(path: &str) -> Option<Readers> {
 impl BriefLayer {
     /// The layer holding `files`, each by its path under the layer's root,
     /// and those of them it cannot use: a file that a layer may not hold, or
-    /// one that cannot be read as text. A file is skipped when it is hidden
-    /// (docs/specs/operation.md, "Briefs").
+    /// one that cannot be read as text. A file is skipped when it is hidden.
     pub fn parse(
         layer: Layer,
         files: impl IntoIterator<Item = (String, Blob)>,

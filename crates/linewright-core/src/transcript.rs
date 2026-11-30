@@ -1,6 +1,5 @@
-//! A run's transcripts (`docs/specs/runs.md`, Transcripts): its
-//! sessions' records, read into what they say and followed as they grow,
-//! for each place to lay out its own way.
+//! A run's transcripts: its sessions' records, read into what they say and
+//! followed as they grow, for each place to lay out its own way.
 
 pub mod lines;
 
@@ -38,8 +37,8 @@ pub const MAINTENANCE_OUTPUT: &str = "setup.log";
 /// [`OUTPUT`].
 const MAINTENANCE_RECORD: &str = "setup.json";
 
-/// How a session's maintenance command ran (`docs/specs/runs.md`, Maintenance), as a
-/// session recorded before its start and end were events kept it.
+/// How a session's maintenance command ran, as a session recorded before its
+/// start and end were events kept it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaintenanceRecord {
     pub command: String,
@@ -51,8 +50,7 @@ pub struct MaintenanceRecord {
 pub use crate::bash_command::Status as MaintenanceStatus;
 
 impl MaintenanceStatus {
-    /// Whether the command failed (`docs/specs/runs.md`, Transcripts,
-    /// Maintenance): a cancelled one did not.
+    /// Whether the command failed: a cancelled one did not.
     pub fn failed(self) -> bool {
         !matches!(
             self,
@@ -70,8 +68,7 @@ impl MaintenanceStatus {
     }
 }
 
-/// A session's maintenance command, its first entry
-/// (`docs/specs/runs.md`, Transcripts, Maintenance).
+/// A session's maintenance command, its first entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Maintenance {
     /// Redacted.
@@ -110,8 +107,7 @@ impl Maintenance {
     }
 }
 
-/// How far an entry that runs has run (`docs/specs/runs.md`, Transcripts,
-/// Running).
+/// How far an entry that runs has run.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Course<T> {
@@ -177,8 +173,8 @@ pub const RUNNING: &str = "running";
 /// The account of an entry its session ended first.
 pub const INTERRUPTED: &str = "interrupted";
 
-/// How long an entry that runs ran (`docs/specs/runs.md`, Transcripts,
-/// Running), each where the times it is told from are known.
+/// How long an entry that runs ran, each where the times it is told from are
+/// known.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lasted {
     /// It still runs, as long as since `since`: its start moved on by how
@@ -228,7 +224,7 @@ pub struct MaintenanceEnded {
 
 impl MaintenanceEnded {
     /// Whether its output shows from the start: in `full`, or when it
-    /// failed (`docs/specs/runs.md`, Transcripts, Maintenance).
+    /// failed.
     pub fn output_shown(&self, full: bool) -> bool {
         full || self.status.failed()
     }
@@ -287,8 +283,7 @@ fn says_maintenance_ended(line: &str) -> bool {
     )
 }
 
-/// The making of a session's clone, its first entry
-/// (`docs/specs/runs.md`, Transcripts, The clone).
+/// The making of a session's clone, its first entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionClone {
     /// When it started being made.
@@ -561,7 +556,7 @@ impl End {
     }
 }
 
-/// A session's wait for the usage limit (`docs/specs/runs.md`, Usage limit).
+/// A session's wait for the usage limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wait {
     pub at: Timestamp,
@@ -571,8 +566,7 @@ pub struct Wait {
     pub place: WaitPlace,
 }
 
-/// Where a wait for the usage limit is among its session's entries
-/// (`docs/specs/runs.md`, Transcripts, Waits for the usage limit).
+/// Where a wait for the usage limit is among its session's entries.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WaitPlace {
@@ -727,7 +721,7 @@ impl Session {
     }
     /// How long its `turn`th turn, from 0, took, once it has ended: from its
     /// start to the latest time of its entries or, where its session ended
-    /// first, to that end (`docs/specs/runs.md`, Transcripts, A turn's length).
+    /// first, to that end.
     pub fn worked_for(&self, n: usize) -> Option<Lasted> {
         let turn = &self.turns[n];
         let to = match turn.end {
@@ -751,7 +745,7 @@ impl Session {
 
     /// How long its last turn has gone on so far, leaving out its waits for
     /// the usage limit, while it goes on and when it started is
-    /// known (`docs/specs/runs.md`, Run, Working).
+    /// known.
     pub fn turn_so_far(&self) -> Option<SessionLasted> {
         let turn = self
             .turns
@@ -761,8 +755,7 @@ impl Session {
     }
 
     /// How long it has run so far, leaving out its waits for the usage
-    /// limit, unless when it started is not known
-    /// (`docs/specs/runs.md`, Run, A session's heading).
+    /// limit, unless when it started is not known.
     pub fn lasted_so_far(&self) -> Option<SessionLasted> {
         self.started_at.map(|start| self.lasted_from(start))
     }
@@ -804,8 +797,7 @@ impl Session {
 
     /// What it does, as its last line says, while it goes on: waiting for
     /// the usage limit, in a turn or between turns, or else working in a
-    /// turn while no entry runs (`docs/specs/components.md`, Transcript,
-    /// Working).
+    /// turn while no entry runs.
     pub fn working(&self) -> Option<Working> {
         if self.end != End::Going {
             return None;
@@ -893,8 +885,7 @@ impl Session {
     }
 }
 
-/// What a session that goes on does, as its last line says
-/// (`docs/specs/components.md`, Transcript, Working).
+/// What a session that goes on does, as its last line says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Working {
     /// It waits for the usage limit, `until` the reset time stated last, if
@@ -1019,8 +1010,7 @@ impl What {
     }
 }
 
-/// Where the agent thought before what it did next
-/// (`docs/specs/runs.md`, Transcripts, Thinking).
+/// Where the agent thought before what it did next.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Thought {
     pub held: Held,

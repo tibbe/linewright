@@ -1,6 +1,5 @@
 //! What a trial changes: files of the brief and settings of the sessions
-//! of its run, over every other layer (`docs/specs/benchmarks.md`,
-//! Configurations).
+//! of its run, over every other layer.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

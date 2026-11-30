@@ -1,6 +1,6 @@
-//! The item page's facts about #N (`docs/specs/board.md`, Item): its state and
-//! its card, what Linewright waits for and the items it relates to, from what
-//! `explain` answers of it, the view it answered from and that view's board.
+//! The item page's facts about #N: its state and its card, what Linewright
+//! waits for and the items it relates to, from what `explain` answers of it,
+//! the view it answered from and that view's board.
 
 use crate::board::{self, Board, Card, CardStatus, Column, Lane, LaneHeading};
 use crate::domain::{
@@ -31,7 +31,7 @@ pub struct ItemFacts {
     pub closes: Vec<Related>,
 }
 
-/// The State fact (`docs/specs/board.md`, Item).
+/// The State fact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StateFact {
     /// Its state, and its card and the card's column, on the board or off
@@ -55,8 +55,7 @@ pub enum StateFact {
     },
 }
 
-/// An item a fact lists (`docs/specs/board.md`, Item,
-/// Related items).
+/// An item a fact lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Related {
     /// An item shown as its card is, with its card status; or a tracking

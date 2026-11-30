@@ -1,29 +1,23 @@
 /**
- * The web UI's script (docs/specs/shell.md, Lost `serve`;
- * docs/specs/design_system.md, Screens, Live): it says since when the page
- * lost `serve`, loads the page again once its browser no longer signs
- * anyone in (docs/specs/access.md, Signing in, An open screen), shows times
- * and durations in the page's language and the reader's time zone, keeping
- * them up, keeps a run's transcript at its latest
- * entry while the reader is there, opens and closes fold rows by their
- * buttons, keeps each fold, fold row and confirmation as the reader opened or
- * closed it through updates, closes a confirmation as it goes ahead and a
- * dialog that makes a thing once it is made, starts such a dialog's form
- * afresh as it closes, as the answer to the last thing made started it, but
- * for the regions of the stream it holds, and a dialog that changes a thing
- * holding its values as the stream last sent them, says "Required." of such a dialog's
- * field the browser finds empty and drops Linewright's refusal of one the
- * reader edits,
- * keeps the options of the page's filters up and
- * applies the filters as they are chosen and a table's page links
- * (docs/specs/components.md, Table, Pages, Links) as a filter, but for a link
- * the reader opens elsewhere, opens a tab in place at its address, fills in a
- * capture's name for the
- * run chosen and keeps that run chosen through updates, enables a capture's
- * new benchmark's name while it is chosen, adds and removes
- * New benchmark run's configurations, opens the boxes of the files of the brief
- * they give and counts their trials, collapses and expands the navigation,
- * and shows the page's tooltip.
+ * The web UI's script: it says since when the page lost `serve`, loads the page
+ * again once its browser no longer signs anyone in, shows times and durations
+ * in the page's language and the reader's time zone, keeping them up, keeps a
+ * run's transcript at its latest entry while the reader is there, opens and
+ * closes fold rows by their buttons, keeps each fold, fold row and confirmation
+ * as the reader opened or closed it through updates, closes a confirmation as
+ * it goes ahead and a dialog that makes a thing once it is made, starts such a
+ * dialog's form afresh as it closes, as the answer to the last thing made
+ * started it, but for the regions of the stream it holds, and a dialog that
+ * changes a thing holding its values as the stream last sent them, says
+ * "Required." of such a dialog's field the browser finds empty and drops
+ * Linewright's refusal of one the reader edits, keeps the options of the page's
+ * filters up and applies the filters as they are chosen and a table's page
+ * links as a filter, but for a link the reader opens elsewhere, opens a tab in
+ * place at its address, fills in a capture's name for the run chosen and keeps
+ * that run chosen through updates, enables a capture's new benchmark's name
+ * while it is chosen, adds and removes New benchmark run's configurations,
+ * opens the boxes of the files of the brief they give and counts their trials,
+ * collapses and expands the navigation, and shows the page's tooltip.
  */
 (() => {
   "use strict";
@@ -170,9 +164,8 @@
   );
 
   /**
-   * Closes a confirmation as the reader goes ahead
-   * (docs/specs/components.md, Confirmation), so that it sends its request
-   * once.
+   * Closes a confirmation as the reader goes ahead, so that it sends its
+   * request once.
    */
   document.addEventListener("submit", (event) => {
     const form = event.target;
@@ -182,7 +175,7 @@
 
   /**
    * Keeps the run a capture sent chosen, as the reader chose it, through the
-   * updates after a refusal (docs/specs/components.md, Form dialog, A refusal).
+   * updates after a refusal.
    */
   document.addEventListener("submit", (event) => {
     for (const select of event.target?.querySelectorAll?.("select[name=run]") ?? []) {
@@ -191,9 +184,8 @@
   });
 
   /**
-   * Whether `form` is a dialog's that makes a thing
-   * (docs/specs/components.md, Form dialog, A refusal), which answers into
-   * itself and stays open on a refusal.
+   * Whether `form` is a dialog's that makes a thing, which answers into itself
+   * and stays open on a refusal.
    */
   const isNewForm = (form) => form.hasAttribute?.("data-new") ?? false;
 
@@ -208,7 +200,7 @@
   /**
    * Keeps what the form of `dialog`, if it is a making dialog's, holds as it
    * starts, for a dialog that a stream drew after the page loaded, such as
-   * Edit person on a row People gained (docs/specs/access.md, People).
+   * Edit person on a row People gained.
    */
   function registerBlank(dialog) {
     const form = dialog?.querySelector?.("form[data-new]");
@@ -218,9 +210,9 @@
   /**
    * Starts the form of `dialog`, if it is a making dialog's, as it starts,
    * but for the regions of the page's stream it holds, which stay as the
-   * stream last sent them (docs/specs/benchmarks.md, New task): its run is
-   * chosen as it starts, the first, and the fields of a dialog that changes
-   * a thing hold its values as the stream last sent them.
+   * stream last sent them: its run is chosen as it starts, the first, and the
+   * fields of a dialog that changes a thing hold its values as the stream last
+   * sent them.
    */
   function startAfresh(dialog) {
     const form = dialog?.querySelector?.("form[data-new]");
@@ -236,9 +228,9 @@
   }
 
   /**
-   * The values of a dialog that changes a thing (docs/specs/components.md, Edit
-   * dialog), the element of the page's stream its form's `data-values`
-   * names, which holds each field's value as `data-` and the field's name.
+   * The values of a dialog that changes a thing, the element of the page's
+   * stream its form's `data-values` names, which holds each field's value as
+   * `data-` and the field's name.
    */
   const valuesOf = (form) => document.getElementById(form.getAttribute?.("data-values") || "");
 
@@ -287,10 +279,9 @@
   });
 
   /**
-   * The hint of `field`, if it is a making dialog's field
-   * (docs/specs/components.md, Form dialog, A field and A refusal), drawn by
-   * the `field` macro: its `validator-hint`, whose `data-unrefused-hint` is
-   * what it says while Linewright has not refused the field.
+   * The hint of `field`, if it is a making dialog's field, drawn by the `field`
+   * macro: its `validator-hint`, whose `data-unrefused-hint` is what it says
+   * while Linewright has not refused the field.
    */
   function hintOf(field) {
     if (!field?.closest?.("form[data-new]")) return null;
@@ -299,8 +290,7 @@
 
   /**
    * Gives a making dialog's field that the browser finds empty or of white
-   * space alone the message "Required.", as its hint says
-   * (docs/specs/components.md, Form dialog, Required). `invalid` does not
+   * space alone the message "Required.", as its hint says. `invalid` does not
    * bubble:
    * https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#statically-validate-the-constraints
    */
@@ -332,8 +322,7 @@
 
   /**
    * Drops Linewright's refusal of a making dialog's field once the reader
-   * edits it (docs/specs/components.md, Form dialog, A refusal), its hint
-   * saying again what it says of a field not refused.
+   * edits it, its hint saying again what it says of a field not refused.
    */
   document.addEventListener("input", (event) => {
     const field = event.target;
@@ -370,8 +359,7 @@
 
   /**
    * Opens or closes a fold row on a click on its button, the one part of the
-   * row that opens it (docs/specs/benchmarks.md, Benchmark run, Opening in
-   * place).
+   * row that opens it.
    */
   document.addEventListener("click", (event) => {
     const clicked = event.target?.closest?.(foldButtonSelector);
@@ -398,11 +386,11 @@
   }
 
   /**
-   * Fills each select with `data-options` from the element whose id it names
-   * (docs/specs/board.md, Filtering by person, The people): its first, unset
-   * option, then the element's options in their order, with whichever is chosen
-   * still chosen, its own option kept in its place where the element lacks it.
-   * Setting a select's options or value fires no `change`:
+   * Fills each select with `data-options` from the element whose id it names:
+   * its first, unset option, then the element's options in their order, with
+   * whichever is chosen still chosen, its own option kept in its place where
+   * the element lacks it. Setting a select's options or value fires no
+   * `change`:
    * https://html.spec.whatwg.org/multipage/form-elements.html#send-select-update-notifications
    */
   function fillOptions() {
@@ -538,9 +526,8 @@
   }
 
   /**
-   * Applies `form`'s filters (docs/specs/components.md, Filters): the
-   * page's address and its stream, at the form's `data-filters`, take their
-   * query, and so drop the table's pages.
+   * Applies `form`'s filters: the page's address and its stream, at the form's
+   * `data-filters`, take their query, and so drop the table's pages.
    */
   function applyFilters(form) {
     const query = filterQuery(form.elements);
@@ -557,10 +544,9 @@
   });
 
   /**
-   * Opens `tab`, a link to a tab's address (docs/specs/benchmarks.md,
-   * Benchmark, Tabs): its panel shows in place of the others and the page's
-   * address becomes its, with no reload, so the stream and what the reader
-   * opened stay.
+   * Opens `tab`, a link to a tab's address: its panel shows in place of the
+   * others and the page's address becomes its, with no reload, so the stream
+   * and what the reader opened stay.
    */
   function openTab(tab) {
     for (const other of tab.closest("[role=tablist]").querySelectorAll(TAB)) {
@@ -628,8 +614,8 @@
 
   /**
    * Enables Add task's "Benchmark name" while "New benchmark" is chosen
-   * alone (docs/specs/runs.md, Run, Capturing), as the page drew it: while
-   * it is hidden, the browser neither checks nor sends it.
+   * alone, as the page drew it: while it is hidden, the browser neither checks
+   * nor sends it.
    */
   document.addEventListener("change", (event) => {
     const select = event.target;
@@ -659,8 +645,7 @@
 
   /**
    * The texts of the files of the brief as New benchmark run's form `form` was
-   * opened, by form, from which each file it opens starts
-   * (docs/specs/benchmarks.md, New benchmark run, Files of the brief).
+   * opened, by form, from which each file it opens starts.
    */
   const openedTexts = new Map();
 
@@ -673,8 +658,7 @@
 
   /**
    * The settings a run of the stage used as New benchmark run's form was
-   * opened, by form, from which each configuration it adds starts
-   * (docs/specs/benchmarks.md, New benchmark run, Settings).
+   * opened, by form, from which each configuration it adds starts.
    */
   const openedSettings = new Map();
 
@@ -789,8 +773,7 @@
 
   /**
    * Opens the box of the file of the brief chosen in `select`, unless its
-   * configuration has one, its text starting as the dialog was opened
-   * (docs/specs/benchmarks.md, New benchmark run, Files of the brief).
+   * configuration has one, its text starting as the dialog was opened.
    */
   function openFile(select) {
     const path = select.value;
@@ -823,9 +806,8 @@
    * Collapses the sidebar to the rail, or expands the rail to the sidebar, on a
    * click on the navigation's foot button, which then names what it does next,
    * and posts the choice to the URL its `data-navigation-toggle` holds, without
-   * waiting, for the server to remember it in a cookie for a year
-   * (docs/specs/shell.md, Navigation, Expanding and collapsing and Remembered).
-   * A cookie written here would last only 7 days in Safari
+   * waiting, for the server to remember it in a cookie for a year. A cookie
+   * written here would last only 7 days in Safari
    * (https://webkit.org/tracking-prevention/). Each choice is posted once the
    * one before it is answered, so the cookie set last is the last choice.
    */
@@ -854,8 +836,7 @@
    * element with `data-tip`, which always shows it, or `data-tip-cut`, which
    * shows its `data-tip`, or else its text, only while it or an element in it
    * is cut. It shows on hover and on keyboard focus, over the page, until the
-   * pointer leaves it or focus moves, and Escape hides it
-   * (`docs/specs/design_system.md`, Layout, Hover and focus; WCAG 1.4.13,
+   * pointer leaves it or focus moves, and Escape hides it (WCAG 1.4.13,
    * https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus).
    */
   const tip = document.getElementById("tip");

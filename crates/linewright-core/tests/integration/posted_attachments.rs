@@ -1,5 +1,5 @@
 //! The attachments a session's result refers to, uploaded and posted in
-//! place of their paths: docs/specs/runs.md, "Attachments".
+//! place of their paths.
 
 use std::sync::{Arc, Mutex};
 

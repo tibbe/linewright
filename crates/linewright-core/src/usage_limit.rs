@@ -1,6 +1,5 @@
-//! The waits for the usage limit under way (`docs/specs/runs.md`, Usage
-//! limit): which sessions wait, the hold they make, and the pause of each
-//! waiting session's timeout.
+//! The waits for the usage limit under way: which sessions wait, the hold they
+//! make, and the pause of each waiting session's timeout.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -69,8 +68,7 @@ impl Live {
     }
 }
 
-/// The usage limit's hold (`docs/specs/runs.md`, Holds), in force while a
-/// session waits for the usage limit.
+/// The usage limit's hold, in force while a session waits for the usage limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UsageLimitHeld {
     /// The reset time stated last by a session that waits now, if any of
@@ -193,8 +191,7 @@ impl Drop for Waiting {
 }
 
 /// When a session times out: its session timeout counts from its start,
-/// less its waits for the usage limit (`docs/specs/runs.md`, Limits, and
-/// Usage limit, The session timeout). Its clones share it.
+/// less its waits for the usage limit. Its clones share it.
 #[derive(Clone, Debug)]
 pub struct Deadline(Arc<watch::Sender<Counting>>);
 

@@ -47,7 +47,7 @@ const STARTUP_FAILURE_RESULTS: &str = "CLAUDE_CODE_STARTUP_FAILURE_RESULTS";
 const RETRY_WATCHDOG: &str = "CLAUDE_CODE_RETRY_WATCHDOG";
 /// How often the retry watchdog rechecks whether the usage limit has lifted,
 /// for a claude.ai subscription, so that a session carries on soon after a
-/// lift (`docs/specs/runs.md`, Usage limit):
+/// lift:
 /// <https://code.claude.com/docs/en/env-vars>.
 const USAGE_LIMIT_RECHECK: &str = "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS";
 /// Every minute, the floor the retry watchdog takes, as a prototype of
@@ -504,8 +504,7 @@ impl WaitEvent {
 /// limit refused.
 const RATE_LIMIT: &str = "rate_limit";
 
-/// A turn's wait for the usage limit, as its stream tells it
-/// (`docs/specs/runs.md`, Usage limit, Waiting).
+/// A turn's wait for the usage limit, as its stream tells it.
 #[derive(Default)]
 enum InTurnWait {
     #[default]

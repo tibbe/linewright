@@ -1,8 +1,7 @@
 //! What Linewright's HTTP clients share.
 
 /// A builder of HTTP clients that trust the certificate authorities of the
-/// host's store alone (`docs/specs/operation.md`, "Certificate
-/// authorities").
+/// host's store alone.
 pub fn client_builder_trusting_the_host_store_alone() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
 }

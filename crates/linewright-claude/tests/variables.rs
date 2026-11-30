@@ -1,6 +1,5 @@
-//! Claude Code's variables that Linewright's settings answer to
-//! (`docs/specs/sessions.md`, Environment variables), by the names Claude
-//! Code reads: <https://code.claude.com/docs/en/env-vars>.
+//! Claude Code's variables that Linewright's settings answer to, by the names
+//! Claude Code reads: <https://code.claude.com/docs/en/env-vars>.
 
 use linewright_claude::PROGRAM;
 use linewright_core::secrets::Secrets;

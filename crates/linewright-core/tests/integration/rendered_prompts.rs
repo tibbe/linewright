@@ -1,8 +1,7 @@
 //! What Linewright fills into each first-message prompt's placeholders, byte
 //! for byte, against the text in `fixtures/prompts/`. The briefs are the
 //! markers, so the fixtures hold which file Linewright picks for the prompt
-//! and each of its parts, and the data it fills in, and no brief's wording
-//! (docs/specs/runs.md, "Contract").
+//! and each of its parts, and the data it fills in, and no brief's wording.
 
 use std::borrow::Cow;
 

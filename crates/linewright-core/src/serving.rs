@@ -1,5 +1,5 @@
-//! `lw serve` (`docs/specs/operation.md`), over whichever store, harness and
-//! clock its caller starts the factory with, and what starting one takes.
+//! `lw serve`, over whichever store, harness and clock its caller starts the
+//! factory with, and what starting one takes.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -172,8 +172,7 @@ impl Listeners {
     /// Once all `winding_up` waits for has ended, stops the webhook
     /// listener, then the web UI, and only once it has stopped the API,
     /// releasing the claim, so that a `serve` that starts once the claim is
-    /// released can listen on the same `ui-address`
-    /// (`docs/specs/operation.md`, Stopping, "Exiting").
+    /// released can listen on the same `ui-address`.
     pub async fn let_go_after(self, winding_up: &WindingUp) {
         winding_up.wait().await;
         if let Some(webhooks) = self.webhooks {

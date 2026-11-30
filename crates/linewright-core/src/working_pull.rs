@@ -1,6 +1,6 @@
-//! The Working a pull request table (`docs/specs/pull_requests.md`): the
-//! facts its rows read about a pull request Linewright opened ([`facts`]),
-//! and the first row that holds ([`row`]).
+//! The Working a pull request table: the facts its rows read about a pull
+//! request Linewright opened ([`facts`]), and the first row that holds
+//! ([`row`]).
 
 use crate::domain::{
     Assignment, CheckState, Comment, Login, MergeMethod, Mergeability, Pull, PullState,

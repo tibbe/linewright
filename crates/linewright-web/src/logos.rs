@@ -1,7 +1,7 @@
 //! The logos the web UI draws, which are their owners' own and none of the
-//! icon set (`docs/specs/design_system.md`, Icons): Google's "G", the
-//! spec's own `google-g.svg`, and GitHub's mark from Octicons, vendored
-//! beside this file. Their notices are beside this file too.
+//! icon set: Google's "G", the spec's own `google-g.svg`, and GitHub's mark
+//! from Octicons, vendored beside this file. Their notices are beside this file
+//! too.
 
 use std::sync::LazyLock;
 
@@ -43,7 +43,7 @@ pub(super) fn identity_logo(provider: Provider) -> Html {
     )
 }
 
-/// Google's "G", the spec's own (`docs/specs/access.md`).
+/// Google's "G", the spec's own.
 const GOOGLE_G: &str = include_str!("../../../docs/specs/assets/google-g.svg");
 
 /// What a `data:` URI percent-encodes of an SVG file: what a URI or an HTML
@@ -74,8 +74,8 @@ static GOOGLE_G_URI: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// The size of a mark on Sign in's buttons (`docs/specs/access.md`, Sign
-/// in), which is a logo and so not sized as an icon of the set in a `btn`.
+/// The size of a mark on Sign in's buttons, which is a logo and so not sized as
+/// an icon of the set in a `btn`.
 #[derive(Clone, Copy)]
 struct SignInMarkSize;
 
@@ -87,8 +87,7 @@ impl DrawnSize for SignInMarkSize {
 
 /// The mark before the label of `provider`'s button on Sign in, in
 /// [`SignInMarkSize`] and hidden from screen readers, since the label names
-/// the provider: Google's "G" and GitHub's mark in white
-/// (`docs/specs/access.md`, Sign in).
+/// the provider: Google's "G" and GitHub's mark in white.
 pub(super) fn sign_in_mark(provider: Provider) -> Html {
     match provider {
         Provider::Google => html::built(format!(

@@ -10,15 +10,14 @@ use linewright_core::domain::{ItemKind, Number};
 /// How a title fits the line it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cut {
-    /// Cut to fit its line, whole in the page's tooltip while it is cut
-    /// (`docs/specs/design_system.md`, Layout, Hover and focus).
+    /// Cut to fit its line, whole in the page's tooltip while it is cut.
     ToFit,
     /// Wrapping as the text around it does.
     Wrap,
 }
 
-/// An item's title, a daisyUI `link`, `link-hover`, to the item's Item
-/// (`docs/specs/board.md`, Item), cut as `cut` says.
+/// An item's title, a daisyUI `link`, `link-hover`, to the item's Item, cut as
+/// `cut` says.
 #[derive(Template)]
 #[template(
     source = r#"<a class="link link-hover{% if cut == Cut::ToFit %} min-w-0 truncate{% endif %}" href="/items/{{ number.0 }}"{% if cut == Cut::ToFit %} data-tip-cut{% endif %}>{{ title }}</a>"#,
@@ -85,8 +84,7 @@ impl<'a> ItemNumberLink<'a> {
 }
 
 /// An item on a line of its own: its title, cut to fit, then its number,
-/// `gap-1` apart, as heavy as `weight` says (`docs/specs/board.md`, Cards,
-/// and `docs/specs/runs.md`, Runs, The item).
+/// `gap-1` apart, as heavy as `weight` says.
 #[derive(Template)]
 #[template(
     source = r#"<span class="flex min-w-0 items-baseline gap-1">{{ title }} {{ number }}</span>"#,
@@ -123,9 +121,7 @@ impl<'a> OneLineItem<'a> {
 /// An item as one run of text: its title, wrapping, then a space, then its
 /// number, as heavy as `weight` says, in one plain span with no class, so
 /// that the two wrap between words as the text around them does, even in a flex
-/// parent such as a `card-title` (`docs/specs/board.md`, Item, Heading, and
-/// Items in Waiting for and in what keeps #N out; `docs/specs/runs.md`,
-/// Run, The heading's item).
+/// parent such as a `card-title`.
 #[derive(Template)]
 #[template(source = "<span>{{ title }} {{ number }}</span>", ext = "html")]
 pub(super) struct TextItem<'a> {
@@ -157,8 +153,7 @@ impl<'a> TextItem<'a> {
 }
 
 /// An item among words: its title, wrapping, then its number, `gap-1`
-/// apart, the number in the weight of the words around it
-/// (`docs/specs/benchmarks.md`, Task, The task's item).
+/// apart, the number in the weight of the words around it.
 #[derive(Template)]
 #[template(
     source = r#"<span class="inline-flex max-w-full items-baseline gap-1">{{ title }} {{ number }}</span>"#,
@@ -186,9 +181,8 @@ impl<'a> InlineItem<'a> {
     }
 }
 
-/// An item's number as a card's line names it (`docs/specs/board.md`,
-/// Cards, Its line): a daisyUI `link`, `link-hover`, to the item on
-/// GitHub, in the repo `repo`. A pull request's has Octicons'
+/// An item's number as a card's line names it: a daisyUI `link`, `link-hover`,
+/// to the item on GitHub, in the repo `repo`. A pull request's has Octicons'
 /// `git-pull-request` `gap-1` before it, the two in one `inline-flex` whose
 /// baseline is the number's, so that it sits on the line's.
 #[derive(Template)]
@@ -221,7 +215,6 @@ mod tests {
 
     const REPO: &str = "owner/widgets";
 
-    /// `docs/specs/board.md`, Cards, Its title.
     #[test_log::test]
     fn a_title_cut_to_fit_links_to_its_item_and_is_whole_in_the_tooltip() {
         let title = html::rendered(&ItemTitle {
@@ -236,7 +229,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/benchmarks.md`, Task, The task's item.
     #[test_log::test]
     fn a_title_that_wraps_cuts_nothing() {
         let title = html::rendered(&ItemTitle {
@@ -251,7 +243,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/board.md`, Cards, Its number, and Item, Related items.
     #[test_log::test]
     fn a_number_is_secondary_text_linking_to_github_in_its_weight() {
         let title = ItemTitle {
@@ -276,8 +267,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/board.md`, Item, Heading, and `docs/specs/runs.md`,
-    /// Run, The heading's item.
     #[test_log::test]
     fn an_item_as_one_text_is_its_title_a_space_and_its_number_in_a_plain_span() {
         let item = html::rendered(&TextItem::of(
@@ -293,7 +282,6 @@ mod tests {
         );
     }
 
-    /// `docs/specs/board.md`, Cards, Its line.
     #[test_log::test]
     fn a_card_lines_number_links_to_github_with_a_pull_requests_icon_gap_1_before_it() {
         let link =

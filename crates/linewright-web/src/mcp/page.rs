@@ -1,6 +1,5 @@
 //! How a tool that lists pages what it lists, and how `get_run` and
-//! `get_trial` page transcripts from their latest entries
-//! (`docs/specs/access.md`, The MCP server, Lists and Transcripts).
+//! `get_trial` page transcripts from their latest entries.
 
 use std::num::NonZeroUsize;
 
@@ -160,7 +159,6 @@ mod tests {
         earlier.latest((1..=of).collect(), ToString::to_string)
     }
 
-    /// `docs/specs/access.md`, The MCP server, Transcripts.
     #[test_log::test]
     fn the_latest_100_are_given_with_how_many_were_left_out_and_the_before_of_those() {
         let latest_100 = latest(250, &Earlier::default()).unwrap();
@@ -217,7 +215,6 @@ mod tests {
         paging.page((1..=of).collect(), ToString::to_string)
     }
 
-    /// `docs/specs/access.md`, The MCP server, Lists.
     #[test_log::test]
     fn a_list_gives_the_first_100_and_says_how_many_it_left_out_and_after_which() {
         let first = page(250, &Paging::default()).unwrap();

@@ -1,4 +1,4 @@
-//! A list of runs as a table (`docs/specs/runs.md`, Runs).
+//! A list of runs as a table.
 
 use askama::Template;
 
@@ -89,7 +89,7 @@ impl RunsColumn {
 /// What a run is of, as the Item column names it.
 pub(super) enum ItemCell {
     /// An item that Linewright has read: its title, cut to fit its line,
-    /// then its number (`docs/specs/runs.md`, Runs, The item).
+    /// then its number.
     Read {
         number: Number,
         title: String,

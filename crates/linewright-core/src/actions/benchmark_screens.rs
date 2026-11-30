@@ -1,6 +1,5 @@
-//! The actions that show the benchmarks, a benchmark and a task
-//! (`docs/specs/benchmarks.md`, Benchmarks, Benchmark and Task), and what
-//! they show.
+//! The actions that show the benchmarks, a benchmark and a task, and what they
+//! show.
 
 use anyhow::Result;
 use schemars::JsonSchema;
@@ -26,8 +25,7 @@ pub struct BenchmarksScreen {
     pub benchmarks: Vec<BenchmarkRow>,
 }
 
-/// A row of the benchmarks (`docs/specs/benchmarks.md`, Benchmarks, The
-/// table).
+/// A row of the benchmarks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct BenchmarkRow {
     /// Its ID, name and stage, and how many tasks it has.
@@ -46,8 +44,7 @@ pub struct LastBenchmarkRun {
     pub launched_at: Timestamp,
 }
 
-/// The filters of the benchmarks (`docs/specs/benchmarks.md`, Benchmarks,
-/// Filters): `None` leaves the list unnarrowed by it.
+/// The filters of the benchmarks: `None` leaves the list unnarrowed by it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BenchmarksFilters {
     /// Text that the name holds, whatever its letter case: trimmed, and
@@ -119,8 +116,7 @@ pub struct BenchmarkScreen {
     pub tasks: Vec<TaskAnswer>,
 }
 
-/// A row of a benchmark's benchmark runs (`docs/specs/benchmarks.md`,
-/// Benchmark, Runs).
+/// A row of a benchmark's benchmark runs.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct BenchmarkRunRow {
     pub id: BenchmarkRunId,
@@ -196,8 +192,7 @@ pub struct TaskScreen {
     pub facts: TaskFactsScreen,
 }
 
-/// A task's item and start (`docs/specs/benchmarks.md`, Task, Facts), or
-/// why they do not read.
+/// A task's item and start, or why they do not read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum TaskFactsScreen {
@@ -279,7 +274,6 @@ mod tests {
         .collect()
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmarks, Filters.
     #[test_log::test]
     fn the_name_filter_keeps_each_benchmark_whose_name_holds_the_text_whatever_its_case() {
         assert_eq!(kept(Some("boa"), None), ["board", "triage-boards"]);
@@ -290,7 +284,6 @@ mod tests {
         assert_eq!(kept(Some("nothing"), None), Vec::<&str>::new());
     }
 
-    /// `docs/specs/benchmarks.md`, Benchmarks, Filters.
     #[test_log::test]
     fn the_stage_filter_keeps_the_benchmarks_of_the_stage_and_narrows_with_the_name() {
         let triage = Some(TaskStage::Triage);

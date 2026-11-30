@@ -1,5 +1,4 @@
-//! The actions on benchmarks, their tasks and their benchmark runs
-//! (`docs/specs/benchmarks.md`).
+//! The actions on benchmarks, their tasks and their benchmark runs.
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -19,26 +18,23 @@ use crate::name::Name;
 use crate::task::TaskStage;
 use crate::trial::{Configuration, ConfigurationRefusal};
 
-/// The refusal of a benchmark named as one that exists
-/// (`docs/specs/benchmarks.md`, New benchmark, Refusals).
+/// The refusal of a benchmark named as one that exists.
 pub fn benchmark_taken(name: &Name) -> String {
     format!("A benchmark named {name} already exists.")
 }
 
-/// The refusal of a task named as another task of its benchmark
-/// (`docs/specs/benchmarks.md`, Capturing, Refusals on a screen).
+/// The refusal of a task named as another task of its benchmark.
 pub fn task_taken(task: &Name, benchmark: &Name) -> String {
     format!("A task named {task} already exists in {benchmark}.")
 }
 
-/// The refusal of the name `name` that another configuration has
-/// (`docs/specs/benchmarks.md`, New benchmark run, Refusals).
+/// The refusal of the name `name` that another configuration has.
 pub fn another_named(name: &Name) -> String {
     format!("Another configuration is named {name}.")
 }
 
 /// The refusal of a benchmark run on the benchmark `name`, which has no
-/// tasks (`docs/specs/benchmarks.md`, New benchmark run, Refusals).
+/// tasks.
 pub fn no_tasks(name: &Name) -> String {
     format!("The benchmark {name} has no tasks.")
 }
@@ -82,8 +78,7 @@ pub async fn benchmark_shown(
 }
 
 /// Task `id` as it was when it was removed, `None` where no such task was
-/// removed: what Benchmark says of it once (`docs/specs/benchmarks.md`,
-/// Task, After "Remove").
+/// removed: what Benchmark says of it once.
 pub async fn removed_task(
     _: &Permit<Read>,
     sources: &Sources,
@@ -125,8 +120,7 @@ pub fn trial_output_dir(
     benchmark_runs(sources).output_dir(id, configuration, task, repetition)
 }
 
-/// Makes the benchmark `name` of `stage` (`docs/specs/benchmarks.md`, New
-/// benchmark).
+/// Makes the benchmark `name` of `stage`.
 ///
 /// # Errors
 ///
@@ -147,8 +141,7 @@ pub async fn create_benchmark(
     made
 }
 
-/// Renames benchmark `id` to `name` (`docs/specs/benchmarks.md`, Edit
-/// benchmark).
+/// Renames benchmark `id` to `name`.
 ///
 /// # Errors
 ///
@@ -171,8 +164,7 @@ pub async fn edit_benchmark(
     renamed
 }
 
-/// Changes task `task` of benchmark `benchmark` as `change` says
-/// (`docs/specs/benchmarks.md`, Edit task).
+/// Changes task `task` of benchmark `benchmark` as `change` says.
 ///
 /// # Errors
 ///
@@ -196,8 +188,7 @@ pub async fn edit_task(
     changed
 }
 
-/// Removes task `task` from benchmark `benchmark`, and gives its name
-/// (`docs/specs/benchmarks.md`, Remove task).
+/// Removes task `task` from benchmark `benchmark`, and gives its name.
 ///
 /// # Errors
 ///
@@ -220,8 +211,7 @@ pub async fn remove_task(
 }
 
 /// Launches a benchmark run on benchmark `benchmark` with `configurations`
-/// and `repetitions`, and tells `serve` so (`docs/specs/benchmarks.md`, New
-/// benchmark run).
+/// and `repetitions`, and tells `serve` so.
 ///
 /// # Errors
 ///
@@ -303,8 +293,7 @@ pub async fn run_benchmark_of_dirs(
     Ok((found, launched))
 }
 
-/// Renames configuration `configuration` of benchmark run `id` to `name`
-/// (`docs/specs/benchmarks.md`, Edit configuration).
+/// Renames configuration `configuration` of benchmark run `id` to `name`.
 ///
 /// # Errors
 ///
@@ -329,8 +318,7 @@ pub async fn edit_configuration(
     renamed
 }
 
-/// Cancels benchmark run `id`, and tells `serve` so
-/// (`docs/specs/benchmarks.md`, Cancel benchmark run).
+/// Cancels benchmark run `id`, and tells `serve` so.
 ///
 /// # Errors
 ///

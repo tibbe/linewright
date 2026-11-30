@@ -1,6 +1,5 @@
 //! Benchmark runs run under `serve`, through the system: their trials and
-//! scorers, a restart and a drain (`docs/specs/benchmarks.md`, Benchmark runs:
-//! Under `serve`, After a restart; `docs/specs/operation.md`, Stopping).
+//! scorers, a restart and a drain.
 
 use linewright_core::benchmarks::{BenchmarkRunState, TrialEnd, TrialState};
 use linewright_core::testing::benchmark_runs::*;

@@ -1,5 +1,5 @@
 //! How `serve` ends, on the signals it is sent and the drains `lw drain`
-//! asks for (`docs/specs/operation.md`, "Stopping").
+//! asks for.
 
 use serde::{Deserialize, Serialize};
 use tokio::signal::unix::{SignalKind, signal};
@@ -102,8 +102,7 @@ pub enum Step {
 }
 
 impl Ending {
-    /// Where `event` takes `serve`, and the step it has it take, as
-    /// `docs/specs/operation.md`, "Stopping", has them.
+    /// Where `event` takes `serve`, and the step it has it take.
     pub fn on(self, event: Event) -> (Ending, Step) {
         use Signal::{Interrupt, Quit, Terminate};
         match (self, event) {

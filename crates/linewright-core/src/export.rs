@@ -1,6 +1,5 @@
 //! `lw export ID DIR`: a run of the work directory's, written into a
-//! directory in the form that the output of a trial gives its run
-//! (`docs/specs/runs.md`, `lw export`).
+//! directory in the form that the output of a trial gives its run.
 
 use std::path::{Component, Path, PathBuf};
 

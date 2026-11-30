@@ -184,8 +184,7 @@ pub struct Polling {
     pub failed: Option<FailedPolls>,
 }
 
-/// The polls failed since the last that succeeded
-/// (`docs/specs/operation.md`, `lw status`).
+/// The polls failed since the last that succeeded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FailedPolls {
     pub count: NonZeroU64,
@@ -570,8 +569,7 @@ impl Fact {
 }
 
 /// A fact about Linewright itself, of those `status` and the server page
-/// show (`docs/specs/operation.md`, `lw status`, and
-/// `docs/specs/operation.md`, Server), each in its own words.
+/// show, each in its own words.
 pub enum LinewrightFact<'a> {
     ServingSince(Timestamp),
     /// The last poll and the next.
@@ -774,9 +772,9 @@ pub fn describe_next_run(trigger: Trigger) -> Option<Phrase> {
     })
 }
 
-/// An item's state in the States words (`docs/specs/board.md`, States), then
-/// what `detail` and `tickets` say beyond it: nothing beyond the state of a
-/// pull request that was merged or closed unmerged.
+/// An item's state in the States words, then what `detail` and `tickets` say
+/// beyond it: nothing beyond the state of a pull request that was merged or
+/// closed unmerged.
 pub(crate) fn describe(state: State, detail: Option<&Detail>, tickets: Option<&Tickets>) -> Phrase {
     let beyond = match detail {
         Some(Detail::InReview(review)) => Some(

@@ -37,8 +37,7 @@ pub struct Repo<'a> {
 
 pub struct Ticket<'a> {
     issue: &'a Issue,
-    /// The issue it was cut from, whose comments hold its design
-    /// (docs/specs/implementation.md, "What the implementer reads").
+    /// The issue it was cut from, whose comments hold its design.
     parent: Option<Cow<'a, Issue>>,
     filed_gaps: Vec<&'a Issue>,
     /// Only for a spec change's issue or a ticket cut from one.
@@ -114,8 +113,7 @@ impl<'a> Ticket<'a> {
     }
 }
 
-/// How a fix or a rework commits, for the merge method
-/// (`docs/specs/pull_requests.md`, "Commits").
+/// How a fix or a rework commits, for the merge method.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum History {
     /// The commits land as they are: a coherent series, corrections folded in.
@@ -498,8 +496,7 @@ fn braced(names: &[&str]) -> String {
 /// and how its text ends.
 macro_rules! templates {
     ($($(#[$attr:meta])* $field:ident: $values:ident = $path:literal, $readers:expr, $ending:ident;)*) => {
-        /// Every file of the brief Linewright fills and sends sessions
-        /// (docs/specs/operation.md, "Briefs").
+        /// Every file of the brief Linewright fills and sends sessions.
         #[derive(Clone, Debug)]
         pub struct Templates {
             $($(#[$attr])* $field: Template<$values>,)*
@@ -728,8 +725,7 @@ impl Templates {
 }
 
 /// The runs the template at `path` under `briefs/` is sent to, or `None` for
-/// a path that is no template's: the table that says which runs a file holds
-/// (docs/specs/repository.md, "Linewright's files").
+/// a path that is no template's: the table that says which runs a file holds.
 pub fn readers(path: &str) -> Option<Readers> {
     file(path).map(|file| file.readers)
 }
@@ -740,7 +736,7 @@ fn file(path: &str) -> Option<&'static File> {
 }
 
 /// Which runs a brief file is sent to, and so which runs a file that cannot
-/// be used holds (docs/specs/repository.md, "Linewright's files").
+/// be used holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Readers {
     Every,
@@ -752,7 +748,7 @@ pub enum Readers {
 pub enum Reads {
     Stage(WorkKind),
     Automations,
-    /// The scorer of a trial (docs/specs/benchmarks.md, "Scoring").
+    /// The scorer of a trial.
     Scorer,
 }
 
@@ -907,8 +903,7 @@ pub struct SpecChangeAndDiff {
 }
 
 /// The design prompt, with the issue and its comments as what the item
-/// asks, followed for a spec change's issue by its `spec_change`
-/// (docs/specs/design.md, "The session").
+/// asks, followed for a spec change's issue by its `spec_change`.
 pub fn design_issue(
     templates: &Templates,
     repo: &Repo,
@@ -969,7 +964,7 @@ fn design_output(templates: &Templates, of: DesignOf, attachments: &Path) -> Str
 
 /// A stage's result contract `output`, followed by the attachments
 /// contract naming the session's `attachments` directory and the kinds of
-/// file Linewright attaches (docs/specs/runs.md, "Every prompt").
+/// file Linewright attaches.
 fn with_attachments(templates: &Templates, output: &str, attachments: &Path) -> String {
     let contract = templates.attachments.fill(&Attachments {
         directory: attachments.display().to_string(),
@@ -1121,8 +1116,7 @@ fn unfinished_sentence(part: &Template<Commits>, unfinished: Option<&UnfinishedC
         .unwrap_or_default()
 }
 
-/// The attempt of a workflow run that started an automation's run
-/// (`docs/specs/automations.md`, "Workflow runs").
+/// The attempt of a workflow run that started an automation's run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkflowRunAttempt<'a> {
     /// The name of the workflow run's workflow.
@@ -1186,8 +1180,7 @@ pub fn automation(
 
 /// What the scorer of a trial of a task of `stage` in `repo` is sent: the
 /// task's `criteria`, and where the parts of the trial's output are in the
-/// scorer's copy `trial` (`docs/specs/benchmarks.md`, Scoring).
-/// Its result contract has nothing on attachments.
+/// scorer's copy `trial`. Its result contract has nothing on attachments.
 pub fn scorer(
     templates: &Templates,
     repo: &Repo,
@@ -1208,8 +1201,7 @@ pub fn scorer(
     })
 }
 
-/// Why a result is sent back to its session to be answered again
-/// (docs/specs/runs.md, "Contract").
+/// Why a result is sent back to its session to be answered again.
 #[derive(Debug)]
 pub enum SentBack<'a> {
     /// The final message holds no result Linewright can use.
@@ -1222,8 +1214,7 @@ pub enum SentBack<'a> {
     UnknownThread { thread: &'a str },
 }
 
-/// What is still wrong with a session's work when it answers `done`
-/// (docs/specs/runs.md, "Contract").
+/// What is still wrong with a session's work when it answers `done`.
 #[derive(Debug)]
 pub enum LooseEnd<'a> {
     /// A rebase or merge in progress, or uncommitted changes.

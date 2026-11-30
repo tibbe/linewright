@@ -1,6 +1,5 @@
 //! Linewright's record of the ticket branches it pushed, so that a poll
-//! reads those and not every branch of the repository
-//! (`docs/specs/sources_of_work.md`, Polling).
+//! reads those and not every branch of the repository.
 
 use std::collections::BTreeSet;
 

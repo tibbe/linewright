@@ -1,4 +1,4 @@
-//! What a triage result writes (docs/specs/triage.md).
+//! What a triage result writes.
 
 use super::{Asks, StatusTo};
 use crate::domain::{Issue, Login, StatusLabel, addressed_to, label};

@@ -26,7 +26,7 @@
     its lane, and its line sticky at the left as the board scrolls
     sideways, as wide at most as the board's visible width less the lane's
     padding on each side so that it can stay there inside its lane, its
-    title cut to fit (`docs/specs/board.md`, Lanes). -#}
+    title cut to fit. -#}
 {%- macro lane_head(lane) -%}
 <span class="sticky left-2 flex w-fit max-w-[calc(100cqw-2*--spacing(2))] items-center">{{ lane.head|safe }}</span>
 {%- endmacro -%}

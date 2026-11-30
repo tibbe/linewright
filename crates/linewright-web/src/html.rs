@@ -38,10 +38,9 @@ pub(crate) fn rendered(template: &impl askama::Template) -> Html {
     Html(super::render(template))
 }
 
-/// `phrase` as HTML (`docs/specs/board.md`, Item, Items in Waiting for and
-/// in what keeps #N out, and `docs/specs/design_system.md`, Times): an item is named as `naming` names it,
-/// a time and a duration are `<time>` elements holding the text the commands
-/// print, and a label or a command is code.
+/// `phrase` as HTML: an item is named as `naming` names it, a time and a
+/// duration are `<time>` elements holding the text the commands print, and a
+/// label or a command is code.
 pub(crate) fn phrase(phrase: &Phrase, naming: &Naming) -> Html {
     let mut html = String::new();
     for segment in phrase.segments() {
@@ -82,8 +81,7 @@ pub(crate) fn span(class: &str, content: &Html) -> Html {
     ))
 }
 
-/// `at` as a focusable `<time>` (`docs/specs/design_system.md`, Layout, Hover
-/// and focus).
+/// `at` as a focusable `<time>`.
 pub(crate) fn time(at: Timestamp) -> Html {
     Html(format!(
         r#"<time datetime="{}" tabindex="0">{}</time>"#,

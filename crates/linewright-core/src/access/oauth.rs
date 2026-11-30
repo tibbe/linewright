@@ -1,8 +1,7 @@
-//! Linewright as its own OAuth 2.1 authorization server for the MCP server
-//! (`docs/specs/access.md`, The authorization server and Tokens): the
-//! decisions on an authorization request and on a token request, made from
-//! what the database holds, which [`store`] reads and writes, and the
-//! clients, which [`clients`] registers and fetches.
+//! Linewright as its own OAuth 2.1 authorization server for the MCP server: the
+//! decisions on an authorization request and on a token request, made from what
+//! the database holds, which [`store`] reads and writes, and the clients, which
+//! [`clients`] registers and fetches.
 //! <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13>
 
 pub mod clients;
@@ -109,8 +108,7 @@ impl Server {
     }
 
     /// Whether it issues tokens for `resource`, the one a request asks for
-    /// if any: none but the MCP server (`docs/specs/access.md`, The
-    /// authorization server, Resource).
+    /// if any: none but the MCP server.
     /// <https://www.rfc-editor.org/rfc/rfc8707#section-2>
     fn takes_resource(&self, resource: Option<&str>) -> Result<(), OAuthError> {
         match resource {
@@ -186,7 +184,7 @@ impl fmt::Display for ClientId {
 
 /// A redirect URI a client may register: HTTPS, or HTTP to a loopback
 /// address, `localhost` included, without a fragment, kept as the client
-/// gave it (`docs/specs/access.md`, The authorization server, Loopback).
+/// gave it.
 /// <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13#section-2.3.1>
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RedirectUri {
@@ -272,8 +270,7 @@ impl RedirectUri {
     }
 
     /// Whether it leads to an app on the person's own computer: to a
-    /// loopback address, `localhost` among them (`docs/specs/access.md`,
-    /// The authorization server, Loopback).
+    /// loopback address, `localhost` among them.
     pub fn is_loopback(&self) -> bool {
         to_loopback(&self.url)
     }
@@ -330,8 +327,7 @@ impl OAuthError {
         OAuthError::new("invalid_grant", description)
     }
 
-    /// The error Deny sends the client (`docs/specs/access.md`, The
-    /// authorization server, 4a).
+    /// The error Deny sends the client.
     pub fn access_denied() -> OAuthError {
         OAuthError::new("access_denied", "the person denied the client")
     }
@@ -445,7 +441,7 @@ pub struct Checked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthorizeError {
     /// Linewright cannot send the browser back, and shows Authorization
-    /// error (`docs/specs/access.md`, The authorization server, 2a).
+    /// error.
     CannotSendBack(CannotSendBack),
     /// Linewright sends the browser back to `redirect_uri` with `error`.
     SendBack(Box<SentBack>),
@@ -459,8 +455,7 @@ pub struct SentBack {
     pub error: OAuthError,
 }
 
-/// Why Linewright cannot send the browser back to the client
-/// (`docs/specs/access.md`, Authorization error, The message).
+/// Why Linewright cannot send the browser back to the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CannotSendBack {
     #[error("Linewright does not know this client.")]
@@ -475,7 +470,7 @@ pub enum CannotSendBack {
 /// for its `client_id`, for the resource that `server` guards: a redirect
 /// URI that one the client registered admits, which the request keeps as it
 /// gave it, the code grant, an `S256` PKCE challenge, and no resource but
-/// the MCP server's (`docs/specs/access.md`, The authorization server).
+/// the MCP server's.
 pub fn check_authorize(
     request: &AuthorizeRequest,
     client: &Found,
@@ -620,8 +615,7 @@ impl TokenRequest {
     }
 }
 
-/// An authorization's number (`docs/specs/access.md`, The authorization
-/// server, An authorization's ID).
+/// An authorization's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthorizationId(i64);
 
@@ -663,8 +657,7 @@ pub struct StoredAuthorization {
 }
 
 /// When an authorization whose person signed in for it at `signed_in_at`
-/// ends, unless it ends earlier (`docs/specs/access.md`, The authorization
-/// server, How long it lasts).
+/// ends, unless it ends earlier.
 pub fn authorization_ends(signed_in_at: Timestamp) -> Timestamp {
     signed_in_at + AUTHORIZATION_LASTS
 }
@@ -749,9 +742,7 @@ pub enum Used {
 }
 
 /// What Linewright does at `now` with `request`, which presents what
-/// `stored` holds, for the resource that `server` guards
-/// (`docs/specs/access.md`, The authorization server: Grants, A code, An
-/// access token, An ended authorization and A second use).
+/// `stored` holds, for the resource that `server` guards.
 pub fn exchange(
     request: &TokenRequest,
     stored: &Stored,
@@ -848,8 +839,7 @@ pub fn exchange(
 
 /// Whether an access token that works until `expires_at`, of
 /// `authorization`, acts at `now`: no longer once it expired or its
-/// authorization is over (`docs/specs/access.md`, The authorization server,
-/// An access token and An ended authorization).
+/// authorization is over.
 pub fn access_works(
     expires_at: Timestamp,
     authorization: &StoredAuthorization,
@@ -875,8 +865,7 @@ const MOST_REDIRECT_URIS: usize = 20;
 
 /// The name and redirect URIs `request` registers, or else why Linewright
 /// refuses it: a redirect URI that is not HTTPS or HTTP to a loopback
-/// address, or none (`docs/specs/access.md`, The authorization server,
-/// Loopback). What else it asks for, such as a client secret, it does
+/// address, or none. What else it asks for, such as a client secret, it does
 /// not get: every client is public.
 pub fn registration(
     request: &RegistrationRequest,

@@ -316,8 +316,7 @@ fn a_drain_names_each_thing_serve_waits_for_before_it_exits_once_and_again_as_it
     );
 }
 
-/// As `drain` prints the runs it waits for (`docs/specs/operation.md`,
-/// Stopping, "`drain`").
+/// As `drain` prints the runs it waits for.
 #[test_log::test]
 fn a_drain_says_what_serve_waits_for_before_it_exits_and_that_it_ended() {
     let said = [
@@ -342,8 +341,8 @@ fn a_drain_says_what_serve_waits_for_before_it_exits_and_that_it_ended() {
     );
 }
 
-/// `drain`'s output is the monitoring commands' (`docs/specs/operation.md`,
-/// Stopping): with `--json`, the same as JSON.
+/// `drain`'s output is the monitoring commands': with `--json`, the same as
+/// JSON.
 #[test_log::test]
 fn each_thing_a_drain_says_is_one_json_object_on_a_line() {
     let said = [

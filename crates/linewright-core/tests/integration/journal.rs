@@ -1,5 +1,4 @@
-//! A trial's writes, kept as plain files in order (`docs/specs/benchmarks.md`,
-//! The output of a trial).
+//! A trial's writes, kept as plain files in order.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

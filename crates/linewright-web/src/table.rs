@@ -1,10 +1,8 @@
-//! A table in its card (`docs/specs/components.md`, Table), which the
-//! `table_card` macro draws.
+//! A table in its card, which the `table_card` macro draws.
 
 use askama::Template;
 
-/// How a column's head and cells align (`docs/specs/components.md`, Table,
-/// Columns).
+/// How a column's head and cells align.
 pub(super) enum Align {
     Start,
     End,
@@ -20,8 +18,7 @@ impl Align {
     }
 }
 
-/// A table's rows, or that it has none (`docs/specs/components.md`, Table,
-/// Empty).
+/// A table's rows, or that it has none.
 pub(super) enum TableRows<R> {
     Empty(NoRows),
     Rows(Rows<R>),
@@ -59,8 +56,7 @@ impl<'a, R> IntoIterator for &'a Rows<R> {
     }
 }
 
-/// What a table with no rows shows in place of its `table`
-/// (`docs/specs/components.md`, Table, Empty).
+/// What a table with no rows shows in place of its `table`.
 #[derive(Clone, Copy, Template)]
 #[template(source = r#"<p class="px-4 pb-4">No {{ what }}</p>"#, ext = "html")]
 pub(super) struct NoRows {
@@ -82,9 +78,8 @@ pub(super) enum Part {
     Table,
 }
 
-/// A row's "View" (`docs/specs/components.md`, Table, A row's screen),
-/// linking to the screen of what the row stands for, which the `row_view`
-/// macro draws.
+/// A row's "View", linking to the screen of what the row stands for, which the
+/// `row_view` macro draws.
 pub(super) struct View {
     pub(super) href: String,
     /// The row's name, which a screen reader reads after "View", such as
@@ -92,9 +87,8 @@ pub(super) struct View {
     pub(super) name: String,
 }
 
-/// What a row opens to in place (`docs/specs/benchmarks.md`, Benchmark run,
-/// Opening in place), which the `fold_cell` macro draws in the row's leading
-/// cell.
+/// What a row opens to in place, which the `fold_cell` macro draws in the row's
+/// leading cell.
 pub(super) enum Fold {
     Opens(Opens),
     Nothing,

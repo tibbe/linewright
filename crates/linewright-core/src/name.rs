@@ -1,5 +1,4 @@
-//! What a person calls a benchmark, a task or a configuration
-//! (`docs/specs/benchmarks.md`, Names and IDs).
+//! What a person calls a benchmark, a task or a configuration.
 
 use std::fmt;
 

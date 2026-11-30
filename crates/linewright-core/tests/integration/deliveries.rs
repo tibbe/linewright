@@ -221,9 +221,8 @@ async fn a_failed_read_for_a_delivery_is_logged_and_the_next_poll_catches_up() {
     served.stop().await;
 }
 
-/// `docs/specs/runs.md`, Holds: an item a hold keeps waiting starts once the
-/// hold ends, here once no session waits for the usage limit, without
-/// waiting for a poll.
+/// An item a hold keeps waiting starts once the hold ends, here once no session
+/// waits for the usage limit, without waiting for a poll.
 #[test_log::test(tokio::test)]
 async fn an_issue_held_by_the_usage_limit_starts_once_no_session_waits_for_it() {
     let world = World::new().await;

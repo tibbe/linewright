@@ -1,6 +1,5 @@
 //! Running a task, through the system: its stage run on the task in
-//! place of GitHub, and what it keeps in its output
-//! (`docs/specs/benchmarks.md`, Trials, The output of a trial).
+//! place of GitHub, and what it keeps in its output.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -512,9 +511,7 @@ async fn a_later_trial_from_the_same_head_uses_the_environment_an_earlier_one_bu
     assert!(!second.out.join("build.log").exists());
 }
 
-/// `docs/specs/benchmarks.md`, Benchmark runs, Holds: the usage limit
-/// applies to a trial as to a run of the pipeline (`docs/specs/runs.md`,
-/// Usage limit).
+/// The usage limit applies to a trial as to a run of the pipeline.
 #[test_log::test(tokio::test)]
 async fn a_session_refused_for_the_usage_limit_holds_runs_while_it_waits_and_resumes_once_it_resets()
  {
@@ -845,8 +842,8 @@ fn a_configurations_settings_with_a_stages_mapping_are_refused_naming_it() {
     assert!(refused[0].1.contains("`stages`"), "{refused:?}");
 }
 
-/// `docs/specs/benchmarks.md`, Configurations: the settings are in
-/// `config.yaml`, so a `config.toml` is a file a configuration may not hold.
+/// The settings are in `config.yaml`, so a `config.toml` is a file a
+/// configuration may not hold.
 #[test_log::test]
 fn a_configurations_config_toml_is_refused_as_a_file_it_may_not_hold() {
     let dir = tempfile::tempdir().unwrap();

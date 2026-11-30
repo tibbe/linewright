@@ -1,6 +1,6 @@
 //! Runs one known way to copy or remove a tree once, for hyperfine to time,
 //! and the rest of what `scripts/check bench` needs to check Linewright's
-//! ways against the fastest known ones (`docs/specs/runs.md`, Performance).
+//! ways against the fastest known ones.
 
 mod generate;
 mod same;

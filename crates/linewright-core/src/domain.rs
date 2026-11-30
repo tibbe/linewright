@@ -240,10 +240,9 @@ pub mod label {
     ];
 
     /// Whether Linewright applied the label `name` as a run on an item
-    /// ended, when it applied it, which makes the item worked
-    /// (`docs/specs/repository.md`, Managed items): as
-    /// [`super::StatusLabel::applied_as_run_ends`] tells of a status label,
-    /// and always for any other label.
+    /// ended, when it applied it, which makes the item worked: as
+    /// [`super::StatusLabel::applied_as_run_ends`] tells of a status label, and
+    /// always for any other label.
     pub fn applied_as_run_ends(name: &str) -> bool {
         super::StatusLabel::ALL
             .into_iter()
@@ -275,7 +274,7 @@ pub mod label {
     /// The changes that give the repository the labels in `wanted` it lacks,
     /// matching names case-insensitively as GitHub does, and set the
     /// description of each `linewright:` label it has to its meaning, leaving
-    /// every other label as it is (`docs/specs/repository.md`, Labels).
+    /// every other label as it is.
     pub fn label_changes(existing: &[RepoLabel], wanted: &[Label]) -> Vec<LabelChange> {
         wanted
             .iter()
@@ -348,8 +347,7 @@ impl StatusLabel {
     }
 
     /// Whether Linewright applies it as a run on an item ends: all but
-    /// `needs-triage`, which it applies when a reply comes
-    /// (`docs/specs/repository.md`, Working an item).
+    /// `needs-triage`, which it applies when a reply comes.
     pub fn applied_as_run_ends(self) -> bool {
         match self {
             StatusLabel::NeedsTriage => false,
@@ -359,7 +357,7 @@ impl StatusLabel {
         }
     }
 
-    /// Whose work it asks for (`docs/specs/repository.md`, Labels).
+    /// Whose work it asks for.
     pub fn asks(self) -> Asks {
         match self {
             StatusLabel::NeedsTriage => Asks::Linewright(Asked::Triage),
@@ -669,8 +667,7 @@ impl From<&Pull> for ClosingPull {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Filed {
-    /// A spec change's issue (`docs/specs/sources_of_work.md`, "Spec
-    /// changes").
+    /// A spec change's issue.
     SpecChange {
         spec_change: Number,
     },
@@ -704,8 +701,7 @@ impl Filed {
     }
 }
 
-/// Whether an item is marked for Linewright (`GLOSSARY.md`, **Marked for
-/// Linewright**).
+/// Whether an item is marked for Linewright.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marking {
     Marked,
@@ -733,8 +729,7 @@ pub fn tickets_finished(tickets: &[&SubIssue]) -> Option<Timestamp> {
         .max()
 }
 
-/// Those of `sub_issues` `linewright` opened and added: the tickets it cut
-/// (`docs/specs/design.md`, Cutting).
+/// Those of `sub_issues` `linewright` opened and added: the tickets it cut.
 pub fn tickets_cut<'a>(
     sub_issues: &'a [SubIssue],
     linewright: &'a Login,
@@ -786,14 +781,14 @@ impl Issue {
     }
 
     /// Whether it was handed back in a stall, and Linewright has not worked
-    /// it since (`docs/specs/repository.md`, "Stalls").
+    /// it since.
     pub fn is_stalled(&self) -> bool {
         self.has_label(label::STALLED)
     }
 
     /// The status label the issue holds: of those it carries, the one applied
-    /// most recently (docs/specs/repository.md, "status labels"). One whose
-    /// application fell out of the events read counts as older than the rest.
+    /// most recently. One whose application fell out of the events read counts
+    /// as older than the rest.
     pub fn status_label(&self) -> Option<StatusLabel> {
         status_label(&self.labels, &self.events)
     }
@@ -860,8 +855,7 @@ impl Issue {
 
     /// Whether it is a ticket cut from its parent's item: a sub-issue of a
     /// spec change's tracking issue, or one `linewright` opened under the
-    /// issue it cut. Its design is then that item's, not its own
-    /// (docs/specs/repository.md, "Handing back").
+    /// issue it cut. Its design is then that item's, not its own.
     pub fn was_cut(&self, linewright: &Login) -> bool {
         was_cut(self.parent, Some(&self.author), linewright)
     }
@@ -872,10 +866,9 @@ impl Issue {
         tickets_cut(&self.sub_issues, linewright)
     }
 
-    /// Whether it is a tracking issue (docs/specs/design.md, "Cutting"): it
-    /// carries `linewright:designed` and has tickets cut from it. One with
-    /// tickets but no label is a cut that stopped part way, and no tracking
-    /// issue yet.
+    /// Whether it is a tracking issue: it carries `linewright:designed` and has
+    /// tickets cut from it. One with tickets but no label is a cut that stopped
+    /// part way, and no tracking issue yet.
     pub fn is_tracking(&self, linewright: &Login) -> bool {
         is_tracking(&self.labels, &self.sub_issues, linewright)
     }
@@ -930,26 +923,23 @@ impl Issue {
         }
     }
 
-    /// Whether `linewright` has worked it (`GLOSSARY.md`, **Worked**), with
-    /// `closing` the pull requests that close it, such as
-    /// [`Snapshot::pulls_closing`] gives.
+    /// Whether `linewright` has worked it, with `closing` the pull requests
+    /// that close it, such as [`Snapshot::pulls_closing`] gives.
     pub fn worked_by(&self, linewright: &Login, closing: &[ClosingPull]) -> bool {
         self.signs(closing).work.worked_by(linewright)
     }
 
-    /// Whether it asks for `linewright`'s work (`docs/specs/repository.md`,
-    /// Managed items): it is open, and assigned to Linewright, such as by
-    /// hand, or, with `marking` [`Marking::Marked`], labeled with a status
-    /// label that asks for Linewright's work.
+    /// Whether it asks for `linewright`'s work: it is open, and assigned to
+    /// Linewright, such as by hand, or, with `marking` [`Marking::Marked`],
+    /// labeled with a status label that asks for Linewright's work.
     pub fn asks_for_work(&self, linewright: &Login, marking: Marking) -> bool {
         self.signs(&self.closed_by)
             .asks_for_work(linewright, marking)
     }
 
-    /// Whether `linewright` may manage it (`docs/specs/repository.md`,
-    /// Managed items): it has worked it, as [`Issue::worked_by`] tells with
-    /// `closing`, or it asks for Linewright's work, as
-    /// [`Issue::asks_for_work`] tells with `marking`.
+    /// Whether `linewright` may manage it: it has worked it, as
+    /// [`Issue::worked_by`] tells with `closing`, or it asks for Linewright's
+    /// work, as [`Issue::asks_for_work`] tells with `marking`.
     pub fn candidate(&self, linewright: &Login, closing: &[ClosingPull], marking: Marking) -> bool {
         self.signs(closing).candidate(linewright, marking)
     }
@@ -1191,7 +1181,7 @@ impl Pull {
     }
 
     /// Whether it was handed back in a stall, and Linewright has not worked
-    /// it since (`docs/specs/repository.md`, "Stalls").
+    /// it since.
     pub fn is_stalled(&self) -> bool {
         self.has_label(label::STALLED)
     }
@@ -1227,9 +1217,9 @@ impl Pull {
     }
 
     /// Whether GitHub requires a review before it merges, such as a code
-    /// owner's, that it has not had (`docs/specs/board.md`, Cards).
-    /// GitHub decides no review when its rules require a code owner's review
-    /// but no approvals, so its blocked merge says so too.
+    /// owner's, that it has not had. GitHub decides no review when its rules
+    /// require a code owner's review but no approvals, so its blocked merge
+    /// says so too.
     pub fn review_required(&self) -> bool {
         self.review_decision == Some(ReviewDecision::ReviewRequired)
             || matches!(&self.mergeability, Mergeability::Blocked { requires }
@@ -1262,9 +1252,8 @@ pub fn pull_events(
 }
 
 /// What tells whether Linewright worked a pull request, or it asks for
-/// Linewright's work (`docs/specs/repository.md`, Managed items): who
-/// opened it, who it is assigned to and its labelings, assignments and
-/// comments as `events`.
+/// Linewright's work: who opened it, who it is assigned to and its labelings,
+/// assignments and comments as `events`.
 pub struct PullSigns<'a> {
     pub author: &'a Login,
     pub assignees: &'a [Login],
@@ -1313,11 +1302,10 @@ pub enum Item {
     Pull(Number),
 }
 
-/// Whether a hand-back is a stall (`GLOSSARY.md`, **Stall**).
+/// Whether a hand-back is a stall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandBackKind {
-    /// Labels the item [`label::STALLED`] (`docs/specs/repository.md`,
-    /// "Stalls").
+    /// Labels the item [`label::STALLED`].
     Stall,
     Decision,
 }
@@ -1374,7 +1362,7 @@ impl MergedPull {
     }
 
     /// Whether it was handed back in a stall, and Linewright has not worked
-    /// it since (`docs/specs/repository.md`, "Stalls").
+    /// it since.
     pub fn is_stalled(&self) -> bool {
         self.has_label(label::STALLED)
     }
@@ -1468,8 +1456,8 @@ fn status_label(labels: &[String], events: &[IssueEvent]) -> Option<StatusLabel>
 }
 
 /// What an issue, open or closed, holds that tells whether Linewright
-/// manages it (`GLOSSARY.md`, **Managed**) besides whether it is open, as
-/// [`Issue`]'s fields of the same names.
+/// manages it besides whether it is open, as [`Issue`]'s fields of the same
+/// names.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManagedFacts {
     pub filed: Option<Filed>,
@@ -1519,8 +1507,7 @@ impl ManagedFacts {
     }
 }
 
-/// What tells whether Linewright may manage an issue
-/// (`docs/specs/repository.md`, Managed items).
+/// What tells whether Linewright may manage an issue.
 struct ManagedSigns<'a> {
     open: bool,
     labels: &'a [String],
@@ -1544,8 +1531,7 @@ impl ManagedSigns<'_> {
     }
 }
 
-/// What tells whether Linewright has worked an item, open or closed
-/// (`GLOSSARY.md`, **Worked**).
+/// What tells whether Linewright has worked an item, open or closed.
 struct WorkSigns<'a> {
     author: Option<&'a Login>,
     events: &'a [IssueEvent],
@@ -1553,8 +1539,7 @@ struct WorkSigns<'a> {
 }
 
 impl WorkSigns<'_> {
-    /// Whether `linewright` worked it (`docs/specs/repository.md`, Managed
-    /// items):
+    /// Whether `linewright` worked it:
     ///
     /// - it opened it;
     /// - it applied a label to it as a run on it ended, as
@@ -1729,8 +1714,7 @@ pub struct Snapshot {
     pub closed: Vec<ClosedItem>,
     /// The spec changes' issues Linewright opened, open or closed: at least
     /// those created since the lookback window opened, the ones that can
-    /// link a spec change it may take up (`docs/specs/sources_of_work.md`,
-    /// Spec changes).
+    /// link a spec change it may take up.
     #[serde(default)]
     pub spec_change_issues: Vec<SpecChangeIssue>,
     /// The items that the items it holds were opened for ([`opened_for`]),
@@ -1772,11 +1756,10 @@ pub enum Opened<'a> {
 }
 
 /// The items an item `author` opened was opened for, when `author` is
-/// `linewright` (`docs/specs/board.md`, Filtering by person): a
-/// spec gap, the item whose work found it; a spec change's issue or a
-/// tracking issue filed for one, the spec change; a ticket, its parent; a
-/// pull request, the issues it closes. None for an item a person opened, or
-/// one Linewright opened for nothing, such as an automation's issue.
+/// `linewright`: a spec gap, the item whose work found it; a spec change's
+/// issue or a tracking issue filed for one, the spec change; a ticket, its
+/// parent; a pull request, the issues it closes. None for an item a person
+/// opened, or one Linewright opened for nothing, such as an automation's issue.
 pub fn opened_for(author: &Login, opened: Opened<'_>, linewright: &Login) -> Vec<Number> {
     if author != linewright {
         return vec![];
@@ -1890,9 +1873,8 @@ impl ClosedItem {
         }
     }
 
-    /// Whether `linewright` has worked it (`GLOSSARY.md`, **Worked**), as
-    /// [`Issue::worked_by`] tells. A pull request is held only when
-    /// Linewright worked it.
+    /// Whether `linewright` has worked it, as [`Issue::worked_by`] tells. A
+    /// pull request is held only when Linewright worked it.
     pub fn worked_by(&self, linewright: &Login) -> bool {
         match &self.kind {
             ClosedKind::Issue { facts, .. } => facts.worked_by(linewright),
@@ -1909,7 +1891,7 @@ impl ClosedItem {
 }
 
 /// What Linewright knows of its work that a snapshot reads beyond what it
-/// finds itself (`docs/specs/sources_of_work.md`, Polling).
+/// finds itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     /// The items Linewright knows: those the snapshot it kept holds, those it
@@ -1919,7 +1901,7 @@ pub struct Scope {
     pub branches: BTreeSet<TicketBranchName>,
 }
 
-/// The windows a snapshot reads back over (`docs/specs/operation.md`).
+/// The windows a snapshot reads back over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Windows {
     /// When the spec lookback window (`spec-lookback`) opened.
@@ -2617,7 +2599,7 @@ impl Snapshot {
     /// `item` among the closed ones: closed within the Done window, or,
     /// whenever it closed, a ticket of a tracking issue it holds or a pull
     /// request of Linewright's closing one, as an unfinished lane keeps
-    /// every ticket it closed (`docs/specs/board.md`, Lanes, Finished lanes).
+    /// every ticket it closed.
     pub fn keeps_closed(&self, item: &ClosedItem, windows: Windows, linewright: &Login) -> bool {
         let held_ticket = |number: Number| {
             self.held_tickets(linewright)
@@ -2745,15 +2727,13 @@ pub enum MergeMethod {
 }
 
 impl MergeMethod {
-    /// In the order of the default (`docs/specs/pull_requests.md`,
-    /// "Merging").
+    /// In the order of the default.
     pub const ALL: [MergeMethod; 3] =
         [MergeMethod::Merge, MergeMethod::Rebase, MergeMethod::Squash];
 
-    /// How an update brings a branch merged by this method up to date
-    /// (`docs/specs/pull_requests.md`, "Keeping up to date"): a rebase, so
-    /// the branch holds no merge commit, except for squash, whose reviewed
-    /// commits stay as they are.
+    /// How an update brings a branch merged by this method up to date: a
+    /// rebase, so the branch holds no merge commit, except for squash, whose
+    /// reviewed commits stay as they are.
     pub fn update_method(self) -> UpdateMethod {
         match self {
             MergeMethod::Merge | MergeMethod::Rebase => UpdateMethod::Rebase,

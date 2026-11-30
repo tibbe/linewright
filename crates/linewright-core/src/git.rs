@@ -10,12 +10,11 @@ use crate::domain::UpdateMethod;
 
 pub type GitEnv = [(String, String)];
 
-/// The git binary that the `git` on the path runs, found on first use
-/// (`docs/specs/operation.md`, Running, "git"), so that a shim on the path,
-/// such as macOS's `/usr/bin/git`, is not run each time: the `git` that
-/// git's install puts in the directory `git --exec-path` names
-/// (<https://github.com/git/git/blob/master/Makefile>, `install`), or the
-/// `git` on the path where that is missing.
+/// The git binary that the `git` on the path runs, found on first use, so that
+/// a shim on the path, such as macOS's `/usr/bin/git`, is not run each time:
+/// the `git` that git's install puts in the directory `git --exec-path` names
+/// (<https://github.com/git/git/blob/master/Makefile>, `install`), or the `git`
+/// on the path where that is missing.
 fn program() -> &'static Path {
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
     PROGRAM.get_or_init(|| {

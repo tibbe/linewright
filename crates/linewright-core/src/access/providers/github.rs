@@ -1,6 +1,5 @@
 //! GitHub, as Linewright's OAuth client of it: the person it signs in, read
-//! from GitHub's API with the token it gives, which Linewright then revokes
-//! (`docs/specs/access.md`, Signing in, GitHub's token).
+//! from GitHub's API with the token it gives, which Linewright then revokes.
 
 use anyhow::{Context as _, bail};
 use serde::Deserialize;
@@ -173,8 +172,7 @@ impl GitHub {
 
     /// The person `token` is GitHub's token of, and, while the sign-up rule
     /// names any, their organizations and the teams the rule names that they
-    /// are a member of, counting the members of child teams
-    /// (`docs/specs/access.md`, Signing in, A team's members).
+    /// are a member of, counting the members of child teams.
     async fn read(&self, http: &reqwest::Client, token: &str) -> anyhow::Result<Claims> {
         let (user, _): (User, _) = self
             .get(http, token, self.api("user"))

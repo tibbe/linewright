@@ -348,8 +348,7 @@ fn each_state_has_its_words_and_its_name_in_json() {
     }
 }
 
-/// `docs/specs/board.md`, Board: a card is in its state's
-/// column, and a tracking issue has no card.
+/// A card is in its state's column, and a tracking issue has no card.
 #[test_log::test]
 fn each_state_s_card_is_in_the_column_the_board_gives_it() {
     let expected = [
@@ -453,8 +452,8 @@ fn discard_of(issue: &Issue) -> Option<Discard> {
     })
 }
 
-/// `docs/specs/repository.md`, Working an item: each row of the table, other
-/// than those for how a run ends and for spec changes.
+/// Each row of the table, other than those for how a run ends and for spec
+/// changes.
 #[test_log::test]
 fn an_issue_is_worked_by_the_first_row_of_the_working_an_item_table_that_holds() {
     let tracking_with = |labels: &[&str], assignees: &[&str]| {
@@ -770,7 +769,6 @@ fn a_pull_request_a_person_closed_before_the_issue_was_labeled_again_hands_nothi
     );
 }
 
-/// `docs/specs/repository.md`, Working an item: "Claiming" and "Blocked".
 #[test_log::test]
 fn an_issue_is_claimed_only_unassigned_marked_unblocked_and_not_unassigned_since_labeled() {
     let blocked = Issue {
@@ -824,9 +822,8 @@ fn while_a_run_is_in_flight_no_row_holds() {
     assert_eq!(row_with(&claimed, &[], true), None);
 }
 
-/// `docs/specs/repository.md`, Steering: closing the issue, changing or
-/// removing its status label and unassigning Linewright cancel a run the
-/// issue no longer asks for.
+/// Closing the issue, changing or removing its status label and unassigning
+/// Linewright cancel a run the issue no longer asks for.
 #[test_log::test]
 fn a_run_is_cancelled_as_the_steering_table_says() {
     let designed = &["ready-for-agent", label::DESIGNED];
@@ -900,8 +897,7 @@ fn pull_facts(opener: Opener, claim: PullClaim, working: PullWorking) -> PullFac
     }
 }
 
-/// `docs/specs/repository.md`, Working an item and Steering: the rows of an
-/// open pull request, other than those for how a run ends.
+/// The rows of an open pull request, other than those for how a run ends.
 #[test_log::test]
 fn a_pull_request_is_worked_by_the_first_row_that_holds() {
     use Opener::{Linewright, Person};
@@ -987,10 +983,10 @@ type MergedCase = (
     Option<TakeUp>,
 );
 
-/// `docs/specs/repository.md`, Working an item and Steering: the rows of a
-/// merged pull request a person opened, a spec change Linewright may take up
-/// or why not, with Linewright assigned to it or not. Only taking up a spec
-/// change holds for one: any other is left as it is, whoever is assigned.
+/// The rows of a merged pull request a person opened, a spec change Linewright
+/// may take up or why not, with Linewright assigned to it or not. Only taking
+/// up a spec change holds for one: any other is left as it is, whoever is
+/// assigned.
 #[test_log::test]
 fn a_merged_pull_request_is_worked_by_the_first_row_that_holds() {
     let before_lookback = NotSpecChange::BeforeLookback {

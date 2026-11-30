@@ -1,5 +1,4 @@
-//! What Linewright waits for before it exits, and its logging of the wait
-//! (`docs/specs/operation.md`, Stopping, "Exiting" and "Logging the exit").
+//! What Linewright waits for before it exits, and its logging of the wait.
 
 use linewright_core::testing::*;
 use linewright_core::winding_up::{Remaining, WindingUp};

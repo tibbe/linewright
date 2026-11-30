@@ -1,7 +1,6 @@
 use linewright_core::ending::{Ending, Ends, Event, Signal, Step, StopBy};
 use linewright_core::testing::{Log, at};
 
-/// `docs/specs/operation.md`, "Stopping".
 #[test_log::test]
 fn the_signals_drain_and_its_deadline_take_serve_from_serving_to_draining_stopping_and_exited() {
     let quit = Event::Signal(Signal::Quit);

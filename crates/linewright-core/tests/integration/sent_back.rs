@@ -1,6 +1,6 @@
 //! The follow-ups a session is sent back with, each reason filled from its
-//! part in `briefs/parts/` (docs/specs/runs.md, "Contract"), as the markers
-//! of the files Linewright picks, with the data it fills in.
+//! part in `briefs/parts/`, as the markers of the files Linewright picks, with
+//! the data it fills in.
 
 use std::path::Path;
 

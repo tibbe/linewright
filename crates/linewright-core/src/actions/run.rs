@@ -1,6 +1,5 @@
-//! The action that shows a run (`docs/specs/runs.md`, Run), and what it
-//! shows: the model that the page renders its heading from and the tool
-//! returns.
+//! The action that shows a run, and what it shows: the model that the page
+//! renders its heading from and the tool returns.
 
 use anyhow::Result;
 use schemars::JsonSchema;
@@ -37,8 +36,7 @@ pub struct EntryScreen {
     pub line: Stamped,
 }
 
-/// A run's heading (`docs/specs/runs.md`, Run, Heading), as `runs` lists
-/// the run.
+/// A run's heading, as `runs` lists the run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct RunHeading {
     pub id: RunId,
@@ -58,9 +56,8 @@ pub struct RunHeading {
     pub started_no_session: bool,
 }
 
-/// A session of a run (`docs/specs/runs.md`, Run, A session's heading and
-/// Working): its number, when it started and how long it has run, what it
-/// ran with as `runs N` gives it, and while it goes on with no entry
+/// A session of a run: its number, when it started and how long it has run,
+/// what it ran with as `runs N` gives it, and while it goes on with no entry
 /// running, what it does.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct SessionScreen {
@@ -105,8 +102,7 @@ impl SessionScreen {
     }
 }
 
-/// A session's wait for the usage limit under way
-/// (`docs/specs/components.md`, Transcript, Working).
+/// A session's wait for the usage limit under way.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct UsageLimitWaitScreen {
     /// The reset time the harness stated last; `None` where it stated none.

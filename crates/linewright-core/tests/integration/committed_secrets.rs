@@ -1,5 +1,4 @@
-//! A finished session whose commits hold a secret: docs/specs/runs.md,
-//! "A result Linewright can't accept".
+//! A finished session whose commits hold a secret.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

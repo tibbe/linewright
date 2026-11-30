@@ -1,6 +1,5 @@
 //! Linewright's files in the repository: its settings for the work and its
-//! briefs, read from the default branch as a run starts
-//! (`docs/specs/repository.md`, Linewright's files).
+//! briefs, read from the default branch as a run starts.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -26,7 +25,7 @@ pub(crate) use linewright_path;
 /// The directory of Linewright's files.
 const DIR: &str = linewright_path!("");
 
-/// The repository's file (`docs/specs/operation.md`, The repository's file).
+/// The repository's file.
 pub const CONFIG: &str = linewright_path!("/config.yaml");
 
 /// The repository's layer of the briefs, laid out as `briefs/` is.
@@ -107,8 +106,7 @@ impl RepoLayer {
     /// the runs it could change, and the next layer's stands in for every
     /// other run: a config every run, a brief file the runs it is sent to,
     /// and a file that is not one of Linewright's, or that a layer may not
-    /// hold, every run
-    /// (`docs/specs/repository.md`, Linewright's files).
+    /// hold, every run.
     pub fn parse(files: BTreeMap<String, Blob>, operator: &OperatorBriefs) -> RepoLayer {
         let mut unusable = Vec::new();
         let mut settings = RepoSettings::default();

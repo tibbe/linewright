@@ -1,5 +1,5 @@
-//! The action that shows the board (`docs/specs/board.md`, Board), and what
-//! it shows: the model that the page renders and the tool returns.
+//! The action that shows the board, and what it shows: the model that the page
+//! renders and the tool returns.
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -11,15 +11,14 @@ use crate::domain::{Login, Number, Timestamp};
 use crate::managed::Tickets;
 use crate::phrase::Phrase;
 
-/// The board as its screen shows it (`docs/specs/board.md`, Board), its
-/// lanes narrowed to the person chosen, if one is.
+/// The board as its screen shows it, its lanes narrowed to the person chosen,
+/// if one is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct BoardScreen {
     /// The count of cards in Needs a person on the whole board, however it
     /// is narrowed.
     pub needing_a_person: usize,
-    /// The person the board is narrowed to (`docs/specs/board.md`,
-    /// Filtering by person).
+    /// The person the board is narrowed to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub person: Option<Login>,
     /// The people to choose from: each person some card on the whole board
@@ -39,9 +38,8 @@ pub struct LaneScreen {
     pub cards: Vec<CardScreen>,
 }
 
-/// What a lane's head shows (`docs/specs/board.md`, Lanes): the tracking
-/// issue with its tickets closed of total, or the item worked as one; and
-/// when the lane finished, if it did.
+/// What a lane's head shows: the tracking issue with its tickets closed of
+/// total, or the item worked as one; and when the lane finished, if it did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct LaneHeadScreen {
     pub number: Number,
@@ -89,7 +87,7 @@ impl LaneHeadScreen {
     }
 }
 
-/// A card (`docs/specs/board.md`, Cards).
+/// A card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct CardScreen {
     pub number: Number,
@@ -155,7 +153,7 @@ impl BoardScreen {
 }
 
 /// The person the Person filter `given` chooses, none where it is empty or
-/// blank (`docs/specs/board.md`, Filtering by person).
+/// blank.
 pub fn chosen_person(given: &str) -> Option<Login> {
     let given = given.trim();
     (!given.is_empty()).then(|| Login::new(given))

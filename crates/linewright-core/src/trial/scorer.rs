@@ -1,5 +1,5 @@
 //! Scoring a trial's output against the criteria of its task, in a
-//! session of the scorer's own (`docs/specs/benchmarks.md`, Scoring).
+//! session of the scorer's own.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -507,10 +507,8 @@ impl Score {
     }
 }
 
-/// Why a scorer made no score: one variant for each row of
-/// `docs/specs/benchmarks.md`, Scoring, "A scorer that makes no score", but
-/// the signal, which ends the command before it has one. `Display` gives the
-/// row's words.
+/// Why a scorer made no score: every reason but the signal, which ends the
+/// command before it has one. `Display` gives the reason.
 #[derive(Debug)]
 pub enum Unscored {
     GaveUp(String),

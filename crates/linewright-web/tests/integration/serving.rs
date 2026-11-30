@@ -71,7 +71,6 @@ async fn a_page_its_stream_and_an_asset(pages: &Pages) -> [String; 3] {
     ["/items/1".into(), "/events/items/1".into(), script]
 }
 
-/// `docs/specs/operation.md`, Serving the UI.
 #[test_log::test(tokio::test)]
 async fn the_ui_answers_the_public_urls_host() {
     let pages = pages().await;
@@ -127,8 +126,7 @@ async fn a_pages_stream_passes_through_a_proxy_unbuffered_unchanged_and_uncached
     assert_passes_through_a_proxy(response.headers());
 }
 
-/// `docs/specs/operation.md`, Running, Behind a proxy: a quiet stream sends a
-/// keep-alive once it has been quiet for 15 seconds.
+/// A quiet stream sends a keep-alive once it has been quiet for 15 seconds.
 #[test_log::test(tokio::test)]
 async fn a_quiet_pages_stream_sends_a_comment_15_seconds_after_its_last_event_and_none_before() {
     let pages = pages().await;

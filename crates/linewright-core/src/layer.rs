@@ -1,4 +1,4 @@
-//! Where a setting or a brief file comes from (`GLOSSARY.md`, **Layer**).
+//! Where a setting or a brief file comes from.
 
 use std::collections::BTreeMap;
 
@@ -21,8 +21,7 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Layer {
-    /// A trial's configuration (`docs/specs/benchmarks.md`,
-    /// Configurations).
+    /// A trial's configuration.
     Configuration,
     /// The repository's files, such as an automation's front matter.
     Repository,
@@ -59,8 +58,7 @@ impl<T> Sourced<T> {
 
 /// A list setting's entries across its layers, given highest first: every
 /// layer's entries, highest first, without repeats, an entry being the same
-/// as another when their `key`s are (`docs/specs/operation.md`,
-/// Configuration, Combining layers).
+/// as another when their `key`s are.
 pub fn list<T, K: PartialEq>(
     layers: impl IntoIterator<Item = impl IntoIterator<Item = T>>,
     key: impl Fn(&T) -> &K,
@@ -75,8 +73,7 @@ pub fn list<T, K: PartialEq>(
 }
 
 /// A table setting's names across its layers, given highest first: every
-/// layer's names, each with the highest layer's value
-/// (`docs/specs/operation.md`, Configuration, Combining layers).
+/// layer's names, each with the highest layer's value.
 pub fn table<K: Ord, V>(
     layers: impl IntoIterator<Item = impl IntoIterator<Item = (K, V)>>,
 ) -> BTreeMap<K, V> {

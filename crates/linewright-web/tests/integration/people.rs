@@ -1,4 +1,4 @@
-//! People (`docs/specs/access.md`, People, Edit person and Disable person).
+//! People.
 
 use super::*;
 
@@ -48,8 +48,6 @@ fn row_buttons(html: &Html) -> Vec<(String, bool, Option<String>)> {
         .collect()
 }
 
-/// `docs/specs/access.md`, People (the screen); `docs/specs/shell.md`,
-/// Navigation.
 #[test_log::test(tokio::test)]
 async fn people_lists_everyone_in_the_order_of_their_names() {
     let pages = Pages::of(a_ticket()).await;
@@ -103,8 +101,6 @@ async fn people_lists_everyone_in_the_order_of_their_names() {
     );
 }
 
-/// `docs/specs/access.md`, People (the screen), A row's buttons, and The
-/// named manager and the last manager.
 #[test_log::test(tokio::test)]
 async fn the_last_manager_cannot_be_edited_or_disabled_and_says_why_on_hover() {
     let pages = Pages::of(a_ticket()).await;
@@ -130,7 +126,6 @@ async fn the_last_manager_cannot_be_edited_or_disabled_and_says_why_on_hover() {
     );
 }
 
-/// `docs/specs/access.md`, People, The named manager.
 #[test_log::test(tokio::test)]
 async fn the_named_manager_cannot_be_edited_or_disabled() {
     let pages = Pages::of(a_ticket()).await;
@@ -151,7 +146,6 @@ async fn the_named_manager_cannot_be_edited_or_disabled() {
     assert!(buttons[2..].iter().all(|(_, disabled, _)| !disabled));
 }
 
-/// `docs/specs/access.md`, Actions, What the reader's role does not allow.
 #[test_log::test(tokio::test)]
 async fn a_viewer_or_contributor_sees_people_without_its_buttons() {
     let pages = Pages::of(a_ticket()).await;
@@ -175,8 +169,7 @@ async fn a_viewer_or_contributor_sees_people_without_its_buttons() {
     );
 }
 
-/// `docs/specs/access.md`, Edit person; `docs/specs/access.md`, Edit
-/// person: Role is a `select`.
+/// Role is a `select`.
 #[test_log::test(tokio::test)]
 async fn edit_person_changes_a_role() {
     let pages = Pages::of(a_ticket()).await;
@@ -230,8 +223,7 @@ async fn edit_person_changes_a_role() {
     );
 }
 
-/// `docs/specs/access.md`, Edit person, Refusals: the message is above the
-/// buttons.
+/// The message is above the buttons.
 #[test_log::test(tokio::test)]
 async fn edit_person_refuses_to_take_the_role_from_the_last_manager() {
     let pages = Pages::of(a_ticket()).await;
@@ -264,8 +256,6 @@ async fn edit_person_refuses_to_take_the_role_from_the_last_manager() {
     );
 }
 
-/// `docs/specs/access.md`, Disable person and People, Disabling;
-/// "Enable" on People.
 #[test_log::test(tokio::test)]
 async fn disabling_a_person_signs_them_out_and_enabling_lets_them_sign_in_again() {
     let pages = Pages::of(a_ticket()).await;
@@ -338,9 +328,8 @@ async fn next_sending(
     .unwrap_or_else(|_| panic!("no {id} in time"))
 }
 
-/// `docs/specs/design_system.md`, Screens, Live; `docs/specs/access.md`, Roles,
-/// At each request: a row People gains has its dialogs, and a reader made
-/// a manager gets the buttons, without opening People again.
+/// A row People gains has its dialogs, and a reader made a manager gets the
+/// buttons, without opening People again.
 #[test_log::test(tokio::test)]
 async fn people_keeps_up_with_new_people_and_with_the_readers_role() {
     let pages = Pages::of(a_ticket()).await;

@@ -1,6 +1,6 @@
 //! The environments of trials: one per task head and fingerprint of the
 //! setup command, immutable once built, shared across processes and removed
-//! once old (`docs/specs/benchmarks.md`, Trials).
+//! once old.
 
 use std::fs::File;
 use std::os::unix::fs::MetadataExt as _;

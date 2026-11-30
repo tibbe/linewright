@@ -1,6 +1,5 @@
 //! What a session runs with: the settings a run takes when it starts, each
-//! from the first layer that sets it (`docs/specs/operation.md`,
-//! Configuration and Stage settings).
+//! from the first layer that sets it.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -105,8 +104,7 @@ impl fmt::Display for Model {
 }
 
 /// What a `stages.NAME` mapping is for: a stage of the pipeline, or the
-/// scorer, whose session takes its settings as a stage's do
-/// (`docs/specs/operation.md`, Stages' settings).
+/// scorer, whose session takes its settings as a stage's do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StageKey {
     Work(WorkKind),
@@ -149,8 +147,7 @@ impl std::str::FromStr for StageKey {
     }
 }
 
-/// The settings a stage can set: the keys of its table
-/// (`docs/specs/operation.md`, Stage settings).
+/// The settings a stage can set: the keys of its table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StageSetting {
     Repository(RepositorySetting),
@@ -168,9 +165,7 @@ pub enum Setting {
 }
 
 /// The session settings of the repository's file, at its top level and in
-/// its stages' tables (`docs/specs/operation.md`, The repository's file),
-/// and of an automation's front matter (`docs/specs/automations.md`,
-/// Session settings).
+/// its stages' tables, and of an automation's front matter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RepositorySetting {
     Model,
@@ -291,7 +286,7 @@ impl<'de> Deserialize<'de> for Setting {
 }
 
 /// The `maintenance` setting: the maintenance command each session's clone
-/// is made ready with (`docs/specs/runs.md`, Maintenance).
+/// is made ready with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Maintenance {
     /// Runs nothing. Set in a layer, it wins over a command set below it.
@@ -321,7 +316,7 @@ impl From<String> for Maintenance {
 }
 
 /// The `setup` table's `command`: the setup command the environment is
-/// built with (`docs/specs/sessions.md`, Environment).
+/// built with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setup {
     /// Builds no environment. Set in a layer, it wins over a command set
@@ -583,8 +578,7 @@ impl SessionSettings {
     }
 
     /// These with each of `model`, `effort` and `session-timeout` that `by`
-    /// sets in place of the value they hold, as the configuration's
-    /// (`docs/specs/benchmarks.md`, Configurations).
+    /// sets in place of the value they hold, as the configuration's.
     #[must_use]
     pub fn overridden(self, by: &Partial) -> SessionSettings {
         let (session_timeout, timeout_setting) = match by.session_timeout {
@@ -658,8 +652,7 @@ pub struct SessionWork {
     model: Model,
 }
 
-/// The operator's layers set no `model`, which a session needs
-/// (`docs/specs/operation.md`, Configuration).
+/// The operator's layers set no `model`, which a session needs.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "`model` is required to start a session: set it with `--model`, `LINEWRIGHT_MODEL` or \

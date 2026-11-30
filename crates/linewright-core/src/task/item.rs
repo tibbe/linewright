@@ -1,5 +1,4 @@
-//! A task's items, read from GitHub's REST resources as a task keeps them
-//! (`docs/specs/benchmarks.md`, "Tasks").
+//! A task's items, read from GitHub's REST resources as a task keeps them.
 
 use std::collections::{BTreeMap, BTreeSet};
 

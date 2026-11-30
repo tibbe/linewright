@@ -1,9 +1,5 @@
-//! Linewright as the OAuth authorization server of MCP clients
-//! (`docs/specs/access.md`, The authorization server, Tokens, Consent,
-//! Authorization error, Authorizations and End authorization;
-//! `docs/specs/access.md`, Consent, Authorization error and
-//! Authorizations), through the router, signing people in with the fake
-//! Google.
+//! Linewright as the OAuth authorization server of MCP clients, through the
+//! router, signing people in with the fake Google.
 
 use linewright_core::access::oauth::store::AccessTokens;
 
@@ -205,8 +201,6 @@ fn consent_facts(html: &Html) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `docs/specs/access.md`, The authorization server, Issuer, Resource
-/// metadata and Server metadata.
 #[test_log::test(tokio::test)]
 async fn the_metadata_name_linewright_under_its_public_url() {
     let signing = signing(None).await;
@@ -223,8 +217,6 @@ async fn the_metadata_name_linewright_under_its_public_url() {
     assert_eq!(json(&resource)["resource"], RESOURCE);
 }
 
-/// `docs/specs/access.md`, The authorization server, Clients, Loopback and
-/// Logged.
 #[test_log::test(tokio::test)]
 async fn a_client_registers_as_a_public_client_and_is_logged() {
     let signing = signing(None).await;
@@ -262,9 +254,6 @@ async fn a_client_registers_as_a_public_client_and_is_logged() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, 1 and 2, When a
-/// request ends, When an authorization begins and Logged, and Consent;
-/// `docs/specs/access.md`, Consent.
 #[test_log::test(tokio::test)]
 async fn a_person_allows_a_client_then_signs_in_and_the_client_exchanges_its_code_once() {
     let signing = signing(None).await;
@@ -407,8 +396,7 @@ async fn a_person_allows_a_client_then_signs_in_and_the_client_exchanges_its_cod
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, Loopback: a request
-/// may give a loopback redirect URI with another port than the client
+/// A request may give a loopback redirect URI with another port than the client
 /// registered, and Linewright sends the browser back there.
 /// <https://www.rfc-editor.org/rfc/rfc8252#section-7.3>
 #[test_log::test(tokio::test)]
@@ -465,7 +453,6 @@ fn authorization_error(answer: &Answer) -> String {
 /// The message of Authorization error for a request that has ended.
 const ENDED: &str = "This authorization request has ended. Start again from the client.";
 
-/// `docs/specs/access.md`, Consent, Facts and The warning.
 #[test_log::test(tokio::test)]
 async fn consent_names_a_metadata_document_clients_host_and_warns_only_of_a_loopback_redirect_uri()
 {
@@ -505,9 +492,8 @@ async fn consent_names_a_metadata_document_clients_host_and_warns_only_of_a_loop
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, 2: whatever the
-/// browser is signed in to, the sign-in signs it in as the person who
-/// signs in.
+/// Whatever the browser is signed in to, the sign-in signs it in as the person
+/// who signs in.
 #[test_log::test(tokio::test)]
 async fn a_signed_in_browser_still_signs_in_for_an_authorization() {
     let signing = signing(Some("google:boss@elsewhere.example")).await;
@@ -530,9 +516,7 @@ async fn a_signed_in_browser_still_signs_in_for_an_authorization() {
     assert_eq!(authorization_rows(&own.html).len(), 1, "nameless's own");
 }
 
-/// `docs/specs/access.md`, Signing in, 3c, and The authorization server,
-/// 2: a refused sign-in says why on Sign in, which is still for the
-/// authorization.
+/// A refused sign-in says why on Sign in, which is still for the authorization.
 #[test_log::test(tokio::test)]
 async fn a_refused_sign_in_shows_sign_in_still_for_the_authorization() {
     let signing = signing(None).await;
@@ -559,9 +543,8 @@ async fn a_refused_sign_in_shows_sign_in_still_for_the_authorization() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, 1 and 2: a sign-in
-/// that has only Consent's handle, which the client can read, completes
-/// nothing, so that the client cannot skip Consent.
+/// A sign-in that has only Consent's handle, which the client can read,
+/// completes nothing, so that the client cannot skip Consent.
 #[test_log::test(tokio::test)]
 async fn a_sign_in_with_only_the_handle_of_consent_completes_nothing() {
     let signing = signing(None).await;
@@ -592,7 +575,6 @@ async fn a_sign_in_with_only_the_handle_of_consent_completes_nothing() {
     assert!(allowed.location().starts_with(REDIRECT_URI));
 }
 
-/// `docs/specs/access.md`, The authorization server, When a request ends:
 /// 10 minutes after the client makes it, whatever happened in between.
 #[test_log::test(tokio::test)]
 async fn a_request_ends_ten_minutes_after_the_client_makes_it() {
@@ -638,8 +620,6 @@ async fn a_request_ends_ten_minutes_after_the_client_makes_it() {
     assert_eq!(authorization_error(&back), ENDED);
 }
 
-/// `docs/specs/access.md`, The authorization server, When a request ends
-/// and Logged.
 #[test_log::test(tokio::test)]
 async fn a_person_denies_a_client_which_is_sent_access_denied_and_the_request_ends() {
     let signing = signing(None).await;
@@ -677,8 +657,7 @@ async fn a_person_denies_a_client_which_is_sent_access_denied_and_the_request_en
     assert_eq!(authorization_error(&allowed), ENDED);
 }
 
-/// `docs/specs/access.md`, Consent: Allow and
-/// Deny are taken only from Linewright's own pages.
+/// Allow and Deny are taken only from Linewright's own pages.
 #[test_log::test(tokio::test)]
 async fn a_decision_from_another_site_is_refused() {
     let signing = signing(None).await;
@@ -705,8 +684,7 @@ async fn a_decision_from_another_site_is_refused() {
     assert!(allowed.location().starts_with("/sign-in?"));
 }
 
-/// `docs/specs/access.md`, Authorization error. A metadata document on a
-/// loopback address cannot be fetched.
+/// A metadata document on a loopback address cannot be fetched.
 #[test_log::test(tokio::test)]
 async fn an_unknown_client_unusable_metadata_document_or_redirect_uri_shows_authorization_error_and_sends_nothing_back()
  {
@@ -738,7 +716,6 @@ async fn an_unknown_client_unusable_metadata_document_or_redirect_uri_shows_auth
     }
 }
 
-/// `docs/specs/access.md`, The authorization server, Grants.
 #[test_log::test(tokio::test)]
 async fn a_request_linewright_refuses_is_sent_back_to_its_client() {
     let signing = signing(None).await;
@@ -759,9 +736,8 @@ async fn a_request_linewright_refuses_is_sent_back_to_its_client() {
     assert_eq!(query_value(&sent, "state").as_deref(), Some("s"));
 }
 
-/// `docs/specs/access.md`, The authorization server, A second use and An
-/// ended authorization: each use of a refresh token gives a new one, and a
-/// second use of one ends its authorization.
+/// Each use of a refresh token gives a new one, and a second use of one ends
+/// its authorization.
 #[test_log::test(tokio::test)]
 async fn a_refresh_token_works_once_and_a_second_use_ends_its_authorization() {
     let signing = signing(None).await;
@@ -789,7 +765,6 @@ async fn a_refresh_token_works_once_and_a_second_use_ends_its_authorization() {
     );
 }
 
-/// `docs/specs/access.md`, The authorization server, An access token.
 #[test_log::test(tokio::test)]
 async fn an_access_token_lasts_an_hour() {
     let signing = signing(None).await;
@@ -818,8 +793,6 @@ fn authorization_rows(html: &Html) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `docs/specs/access.md`, Authorizations and End authorization;
-/// `docs/specs/shell.md`, The account.
 #[test_log::test(tokio::test)]
 async fn a_person_sees_their_authorizations_and_ends_one() {
     let signing = signing(None).await;
@@ -904,8 +877,6 @@ async fn a_person_sees_their_authorizations_and_ends_one() {
     );
 }
 
-/// `docs/specs/access.md`, Authorizations; `docs/specs/components.md`,
-/// Table, Empty.
 #[test_log::test(tokio::test)]
 async fn a_person_with_no_authorizations_sees_no_authorizations() {
     let signing = signing(None).await;
@@ -921,8 +892,7 @@ async fn a_person_with_no_authorizations_sees_no_authorizations() {
     assert_eq!(text(said[0]), "No authorizations");
 }
 
-/// `docs/specs/access.md`, Out of scope: seeing or ending another person's
-/// authorizations.
+/// Seeing or ending another person's authorizations.
 #[test_log::test(tokio::test)]
 async fn a_person_cannot_end_anothers_authorization() {
     let signing = signing(None).await;
@@ -939,7 +909,6 @@ async fn a_person_cannot_end_anothers_authorization() {
     assert!(acting_as(&signing, &tokens.access).await.is_some());
 }
 
-/// `docs/specs/access.md`, People, Disabling.
 #[test_log::test(tokio::test)]
 async fn disabling_a_person_ends_their_authorizations() {
     let signing = signing(None).await;

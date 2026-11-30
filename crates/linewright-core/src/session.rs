@@ -92,8 +92,7 @@ pub(crate) enum Failure {
     Cancelled,
 }
 
-/// How a session ended unexpectedly, and the end of the log that shows it
-/// (docs/specs/runs.md, Ending, "Unexpected ends").
+/// How a session ended unexpectedly, and the end of the log that shows it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ended {
     pub end: UnexpectedEnd,
@@ -120,9 +119,8 @@ impl From<Ended> for Failure {
 }
 
 /// A run's cancellation, which only a run in session takes: a cancelled run
-/// posts nothing more (docs/specs/runs.md, "Cancelling"), and one that has
-/// begun applying its result applies all of it, unless none of it was applied
-/// and it goes back to its session.
+/// posts nothing more, and one that has begun applying its result applies all
+/// of it, unless none of it was applied and it goes back to its session.
 #[derive(Clone, Default)]
 pub struct Cancellation(Arc<Cancel>);
 
@@ -259,7 +257,7 @@ pub(crate) struct Workspace {
 impl Workspace {
     /// A session's clone in `clone_dir`: a copy of the environment with
     /// `branch` checked out in it, or a plain clone of `branch` without an
-    /// environment (docs/specs/sessions.md, Environment, "A session's clone").
+    /// environment.
     async fn make(
         sessions: &Sessions,
         briefs: &Briefs,
@@ -764,7 +762,7 @@ impl Unmade {
         }
     }
 
-    /// How the session ends (docs/specs/runs.md, "Stages", 1a).
+    /// How the session ends.
     fn failure(self, settings: &SessionSettings) -> Failure {
         match self {
             Unmade::Cancelled => Failure::Cancelled,
@@ -820,12 +818,11 @@ pub(crate) struct Opened<'a> {
 
 /// Opens the session of `purpose`, with its record and its attachments
 /// directory, recorded in `ctx`'s records, then makes its clone of `branch`
-/// and runs `check_out` on it, then runs its maintenance command
-/// (docs/specs/runs.md, "Stages"). Making the clone, `check_out` included,
-/// and the maintenance command count against the session's timeout. Each is
-/// an entry in the session's transcript, its start and end written there
-/// whether or not the agent starts, and the session's end too when it fails
-/// once its record is made.
+/// and runs `check_out` on it, then runs its maintenance command. Making the
+/// clone, `check_out` included, and the maintenance command count against the
+/// session's timeout. Each is an entry in the session's transcript, its start
+/// and end written there whether or not the agent starts, and the session's end
+/// too when it fails once its record is made.
 pub(crate) async fn open_session<'a, T>(
     sessions: &Sessions,
     ctx: SessionCtx<'a>,
@@ -1051,8 +1048,7 @@ async fn run_maintenance(
 pub enum AfterMaintenance {
     /// To the agent's first prompt.
     GoesOn,
-    /// To the agent's first prompt all the same (docs/specs/runs.md, Stages,
-    /// 2a).
+    /// To the agent's first prompt all the same.
     GoesOnPastAFailure,
     /// It times out: the command was still running at its deadline.
     TimesOut,

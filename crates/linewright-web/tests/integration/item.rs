@@ -135,7 +135,6 @@ async fn the_item_page_of_an_item_linewright_leaves_says_left_alone_and_why() {
     assert_badges_hold_no_words(&html, "#item dl");
 }
 
-/// `docs/specs/shell.md`, No such thing.
 #[test_log::test(tokio::test)]
 async fn the_item_page_of_no_item_is_no_such_thing() {
     let pages = Pages::of(for_the_maintainer()).await;
@@ -500,9 +499,9 @@ fn a_lane() -> linewright_core::status::View {
     )
 }
 
-/// `docs/specs/board.md`, Item: a tracking issue's State is
-/// "Tracking", with no status of its lane's own (Out of scope), and its
-/// heading is a card with icon, the icon of an issue (Heading, Its card).
+/// A tracking issue's State is "Tracking", with no status of its lane's own
+/// (Out of scope), and its heading is a card with icon, the icon of an issue
+/// (Heading, Its card).
 #[test_log::test(tokio::test)]
 async fn an_unfinished_tracking_issues_state_is_tracking_alone() {
     let pages = Pages::of(a_lane()).await;
@@ -522,8 +521,7 @@ async fn an_unfinished_tracking_issues_state_is_tracking_alone() {
     );
 }
 
-/// `docs/specs/board.md`, Item, Related items: a tracking
-/// issue is shown as its lane head is, with no card status's icon.
+/// A tracking issue is shown as its lane head is, with no card status's icon.
 #[test_log::test(tokio::test)]
 async fn a_tickets_tracking_issue_is_shown_as_its_lane_head_is() {
     let pages = Pages::of(a_lane()).await;
@@ -584,10 +582,9 @@ fn kind(icon: ElementRef) -> (String, String) {
     (attribute("data-icon"), attribute("aria-label"))
 }
 
-/// `docs/specs/board.md`, Item, Heading and Related items: the heading is a
-/// card with icon, whose icon is that of an issue or of a pull request, and a
-/// related item carries the icon of its kind first, then its item name. A
-/// screen reader reads each icon.
+/// The heading is a card with icon, whose icon is that of an issue or of a pull
+/// request, and a related item carries the icon of its kind first, then its
+/// item name. A screen reader reads each icon.
 #[test_log::test(tokio::test)]
 async fn the_item_page_shows_whether_it_and_each_related_item_is_an_issue_or_a_pull_request() {
     let pull = Pull {
@@ -675,9 +672,9 @@ fn fact_value<'a>(html: &'a Html, label: &str) -> ElementRef<'a> {
     select(html, "#item dd")[at]
 }
 
-/// `docs/specs/board.md`, Item, Heading: the heading's `card-title`
-/// holds, after its icon, #N's title, then a space, then its number in
-/// `font-normal`, the two as one text that wraps between words.
+/// The heading's `card-title` holds, after its icon, #N's title, then a space,
+/// then its number in `font-normal`, the two as one text that wraps between
+/// words.
 #[test_log::test(tokio::test)]
 async fn the_item_pages_heading_holds_its_icon_then_its_title_and_number_as_one_text() {
     let pages = Pages::of(for_the_maintainer()).await;
@@ -696,11 +693,10 @@ async fn the_item_pages_heading_holds_its_icon_then_its_title_and_number_as_one_
     assert_no_words_loose_in_a_flex(&html, "#item, #heading");
 }
 
-/// `docs/specs/board.md`, Item, Related items: a related item is one line
-/// of its icon, its status icon in its card status's colour, its title and
-/// its number, `gap-1` apart, the number in the weight of the text around
-/// it; and one that Linewright has not read is its number alone, in
-/// secondary text.
+/// A related item is one line of its icon, its status icon in its card status's
+/// colour, its title and its number, `gap-1` apart, the number in the weight of
+/// the text around it; and one that Linewright has not read is its number
+/// alone, in secondary text.
 #[test_log::test(tokio::test)]
 async fn a_related_item_is_its_icon_status_icon_title_and_number_gap_1_apart() {
     let pull = Pull {
@@ -786,9 +782,8 @@ async fn a_related_item_is_its_icon_status_icon_title_and_number_gap_1_apart() {
     assert_no_words_loose_in_a_flex(&quiet, "#item, #heading");
 }
 
-/// `docs/specs/board.md`, Item, Related items: a related tracking issue
-/// is a related item with the rest of its lane head `gap-1` after its
-/// number, not in the lane head's weight.
+/// A related tracking issue is a related item with the rest of its lane head
+/// `gap-1` after its number, not in the lane head's weight.
 #[test_log::test(tokio::test)]
 async fn a_related_tracking_issue_has_the_rest_of_its_lane_head_after_its_number() {
     let pages = Pages::of(a_lane()).await;
@@ -812,10 +807,9 @@ async fn a_related_tracking_issue_has_the_rest_of_its_lane_head_after_its_number
     }
 }
 
-/// `docs/specs/board.md`, Item, Items in Waiting for and in what keeps #N
-/// out: an item is its title, then a space, then its number, wrapping
-/// between words with its sentence, and one that Linewright has not read
-/// is its number alone, in secondary text.
+/// An item is its title, then a space, then its number, wrapping between words
+/// with its sentence, and one that Linewright has not read is its number alone,
+/// in secondary text.
 #[test_log::test(tokio::test)]
 async fn an_item_waited_for_is_its_title_then_its_number_as_one_text() {
     let pages = Pages::of(blocked(true)).await;
@@ -838,8 +832,7 @@ async fn an_item_waited_for_is_its_title_then_its_number_as_one_text() {
     assert_no_words_loose_in_a_flex(&html, "#item, #heading");
 }
 
-/// `docs/specs/components.md`, Facts: a status among facts is its dot, its
-/// icon and its words, `gap-1` apart.
+/// A status among facts is its dot, its icon and its words, `gap-1` apart.
 #[test_log::test(tokio::test)]
 async fn a_status_among_facts_is_its_dot_icon_and_words_gap_1_apart() {
     let pages = Pages::of(for_the_maintainer()).await;
@@ -856,13 +849,12 @@ async fn a_status_among_facts_is_its_dot_icon_and_words_gap_1_apart() {
     let icon = select_in(status, ":scope > svg")[0];
     assert!(
         has_classes(status, &["items-baseline"]) && has_classes(icon, &["self-start", "h-lh"]),
-        "the words sit on the line's baseline, and the icon is centred on their first line (`docs/specs/design_system.md`, Icons, Alignment): {}",
+        "the words sit on the line's baseline, and the icon is centred on their first line: {}",
         status.html()
     );
 }
 
-/// `docs/specs/board.md`, Item, Related items: the items that one fact
-/// lists are `gap-4` apart.
+/// The items that one fact lists are `gap-4` apart.
 #[test_log::test(tokio::test)]
 async fn the_items_one_fact_lists_are_gap_4_apart() {
     let pull = |number, title: &str| Pull {

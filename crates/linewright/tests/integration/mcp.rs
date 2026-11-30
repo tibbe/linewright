@@ -1,6 +1,5 @@
 //! The MCP tools beside `lw`, through the system: a tool gives the facts
-//! its command gives by the same names (`docs/specs/access.md`, The MCP
-//! server, What a tool shows).
+//! its command gives by the same names.
 
 use std::net::SocketAddr;
 

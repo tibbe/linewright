@@ -1,7 +1,6 @@
 //! What is kept of the environment across restarts: a directory per build,
 //! with its record and output, and the environment's row of the database,
-//! naming the build that is the environment (`docs/specs/sessions.md`,
-//! Building, Kept).
+//! naming the build that is the environment.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};

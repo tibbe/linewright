@@ -27,7 +27,6 @@ async fn a_deadline_is_reached_once_its_timeout_has_passed() {
     assert_eq!(deadline.counted(Instant::now()), Duration::from_mins(60));
 }
 
-/// `docs/specs/runs.md`, Usage limit, The session timeout.
 #[test_log::test(tokio::test(start_paused = true))]
 async fn a_wait_does_not_count_toward_the_session_timeout() {
     let start = Instant::now();
@@ -74,8 +73,8 @@ async fn a_wait_pauses_only_its_own_sessions_deadline() {
     assert_eq!(waits.deadline().counted(Instant::now()), Duration::ZERO);
 }
 
-/// `docs/specs/runs.md`, Holds: the usage limit is in force while a session
-/// waits for it, and ends when none does.
+/// The usage limit is in force while a session waits for it, and ends when none
+/// does.
 #[test_log::test(tokio::test)]
 async fn the_hold_is_in_force_while_a_session_waits_with_its_stated_reset() {
     let registry = UsageLimitWaits::default();
@@ -108,7 +107,6 @@ async fn a_wait_with_no_reset_time_holds_with_none() {
     );
 }
 
-/// `docs/specs/runs.md`, Usage limit, The reset time.
 #[test_log::test(tokio::test)]
 async fn two_sessions_waiting_hold_until_both_stop_with_the_reset_stated_last() {
     let registry = UsageLimitWaits::default();

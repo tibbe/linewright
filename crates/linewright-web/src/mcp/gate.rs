@@ -1,6 +1,5 @@
-//! What only an HTTP status can say of a tool call (`docs/specs/access.md`,
-//! The MCP server, Too many calls and An access level that is too low),
-//! said before rmcp reads the call, since a `ServerHandler` sets no status.
+//! What only an HTTP status can say of a tool call, said before rmcp reads the
+//! call, since a `ServerHandler` sets no status.
 //! <https://docs.rs/rmcp/3.11.0/rmcp/handler/server/trait.ServerHandler.html>
 
 use std::collections::BTreeMap;

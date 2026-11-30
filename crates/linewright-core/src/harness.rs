@@ -24,7 +24,7 @@ pub enum Purpose {
         kind: WorkKind,
     },
     Automation(AutomationName),
-    /// The scorer of a trial (`docs/specs/benchmarks.md`, Scoring).
+    /// The scorer of a trial.
     Scorer,
 }
 
@@ -33,8 +33,7 @@ pub enum Purpose {
 pub enum GhReach {
     /// As it is configured on the host.
     Direct,
-    /// Through the configuration a trial's gate serves
-    /// (`docs/specs/benchmarks.md`, The repository on GitHub).
+    /// Through the configuration a trial's gate serves.
     Through(GhConfigDir),
 }
 
@@ -56,8 +55,7 @@ pub struct SessionSpec {
     /// share one.
     pub scratch: PathBuf,
     pub record: PathBuf,
-    /// The session's attachments directory, in its record
-    /// (docs/specs/runs.md, "Attachments").
+    /// The session's attachments directory, in its record.
     pub attachments: PathBuf,
     pub plugin: PathBuf,
     pub prompt: String,
@@ -190,8 +188,8 @@ pub enum SessionError {
     #[error("the agents' usage limit was reached; it resets at {}", .limit.resets_at)]
     UsageLimit {
         limit: UsageLimit,
-        /// The refused session, to be resumed (docs/specs/runs.md, "Usage
-        /// limit", Resuming). Claude Code keeps the refused prompt in it:
+        /// The refused session, to be resumed. Claude Code keeps the refused
+        /// prompt in it:
         /// <https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset>.
         session: String,
     },
@@ -241,7 +239,7 @@ impl SessionError {
 }
 
 /// The variables of a harness's program that Linewright's settings answer
-/// to (`docs/specs/sessions.md`, Environment variables).
+/// to.
 #[derive(Clone, Copy, Debug)]
 pub struct Variables {
     /// Those the harness reads a credential from.

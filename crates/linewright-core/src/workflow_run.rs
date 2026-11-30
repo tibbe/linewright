@@ -1,5 +1,4 @@
-//! The attempts of workflow runs that start automations
-//! (`docs/specs/automations.md`, "Workflow runs").
+//! The attempts of workflow runs that start automations.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -298,8 +297,7 @@ impl Filters {
 }
 
 /// Whether Linewright, reading `attempt` at `now`, reads it within
-/// `ci_timeout` after GitHub created its workflow run
-/// (`docs/specs/automations.md`, The time limit).
+/// `ci_timeout` after GitHub created its workflow run.
 pub fn within_limit(attempt: &CompletedAttempt, now: Timestamp, ci_timeout: TimeDelta) -> bool {
     now <= attempt.run_created_at + ci_timeout
 }
@@ -313,8 +311,7 @@ pub struct Seen {
 }
 
 /// Each automation on `workflow_run` by its name, with its filters as
-/// Linewright last saw them and since when
-/// (`docs/specs/automations.md`, Earlier attempts).
+/// Linewright last saw them and since when.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TriggersSeen(BTreeMap<AutomationName, Seen>);
 
@@ -385,8 +382,7 @@ impl FromIterator<(AutomationName, Seen)> for TriggersSeen {
 }
 
 /// The completed attempts Linewright has read and keeps, as the queue of
-/// the automations on `workflow_run` (`docs/specs/automations.md`, In
-/// order).
+/// the automations on `workflow_run`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attempts(BTreeMap<AttemptId, CompletedAttempt>);
 
@@ -526,8 +522,7 @@ pub struct Triggered {
 /// the automation. Ties go by the attempts' ids, then the automations'
 /// names. An automation on `workflow_run` whose filters differ from those
 /// `seen` records is seen with them at `now`; one not on `workflow_run`
-/// loses its record, so that it counts as new when it comes back to one
-/// (`docs/specs/automations.md`, Workflow runs).
+/// loses its record, so that it counts as new when it comes back to one.
 pub fn trigger(
     automations: &[Automation],
     seen: &TriggersSeen,
@@ -584,8 +579,7 @@ pub fn trigger(
 /// The attempts that some automation of `automations` still awaits, as
 /// [`trigger`] has them at `now`, given `seen` and `runs`: those it has
 /// pending, and those whose run of it is in flight, which run it again if
-/// that run shows as cancelled (`docs/specs/automations.md`, A run that
-/// shows as cancelled). They are what [`Attempts::prune`] must keep.
+/// that run shows as cancelled. They are what [`Attempts::prune`] must keep.
 pub fn awaited<'a>(
     automations: &'a [Automation],
     seen: &'a TriggersSeen,
@@ -607,9 +601,8 @@ pub fn awaited<'a>(
 
 /// Whether the automation `name` on `filters`, first seen `since`, awaits
 /// `attempt`: it matches them, completed since, and no run of `runs` it
-/// started ended with an outcome that does not show as cancelled
-/// (`docs/specs/automations.md`, A run that shows as cancelled). It is
-/// pending unless such a run is in flight.
+/// started ended with an outcome that does not show as cancelled. It is pending
+/// unless such a run is in flight.
 fn awaits(
     name: &AutomationName,
     filters: &Filters,

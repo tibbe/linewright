@@ -1,5 +1,4 @@
-//! Capturing a run as a task (`docs/specs/benchmarks.md`, Capturing), and
-//! what a screen reads to offer it.
+//! Capturing a run as a task, and what a screen reads to offer it.
 
 use tracing::warn;
 
@@ -54,8 +53,7 @@ pub async fn capturable_runs(_: &Permit<Read>, sources: &Sources, stage: TaskSta
 /// Why a run was not captured.
 #[derive(Debug, thiserror::Error)]
 pub enum AddTaskError {
-    /// `serve` has not polled yet (`docs/specs/benchmarks.md`, Capturing,
-    /// Before the first poll).
+    /// `serve` has not polled yet.
     #[error("Linewright can't capture a run before its first poll.")]
     NotPolled,
     /// The capture was refused or failed for `error`, as `why` says of it,
@@ -65,8 +63,7 @@ pub enum AddTaskError {
 }
 
 impl AddTaskError {
-    /// Its message (`docs/specs/benchmarks.md`, Capturing, Refusals on a
-    /// screen). A refusal the spec gives no message keeps the capture's own
+    /// Its message. A refusal the spec gives no message keeps the capture's own
     /// wording.
     pub fn said(&self) -> String {
         let AddTaskError::Capture { error, why } = self else {
@@ -95,15 +92,13 @@ impl AddTaskError {
     }
 }
 
-/// The refusal of a capture of run `run`, which does not exist
-/// (`docs/specs/benchmarks.md`, Capturing, Refusals on a screen).
+/// The refusal of a capture of run `run`, which does not exist.
 pub fn no_such_run(run: &impl std::fmt::Display) -> String {
     format!("No such run {run}.")
 }
 
 /// Captures run `run` as the task `name`, with `criteria` as what a good
-/// result is, into the benchmark `choice`, with the store `serve` holds
-/// (`docs/specs/benchmarks.md`, Capturing).
+/// result is, into the benchmark `choice`, with the store `serve` holds.
 ///
 /// # Errors
 ///

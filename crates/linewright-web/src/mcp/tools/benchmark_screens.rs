@@ -1,5 +1,4 @@
-//! The tools that show benchmarks (`docs/specs/access.md`, The MCP server,
-//! What a tool shows): each returns what its screen shows.
+//! The tools that show benchmarks: each returns what its screen shows.
 
 use std::num::NonZeroUsize;
 
@@ -19,7 +18,7 @@ use super::{Context, Tool};
 use crate::mcp::page::{Earlier, Latest, Paging};
 
 /// See the benchmarks, in the order of their names, narrowed by the
-/// filters of Benchmarks (`docs/specs/benchmarks.md`, Benchmarks).
+/// filters of Benchmarks.
 // It holds the fields of `Paging` rather than flattening it, since serde
 // reads no unknown field of a struct that flattens another as refused
 // (<https://serde.rs/container-attrs.html#deny_unknown_fields>).
@@ -76,8 +75,7 @@ impl Tool for ListBenchmarks {
     }
 }
 
-/// See a benchmark: its benchmark runs, latest first, and its tasks
-/// (`docs/specs/benchmarks.md`, Benchmark).
+/// See a benchmark: its benchmark runs, latest first, and its tasks.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetBenchmark {
@@ -102,8 +100,7 @@ impl Tool for GetBenchmark {
     }
 }
 
-/// See a task: its facts and its criteria (`docs/specs/benchmarks.md`,
-/// Task).
+/// See a task: its facts and its criteria.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetTask {
@@ -124,8 +121,7 @@ impl Tool for GetTask {
     }
 }
 
-/// See a benchmark run: its facts, its results and each of its trials
-/// (`docs/specs/benchmarks.md`, Benchmark run).
+/// See a benchmark run: its facts, its results and each of its trials.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetBenchmarkRun {
@@ -151,8 +147,7 @@ impl Tool for GetBenchmarkRun {
 }
 
 /// See a trial's transcripts: the run's, then the scorer's, each once it
-/// has started, with the latest of their entries as one list
-/// (`docs/specs/benchmarks.md`, Benchmark run, A trial's transcripts).
+/// has started, with the latest of their entries as one list.
 // It holds the fields of `Earlier` rather than flattening it, since serde
 // reads no unknown field of a struct that flattens another as refused
 // (<https://serde.rs/container-attrs.html#deny_unknown_fields>).

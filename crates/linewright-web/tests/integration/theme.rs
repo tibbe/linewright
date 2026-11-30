@@ -1,6 +1,5 @@
-//! The themes (`docs/specs/design_system.md`, Colour), as
-//! `styles/linewright.css` sets them, from which `scripts/fix css` builds
-//! the stylesheet that the web UI serves.
+//! The themes, as `styles/linewright.css` sets them, from which `scripts/fix
+//! css` builds the stylesheet that the web UI serves.
 
 use linewright_core::testing::repository;
 
@@ -17,9 +16,8 @@ fn repo_file(path: &str) -> String {
 
 const STYLES: &str = "styles/linewright.css";
 
-/// `docs/specs/design_system.md`, Colour, The colours drawn: the web UI draws
-/// in no colour but daisyUI's, so the stylesheet sets no colour but in its
-/// themes.
+/// The web UI draws in no colour but daisyUI's, so the stylesheet sets no
+/// colour but in its themes.
 #[test_log::test]
 fn the_stylesheet_sets_no_colour_but_in_its_themes() {
     let stylesheet = repo_file(STYLES);
@@ -36,9 +34,8 @@ fn the_stylesheet_sets_no_colour_but_in_its_themes() {
     );
 }
 
-/// `docs/specs/design_system.md`, Colour, The colours drawn: a fill is drawn
-/// only behind its content colour, so the stylesheet colours no text, outline,
-/// border or ring in one.
+/// A fill is drawn only behind its content colour, so the stylesheet colours no
+/// text, outline, border or ring in one.
 #[test_log::test]
 fn the_stylesheet_colours_nothing_in_a_fill_but_its_background() {
     const FILLS: [&str; 8] = [
@@ -79,9 +76,8 @@ fn the_stylesheet_colours_nothing_in_a_fill_but_its_background() {
     assert!(coloured.is_empty(), "{coloured:?}");
 }
 
-/// `docs/specs/components.md`, Inline code: `font-mono` at
-/// `text-[0.9em]`, on `bg-base-content/10`, with `rounded-sm` corners and a
-/// padding of `px-1`.
+/// `font-mono` at `text-[0.9em]`, on `bg-base-content/10`, with `rounded-sm`
+/// corners and a padding of `px-1`.
 #[test_log::test]
 fn inline_code_is_drawn_as_the_spec_gives_it() {
     let stylesheet = repo_file(STYLES);

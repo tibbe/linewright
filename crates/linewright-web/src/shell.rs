@@ -1,8 +1,6 @@
-//! What every screen has around it (`docs/specs/shell.md`): the navigation,
-//! the notices, the breadcrumbs, the heading card with what a dialog made
-//! under it, and the screen's buttons, and each screen's title
-//! (`docs/specs/design_system.md`, Screens, Titles, and
-//! `docs/specs/components.md`, Heading).
+//! What every screen has around it: the navigation, the notices, the
+//! breadcrumbs, the heading card with what a dialog made under it, and the
+//! screen's buttons, and each screen's title.
 
 use std::convert::Infallible;
 
@@ -65,8 +63,7 @@ impl Area {
         }
     }
 
-    /// The name of its screen's own crumb (`docs/specs/shell.md`,
-    /// Breadcrumbs, Names).
+    /// The name of its screen's own crumb.
     pub(super) fn listing(self) -> &'static str {
         match self {
             Area::Board => "All items",
@@ -78,7 +75,7 @@ impl Area {
         }
     }
 
-    /// Its icon in the navigation (`docs/specs/shell.md`, Navigation).
+    /// Its icon in the navigation.
     pub(super) fn icon(self) -> Icon {
         match self {
             Area::Board => Icon::ViewColumns,
@@ -104,11 +101,9 @@ impl Area {
 }
 
 /// The navigation a page draws from Tailwind's `lg` width, as the reader
-/// last chose (`docs/specs/shell.md`, Navigation, Remembered): the `navigation`
-/// cookie says `rail` for the rail, and anything else, or none, is the
-/// sidebar. The reader's choice is posted as the form value `sidebar` or
-/// `rail` (`docs/specs/architecture.md`, The web UI, The reader's choice
-/// of navigation).
+/// last chose: the `navigation` cookie says `rail` for the rail, and anything
+/// else, or none, is the sidebar. The reader's choice is posted as the form
+/// value `sidebar` or `rail`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Navigation {
@@ -135,11 +130,10 @@ impl Navigation {
         }
     }
 
-    /// The `Set-Cookie` that remembers it for a year (`docs/specs/shell.md`,
-    /// Navigation, Remembered). The server sets it, as Safari deletes a cookie
-    /// written from script after 7 days without the reader using the site
-    /// (<https://webkit.org/tracking-prevention/>), and only the server reads
-    /// it.
+    /// The `Set-Cookie` that remembers it for a year. The server sets it, as
+    /// Safari deletes a cookie written from script after 7 days without the
+    /// reader using the site (<https://webkit.org/tracking-prevention/>), and
+    /// only the server reads it.
     fn set_cookie(self) -> String {
         format!(
             "{}={}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly",
@@ -161,8 +155,7 @@ impl Navigation {
         self == Navigation::Rail
     }
 
-    /// The name of the button that switches to the other navigation
-    /// (`docs/specs/shell.md`, Navigation, Expanding and collapsing).
+    /// The name of the button that switches to the other navigation.
     pub(super) fn toggle_name(self) -> &'static str {
         match self {
             Navigation::Sidebar => "Collapse navigation",
@@ -188,9 +181,8 @@ struct NavigationForm {
     navigation: Navigation,
 }
 
-/// Remembers the reader's choice of navigation in its cookie
-/// (`docs/specs/shell.md`, Navigation, Remembered), for a request from any
-/// page: a 204, or a 400 with no cookie for a form that does not read.
+/// Remembers the reader's choice of navigation in its cookie, for a request
+/// from any page: a 204, or a 400 with no cookie for a form that does not read.
 pub(super) async fn remember_navigation(body: Bytes) -> Response {
     match serde_urlencoded::from_bytes::<NavigationForm>(&body) {
         Ok(form) => (
@@ -206,9 +198,8 @@ pub(super) async fn remember_navigation(body: Bytes) -> Response {
     }
 }
 
-/// Which of the spec's kinds of screen a page is (`docs/specs/shell.md`,
-/// Breadcrumbs and No such thing; `docs/specs/components.md`, Heading),
-/// which decides its breadcrumbs, its heading card and its title.
+/// Which of the spec's kinds of screen a page is, which decides its
+/// breadcrumbs, its heading card and its title.
 #[derive(Clone)]
 pub(super) enum Place {
     /// A screen of the navigation: its crumbs are the area, linked, then
@@ -235,11 +226,10 @@ pub(super) enum Place {
     NotFound,
 }
 
-/// The name of No such thing, as its `h1` shows it (`docs/specs/shell.md`,
-/// No such thing).
+/// The name of No such thing, as its `h1` shows it.
 pub(super) const NOT_FOUND: &str = "Not found";
 
-/// A heading card (`docs/specs/components.md`, Heading).
+/// A heading card.
 #[derive(Clone)]
 pub(super) struct Heading {
     /// Plain text, for the screen's title and for the crumb of a screen
@@ -354,8 +344,7 @@ impl Place {
         }
     }
 
-    /// The screen's title, such as "Benchmark run 14 · Linewright"
-    /// (`docs/specs/design_system.md`, Screens, Titles).
+    /// The screen's title, such as "Benchmark run 14 · Linewright".
     pub(super) fn title(&self) -> String {
         let name = match self {
             Place::Navigation(area) => area.name(),
@@ -388,8 +377,7 @@ impl Within {
     }
 }
 
-/// The frame every page has around its own regions
-/// (`docs/specs/shell.md`).
+/// The frame every page has around its own regions.
 pub(super) struct Frame {
     pub(super) repo: Repo,
     pub(super) holds: Vec<HoldShown>,
@@ -398,8 +386,7 @@ pub(super) struct Frame {
     reach: access::Level,
 }
 
-/// The reader, as the account at the foot of the navigation shows them
-/// (`docs/specs/shell.md`, The account).
+/// The reader, as the account at the foot of the navigation shows them.
 pub(super) struct Account {
     pub(super) name: String,
     pub(super) avatar: Option<String>,
@@ -420,8 +407,7 @@ impl Account {
     }
 }
 
-/// A hold on Linewright's work, shown on every page while it lasts
-/// (`docs/specs/shell.md`, Notices).
+/// A hold on Linewright's work, shown on every page while it lasts.
 pub(super) enum Hold {
     UsageLimit {
         resets_at: Option<Timestamp>,
@@ -521,7 +507,7 @@ impl Hold {
         }
     }
 
-    /// Its status (`docs/specs/shell.md`, Notices).
+    /// Its status.
     pub(super) fn status(&self) -> Status {
         match self {
             Hold::UsageLimit { .. } | Hold::Drain(_) => Status::Paused,
@@ -595,8 +581,7 @@ impl Frame {
     }
 
     /// Whether the reader's role allows `action`, for whether the screen
-    /// shows its buttons (`docs/specs/access.md`, Actions, What the
-    /// reader's role does not allow).
+    /// shows its buttons.
     pub(super) fn allows(&self, action: Action) -> bool {
         self.reach >= action.level()
     }
@@ -638,8 +623,7 @@ struct ButtonsRegion<'a> {
 /// own: the notices, the title, the breadcrumbs, the heading card and the
 /// screen's buttons. Each that `page` lacks is sent empty, so that its id is
 /// always there to morph. The `#made` under the heading card is none of them,
-/// so that what a dialog made stays there until the reader leaves
-/// (`docs/specs/design_system.md`, Actions, What was made).
+/// so that what a dialog made stays there until the reader leaves.
 pub(super) fn regions(frame: &Frame, page: &Page) -> Vec<(&'static str, String)> {
     vec![
         holds(frame),
@@ -662,9 +646,8 @@ mod tests {
     use super::*;
     use linewright_core::environment::shown::BuiltShown;
 
-    /// `docs/specs/shell.md`, Navigation, Remembered: the cookie the server
-    /// sets, among the browser's others, chooses the rail; anything else is
-    /// the sidebar.
+    /// The cookie the server sets, among the browser's others, chooses the
+    /// rail; anything else is the sidebar.
     #[test_log::test]
     fn the_navigation_cookie_saying_rail_chooses_the_rail_and_anything_else_the_sidebar() {
         for (headers, chosen) in [
@@ -690,8 +673,6 @@ mod tests {
         CrumbShown { name, href: None }
     }
 
-    /// `docs/specs/shell.md`, Breadcrumbs, Names; `docs/specs/design_system.md`,
-    /// Screens, Titles.
     #[test_log::test]
     fn a_screen_of_the_navigation_ends_its_crumbs_in_what_it_lists_and_is_titled_by_its_area() {
         let cases = [
@@ -728,7 +709,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/shell.md`, No such thing; Breadcrumbs, No such thing.
     #[test_log::test]
     fn no_such_thing_has_no_crumbs_and_no_heading_and_is_titled_not_found() {
         let place = Place::NotFound;
@@ -766,7 +746,6 @@ mod tests {
         }
     }
 
-    /// `docs/specs/shell.md`, Notices: a setup command's rows.
     #[test_log::test]
     fn the_environments_notice_shows_as_the_notices_table_gives() {
         let built = Some(BuiltShown {

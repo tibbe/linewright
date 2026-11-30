@@ -1,6 +1,6 @@
 //! The known ways to copy a tree and to remove one on this platform: those
-//! it documents or other software uses (`docs/specs/runs.md`, Performance),
-//! each with a link to its source. Linewright's own is first.
+//! it documents or other software uses, each with a link to its source.
+//! Linewright's own is first.
 
 use std::path::Path;
 use std::process::{Command, Stdio};

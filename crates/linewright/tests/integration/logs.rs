@@ -106,7 +106,6 @@ async fn world_maintaining_with(maintenance: &str, secrets: Secrets) -> (World, 
     (world, work_dir)
 }
 
-/// `docs/specs/runs.md`, `lw logs`, Maintenance.
 #[test_log::test(tokio::test)]
 async fn logs_shows_the_maintenance_command_a_session_ran() {
     let (mut world, work_dir) =
@@ -131,7 +130,6 @@ async fn logs_shows_the_maintenance_command_a_session_ran() {
     );
 }
 
-/// `docs/specs/operation.md`, Secrets.
 #[test_log::test(tokio::test)]
 async fn logs_shows_a_secret_in_the_maintenance_command_redacted() {
     let (mut world, work_dir) = world_maintaining_with(

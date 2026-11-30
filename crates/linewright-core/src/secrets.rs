@@ -1,7 +1,6 @@
 //! Linewright's secrets: the values of the variables it reads a credential
 //! from and of those the `secrets` setting names, and the credentials the
-//! table of sessions' variables passes (`docs/specs/operation.md`,
-//! Secrets).
+//! table of sessions' variables passes.
 
 use std::ffi::OsString;
 
@@ -33,7 +32,7 @@ pub const OWN_CREDENTIAL_VARIABLES: [&str; 6] = [
 const ANTHROPIC_API_KEY_VARIABLE: &str = "ANTHROPIC_API_KEY";
 
 /// Whether `name` is one of the variables Linewright reads a credential
-/// from, as `docs/specs/operation.md`'s Credentials bullet names them.
+/// from.
 fn reads_a_credential_from(name: &str) -> bool {
     OWN_CREDENTIAL_VARIABLES.contains(&name) || name == ANTHROPIC_API_KEY_VARIABLE
 }

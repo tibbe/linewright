@@ -379,8 +379,8 @@ async fn a_second_serve_for_the_repository_exits_saying_one_already_runs() {
     answering.stop().await;
 }
 
-/// `docs/specs/operation.md`, Commands: "A command that keeps no log … says
-/// why in one line, `lw: <why>`", whatever the log format.
+/// "A command that keeps no log … says why in one line, `lw: <why>`", whatever
+/// the log format.
 #[test_log::test(tokio::test)]
 async fn status_without_serve_running_exits_3_saying_so_in_one_line() {
     let runtime_dir = tempfile::tempdir().unwrap();
@@ -399,8 +399,7 @@ async fn status_without_serve_running_exits_3_saying_so_in_one_line() {
     }
 }
 
-/// `docs/specs/operation.md`, The log: "a command that answers a question,
-/// or asks `serve` to act, logs nothing".
+/// "a command that answers a question, or asks `serve` to act, logs nothing".
 #[test_log::test(tokio::test)]
 async fn a_command_that_answers_or_asks_serve_to_act_writes_nothing_to_stderr() {
     let answering = Answering::start(with_ticket_and_automation().await).await;
