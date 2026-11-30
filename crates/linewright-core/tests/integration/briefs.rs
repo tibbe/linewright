@@ -520,7 +520,7 @@ fn an_operators_scorer_prompt_under_its_old_name_is_refused() {
 
 #[test_log::test]
 fn every_file_of_the_brief_but_the_results_and_the_plugins_manifest_is_layered() {
-    let shipped = linewright_core::testing::repository().join("briefs");
+    let shipped = linewright_core::testing::repository().join("crates/linewright-core/briefs");
     let expected: Vec<String> = ["prompts", "parts", "outputs", "plugin"]
         .into_iter()
         .flat_map(|dir| {
@@ -561,7 +561,7 @@ fn every_file_of_the_brief_but_the_plugin_has_its_readers_by_its_path_under_brie
 
 #[test_log::test]
 fn every_file_of_the_brief_has_its_values_placeholders() {
-    let briefs = linewright_core::testing::repository().join("briefs");
+    let briefs = linewright_core::testing::repository().join("crates/linewright-core/briefs");
     let texts: BTreeMap<&str, String> = Templates::paths()
         .map(|path| (path, std::fs::read_to_string(briefs.join(path)).unwrap()))
         .collect();
@@ -633,7 +633,8 @@ fn the_plugin_written_is_every_file_of_briefs_plugin_as_it_is() {
 
     Briefs::shipped().write_plugin(dir.path()).unwrap();
 
-    let shipped = linewright_core::testing::repository().join("briefs/plugin");
+    let shipped =
+        linewright_core::testing::repository().join("crates/linewright-core/briefs/plugin");
     let written = files_under(dir.path());
     assert!(written.contains_key(".claude-plugin/plugin.json"));
     assert_eq!(written, files_under(&shipped));
@@ -652,7 +653,8 @@ fn the_plugin_written_is_the_briefs_own_with_each_skill_from_its_layer() {
         .write_plugin(dir.path())
         .unwrap();
 
-    let shipped = linewright_core::testing::repository().join("briefs/plugin");
+    let shipped =
+        linewright_core::testing::repository().join("crates/linewright-core/briefs/plugin");
     let mut expected = files_under(&shipped);
     expected.insert("skills/tdd/SKILL.md".into(), "The operator's TDD.\n".into());
     assert_eq!(files_under(dir.path()), expected);

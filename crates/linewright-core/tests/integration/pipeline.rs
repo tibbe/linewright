@@ -361,7 +361,7 @@ async fn an_implementing_session_is_given_linewrights_skills_as_its_plugin() {
         seen.lock().unwrap().clone(),
         Some((
             "linewright".to_string(),
-            include_str!("../../../../briefs/plugin/skills/code-review/SKILL.md").to_string()
+            include_str!("../../briefs/plugin/skills/code-review/SKILL.md").to_string()
         ))
     );
 }

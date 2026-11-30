@@ -63,62 +63,60 @@ pub struct OperatorBriefs {
 const PLUGIN: [(&str, &str); 15] = [
     (
         ".claude-plugin/plugin.json",
-        include_str!("../../../briefs/plugin/.claude-plugin/plugin.json"),
+        include_str!("../briefs/plugin/.claude-plugin/plugin.json"),
     ),
-    ("LICENSE", include_str!("../../../briefs/plugin/LICENSE")),
+    ("LICENSE", include_str!("../briefs/plugin/LICENSE")),
     (
         "skills/triage/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/triage/SKILL.md"),
+        include_str!("../briefs/plugin/skills/triage/SKILL.md"),
     ),
     (
         "skills/to-tickets/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/to-tickets/SKILL.md"),
+        include_str!("../briefs/plugin/skills/to-tickets/SKILL.md"),
     ),
     (
         "skills/software-design/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/software-design/SKILL.md"),
+        include_str!("../briefs/plugin/skills/software-design/SKILL.md"),
     ),
     (
         "skills/software-design/references/benchmark.md",
-        include_str!("../../../briefs/plugin/skills/software-design/references/benchmark.md"),
+        include_str!("../briefs/plugin/skills/software-design/references/benchmark.md"),
     ),
     (
         "skills/software-design/references/external-behavior.md",
-        include_str!(
-            "../../../briefs/plugin/skills/software-design/references/external-behavior.md"
-        ),
+        include_str!("../briefs/plugin/skills/software-design/references/external-behavior.md"),
     ),
     (
         "skills/prototype/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/prototype/SKILL.md"),
+        include_str!("../briefs/plugin/skills/prototype/SKILL.md"),
     ),
     (
         "skills/implement/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/implement/SKILL.md"),
+        include_str!("../briefs/plugin/skills/implement/SKILL.md"),
     ),
     (
         "skills/tdd/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/tdd/SKILL.md"),
+        include_str!("../briefs/plugin/skills/tdd/SKILL.md"),
     ),
     (
         "skills/tdd/tests.md",
-        include_str!("../../../briefs/plugin/skills/tdd/tests.md"),
+        include_str!("../briefs/plugin/skills/tdd/tests.md"),
     ),
     (
         "skills/tdd/mocking.md",
-        include_str!("../../../briefs/plugin/skills/tdd/mocking.md"),
+        include_str!("../briefs/plugin/skills/tdd/mocking.md"),
     ),
     (
         "skills/code-review/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/code-review/SKILL.md"),
+        include_str!("../briefs/plugin/skills/code-review/SKILL.md"),
     ),
     (
         "skills/pr/SKILL.md",
-        include_str!("../../../briefs/plugin/skills/pr/SKILL.md"),
+        include_str!("../briefs/plugin/skills/pr/SKILL.md"),
     ),
     (
         "skills/pr/CREDITS.md",
-        include_str!("../../../briefs/plugin/skills/pr/CREDITS.md"),
+        include_str!("../briefs/plugin/skills/pr/CREDITS.md"),
     ),
 ];
 

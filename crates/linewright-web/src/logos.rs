@@ -43,8 +43,8 @@ pub(super) fn identity_logo(provider: Provider) -> Html {
     )
 }
 
-/// Google's "G", the spec's own.
-const GOOGLE_G: &str = include_str!("../../../docs/specs/assets/google-g.svg");
+/// Google's "G".
+const GOOGLE_G: &str = include_str!("../assets/google-g.svg");
 
 /// What a `data:` URI percent-encodes of an SVG file: what a URI or an HTML
 /// attribute can't hold as it is, and `%`, `#` and `&`.

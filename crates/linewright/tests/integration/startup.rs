@@ -914,7 +914,7 @@ fn startup_logs_the_files_the_operators_briefs_provide() {
 
 #[test_log::test]
 fn linewrights_own_briefs_can_be_the_operators_briefs() {
-    let shipped = linewright_core::testing::repository().join("briefs");
+    let shipped = linewright_core::testing::repository().join("crates/linewright-core/briefs");
     let dir = tempfile::tempdir().unwrap();
     for path in linewright_core::briefs::Briefs::shipped().layers().keys() {
         let copy = dir.path().join(path);
