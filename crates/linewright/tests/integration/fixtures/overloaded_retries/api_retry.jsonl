@@ -1,0 +1,2 @@
+{"type":"system","subtype":"api_retry","attempt":1,"max_retries":2,"retry_delay_ms":568,"error_status":529,"error":"overloaded","session_id":"182098fe-f6e2-46ae-b29a-9e561ed9289f","uuid":"bda8ec76-f0b5-42a1-ba78-6ade57c646db"}
+{"type":"system","subtype":"api_retry","attempt":2,"max_retries":2,"retry_delay_ms":1124,"error_status":529,"error":"overloaded","session_id":"182098fe-f6e2-46ae-b29a-9e561ed9289f","uuid":"b689d3f5-e0fc-427a-85c9-d22a1af45931"}

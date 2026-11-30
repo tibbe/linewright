@@ -1145,6 +1145,17 @@ mod tests {
     }
 
     #[test_log::test]
+    fn a_result_with_text_and_a_clean_exit_finishes_the_turn_whatever_standard_error_said() {
+        let turn = classified(TurnEnd {
+            stderr_last_line: Some("API overloaded (529); retrying in 8s (attempt 1/10)".into()),
+            ..ended(Some(finished()))
+        })
+        .unwrap();
+
+        assert_eq!(turn.message, "Done.");
+    }
+
+    #[test_log::test]
     fn an_exit_with_an_error_after_a_result_outranks_a_transcript_lacking_its_message() {
         let reason = infrastructure(TurnEnd {
             status: Ok(exited(2)),

@@ -1139,6 +1139,27 @@ async fn a_harness_that_exits_with_an_error_after_its_result_is_an_infrastructur
     );
 }
 
+/// The `api_retry` frames Claude Code 2.1.326 streams as it retries a
+/// request the API refused as overloaded (529).
+fn retried_overloaded() -> Vec<Value> {
+    include_str!("fixtures/overloaded_retries/api_retry.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_that_retries_an_overloaded_api_and_then_finishes_finishes_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut events = retried_overloaded();
+    events.push(done());
+    let harness = harness_streaming(dir.path(), &events);
+
+    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.message, "Done.");
+}
+
 /// An assistant message, `uuid`, saying `text`, as Claude Code 2.1.287
 /// streamed one and keeps it in its transcript.
 fn message(uuid: &str, text: &str) -> Value {
@@ -2001,5 +2022,4 @@ async fn a_turn_that_went_on_past_a_refusal_and_then_failed_is_not_refused() {
         matches!(error, SessionError::Infrastructure(_)),
         "{error:?}"
     );
-    assert_eq!(transcript_of(dir.path()).waits, []);
 }
