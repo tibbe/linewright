@@ -289,7 +289,6 @@ async fn confined(request: Request, next: Next) -> Response {
 #[folder = "assets/"]
 #[include = "*.css"]
 #[include = "*.js"]
-#[include = "*.svg"]
 struct Assets;
 
 /// Each asset under a name holding a hash of its content, so that a
