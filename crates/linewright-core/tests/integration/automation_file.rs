@@ -40,6 +40,10 @@ fn schedule(automation: &Automation) -> &Schedule {
     schedule
 }
 
+fn on_schedule(expression: &str) -> String {
+    format!("---\non:\n  schedule: \"{expression}\"\n---\nLook.\n")
+}
+
 fn filters(text: &str) -> Filters {
     let automation = parse(&name("fix-ci.md"), text).unwrap();
     let Trigger::WorkflowRun(filters) = automation.trigger else {
@@ -260,6 +264,55 @@ fn a_cron_expression_with_seconds_does_not_parse() {
     let error = error("---\non:\n  schedule: \"0 0 6 * * 1\"\n---\nLook.\n");
 
     assert!(error.contains("0 0 6 * * 1"), "{error}");
+}
+
+#[test_log::test]
+fn a_weekday_or_month_name_outside_its_field_does_not_parse() {
+    for expression in ["0 0 * * JAN", "MON * * * *"] {
+        let error = error(&on_schedule(expression));
+
+        assert!(error.contains(expression), "{error}");
+        assert!(error.contains("not a cron expression"), "{error}");
+    }
+}
+
+#[test_log::test]
+fn a_bare_last_weekday_does_not_parse() {
+    for expression in ["0 0 * * L", "0 0 * * 1,L"] {
+        let error = error(&on_schedule(expression));
+
+        assert!(error.contains(expression), "{error}");
+        assert!(error.contains("not a cron expression"), "{error}");
+    }
+}
+
+#[test_log::test]
+fn names_and_a_last_weekday_in_their_own_fields_parse_into_their_runs_and_descriptions() {
+    for (expression, next, description) in [
+        (
+            "0 0 * JAN MON",
+            "2027-01-04T00:00:00Z",
+            "At 00:00, on Monday, in January.",
+        ),
+        (
+            "0 0 * * 5L",
+            "2026-12-25T00:00:00Z",
+            "At 00:00, on the last Friday of the month.",
+        ),
+    ] {
+        let automation = parse(&name("weekly.md"), &on_schedule(expression)).unwrap();
+
+        assert_eq!(
+            schedule(&automation).next_after(utc("2026-12-01T00:00:00Z")),
+            Some(utc(next)),
+            "{expression}"
+        );
+        assert_eq!(
+            schedule(&automation).describe(),
+            description,
+            "{expression}"
+        );
+    }
 }
 
 #[test_log::test]
