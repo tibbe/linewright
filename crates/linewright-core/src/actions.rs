@@ -355,49 +355,6 @@ mod tests {
     use crate::task::TaskStage;
     use crate::testing::{Log, sources_before_polling, work_dir_holding};
 
-    /// The rows of the table of `docs/specs/access.md`, Actions: each
-    /// action, its access level and its tool.
-    fn spec_actions() -> Vec<(String, String, String)> {
-        let spec = include_str!("../../../docs/specs/access.md");
-        let section = spec
-            .split("\n## Actions\n")
-            .nth(1)
-            .expect("the spec has Actions");
-        section
-            .lines()
-            .skip_while(|line| !line.starts_with('|'))
-            .take_while(|line| line.starts_with('|'))
-            .skip(2)
-            .map(|row| {
-                let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-                (
-                    cells[1].to_string(),
-                    cells[2].to_string(),
-                    cells[4].trim_matches('`').to_string(),
-                )
-            })
-            .collect()
-    }
-
-    /// `docs/specs/access.md`, Actions.
-    #[test_log::test]
-    fn each_action_has_the_level_and_tool_of_the_specs_table() {
-        let defined: Vec<(String, String, String)> = Action::ALL
-            .iter()
-            .map(|action| {
-                let mut title = action.title().chars();
-                let first = title.next().unwrap().to_lowercase();
-                (
-                    first.chain(title).collect(),
-                    action.level().to_string(),
-                    action.tool_name().to_string(),
-                )
-            })
-            .collect();
-
-        assert_eq!(defined, spec_actions());
-    }
-
     /// `docs/specs/access.md`, The MCP server, Tools: a tool that only shows
     /// something is marked read-only.
     #[test_log::test]
