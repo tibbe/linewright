@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use super::{ATTACHMENTS, WRITES, attachment_link};
 use crate::domain::{
     CheckFailure, IssueCloseReason, Login, MergeMethod, MergedPull, Number, Pull, Timestamp,
-    Windows, label,
+    UpdateMethod, Windows, label,
 };
 use crate::git::CommitId;
 use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
@@ -540,6 +540,35 @@ impl Store for Journal {
             self.inner.reply_in_thread(pr, thread, body),
         )
         .await
+    }
+
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<CommitId> {
+        self.kept(
+            Entry::new("update-branch", json!({"pr": pr, "method": method})),
+            self.inner.update_branch(pr, method),
+        )
+        .await
+    }
+
+    async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>> {
+        self.inner.open_pull_of(branch).await
+    }
+
+    async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>> {
+        self.inner.linewright_comments(number, since).await
+    }
+
+    async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
+        self.inner.linewright_issues(title, since).await
+    }
+
+    async fn linewright_replies(
+        &self,
+        pr: Number,
+        thread: &str,
+        since: Timestamp,
+    ) -> Result<Vec<String>> {
+        self.inner.linewright_replies(pr, thread, since).await
     }
 
     async fn resolve_thread(&self, pr: Number, thread: &str) -> Result<()> {

@@ -25,7 +25,8 @@ use crate::domain::{
     Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login,
     MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Parent, Pull, PullHeld, PullSigns,
     PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState,
-    SubIssue, SubIssueState, Thread, Timestamp, Windows, closing_references, label, pull_events,
+    SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, closing_references, label,
+    pull_events,
 };
 use crate::git::{self, Merged};
 use crate::task::{IssueState, Task, TaskItem, TaskItemKind, TaskPull, TaskPullState};
@@ -1351,6 +1352,15 @@ impl LocalStore {
     }
 }
 
+/// The bodies of `comments` that `author` posted at or after `since`.
+fn bodies_since(comments: &[Comment], author: &Login, since: Timestamp) -> Vec<String> {
+    comments
+        .iter()
+        .filter(|comment| comment.author == *author && comment.created_at >= since)
+        .map(|comment| comment.body.clone())
+        .collect()
+}
+
 /// `comments`, those of the item #`number` at `url`, each with an ID of its
 /// own.
 fn issue_comments(url: &str, number: Number, comments: &[Comment]) -> Vec<CommentJson> {
@@ -1896,7 +1906,10 @@ impl State {
             number: child,
             by: Some(by),
         };
-        self.issue_mut(parent)?.sub_issues.push(added);
+        let sub_issues = &mut self.issue_mut(parent)?.sub_issues;
+        if !sub_issues.iter().any(|sub| sub.number == child) {
+            sub_issues.push(added);
+        }
         Ok(())
     }
 
@@ -2963,7 +2976,10 @@ impl Store for LocalStore {
     async fn add_blocked_by(&self, issue: Number, blocker: Number) -> Result<()> {
         let mut state = self.state();
         state.issue_mut(blocker)?;
-        state.issue_mut(issue)?.blocked_by.push(blocker);
+        let blocked_by = &mut state.issue_mut(issue)?.blocked_by;
+        if !blocked_by.contains(&blocker) {
+            blocked_by.push(blocker);
+        }
         Ok(())
     }
 
@@ -3057,6 +3073,99 @@ impl Store for LocalStore {
             created_at: now,
         });
         Ok(())
+    }
+
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<git::CommitId> {
+        let (head_ref, base_ref, linewright) = {
+            let state = self.state();
+            let record = state.pull(pr)?;
+            (
+                record.head_ref.clone(),
+                record.base_ref.clone(),
+                state.linewright.clone(),
+            )
+        };
+        let repo = self.repository();
+        let head = self.rev(&head_ref).await?;
+        let base = self.rev(&base_ref).await?;
+        if git::git(&repo, &["merge-base", "--is-ancestor", &base, &head])
+            .await
+            .is_ok()
+        {
+            return Ok(git::CommitId::from(head.as_str()));
+        }
+        let updated = match method {
+            UpdateMethod::Rebase => {
+                let committer = Signature::of(linewright.as_str());
+                match history::replay(&repo, &base, &head, committer).await? {
+                    Replayed::Onto(updated) => updated,
+                    Replayed::Conflict => {
+                        bail!(
+                            "the commits of {head_ref} don't rebase onto {base_ref} without conflicts"
+                        )
+                    }
+                }
+            }
+            UpdateMethod::Merge => {
+                history::merge_into(&repo, &head, &base, linewright.as_str()).await?
+            }
+        };
+        history::move_ref(&repo, &head_ref, &updated, &head).await?;
+        self.record_push(&head_ref, &linewright);
+        Ok(git::CommitId::from(updated.as_str()))
+    }
+
+    async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>> {
+        self.readable()?;
+        Ok(self
+            .state()
+            .pulls
+            .values()
+            .find(|pull| pull.head_ref == branch && matches!(pull.state, PullState::Open { .. }))
+            .map(|pull| pull.number))
+    }
+
+    async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>> {
+        self.readable()?;
+        let state = self.state();
+        let comments = match (state.issues.get(&number), state.pulls.get(&number)) {
+            (Some(record), _) => &record.issue.comments,
+            (None, Some(pull)) => &pull.comments,
+            (None, None) => bail!("no issue or pull request {number}"),
+        };
+        Ok(bodies_since(comments, &state.linewright, since))
+    }
+
+    async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
+        self.readable()?;
+        let state = self.state();
+        Ok(state
+            .issues
+            .values()
+            .filter(|record| {
+                record.issue.author == state.linewright
+                    && record.issue.created_at >= since
+                    && record.issue.title == title
+            })
+            .map(|record| record.issue.number)
+            .collect())
+    }
+
+    async fn linewright_replies(
+        &self,
+        pr: Number,
+        thread: &str,
+        since: Timestamp,
+    ) -> Result<Vec<String>> {
+        self.readable()?;
+        let state = self.state();
+        let thread = state
+            .pull(pr)?
+            .threads
+            .iter()
+            .find(|t| t.id == thread)
+            .with_context(|| format!("no thread {thread} on {pr}"))?;
+        Ok(bodies_since(&thread.comments, &state.linewright, since))
     }
 
     async fn resolve_thread(&self, pr: Number, thread: &str) -> Result<()> {

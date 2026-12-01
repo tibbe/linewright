@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     CheckFailure, Issue, IssueCloseReason, IssueClosing, Item, Login, Marking, MergeMethod,
-    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, Windows, label,
+    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
@@ -612,13 +612,15 @@ pub trait Store: Send + Sync {
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()>;
     async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()>;
     /// Adds issue #`child` to #`parent`'s sub-issues, leaving both issues'
-    /// time of last update where it was.
+    /// time of last update where it was. Does nothing where #`child` is
+    /// already one of them.
     async fn add_sub_issue(&self, parent: Number, child: Number) -> Result<()>;
     /// Removes issue #`child` from #`parent`'s sub-issues, leaving both
     /// issues' time of last update where it was.
     async fn remove_sub_issue(&self, parent: Number, child: Number) -> Result<()>;
     /// Records that #`issue` is blocked by #`blocker`, leaving both issues'
-    /// time of last update where it was.
+    /// time of last update where it was. Does nothing where it is recorded
+    /// already.
     async fn add_blocked_by(&self, issue: Number, blocker: Number) -> Result<()>;
 
     /// Opens a draft pull request into the default branch.
@@ -634,6 +636,30 @@ pub trait Store: Send + Sync {
     /// Linewright, if its head is still the commit `head`.
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()>;
     async fn reply_in_thread(&self, pr: Number, thread: &str, body: &str) -> Result<()>;
+    /// Has the store bring the pull request's branch up to date with the
+    /// default branch by `method`, as Linewright: rebased onto it, or with it
+    /// merged in, and returns the branch's head after. Does nothing where the
+    /// branch already holds the default branch's head. Fails where the branch
+    /// does not update without a conflict.
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<CommitId>;
+    /// The open pull request from `branch` of the repository, whoever opened
+    /// it: `None` where there is none.
+    async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>>;
+    /// The bodies of the comments that Linewright posted on the issue or pull
+    /// request #`number` at or after `since`, oldest first.
+    async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>>;
+    /// The issues titled `title` that Linewright opened at or after `since`,
+    /// oldest first.
+    async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>>;
+    /// The bodies of Linewright's replies in the review thread `thread` of
+    /// the pull request, posted at or after `since`, oldest first. Fails
+    /// when there is no such thread.
+    async fn linewright_replies(
+        &self,
+        pr: Number,
+        thread: &str,
+        since: Timestamp,
+    ) -> Result<Vec<String>>;
     /// Resolves the review thread `thread` of the pull request. It doesn't
     /// move when the pull request was last updated, as GitHub doesn't. Fails
     /// when there is no such pull request or thread.

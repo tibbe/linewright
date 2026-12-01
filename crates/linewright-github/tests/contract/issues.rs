@@ -33,6 +33,8 @@ contracts![
     a_sub_issue_and_its_parent_name_each_other_with_who_added_it,
     a_removed_sub_issue_and_its_parent_no_longer_name_each_other,
     a_blocker_is_listed_open_until_it_closes,
+    a_sub_issue_added_twice_is_one_sub_issue,
+    a_blocker_added_twice_is_one_blocker,
     no_issue_is_read_for_a_number_the_store_lacks,
     every_write_linewright_makes_to_an_issue_moves_when_it_was_last_updated,
     linking_issues_leaves_when_each_was_last_updated,
@@ -466,6 +468,45 @@ async fn a_blocker_is_listed_open_until_it_closes(sandbox: Sandbox) -> Result<()
         "the blockers",
         &held(&sandbox, issue).await?.blocked_by,
         &vec![closed_blocker],
+    )
+}
+
+async fn a_sub_issue_added_twice_is_one_sub_issue(sandbox: Sandbox) -> Result<()> {
+    let parent = open(&sandbox, "parent-twice").await?;
+    let child = open(&sandbox, "child-twice").await?;
+
+    sandbox.store().add_sub_issue(parent, child).await?;
+    sandbox.tick().await;
+    sandbox.store().add_sub_issue(parent, child).await?;
+
+    sandbox
+        .eventually(async || {
+            let numbers: Vec<Number> = held(&sandbox, parent)
+                .await?
+                .sub_issues
+                .iter()
+                .map(|sub| sub.number)
+                .collect();
+            equal("the sub-issues", &numbers, &vec![child])
+        })
+        .await
+}
+
+async fn a_blocker_added_twice_is_one_blocker(sandbox: Sandbox) -> Result<()> {
+    let issue = open(&sandbox, "blocked-twice").await?;
+    let blocker = open(&sandbox, "blocker-twice").await?;
+
+    sandbox.store().add_blocked_by(issue, blocker).await?;
+    sandbox.tick().await;
+    sandbox.store().add_blocked_by(issue, blocker).await?;
+
+    equal(
+        "the blockers",
+        &held(&sandbox, issue).await?.blocked_by,
+        &vec![Linked {
+            number: blocker,
+            open: true,
+        }],
     )
 }
 
