@@ -16,6 +16,7 @@ fn run(ending: Ending) -> TrialFigures {
         outcome: OutcomeName::Ended(ending),
         money: Usd::new(0.25),
         time: Duration::from_millis(12_500),
+        stages: vec![],
     }
 }
 
@@ -133,6 +134,7 @@ fn scorer_makes_none() -> TrialChange {
         outcome: OutcomeName::Unended(Unended::Interrupted),
         money: None,
         time: Duration::ZERO,
+        stages: vec![],
     }))
 )]
 #[case::a_trial_awaiting_its_scorer_cancelled_keeps_its_run(

@@ -22,7 +22,7 @@ use tracing::{error, info, warn};
 
 use crate::clock::{Clock, RunningFrom, SystemClock};
 use crate::clones::Clones;
-use crate::cost::{RunCost, Spend, Usd};
+use crate::cost::{Figures, RunCost, Spend, Usd};
 use crate::database::Database;
 use crate::engine::{After, At, Position, RunState};
 use crate::environment::trials::{self, BuildLog};
@@ -33,7 +33,9 @@ use crate::pipeline::{Files, FilesRead, Pipeline, Problem, StageName, Starter};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, OnlyStage, Shell, Stop, Stopping};
 use crate::runs::files::RunFiles;
-use crate::runs::{Begin, Ending, Outcome, RunId, Runs, SESSIONS as RUN_SESSIONS, StartedBy};
+use crate::runs::{
+    Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StartedBy,
+};
 
 use crate::domain::Number;
 use crate::session::{Cancellation, Sessions};
@@ -101,13 +103,29 @@ struct Parts {
     cost_written: bool,
     /// What the trial spent, once it ended.
     spent: Option<Spent>,
+    /// The agent stages of the trial's pipeline, in the file's order, once
+    /// it is known.
+    agent_stages: Vec<String>,
 }
 
-/// What a trial spent: its time, and what its run cost.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a trial spent: its time, and what its run and each of its stages
+/// cost.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Spent {
     pub time: std::time::Duration,
     /// `None` when its run has no cost, or did not begin.
+    pub money: Option<Usd>,
+    /// Each agent stage that its run went through, in its pipeline file's
+    /// order.
+    pub stages: Vec<StageSpent>,
+}
+
+/// What an agent stage of a trial's run cost, its rounds and its times
+/// through it together.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StageSpent {
+    pub stage: String,
+    /// `None` when a time through it has no cost.
     pub money: Option<Usd>,
 }
 
@@ -117,6 +135,53 @@ struct TrialCost {
     seconds: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<RunCost>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stages: Vec<KeptStageCost>,
+}
+
+/// What an agent stage of a trial's run cost, as its output keeps it.
+#[derive(Serialize, Deserialize)]
+struct KeptStageCost {
+    stage: String,
+    all: Spend,
+}
+
+impl KeptStageCost {
+    fn spent(&self) -> StageSpent {
+        StageSpent {
+            stage: self.stage.clone(),
+            money: self.all.usd,
+        }
+    }
+}
+
+/// What each agent stage of `recorded` cost, those in `order` first, in
+/// that order, then any other in the order the run came to it.
+fn stage_costs(recorded: &Recorded, order: &[String]) -> Vec<KeptStageCost> {
+    let mut names: Vec<&str> = order.iter().map(String::as_str).collect();
+    for visit in &recorded.stages {
+        if !names.contains(&visit.stage.as_str()) {
+            names.push(&visit.stage);
+        }
+    }
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let mut visits = recorded
+                .stages
+                .iter()
+                .filter(|visit| !visit.wait && visit.stage == name)
+                .peekable();
+            visits.peek()?;
+            let all = visits.fold(Spend::ZERO, |all, visit| {
+                all.plus(visit.cost.as_ref().map_or(Spend::UNKNOWN, Figures::all))
+            });
+            Some(KeptStageCost {
+                stage: name.to_string(),
+                all,
+            })
+        })
+        .collect()
 }
 
 /// What a trial spent, as its output in `dir` kept it once the trial ended;
@@ -127,6 +192,8 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
     struct KeptCost {
         seconds: f64,
         run: Option<KeptRunCost>,
+        #[serde(default)]
+        stages: Vec<KeptStageCost>,
     }
     /// The part of [`RunCost`] that [`Spent`] holds.
     #[derive(Deserialize)]
@@ -141,6 +208,7 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
             Ok(Spent {
                 time: std::time::Duration::try_from_secs_f64(kept.seconds)?,
                 money: kept.run.and_then(|run| run.all).and_then(|all| all.usd),
+                stages: kept.stages.iter().map(KeptStageCost::spent).collect(),
             })
         });
     match kept {
@@ -214,26 +282,40 @@ impl Output {
         }
         let time = self.started.elapsed();
         let seconds = time.as_secs_f64();
-        let run = written
-            .run
-            .as_ref()
-            .and_then(|id| match RunFiles::new(&self.dir).cost(*id) {
-                Ok(cost) => Some(cost),
-                Err(e) => {
-                    error!(error = format!("{e:#}"), "reading what the run cost failed");
-                    None
-                }
-            });
+        let recorded =
+            written
+                .run
+                .as_ref()
+                .and_then(|id| match RunFiles::new(&self.dir).read(*id) {
+                    Ok(Some(recorded)) => Some(recorded),
+                    Ok(None) => {
+                        error!(run = %id, "reading what the run cost failed: it has no record");
+                        None
+                    }
+                    Err(e) => {
+                        error!(error = format!("{e:#}"), "reading what the run cost failed");
+                        None
+                    }
+                });
+        let run = recorded.as_ref().map(Recorded::cost);
+        let stages = recorded.as_ref().map_or_else(Vec::new, |recorded| {
+            stage_costs(recorded, &written.agent_stages)
+        });
         written.spent = Some(Spent {
             time,
             money: run
                 .as_ref()
                 .and_then(|run| run.spend.as_ref())
                 .and_then(|spend| spend.all.usd),
+            stages: stages.iter().map(KeptStageCost::spent).collect(),
         });
-        let text = serde_json::to_string_pretty(&TrialCost { seconds, run })
-            .map_err(anyhow::Error::from)
-            .and_then(|text| self.write(COST, &format!("{text}\n")));
+        let text = serde_json::to_string_pretty(&TrialCost {
+            seconds,
+            run,
+            stages,
+        })
+        .map_err(anyhow::Error::from)
+        .and_then(|text| self.write(COST, &format!("{text}\n")));
         match text {
             Ok(()) => written.cost_written = true,
             Err(e) => error!(error = format!("{e:#}"), "writing the cost failed"),
@@ -246,9 +328,19 @@ impl Output {
         self.lock_written().run = Some(run);
     }
 
+    /// Notes that the trial runs on `pipeline`, whose agent stages, in the
+    /// file's order, order what the output keeps of each stage's cost.
+    fn runs_on(&self, pipeline: &Pipeline) {
+        self.lock_written().agent_stages = pipeline
+            .agent_stages()
+            .into_iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+    }
+
     /// What the trial spent, once [`Output::finished`] says it ended.
     pub fn spent(&self) -> Option<Spent> {
-        self.lock_written().spent
+        self.lock_written().spent.clone()
     }
 
     fn lock_written(&self) -> MutexGuard<'_, Parts> {
@@ -455,6 +547,7 @@ async fn run_unfinished(
         crate::pipeline::check(&read, Some(&config.operator_env)).map_err(Refused::Pipeline)?,
     );
     let start = starting(task, files.pipeline())?;
+    out.runs_on(files.pipeline());
     let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
     in_own_dir(&work_dir, winding_up, "trial", async |own| {
         let trial = Trial {

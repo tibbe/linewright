@@ -109,6 +109,7 @@ mod tests {
             outcome: serde_json::from_value(outcome.into()).unwrap(),
             money: None,
             time: Duration::from_secs(60),
+            stages: vec![],
         }
     }
 

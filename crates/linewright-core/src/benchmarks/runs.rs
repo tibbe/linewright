@@ -23,7 +23,7 @@ use crate::results::Verdict;
 use crate::runs::{Ending, OutcomeName, Unended};
 use crate::task;
 use crate::tree;
-use crate::trial::{self, Configuration};
+use crate::trial::{self, Configuration, StageSpent};
 
 /// A benchmark run's ID: a positive number, given at its launch.
 #[derive(
@@ -365,6 +365,9 @@ pub struct TrialFigures {
     /// `None` when its run has no cost.
     pub money: Option<Usd>,
     pub time: Duration,
+    /// What each agent stage that its run went through cost, in its
+    /// pipeline file's order.
+    pub stages: Vec<StageSpent>,
 }
 
 impl TrialFigures {
@@ -1140,7 +1143,7 @@ async fn write_trial(
     let columns = Columns::of(state);
     sqlx::query(
         "UPDATE trials SET state = ?, outcome = ?, money = ?, seconds = ?,
-             correctness = ?, leak = ?, scorer_money = ?, unscored = ?, reason = ?
+             correctness = ?, leak = ?, scorer_money = ?, unscored = ?, reason = ?, stages = ?
          WHERE benchmark_run = ? AND repetition = ? AND task_seq = ? AND configuration_seq = ?",
     )
     .bind(columns.state)
@@ -1152,6 +1155,7 @@ async fn write_trial(
     .bind(columns.scorer_money)
     .bind(columns.unscored)
     .bind(columns.reason)
+    .bind(columns.stages)
     .bind(benchmark_run.0)
     .bind(key.repetition.get())
     .bind(seq(key.task))
@@ -1249,10 +1253,14 @@ impl TrialState {
 /// The figures of a run a stop interrupted, which spent `spent`; with no
 /// money and no time when what it spent is not known.
 fn interrupted_run(spent: Option<trial::Spent>) -> TrialFigures {
+    let (money, time, stages) = spent.map_or((None, Duration::ZERO, vec![]), |spent| {
+        (spent.money, spent.time, spent.stages)
+    });
     TrialFigures {
         outcome: OutcomeName::Unended(Unended::Interrupted),
-        money: spent.and_then(|spent| spent.money),
-        time: spent.map_or(Duration::ZERO, |spent| spent.time),
+        money,
+        time,
+        stages,
     }
 }
 
@@ -1526,6 +1534,8 @@ struct Columns {
     scorer_money: Option<f64>,
     unscored: Option<&'static str>,
     reason: Option<String>,
+    /// [`TrialFigures::stages`] as JSON, `None` where there are none.
+    stages: Option<String>,
 }
 
 /// The trial a row of `trials` holds.
@@ -1547,6 +1557,11 @@ fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
             outcome: serde_json::from_value(serde_json::Value::String(outcome))?,
             money: money(row.try_get("money")?)?,
             time: Duration::try_from_secs_f64(seconds)?,
+            stages: row
+                .try_get::<Option<String>, _>("stages")?
+                .map(|stages| serde_json::from_str(&stages))
+                .transpose()?
+                .unwrap_or_default(),
         }),
         _ => None,
     };
@@ -1637,6 +1652,7 @@ impl Columns {
             scorer_money: None,
             unscored: None,
             reason: None,
+            stages: None,
         };
         let (name, run) = match state {
             TrialState::Pending => ("pending", None),
@@ -1681,6 +1697,8 @@ impl Columns {
             columns.outcome = Some(outcome_name(run.outcome));
             columns.money = run.money.map(f64::from);
             columns.seconds = Some(run.time.as_secs_f64());
+            columns.stages = (!run.stages.is_empty())
+                .then(|| serde_json::to_string(&run.stages).expect("the stages' costs serialize"));
         }
         columns
     }
@@ -1763,6 +1781,16 @@ mod tests {
             outcome: OutcomeName::Ended(ending),
             money: Usd::new(0.25),
             time: Duration::from_millis(12_500),
+            stages: vec![
+                StageSpent {
+                    stage: "design".into(),
+                    money: Usd::new(0.25),
+                },
+                StageSpent {
+                    stage: "implement".into(),
+                    money: None,
+                },
+            ],
         }
     }
 
@@ -1984,14 +2012,18 @@ mod tests {
     async fn kept_cancelled_trials_read_as_cancelled_before_their_run_after_it_or_stopping_it() {
         let work_dir = tempfile::tempdir().unwrap();
         let (benchmark_runs, id) = launched(work_dir.path()).await;
+        let without_stages = |ending| TrialFigures {
+            stages: vec![],
+            ..figures(ending)
+        };
         let cases = [
             (
                 Some(("done", 0.25, 12.5)),
-                Cancelled::AfterRun(figures(Ending::Done)),
+                Cancelled::AfterRun(without_stages(Ending::Done)),
             ),
             (
                 Some(("cancelled", 0.25, 12.5)),
-                Cancelled::RunStopped(figures(Ending::Cancelled)),
+                Cancelled::RunStopped(without_stages(Ending::Cancelled)),
             ),
             (None, Cancelled::BeforeRun),
         ];
@@ -2100,7 +2132,8 @@ mod tests {
         std::fs::create_dir_all(&output).unwrap();
         std::fs::write(
             output.join("cost.json"),
-            r#"{"seconds": 12.5, "run": {"seconds": 10, "models": {}, "all": {"usd": 0.25}}}"#,
+            r#"{"seconds": 12.5, "run": {"seconds": 10, "models": {}, "all": {"usd": 0.25}},
+                "stages": [{"stage": "design", "all": {"usd": 0.25}}]}"#,
         )
         .unwrap();
         benchmark_runs.cancel(id, later()).await.unwrap();
@@ -2115,6 +2148,10 @@ mod tests {
                     outcome: OutcomeName::Unended(Unended::Interrupted),
                     money: Usd::new(0.25),
                     time: Duration::from_millis(12_500),
+                    stages: vec![StageSpent {
+                        stage: "design".into(),
+                        money: Usd::new(0.25),
+                    }],
                 })))
             )
         );
@@ -2142,6 +2179,7 @@ mod tests {
                 outcome: OutcomeName::Unended(Unended::Interrupted),
                 money: None,
                 time: Duration::ZERO,
+                stages: vec![],
             })))
         );
     }

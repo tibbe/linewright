@@ -621,6 +621,7 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
                     outcome: OutcomeName::Ended(ending),
                     money: Some(usd(money)?),
                     time: Duration::from_secs(seconds),
+                    stages: vec![],
                 }),
                 at,
             )
@@ -703,6 +704,7 @@ async fn cancelled_benchmark_run(benchmark_runs: &BenchmarkRuns, board: Benchmar
                 outcome: OutcomeName::Ended(Ending::Done),
                 money: Some(usd(0.31)?),
                 time: Duration::from_secs(52),
+                stages: vec![],
             }),
             at,
         )
@@ -722,6 +724,7 @@ async fn cancelled_benchmark_run(benchmark_runs: &BenchmarkRuns, board: Benchmar
                     outcome: OutcomeName::Ended(STOPPED),
                     money: Some(usd(0.12)?),
                     time: Duration::from_secs(41),
+                    stages: vec![],
                 }),
             },
             at,
