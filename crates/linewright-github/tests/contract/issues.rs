@@ -6,19 +6,18 @@
 //!
 //! [`Store::set_issue_type`]: linewright_core::store::Store::set_issue_type
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use linewright_core::domain::{
     Assignment, ClosedKind, Issue, IssueCloseReason, IssueClosing, IssueEvent, Linked, Login,
-    Number, Opening, Scope, SpecChangeIssue, SubIssue, SubIssueState, Windows,
+    Number, SubIssue, SubIssueState,
 };
 use linewright_core::store::{AnyItem, IssueRead, NewIssue};
 
 use crate::check::{contracts, equal};
-use crate::sandbox::{Sandbox, recent};
+use crate::sandbox::Sandbox;
 
 contracts![
     a_created_issue_reads_back_as_linewright_opened_it,
-    a_snapshot_holds_an_issue_linewright_opened,
     an_added_label_is_on_the_issue_with_who_added_it,
     a_label_added_twice_is_on_the_issue_once,
     a_removed_label_is_off_the_issue_with_its_removal_recorded,
@@ -31,11 +30,8 @@ contracts![
     an_issue_closed_as_completed_reads_back_closed_as_completed,
     an_issue_closed_as_not_planned_reads_back_closed_as_not_planned,
     an_issue_closed_as_a_duplicate_reads_back_closed_as_a_duplicate,
-    a_snapshot_holds_an_issue_closed_within_its_windows,
-    a_snapshot_holds_a_spec_changes_issue_closed,
     a_sub_issue_and_its_parent_name_each_other_with_who_added_it,
     a_removed_sub_issue_and_its_parent_no_longer_name_each_other,
-    a_snapshot_holds_who_opened_a_held_tickets_parent_it_does_not_hold,
     a_blocker_is_listed_open_until_it_closes,
     no_issue_is_read_for_a_number_the_store_lacks,
     every_write_linewright_makes_to_an_issue_moves_when_it_was_last_updated,
@@ -142,24 +138,6 @@ async fn a_created_issue_reads_back_as_linewright_opened_it(sandbox: Sandbox) ->
     );
     let any = sandbox.store().any_item(number).await?;
     equal("any item", &any, &Some(AnyItem::HeldIssue(Box::new(issue))))
-}
-
-async fn a_snapshot_holds_an_issue_linewright_opened(sandbox: Sandbox) -> Result<()> {
-    let number = open(&sandbox, "snapshot").await?;
-
-    let read = held(&sandbox, number).await?;
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            match snapshot.issues.iter().find(|issue| issue.number == number) {
-                Some(issue) => equal("the issue", issue, &read),
-                None => bail!("the snapshot does not hold {number}"),
-            }
-        })
-        .await
 }
 
 async fn an_added_label_is_on_the_issue_with_who_added_it(sandbox: Sandbox) -> Result<()> {
@@ -402,73 +380,6 @@ async fn an_issue_closed_as_a_duplicate_reads_back_closed_as_a_duplicate(
     closed_as(sandbox, "duplicate", IssueCloseReason::Duplicate).await
 }
 
-async fn a_snapshot_holds_an_issue_closed_within_its_windows(sandbox: Sandbox) -> Result<()> {
-    let number = open(&sandbox, "closed-snapshot").await?;
-    sandbox
-        .store()
-        .close_issue(number, IssueCloseReason::Completed)
-        .await?;
-
-    let IssueRead::Closed(read) = sandbox.store().issue(number).await? else {
-        bail!("{number} is not read closed");
-    };
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            ensure!(
-                snapshot.issues.iter().all(|issue| issue.number != number),
-                "the snapshot holds {number} open"
-            );
-            match snapshot.closed.iter().find(|item| item.number == number) {
-                Some(closed) => equal("the closed issue", closed, &*read),
-                None => bail!("the snapshot does not hold {number} closed"),
-            }
-        })
-        .await
-}
-
-/// A spec change's issue is found again by its title and the link its body
-/// begins with, closed as well as open, so that the spec change is not
-/// taken up again. The spec change it links need not exist for the link to be
-/// read.
-async fn a_snapshot_holds_a_spec_changes_issue_closed(sandbox: Sandbox) -> Result<()> {
-    let spec_change = Number(1);
-    let number = sandbox
-        .store()
-        .create_issue(NewIssue {
-            title: spec_change_title(&sandbox.unique("spec-change")),
-            body: spec_change_body(spec_change),
-            labels: vec![],
-        })
-        .await?;
-    sandbox
-        .store()
-        .close_issue(number, IssueCloseReason::Completed)
-        .await?;
-
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            let expected = SpecChangeIssue {
-                number,
-                spec_change,
-            };
-            ensure!(
-                snapshot.spec_change_issues.contains(&expected),
-                "the snapshot holds {:?}, not {expected:?}",
-                snapshot.spec_change_issues
-            );
-            Ok(())
-        })
-        .await
-}
-
 async fn a_sub_issue_and_its_parent_name_each_other_with_who_added_it(
     sandbox: Sandbox,
 ) -> Result<()> {
@@ -504,56 +415,6 @@ async fn a_sub_issue_and_its_parent_name_each_other_with_who_added_it(
         .await?;
     let read = held(&sandbox, child).await?.parent;
     equal("the parent", &read.map(|p| p.number), &Some(parent))
-}
-
-/// The parent of a ticket the snapshot holds, closed before its windows
-/// opened, is held as its opening: Linewright opened it for nothing.
-async fn a_snapshot_holds_who_opened_a_held_tickets_parent_it_does_not_hold(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let parent = open(&sandbox, "opened-for parent").await?;
-    let ticket = open(&sandbox, "opened-for ticket").await?;
-    sandbox.store().add_sub_issue(parent, ticket).await?;
-    sandbox
-        .store()
-        .close_issue(parent, IssueCloseReason::Completed)
-        .await?;
-
-    let linewright = linewright(&sandbox).await?;
-    let none = chrono::TimeDelta::zero();
-    let after_the_close = Windows::at(
-        chrono::Utc::now() + chrono::TimeDelta::minutes(1),
-        none,
-        none,
-    );
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(after_the_close, &Scope::default())
-                .await?;
-            let held = snapshot.issue(ticket);
-            equal(
-                "the ticket's parent",
-                &held.and_then(|t| t.parent).map(|p| p.number),
-                &Some(parent),
-            )?;
-            ensure!(
-                snapshot.closed_item(parent).is_none(),
-                "the snapshot holds {parent} closed"
-            );
-            let opening = snapshot.openings.iter().find(|o| o.number == parent);
-            equal(
-                "the parent's opening",
-                &opening,
-                &Some(&Opening {
-                    number: parent,
-                    author: linewright.clone(),
-                    opened_for: vec![],
-                }),
-            )
-        })
-        .await
 }
 
 async fn a_removed_sub_issue_and_its_parent_no_longer_name_each_other(
@@ -678,16 +539,11 @@ async fn linking_issues_leaves_when_each_was_last_updated(sandbox: Sandbox) -> R
     let other = open(&sandbox, "linked-other").await?;
     let store = sandbox.store();
     let updated = async || {
-        let snapshot = store.snapshot(recent(), &Scope::default()).await?;
-        [one, other]
-            .map(|number| {
-                snapshot
-                    .updated_at(number)
-                    .with_context(|| format!("the snapshot does not hold {number}"))
-                    .map(|at| (number, at))
-            })
-            .into_iter()
-            .collect::<Result<Vec<_>>>()
+        let mut times = vec![];
+        for number in [one, other] {
+            times.push((number, sandbox.updated_at(number).await?));
+        }
+        anyhow::Ok(times)
     };
     let before = sandbox.eventually(updated).await?;
     let unmoved = async |what: &str| {
@@ -739,14 +595,4 @@ async fn linking_issues_leaves_when_each_was_last_updated(sandbox: Sandbox) -> R
     store.remove_sub_issue(other, one).await?;
     linked_as_sub_issue(false).await?;
     unmoved("a sub-issue removed").await
-}
-
-/// The title of a spec change's issue, as an earlier release filed it.
-fn spec_change_title(pr_title: &str) -> String {
-    format!("Spec change: {pr_title}")
-}
-
-/// The body of spec change `pr`'s issue, as an earlier release filed it.
-fn spec_change_body(pr: Number) -> String {
-    format!("Opened for the spec change in {pr}.\n")
 }

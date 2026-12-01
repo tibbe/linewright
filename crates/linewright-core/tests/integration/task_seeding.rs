@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::TimeDelta;
 use linewright_core::clock::{Clock, RunningFrom};
-use linewright_core::domain::{MergeMethod, Number, Scope, Windows, label};
+use linewright_core::domain::{MergeMethod, Number, label};
 use linewright_core::git::CommitId;
+use linewright_core::store::changes::ItemRead;
 use linewright_core::store::local::LocalStore;
 use linewright_core::store::{NewIssue, NewPull, Store};
 use linewright_core::task::{Merge, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState};
@@ -153,7 +153,7 @@ async fn the_store_seeded_from_a_task_gives_back_what_the_task_holds() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_snapshot_of_the_seeded_store_holds_the_tasks_item_linked_as_in_the_task() {
+async fn the_seeded_store_holds_the_tasks_items_linked_as_in_the_task() {
     let DesignTask {
         world,
         dir,
@@ -165,23 +165,19 @@ async fn the_snapshot_of_the_seeded_store_holds_the_tasks_item_linked_as_in_the_
     let task = open(&dir).await;
     let store = seeded(world.dir.path(), &task).await;
 
-    let windows = Windows::at(task.start(), TimeDelta::days(7), TimeDelta::days(7));
-    let snapshot = store.snapshot(windows, &Scope::default()).await.unwrap();
+    let ticket_read = store.item(ticket).await.unwrap();
+    let gap_read = store.item(gap).await.unwrap();
+    let spec_change_read = store.item(spec_change).await.unwrap();
 
-    let issue = snapshot
-        .issue(ticket)
-        .expect("the snapshot holds the ticket");
-    let parent = issue.parent.expect("the ticket has its parent");
-    assert_eq!(parent.number, tracking);
-    assert!(snapshot.issue(gap).is_some(), "the snapshot holds #{gap}");
-    assert!(
-        snapshot
-            .merged
-            .iter()
-            .any(|pull| pull.number == spec_change),
-        "{:?}",
-        snapshot.merged
-    );
+    let Some(ItemRead::Issue(issue)) = ticket_read else {
+        panic!("the store holds no issue {ticket}: {ticket_read:?}");
+    };
+    assert_eq!(issue.json.parent, Some(tracking), "the ticket's parent");
+    assert!(gap_read.is_some(), "the store holds #{gap}");
+    let Some(ItemRead::Pull(pull)) = spec_change_read else {
+        panic!("the store holds no pull request {spec_change}: {spec_change_read:?}");
+    };
+    assert!(pull.merged.is_some(), "{spec_change} is not merged");
     let diff = store
         .diff(spec_change, &["docs/spec.md".to_string()])
         .await

@@ -1,17 +1,11 @@
 use linewright_core::domain::{
-    IssueCloseReason, Mergeability, Number, Pull, Requirement, ReviewState, Scope, Timestamp,
-    Windows,
+    IssueCloseReason, Mergeability, Number, Pull, Requirement, ReviewState, Timestamp,
 };
 use linewright_core::store::{NewPull, Store};
 use linewright_core::testing::*;
 
-async fn snapshot_pull(world: &World, pr: Number) -> Pull {
-    let snapshot = world
-        .store
-        .snapshot(Windows::EVER, &Scope::default())
-        .await
-        .unwrap();
-    snapshot.pull(pr).expect("the snapshot holds it").clone()
+async fn pull_read(world: &World, pr: Number) -> Pull {
+    Store::pull(&*world.store, pr).await.unwrap()
 }
 
 /// Seeding goes through git fast-import, which no contract reaches: they
@@ -66,15 +60,16 @@ async fn a_seeded_commit_keeps_files_whose_paths_git_fast_import_quotes() {
     }
 }
 
-/// When the snapshot says GitHub last updated the issue #`number`, open or
+/// When the store says GitHub last updated the issue #`number`, open or
 /// closed.
 async fn updated_at(world: &World, number: Number) -> Timestamp {
-    let snapshot = world
+    world
         .store
-        .snapshot(Windows::EVER, &Scope::default())
+        .item(number)
         .await
-        .unwrap();
-    snapshot.updated_at(number).expect("the snapshot holds it")
+        .unwrap()
+        .expect("the store holds it")
+        .updated_at()
 }
 
 /// The sandbox can't hold this: the trait comments only as Linewright and
@@ -122,9 +117,9 @@ async fn a_persons_push_and_review_move_when_a_pull_request_was_last_updated() {
     let pr = world.persons_pull_closing(issue).await;
     let store = &world.store;
 
-    let mut last = store.snapshot_pull(pr).await.updated_at;
+    let mut last = store.pull_read(pr).await.updated_at;
     let mut written = async |what: &str| {
-        let now = store.snapshot_pull(pr).await.updated_at;
+        let now = store.pull_read(pr).await.updated_at;
         assert!(now > last, "{what} left it at {last}");
         last = now;
     };
@@ -236,7 +231,7 @@ async fn a_pull_request_behind_is_reported_behind_where_the_repository_requires_
     let (world, pr) = moved_past().await;
 
     assert_eq!(
-        snapshot_pull(&world, pr).await.mergeability,
+        pull_read(&world, pr).await.mergeability,
         Mergeability::Behind
     );
 }
@@ -251,7 +246,7 @@ async fn a_merge_blocked_by_a_missing_requirement_is_reported_blocked_rather_tha
     world.store.block_merge(pr, vec![Requirement::Approval]);
 
     assert_eq!(
-        snapshot_pull(&world, pr).await.mergeability,
+        pull_read(&world, pr).await.mergeability,
         Mergeability::Blocked {
             requires: vec![Requirement::Approval]
         }

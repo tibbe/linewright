@@ -10,10 +10,11 @@ use tokio::sync::Mutex;
 
 use super::{ATTACHMENTS, WRITES, attachment_link};
 use crate::domain::{
-    CheckFailure, IssueCloseReason, Login, MergeMethod, MergedPull, Number, Pull, Scope, Snapshot,
-    Timestamp, Windows, label,
+    CheckFailure, IssueCloseReason, Login, MergeMethod, MergedPull, Number, Pull, Timestamp,
+    Windows, label,
 };
 use crate::git::CommitId;
+use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
 use crate::store::{
     AnyItem, AttachError, Blob, Identity, IssueRead, NewIssue, NewPull, PeoplesPullRead, PushError,
     PushMode, RecordedItem, RecordedProperties, RepoSettings, Store,
@@ -246,8 +247,12 @@ impl Store for Journal {
         self.inner.label_exists(name).await
     }
 
-    async fn snapshot(&self, windows: Windows, scope: &Scope) -> Result<Snapshot> {
-        self.inner.snapshot(windows, scope).await
+    async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
+        self.inner.changes(since, watched).await
+    }
+
+    async fn item(&self, number: Number) -> Result<Option<ItemRead>> {
+        self.inner.item(number).await
     }
 
     async fn issue(&self, number: Number) -> Result<IssueRead> {

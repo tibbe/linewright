@@ -23,6 +23,7 @@ use tokio::runtime::Runtime;
 
 mod attachments;
 mod branches;
+mod changes;
 mod check;
 mod files;
 mod issues;
@@ -45,6 +46,7 @@ fn areas() -> Vec<(&'static str, Vec<(&'static str, Contract)>)> {
         ("labels", labels::contracts()),
         ("issues", issues::contracts()),
         ("branches", branches::contracts()),
+        ("changes", changes::contracts()),
         ("files", files::contracts()),
         ("pulls", pulls::contracts()),
         ("merges", merges::contracts()),

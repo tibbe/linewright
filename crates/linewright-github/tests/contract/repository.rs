@@ -1,16 +1,16 @@
 //! Who Linewright is, and the repository's settings.
 
 use anyhow::{Context, Result, bail, ensure};
-use linewright_core::domain::{MergeMethod, Scope};
+use linewright_core::domain::MergeMethod;
 use linewright_core::store::Property;
 use serde_json::json;
 
 use crate::check::{contracts, equal};
-use crate::sandbox::{Sandbox, recent};
+use crate::sandbox::Sandbox;
 
 contracts![
     linewright_acts_as_a_login_with_its_noreply_email,
-    the_settings_name_the_repository_and_the_default_branch_a_snapshot_has,
+    the_settings_name_the_repository_and_a_default_branch_it_has,
     the_properties_are_recorded_as_githubs_answers_naming_the_repository_and_the_account,
     a_token_that_can_read_the_repository_passes_the_read_check,
     a_token_that_cannot_read_the_repository_is_refused_naming_read_access,
@@ -31,21 +31,21 @@ async fn linewright_acts_as_a_login_with_its_noreply_email(sandbox: Sandbox) -> 
     Ok(())
 }
 
-async fn the_settings_name_the_repository_and_the_default_branch_a_snapshot_has(
+async fn the_settings_name_the_repository_and_a_default_branch_it_has(
     sandbox: Sandbox,
 ) -> Result<()> {
     let settings = sandbox.store().settings().await?;
-    let snapshot = sandbox
+    let heads = sandbox
         .store()
-        .snapshot(recent(), &Scope::default())
+        .heads(std::slice::from_ref(&settings.default_branch))
         .await?;
 
     equal("the repository", &settings.repo, sandbox.repo())?;
-    equal(
-        "the default branch",
-        &settings.default_branch,
-        &snapshot.default_branch,
-    )?;
+    ensure!(
+        heads.contains_key(&settings.default_branch),
+        "the repository has no branch {}",
+        settings.default_branch
+    );
     ensure!(
         MergeMethod::ALL
             .into_iter()

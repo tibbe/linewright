@@ -19,13 +19,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     CheckFailure, Issue, IssueCloseReason, IssueClosing, Item, Login, Marking, MergeMethod,
-    MergeMethods, MergedPull, Number, Opening, Pull, Repo, Scope, Snapshot, Timestamp, Windows,
-    label,
+    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, Windows, label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
 use crate::redaction::Redaction;
 use crate::workflow_run::{AttemptId, CompletedAttempt};
+use changes::{Changes, Cursor, ItemRead, Watched};
 pub use properties::{Properties, Property, RecordedProperties};
 
 /// In `gh`'s order (<https://cli.github.com/manual/gh_help_environment>).
@@ -40,33 +40,6 @@ pub fn hour_of(time: Timestamp) -> Timestamp {
     use chrono::{DurationRound as _, TimeDelta};
     time.duration_trunc(TimeDelta::hours(1))
         .expect("an hour divides a time")
-}
-
-/// Reads into `snapshot` the openings it lacks
-/// ([`Snapshot::unread_openings`]) with `read`, asking for each number once,
-/// until it lacks none `read` finds.
-pub async fn read_openings<Read, Fut>(
-    snapshot: &mut Snapshot,
-    linewright: &Login,
-    mut read: Read,
-) -> Result<()>
-where
-    Read: FnMut(BTreeSet<Number>) -> Fut,
-    Fut: Future<Output = Result<Vec<Opening>>>,
-{
-    let mut asked = BTreeSet::new();
-    loop {
-        let unread: BTreeSet<Number> = snapshot
-            .unread_openings(linewright)
-            .difference(&asked)
-            .copied()
-            .collect();
-        if unread.is_empty() {
-            return Ok(());
-        }
-        asked.extend(unread.iter().copied());
-        snapshot.openings.extend(read(unread).await?);
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -541,17 +514,18 @@ pub trait Store: Send + Sync {
     /// Whether the repository has the label `name`.
     async fn label_exists(&self, name: &str) -> Result<bool>;
 
-    /// The facts one poll reconciles, with the merged pull requests and
-    /// closed items `windows` holds, every closed ticket of a tracking issue
-    /// it holds ([`Snapshot::unheld_closed_tickets`]), Linewright's pull
-    /// requests closed without merging that close one
-    /// ([`Snapshot::unheld_closing_pulls`]) and those of `scope`'s branches
-    /// that the repository has and Linewright pushed for a ticket. The items
-    /// it holds are found among those `scope` names too.
-    async fn snapshot(&self, windows: Windows, scope: &Scope) -> Result<Snapshot>;
+    /// What changed since `since`: each issue and pull request updated at or
+    /// after it, and each that a comment updated at or after it is on, with
+    /// the completed attempts of workflow runs, those completed since it among
+    /// them; and, whether they changed or not, Linewright's open pull requests
+    /// and those of `watched`. With no `since`, only the latter.
+    async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes>;
+    /// Issue or pull request #`number` as the store shows it now, open or
+    /// not: `None` when the store has neither.
+    async fn item(&self, number: Number) -> Result<Option<ItemRead>>;
     /// The issue as a snapshot taken now sees it, but a closed one whenever
     /// it closed: whether a snapshot holds it closed depends on the rest it
-    /// holds ([`Snapshot::keeps_closed`]).
+    /// holds ([`Snapshot::keeps_closed`](crate::domain::Snapshot::keeps_closed)).
     async fn issue(&self, number: Number) -> Result<IssueRead>;
     async fn pull(&self, number: Number) -> Result<Pull>;
     /// The issue or pull request #`number`, open or not, whoever opened it:

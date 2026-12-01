@@ -10,7 +10,7 @@ use linewright_core::clock::SystemClock;
 use linewright_core::domain::label::Label;
 use linewright_core::domain::{
     CheckState, IssueCloseReason, Login, MergeMethod, MergeMethods, Number, PullState, Repo,
-    ReviewState, Scope, Timestamp, Windows,
+    ReviewState, Timestamp, Windows,
 };
 use linewright_core::git;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
@@ -264,12 +264,13 @@ impl Sandbox {
         }
     }
 
-    /// When a snapshot says #`number` was last updated, open or closed.
+    /// When the store says #`number` was last updated, open or closed.
     pub async fn updated_at(&self, number: Number) -> Result<Timestamp> {
-        let snapshot = self.store().snapshot(recent(), &Scope::default()).await?;
-        snapshot
-            .updated_at(number)
-            .with_context(|| format!("the snapshot does not hold {number}"))
+        self.store()
+            .item(number)
+            .await?
+            .map(|item| item.updated_at())
+            .with_context(|| format!("the store has no {number}"))
     }
 
     /// Waits until the next write is stamped later than the last: a second

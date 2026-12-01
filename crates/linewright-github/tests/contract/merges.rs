@@ -2,11 +2,9 @@
 //! and their changes read back.
 
 use anyhow::{Context, Result, bail, ensure};
-use linewright_core::domain::{
-    ClosedKind, MergeMethod, Mergeability, Number, Opening, PullState, Scope, Windows,
-};
+use linewright_core::domain::{MergeMethod, Mergeability, Number, PullState};
 use linewright_core::git;
-use linewright_core::store::{AnyItem, NewIssue, PushMode};
+use linewright_core::store::{AnyItem, PushMode};
 
 use crate::check::{contracts, equal};
 use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
@@ -21,9 +19,7 @@ contracts![
     a_merge_is_refused_once_the_head_has_moved,
     a_draft_is_refused_merging,
     a_merged_pull_request_reads_back_merged_with_its_files,
-    a_snapshot_holds_an_issue_a_merge_closed_with_the_pull_request_that_closed_it,
     a_merged_pull_request_is_read_with_who_a_review_is_requested_of,
-    a_spec_change_merged_before_the_windows_is_held_as_who_opened_it_while_its_issue_is,
     the_diff_of_a_pull_request_holds_its_changes_to_the_paths_asked,
     the_diff_of_a_merged_pull_request_holds_its_changes_to_the_paths_asked,
     a_pull_request_the_default_branch_moved_past_without_a_conflict_reads_clean,
@@ -98,7 +94,11 @@ fn find<'a>(history: &'a [Commit], subject: &str) -> Result<&'a Commit> {
 
 /// Pushes a branch named for `what` with `commits`, and opens a pull
 /// request from it ready to merge.
-async fn ready(sandbox: &Sandbox, what: &str, commits: &[NewCommit<'_>]) -> Result<Opened> {
+pub(crate) async fn ready(
+    sandbox: &Sandbox,
+    what: &str,
+    commits: &[NewCommit<'_>],
+) -> Result<Opened> {
     let branch = sandbox.push_branch(what, commits).await?;
     let opened = sandbox.open_pull(branch, what).await?;
     sandbox.store().mark_ready(opened.pr).await?;
@@ -106,13 +106,18 @@ async fn ready(sandbox: &Sandbox, what: &str, commits: &[NewCommit<'_>]) -> Resu
 }
 
 /// A file of the contract's own, named for `what`.
-fn file(sandbox: &Sandbox, what: &str) -> String {
+pub(crate) fn file(sandbox: &Sandbox, what: &str) -> String {
     format!("{}.txt", sandbox.unique(what))
 }
 
 /// Merges #`pr`, at `head`, with `method`, once GitHub has worked out
 /// whether it merges.
-async fn merge(sandbox: &Sandbox, pr: Number, head: &str, method: MergeMethod) -> Result<()> {
+pub(crate) async fn merge(
+    sandbox: &Sandbox,
+    pr: Number,
+    head: &str,
+    method: MergeMethod,
+) -> Result<()> {
     let _merging = sandbox.merging().await;
     sandbox
         .eventually(async || {
@@ -154,7 +159,7 @@ async fn refused_unless_allowed(sandbox: &Sandbox, method: MergeMethod) -> Resul
 
 /// Moves the default branch on, by merging a pull request named for `what`
 /// with a method the repository allows.
-async fn move_on(sandbox: &Sandbox, what: &str, files: &[(&str, &[u8])]) -> Result<()> {
+pub(crate) async fn move_on(sandbox: &Sandbox, what: &str, files: &[(&str, &[u8])]) -> Result<()> {
     let method = sandbox.merge_method().await?;
     let move_on = NewCommit {
         message: "Move on",
@@ -573,37 +578,6 @@ async fn a_merged_pull_request_reads_back_merged_with_its_files(sandbox: Sandbox
     equal("Linewright's pull request", &read, &None)
 }
 
-async fn a_snapshot_holds_an_issue_a_merge_closed_with_the_pull_request_that_closed_it(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let (issue, Opened { branch, pr }) = sandbox.open_pull_closing_an_issue("merge-closes").await?;
-    sandbox.store().mark_ready(pr).await?;
-    sandbox.linked(pr, issue).await?;
-    let method = sandbox.merge_method().await?;
-
-    merge(&sandbox, pr, &branch.head, method).await?;
-
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            let closed = snapshot
-                .closed
-                .iter()
-                .find(|item| item.number == issue)
-                .with_context(|| format!("the snapshot does not hold {issue} closed"))?;
-            match &closed.kind {
-                ClosedKind::Issue { merged_by, .. } => {
-                    equal("the merge that closed it", merged_by, &Some(pr))
-                }
-                ClosedKind::Pull { .. } => bail!("{issue} is held as a pull request"),
-            }
-        })
-        .await
-}
-
 async fn a_merged_pull_request_is_read_with_who_a_review_is_requested_of(
     sandbox: Sandbox,
 ) -> Result<()> {
@@ -628,81 +602,17 @@ async fn a_merged_pull_request_is_read_with_who_a_review_is_requested_of(
 
     sandbox
         .eventually(async || {
-            let snapshot = sandbox
+            let merged = sandbox
                 .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            let merged = snapshot
-                .merged_pull(pr)
-                .with_context(|| format!("the snapshot does not hold {pr} merged"))?;
+                .merged_pull(pr, recent())
+                .await?
+                .with_context(|| format!("{pr} is not read merged"))?;
             equal(
                 "the reviews requested",
                 &merged.review_requests,
                 &vec![reviewer.clone()],
             )?;
             equal("the reviewers", &merged.reviewers, &vec![])
-        })
-        .await
-}
-
-/// The spec change's issue is held open, and the spec change, merged
-/// before the snapshot's windows opened, is held as who opened it.
-async fn a_spec_change_merged_before_the_windows_is_held_as_who_opened_it_while_its_issue_is(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let what = "spec-change-opened";
-    let Opened { branch, pr } = ready(
-        &sandbox,
-        what,
-        &[NewCommit {
-            message: "Change the spec",
-            files: &[(&file(&sandbox, what), b"spec\n")],
-        }],
-    )
-    .await?;
-    let method = sandbox.merge_method().await?;
-    merge(&sandbox, pr, &branch.head, method).await?;
-
-    let issue = sandbox
-        .store()
-        .create_issue(NewIssue {
-            title: spec_change_title(&sandbox.unique(what)),
-            body: spec_change_body(pr),
-            labels: vec![],
-        })
-        .await?;
-
-    let linewright = sandbox.store().identity().await?.login;
-    let none = chrono::TimeDelta::zero();
-    let after_the_merge = Windows::at(
-        chrono::Utc::now() + chrono::TimeDelta::minutes(1),
-        none,
-        none,
-    );
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(after_the_merge, &Scope::default())
-                .await?;
-            ensure!(
-                snapshot.issue(issue).is_some(),
-                "the snapshot does not hold {issue}"
-            );
-            ensure!(
-                snapshot.merged_pull(pr).is_none(),
-                "the snapshot holds {pr} merged"
-            );
-            let opening = snapshot.openings.iter().find(|o| o.number == pr);
-            equal(
-                "the spec change's opening",
-                &opening,
-                &Some(&Opening {
-                    number: pr,
-                    author: linewright.clone(),
-                    opened_for: vec![],
-                }),
-            )
         })
         .await
 }
@@ -845,16 +755,8 @@ async fn a_merge_moves_when_the_pull_request_and_then_the_issue_it_closed_were_l
     let method = sandbox.merge_method().await?;
     let (pull_before, issue_before) = sandbox
         .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            let pull = snapshot
-                .updated_at(pr)
-                .context("the snapshot holds no pull request")?;
-            let issue = snapshot
-                .updated_at(issue)
-                .context("the snapshot holds no issue")?;
+            let pull = sandbox.updated_at(pr).await?;
+            let issue = sandbox.updated_at(issue).await?;
             Ok((pull, issue))
         })
         .await?;
@@ -887,14 +789,4 @@ async fn a_merge_moves_when_the_pull_request_and_then_the_issue_it_closed_were_l
             Ok(())
         })
         .await
-}
-
-/// The title of a spec change's issue, as an earlier release filed it.
-fn spec_change_title(pr_title: &str) -> String {
-    format!("Spec change: {pr_title}")
-}
-
-/// The body of spec change `pr`'s issue, as an earlier release filed it.
-fn spec_change_body(pr: Number) -> String {
-    format!("Opened for the spec change in {pr}.\n")
 }
