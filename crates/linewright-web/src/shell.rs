@@ -420,30 +420,36 @@ pub(super) enum Hold {
 }
 
 impl Hold {
+    /// The notices of `linewright`: the holds first, in their rank (a drain,
+    /// the usage limit, no environment yet), then the problems (the files
+    /// Linewright cannot use, a refused webhook delivery, failed polls and a
+    /// failed latest build).
     pub(super) fn of(linewright: &Linewright) -> Vec<Hold> {
-        let failed_polls = linewright.failed_polls.clone().map(Hold::PollsFailed);
+        let drain = linewright.drain.map(Hold::Drain);
         let usage_limit = linewright
             .usage_limit
             .map(|UsageLimitHeld { resets_at }| Hold::UsageLimit { resets_at });
-        let drain = linewright.drain.map(Hold::Drain);
-        let refused = linewright
-            .webhooks
-            .and_then(|received| received.refused_since_accepted())
-            .map(|last_refused| Hold::WebhooksRefused { last_refused });
+        let environment = linewright.environment.as_ref();
+        let no_environment = environment
+            .and_then(EnvironmentShown::missing)
+            .map(Hold::Environment);
+        let failed_build = environment
+            .and_then(|environment| environment.latest_failed)
+            .map(|at| Hold::Environment(Attention::LatestFailed(at)));
         let unusable = linewright
             .unusable_files
             .iter()
             .map(|file| Hold::UnusableFile(file.clone()));
-        let environment = linewright
-            .environment
-            .as_ref()
-            .and_then(EnvironmentShown::attention)
-            .map(Hold::Environment);
-        [usage_limit, drain, refused, failed_polls]
+        let refused = linewright
+            .webhooks
+            .and_then(|received| received.refused_since_accepted())
+            .map(|last_refused| Hold::WebhooksRefused { last_refused });
+        let failed_polls = linewright.failed_polls.clone().map(Hold::PollsFailed);
+        [drain, usage_limit, no_environment]
             .into_iter()
             .flatten()
             .chain(unusable)
-            .chain(environment)
+            .chain([refused, failed_polls, failed_build].into_iter().flatten())
             .collect()
     }
 
@@ -669,9 +675,9 @@ mod tests {
         time.parse().unwrap()
     }
 
-    /// The status of the environment's notice, if it has one, with a setup
-    /// command and `environment`.
-    fn environment_status(environment: EnvironmentShown) -> Option<Status> {
+    /// The statuses of the environment's notices, with a setup command and
+    /// `environment`.
+    fn environment_statuses(environment: EnvironmentShown) -> Vec<Status> {
         let linewright = Linewright {
             serving_since: at("2026-10-01T12:00:00Z"),
             polls: None,
@@ -685,11 +691,7 @@ mod tests {
             trials_in_flight: None,
             webhooks: None,
         };
-        match &Hold::of(&linewright)[..] {
-            [] => None,
-            [hold] => Some(hold.status()),
-            holds => panic!("{} notices", holds.len()),
-        }
+        Hold::of(&linewright).iter().map(Hold::status).collect()
     }
 
     #[test_log::test]
@@ -708,7 +710,16 @@ mod tests {
                     building_since,
                     latest_failed,
                 },
-                Some(Status::Failed),
+                vec![Status::Failed],
+            ),
+            (
+                "a failed latest build, with none yet, while it builds",
+                EnvironmentShown {
+                    built: None,
+                    building_since,
+                    latest_failed,
+                },
+                vec![Status::InFlight, Status::Failed],
             ),
             (
                 "a failed latest build, with none yet",
@@ -717,7 +728,7 @@ mod tests {
                     building_since: None,
                     latest_failed,
                 },
-                Some(Status::Failed),
+                vec![Status::Paused, Status::Failed],
             ),
             (
                 "none yet, while it builds",
@@ -726,7 +737,7 @@ mod tests {
                     building_since,
                     latest_failed: None,
                 },
-                Some(Status::InFlight),
+                vec![Status::InFlight],
             ),
             (
                 "none yet, otherwise",
@@ -735,7 +746,7 @@ mod tests {
                     building_since: None,
                     latest_failed: None,
                 },
-                Some(Status::Paused),
+                vec![Status::Paused],
             ),
             (
                 "built, with a build running",
@@ -744,12 +755,89 @@ mod tests {
                     building_since,
                     latest_failed: None,
                 },
-                None,
+                vec![],
             ),
         ];
 
         for (case, environment, expected) in cases {
-            assert_eq!(environment_status(environment), expected, "{case}");
+            assert_eq!(environment_statuses(environment), expected, "{case}");
         }
+    }
+
+    /// The notices' words, with every hold and problem in force, and
+    /// `environment`.
+    fn notices(environment: EnvironmentShown) -> Vec<String> {
+        let linewright = Linewright {
+            serving_since: at("2026-10-01T12:00:00Z"),
+            polls: None,
+            failed_polls: Some(FailedPolls {
+                count: std::num::NonZeroU64::MIN,
+                since: at("2026-10-01T11:59:00Z"),
+                last_at: at("2026-10-01T11:59:00Z"),
+                last_error: "GitHub is down".into(),
+            }),
+            usage_limit: Some(UsageLimitHeld { resets_at: None }),
+            unusable_files: vec![FileError {
+                path: ".linewright/pipeline.yaml".into(),
+                error: "`on` is not a list of entries".into(),
+            }],
+            drain: Some(DrainShown {
+                since: at("2026-10-01T11:58:00Z"),
+                deadline: None,
+            }),
+            environment: Some(environment),
+            working_runs: 0,
+            max_runs: 4,
+            trials_in_flight: None,
+            webhooks: Some(linewright_core::webhook::Received {
+                last_accepted: None,
+                refused: 1,
+                last_refused: Some(at("2026-10-01T11:57:00Z")),
+            }),
+        };
+        Hold::of(&linewright)
+            .iter()
+            .map(|hold| format!("{} -> {}", hold.phrase(), hold.href()))
+            .collect()
+    }
+
+    #[test_log::test]
+    fn the_notices_are_in_the_tables_order_the_holds_first_by_rank_then_the_problems() {
+        let none_yet = EnvironmentShown {
+            built: None,
+            building_since: None,
+            latest_failed: None,
+        };
+
+        assert_eq!(
+            notices(none_yet),
+            [
+                "drain: under way since 2026-10-01 11:58:00 UTC -> /server",
+                "usage limit: in force -> /server",
+                "environment: none yet -> /server",
+                "repository file Linewright cannot use: `.linewright/pipeline.yaml`: `on` is not \
+                 a list of entries -> /server",
+                "webhook delivery refused: 2026-10-01 11:57:00 UTC, none accepted since -> /server",
+                "polls failed: 1 at 2026-10-01 11:59:00 UTC -> /server",
+            ]
+        );
+    }
+
+    #[test_log::test]
+    fn with_no_environment_and_a_failed_latest_build_the_hold_is_among_the_holds_and_the_failure_last()
+     {
+        let failed = EnvironmentShown {
+            built: None,
+            building_since: None,
+            latest_failed: Some(at("2026-10-01T11:00:00Z")),
+        };
+
+        let shown = notices(failed);
+
+        assert_eq!(shown[2], "environment: none yet -> /server");
+        assert_eq!(
+            shown.last().map(String::as_str),
+            Some("environment: the latest build failed 2026-10-01 11:00:00 UTC -> /server")
+        );
     }
 }

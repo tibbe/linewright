@@ -143,6 +143,31 @@ pub async fn break_settings(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
+/// Gives the default branch a setup command that runs until `setup.timeout`,
+/// in place of the seed's, and a pipeline file with a problem, so that the
+/// notice of the environment and that of the file show together.
+///
+/// # Errors
+///
+/// When the store refuses a write.
+pub async fn two_notices(store: &LocalStore) -> Result<()> {
+    store
+        .commit(
+            MAINTAINER,
+            DEFAULT_BRANCH,
+            &[
+                (".linewright/config.yaml", "setup:\n  command: sleep 3600\n"),
+                (
+                    ".linewright/pipeline.yaml",
+                    &format!("{PIPELINE}schedule: weekly\n"),
+                ),
+            ],
+            "Build for longer, and schedule the pipeline",
+        )
+        .await?;
+    Ok(())
+}
+
 /// # Errors
 ///
 /// When the store refuses a write.
