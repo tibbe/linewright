@@ -576,6 +576,14 @@ pub(super) async fn discard(pool: &SqlitePool, run: RunId) -> Result<Result<(), 
     Ok(Ok(()))
 }
 
+pub(super) async fn working(pool: &SqlitePool) -> Result<usize> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE outcome = 'working'")
+        .fetch_one(pool)
+        .await
+        .context("counting the working runs")?;
+    Ok(usize::try_from(count)?)
+}
+
 pub(super) async fn in_flight(pool: &SqlitePool, work_dir: &Path) -> Result<Vec<InFlight>> {
     let reading = || "reading the runs in flight".to_owned();
     let mut tx = pool.begin().await.with_context(reading)?;

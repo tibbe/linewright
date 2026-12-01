@@ -3,11 +3,13 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::Timestamp;
+use crate::board;
+use crate::domain::{Number, Timestamp, label};
 use crate::environment::shown::{self, EnvironmentShown};
 use crate::holds::{Drain, Hold, Memory};
 use crate::phrase::Phrase;
 use crate::repo_files::FileError;
+use crate::runs::{self, Recorded, Run};
 use crate::usage_limit::UsageLimitHeld;
 use crate::webhook::Received;
 
@@ -29,9 +31,35 @@ pub struct View {
     pub work: crate::board::Work,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub linewright: Linewright,
+    /// Each run in flight, newest first, as `lw runs` lists it. Absent from
+    /// the answers of a `serve` that does not list them.
+    #[serde(default)]
+    pub runs: Vec<Run>,
+    /// Each item that needs a person, by number. Absent from the answers of
+    /// a `serve` that does not list them.
+    #[serde(default)]
+    pub needs_a_person: Vec<NeedsAPerson>,
+}
+
+/// An item that needs a person, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeedsAPerson {
+    pub number: Number,
+    pub title: String,
+    pub why: NeedsAPersonWhy,
+}
+
+/// Why an item needs a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NeedsAPersonWhy {
+    /// Its last run failed.
+    RunFailed,
+    /// It has the label `ready-for-human`.
+    ReadyForHuman,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -57,7 +85,9 @@ pub struct Linewright {
     /// that does not build one.
     #[serde(default)]
     pub environment: Option<EnvironmentShown>,
-    pub runs_in_flight: usize,
+    /// The runs in flight that are not at a wait.
+    #[serde(alias = "runs_in_flight")]
+    pub working_runs: usize,
     pub max_runs: usize,
     /// Set only while any are in flight. An answer without it reads as
     /// `None`.
@@ -164,9 +194,12 @@ pub struct StatusSources<'a> {
     pub trials: TrialsInFlight,
     /// The deadline of the drain under way, if any.
     pub drain_deadline: Option<Timestamp>,
+    /// The runs in flight that are not at a wait.
+    pub working_runs: usize,
 }
 
-pub fn status(sources: StatusSources<'_>) -> Status {
+/// The facts about Linewright itself.
+pub fn linewright(sources: StatusSources<'_>) -> Linewright {
     let StatusSources {
         serving,
         webhooks,
@@ -175,8 +208,9 @@ pub fn status(sources: StatusSources<'_>) -> Status {
         environment,
         trials,
         drain_deadline,
+        working_runs,
     } = sources;
-    let linewright = Linewright {
+    Linewright {
         serving_since: serving.since,
         polls: match (view, polling) {
             (Some(view), _) => Some(PollsShown {
@@ -199,12 +233,55 @@ pub fn status(sources: StatusSources<'_>) -> Status {
                 deadline: drain_deadline,
             }),
         environment,
-        runs_in_flight: 0,
+        working_runs,
         max_runs: serving.max_runs,
         trials_in_flight: (trials.in_flight > 0).then_some(trials),
         webhooks,
-    };
-    Status { linewright }
+    }
+}
+
+/// The runs of `runs` in flight that are not at a wait.
+pub fn working_runs(runs: &[Recorded]) -> usize {
+    runs.iter()
+        .filter(|run| run.outcome() == runs::Outcome::Working)
+        .count()
+}
+
+/// What `status` answers: `linewright`, then, as of `now`, the runs in
+/// flight of the run record `runs` and the items of `view` that need a
+/// person.
+pub fn status(
+    linewright: Linewright,
+    view: Option<&View>,
+    runs: &[Recorded],
+    now: Timestamp,
+) -> Status {
+    let mut in_flight: Vec<&Recorded> = runs
+        .iter()
+        .filter(|run| run.outcome().in_flight())
+        .collect();
+    runs::newest_first(&mut in_flight);
+    Status {
+        linewright,
+        runs: in_flight
+            .into_iter()
+            .map(|run| run.clone().listed(now, false))
+            .collect(),
+        needs_a_person: view.map_or_else(Vec::new, |view| {
+            board::needing_a_person(&view.work, runs, now)
+                .into_iter()
+                .map(|card| NeedsAPerson {
+                    why: if card.last_run_failed() {
+                        NeedsAPersonWhy::RunFailed
+                    } else {
+                        NeedsAPersonWhy::ReadyForHuman
+                    },
+                    number: card.number,
+                    title: card.title,
+                })
+                .collect()
+        }),
+    }
 }
 
 /// The files of `view`'s repository Linewright cannot use, by path.
@@ -212,13 +289,54 @@ fn unusable_files(view: &View) -> Vec<FileError> {
     view.unusable.clone()
 }
 
+/// `status` as `lw status` writes it: Linewright's facts, then a line for
+/// each run in flight, then one for each item that needs a person, each
+/// part after an empty line.
 pub fn render(status: &Status, colour: bool) -> String {
     let paint = Paint(colour);
+    let facts: Vec<String> = linewright_facts(&status.linewright)
+        .iter()
+        .map(|fact| fact.render(paint))
+        .collect();
+    let runs: Vec<String> = status
+        .runs
+        .iter()
+        .map(|run| runs::render_run(run, paint))
+        .collect();
+    let needing: Vec<String> = status
+        .needs_a_person
+        .iter()
+        .map(needs_a_person_line)
+        .collect();
     let mut text = String::new();
-    for fact in linewright_facts(&status.linewright) {
-        let _ = writeln!(text, "{}", fact.render(paint));
+    for (i, part) in [facts, runs, needing]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .enumerate()
+    {
+        if i > 0 {
+            text.push('\n');
+        }
+        for line in part {
+            let _ = writeln!(text, "{line}");
+        }
     }
     text
+}
+
+/// An item that needs a person, as `status` writes it.
+fn needs_a_person_line(item: &NeedsAPerson) -> String {
+    let why = match item.why {
+        NeedsAPersonWhy::RunFailed => "its last run failed".to_owned(),
+        NeedsAPersonWhy::ReadyForHuman => {
+            format!("it has the label `{}`", label::READY_FOR_HUMAN)
+        }
+    };
+    format!(
+        "{}: needs a person, {why} — {}",
+        Phrase::default().issue(item.number),
+        item.title
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -278,7 +396,7 @@ pub enum LinewrightFact<'a> {
     UnusableFile(&'a FileError),
     Drain(DrainShown),
     Environment(&'a EnvironmentShown),
-    RunsInFlight {
+    WorkingRuns {
         runs: usize,
         max_runs: usize,
     },
@@ -308,8 +426,8 @@ impl Linewright {
         .chain([
             self.drain.map(LinewrightFact::Drain),
             self.environment.as_ref().map(LinewrightFact::Environment),
-            Some(LinewrightFact::RunsInFlight {
-                runs: self.runs_in_flight,
+            Some(LinewrightFact::WorkingRuns {
+                runs: self.working_runs,
                 max_runs: self.max_runs,
             }),
             self.trials_in_flight.map(LinewrightFact::TrialsInFlight),
@@ -340,8 +458,8 @@ pub(crate) fn linewright_facts(linewright: &Linewright) -> Vec<Fact> {
             LinewrightFact::UnusableFile(file) => vec![Fact::Problem(unusable_file(file))],
             LinewrightFact::Drain(drain) => vec![Fact::Warning(drain_under_way(drain))],
             LinewrightFact::Environment(environment) => shown::facts(environment),
-            LinewrightFact::RunsInFlight { runs, max_runs } => vec![Fact::Plain(
-                format!("runs in flight: {runs} of {max_runs}").into(),
+            LinewrightFact::WorkingRuns { runs, max_runs } => vec![Fact::Plain(
+                format!("working runs: {runs} of {max_runs}").into(),
             )],
             LinewrightFact::TrialsInFlight(TrialsInFlight {
                 in_flight,
@@ -357,7 +475,14 @@ pub(crate) fn linewright_facts(linewright: &Linewright) -> Vec<Fact> {
                     Some(at) => Phrase::from("last webhook delivery accepted: ").time(at),
                     None => "last webhook delivery accepted: none yet".into(),
                 }),
-                Fact::Plain(format!("webhook deliveries refused: {}", received.refused).into()),
+                {
+                    let refused = format!("webhook deliveries refused: {}", received.refused);
+                    if received.refused_since_accepted().is_some() {
+                        Fact::Problem(refused.into())
+                    } else {
+                        Fact::Plain(refused.into())
+                    }
+                },
             ],
         })
         .collect()

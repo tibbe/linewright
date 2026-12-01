@@ -92,10 +92,9 @@ fn facts(linewright: &Linewright, mut builds: Vec<Html>) -> Vec<Fact<Phrase>> {
             LinewrightFact::Environment(environment) => {
                 vec![self::environment(environment, std::mem::take(&mut builds))]
             }
-            LinewrightFact::RunsInFlight { runs, max_runs } => vec![fact(
-                "Runs in flight",
-                format!("{runs} of {max_runs}").into(),
-            )],
+            LinewrightFact::WorkingRuns { runs, max_runs } => {
+                vec![fact("Working runs", format!("{runs} of {max_runs}").into())]
+            }
             LinewrightFact::TrialsInFlight(TrialsInFlight {
                 in_flight,
                 max_trials,
@@ -188,7 +187,7 @@ fn polls(polls: Option<PollsShown>) -> Phrase {
     };
     match polls {
         Some(polls) => last.text(", next ").time(polls.next),
-        None => last.text(", next due now"),
+        None => last.text(", due now"),
     }
 }
 
@@ -335,7 +334,7 @@ mod tests {
             unusable_files: vec![],
             drain: None,
             environment: None,
-            runs_in_flight: 1,
+            working_runs: 1,
             max_runs: 4,
             trials_in_flight: None,
             webhooks: None,
@@ -348,8 +347,8 @@ mod tests {
             worded(&serving()),
             [
                 ("Started", "2026-10-01 12:00:00 UTC".into(), None),
-                ("Polls", "none yet, next due now".into(), None),
-                ("Runs in flight", "1 of 4".into(), None),
+                ("Polls", "none yet, due now".into(), None),
+                ("Working runs", "1 of 4".into(), None),
             ]
         );
     }
@@ -434,7 +433,7 @@ mod tests {
                     "started 2026-10-01 12:32:00 UTC, deadline 2026-10-01 14:32:00 UTC".into(),
                     Some(Status::Paused)
                 ),
-                ("Runs in flight", "1 of 4".into(), None),
+                ("Working runs", "1 of 4".into(), None),
                 (
                     "Trials and scorers of benchmark runs in flight",
                     "2 of 3".into(),

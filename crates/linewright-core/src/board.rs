@@ -255,6 +255,11 @@ impl Card {
         self.line.as_ref().and_then(CardLine::status)
     }
 
+    /// Whether its line says that its last run failed.
+    pub fn last_run_failed(&self) -> bool {
+        matches!(self.line, Some(CardLine::RunFailed))
+    }
+
     /// In Done, whether it shows as done, rather than as cancelled; `None`
     /// elsewhere.
     pub fn done(&self) -> Option<bool> {
@@ -562,6 +567,26 @@ pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
 
 /// The items of Linewright's work: each that a run in `runs` held or filed,
 /// and each that an event of `waiting` waits on.
+/// The card of each item whose status is Needs a person, by number: those
+/// on the board, and those of the issues that head a lane.
+pub fn needing_a_person(work: &Work, runs: &[Recorded], now: Timestamp) -> Vec<Card> {
+    let board = board(work, runs, now);
+    let known = Known { work, runs, now };
+    let heads = board.lanes.iter().filter_map(|lane| match lane.head {
+        LaneHead::Parent { number, .. } => card_of(&known, number, &[]),
+        LaneHead::Item { .. } => None,
+    });
+    let mut cards: Vec<Card> = board
+        .cards()
+        .map(|(column, card)| (column, card.clone()))
+        .chain(heads)
+        .filter(|(column, _)| *column == Column::NeedsAPerson)
+        .map(|(_, card)| card)
+        .collect();
+    cards.sort_by_key(|card| card.number);
+    cards
+}
+
 pub fn work_items(runs: &[Recorded], waiting: &[Waiting]) -> BTreeSet<Number> {
     let mut numbers: BTreeSet<Number> = BTreeSet::new();
     for run in runs {

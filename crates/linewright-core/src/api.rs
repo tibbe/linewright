@@ -599,7 +599,14 @@ pub(crate) async fn status_answer(sources: &Sources) -> Status {
         .await
         .and_then(|answer| answer.environment)
         .map(|environment| environment.shown);
-    status_of(sources, view.as_ref(), environment)
+    let runs = sources.runs.read_or_none().await;
+    let linewright = linewright_of(
+        sources,
+        view.as_ref(),
+        environment,
+        status::working_runs(&runs),
+    );
+    status::status(linewright, view.as_ref(), &runs, sources.clock.now())
 }
 
 /// `serve`'s view, `None` before the first poll.
@@ -607,14 +614,16 @@ pub(crate) fn view(sources: &Sources) -> Option<View> {
     sources.served.borrow().as_ref().map(Served::view)
 }
 
-/// What `status` answers of `view` and `environment`.
-pub(crate) fn status_of(
+/// The facts about Linewright of `view` and `environment`, with
+/// `working_runs` runs working.
+pub(crate) fn linewright_of(
     sources: &Sources,
     view: Option<&View>,
     environment: Option<environment_shown::EnvironmentShown>,
-) -> Status {
+    working_runs: usize,
+) -> status::Linewright {
     let webhooks = sources.deliveries.as_ref().map(Tally::get);
-    status::status(StatusSources {
+    status::linewright(StatusSources {
         serving: &sources.serving,
         webhooks,
         polling: sources.polling.borrow().as_ref(),
@@ -622,6 +631,7 @@ pub(crate) fn status_of(
         environment,
         trials: sources.benchmark_runs.trials_in_flight(),
         drain_deadline: sources.ends.deadline(),
+        working_runs,
     })
 }
 

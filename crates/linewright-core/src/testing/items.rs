@@ -1,5 +1,5 @@
 use super::clock::at;
-use crate::board::Work;
+use crate::board::{IssueSeen, Work};
 use crate::domain::{
     Assignment, ClosedItem, ClosingPull, Issue, IssueCloseReason, IssueClosing, IssueEvent, Login,
     Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot, SubIssue,
@@ -153,6 +153,27 @@ pub fn snapshot_of(issues: Vec<Issue>) -> Snapshot {
         default_branch: "main".into(),
         issues,
         ..Snapshot::default()
+    }
+}
+
+/// Open issue #`n`, "Issue N", opened by alice at 09:00 on 2026-10-01, as
+/// Linewright last read it: with no label, assignee, blocker, parent,
+/// sub-issue or pull request that closes it.
+pub fn issue_seen(n: u64) -> IssueSeen {
+    IssueSeen {
+        number: Number(n),
+        title: format!("Issue {n}"),
+        author: Login::new("alice"),
+        created_at: at("2026-10-01T09:00:00Z"),
+        updated_at: at("2026-10-01T09:00:00Z"),
+        labels: vec![],
+        assignees: vec![],
+        ready_for_human_since: None,
+        open_blockers: vec![],
+        parent: None,
+        sub_issues: vec![],
+        closed_by: vec![],
+        closed: None,
     }
 }
 

@@ -139,7 +139,7 @@ async fn get_server_returns_the_facts_about_linewright_its_screen_shows() {
         .await;
 
     assert_eq!(server["builds"], json!([]));
-    assert_eq!(server["linewright"]["runs_in_flight"], 0);
+    assert_eq!(server["linewright"]["working_runs"], 0);
     assert_eq!(
         server["linewright"]["polls"],
         json!({ "last": "2026-10-01T12:00:00Z", "next": "2026-10-01T12:01:00Z" })
