@@ -359,3 +359,28 @@ fn each_refusal_exits_with_its_own_status() {
         assert_eq!(refusal.exit_code(), code, "{refusal:?}");
     }
 }
+
+/// A rebuild asked of a `serve` that is exiting is refused, saying so, as a
+/// refusal that `lw` prints as it is.
+#[test_log::test(tokio::test)]
+async fn a_rebuild_asked_while_serve_exits_is_refused_saying_so() {
+    let routed = Routed::over(&[]).await;
+
+    let response = routed
+        .response(
+            hyper::Method::POST,
+            Some("localhost"),
+            "/api/environment/rebuild",
+        )
+        .await;
+    let status = response.status();
+    let (_, body) = status_and_body(response).await;
+
+    assert_eq!(
+        api::check(status, &Bytes::from(body.clone()))
+            .map_err(|e| e.to_string())
+            .unwrap_err(),
+        "`serve` takes no rebuild: it is exiting",
+        "{body}"
+    );
+}

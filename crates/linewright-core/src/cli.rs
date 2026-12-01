@@ -554,12 +554,9 @@ async fn rebuild_environment(config: &Config, no_wait: bool, json: bool) -> u8 {
         },
         Err(e) => return print_answer(Err(refused(&e))),
     };
-    let build = match &taken {
-        RebuildTaken::Started { build } | RebuildTaken::Queued { build } => *build,
-        RebuildTaken::NoSetupCommand => return no_setup_command(),
-        RebuildTaken::Refused { reason } => {
-            return print_answer(Err((1, format!("no build starts: {reason}"))));
-        }
+    let build = match taken.build() {
+        Ok(build) => build,
+        Err(refusal) => return print_answer(Err((FAILURE, refusal))),
     };
     say(&RebuildSaid::Taken(taken));
     if no_wait {
@@ -577,13 +574,6 @@ async fn rebuild_environment(config: &Config, no_wait: bool, json: bool) -> u8 {
         },
         Err(e) => print_answer(Err(refused(&e))),
     }
-}
-
-const NO_SETUP_COMMAND: &str =
-    "there is no setup command: set `setup.command` to build the environment";
-
-fn no_setup_command() -> u8 {
-    print_answer(Err((1, NO_SETUP_COMMAND.into())))
 }
 
 fn ended_code(ended: &BuildEnded) -> u8 {

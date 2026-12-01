@@ -755,7 +755,7 @@ async fn take_rebuild(State(sources): State<Sources>) -> Response {
     let (reply, taken) = oneshot::channel();
     if sources.environment.ask.send(reply).is_err() {
         return error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             "`serve` takes no rebuild: it is exiting",
         );
     }

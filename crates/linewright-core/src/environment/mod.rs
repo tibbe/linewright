@@ -41,14 +41,6 @@ pub fn dir(work_dir: &Path) -> PathBuf {
     work_dir.join("environment")
 }
 
-/// Why a `config.yaml` Linewright cannot use holds the builds.
-fn unusable_config() -> String {
-    format!(
-        "`{}` cannot be used, which holds the builds",
-        crate::repo_files::CONFIG
-    )
-}
-
 /// What a build needs of Linewright.
 pub struct Builder {
     pub store: Arc<dyn Store>,
@@ -87,7 +79,9 @@ impl Builder {
 /// The `setup` table as the repository's files gave it at a poll.
 #[derive(Clone, Debug)]
 pub enum SetupRead {
-    /// `config.yaml` cannot be used, which holds the builds too.
+    /// `config.yaml` cannot be used: the environment goes on with the
+    /// `setup` table last given, as Linewright goes on with the files that it
+    /// last could use.
     Unusable,
     /// `None` without a setup command.
     Given(Option<SetupSettings>),
@@ -127,20 +121,6 @@ impl Setup {
     }
 }
 
-/// What holds back the builds that polls and requests would start.
-#[derive(Clone, Copy, Debug, Default)]
-struct Holds {
-    draining: bool,
-    /// The `config.yaml` last read cannot be used.
-    unusable: bool,
-}
-
-impl Holds {
-    fn any(self) -> bool {
-        self.draining || self.unusable
-    }
-}
-
 /// The environment and its builds, which the factory drives from its polls.
 pub struct Environment {
     builds: Builds,
@@ -152,7 +132,8 @@ pub struct Environment {
     /// The latest build started since Linewright started.
     tried: Option<Basis>,
     setup: Setup,
-    holds: Holds,
+    /// Set once a drain begins, from when no build starts.
+    draining: bool,
     building: Option<JoinHandle<Result<Built, String>>>,
     source: Source,
     /// Whether there is a setup command, as last kept.
@@ -269,6 +250,24 @@ pub enum RebuildTaken {
     },
 }
 
+impl RebuildTaken {
+    /// The build it takes, or what `lw environment rebuild` says where
+    /// `serve` refused it.
+    ///
+    /// # Errors
+    ///
+    /// The refusal's message, where `serve` took no build.
+    pub fn build(&self) -> Result<Tallied, String> {
+        match self {
+            RebuildTaken::Started { build } | RebuildTaken::Queued { build } => Ok(*build),
+            RebuildTaken::NoSetupCommand => Err(
+                "there is no setup command: set `setup.command` to build the environment".into(),
+            ),
+            RebuildTaken::Refused { reason } => Err(reason.clone()),
+        }
+    }
+}
+
 /// How a build ended, for [`Environment::ended`].
 pub struct BuildEnd(Result<Result<Built, String>, JoinError>);
 
@@ -301,7 +300,7 @@ impl Environment {
             built,
             tried: None,
             setup: Setup::Unset,
-            holds: Holds::default(),
+            draining: false,
             building: None,
             source: Source::default(),
             kept_setup: None,
@@ -321,7 +320,7 @@ impl Environment {
         let Some(settings) = self.take_read(read).await else {
             return;
         };
-        if self.holds.any() {
+        if self.draining {
             return;
         }
         if let Some(event) = self.polled(&settings, now) {
@@ -353,25 +352,15 @@ impl Environment {
         }
     }
 
-    /// Why a build asked for doesn't start, if it doesn't: builds are held,
-    /// or there is no setup command, the holds being asked first.
+    /// Why a build asked for doesn't start, if it doesn't: there is no
+    /// setup command, or builds are held, the first that holds.
     fn refused(&self) -> Option<RebuildTaken> {
-        if let Some(reason) = self.held_because() {
-            Some(RebuildTaken::Refused { reason })
-        } else if self.setup.active().is_none() {
+        if self.setup.active().is_none() {
             Some(RebuildTaken::NoSetupCommand)
-        } else {
-            None
-        }
-    }
-
-    /// Why builds are held, if they are.
-    fn held_because(&self) -> Option<String> {
-        let Holds { draining, unusable } = self.holds;
-        if draining {
-            Some("`serve` is draining, and a drain starts no build".into())
-        } else if unusable {
-            Some(unusable_config())
+        } else if self.draining {
+            Some(RebuildTaken::Refused {
+                reason: "`serve` is draining, and a drain starts no build".into(),
+            })
         } else {
             None
         }
@@ -442,7 +431,7 @@ impl Environment {
 
     /// A drain began: no build starts any more.
     pub fn drain(&mut self) {
-        self.holds.draining = true;
+        self.draining = true;
         self.unqueue("a drain started no more builds");
     }
 
@@ -468,12 +457,8 @@ impl Environment {
     /// Takes `read` in, and returns the `setup` table now in force, if any.
     async fn take_read(&mut self, read: SetupRead) -> Option<SetupSettings> {
         match read {
-            SetupRead::Unusable => {
-                self.holds.unusable = true;
-                self.unqueue(&unusable_config());
-            }
+            SetupRead::Unusable => {}
             SetupRead::Given(given) => {
-                self.holds.unusable = false;
                 self.setup = std::mem::replace(&mut self.setup, Setup::Unset).after(given);
                 self.keep_setup().await;
             }
