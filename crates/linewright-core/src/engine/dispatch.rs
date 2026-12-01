@@ -147,13 +147,48 @@ struct Counted {
     entry: NonZeroU32,
     item: Option<Number>,
     pull: Option<Number>,
-    working: bool,
+    standing: Standing,
+}
+
+/// How a run that a dispatch counts stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// It works, and counts toward `max-runs`.
+    Working,
+    /// It waits at a wait: an event on what it holds cancels it.
+    Waiting,
+    /// A resumed run that waits for its place: it counts toward no
+    /// `max-runs`, but an event on what it holds waits for it.
+    Queued,
 }
 
 impl Counted {
+    fn of(run: &RunState, standing: Standing) -> Counted {
+        Counted {
+            id: Holder::Run(run.id),
+            entry: run.entry,
+            item: run.item,
+            pull: run.pull,
+            standing,
+        }
+    }
+
     fn holds(&self, item: Number) -> bool {
         self.item == Some(item) || self.pull == Some(item)
     }
+
+    fn working(&self) -> bool {
+        self.standing == Standing::Working
+    }
+}
+
+/// The run of `runs`, other than `run`, that holds one of `held`, with the
+/// item of `held` that it holds: the run that keeps a failed run that held
+/// `held` from being resumed.
+pub fn holder(runs: &[RunState], run: RunId, held: &[Number]) -> Option<(RunId, Number)> {
+    runs.iter()
+        .filter(|other| other.id != run)
+        .find_map(|other| Some((other.id, other.held().find(|n| held.contains(n))?)))
 }
 
 /// What happens to the runs and events of `input`.
@@ -166,12 +201,13 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         .runs
         .iter()
         .filter(|run| !run.failed)
-        .map(|run| Counted {
-            id: Holder::Run(run.id),
-            entry: run.entry,
-            item: run.item,
-            pull: run.pull,
-            working: !run.waiting(),
+        .map(|run| {
+            let standing = if run.waiting() {
+                Standing::Waiting
+            } else {
+                Standing::Working
+            };
+            Counted::of(run, standing)
         })
         .collect();
 
@@ -181,7 +217,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         let Some(run) = input.runs.iter().find(|run| run.id == ready.run) else {
             continue;
         };
-        let working = counted.iter().filter(|c| c.working).count();
+        let working = counted.iter().filter(|c| c.working()).count();
         let held_by_another = counted.iter().any(|c| {
             c.id != Holder::Run(run.id)
                 && [run.item, run.pull]
@@ -190,18 +226,15 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
                     .any(|n| c.holds(n))
         });
         if hold_going_on.is_some() || working >= input.max_runs || held_by_another {
+            if run.failed && !held_by_another {
+                counted.push(Counted::of(run, Standing::Queued));
+            }
             continue;
         }
         out.go_on.push(run.id);
         match counted.iter_mut().find(|c| c.id == Holder::Run(run.id)) {
-            Some(c) => c.working = true,
-            None => counted.push(Counted {
-                id: Holder::Run(run.id),
-                entry: run.entry,
-                item: run.item,
-                pull: run.pull,
-                working: true,
-            }),
+            Some(c) => c.standing = Standing::Working,
+            None => counted.push(Counted::of(run, Standing::Working)),
         }
     }
 
@@ -216,7 +249,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         };
         let why = if let Some((n, observed)) = item {
             let held = counted.iter().find(|c| c.holds(n));
-            if let Some(run) = held.filter(|c| c.working) {
+            if let Some(run) = held.filter(|c| c.standing != Standing::Waiting) {
                 Some(Why::Held(run.id))
             } else if observed.kind == ItemKind::Issue && !observed.open_blockers.is_empty() {
                 Some(Why::Blocked(observed.open_blockers.clone()))
@@ -230,7 +263,8 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
                 .map(|c| Why::Turn(c.id))
         };
         let why = why.or_else(|| hold_start.map(Why::Hold)).or_else(|| {
-            (counted.iter().filter(|c| c.working).count() >= input.max_runs).then_some(Why::Queued)
+            (counted.iter().filter(|c| c.working()).count() >= input.max_runs)
+                .then_some(Why::Queued)
         });
         if let Some(why) = why {
             out.wait.push(Waits { event, why });
@@ -254,7 +288,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             entry,
             item: number,
             pull,
-            working: true,
+            standing: Standing::Working,
         });
         out.start.push(Start {
             event,
