@@ -40,7 +40,7 @@ use crate::transcript::{self, After, InFlight, Verbosity};
 use crate::winding_up::{Remaining, WindingUp};
 use crate::work_settings::RepoSettings;
 use crate::{COMMAND, VERSION, version_and_commit};
-use crate::{contain, explain, status};
+use crate::{contain, explain, pipeline, status};
 
 const SUCCESS: u8 = 0;
 
@@ -130,6 +130,7 @@ pub fn main(commit: &'static str, systems: &dyn Systems) -> ExitCode {
             let (name, args) = program.split_first().expect("clap requires the program");
             return contain::main(name, args);
         }
+        Invocation::Command(Command::Validate { dir }) => return ExitCode::from(validate(&dir)),
         Invocation::Command(command) => command,
     };
     let config = match resolve(&cli.settings, &systems.harness_program().variables) {
@@ -862,6 +863,71 @@ fn socket_dir() -> PathBuf {
     )
 }
 
+/// Checks the files in `dir` as `serve` would, without the operator's
+/// settings, printing each problem as "FILE: PROBLEM", FILE under `dir` as
+/// given; gives the exit status, a failure where it found any or could not
+/// read `dir`.
+fn validate(dir: &Path) -> u8 {
+    let read = match read_files(dir) {
+        Ok(read) => read,
+        Err(e) => {
+            complain(format!("{e:#}"));
+            return FAILURE;
+        }
+    };
+    match pipeline::check(&read, None) {
+        Ok(_) => SUCCESS,
+        Err(problems) => {
+            for line in pipeline::lines(&dir.to_string_lossy(), &problems) {
+                println!("{line}");
+            }
+            FAILURE
+        }
+    }
+}
+
+/// Every file under `dir`, by its path under it, none where `dir` is not
+/// there. A symbolic link is a file that holds its target, as git keeps it.
+///
+/// # Errors
+///
+/// Where `dir`, or a file or directory under it, cannot be read.
+fn read_files(dir: &Path) -> Result<pipeline::FilesRead> {
+    fn walk(dir: &Path, under: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && under.is_empty() => {
+                return Ok(());
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+        };
+        for entry in entries {
+            let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let at = if under.is_empty() {
+                name
+            } else {
+                format!("{under}/{name}")
+            };
+            let reading = || format!("reading {}", path.display());
+            let kind = entry.file_type().with_context(reading)?;
+            if kind.is_dir() {
+                walk(&path, &at, files)?;
+            } else if kind.is_symlink() {
+                let target = std::fs::read_link(&path).with_context(reading)?;
+                files.push((at, target.to_string_lossy().into_owned().into_bytes()));
+            } else {
+                files.push((at, std::fs::read(&path).with_context(reading)?));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(dir, "", &mut files)?;
+    Ok(pipeline::FilesRead::new(files))
+}
+
 /// Runs `command`, then waits for what its work left before Linewright
 /// exits; returns the exit status.
 async fn run(lw: Lw<'_>, command: Command, config: Config, log: &Log) -> u8 {
@@ -934,6 +1000,7 @@ async fn work(
             show_logs(&config, &which, printing, follow).await
         }
         Command::Export { id, dir } => export(&config, &id, &dir).await,
+        Command::Validate { .. } => unreachable!("`main` validates before it reads settings"),
         Command::Serve => {
             log.begin();
             serving::serve(
