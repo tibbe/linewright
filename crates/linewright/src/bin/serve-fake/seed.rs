@@ -1039,6 +1039,201 @@ pub async fn waited_run(work_dir: &Path) -> Result<()> {
     run.record(work_dir, &dir).await
 }
 
+/// The runs of the seed's pipeline that walked its stages before the clock
+/// starts: one that failed at `split` once its result went back, on the
+/// tracking issue #4, one that waits for checks on #8, and one cancelled at
+/// `sketch` on #2.
+const WALKED_RUNS: [i64; 3] = [5, 6, 7];
+
+/// Records in the database of `work_dir` the [`WALKED_RUNS`], with their
+/// stages, and writes the records of the failed run's two sessions: its
+/// `sketcher`'s, then its `splitter`'s, whose result went back once.
+///
+/// # Errors
+///
+/// When the database or the sessions' records cannot be written.
+pub async fn walked_runs(work_dir: &Path) -> Result<()> {
+    use linewright_core::transcript::{
+        BRIEF, StartedBy, record_prompt_stage, session_ended, turn_ended_marker, turn_marker,
+    };
+    let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
+    let event = |timestamp: &str, mut event: Value| {
+        event["timestamp"] = json!(timestamp);
+        event.to_string()
+    };
+    let sketcher = "sessions/issue-4/20260302T080000Z-sketch";
+    let splitter = "sessions/issue-4/20260302T080600Z-split";
+    let sketched = [
+        turn_marker(at("2026-03-02T08:00:00Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T08:00:04Z",
+            said("The board needs its lanes stacked."),
+        ),
+        turn_ended_marker(at("2026-03-02T08:05:40Z")?),
+        session_ended(at("2026-03-02T08:05:41Z")?),
+    ];
+    let split = [
+        turn_marker(at("2026-03-02T08:06:00Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T08:06:05Z",
+            said("Two pieces: the lanes and the lines."),
+        ),
+        turn_ended_marker(at("2026-03-02T08:08:00Z")?),
+        turn_marker(at("2026-03-02T08:08:01Z")?, StartedBy::FollowUp),
+        event("2026-03-02T08:08:06Z", said("Here they are again.")),
+        turn_ended_marker(at("2026-03-02T08:10:00Z")?),
+        session_ended(at("2026-03-02T08:10:01Z")?),
+    ];
+    let not_accepted = "its result was not accepted: it has no `outcome`, which is one of `split`";
+    write_files(
+        work_dir,
+        [
+            (
+                format!("{sketcher}/output.jsonl"),
+                sketched.map(|line| line + "\n").concat(),
+            ),
+            (
+                format!("{sketcher}/{BRIEF}"),
+                format!("{}\n", SKETCH_PROMPT.lines().next().unwrap_or_default()),
+            ),
+            (
+                format!("{splitter}/output.jsonl"),
+                split.map(|line| line + "\n").concat(),
+            ),
+            (
+                format!("{splitter}/{BRIEF}"),
+                format!("{}\n", SPLIT_PROMPT.lines().next().unwrap_or_default()),
+            ),
+            (
+                format!("{splitter}/followup-1.md"),
+                "Your final message could not be used: it has no `outcome`, which is one of \
+                 `split`\n\nAnswer again with only the result JSON object.\n"
+                    .to_string(),
+            ),
+        ],
+    )?;
+    record_prompt_stage(&work_dir.join(sketcher), BRIEF, "sketch")?;
+    record_prompt_stage(&work_dir.join(splitter), BRIEF, "split")?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let [failed, waiting, cancelled] = WALKED_RUNS;
+    let runs = [
+        (
+            failed,
+            4,
+            "failed",
+            "2026-03-02T08:00:00Z",
+            Some("2026-03-02T08:10:02Z"),
+            Some(not_accepted),
+        ),
+        (waiting, 8, "waiting", "2026-03-02T08:20:00Z", None, None),
+        (
+            cancelled,
+            2,
+            "cancelled",
+            "2026-03-02T08:30:00Z",
+            Some("2026-03-02T08:31:00Z"),
+            None,
+        ),
+    ];
+    for (id, item, outcome, started_at, ended_at, reason) in runs {
+        sqlx::query(
+            "INSERT INTO runs (id, started_at, item, outcome, discarded, ended_at, reason)
+             VALUES (?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(id)
+        .bind(started_at)
+        .bind(item)
+        .bind(outcome)
+        .bind(ended_at)
+        .bind(reason)
+        .execute(&pool)
+        .await?;
+    }
+    let stages = [
+        (
+            failed,
+            "sketch",
+            false,
+            Some("sketched"),
+            "2026-03-02T08:00:00Z",
+            Some("2026-03-02T08:05:41Z"),
+        ),
+        (failed, "split", false, None, "2026-03-02T08:06:00Z", None),
+        (
+            waiting,
+            "sketch",
+            false,
+            Some("sketched"),
+            "2026-03-02T08:20:00Z",
+            Some("2026-03-02T08:25:00Z"),
+        ),
+        (waiting, "checks", true, None, "2026-03-02T08:25:00Z", None),
+        (
+            cancelled,
+            "sketch",
+            false,
+            None,
+            "2026-03-02T08:30:00Z",
+            None,
+        ),
+    ];
+    let mut visits = std::collections::HashMap::new();
+    for (run, stage, wait, outcome, started_at, ended_at) in stages {
+        let visit: &mut i64 = visits.entry(run).or_default();
+        *visit += 1;
+        sqlx::query(
+            "INSERT INTO run_stages (run, visit, stage, round, wait, outcome, started_at, ended_at)
+             VALUES (?, ?, ?, 1, ?, ?, ?, ?)",
+        )
+        .bind(run)
+        .bind(*visit)
+        .bind(stage)
+        .bind(wait)
+        .bind(outcome)
+        .bind(started_at)
+        .bind(ended_at)
+        .execute(&pool)
+        .await?;
+    }
+    for (seq, (dir, worker)) in [(sketcher, "sketcher"), (splitter, "splitter")]
+        .into_iter()
+        .enumerate()
+    {
+        sqlx::query("INSERT INTO sessions (run, seq, dir, ran, worker) VALUES (?, ?, ?, ?, ?)")
+            .bind(failed)
+            .bind(i64::try_from(seq)?)
+            .bind(dir)
+            .bind(walked_ran().to_string())
+            .bind(worker)
+            .execute(&pool)
+            .await?;
+    }
+    pool.close().await;
+    Ok(())
+}
+
+/// What a session of a walked run ran with: the operator's model, the
+/// worker's effort, and the rest Linewright's own.
+fn walked_ran() -> Value {
+    json!({
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "layers": {
+            "settings": {
+                "model": "operator",
+                "effort": "worker",
+                "session-timeout": "linewright",
+                "session-env": "worker",
+                "session-pass-env": "linewright",
+                "maintenance": "repository",
+            },
+        },
+    })
+}
+
 /// How many earlier runs [`earlier_runs`] records, enough for Runs to show
 /// more than one page.
 const EARLIER_RUNS: i64 = 60;

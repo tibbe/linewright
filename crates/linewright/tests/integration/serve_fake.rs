@@ -234,11 +234,13 @@ async fn serve_fake_runs_its_seeded_pipeline_on_its_labeled_issue_through_the_re
     let served = Served::start().await;
 
     let listed = served
-        .eventually_page("/runs?stage=split", |html| text(html).contains("done"))
+        .eventually_page("/runs?item=1&stage=split", |html| {
+            text(html).contains("done")
+        })
         .await;
 
     let [run] = &runs(&listed)[..] else {
-        panic!("one run went through `split`: {:?}", runs(&listed));
+        panic!("one run on #1 went through `split`: {:?}", runs(&listed));
     };
     served.page(run).await;
     served.stop().await;
