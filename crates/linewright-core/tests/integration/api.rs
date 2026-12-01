@@ -99,6 +99,7 @@ async fn the_status_answer_holds_the_trials_and_scorers_serve_has_in_flight() {
     );
     let sources = Sources {
         benchmark_runs: links.benchmark_runs,
+        failed_runs: links.failed_runs,
         ..sources_before_polling(work_dir).await
     };
     let router = api::router(sources, CancellationToken::new());

@@ -9,6 +9,7 @@ mod benchmark_screens;
 mod benchmarks;
 mod board;
 mod capture;
+mod failed_run;
 mod item;
 mod people;
 mod run;
@@ -21,6 +22,7 @@ pub use benchmark_screens::*;
 pub use benchmarks::*;
 pub use board::*;
 pub use capture::*;
+pub use failed_run::*;
 pub use item::*;
 pub use people::*;
 pub use run::*;
@@ -51,6 +53,8 @@ pub enum Action {
     ListAuthorizations,
     EndAuthorization,
     AddTask,
+    ResumeRun,
+    DiscardRun,
     CreateBenchmark,
     EditBenchmark,
     EditTask,
@@ -64,7 +68,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 26] = [
         Action::GetBoard,
         Action::GetItem,
         Action::ListRuns,
@@ -79,6 +83,8 @@ impl Action {
         Action::ListAuthorizations,
         Action::EndAuthorization,
         Action::AddTask,
+        Action::ResumeRun,
+        Action::DiscardRun,
         Action::CreateBenchmark,
         Action::EditBenchmark,
         Action::EditTask,
@@ -109,6 +115,8 @@ impl Action {
             | Action::ListAuthorizations
             | Action::EndAuthorization => Level::Read,
             Action::AddTask
+            | Action::ResumeRun
+            | Action::DiscardRun
             | Action::CreateBenchmark
             | Action::EditBenchmark
             | Action::EditTask
@@ -137,6 +145,8 @@ impl Action {
             Action::ListAuthorizations => "list_authorizations",
             Action::EndAuthorization => "end_authorization",
             Action::AddTask => "add_task",
+            Action::ResumeRun => "resume_run",
+            Action::DiscardRun => "discard_run",
             Action::CreateBenchmark => "create_benchmark",
             Action::EditBenchmark => "edit_benchmark",
             Action::EditTask => "edit_task",
@@ -167,6 +177,8 @@ impl Action {
             Action::ListAuthorizations => "See one's own authorizations",
             Action::EndAuthorization => "End one of one's own authorizations",
             Action::AddTask => "Capture a run as a task",
+            Action::ResumeRun => "Resume a failed run",
+            Action::DiscardRun => "Discard a failed run",
             Action::CreateBenchmark => "Make a benchmark",
             Action::EditBenchmark => "Change a benchmark",
             Action::EditTask => "Change a task",
@@ -197,6 +209,8 @@ impl Action {
             | Action::ListAuthorizations => true,
             Action::EndAuthorization
             | Action::AddTask
+            | Action::ResumeRun
+            | Action::DiscardRun
             | Action::CreateBenchmark
             | Action::EditBenchmark
             | Action::EditTask

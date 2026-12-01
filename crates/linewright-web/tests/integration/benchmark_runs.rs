@@ -292,6 +292,7 @@ fn showing(pages: &Pages, shown: linewright_core::benchmarks::Shown) -> Showing 
     );
     let sources = Sources {
         benchmark_runs: links.benchmark_runs,
+        failed_runs: links.failed_runs,
         ..pages.sources.clone()
     };
     Showing {

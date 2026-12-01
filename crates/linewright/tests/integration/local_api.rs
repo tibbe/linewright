@@ -169,6 +169,7 @@ pub(crate) async fn sources_of(
         ends: ends.clone(),
         environment: serving.environment.clone(),
         benchmark_runs: serving.benchmark_runs.clone(),
+        failed_runs: serving.failed_runs.clone(),
         exiting: winding_up.exiting(),
     }
 }
@@ -1705,6 +1706,134 @@ async fn with_no_setup_command_environment_and_its_rebuild_say_there_is_none() {
         ),
         "{}",
         rebuilt.stderr
+    );
+    answering.stop().await;
+}
+
+/// A pipeline whose one stage, `design`, an issue labeled `ready-for-agent`
+/// starts.
+const DESIGNING: &str = "\
+workers:
+  designer: {}
+on:
+  - event: workitem.labeled
+    labels: [ready-for-agent]
+    then: design
+stages:
+  design:
+    worker: designer
+    prompt: prompts/design.md
+    result: results/design.schema.json
+    next:
+      designed:
+        do:
+          - comment
+";
+
+const DESIGNED: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": { "outcome": { "const": "designed" }, "comment": {} },
+  "required": ["outcome", "comment"]
+}
+"#;
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn resume_and_discard_print_what_serve_did_or_why_it_refused() {
+    let mut world = World::with_repository(
+        Repository {
+            pipeline: Some(DESIGNING),
+            ..Repository::default()
+        },
+        |config| config.work_dir = config.work_dir.join(REPO),
+    )
+    .await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/prompts/design.md", "Design it.\n\n{{item}}\n"),
+                (".linewright/results/design.schema.json", DESIGNED),
+            ],
+            "Add the pipeline's files",
+        )
+        .await
+        .unwrap();
+    let held = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let turns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    world.harness.on_stage("design", {
+        let harness = world.harness.clone();
+        let held = held.clone();
+        move |_| {
+            if turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                *held.lock().unwrap() = Some(harness.hold());
+                return Err(linewright_core::harness::SessionError::TimedOut {
+                    log_tail: String::new(),
+                });
+            }
+            Ok(serde_json::json!({ "outcome": "designed", "comment": "Done." }).into())
+        }
+    });
+    world.poll().await;
+    world.clock.advance(chrono::TimeDelta::minutes(1));
+    let issue = world
+        .store
+        .open_issue("alice", "Export", "It fails.", &["ready-for-agent"]);
+    world.poll().await;
+    world.clock.advance(chrono::TimeDelta::minutes(1));
+    world.store.unlabel_as(issue, "ready-for-agent").unwrap();
+    world
+        .store
+        .label_as("alice", issue, "ready-for-agent")
+        .unwrap();
+    let runs = runs_in(&world.work_dir).await;
+    let answering = Answering::start(world).await;
+    eventually_async(|| async {
+        runs.get(linewright_core::runs::RunId::new(2).unwrap())
+            .await
+            .unwrap()
+            .is_some()
+    })
+    .await;
+
+    let held_by_another = answering.lw(&["resume", "1"]).await;
+    let working = answering.lw(&["resume", "2"]).await;
+    let missing = answering.lw(&["discard", "9"]).await;
+    let discarded = answering.lw(&["discard", "1"]).await;
+    let resumed_discarded = answering.lw(&["resume", "1"]).await;
+    let as_json = answering.lw(&["discard", "1", "--json"]).await;
+    let help = answering.lw(&["resume", "--help"]).await;
+
+    let printed = |output: &Output| (output.code, output.stdout.clone() + &output.stderr);
+    assert_eq!(
+        printed(&held_by_another),
+        (Some(1), format!("lw: Run 2 holds {issue}.\n"))
+    );
+    assert_eq!(
+        printed(&working),
+        (Some(1), "lw: Run 2 is not failed.\n".into())
+    );
+    assert_eq!(printed(&missing), (Some(4), "lw: No such run 9.\n".into()));
+    assert_eq!(printed(&discarded), (Some(0), "Discarded run 1.\n".into()));
+    assert_eq!(
+        printed(&resumed_discarded),
+        (Some(1), "lw: Run 1 was discarded.\n".into())
+    );
+    assert_eq!(as_json.code, Some(1));
+    assert_eq!(as_json.stderr, "lw: Run 1 was discarded.\n");
+    assert!(
+        help.stdout
+            .contains("Resume the failed run ID: it goes on from where it failed."),
+        "{}",
+        help.stdout
+    );
+    assert!(
+        help.stdout
+            .contains("Print serve's answer as JSON, as it sent it."),
+        "{}",
+        help.stdout
     );
     answering.stop().await;
 }

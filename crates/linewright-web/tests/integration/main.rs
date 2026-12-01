@@ -81,6 +81,7 @@ async fn sources(
         ends: linewright_core::ending::Ends::new(),
         environment: linewright_core::api::EnvironmentLink::default(),
         benchmark_runs: linewright_core::api::BenchmarkRunsLink::default(),
+        failed_runs: linewright_core::api::FailedRunsLink::default(),
         exiting: linewright_core::winding_up::WindingUp::default().exiting(),
     }
 }
@@ -106,6 +107,7 @@ impl Web {
         let sources = Sources {
             deliveries: Some(listener.tally()),
             environment: serving.environment.clone(),
+            failed_runs: serving.failed_runs.clone(),
             ..sources(
                 &dir,
                 &clock,

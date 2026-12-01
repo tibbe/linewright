@@ -92,6 +92,8 @@ pub(crate) enum Whence {
     Start,
     /// Where a restart left it in flight, as the record kept it.
     Restart(Restored),
+    /// Where it failed, as the record kept it, a person having resumed it.
+    Resume(Restored),
     /// At the end of its wait, with `outcome`: the wait came as `visit`,
     /// and `taken` is the head of its branch that it last took or pushed.
     WaitEnded {
@@ -106,6 +108,7 @@ pub(crate) enum Whence {
 enum First {
     Started,
     Restarted,
+    Resumed,
     /// The wait that came as `visit` ended.
     WaitEnded {
         outcome: Outcome,
@@ -258,6 +261,11 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
             clone,
             taken,
         }) => (stage, clone, taken, First::Restarted),
+        Whence::Resume(Restored {
+            stage,
+            clone,
+            taken,
+        }) => (stage, clone, taken, First::Resumed),
         Whence::WaitEnded {
             outcome,
             visit,
@@ -286,6 +294,7 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         stops,
         journal: std::collections::BTreeMap::new(),
         kept_stage: stage,
+        full_timeout: false,
     };
     let driven = run.go(first).await;
     if let Err(error) = &driven {
@@ -334,6 +343,8 @@ struct Run<'a> {
     /// For a run that a restart left in flight, the stage that it was at,
     /// until that stage is taken up again.
     kept_stage: Option<KeptStage>,
+    /// Whether the next session's timeout counts from nothing.
+    full_timeout: bool,
 }
 
 /// How an agent stage, with the actions of its outcome, went.
@@ -387,6 +398,17 @@ impl Run<'_> {
             First::Restarted => {
                 self.restart().await?;
                 self.next(Happened::Restarted)?
+            }
+            First::Resumed => {
+                info!(run = %self.id(), at = ?self.state.at, "the run goes on where it failed");
+                self.take_up_again().await?;
+                if !matches!(self.state.at, At::Acting(After::Outcome { .. })) {
+                    self.kept_stage = None;
+                }
+                let step = self.next(Happened::Resumed)?;
+                self.state.failed = false;
+                self.full_timeout = matches!(step, Advance::Work(_));
+                step
             }
             First::WaitEnded { outcome, visit } => {
                 self.wait_ended(&outcome, visit).await?;
@@ -581,6 +603,11 @@ impl Run<'_> {
     /// its actions.
     async fn restart(&mut self) -> Result<()> {
         info!(run = %self.id(), at = ?self.state.at, "the run goes on where a restart left it");
+        self.take_up_again().await
+    }
+
+    /// Takes up again the run's clone and the journal of its actions.
+    async fn take_up_again(&mut self) -> Result<()> {
         if let Some(name) = self.clone_kept.clone() {
             self.clone = session::Workspace::reopen(&self.shell.sessions, &name).await?;
             if self.clone.is_none() {
@@ -840,7 +867,11 @@ impl Run<'_> {
             (Some(branch), None) => (sessions.default_branch.clone(), Some(branch.clone())),
             (None, _) => (from.clone(), None),
         };
-        let counted = earlier.as_ref().map_or(Duration::ZERO, |s| s.counted);
+        let counted = if std::mem::take(&mut self.full_timeout) {
+            Duration::ZERO
+        } else {
+            earlier.as_ref().map_or(Duration::ZERO, |s| s.counted)
+        };
         let item = self
             .item_json()
             .await

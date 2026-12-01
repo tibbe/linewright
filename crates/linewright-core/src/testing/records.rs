@@ -101,7 +101,9 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
 /// record of the same run. `outcome` is `done` where it is left out, and
 /// `stage` stands for one stage, from the run's start to its end, with no
 /// outcome, as a run that an earlier release kept has. A run's stage is in
-/// its first round and no wait where its record leaves them out.
+/// its first round and no wait where its record leaves them out. `files`,
+/// the files that the run started from by their paths, are kept as a run
+/// keeps them.
 pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let unusable = |what: &str| -> ! { panic!("the record's {what}: {record}") };
     let id = record["id"].as_i64().unwrap_or_else(|| unusable("id"));
@@ -144,6 +146,25 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     .execute(&mut *tx)
     .await
     .unwrap_or_else(|e| panic!("keeping a run's record: {e}"));
+    if let Some(files) = record["files"].as_object() {
+        let files = serde_json::Value::Object(files.clone()).to_string();
+        sqlx::query(
+            "INSERT INTO run_files (hash, files) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING",
+        )
+        .bind(format!("record of run {id}: {files}"))
+        .bind(&files)
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
+        sqlx::query(
+            "UPDATE runs SET files = (SELECT id FROM run_files WHERE files = ?) WHERE id = ?",
+        )
+        .bind(&files)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
+    }
     let stages = match (&record["stages"], record["stage"].as_str()) {
         (serde_json::Value::Array(stages), _) => stages.clone(),
         (_, Some(stage)) => vec![serde_json::json!({
@@ -714,6 +735,7 @@ pub async fn sources_before_polling(work_dir: RepoWorkDir) -> Sources {
         ends: Ends::new(),
         environment: EnvironmentLink::default(),
         benchmark_runs: BenchmarkRunsLink::default(),
+        failed_runs: crate::api::FailedRunsLink::default(),
         exiting: WindingUp::default().exiting(),
     }
 }

@@ -776,3 +776,291 @@ async fn a_poll_reads_the_items_of_linewrights_work_for_the_board() {
         .collect();
     assert_eq!(cards, [(pull, linewright_core::board::Column::InReview)]);
 }
+
+/// What `git push` reports when GitHub refuses the token write access.
+const PUSH_DENIED: &str =
+    "remote: Permission to tibbe/linewright.git denied to linewright.\nfatal: unable to access\n";
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_timed_out_resumed_goes_on_in_its_clone_and_its_session_and_ends_done() {
+    let mut world = with_the_pipeline().await;
+    let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let notes_found = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sessions = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    world.harness.on_stage("design", {
+        let tries = tries.clone();
+        let notes_found = notes_found.clone();
+        let sessions = sessions.clone();
+        move |call| {
+            sessions.lock().unwrap().push(call.session.to_string());
+            let notes = call.spec.dir.join("notes.txt");
+            if tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                std::fs::write(&notes, "left before the timeout\n").unwrap();
+                return Err(SessionError::TimedOut {
+                    log_tail: "still running".into(),
+                });
+            }
+            *notes_found.lock().unwrap() = Some(notes.exists());
+            std::fs::remove_file(notes).unwrap();
+            Ok(designed().into())
+        }
+    });
+    world.harness.on_stage("implement", |call| {
+        commit_in(&call.spec.dir);
+        Ok(json!({
+            "outcome": "done",
+            "pull_request": { "title": "Stream the report", "body": "It streams." }
+        })
+        .into())
+    });
+    let issue = ask_for_work(&world);
+    world.poll().await;
+    assert_eq!(
+        runs_of(&world)
+            .await
+            .get(run(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .outcome(),
+        Outcome::Failed
+    );
+    assert!(labels(&world.issue(issue)).contains(&"ready-for-human"));
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.factory.resume(run(1)).await.unwrap();
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns.iter().map(|t| t.purpose.clone()).collect::<Vec<_>>(),
+        [
+            Purpose::Stage("design".into()),
+            Purpose::Stage("design".into()),
+            Purpose::Stage("implement".into())
+        ],
+        "the run starts again at the stage where it failed"
+    );
+    let Some(SessionRef::Id(_)) = &turns[1].from else {
+        panic!(
+            "the stage goes on in its worker's session: {:?}",
+            turns[1].from
+        );
+    };
+    let sessions = sessions.lock().unwrap().clone();
+    assert_eq!(sessions[0], sessions[1], "the same session");
+    assert_eq!(
+        *notes_found.lock().unwrap(),
+        Some(true),
+        "the stage goes on in the run's clone"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    assert!(
+        !labels(&world.issue(issue)).contains(&"ready-for-human"),
+        "Linewright removes `ready-for-human` as it resumes the run"
+    );
+    assert_eq!(world.store.pulls().len(), 1);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_failed_at_an_action_resumed_does_the_actions_left_and_no_agent_turn() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    world.store.refuse_pushes(PUSH_DENIED);
+    let issue = ask_for_work(&world);
+    world.poll().await;
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Failed);
+    assert!(
+        recorded
+            .state
+            .reason()
+            .is_some_and(|reason| reason.starts_with("`branch.push` failed")),
+        "{:?}",
+        recorded.state.reason()
+    );
+    world.store.accept_pushes();
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.factory.resume(run(1)).await.unwrap();
+    world.poll().await;
+
+    let purposes: Vec<Purpose> = world
+        .harness
+        .turns()
+        .into_iter()
+        .map(|t| t.purpose)
+        .collect();
+    assert_eq!(
+        purposes,
+        [
+            Purpose::Stage("design".into()),
+            Purpose::Stage("implement".into())
+        ],
+        "no agent works again"
+    );
+    let resumed = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(resumed.outcome(), Outcome::Done);
+    let [pull] = world.store.pulls()[..] else {
+        panic!("one pull request: {:?}", world.store.pulls());
+    };
+    assert_eq!(
+        world.store.pull_read(pull).await.head_ref,
+        "linewright/1-export-the-report"
+    );
+    assert_eq!(
+        linewrights_comments(&world, issue, "Stream the report."),
+        1,
+        "the actions done before the failure are not done again"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_cannot_be_resumed_is_refused_saying_why() {
+    let mut world = with_the_pipeline().await;
+    world
+        .harness
+        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    ask_for_work(&world);
+    world.poll().await;
+
+    let refused = |e: Result<(), linewright_core::factory::NotDone>| e.unwrap_err().to_string();
+    assert_eq!(
+        refused(world.factory.resume(run(9)).await),
+        "No such run 9."
+    );
+    world.factory.discard(run(1)).await.unwrap();
+    assert_eq!(
+        refused(world.factory.resume(run(1)).await),
+        "Run 1 was discarded."
+    );
+    assert_eq!(
+        refused(world.factory.discard(run(1)).await),
+        "Run 1 was discarded."
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_failed_run_is_not_resumed_while_another_run_holds_its_item() {
+    let mut world = with_the_pipeline().await;
+    let (mut gate, post) = gate();
+    let post = std::sync::Arc::new(post);
+    let turns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    world.harness.on_stage("design", move |_| {
+        if turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+            post.wait();
+        }
+        Ok(json!({ "outcome": "designed" }).into())
+    });
+    let issue = ask_for_work(&world);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.unlabel_as(issue, "ready-for-agent").unwrap();
+    world
+        .store
+        .label_as("alice", issue, "ready-for-agent")
+        .unwrap();
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+
+    let refused = world.factory.resume(run(1)).await.unwrap_err();
+    let running = world.factory.resume(run(2)).await.unwrap_err();
+
+    assert_eq!(refused.to_string(), format!("Run 2 holds {issue}."));
+    assert_eq!(running.to_string(), "Run 2 is not failed.");
+    gate.release();
+    world.factory.settle().await;
+}
+
+#[test_log::test(tokio::test)]
+async fn discarding_a_failed_run_removes_its_clone_and_so_does_closing_its_item() {
+    let mut world = with_the_pipeline().await;
+    world
+        .harness
+        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    ask_for_work(&world);
+    let second = world
+        .store
+        .open_issue("alice", "Import it", "Too.", &["ready-for-agent"]);
+    world.poll().await;
+    assert_eq!(
+        clone_dirs(&world).len(),
+        2,
+        "each failed run keeps its clone"
+    );
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.factory.discard(run(1)).await.unwrap();
+    world.factory.winding_up().wait().await;
+
+    let runs = runs_of(&world).await;
+    let discarded = runs.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(discarded.outcome(), Outcome::Failed);
+    assert!(discarded.state.discarded());
+    assert_eq!(runs.clones().await.unwrap().len(), 1);
+    assert_eq!(clone_dirs(&world).len(), 1);
+
+    world.store.close_issue_as_completed(second).unwrap();
+    world.poll().await;
+    world.factory.winding_up().wait().await;
+
+    let closed = runs.get(run(2)).await.unwrap().unwrap();
+    assert!(closed.state.discarded(), "closing its item discards it");
+    assert_eq!(clone_dirs(&world), Vec::<String>::new());
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_resumed_run_waiting_for_its_place_stays_failed_and_closing_its_item_discards_it() {
+    let mut world = with_the_pipeline().await;
+    world.restart(|config| config.max_runs = 1).await;
+    let (mut gate, post) = gate();
+    let turns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    world.harness.on_stage("design", move |_| {
+        match turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => Err(SessionError::TimedOut {
+                log_tail: String::new(),
+            }),
+            1 => {
+                post.wait();
+                Ok(json!({ "outcome": "designed" }).into())
+            }
+            _ => Ok(json!({ "outcome": "designed" }).into()),
+        }
+    });
+    let first = ask_for_work(&world);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .open_issue("alice", "Import it", "Too.", &["ready-for-agent"]);
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+
+    world.factory.resume(run(1)).await.unwrap();
+
+    let runs = runs_of(&world).await;
+    assert_eq!(
+        runs.get(run(1)).await.unwrap().unwrap().outcome(),
+        Outcome::Failed,
+        "the run waits for its place, failed until it goes on"
+    );
+    world.store.close_issue_as_completed(first).unwrap();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.cycle().await.unwrap();
+    gate.release();
+    world.factory.settle().await;
+
+    let first_run = runs.get(run(1)).await.unwrap().unwrap();
+    assert!(
+        first_run.state.discarded(),
+        "closing its item discards it: {:?}",
+        first_run.state
+    );
+    assert_eq!(
+        world.harness.turns().len(),
+        3,
+        "the discarded run does not go on: {:?}",
+        world.harness.turns()
+    );
+}
