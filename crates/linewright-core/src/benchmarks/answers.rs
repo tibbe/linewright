@@ -14,7 +14,7 @@ use crate::phrase::Phrase;
 use crate::results::Verdict;
 use crate::runs::OutcomeName;
 use crate::status::describe_hold;
-use crate::task::TaskStage;
+use crate::task::Target;
 
 use super::results::{self, Figures, Mean, Results};
 use super::runs::outcome_name;
@@ -117,7 +117,7 @@ pub struct ConfigurationAnswer {
 pub struct BenchmarkRunAnswer {
     pub id: BenchmarkRunId,
     pub benchmark: BenchmarkOfRun,
-    pub stage: TaskStage,
+    pub target: Target,
     pub launched_at: Timestamp,
     /// When it ended or was cancelled, if it has and that was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -328,7 +328,7 @@ impl BenchmarkRunAnswer {
         BenchmarkRunAnswer {
             id: record.id,
             benchmark: (&record.benchmark).into(),
-            stage: record.benchmark.stage,
+            target: record.benchmark.target.clone(),
             launched_at: record.launched_at,
             ended_at: record.state.ended_at(),
             shown,
@@ -358,12 +358,12 @@ pub fn render_benchmark_run(answer: &BenchmarkRunAnswer) -> String {
     let mut scorers = dollars(results.scorers.total);
     without(&mut scorers, results.scorers.none, "a cost");
     let mut text = format!(
-        "benchmark run: {}\nbenchmark: {} ({})\nstage: {}\nlaunched: {}\n{}state: {}\n\
+        "benchmark run: {}\nbenchmark: {} ({})\ntarget: {}\nlaunched: {}\n{}state: {}\n\
          repetitions: {}\ntrials ended: {} of {}\ncost: {cost}\nscorers' cost: {scorers}\n",
         answer.id,
         answer.benchmark.id,
         answer.benchmark.name,
-        answer.stage,
+        answer.target.in_text(),
         Phrase::default().time(answer.launched_at),
         answer.ended_at.map_or_else(String::new, |at| format!(
             "ended: {}\n",
@@ -457,7 +457,7 @@ fn describe_trial(state: &TrialAnswer) -> String {
                     ),
                     None,
                 ),
-                WhyUnscored::Outcome => ("its run is not done or handed back".into(), None),
+                WhyUnscored::Outcome => ("its run failed or was cancelled".into(), None),
                 WhyUnscored::Scorer {
                     reason,
                     scorer_cost,
@@ -583,6 +583,7 @@ mod tests {
     use super::*;
     use crate::benchmarks::results::{ConfigurationResults, Passes, TaskResults, Total};
     use crate::benchmarks::{Benchmark, Cancelled, ScoreFigures, TrialKey};
+    use crate::pipeline::StageName;
     use crate::runs::Ending;
 
     /// The tasks `names`, their IDs from 1.
@@ -778,7 +779,7 @@ mod tests {
             benchmark: Benchmark {
                 id: "1".parse().unwrap(),
                 name: "board".parse().unwrap(),
-                stage: TaskStage::Design,
+                target: Target::Stage(StageName::new("design").unwrap()),
             },
             launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
             repetitions: NonZeroU32::new(2).unwrap(),
@@ -804,7 +805,7 @@ mod tests {
             text,
             "benchmark run: 7\n\
              benchmark: 1 (board)\n\
-             stage: design\n\
+             target: design\n\
              launched: 2026-11-17 12:00:00 UTC\n\
              ended: 2026-11-17 12:30:00 UTC\n\
              state: cancelled\n\
@@ -843,7 +844,7 @@ mod tests {
                  leaks: 0\n    \
                  unscored: 1\n\
              trial 1 of columns under as-is (1/1/1): scored pass, run done, cost $0.30, took 1m 30s, scorer's cost $0.05\n\
-             trial 1 of columns under short (2/1/1): no score: its run is not done or handed back, run failed, cost none, took 30s\n\
+             trial 1 of columns under short (2/1/1): no score: its run failed or was cancelled, run failed, cost none, took 30s\n\
              trial 1 of lanes under as-is (1/2/1): scored fail, with a leak, run handed-back, cost $0.10, took 10s\n\
              trial 1 of lanes under short (2/2/1): no score: the scorer made none: it gave up, run done, cost $0.20, took 20s, scorer's cost $0.01\n\
              trial 1 of rows under as-is (1/3/1): no score: cancelled\n\
@@ -877,7 +878,7 @@ mod tests {
             benchmark: Benchmark {
                 id: "1".parse().unwrap(),
                 name: "board".parse().unwrap(),
-                stage: TaskStage::Design,
+                target: Target::Stage(StageName::new("design").unwrap()),
             },
             launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
             repetitions: NonZeroU32::MIN,

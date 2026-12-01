@@ -24,7 +24,7 @@ use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
 use linewright_core::store::local::{LocalStore, Seed};
-use linewright_core::task::{self, BenchmarkChoice, Criteria, TaskStage};
+use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
 use linewright_core::trial::Configuration;
 use linewright_core::trial::scorer::Unscored;
 use serde_json::{Value, json};
@@ -417,11 +417,17 @@ pub async fn benchmarks(store: &LocalStore, work_dir: &Path) -> Result<()> {
     };
     for task in &BOARD_TASKS {
         let start: Timestamp = task.started_at.parse()?;
-        let input = input::record(store, &wanted, start).await?;
+        let event = json!({
+            "event": "workitem.labeled",
+            "label": "ready-for-agent",
+            "actor": "maintainer",
+        });
+        let input = input::record(store, &wanted, start, event).await?;
         record_run(work_dir, task, start, &serde_json::to_string(&input)?).await?;
     }
     let board = Name::parse(BOARD)?;
-    let board = benchmarks.make(&board, TaskStage::Design).await?.id;
+    let design = Target::Stage("design".parse().map_err(anyhow::Error::msg)?);
+    let board = benchmarks.make(&board, &design).await?.id;
     for task in &BOARD_TASKS {
         let capturable = task::capturable(
             &runs,
@@ -438,7 +444,8 @@ pub async fn benchmarks(store: &LocalStore, work_dir: &Path) -> Result<()> {
             .map_err(|e| anyhow::anyhow!(e.why()))?;
     }
     let empty = Name::parse(EMPTY_BENCHMARK)?;
-    benchmarks.make(&empty, TaskStage::Triage).await?;
+    let triage = Target::Stage("triage".parse().map_err(anyhow::Error::msg)?);
+    benchmarks.make(&empty, &triage).await?;
     let benchmark_runs = BenchmarkRuns::new(runs.database().clone());
     benchmark_run(&benchmark_runs, board).await?;
     cancelled_benchmark_run(&benchmark_runs, board).await
@@ -463,7 +470,7 @@ const TRIALS: [SeedTrial; 8] = [
     },
     SeedTrial::Refused { seconds: 1 },
     SeedTrial::Scored {
-        ending: Ending::HandedBack,
+        ending: Ending::Waiting,
         money: 0.18,
         seconds: 48,
         verdict: Verdict::Pass,
@@ -555,6 +562,7 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
         .launch(
             board,
             vec![(Name::parse("terse")?, terse)],
+            None,
             NonZeroU32::new(2).context("two repetitions")?,
             launched_at,
         )
@@ -665,6 +673,7 @@ async fn cancelled_benchmark_run(benchmark_runs: &BenchmarkRuns, board: Benchmar
         .launch(
             board,
             Vec::new(),
+            None,
             NonZeroU32::new(2).context("two repetitions")?,
             launched_at,
         )
@@ -984,6 +993,11 @@ async fn record_run(work_dir: &Path, task: &SeedTask, start: Timestamp, input: &
     )
     .await?;
     sqlx::query("INSERT INTO run_inputs (run, input) VALUES (?, ?)")
+        .bind(row)
+        .bind(input)
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO run_stage_inputs (run, visit, input) VALUES (?, 1, ?)")
         .bind(row)
         .bind(input)
         .execute(&pool)

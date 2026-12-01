@@ -21,7 +21,7 @@
 {%- endcall %}
 </div>
 {%- if !starting.texts.is_empty() || !fields.briefs.is_empty() %}
-<label class="label" for="{{ self.id("file") }}">Files of the brief</label>
+<label class="label" for="{{ self.id("file") }}">Files</label>
 <select id="{{ self.id("file") }}" class="brief-file select select-sm w-full"><option value="">–</option>
 {%- for path in starting.texts.keys() %}<option value="{{ path }}">{{ path }}</option>{% endfor -%}
 </select>

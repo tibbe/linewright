@@ -30,12 +30,13 @@ use crate::factory::{Factory, SessionToken};
 use crate::harness::{Harness, HarnessSettings, Program, Variables};
 use crate::logs::{self, FollowQuery, Following, Which};
 use crate::name::Name;
+use crate::pipeline::StageName;
 use crate::repo_files::RepoLayer;
 use crate::runs::{self, Query, RepoWorkDir, RunId, Runs};
 use crate::serving::{self, Starting, UiRouter};
 use crate::store::Store;
 use crate::store::{SESSION_TOKEN_VARIABLE, TOKEN_VARIABLES};
-use crate::task::{CRITERIA_REQUIRED, Criteria, TaskStage};
+use crate::task::{CRITERIA_REQUIRED, Criteria};
 use crate::transcript::{self, After, InFlight, Verbosity};
 use crate::winding_up::{Remaining, WindingUp};
 use crate::work_settings::RepoSettings;
@@ -1268,7 +1269,9 @@ fn render_captured(captured: &api::Captured) -> String {
 fn render_made(benchmark: &Benchmark) -> String {
     format!(
         "Made the benchmark {} ({}), of {}\n",
-        benchmark.id, benchmark.name, benchmark.stage
+        benchmark.id,
+        benchmark.name,
+        benchmark.target.in_text()
     )
 }
 
@@ -1341,8 +1344,11 @@ async fn capture(
     .await
 }
 
-async fn make_benchmark(config: &Config, name: Name, stage: TaskStage, json: bool) -> u8 {
-    let asked = api::BenchmarkAsked { name, stage };
+async fn make_benchmark(config: &Config, name: Name, stage: Option<StageName>, json: bool) -> u8 {
+    let asked = api::BenchmarkAsked {
+        name,
+        target: stage.into(),
+    };
     act(
         config,
         hyper::Method::POST,

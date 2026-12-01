@@ -939,7 +939,7 @@ async fn an_action_that_changes_something_logs_the_person() {
         &contributor,
         "/benchmarks",
         &[SAME_ORIGIN],
-        &[("name", "board"), ("stage", "design")],
+        &[("name", "board"), ("target", "Whole pipeline")],
     )
     .await;
 

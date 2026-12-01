@@ -172,8 +172,8 @@ async fn get_benchmark_run_gives_its_facts_and_trials_by_the_names_benchmark_run
             "launched_at",
             "repetitions",
             "results",
-            "stage",
             "state",
+            "target",
             "tasks",
         ]
     );

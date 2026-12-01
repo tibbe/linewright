@@ -613,16 +613,19 @@
   });
 
   /**
-   * Enables Add task's "Benchmark name" while "New benchmark" is chosen
-   * alone, as the page drew it: while it is hidden, the browser neither checks
-   * nor sends it.
+   * Enables Add task's "Benchmark name" and "Target" while "New benchmark"
+   * is chosen alone, as the page drew them: while they are hidden, the
+   * browser neither checks nor sends them.
    */
   document.addEventListener("change", (event) => {
     const select = event.target;
     if (select?.tagName !== "SELECT" || select.name !== "benchmark") return;
     if (!select.form || !isNewForm(select.form)) return;
-    const named = Array.from(select.form.elements).find((field) => field.name === "new-benchmark");
-    if (named) named.disabled = select.value !== "";
+    for (const field of select.form.elements) {
+      if (field.name === "new-benchmark" || field.name === "new-benchmark-target") {
+        field.disabled = select.value !== "";
+      }
+    }
   });
 
   /**

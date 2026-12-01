@@ -1,4 +1,5 @@
-//! What a run was given as it started, as GitHub gave it then.
+//! What a run was given, as GitHub gave it then: at its start, and as each
+//! of its agent stages started.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +11,8 @@ use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;
 use crate::store::{API_VERSION, RecordedItem, RecordedProperties, Resource, Store};
 
-/// A run's input, as recorded at its start.
+/// A run's input, as recorded at its start or at the start of one of its
+/// agent stages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Input {
     /// The `X-GitHub-Api-Version` the items and properties were read with.
@@ -24,6 +26,21 @@ pub struct Input {
     /// `None` in a record that lacks them.
     #[serde(default)]
     pub properties: Option<RecordedProperties>,
+    /// What started the run, as its JSON; `None` in a record that lacks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<Value>,
+    /// For an agent stage that went on in a session of its worker, where
+    /// that session's record stood as the stage started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionUpTo>,
+}
+
+/// A worker's session as it stood when a later stage of it started: the
+/// first `bytes` of the harness's transcript that its record keeps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUpTo {
+    pub worker: String,
+    pub bytes: u64,
 }
 
 /// The items and branches a run is given.
@@ -54,8 +71,14 @@ pub fn cut_comments_at(items: Vec<RecordedItem>, start: Timestamp) -> Vec<Record
         .collect()
 }
 
-/// Reads from `store` what `wanted` names, as it stands at `start`.
-pub async fn record(store: &dyn Store, wanted: &Wanted, start: Timestamp) -> Result<Input> {
+/// Reads from `store` what `wanted` names, as it stands at `start`, for a
+/// run that `event` started.
+pub async fn record(
+    store: &dyn Store,
+    wanted: &Wanted,
+    start: Timestamp,
+    event: Value,
+) -> Result<Input> {
     let items = store.record_items(&wanted.items).await?;
     let heads = store.heads(&wanted.branches).await?;
     let properties = store.record_properties().await?;
@@ -65,5 +88,7 @@ pub async fn record(store: &dyn Store, wanted: &Wanted, start: Timestamp) -> Res
         items: cut_comments_at(items, start),
         heads,
         properties: Some(properties),
+        event: Some(event),
+        session: None,
     })
 }

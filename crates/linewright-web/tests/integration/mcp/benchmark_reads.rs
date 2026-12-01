@@ -53,12 +53,15 @@ async fn list_benchmarks_lists_them_by_name_narrowed_and_100_or_limit_at_a_time(
         .shown("list_benchmarks", json!({ "name": " BASIC " }))
         .await;
     let by_stage = mcp
-        .shown("list_benchmarks", json!({ "stage": "implement" }))
+        .shown(
+            "list_benchmarks",
+            json!({ "target": { "stage": "implement" } }),
+        )
         .await;
     let neither = mcp
         .shown(
             "list_benchmarks",
-            json!({ "name": "basic", "stage": "implement" }),
+            json!({ "name": "basic", "target": { "stage": "implement" } }),
         )
         .await;
 
@@ -68,7 +71,7 @@ async fn list_benchmarks_lists_them_by_name_narrowed_and_100_or_limit_at_a_time(
             "benchmarks": [{
                 "id": 1,
                 "name": "board",
-                "stage": "implement",
+                "target": { "stage": "implement" },
                 "tasks": 2,
                 "last_benchmark_run": { "id": 1, "launched_at": "2026-11-17T12:00:00Z" },
             }],
@@ -79,7 +82,12 @@ async fn list_benchmarks_lists_them_by_name_narrowed_and_100_or_limit_at_a_time(
     assert_eq!(
         next,
         json!({
-            "benchmarks": [{ "id": 2, "name": "triage-basics", "stage": "triage", "tasks": 0 }],
+            "benchmarks": [{
+                "id": 2,
+                "name": "triage-basics",
+                "target": { "stage": "triage" },
+                "tasks": 0
+            }],
         })
     );
     assert_eq!(by_name["benchmarks"], next["benchmarks"]);
@@ -105,8 +113,8 @@ async fn get_benchmark_returns_its_benchmark_runs_and_tasks() {
     let ended = seconds_since(&pages, launch);
 
     assert_eq!(
-        (&benchmark["id"], &benchmark["name"], &benchmark["stage"]),
-        (&json!(1), &json!("board"), &json!("implement"))
+        (&benchmark["id"], &benchmark["name"], &benchmark["target"]),
+        (&json!(1), &json!("board"), &json!({ "stage": "implement" }))
     );
     assert_eq!(
         benchmark["tasks"][0],
@@ -151,7 +159,7 @@ async fn get_task_returns_its_facts_and_criteria_or_why_they_do_not_read() {
             "name": "gadgets",
             "run": 1,
             "criteria": "Ships the gadgets.\n\nAnd tests them.\n",
-            "benchmark": { "id": 1, "name": "board", "stage": "implement" },
+            "benchmark": { "id": 1, "name": "board", "target": { "stage": "implement" } },
             "item": 1130,
             "title": "Spec change: Show no working line between turns",
             "started_at": "2026-10-13T10:00:00Z",

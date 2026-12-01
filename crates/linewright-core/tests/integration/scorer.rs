@@ -166,7 +166,7 @@ async fn a_score_keeps_what_the_scorers_session_cost_apart_from_the_trials() {
 #[test_log::test(tokio::test)]
 async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     let under = tempfile::tempdir().unwrap();
-    let (task, out) = triage_output(under.path(), "handed-back").await;
+    let (task, out) = triage_output(under.path(), "waiting").await;
     let harness = Arc::new(ScriptedHarness::default());
 
     harness
@@ -575,8 +575,8 @@ async fn an_output_is_refused_naming_its_outcome_or_its_task_part() {
     let other = changed("other", &|copy| {
         std::fs::write(copy.join("task"), "99/triage-1\n").unwrap();
     });
-    let handed_back = changed("handed-back", &|copy| {
-        std::fs::write(copy.join("outcome"), "handed-back\n").unwrap();
+    let waiting = changed("waiting", &|copy| {
+        std::fs::write(copy.join("outcome"), "waiting\n").unwrap();
     });
     let holds_one = changed("judged", &|copy| {
         std::fs::write(copy.join("score.json"), "{}\n").unwrap();
@@ -594,7 +594,7 @@ async fn an_output_is_refused_naming_its_outcome_or_its_task_part() {
         &failed,
         &no_task,
         &other,
-        &handed_back,
+        &waiting,
         &done,
         &holds_one,
         &scored_as_a_dir,

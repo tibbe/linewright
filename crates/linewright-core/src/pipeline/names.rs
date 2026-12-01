@@ -86,6 +86,42 @@ impl fmt::Display for StageName {
     }
 }
 
+impl std::str::FromStr for StageName {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<StageName, String> {
+        StageName::parse(text)
+    }
+}
+
+impl serde::Serialize for StageName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// Text as [`StageName::parse`] takes it.
+impl<'de> serde::Deserialize<'de> for StageName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<StageName, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        StageName::parse(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for StageName {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "StageName".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "maxLength": MAX_LENGTH,
+        })
+    }
+}
+
 /// The name of a worker: of the shape of a name, and not `end`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkerName(String);

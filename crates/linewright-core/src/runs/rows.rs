@@ -837,6 +837,52 @@ pub(super) async fn read_input(pool: &SqlitePool, id: RunId) -> Result<Option<In
         .with_context(|| format!("reading the input of {id}"))
 }
 
+/// Records `input` as what run `id` was given at its start, or as the
+/// stage of `visit` started.
+pub(super) async fn record_input(
+    pool: &SqlitePool,
+    id: RunId,
+    visit: Option<Visit>,
+    input: &Input,
+) -> Result<()> {
+    let recording = || format!("recording the input of {id}");
+    let text = serde_json::to_string(input).with_context(recording)?;
+    let query = match visit {
+        None => sqlx::query("INSERT OR REPLACE INTO run_inputs (run, input) VALUES (?, ?)")
+            .bind(id.row()?)
+            .bind(text),
+        Some(visit) => sqlx::query(
+            "INSERT OR REPLACE INTO run_stage_inputs (run, visit, input) VALUES (?, ?, ?)",
+        )
+        .bind(id.row()?)
+        .bind(i64::from(visit.get()))
+        .bind(text),
+    };
+    query.execute(pool).await.with_context(recording)?;
+    Ok(())
+}
+
+/// The input run `id` recorded as the stage of `visit` started, `None` when
+/// it recorded none.
+pub(super) async fn read_stage_input(
+    pool: &SqlitePool,
+    id: RunId,
+    visit: Visit,
+) -> Result<Option<Input>> {
+    let reading = || format!("reading the input of {id}'s stage {visit:?}");
+    let input: Option<String> =
+        sqlx::query_scalar("SELECT input FROM run_stage_inputs WHERE run = ? AND visit = ?")
+            .bind(id.row()?)
+            .bind(i64::from(visit.get()))
+            .fetch_optional(pool)
+            .await
+            .with_context(reading)?;
+    input
+        .map(|input| serde_json::from_str(&input))
+        .transpose()
+        .with_context(reading)
+}
+
 /// The run of `row`, with its stages and sessions, read on `conn`.
 async fn recorded(
     conn: &mut sqlx::SqliteConnection,

@@ -11,6 +11,13 @@
 {%- call(attributes) ui::field("capture-new-benchmark", "Benchmark name", making.field(&CaptureField::NewBenchmark), crate::making::Control::Input, class = "new-benchmark-name") %}
 <input id="capture-new-benchmark" class="input validator w-full" name="new-benchmark" value="{{ making.fields.new_benchmark }}" autocomplete="off"{% if !self.new_benchmark_chosen() %} disabled{% endif %}{{ attributes }}>
 {%- endcall %}
+{%- call(attributes) ui::field("capture-new-benchmark-target", "Target", making.field(&CaptureField::NewTarget), crate::making::Control::Select, class = "new-benchmark-name") %}
+<select id="capture-new-benchmark-target" class="select validator w-full" name="new-benchmark-target"{% if !self.new_benchmark_chosen() %} disabled{% endif %}{{ attributes }}>
+{%- for target in targets %}
+<option value="{{ target }}"{% if *target == making.fields.new_target %} selected{% endif %}>{{ target }}</option>
+{%- endfor %}
+</select>
+{%- endcall %}
 {%- call(attributes) ui::field("capture-name", "Name", making.field(&CaptureField::Task(TaskField::Name)), crate::making::Control::Input) %}
 <input id="capture-name" class="input validator w-full" name="name" value="{{ making.fields.task.name }}" autocomplete="off"{{ attributes }}>
 {%- endcall %}

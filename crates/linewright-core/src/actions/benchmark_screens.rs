@@ -15,7 +15,7 @@ use crate::benchmarks::{
     CriteriaAnswer, Shown, TaskAnswer, TaskId, TaskShown,
 };
 use crate::domain::{Number, Timestamp};
-use crate::task::TaskStage;
+use crate::task::Target;
 
 /// The benchmarks as their screen shows them, narrowed by its filters, in
 /// the order of their names, with the names `benchmarks --json` gives the
@@ -28,7 +28,7 @@ pub struct BenchmarksScreen {
 /// A row of the benchmarks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct BenchmarkRow {
-    /// Its ID, name and stage, and how many tasks it has.
+    /// Its ID, name and target, and how many tasks it has.
     #[serde(flatten)]
     pub listed: BenchmarkListed,
     /// Its last benchmark run, where it has one.
@@ -50,24 +50,24 @@ pub struct BenchmarksFilters {
     /// Text that the name holds, whatever its letter case: trimmed, and
     /// never empty.
     name: Option<String>,
-    stage: Option<TaskStage>,
+    target: Option<Target>,
 }
 
 impl BenchmarksFilters {
-    /// The filters for the name `name`, as typed, and the stage `stage`: a
-    /// name of white space alone leaves the list unnarrowed by it.
-    pub fn new(name: Option<&str>, stage: Option<TaskStage>) -> BenchmarksFilters {
+    /// The filters for the name `name`, as typed, and the target `target`:
+    /// a name of white space alone leaves the list unnarrowed by it.
+    pub fn new(name: Option<&str>, target: Option<Target>) -> BenchmarksFilters {
         BenchmarksFilters {
             name: name
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .map(str::to_string),
-            stage,
+            target,
         }
     }
 
     /// Whether they keep `listed`: its name holds the text, whatever its
-    /// letter case, and it is of the stage.
+    /// letter case, and it is of the target.
     pub fn keeps(&self, listed: &BenchmarkListed) -> bool {
         self.name.as_ref().is_none_or(|name| {
             listed
@@ -77,8 +77,9 @@ impl BenchmarksFilters {
                 .to_lowercase()
                 .contains(&name.to_lowercase())
         }) && self
-            .stage
-            .is_none_or(|stage| listed.benchmark.stage == stage)
+            .target
+            .as_ref()
+            .is_none_or(|target| listed.benchmark.target == *target)
     }
 }
 
@@ -197,10 +198,13 @@ pub struct TaskScreen {
 #[serde(untagged)]
 pub enum TaskFactsScreen {
     Read {
-        item: Number,
+        /// Left out for a task of a run without an item.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        item: Option<Number>,
         /// The item's title as at the start.
-        title: String,
-        /// When Linewright decided to start the run.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// When the run, or the task's stage, started.
         started_at: Timestamp,
     },
     Unreadable {
@@ -221,11 +225,14 @@ impl TaskScreen {
             },
             benchmark: task.benchmark,
             facts: match task.facts {
-                Ok(facts) => TaskFactsScreen::Read {
-                    item: facts.item,
-                    title: facts.title,
-                    started_at: facts.start,
-                },
+                Ok(facts) => {
+                    let (item, title) = facts.item.unzip();
+                    TaskFactsScreen::Read {
+                        item,
+                        title,
+                        started_at: facts.start,
+                    }
+                }
                 Err(refused) => TaskFactsScreen::Unreadable {
                     facts_unreadable: refused.to_string(),
                 },
@@ -248,28 +255,34 @@ pub async fn get_task(
 mod tests {
     use super::*;
 
-    fn listed(name: &str, stage: TaskStage) -> BenchmarkListed {
+    fn stage(name: &str) -> Target {
+        Target::Stage(name.parse().unwrap())
+    }
+
+    fn listed(name: &str, target: Target) -> BenchmarkListed {
         BenchmarkListed {
             benchmark: Benchmark {
                 id: "1".parse().unwrap(),
                 name: name.parse().unwrap(),
-                stage,
+                target,
             },
             tasks: 0,
         }
     }
 
-    /// The names of the benchmarks the filters `name` and `stage` keep, of
-    /// `board` (implement), `triage-boards` (triage) and `lanes` (triage).
-    fn kept(name: Option<&str>, stage: Option<TaskStage>) -> Vec<&'static str> {
-        let filters = BenchmarksFilters::new(name, stage);
+    /// The names of the benchmarks the filters `name` and `target` keep, of
+    /// `board` (implement), `triage-boards` (triage), `lanes` (triage) and
+    /// `whole` (the whole pipeline).
+    fn kept(name: Option<&str>, target: Option<Target>) -> Vec<&'static str> {
+        let filters = BenchmarksFilters::new(name, target);
         [
-            ("board", TaskStage::Implement),
-            ("triage-boards", TaskStage::Triage),
-            ("lanes", TaskStage::Triage),
+            ("board", stage("implement")),
+            ("triage-boards", stage("triage")),
+            ("lanes", stage("triage")),
+            ("whole", Target::Pipeline),
         ]
         .into_iter()
-        .filter(|(benchmark, of)| filters.keeps(&listed(benchmark, *of)))
+        .filter(|(benchmark, of)| filters.keeps(&listed(benchmark, of.clone())))
         .map(|(benchmark, _)| benchmark)
         .collect()
     }
@@ -279,16 +292,23 @@ mod tests {
         assert_eq!(kept(Some("boa"), None), ["board", "triage-boards"]);
         assert_eq!(kept(Some("BOA"), None), ["board", "triage-boards"]);
         assert_eq!(kept(Some(" Ane "), None), ["lanes"]);
-        assert_eq!(kept(None, None), ["board", "triage-boards", "lanes"]);
-        assert_eq!(kept(Some("  "), None), ["board", "triage-boards", "lanes"]);
+        assert_eq!(
+            kept(None, None),
+            ["board", "triage-boards", "lanes", "whole"]
+        );
+        assert_eq!(
+            kept(Some("  "), None),
+            ["board", "triage-boards", "lanes", "whole"]
+        );
         assert_eq!(kept(Some("nothing"), None), Vec::<&str>::new());
     }
 
     #[test_log::test]
-    fn the_stage_filter_keeps_the_benchmarks_of_the_stage_and_narrows_with_the_name() {
-        let triage = Some(TaskStage::Triage);
-        assert_eq!(kept(None, triage), ["triage-boards", "lanes"]);
+    fn the_target_filter_keeps_the_benchmarks_of_the_target_and_narrows_with_the_name() {
+        let triage = Some(stage("triage"));
+        assert_eq!(kept(None, triage.clone()), ["triage-boards", "lanes"]);
         assert_eq!(kept(Some("boa"), triage), ["triage-boards"]);
-        assert_eq!(kept(None, Some(TaskStage::Design)), Vec::<&str>::new());
+        assert_eq!(kept(None, Some(stage("design"))), Vec::<&str>::new());
+        assert_eq!(kept(None, Some(Target::Pipeline)), ["whole"]);
     }
 }

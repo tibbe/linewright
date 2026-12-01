@@ -758,7 +758,7 @@ async fn each_command_that_changes_a_benchmark_or_a_benchmark_run_exits_3_withou
     let criteria = hides_them(files.path());
     let criteria = criteria.to_str().unwrap();
     let commands: [&[&str]; 8] = [
-        &["benchmark", "add", "designs", "design"],
+        &["benchmark", "add", "designs"],
         &["benchmark", "rename", "1", "Boards"],
         &["benchmark", "edit-task", "1", "1", "--criteria", criteria],
         &["benchmark", "remove-task", "1", "1"],
@@ -805,7 +805,7 @@ async fn serve_logs_each_change_a_command_asks_for_as_the_operators_done_or_refu
     let (log, _guard) = Log::capture();
 
     let commands: [&[&str]; 9] = [
-        &["benchmark", "add", "designs", "design"],
+        &["benchmark", "add", "designs"],
         &["benchmark-run", "launch", "9"],
         &["benchmark-run", "launch", "1", "--configuration", &missing],
         &["benchmark", "rename", "1", "Boards"],

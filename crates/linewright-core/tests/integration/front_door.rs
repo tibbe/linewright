@@ -93,6 +93,7 @@ async fn launch_board(
         .launch(
             "1".parse().unwrap(),
             vec![("short".parse().unwrap(), short)],
+            Some(&linewright_core::pipeline::FilesRead::new([])),
             NonZeroU32::new(2).unwrap(),
             "2026-11-17T12:00:00Z".parse().unwrap(),
         )

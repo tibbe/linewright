@@ -16,8 +16,8 @@
 {%- match column %}
 {%- when BenchmarksColumn::Name %}
 <th class="{{ column.align().class() }}">{{ row.name }}</th>
-{%- when BenchmarksColumn::Stage %}
-<td class="{{ column.align().class() }}">{{ row.stage }}</td>
+{%- when BenchmarksColumn::Target %}
+<td class="{{ column.align().class() }}">{{ row.target }}</td>
 {%- when BenchmarksColumn::LastBenchmarkRun %}
 <td class="{{ column.align().class() }}">{% if let Some(last) = row.last %}<a class="link link-hover" href="{{ last.href }}">{{ last.launched }}</a>{% endif %}</td>
 {%- when BenchmarksColumn::View %}

@@ -1,4 +1,4 @@
-//! Capturing a run of a stage as a task.
+//! Capturing a run, or one stage of it, as a task.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -11,13 +11,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::benchmarks::{Benchmark, BenchmarkId, Benchmarks, ChosenBenchmark, KeptTask};
+use crate::benchmarks::{BenchmarkId, Benchmarks, ChosenBenchmark, KeptTask};
 use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
-use crate::input::Input;
+use crate::input::{Input, SessionUpTo};
 use crate::name::Name;
-use crate::runs::{Recorded, RunId, Runs};
-use crate::stage::WorkKind;
+use crate::pipeline::StageName;
+use crate::runs::{Recorded, RunId, Runs, Visit};
 use crate::store::{Properties, RecordedItem, RecordedProperties, Store, properties};
 
 mod item;
@@ -66,30 +66,115 @@ pub const CRITERIA_REQUIRED: &str =
 /// A part of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskPart {
-    Stage,
+    Target,
     Item,
     Start,
     Items,
+    Event,
+    Session,
     Repository,
     Properties,
     Criteria,
     Run,
-    Event,
 }
 
 impl fmt::Display for TaskPart {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            TaskPart::Stage => "stage",
+            TaskPart::Target => "target",
             TaskPart::Item => "item",
             TaskPart::Start => "start",
             TaskPart::Items => "items",
+            TaskPart::Event => "event",
+            TaskPart::Session => "session",
             TaskPart::Repository => "repository",
             TaskPart::Properties => "properties",
             TaskPart::Criteria => "criteria",
             TaskPart::Run => "run",
-            TaskPart::Event => "event",
         })
+    }
+}
+
+/// What a benchmark measures, and what its tasks are of: an agent stage of
+/// the pipeline, by its name, or the whole pipeline. The whole pipeline
+/// comes first, then the stages by their names.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Target {
+    Pipeline,
+    Stage(StageName),
+}
+
+impl Target {
+    /// The stage, for a target that is one.
+    pub fn stage(&self) -> Option<&StageName> {
+        match self {
+            Target::Pipeline => None,
+            Target::Stage(stage) => Some(stage),
+        }
+    }
+
+    /// Whether a run that went through the agent stages `stages` can be
+    /// captured as a task of it.
+    pub fn takes(&self, stages: &[StageName]) -> bool {
+        match self {
+            Target::Pipeline => true,
+            Target::Stage(stage) => stages.contains(stage),
+        }
+    }
+
+    /// The target as the command line writes it: the stage's name, or "the
+    /// whole pipeline".
+    pub fn in_text(&self) -> String {
+        match self {
+            Target::Pipeline => "the whole pipeline".to_owned(),
+            Target::Stage(stage) => stage.to_string(),
+        }
+    }
+
+    /// The target in words, as a prompt says it: "the stage NAME", or "the
+    /// whole pipeline".
+    pub fn words(&self) -> String {
+        match self {
+            Target::Pipeline => "the whole pipeline".to_owned(),
+            Target::Stage(stage) => format!("the stage {stage}"),
+        }
+    }
+}
+
+/// The target as a screen shows it: the stage's name, or "Whole pipeline".
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Target::Pipeline => f.write_str(WHOLE_PIPELINE),
+            Target::Stage(stage) => write!(f, "{stage}"),
+        }
+    }
+}
+
+/// The stage, or the whole pipeline without one.
+impl From<Option<StageName>> for Target {
+    fn from(stage: Option<StageName>) -> Target {
+        stage.map_or(Target::Pipeline, Target::Stage)
+    }
+}
+
+/// How the whole pipeline shows as a target.
+pub const WHOLE_PIPELINE: &str = "Whole pipeline";
+
+/// A target as it shows: "Whole pipeline", or a stage's name, which never
+/// holds a space.
+impl std::str::FromStr for Target {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Target, String> {
+        if text == WHOLE_PIPELINE {
+            Ok(Target::Pipeline)
+        } else {
+            StageName::parse(text).map(Target::Stage)
+        }
     }
 }
 
@@ -167,8 +252,6 @@ impl From<RunId> for CapturedFrom {
 pub enum CaptureError {
     #[error("there is no run {0}")]
     NoSuchRun(RunId),
-    #[error("the run {run} is {what}: only a triage, design or implement run can be captured")]
-    NotCapturable { run: RunId, what: String },
     #[error("the run {0} recorded no input, so it cannot be captured")]
     NoInput(RunId),
     #[error("the run {run}'s record lacks the {part}, so it cannot be captured")]
@@ -179,15 +262,11 @@ pub enum CaptureError {
     NoSuchBenchmark(BenchmarkId),
     #[error("a benchmark is already named {0}")]
     BenchmarkTaken(Name),
-    #[error(
-        "the benchmark {} holds tasks of {}, and the run {run} is of {stage}",
-        benchmark.name,
-        benchmark.stage
-    )]
+    #[error("the run {run} did not go through {stage}, and {benchmark} holds tasks of {stage}")]
     OtherStage {
         run: RunId,
-        stage: TaskStage,
-        benchmark: Benchmark,
+        stage: StageName,
+        benchmark: Name,
     },
     #[error(transparent)]
     Failed(#[from] anyhow::Error),
@@ -208,8 +287,7 @@ impl CaptureError {
     pub fn refusal(&self) -> Refusal {
         match self {
             CaptureError::NoSuchRun(_) | CaptureError::NoSuchBenchmark(_) => Refusal::NoSuch,
-            CaptureError::NotCapturable { .. }
-            | CaptureError::NoInput(_)
+            CaptureError::NoInput(_)
             | CaptureError::Lacks { .. }
             | CaptureError::Taken { .. }
             | CaptureError::BenchmarkTaken(_)
@@ -224,7 +302,6 @@ impl CaptureError {
             CaptureError::Failed(e) => format!("{e:#}"),
             CaptureError::NoSuchRun(_)
             | CaptureError::NoSuchBenchmark(_)
-            | CaptureError::NotCapturable { .. }
             | CaptureError::NoInput(_)
             | CaptureError::Lacks { .. }
             | CaptureError::Taken { .. }
@@ -234,47 +311,91 @@ impl CaptureError {
     }
 }
 
-/// What a run that cannot be captured is of, as in "a rework run".
-fn uncapturable(run: &Recorded) -> String {
-    match (run.stage(), run.item) {
-        (_, None) => "a run without an item".to_owned(),
-        (Some(stage), Some(_)) => format!("a {stage} run"),
-        (None, Some(_)) => "a run that came to no stage".to_owned(),
-    }
-}
-
 /// What `task.json` holds.
 #[derive(Serialize)]
 struct TaskFile<'a> {
-    stage: WorkKind,
-    item: Number,
+    target: &'a Target,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<Number>,
     start: Timestamp,
     run: &'a RunId,
     api_version: &'a str,
 }
 
-/// The stage and item of `run`, when it can be captured: a run on an item
-/// that went through triage, design or implement, the first of them that it
-/// went through.
-pub fn capturable_stage(run: &Recorded) -> Option<(TaskStage, Number)> {
-    let item = run.item?;
-    run.stages
-        .iter()
-        .find_map(|visit| {
-            let kind = visit.stage.parse::<WorkKind>().ok()?;
-            TaskStage::try_from(kind).ok()
-        })
-        .map(|stage| (stage, item))
+/// The directory, in a task's directory, of the session it holds.
+pub const SESSION_DIR: &str = "session";
+
+/// The file, in a task's session, of the harness's transcript.
+pub const TRANSCRIPT: &str = "transcript.jsonl";
+
+/// The agent stages that `run` went through, in the order it first came to
+/// each.
+pub fn stages_gone_through(run: &Recorded) -> Vec<StageName> {
+    agent_stages(run)
+        .into_iter()
+        .map(|(stage, _)| stage)
+        .collect()
 }
 
-/// A run that can be captured: a triage, design or implement run that
-/// recorded its input, with every part of it.
+/// The agent stages of `run`, in the order it first came to each, each with
+/// the visit of its first time.
+fn agent_stages(run: &Recorded) -> Vec<(StageName, Visit)> {
+    let mut stages: Vec<(StageName, Visit)> = vec![];
+    for (n, visit) in run.stages.iter().enumerate() {
+        let Some(stage) = StageName::new(&visit.stage).filter(|_| !visit.wait) else {
+            continue;
+        };
+        if stages.iter().any(|(seen, _)| *seen == stage) {
+            continue;
+        }
+        let Some(at) = u32::try_from(n + 1).ok().and_then(Visit::new) else {
+            continue;
+        };
+        stages.push((stage, at));
+    }
+    stages
+}
+
+/// A run that can be captured: it recorded its input at its start, with
+/// every part, and so can be captured as a task of the whole pipeline. It
+/// can be captured as a task of a stage it went through.
 #[derive(Debug)]
 pub struct CapturableRun {
     run: RunId,
-    stage: TaskStage,
-    item: Number,
-    input: WholeInput,
+    /// The agent stages it went through, in the order it first came to
+    /// each.
+    stages: Vec<StageName>,
+}
+
+impl CapturableRun {
+    pub fn id(&self) -> &RunId {
+        &self.run
+    }
+
+    /// The agent stages it went through, in the order it first came to
+    /// each.
+    pub fn stages(&self) -> &[StageName] {
+        &self.stages
+    }
+
+    /// Whether a benchmark of `target` can take it.
+    pub fn takes(&self, target: &Target) -> bool {
+        target.takes(&self.stages)
+    }
+}
+
+/// `run`, of those `runs` keeps, if it can be captured, or why not.
+pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, CaptureError> {
+    let recorded = runs.get(*run).await?.ok_or(CaptureError::NoSuchRun(*run))?;
+    let input = runs
+        .read_input(*run)
+        .await?
+        .ok_or(CaptureError::NoInput(*run))?;
+    WholeInput::of(*run, input)?;
+    Ok(CapturableRun {
+        run: *run,
+        stages: stages_gone_through(&recorded),
+    })
 }
 
 /// A run's [`Input`] that lacks no part.
@@ -285,53 +406,96 @@ struct WholeInput {
     items: Vec<RecordedItem>,
     heads: BTreeMap<String, CommitId>,
     properties: RecordedProperties,
+    event: Value,
+    session: Option<SessionUpTo>,
 }
 
-impl CapturableRun {
-    pub fn id(&self) -> &RunId {
-        &self.run
-    }
-
-    pub fn stage(&self) -> TaskStage {
-        self.stage
+impl WholeInput {
+    /// `input`, recorded by `run`, or the part it lacks.
+    fn of(run: RunId, input: Input) -> Result<WholeInput, CaptureError> {
+        let lacks = |part| CaptureError::Lacks { run, part };
+        Ok(WholeInput {
+            properties: input
+                .properties
+                .ok_or_else(|| lacks(TaskPart::Properties))?,
+            event: input.event.ok_or_else(|| lacks(TaskPart::Event))?,
+            api_version: input.api_version,
+            start: input.start,
+            items: input.items,
+            heads: input.heads,
+            session: input.session,
+        })
     }
 }
 
-/// `run`, of those `runs` keeps, if it can be captured, or why not.
-pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, CaptureError> {
-    let Some(recorded) = runs.get(*run).await? else {
-        return Err(CaptureError::NoSuchRun(*run));
+/// What a run gives a task of a target: its item, what it recorded as it
+/// started or as the stage first started, and the record of the stage's
+/// worker's session up to the stage, by where it is and how much of it.
+#[derive(Debug)]
+struct CapturedInput {
+    item: Option<Number>,
+    input: WholeInput,
+    session: Option<(PathBuf, u64)>,
+}
+
+/// What `run`, of those `runs` keeps, gives a task of `target`, that
+/// `benchmark` holds tasks of, or why it cannot.
+async fn captured_input(
+    runs: &Runs,
+    run: RunId,
+    target: &Target,
+    benchmark: &Name,
+) -> Result<CapturedInput, CaptureError> {
+    let recorded = runs.get(run).await?.ok_or(CaptureError::NoSuchRun(run))?;
+    let input = match target {
+        Target::Pipeline => runs.read_input(run).await?,
+        Target::Stage(stage) => {
+            let visit = agent_stages(&recorded)
+                .into_iter()
+                .find(|(of, _)| of == stage)
+                .map(|(_, visit)| visit)
+                .ok_or_else(|| CaptureError::OtherStage {
+                    run,
+                    stage: stage.clone(),
+                    benchmark: benchmark.clone(),
+                })?;
+            runs.read_stage_input(run, visit).await?
+        }
     };
-    let (stage, item) = capturable_stage(&recorded).ok_or_else(|| CaptureError::NotCapturable {
-        run: *run,
-        what: uncapturable(&recorded),
-    })?;
-    let Input {
-        api_version,
-        start,
-        items,
-        heads,
-        properties,
-    } = runs
-        .read_input(*run)
-        .await?
-        .ok_or(CaptureError::NoInput(*run))?;
-    let properties = properties.ok_or_else(|| CaptureError::Lacks {
-        run: *run,
-        part: TaskPart::Properties,
-    })?;
-    Ok(CapturableRun {
-        run: *run,
-        stage,
-        item,
-        input: WholeInput {
-            api_version,
-            start,
-            items,
-            heads,
-            properties,
-        },
+    let input = WholeInput::of(run, input.ok_or(CaptureError::NoInput(run))?)?;
+    let session = match &input.session {
+        None => None,
+        Some(up_to) => {
+            let entry = recorded
+                .sessions
+                .iter()
+                .find(|session| session.worker.as_deref() == Some(up_to.worker.as_str()))
+                .ok_or(CaptureError::Lacks {
+                    run,
+                    part: TaskPart::Session,
+                })?;
+            Some((entry.dir.join(TRANSCRIPT), up_to.bytes))
+        }
+    };
+    Ok(CapturedInput {
+        item: recorded.item,
+        input,
+        session,
     })
+}
+
+/// The lines of `transcript`, one JSON value to a line, that end within its
+/// first `bytes`.
+fn up_to(mut transcript: Vec<u8>, bytes: u64) -> Vec<u8> {
+    let within = usize::try_from(bytes)
+        .unwrap_or(usize::MAX)
+        .min(transcript.len());
+    let whole = transcript[..within]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |at| at + 1);
+    transcript.truncate(whole);
+    transcript
 }
 
 /// The benchmark a capture puts its task into.
@@ -339,22 +503,23 @@ pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, C
 pub enum BenchmarkChoice {
     /// A benchmark there is.
     Existing(BenchmarkId),
-    /// A benchmark made, of the run's stage, as the task is captured into it.
-    New(Name),
+    /// A benchmark made, of `target`, as the task is captured into it.
+    New { name: Name, target: Target },
 }
 
 /// A run that can be captured, with what it is to be captured as.
 #[derive(Debug)]
 pub struct Capturable {
-    run: CapturableRun,
+    run: RunId,
+    captured: CapturedInput,
     name: Name,
     benchmark: ChosenBenchmark,
 }
 
 impl Capturable {
-    /// The stage of the run, and of the benchmark its task goes into.
-    pub fn stage(&self) -> TaskStage {
-        self.run.stage
+    /// The target of the benchmark its task goes into.
+    pub fn target(&self) -> &Target {
+        self.benchmark.target()
     }
 }
 
@@ -368,20 +533,15 @@ pub async fn capturable(
     name: &Name,
     choice: &BenchmarkChoice,
 ) -> Result<Capturable, CaptureError> {
-    let run = capturable_run(runs, run).await?;
+    if runs.get(*run).await?.is_none() {
+        return Err(CaptureError::NoSuchRun(*run));
+    }
     let benchmark = match choice {
         BenchmarkChoice::Existing(id) => {
             let existing = benchmarks
                 .find(*id)
                 .await?
                 .ok_or(CaptureError::NoSuchBenchmark(*id))?;
-            if run.stage != existing.stage {
-                return Err(CaptureError::OtherStage {
-                    stage: run.stage,
-                    run: run.run,
-                    benchmark: existing,
-                });
-            }
             if benchmarks.has_task(existing.id, name).await? {
                 return Err(CaptureError::Taken {
                     task: name.clone(),
@@ -390,21 +550,38 @@ pub async fn capturable(
             }
             ChosenBenchmark::Existing(existing)
         }
-        BenchmarkChoice::New(new) => {
+        BenchmarkChoice::New { name: new, target } => {
             if benchmarks.named(new).await?.is_some() {
                 return Err(CaptureError::BenchmarkTaken(new.clone()));
             }
             ChosenBenchmark::New {
                 name: new.clone(),
-                stage: run.stage,
+                target: target.clone(),
             }
         }
     };
+    let captured = captured_input(runs, *run, benchmark.target(), benchmark.name()).await?;
     Ok(Capturable {
-        run,
+        run: *run,
+        captured,
         name: name.clone(),
         benchmark,
     })
+}
+
+/// Whether `run`, of those `runs` keeps, can be captured as a task of
+/// `benchmark`, whose target is `target`.
+///
+/// # Errors
+///
+/// Why it cannot, as [`capturable`] gives it.
+pub async fn capturable_for(
+    runs: &Runs,
+    run: RunId,
+    target: &Target,
+    benchmark: &Name,
+) -> Result<(), CaptureError> {
+    captured_input(runs, run, target, benchmark).await.map(drop)
 }
 
 /// Captures `capturable` as its task, with `criteria` as what a good result is,
@@ -420,12 +597,12 @@ pub async fn capture(
     benchmarks: &Benchmarks,
 ) -> Result<KeptTask, CaptureError> {
     let Capturable {
-        run:
-            CapturableRun {
-                run,
-                stage,
+        run,
+        captured:
+            CapturedInput {
                 item,
                 input,
+                session,
             },
         name,
         benchmark,
@@ -441,16 +618,39 @@ pub async fn capture(
             .with_context(|| format!("writing the task's {file}"))
     };
     let task = TaskFile {
-        stage: stage.kind(),
+        target: benchmark.target(),
         item,
         start: input.start,
         run: &run,
         api_version: &input.api_version,
     };
     write(TASK_FILE, &json(&task)?)?;
-    write("items.json", &json(&input.items)?)?;
-    write("properties.json", &json(&input.properties)?)?;
+    write(ITEMS_FILE, &json(&input.items)?)?;
+    write(EVENT_FILE, &json(&input.event)?)?;
+    write(PROPERTIES_FILE, &json(&input.properties)?)?;
     write(CRITERIA_FILE, criteria.as_str().as_bytes())?;
+    if let Some((transcript, bytes)) = session {
+        let kept = match std::fs::read(&transcript) {
+            Ok(read) => up_to(read, bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(CaptureError::Lacks {
+                    run,
+                    part: TaskPart::Session,
+                });
+            }
+            Err(e) => {
+                return Err(anyhow::Error::from(e)
+                    .context(format!(
+                        "reading the session's record {}",
+                        transcript.display()
+                    ))
+                    .into());
+            }
+        };
+        let dir = building.path().join(SESSION_DIR);
+        std::fs::create_dir(&dir).context("making the task's session")?;
+        std::fs::write(dir.join(TRANSCRIPT), kept).context("writing the task's session")?;
+    }
     store
         .fetch_commits(&building.path().join("repository.git"), &input.heads)
         .await?;
@@ -461,93 +661,52 @@ pub async fn capture(
     Ok(kept)
 }
 
-/// The stage of a task: one that can be captured.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-#[schemars(inline)]
-pub enum TaskStage {
-    Triage,
-    Design,
-    Implement,
-}
-
-impl TryFrom<WorkKind> for TaskStage {
-    type Error = WorkKind;
-
-    /// The stage of a task of `kind`, or `kind` when there is none.
-    fn try_from(kind: WorkKind) -> Result<TaskStage, WorkKind> {
-        match kind {
-            WorkKind::Triage => Ok(TaskStage::Triage),
-            WorkKind::Design => Ok(TaskStage::Design),
-            WorkKind::Implement => Ok(TaskStage::Implement),
-            WorkKind::Rework | WorkKind::FixCi | WorkKind::Update => Err(kind),
-        }
-    }
-}
-
-impl TaskStage {
-    pub fn kind(self) -> WorkKind {
-        match self {
-            TaskStage::Triage => WorkKind::Triage,
-            TaskStage::Design => WorkKind::Design,
-            TaskStage::Implement => WorkKind::Implement,
-        }
-    }
-
-    pub const ALL: [TaskStage; 3] = [TaskStage::Triage, TaskStage::Design, TaskStage::Implement];
-
-    pub fn name(self) -> &'static str {
-        self.kind().name()
-    }
-}
-
-impl std::str::FromStr for TaskStage {
-    type Err = String;
-
-    fn from_str(name: &str) -> Result<TaskStage, String> {
-        TaskStage::ALL
-            .into_iter()
-            .find(|stage| stage.name() == name)
-            .ok_or_else(|| {
-                let names: Vec<&str> = TaskStage::ALL.map(TaskStage::name).to_vec();
-                format!(
-                    "{name:?} is not a stage of a benchmark: one of {}",
-                    names.join(", ")
-                )
-            })
-    }
-}
-
-impl fmt::Display for TaskStage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-/// Why Linewright cannot run a task: the part it lacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("it has no {0}")]
-pub struct Unrunnable(pub TaskPart);
-
-/// Why a task cannot be opened: the part it lacks or cannot read.
+/// Why a task cannot be opened, as a trial refused for it says why.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the task's {part}: {why}")]
-pub struct TaskRefusal {
-    pub part: TaskPart,
-    pub why: String,
+pub enum TaskRefusal {
+    #[error("it has no {0}")]
+    Lacks(TaskPart),
+    #[error("its {part} cannot be read: {error}")]
+    Unreadable { part: TaskPart, error: String },
+    #[error("its items lack the task's item {}", .0.0)]
+    LacksItem(Number),
+    #[error("its repository lacks the default branch {0}")]
+    LacksDefaultBranch(String),
+}
+
+impl TaskRefusal {
+    /// Why, without the part it is about where it names it: what the file
+    /// system or the parser gives of a part that cannot be read.
+    pub fn why(&self) -> String {
+        match self {
+            TaskRefusal::Unreadable { error, .. } => error.clone(),
+            TaskRefusal::Lacks(_)
+            | TaskRefusal::LacksItem(_)
+            | TaskRefusal::LacksDefaultBranch(_) => self.to_string(),
+        }
+    }
+
+    /// The part it is about.
+    pub fn part(&self) -> TaskPart {
+        match self {
+            TaskRefusal::Lacks(part) | TaskRefusal::Unreadable { part, .. } => *part,
+            TaskRefusal::LacksItem(_) => TaskPart::Items,
+            TaskRefusal::LacksDefaultBranch(_) => TaskPart::Repository,
+        }
+    }
 }
 
 /// A task, opened: every part of it read, so that whatever its content, a
 /// store can be seeded from it.
 #[derive(Clone, Debug)]
 pub struct Task {
-    stage: TaskStage,
-    item: Number,
+    target: Target,
+    item: Option<Number>,
     start: Timestamp,
     run: CapturedFrom,
     items: Vec<TaskItem>,
+    event: Value,
+    session: Option<PathBuf>,
     properties: Properties,
     heads: BTreeMap<String, CommitId>,
     repository: PathBuf,
@@ -561,35 +720,51 @@ impl Task {
     /// lacks.
     pub async fn open(dir: &Path) -> Result<Task, TaskRefusal> {
         let dir = &std::path::absolute(dir)
-            .map_err(|e| refusal(TaskPart::Stage, format!("{}: {e}", dir.display())))?;
+            .map_err(|e| unreadable(TaskPart::Target, format!("{}: {e}", dir.display())))?;
         let file = read_task_file(dir)?;
         let repository = dir.join("repository.git");
         let heads = read_heads(&repository).await?;
-        let recorded: RecordedProperties = read_json(dir, "properties.json", TaskPart::Properties)?;
+        let recorded: RecordedProperties = read_json(dir, PROPERTIES_FILE, TaskPart::Properties)?;
         let properties = properties::read(&recorded)
-            .map_err(|e| refusal(TaskPart::Properties, e.to_string()))?;
+            .map_err(|e| unreadable(TaskPart::Properties, e.to_string()))?;
         let default_branch = &properties.settings.default_branch;
         if !heads.contains_key(default_branch) {
-            return Err(refusal(
-                TaskPart::Repository,
-                format!("it lacks the default branch {default_branch}"),
-            ));
+            return Err(TaskRefusal::LacksDefaultBranch(default_branch.clone()));
         }
-        let recorded_items: Vec<RecordedItem> = read_json(dir, "items.json", TaskPart::Items)?;
+        let recorded_items: Vec<RecordedItem> = read_json(dir, ITEMS_FILE, TaskPart::Items)?;
         let items = read_items(&recorded_items, &repository).await?;
-        if !items.iter().any(|item| item.number == file.item) {
-            return Err(refusal(
-                TaskPart::Items,
-                format!("they lack the task's item {}", file.item),
-            ));
+        if let Some(item) = file.item
+            && !items.iter().any(|read| read.number == item)
+        {
+            return Err(TaskRefusal::LacksItem(item));
         }
+        let event: Value = read_json(dir, EVENT_FILE, TaskPart::Event)?;
+        let session = dir.join(SESSION_DIR).join(TRANSCRIPT);
+        let session = match std::fs::metadata(&session) {
+            Ok(metadata) if metadata.is_file() => Some(session),
+            Ok(_) => {
+                return Err(unreadable(
+                    TaskPart::Session,
+                    format!("{SESSION_DIR}/{TRANSCRIPT} is not a file"),
+                ));
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(unreadable(
+                    TaskPart::Session,
+                    format!("{SESSION_DIR}/{TRANSCRIPT}: {e}"),
+                ));
+            }
+        };
         let criteria = read_criteria(dir)?;
         Ok(Task {
-            stage: file.stage,
+            target: file.target,
             item: file.item,
             start: file.start,
             run: file.run,
             items,
+            event,
+            session,
             properties,
             heads,
             repository,
@@ -597,22 +772,16 @@ impl Task {
         })
     }
 
-    /// Why Linewright cannot run the task: it holds no event, as no task
-    /// captured so far does.
-    pub fn unrunnable(&self) -> Unrunnable {
-        Unrunnable(TaskPart::Event)
+    pub fn target(&self) -> &Target {
+        &self.target
     }
 
-    pub fn stage(&self) -> TaskStage {
-        self.stage
-    }
-
-    /// The issue the task's run was on.
-    pub fn item(&self) -> Number {
+    /// The item of the task's run, `None` for a run without one.
+    pub fn item(&self) -> Option<Number> {
         self.item
     }
 
-    /// When Linewright decided to start the task's run.
+    /// When the task's run, or its stage, started.
     pub fn start(&self) -> Timestamp {
         self.start
     }
@@ -624,6 +793,17 @@ impl Task {
 
     pub fn items(&self) -> &[TaskItem] {
         &self.items
+    }
+
+    /// What started the task's run, as its JSON.
+    pub fn event(&self) -> &Value {
+        &self.event
+    }
+
+    /// The harness's transcript of the session that the task's stage went
+    /// on in, up to the stage, if it went on in one.
+    pub fn session(&self) -> Option<&Path> {
+        self.session.as_deref()
     }
 
     pub fn properties(&self) -> &Properties {
@@ -650,12 +830,22 @@ impl Task {
 /// The criteria of the task in the directory `dir`, refused when they do
 /// not read or hold only white space.
 pub fn read_criteria(dir: &Path) -> Result<Criteria, TaskRefusal> {
-    let criteria = std::fs::read(dir.join(CRITERIA_FILE))
-        .map_err(|e| refusal(TaskPart::Criteria, format!("{CRITERIA_FILE}: {e}")))?;
+    let criteria = match std::fs::read(dir.join(CRITERIA_FILE)) {
+        Ok(criteria) => criteria,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Err(TaskRefusal::Lacks(TaskPart::Criteria));
+        }
+        Err(e) => {
+            return Err(unreadable(
+                TaskPart::Criteria,
+                format!("{CRITERIA_FILE}: {e}"),
+            ));
+        }
+    };
     let criteria = String::from_utf8(criteria)
-        .map_err(|_| refusal(TaskPart::Criteria, format!("{CRITERIA_FILE} is not UTF-8")))?;
+        .map_err(|_| unreadable(TaskPart::Criteria, format!("{CRITERIA_FILE} is not UTF-8")))?;
     Criteria::parse(&criteria).ok_or_else(|| {
-        refusal(
+        unreadable(
             TaskPart::Criteria,
             format!("{CRITERIA_FILE} holds only white space"),
         )
@@ -731,14 +921,14 @@ impl ReplacedCriteria {
 }
 
 /// What a task's directory gives of the task beside its criteria and its
-/// repository: its stage, its item with the item's title as at the start, and
-/// its start.
+/// repository: its target, its item with the item's title as at the start,
+/// and its start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskFacts {
-    pub stage: TaskStage,
-    pub item: Number,
-    pub title: String,
-    /// When Linewright decided to start the task's run.
+    pub target: Target,
+    /// `None` for a task of a run without an item.
+    pub item: Option<(Number, String)>,
+    /// When the task's run, or its stage, started.
     pub start: Timestamp,
 }
 
@@ -746,20 +936,21 @@ pub struct TaskFacts {
 /// come from does not read.
 pub fn read_facts(dir: &Path) -> Result<TaskFacts, TaskRefusal> {
     let file = read_task_file(dir)?;
-    let items: Vec<RecordedItem> = read_json(dir, "items.json", TaskPart::Items)?;
-    let item = items
-        .iter()
-        .find(|item| item.number == file.item)
-        .ok_or_else(|| {
-            refusal(
-                TaskPart::Items,
-                format!("they lack the task's item {}", file.item),
-            )
-        })?;
+    let item = match file.item {
+        None => None,
+        Some(number) => {
+            let items: Vec<RecordedItem> = read_json(dir, ITEMS_FILE, TaskPart::Items)?;
+            let item = items
+                .iter()
+                .find(|item| item.number == number)
+                .ok_or(TaskRefusal::LacksItem(number))?;
+            let title = item::title(item).map_err(|why| unreadable(TaskPart::Items, why))?;
+            Some((number, title))
+        }
+    };
     Ok(TaskFacts {
-        stage: file.stage,
-        item: file.item,
-        title: item::title(item).map_err(|why| refusal(TaskPart::Items, why))?,
+        target: file.target,
+        item,
         start: file.start,
     })
 }
@@ -767,33 +958,44 @@ pub fn read_facts(dir: &Path) -> Result<TaskFacts, TaskRefusal> {
 /// The file, in a task's directory, of its criteria.
 pub(crate) const CRITERIA_FILE: &str = "criteria.md";
 
-/// The file, in a task's directory, of its stage, repository and run.
+/// The file, in a task's directory, of its target, item, start and run.
 const TASK_FILE: &str = "task.json";
 
-fn refusal(part: TaskPart, why: String) -> TaskRefusal {
-    TaskRefusal { part, why }
+/// The file, in a task's directory, of its items.
+const ITEMS_FILE: &str = "items.json";
+
+/// The file, in a task's directory, of its event.
+const EVENT_FILE: &str = "event.json";
+
+/// The file, in a task's directory, of the repository's properties.
+const PROPERTIES_FILE: &str = "properties.json";
+
+fn unreadable(part: TaskPart, error: String) -> TaskRefusal {
+    TaskRefusal::Unreadable { part, error }
 }
 
 /// What `task.json` gives.
 struct TaskFileRead {
-    stage: TaskStage,
-    item: Number,
+    target: Target,
+    item: Option<Number>,
     start: Timestamp,
     run: CapturedFrom,
 }
 
+/// `task.json` in `dir`: a `stage` in place of a `target` is the target of
+/// that stage.
 fn read_task_file(dir: &Path) -> Result<TaskFileRead, TaskRefusal> {
-    let file: serde_json::Map<String, Value> = read_json(dir, TASK_FILE, TaskPart::Stage)?;
-    let stage = TaskStage::try_from(task_field::<WorkKind>(&file, TaskPart::Stage, "stage")?)
-        .map_err(|kind| {
-            refusal(
-                TaskPart::Stage,
-                format!("a task of {} cannot be run", kind.name()),
-            )
-        })?;
+    let file: serde_json::Map<String, Value> = read_json(dir, TASK_FILE, TaskPart::Target)?;
+    let target = match file.get("target") {
+        Some(_) => task_field(&file, TaskPart::Target, "target")?,
+        None => Target::Stage(task_field(&file, TaskPart::Target, "stage")?),
+    };
     Ok(TaskFileRead {
-        stage,
-        item: task_field(&file, TaskPart::Item, "item")?,
+        target,
+        item: match file.get("item") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(task_field(&file, TaskPart::Item, "item")?),
+        },
         start: task_field(&file, TaskPart::Start, "start")?,
         run: task_field(&file, TaskPart::Run, "run")?,
     })
@@ -805,10 +1007,8 @@ fn task_field<T: DeserializeOwned>(
     part: TaskPart,
     name: &str,
 ) -> Result<T, TaskRefusal> {
-    let value = file
-        .get(name)
-        .ok_or_else(|| refusal(part, format!("{TASK_FILE} gives no {name}")))?;
-    T::deserialize(value).map_err(|e| refusal(part, format!("{TASK_FILE}'s {name}: {e}")))
+    let value = file.get(name).ok_or(TaskRefusal::Lacks(part))?;
+    T::deserialize(value).map_err(|e| unreadable(part, format!("{TASK_FILE}'s {name}: {e}")))
 }
 
 /// The JSON file `name` in `dir`, which holds `part`.
@@ -819,12 +1019,10 @@ fn read_json<T: DeserializeOwned>(
 ) -> Result<T, TaskRefusal> {
     let text = match std::fs::read_to_string(dir.join(name)) {
         Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Err(refusal(part, format!("there is no {name}")));
-        }
-        Err(e) => return Err(refusal(part, format!("{name}: {e}"))),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(TaskRefusal::Lacks(part)),
+        Err(e) => return Err(unreadable(part, format!("{name}: {e}"))),
     };
-    serde_json::from_str(&text).map_err(|e| refusal(part, format!("{name}: {e}")))
+    serde_json::from_str(&text).map_err(|e| unreadable(part, format!("{name}: {e}")))
 }
 
 /// Runs git on the bare repository `repository`, and on no repository
@@ -839,20 +1037,17 @@ async fn git_in(repository: &Path, args: &[&str]) -> anyhow::Result<String> {
 /// The branches of the bare repository `repository`, with their heads.
 async fn read_heads(repository: &Path) -> Result<BTreeMap<String, CommitId>, TaskRefusal> {
     if !repository.is_dir() {
-        return Err(refusal(
-            TaskPart::Repository,
-            "there is no repository.git".to_string(),
-        ));
+        return Err(TaskRefusal::Lacks(TaskPart::Repository));
     }
-    let unreadable = |e: anyhow::Error| refusal(TaskPart::Repository, format!("{e:#}"));
+    let unreadable = |e: anyhow::Error| unreadable(TaskPart::Repository, format!("{e:#}"));
     let bare = git_in(repository, &["rev-parse", "--is-bare-repository"])
         .await
         .map_err(unreadable)?;
     if bare.trim() != "true" {
-        return Err(refusal(
-            TaskPart::Repository,
-            "repository.git is not a bare repository".to_string(),
-        ));
+        return Err(TaskRefusal::Unreadable {
+            part: TaskPart::Repository,
+            error: "repository.git is not a bare repository".to_string(),
+        });
     }
     let refs = git_in(
         repository,
@@ -876,23 +1071,23 @@ async fn read_items(
     recorded: &[RecordedItem],
     repository: &Path,
 ) -> Result<Vec<TaskItem>, TaskRefusal> {
-    let unreadable = |why: String| refusal(TaskPart::Items, why);
+    let unreadable_items = |why: String| unreadable(TaskPart::Items, why);
     let mut merges = BTreeMap::new();
     for item in recorded {
-        if let Some(merge_commit) = item::merge_commit(item).map_err(unreadable)? {
+        if let Some(merge_commit) = item::merge_commit(item).map_err(unreadable_items)? {
             let merge = merge_of(repository, &merge_commit)
                 .await
-                .map_err(|why| refusal(TaskPart::Repository, why))?;
+                .map_err(|why| unreadable(TaskPart::Repository, why))?;
             merges.insert(item.number, merge);
         }
     }
     let held: BTreeSet<Number> = recorded.iter().map(|item| item.number).collect();
     if held.len() != recorded.len() {
-        return Err(unreadable("they hold an item twice".to_string()));
+        return Err(unreadable_items("they hold an item twice".to_string()));
     }
     recorded
         .iter()
-        .map(|item| item::read(item, &held, &merges).map_err(unreadable))
+        .map(|item| item::read(item, &held, &merges).map_err(unreadable_items))
         .collect()
 }
 
@@ -1014,50 +1209,13 @@ mod tests {
     }
 
     #[test_log::test]
-    fn only_a_run_on_an_item_through_triage_design_or_implement_is_captured() {
-        let stage_of = |item: Option<u64>, stages: &[&str]| {
-            let mut run = Recorded::new(
-                RunId::new(1).unwrap(),
-                "2026-10-14T12:00:00Z".parse().unwrap(),
-                crate::runs::State::Cancelled { at: None },
-            );
-            run.item = item.map(Number);
-            run.stages = stages
-                .iter()
-                .map(|stage| crate::runs::StageVisit {
-                    stage: (*stage).to_owned(),
-                    round: std::num::NonZeroU32::MIN,
-                    wait: false,
-                    outcome: None,
-                    outputs: vec![],
-                    started_at: run.started_at,
-                    ended_at: None,
-                    cost: None,
-                })
-                .collect();
-            capturable_stage(&run)
-        };
+    fn a_session_is_kept_up_to_its_last_whole_line_within_the_bytes() {
+        let transcript = b"{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n".to_vec();
 
-        assert_eq!(
-            stage_of(Some(4), &["triage"]),
-            Some((TaskStage::Triage, Number(4)))
-        );
-        assert_eq!(
-            stage_of(Some(4), &["design", "implement"]),
-            Some((TaskStage::Design, Number(4)))
-        );
-        assert_eq!(
-            stage_of(Some(4), &["checks", "implement"]),
-            Some((TaskStage::Implement, Number(4)))
-        );
-        assert_eq!(
-            stage_of(Some(4), &["update", "implement"]),
-            Some((TaskStage::Implement, Number(4)))
-        );
-        for stages in [&["rework"][..], &["fix-ci"], &["update"], &[]] {
-            assert_eq!(stage_of(Some(9), stages), None, "{stages:?}");
-        }
-        assert_eq!(stage_of(None, &["triage"]), None);
+        assert_eq!(up_to(transcript.clone(), 16), b"{\"a\":1}\n{\"b\":2}\n");
+        assert_eq!(up_to(transcript.clone(), 12), b"{\"a\":1}\n");
+        assert_eq!(up_to(transcript.clone(), 3), b"");
+        assert_eq!(up_to(transcript.clone(), 99), transcript);
     }
 
     fn onto(log: &str, commits: u64) -> Result<String, String> {

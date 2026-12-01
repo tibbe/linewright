@@ -3,7 +3,7 @@
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 
 use super::{Action, Ended, Ending, logged};
 use crate::access::{Act, Holder, Permit, Read};
@@ -15,7 +15,9 @@ use crate::benchmarks::{
     TaskId, TaskShown,
 };
 use crate::name::Name;
-use crate::task::TaskStage;
+use crate::pipeline::{FilesRead, StageName};
+use crate::repo_files::RepoLayer;
+use crate::task::Target;
 use crate::trial::{Configuration, ConfigurationRefusal};
 
 /// The refusal of a benchmark named as one that exists.
@@ -52,19 +54,73 @@ pub(super) fn benchmark_runs(sources: &Sources) -> BenchmarkRuns {
     BenchmarkRuns::new(sources.runs.database().clone())
 }
 
-/// The benchmarks of `stage`, by name.
-pub async fn benchmarks_of_stage(
+/// The benchmarks that can take a run that went through the agent stages
+/// `stages`: those of the whole pipeline, and those of one of the stages,
+/// by name.
+pub async fn benchmarks_taking(
     _: &Permit<Read>,
     sources: &Sources,
-    stage: TaskStage,
+    stages: &[StageName],
 ) -> Result<Vec<Benchmark>> {
     Ok(benchmarks(sources)
         .list()
         .await?
         .into_iter()
-        .filter(|listed| listed.benchmark.stage == stage)
+        .filter(|listed| listed.benchmark.target.takes(stages))
         .map(|listed| listed.benchmark)
         .collect())
+}
+
+/// The agent stages of the pipeline that `serve` last could use, in the
+/// order of the pipeline file: none before its first poll, or while it
+/// never could use the repository's files.
+pub fn pipeline_stages(_: &Permit<Read>, sources: &Sources) -> Vec<StageName> {
+    stages_served(sources)
+}
+
+/// [`pipeline_stages`].
+pub(super) fn stages_served(sources: &Sources) -> Vec<StageName> {
+    sources
+        .served
+        .borrow()
+        .as_ref()
+        .and_then(|served| served.files().cloned())
+        .map(|files| {
+            files
+                .pipeline()
+                .agent_stages()
+                .into_iter()
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Why a benchmark was not made, beside why [`Benchmarks::make`] refuses.
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    /// A benchmark of a stage, before `serve`'s first poll.
+    #[error("Linewright can't make a benchmark of a stage before its first poll.")]
+    NotPolled,
+    /// A benchmark of a stage that is no agent stage of the pipeline that
+    /// `serve` last could use.
+    #[error("The pipeline has no agent stage named {0}.")]
+    NoSuchStage(StageName),
+    #[error(transparent)]
+    Make(#[from] MakeError),
+}
+
+impl CreateError {
+    /// Its message: the refusal of a name that another benchmark has is
+    /// [`benchmark_taken`].
+    pub fn said(&self) -> String {
+        match self {
+            CreateError::Make(MakeError::Taken(name)) => benchmark_taken(name),
+            CreateError::NotPolled | CreateError::NoSuchStage(_) | CreateError::Make(_) => {
+                self.to_string()
+            }
+        }
+    }
 }
 
 /// Benchmark `id`, with its tasks and its benchmark runs, `None` where
@@ -120,25 +176,58 @@ pub fn trial_output_dir(
     benchmark_runs(sources).output_dir(id, configuration, task, repetition)
 }
 
-/// Makes the benchmark `name` of `stage`.
+/// Makes the benchmark `name` of `target`.
 ///
 /// # Errors
 ///
-/// When the name is taken, or the benchmark cannot be written.
+/// When the name is taken; for a target that is a stage, before `serve`'s
+/// first poll and when the stage is no agent stage of the pipeline that
+/// `serve` last could use; and when the benchmark cannot be written.
 pub async fn create_benchmark(
     permit: &Permit<Act, impl Holder>,
     sources: &Sources,
     name: &Name,
-    stage: TaskStage,
-) -> Result<Benchmark, MakeError> {
-    let made = benchmarks(sources).make(name, stage).await;
+    target: &Target,
+) -> Result<Benchmark, CreateError> {
+    let made = make_benchmark(sources, name, target).await;
     let how = Ended::of(&made);
     let changed = match &made {
-        Ok(benchmark) => format!("benchmark {} named {name} of {stage}", benchmark.id),
-        Err(_) => format!("a benchmark named {name} of {stage}"),
+        Ok(benchmark) => format!(
+            "benchmark {} named {name} of {}",
+            benchmark.id,
+            target.words()
+        ),
+        Err(_) => format!("a benchmark named {name} of {}", target.words()),
     };
     logged(permit.holder(), Action::CreateBenchmark, &changed, how);
     made
+}
+
+/// [`create_benchmark`], but for the log: refused by the first refusal that
+/// fits, a name another benchmark has first.
+async fn make_benchmark(
+    sources: &Sources,
+    name: &Name,
+    target: &Target,
+) -> Result<Benchmark, CreateError> {
+    let benchmarks = benchmarks(sources);
+    if benchmarks
+        .named(name)
+        .await
+        .map_err(MakeError::from)?
+        .is_some()
+    {
+        return Err(MakeError::Taken(name.clone()).into());
+    }
+    if let Target::Stage(stage) = target {
+        if sources.served.borrow().is_none() {
+            return Err(CreateError::NotPolled);
+        }
+        if !stages_served(sources).contains(stage) {
+            return Err(CreateError::NoSuchStage(stage.clone()));
+        }
+    }
+    Ok(benchmarks.make(name, target).await?)
 }
 
 /// Renames benchmark `id` to `name`.
@@ -211,11 +300,14 @@ pub async fn remove_task(
 }
 
 /// Launches a benchmark run on benchmark `benchmark` with `configurations`
-/// and `repetitions`, and tells `serve` so.
+/// and `repetitions`, on the repository's files on its default branch as
+/// they are now, and tells `serve` so.
 ///
 /// # Errors
 ///
-/// As [`BenchmarkRuns::launch`].
+/// When the repository's files cannot be read, when Linewright cannot use
+/// the pipeline of a configuration's trials, which is checked from `serve`'s
+/// first poll on, and as [`BenchmarkRuns::launch`].
 pub async fn run_benchmark(
     permit: &Permit<Act, impl Holder>,
     sources: &Sources,
@@ -223,9 +315,7 @@ pub async fn run_benchmark(
     configurations: Vec<(Name, Configuration)>,
     repetitions: Repetitions,
 ) -> Result<Launched, LaunchRefusal> {
-    let launched = benchmark_runs(sources)
-        .launch(benchmark, configurations, repetitions, sources.clock.now())
-        .await;
+    let launched = launch(sources, benchmark, configurations, repetitions).await;
     if launched.is_ok() {
         sources.benchmark_runs.changed();
     }
@@ -241,11 +331,56 @@ pub async fn run_benchmark(
     launched
 }
 
+/// [`run_benchmark`], but for the log.
+async fn launch(
+    sources: &Sources,
+    benchmark: BenchmarkId,
+    configurations: Vec<(Name, Configuration)>,
+    repetitions: Repetitions,
+) -> Result<Launched, LaunchRefusal> {
+    let pipeline = repository_files(sources).await?;
+    if let Some(pipeline) = &pipeline {
+        for (name, configuration) in &configurations {
+            if let Err(refused) = configuration.check_over(pipeline) {
+                return Err(LaunchRefusal::Configuration {
+                    name: name.clone(),
+                    errors: refused.errors(),
+                });
+            }
+        }
+    }
+    benchmark_runs(sources)
+        .launch(
+            benchmark,
+            configurations,
+            pipeline.as_ref(),
+            repetitions,
+            sources.clock.now(),
+        )
+        .await
+}
+
+/// The repository's files of Linewright's on its default branch, as they
+/// are now: `None` before `serve`'s first poll, which reads the store.
+async fn repository_files(sources: &Sources) -> Result<Option<FilesRead>> {
+    let served = sources.served.borrow().clone();
+    let Some(served) = served else {
+        return Ok(None);
+    };
+    let (_, read) = RepoLayer::read_with_files(served.store(), served.default_branch())
+        .await
+        .context("reading Linewright's files in the repository")?;
+    Ok(Some(read))
+}
+
 /// Why a benchmark run on configurations in directories was not launched.
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchOfDirsRefusal {
-    #[error(transparent)]
-    Configuration(#[from] ConfigurationRefusal),
+    #[error("the configuration {name} cannot be used: {refusal}")]
+    Configuration {
+        name: Name,
+        refusal: ConfigurationRefusal,
+    },
     #[error(transparent)]
     Launch(#[from] LaunchRefusal),
 }
@@ -270,9 +405,8 @@ pub async fn run_benchmark_of_dirs(
         let changed = format!("a benchmark run on benchmark {benchmark}");
         let how = match &refusal {
             LaunchOfDirsRefusal::Launch(LaunchRefusal::Failed(e)) => Ended::Failed(e),
-            refusal @ (LaunchOfDirsRefusal::Configuration(_) | LaunchOfDirsRefusal::Launch(_)) => {
-                Ended::Refused(refusal)
-            }
+            refusal @ (LaunchOfDirsRefusal::Configuration { .. }
+            | LaunchOfDirsRefusal::Launch(_)) => Ended::Refused(refusal),
         };
         logged(permit.holder(), Action::RunBenchmark, &changed, how);
         refusal
@@ -286,7 +420,12 @@ pub async fn run_benchmark_of_dirs(
     for (name, dir) in dirs {
         match Configuration::read(&dir) {
             Ok(configuration) => configurations.push((name, configuration)),
-            Err(e) => return Err(refused(e.into())),
+            Err(refusal) => {
+                return Err(refused(LaunchOfDirsRefusal::Configuration {
+                    name,
+                    refusal,
+                }));
+            }
         }
     }
     let launched = run_benchmark(permit, sources, benchmark, configurations, repetitions).await?;
@@ -354,6 +493,15 @@ impl Ending for MakeError {
     }
 }
 
+impl Ending for CreateError {
+    fn failure(&self) -> Option<&anyhow::Error> {
+        match self {
+            CreateError::NotPolled | CreateError::NoSuchStage(_) => None,
+            CreateError::Make(made) => made.failure(),
+        }
+    }
+}
+
 impl Ending for RenameError {
     fn failure(&self) -> Option<&anyhow::Error> {
         match self {
@@ -388,7 +536,8 @@ impl Ending for LaunchRefusal {
         match self {
             LaunchRefusal::NoSuchBenchmark(_)
             | LaunchRefusal::NoTasks(_)
-            | LaunchRefusal::DuplicateConfiguration(_) => None,
+            | LaunchRefusal::DuplicateConfiguration(_)
+            | LaunchRefusal::Configuration { .. } => None,
             LaunchRefusal::Failed(e) => Some(e),
         }
     }

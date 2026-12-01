@@ -122,7 +122,7 @@ async fn the_store_seeded_from_a_task_gives_back_what_the_task_holds() {
 
     let again = world.dir.path().join("again");
     std::fs::create_dir(&again).unwrap();
-    for file in ["task.json", "criteria.md"] {
+    for file in ["task.json", "event.json", "criteria.md"] {
         std::fs::copy(dir.join(file), again.join(file)).unwrap();
     }
     let items = store.record_items(&numbers(&task)).await.unwrap();
@@ -147,8 +147,8 @@ async fn the_store_seeded_from_a_task_gives_back_what_the_task_holds() {
     assert_eq!(reopened.properties(), task.properties());
     assert_eq!(reopened.heads(), task.heads());
     assert_eq!(
-        (reopened.stage(), reopened.item(), reopened.start()),
-        (task.stage(), task.item(), task.start())
+        (reopened.target(), reopened.item(), reopened.start()),
+        (task.target(), task.item(), task.start())
     );
 }
 
@@ -320,7 +320,8 @@ async fn a_task_lacking_a_part_or_holding_one_that_does_not_read_is_refused_nami
             forgotten_history,
             TaskPart::Repository,
         ),
-        ("no task.json", remove("task.json"), TaskPart::Stage),
+        ("no task.json", remove("task.json"), TaskPart::Target),
+        ("no event.json", remove("event.json"), TaskPart::Event),
         ("no items.json", remove("items.json"), TaskPart::Items),
         (
             "no properties.json",
@@ -335,12 +336,12 @@ async fn a_task_lacking_a_part_or_holding_one_that_does_not_read_is_refused_nami
         (
             "task.json not JSON",
             write("task.json", b"{"),
-            TaskPart::Stage,
+            TaskPart::Target,
         ),
         (
-            "a rework case",
-            set("stage", serde_json::json!("rework")),
-            TaskPart::Stage,
+            "a target that is no stage's name",
+            set("target", serde_json::json!({"stage": "Not a name"})),
+            TaskPart::Target,
         ),
         (
             "an item not a number",
@@ -401,7 +402,7 @@ async fn a_task_lacking_a_part_or_holding_one_that_does_not_read_is_refused_nami
 
         let refusal = Task::open(&copy).await.err();
 
-        assert_eq!(refusal.map(|r| r.part), Some(part), "{what}");
+        assert_eq!(refusal.map(|r| r.part()), Some(part), "{what}");
     }
 }
 
@@ -468,6 +469,7 @@ async fn task_with_a_rebased_pull() -> (DesignTask, PathBuf, Number, Merge) {
     let items = ok(store.record_items(&numbers).await, "recording");
     let written = std::fs::create_dir(&dir)
         .and_then(|()| std::fs::copy(design.dir.join("task.json"), dir.join("task.json")))
+        .and_then(|_| std::fs::copy(design.dir.join("event.json"), dir.join("event.json")))
         .and_then(|_| std::fs::copy(design.dir.join("criteria.md"), dir.join("criteria.md")))
         .and_then(|_| {
             std::fs::copy(
@@ -535,4 +537,56 @@ async fn a_task_opens_from_a_relative_path() {
 
     let store = seeded(world.dir.path(), &task).await;
     assert!(store.label_exists(label::READY_FOR_AGENT).await.unwrap());
+}
+
+/// A task that Linewright cannot run is refused with the reason that its
+/// trial shows.
+#[test_log::test(tokio::test)]
+async fn a_task_that_cannot_be_opened_is_refused_in_the_words_of_its_trials_reason() {
+    let DesignTask { world, dir, .. } = design_task().await;
+    let spoiled = |n: usize, spoil: &dyn Fn(&Path)| {
+        let copy = world.dir.path().join(format!("worded-{n}"));
+        copy_task(&dir, &copy);
+        spoil(&copy);
+        copy
+    };
+    let no_event = spoiled(0, &|task| {
+        std::fs::remove_file(task.join("event.json")).unwrap();
+    });
+    let unreadable_event = spoiled(1, &|task| {
+        std::fs::write(task.join("event.json"), "{").unwrap();
+    });
+    let other_item = spoiled(2, &|task| {
+        set_in_task_file(task, "item", serde_json::json!(999));
+    });
+    let no_main = spoiled(3, &|task| {
+        let output = std::process::Command::new("git")
+            .arg(format!(
+                "--git-dir={}",
+                task.join("repository.git").display()
+            ))
+            .args(["update-ref", "-d", "refs/heads/main"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    });
+
+    let reason = async |task: &Path| Task::open(task).await.unwrap_err().to_string();
+
+    assert_eq!(reason(&no_event).await, "it has no event");
+    assert!(
+        reason(&unreadable_event)
+            .await
+            .starts_with("its event cannot be read: event.json: "),
+        "{}",
+        reason(&unreadable_event).await
+    );
+    assert_eq!(
+        reason(&other_item).await,
+        "its items lack the task's item 999"
+    );
+    assert_eq!(
+        reason(&no_main).await,
+        "its repository lacks the default branch main"
+    );
 }

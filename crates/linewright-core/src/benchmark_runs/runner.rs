@@ -18,11 +18,14 @@ use crate::benchmarks::{
 use crate::clock::Clock;
 use crate::factory::FactoryConfig;
 use crate::harness::Harness;
+use crate::pipeline::FilesRead;
+use crate::repo_files::RepoLayer;
 use crate::runs::{Ending, OutcomeName};
 use crate::session::Cancellation;
+use crate::store::Store;
 use crate::task::Task;
 use crate::trial::scorer::{self, ScoreRefusal, ScoreableTrial, ScorerRecord, Unscored};
-use crate::trial::{self, Configuration, Output, Spent, Under, Unrun};
+use crate::trial::{self, Configuration, Output, Refused, Spent, Under, Unrun};
 use crate::usage_limit::UsageLimitWaits;
 
 /// How the benchmark runs stand, as `serve` shows them.
@@ -51,10 +54,29 @@ pub type Finished = Result<(Id, TrialChange), JoinError>;
 #[derive(Clone)]
 struct StepContext {
     benchmark_runs: BenchmarkRuns,
+    repository: RepositoryFiles,
     clock: Arc<dyn Clock>,
     harness: Arc<dyn Harness>,
     config: FactoryConfig,
     usage_limit: UsageLimitWaits,
+}
+
+/// Where the repository's files of Linewright's are read from, for a
+/// benchmark run that kept none as it was launched.
+#[derive(Clone)]
+pub struct RepositoryFiles {
+    pub store: Arc<dyn Store>,
+    pub default_branch: String,
+}
+
+impl RepositoryFiles {
+    /// The files on the default branch as they are now.
+    async fn read(&self) -> Result<FilesRead> {
+        let (_, read) = RepoLayer::read_with_files(self.store.as_ref(), &self.default_branch)
+            .await
+            .context("reading Linewright's files in the repository")?;
+        Ok(read)
+    }
 }
 
 /// The trials and scorers of benchmark runs in flight, at most `max-trials`.
@@ -84,6 +106,7 @@ impl BenchmarkRunsRunner {
     /// each change happens by `clock`.
     pub fn new(
         benchmark_runs: BenchmarkRuns,
+        repository: RepositoryFiles,
         clock: Arc<dyn Clock>,
         harness: Arc<dyn Harness>,
         config: FactoryConfig,
@@ -93,6 +116,7 @@ impl BenchmarkRunsRunner {
         BenchmarkRunsRunner {
             context: StepContext {
                 benchmark_runs,
+                repository,
                 clock,
                 harness,
                 config,
@@ -211,7 +235,7 @@ impl BenchmarkRunsRunner {
         info!(benchmark_run = %trial.benchmark_run, task = %at.task, configuration = %at.configuration, repetition = trial.key.repetition, ?step, "a step of a benchmark run starts");
         let task = self.steps.spawn(async move {
             match step {
-                Step::Trial(_) => context.trial(&at).await,
+                Step::Trial(_) => context.trial(&at, &under).await,
                 Step::Scorer(_) => context.score(&at, &under).await,
             }
         });
@@ -374,13 +398,13 @@ impl StepContext {
     /// stop left in its place removed first, and gives how it ended: a trial
     /// whose build failed has no score, and a run that did not run or end
     /// otherwise failed.
-    async fn trial(&self, at: &StepAt) -> TrialChange {
+    async fn trial(&self, at: &StepAt, under: &Under) -> TrialChange {
         let started = Instant::now();
         let dir = self.output_dir(at);
         remove_left_behind(dir.clone()).await;
         let (outcome, spent) = match Output::make(&dir) {
             Ok(out) => {
-                let ended = self.trial_into(at, &out).await;
+                let ended = self.trial_into(at, &out, under).await;
                 out.finished();
                 (ended, out.spent())
             }
@@ -407,8 +431,15 @@ impl StepContext {
         )
     }
 
-    async fn trial_into(&self, at: &StepAt, out: &Output) -> Result<Ending, Unrun> {
-        let task = self.task(at).await?;
+    async fn trial_into(&self, at: &StepAt, out: &Output, under: &Under) -> Result<Ending, Unrun> {
+        let task = Task::open(
+            &self
+                .benchmark_runs
+                .task_dir(at.trial.benchmark_run, at.task),
+        )
+        .await
+        .map_err(Refused::Task)?;
+        let pipeline = self.pipeline(at.trial.benchmark_run).await?;
         let configuration = if at.configuration == ConfigurationId::AS_IS {
             None
         } else {
@@ -420,7 +451,28 @@ impl StepContext {
                     .context("reading the benchmark run's copy of the configuration")?,
             )
         };
-        trial::run(&task, out, self.config.commit, configuration.as_ref())
+        trial::run(
+            &task,
+            out,
+            self.harness.clone(),
+            self.config.clone(),
+            &pipeline,
+            configuration.as_ref(),
+            under,
+        )
+        .await
+    }
+
+    /// The repository's files of the benchmark run `id`: those it kept, or,
+    /// where it kept none, as launched before `serve` first read them, those
+    /// on the default branch now, which it keeps from then on.
+    async fn pipeline(&self, id: BenchmarkRunId) -> Result<FilesRead> {
+        let reading = "reading the benchmark run's copy of the repository's files";
+        if let Some(kept) = self.benchmark_runs.pipeline(id).context(reading)? {
+            return Ok(kept);
+        }
+        let read = self.repository.read().await?;
+        self.benchmark_runs.keep_pipeline(id, &read)
     }
 
     /// Scores the output of `at`'s trial, the records of scorers a stop

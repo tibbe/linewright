@@ -496,9 +496,10 @@ pub(super) struct NewTaskForm {
 }
 
 impl NewTaskForm {
-    /// The form as it starts, for benchmark `benchmark` of `stage`.
+    /// The form as it starts, for benchmark `benchmark`.
     async fn blank(permit: &Permit<Read>, sources: &Sources, benchmark: &Benchmark) -> NewTaskForm {
-        let runs = actions::capturable_runs(permit, sources, benchmark.stage).await;
+        let runs =
+            actions::capturable_runs(permit, sources, &benchmark.target, &benchmark.name).await;
         NewTaskForm {
             benchmark: InBenchmark::Found(benchmark.name.clone()),
             making: Making::of(NewTaskFields::default()),
@@ -648,13 +649,13 @@ async fn shown(
     }
 }
 
-/// The page of `benchmark`: its heading, its name with its stage under it, and
+/// The page of `benchmark`: its heading, its name with its target under it, and
 /// "Edit" among the screen's buttons, its stream's on the pages `paging` asks
 /// for.
 fn page(benchmark: &Benchmark, paging: Paging, navigation: Navigation) -> Page {
     let heading = Heading {
         icon: Some(CardIcon::Beaker),
-        line: Some(html::escape(&benchmark.stage.to_string())),
+        line: Some(html::escape(&benchmark.target.to_string())),
         ..Heading::named(benchmark.name.as_str())
     };
     Page::new(
@@ -899,7 +900,9 @@ pub(super) async fn benchmark_events(
             ));
             regions.push(("brief-texts", render(&BriefTexts::of(&sources))));
             regions.push(("stage-settings", render(&StageSettings::of(&sources))));
-            let runs = actions::capturable_runs(&permit, &sources, benchmark.stage).await;
+            let runs =
+                actions::capturable_runs(&permit, &sources, &benchmark.target, &benchmark.name)
+                    .await;
             let unrefused =
                 FieldShown::unrefused(&NewTaskField::Run).attributes(NEW_TASK_RUN, Control::Select);
             regions.push((
@@ -1028,7 +1031,8 @@ pub(super) async fn add_task(
         Ok(shown) => shown.benchmark,
         Err(refused) => return form.refused_whole(refused),
     };
-    form.runs = actions::capturable_runs(&reading, &sources, benchmark.stage).await;
+    form.runs =
+        actions::capturable_runs(&reading, &sources, &benchmark.target, &benchmark.name).await;
     let (run, task) = match sent.checked() {
         Ok(checked) => checked,
         Err(refusal) => return form.refused((StatusCode::UNPROCESSABLE_ENTITY, refusal)),

@@ -13,8 +13,9 @@ use linewright_core::actions::{self, Action, AddTaskError, no_such_run};
 use linewright_core::api::Sources;
 use linewright_core::benchmarks::Benchmark;
 use linewright_core::name::Name;
+use linewright_core::pipeline::StageName;
 use linewright_core::runs::RunId;
-use linewright_core::task::{BenchmarkChoice, CaptureError, Criteria, Refusal};
+use linewright_core::task::{BenchmarkChoice, CaptureError, Criteria, Refusal, WHOLE_PIPELINE};
 
 use super::benchmark_page::BenchmarkTab;
 use super::caller::{Asking, Reader};
@@ -29,8 +30,11 @@ pub(super) const DIALOG: &str = "capture";
 /// The run page's offer to capture its run as a task.
 pub(super) struct Offer {
     run: RunId,
-    /// The benchmarks of the run's stage, by name.
+    /// The benchmarks that can take the run, by name.
     benchmarks: Vec<Benchmark>,
+    /// The agent stages the run went through, in the order it first came to
+    /// each.
+    stages: Vec<StageName>,
 }
 
 impl Offer {
@@ -46,7 +50,7 @@ impl Offer {
                 return None;
             }
         };
-        let benchmarks = match actions::benchmarks_of_stage(permit, sources, run.stage()).await {
+        let benchmarks = match actions::benchmarks_taking(permit, sources, run.stages()).await {
             Ok(benchmarks) => benchmarks,
             Err(e) => {
                 warn!(run = %id, error = format!("{e:#}"), "reading the benchmarks failed");
@@ -56,6 +60,7 @@ impl Offer {
         Some(Offer {
             run: *run.id(),
             benchmarks,
+            stages: run.stages().to_vec(),
         })
     }
 
@@ -63,32 +68,34 @@ impl Offer {
     /// draws it outside every region a stream sends.
     pub(super) fn html(self) -> Html {
         html::rendered(&CaptureDialog {
-            form: CaptureForm::blank(self.run, self.benchmarks),
+            form: CaptureForm::blank(self.run, self.benchmarks, &self.stages),
         })
     }
 }
 
-/// The benchmarks of `run`'s stage, by name, none for a run of no such stage
-/// or when they do not read, which is logged.
-async fn benchmarks_of_run(
+/// What the capture of `run` offers: the benchmarks that can take it, by
+/// name, and the agent stages it went through; none for a run that does not
+/// exist, or when they do not read, which is logged.
+async fn offer_of_run(
     permit: &Permit<Read>,
     sources: &Sources,
     run: &RunId,
-) -> Vec<Benchmark> {
-    let stage = match actions::run_stage(permit, sources, *run).await {
-        Ok(Some(stage)) => stage,
-        Ok(None) => return vec![],
+) -> (Vec<Benchmark>, Vec<StageName>) {
+    let stages = match actions::stages_of_run(permit, sources, *run).await {
+        Ok(Some(stages)) => stages,
+        Ok(None) => return (vec![], vec![]),
         Err(e) => {
             warn!(run = %run, error = format!("{e:#}"), "reading the run failed");
-            return vec![];
+            return (vec![], vec![]);
         }
     };
-    actions::benchmarks_of_stage(permit, sources, stage)
+    let benchmarks = actions::benchmarks_taking(permit, sources, &stages)
         .await
         .unwrap_or_else(|e| {
             warn!(run = %run, error = format!("{e:#}"), "reading the benchmarks failed");
             vec![]
-        })
+        });
+    (benchmarks, stages)
 }
 
 /// The capture's dialog, holding its form.
@@ -113,6 +120,9 @@ pub(super) struct CaptureFields {
     /// The new benchmark's name.
     #[serde(default, rename = "new-benchmark")]
     new_benchmark: String,
+    /// The new benchmark's target, as it shows.
+    #[serde(default, rename = "new-benchmark-target")]
+    new_target: String,
     #[serde(flatten)]
     task: TaskFields,
 }
@@ -126,9 +136,11 @@ impl CaptureFields {
     /// that does not hold one.
     fn checked(&self) -> Result<(BenchmarkChoice, Task), FieldRefusals<CaptureField>> {
         let choice = if self.benchmark.is_empty() {
-            making::parse_name(&self.new_benchmark)
-                .map(BenchmarkChoice::New)
-                .map_err(|why| FieldRefusals::of(CaptureField::NewBenchmark, why))
+            let name = making::parse_name(&self.new_benchmark)
+                .map_err(|why| FieldRefusals::of(CaptureField::NewBenchmark, why));
+            let target = making::parse_target(&self.new_target)
+                .map_err(|why| FieldRefusals::of(CaptureField::NewTarget, why));
+            both(name, target).map(|(name, target)| BenchmarkChoice::New { name, target })
         } else {
             self.benchmark
                 .parse()
@@ -149,13 +161,15 @@ pub(super) enum CaptureField {
     Benchmark,
     /// The new benchmark's name.
     NewBenchmark,
+    /// The new benchmark's target.
+    NewTarget,
     Task(TaskField),
 }
 
 impl Field for CaptureField {
     fn required(&self) -> bool {
         match self {
-            CaptureField::Benchmark | CaptureField::NewBenchmark => true,
+            CaptureField::Benchmark | CaptureField::NewBenchmark | CaptureField::NewTarget => true,
             CaptureField::Task(field) => field.required(),
         }
     }
@@ -171,7 +185,7 @@ impl CapturingField for CaptureField {
     fn naming(choice: &BenchmarkChoice) -> Option<CaptureField> {
         Some(match choice {
             BenchmarkChoice::Existing(_) => CaptureField::Benchmark,
-            BenchmarkChoice::New(_) => CaptureField::NewBenchmark,
+            BenchmarkChoice::New { .. } => CaptureField::NewBenchmark,
         })
     }
 }
@@ -187,12 +201,18 @@ pub(super) struct CaptureForm {
     making: Making<CaptureFields>,
     /// The benchmarks it offers, by name, then a new one.
     benchmarks: Vec<Benchmark>,
+    /// The targets it offers a new benchmark, as they show: "Whole
+    /// pipeline", then the agent stages the run went through, in the order
+    /// it first came to each.
+    targets: Vec<String>,
 }
 
 impl CaptureForm {
     /// The form of the capture of `run` as it starts, offering `benchmarks`:
-    /// the first of them chosen, or else a new one, and the name empty.
-    fn blank(run: RunId, benchmarks: Vec<Benchmark>) -> CaptureForm {
+    /// the first of them chosen, or else a new one, and the name empty; and
+    /// for a new one, the whole pipeline and `stages`, the whole pipeline
+    /// chosen.
+    fn blank(run: RunId, benchmarks: Vec<Benchmark>, stages: &[StageName]) -> CaptureForm {
         CaptureForm {
             path: run_path(run),
             making: Making::of(CaptureFields {
@@ -201,12 +221,14 @@ impl CaptureForm {
                     .map(|benchmark| benchmark.id.to_string())
                     .unwrap_or_default(),
                 new_benchmark: String::new(),
+                new_target: WHOLE_PIPELINE.to_owned(),
                 task: TaskFields {
                     name: String::new(),
                     criteria: String::new(),
                 },
             }),
             benchmarks,
+            targets: making::targets_offered(stages),
         }
     }
 
@@ -324,10 +346,12 @@ pub(super) async fn capture(
             path: uri.path().to_string(),
             making: Making::blank(),
             benchmarks: vec![],
+            targets: vec![],
         };
         return form.refused_whole(sent, (StatusCode::NOT_FOUND, no_such_run(&id)));
     };
-    let form = CaptureForm::blank(run, benchmarks_of_run(&reading, &sources, &run).await);
+    let (benchmarks, stages) = offer_of_run(&reading, &sources, &run).await;
+    let form = CaptureForm::blank(run, benchmarks, &stages);
     let permit = match permitted {
         Ok(permit) => permit,
         Err(refused) => return form.refused_whole(sent, refused.into_parts()),
@@ -335,7 +359,7 @@ pub(super) async fn capture(
     match capture_sent(&permit, &sources, &run, &sent).await {
         Ok(captured) => Answer::Made {
             shown: MadeShown::Elsewhere(captured.said(run)),
-            blank: CaptureForm::blank(run, with_made(form.benchmarks, &captured)),
+            blank: CaptureForm::blank(run, with_made(form.benchmarks, &captured), &stages),
         },
         Err(why) => form.refused_as_sent(sent, why),
     }
@@ -408,18 +432,26 @@ impl NotCaptured {
         &self,
         choice: &BenchmarkChoice,
     ) -> (StatusCode, making::Refusal<F>) {
-        let AddTaskError::Capture { error, .. } = &self.0 else {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                making::Refusal::Whole(self.0.said()),
-            );
+        let error = match &self.0 {
+            AddTaskError::NotPolled => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    making::Refusal::Whole(self.0.said()),
+                );
+            }
+            AddTaskError::NoSuchStage(_) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    making::Refusal::Whole(self.0.said()),
+                );
+            }
+            AddTaskError::Capture { error, .. } => error,
         };
         let reason = self.0.said();
         let field = match error {
             CaptureError::Taken { .. } => Some(F::from(TaskField::Name)),
             CaptureError::BenchmarkTaken(_) | CaptureError::NoSuchBenchmark(_) => F::naming(choice),
             CaptureError::NoSuchRun(_)
-            | CaptureError::NotCapturable { .. }
             | CaptureError::NoInput(_)
             | CaptureError::Lacks { .. }
             | CaptureError::OtherStage { .. }
@@ -448,7 +480,7 @@ pub(super) async fn capture_run(
         Ok(kept) => Ok(Captured {
             name,
             benchmark: kept.benchmark,
-            made: matches!(choice, BenchmarkChoice::New(_)),
+            made: matches!(choice, BenchmarkChoice::New { .. }),
         }),
         Err(not) => Err(NotCaptured(not)),
     }

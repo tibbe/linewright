@@ -22,7 +22,7 @@ use crate::benchmarks::{
 use crate::domain::Timestamp;
 use crate::phrase::Status;
 use crate::results::Leak;
-use crate::task::TaskStage;
+use crate::task::Target;
 use crate::trial::{self, scorer};
 
 /// A benchmark run as its screen shows it, with the names `benchmark-run
@@ -31,7 +31,7 @@ use crate::trial::{self, scorer};
 pub struct BenchmarkRunScreen {
     pub id: BenchmarkRunId,
     pub benchmark: BenchmarkOfRun,
-    pub stage: TaskStage,
+    pub target: Target,
     pub launched_at: Timestamp,
     /// When it ended or was cancelled, if it has and that was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,7 +131,7 @@ pub async fn get_benchmark_run(
     let BenchmarkRunAnswer {
         id: _,
         benchmark,
-        stage,
+        target,
         launched_at,
         ended_at,
         shown,
@@ -165,7 +165,7 @@ pub async fn get_benchmark_run(
     Ok(Some(BenchmarkRunScreen {
         id,
         benchmark,
-        stage,
+        target,
         launched_at,
         ended_at,
         shown,

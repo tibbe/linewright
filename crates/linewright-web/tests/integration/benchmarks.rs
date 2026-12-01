@@ -12,7 +12,11 @@ pub(super) const BOARD_TASKS: [i64; 2] = [1, 2];
 /// lines of criteria, and `lanes`, 2, and the empty triage benchmark
 /// `triage-basics`, 2.
 pub(super) async fn with_benchmarks() -> Pages {
-    let pages = Pages::of(view()).await.holding("Ship gh");
+    let pages = Pages::of(view())
+        .await
+        .holding("Ship gh")
+        .with_pipeline()
+        .await;
     let work_dir = pages.path("");
     keep_benchmark(&work_dir, "board", "implement").await;
     keep_benchmark(&work_dir, "triage-basics", "triage").await;
@@ -37,12 +41,12 @@ async fn the_benchmarks_page_shows_a_row_per_benchmark_viewed_from_its_end_in_a_
 
     let html = pages.page("/benchmarks").await;
 
-    assert_eq!(table_cards(&html), [unnamed_card(&[], &["name", "stage"])]);
+    assert_eq!(table_cards(&html), [unnamed_card(&[], &["name", "target"])]);
     let heads: Vec<String> = select(&html, "#benchmarks thead th")
         .into_iter()
         .map(text)
         .collect();
-    assert_eq!(heads, ["Benchmark", "Stage", "Last benchmark run", ""]);
+    assert_eq!(heads, ["Benchmark", "Target", "Last benchmark run", ""]);
     assert_eq!(
         rows(&html, "#benchmarks"),
         [
@@ -94,8 +98,8 @@ async fn the_benchmarks_filters_narrow_the_benchmarks_and_are_carried_in_the_pag
     let pages = with_benchmarks().await;
     keep_benchmark(&pages.path(""), "triage-boards", "triage").await;
 
-    let by_both = pages.page("/benchmarks?name=BOA&stage=triage").await;
-    let unset = pages.page("/benchmarks?name=&stage=").await;
+    let by_both = pages.page("/benchmarks?name=BOA&target=triage").await;
+    let unset = pages.page("/benchmarks?name=&target=").await;
 
     let names = |html: &Html| -> Vec<String> {
         rows(html, "#benchmarks")
@@ -107,21 +111,27 @@ async fn the_benchmarks_filters_narrow_the_benchmarks_and_are_carried_in_the_pag
     assert_eq!(names(&unset), ["board", "triage-basics", "triage-boards"]);
     assert_eq!(
         filters(&by_both),
-        [("name", "BOA".to_string()), ("stage", "triage".to_string())]
+        [
+            ("name", "BOA".to_string()),
+            ("target", "triage".to_string())
+        ]
     );
     assert_eq!(
         events_path(&by_both),
-        Some("/events/benchmarks?name=BOA&stage=triage")
+        Some("/events/benchmarks?name=BOA&target=triage")
     );
     assert_eq!(
         select(&by_both, "form[data-filters]")[0].attr("data-filters"),
         Some("/events/benchmarks")
     );
-    let stages: Vec<String> = select(&unset, "form[data-filters] select[name=stage] option")
+    let targets: Vec<String> = select(&unset, "form[data-filters] select[name=target] option")
         .into_iter()
         .map(text)
         .collect();
-    assert_eq!(stages, ["All stages", "triage", "design", "implement"]);
+    assert_eq!(
+        targets,
+        ["All targets", "Whole pipeline", "implement", "triage"]
+    );
 }
 
 #[test_log::test(tokio::test)]
@@ -132,8 +142,8 @@ async fn the_benchmarks_page_shows_its_benchmarks_25_at_a_time_its_link_carrying
         keep_benchmark(&pages.path(""), &format!("bench-{n:02}"), "implement").await;
     }
 
-    let first = pages.page("/benchmarks?stage=implement").await;
-    let second = pages.page("/benchmarks?stage=implement&page=2").await;
+    let first = pages.page("/benchmarks?target=implement").await;
+    let second = pages.page("/benchmarks?target=implement&page=2").await;
 
     let names = |html: &Html| -> Vec<String> {
         rows(html, "#benchmarks")
@@ -152,27 +162,27 @@ async fn the_benchmarks_page_shows_its_benchmarks_25_at_a_time_its_link_carrying
                 no_link("Previous"),
                 page_link(
                     "1*",
-                    "/benchmarks?stage=implement",
-                    "/events/benchmarks?stage=implement"
+                    "/benchmarks?target=implement",
+                    "/events/benchmarks?target=implement"
                 ),
                 page_link(
                     "2",
-                    "/benchmarks?stage=implement&page=2",
-                    "/events/benchmarks?stage=implement&page=2"
+                    "/benchmarks?target=implement&page=2",
+                    "/events/benchmarks?target=implement&page=2"
                 ),
                 page_link(
                     "Next",
-                    "/benchmarks?stage=implement&page=2",
-                    "/events/benchmarks?stage=implement&page=2"
+                    "/benchmarks?target=implement&page=2",
+                    "/events/benchmarks?target=implement&page=2"
                 ),
             ],
         })
     );
     assert_eq!(
         events_path(&second),
-        Some("/events/benchmarks?stage=implement&page=2")
+        Some("/events/benchmarks?target=implement&page=2")
     );
-    let mut events = stream(&pages, "/events/benchmarks?stage=implement&page=2").await;
+    let mut events = stream(&pages, "/events/benchmarks?target=implement&page=2").await;
     let sent = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
         .await
         .unwrap()
@@ -211,7 +221,7 @@ async fn the_benchmarks_name_filter_is_a_search_with_a_magnifier_at_its_start_ta
 #[test_log::test(tokio::test)]
 async fn the_benchmarks_pages_stream_sends_the_benchmarks_its_filters_keep() {
     let pages = with_benchmarks().await;
-    let mut events = stream(&pages, "/events/benchmarks?stage=triage").await;
+    let mut events = stream(&pages, "/events/benchmarks?target=triage").await;
 
     let event = events.recv().await.unwrap();
 
@@ -244,21 +254,22 @@ async fn suites_and_experiments_are_at_no_address() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_stage_to_filter_on_that_is_not_a_benchmarks_says_so_in_place_of_the_benchmarks() {
+async fn a_target_to_filter_on_that_is_no_target_says_so_in_place_of_the_benchmarks() {
     let pages = with_benchmarks().await;
 
-    let (status, body) = pages.get("/benchmarks?stage=rework").await;
+    let (status, body) = pages.get("/benchmarks?target=end").await;
 
     assert_eq!(status, 400);
     let html = Html::parse_document(&body);
     assert_eq!(
         text(select(&html, "#benchmarks p")[0]),
-        "\"rework\" is not a stage of a benchmark: one of triage, design, implement"
+        "\"end\" is not a stage's name"
     );
 }
 
 #[test_log::test(tokio::test)]
-async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and_stage_on_triage() {
+async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and_target_on_the_whole_pipeline()
+ {
     let pages = with_benchmarks().await;
 
     let html = pages.page("/benchmarks").await;
@@ -294,7 +305,7 @@ async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and
         .into_iter()
         .map(text)
         .collect();
-    assert_eq!(labels, ["Name", "Stage"]);
+    assert_eq!(labels, ["Name", "Target"]);
     for label in select_in(form, "fieldset label") {
         let field = label.attr("for").unwrap();
         assert_eq!(
@@ -303,16 +314,16 @@ async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and
             "{field}"
         );
     }
-    let stages: Vec<&str> = select_in(form, "select[name=stage] option")
+    let targets: Vec<&str> = select_in(form, "select[name=target] option")
         .into_iter()
         .filter_map(|option| option.attr("value"))
         .collect();
-    assert_eq!(stages, ["triage", "design", "implement"]);
+    assert_eq!(targets, ["Whole pipeline", "triage", "implement"]);
     let fragment = Html::parse_fragment(&form.inner_html());
     assert_eq!(
         making_shown(&fragment),
         MakingShown {
-            values: vec![("name", String::new()), ("stage", "triage".into())],
+            values: vec![("name", String::new()), ("target", "Whole pipeline".into())],
             refused: vec![],
             whole: None,
         }
@@ -320,9 +331,9 @@ async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and
     let name = select(&fragment, "input[name=name]")[0];
     assert_eq!(name.attr("required"), Some(""));
     assert_eq!(name.attr("pattern"), Some(r"[\s\S]*\S[\s\S]*"));
-    let stage = select(&fragment, "select[name=stage]")[0];
-    assert_eq!(stage.attr("required"), Some(""));
-    assert_eq!(stage.attr("pattern"), None);
+    let target = select(&fragment, "select[name=target]")[0];
+    assert_eq!(target.attr("required"), Some(""));
+    assert_eq!(target.attr("pattern"), None);
     let hints: Vec<String> = select(&fragment, ".validator-hint")
         .into_iter()
         .map(text)
@@ -354,7 +365,7 @@ async fn making_a_benchmark_answers_the_form_as_it_starts_closing_the_dialog_and
         &pages,
         "/benchmarks",
         &[SAME_ORIGIN],
-        &[("name", "board"), ("stage", "design")],
+        &[("name", "board"), ("target", "Whole pipeline")],
     )
     .await;
 
@@ -363,7 +374,7 @@ async fn making_a_benchmark_answers_the_form_as_it_starts_closing_the_dialog_and
     assert_eq!(
         making_shown(&answer),
         MakingShown {
-            values: vec![("name", String::new()), ("stage", "triage".into())],
+            values: vec![("name", String::new()), ("target", "Whole pipeline".into())],
             refused: vec![],
             whole: None,
         }
@@ -380,19 +391,19 @@ async fn making_a_benchmark_answers_the_form_as_it_starts_closing_the_dialog_and
     };
     assert_eq!(
         rows(&benchmarks, "#benchmarks"),
-        [["board", "design", "", "View"]]
+        [["board", "Whole pipeline", "", "View"]]
     );
 }
 
 /// Each refusal of a field is under it, and one of no field above the buttons.
 #[test_log::test(tokio::test)]
 async fn a_refused_benchmark_answers_the_form_as_sent_with_each_reason_in_its_place() {
-    const NOT_A_STAGE: &str =
-        "\"rework\" is not a stage of a benchmark: one of triage, design, implement";
+    const NOT_A_NAME: &str = "\"end\" is not a stage's name";
+    const NO_SUCH_STAGE: &str = "The pipeline has no agent stage named design.";
     let pages = with_benchmarks().await;
     let cases = [
-        ("", "design", "design", vec![("name", "Required.")]),
-        (" \t ", "design", "design", vec![("name", "Required.")]),
+        ("", "triage", "triage", vec![("name", "Required.")]),
+        (" \t ", "triage", "triage", vec![("name", "Required.")]),
         (
             "\u{200b}",
             "implement",
@@ -401,16 +412,24 @@ async fn a_refused_benchmark_answers_the_form_as_sent_with_each_reason_in_its_pl
         ),
         (
             "board",
-            "design",
-            "design",
+            "triage",
+            "triage",
             vec![("name", "A benchmark named board already exists.")],
         ),
-        ("fresh", "rework", "triage", vec![("stage", NOT_A_STAGE)]),
+        (
+            "board",
+            "design",
+            "",
+            vec![("name", "A benchmark named board already exists.")],
+        ),
+        ("fresh", "design", "", vec![("target", NO_SUCH_STAGE)]),
+        ("fresh", "end", "", vec![("target", NOT_A_NAME)]),
+        ("fresh", "", "", vec![("target", "Required.")]),
         (
             "",
-            "rework",
-            "triage",
-            vec![("name", "Required."), ("stage", NOT_A_STAGE)],
+            "end",
+            "",
+            vec![("name", "Required."), ("target", NOT_A_NAME)],
         ),
     ];
 
@@ -419,7 +438,7 @@ async fn a_refused_benchmark_answers_the_form_as_sent_with_each_reason_in_its_pl
             &pages,
             "/benchmarks",
             &[SAME_ORIGIN],
-            &[("name", name), ("stage", stage)],
+            &[("name", name), ("target", stage)],
         )
         .await;
 
@@ -437,21 +456,22 @@ async fn a_refused_benchmark_answers_the_form_as_sent_with_each_reason_in_its_pl
         assert_eq!(shown.whole, None, "{name:?} {stage:?}");
         assert_eq!(
             shown.values,
-            [("name", name.to_string()), ("stage", kept.to_string())]
+            [("name", name.to_string()), ("target", kept.to_string())]
         );
     }
     let (cross_site, _, cross_site_form) = post_answer(
         &pages,
         "/benchmarks",
         &[CROSS_SITE],
-        &[("name", "fresh"), ("stage", "design")],
+        &[("name", "fresh"), ("target", "triage")],
     )
     .await;
     assert_eq!(cross_site, 403);
     let shown = making_shown(&cross_site_form);
     assert_eq!(
         shown.values,
-        [("name", "fresh".into()), ("stage", "design".into())]
+        [("name", "fresh".into()), ("target", String::new())],
+        "a request refused before it is permitted is offered no stage"
     );
     assert_eq!(shown.refused, []);
     assert!(shown.whole.is_some(), "{}", cross_site_form.html());
@@ -463,6 +483,39 @@ async fn a_refused_benchmark_answers_the_form_as_sent_with_each_reason_in_its_pl
             ["triage-basics", "triage", "", "View"]
         ]
     );
+}
+
+/// Before `serve`'s first poll, a benchmark of a stage is refused, and one
+/// of the whole pipeline is made.
+#[test_log::test(tokio::test)]
+async fn before_the_first_poll_a_benchmark_of_a_stage_is_refused_under_its_target() {
+    let pages = Pages::of(view()).await;
+    pages.served.send_replace(None);
+
+    let (refused, _, form) = post_answer(
+        &pages,
+        "/benchmarks",
+        &[SAME_ORIGIN],
+        &[("name", "board"), ("target", "triage")],
+    )
+    .await;
+    let (made, _, _) = post_answer(
+        &pages,
+        "/benchmarks",
+        &[SAME_ORIGIN],
+        &[("name", "board"), ("target", "Whole pipeline")],
+    )
+    .await;
+
+    assert_eq!(refused, 422);
+    assert_eq!(
+        making_shown(&form).refused,
+        [(
+            "target",
+            "Linewright can't make a benchmark of a stage before its first poll.".to_string()
+        )]
+    );
+    assert_eq!(made, 200);
 }
 
 /// Each of Benchmark's tables has its own page, which its link carries beside
@@ -1139,7 +1192,7 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
             ..sent("", " ", "")
         },
         Case {
-            whole: Some("Run 1 is of design, and board holds tasks of implement."),
+            whole: Some("Run 1 did not go through implement, and board holds tasks of implement."),
             ..sent("1", "gadgets", "Ships gh.\n")
         },
         Case {

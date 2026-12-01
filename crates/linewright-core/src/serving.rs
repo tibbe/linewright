@@ -244,6 +244,7 @@ pub struct Starting {
     environments: Environments,
     trial_environments: Environments,
     linewright_env: LinewrightEnv,
+    trial_linewright_env: LinewrightEnv,
 }
 
 impl Starting {
@@ -269,9 +270,14 @@ impl Starting {
         let sessions = SessionCredentials::new(token()?, &config.secrets, harness)?;
         let environments = environments(config, harness);
         let trial_environments = split_environments(config, harness, true).environments;
+        let variables = Arc::new(std::env::vars_os().collect::<Vec<_>>());
         let linewright_env = LinewrightEnv {
-            variables: Arc::new(std::env::vars_os().collect()),
+            variables: variables.clone(),
             set_by_linewright: variables_set_for_sessions(harness, false),
+        };
+        let trial_linewright_env = LinewrightEnv {
+            variables,
+            set_by_linewright: variables_set_for_sessions(harness, true),
         };
         Ok(Starting {
             program: program.into(),
@@ -282,6 +288,7 @@ impl Starting {
             environments,
             trial_environments,
             linewright_env,
+            trial_linewright_env,
         })
     }
 
@@ -319,8 +326,10 @@ impl Starting {
             ci_grace: config.ci_grace.to_std().unwrap_or_default(),
             bash: self.bash,
             work: self.work,
+            scorer: Arc::new(config.scorer.clone()),
             environments: self.environments,
             trial_environments: self.trial_environments,
+            trial_linewright_env: self.trial_linewright_env,
             merge_method: config.merge_method,
             work_dir,
             database,

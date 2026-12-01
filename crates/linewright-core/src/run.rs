@@ -21,6 +21,7 @@ use crate::engine::{
 };
 use crate::git::CommitId;
 use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
+use crate::input;
 use crate::pipeline::{Action, AgentStage, Files, Inner, Operation, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results;
@@ -39,7 +40,7 @@ use crate::store::operations::{
     self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Unplanned, Write, WriteError, Written,
 };
 use crate::store::{self, Store};
-use crate::work_settings::{SessionSettings, SessionWork};
+use crate::work_settings::{Partial, SessionSettings, SessionWork};
 
 /// What every run shares: the store, the sessions' parts, the record, and
 /// what the sessions' settings and environments are made from.
@@ -55,6 +56,23 @@ pub(crate) struct Shell {
     pub required_label: Option<String>,
     /// Where the records of the runs' sessions are made.
     pub sessions_dir: PathBuf,
+    /// Whether each run records what it is given, at its start and as each
+    /// of its agent stages starts.
+    pub records_input: bool,
+    /// In a trial, the settings of its configuration, over the workers'.
+    pub configuration: Option<Partial>,
+    /// The one stage that each run does, after whose outcome's actions it
+    /// is done, if it does one.
+    pub only: Option<OnlyStage>,
+}
+
+/// The one stage that a trial's run does.
+#[derive(Clone, Debug)]
+pub(crate) struct OnlyStage {
+    pub stage: StageName,
+    /// The copy of the transcript of the session that the stage goes on in,
+    /// where the task holds one.
+    pub session: Option<PathBuf>,
 }
 
 /// Linewright's environment, which a session is given the part of that
@@ -68,7 +86,7 @@ pub struct LinewrightEnv {
 
 impl LinewrightEnv {
     /// What a session whose settings give `session_env` is given.
-    fn given(&self, session_env: &SessionEnv) -> Arc<Given> {
+    pub(crate) fn given(&self, session_env: &SessionEnv) -> Arc<Given> {
         Arc::new(
             session_env
                 .split(self.variables.iter().cloned(), &self.set_by_linewright)
@@ -90,6 +108,9 @@ pub(crate) struct Begun {
 pub(crate) enum Whence {
     /// At its start.
     Start,
+    /// At the agent stage at this position, which it starts with, its
+    /// entry's actions left out: a trial's run of one stage.
+    AtStage(Position),
     /// Where a restart left it in flight, as the record kept it.
     Restart(Restored),
     /// Where it failed, as the record kept it, a person having resumed it.
@@ -107,6 +128,7 @@ pub(crate) enum Whence {
 /// its wait with an outcome.
 enum First {
     Started,
+    AtStage(Position),
     Restarted,
     Resumed,
     /// The wait that came as `visit` ended.
@@ -256,6 +278,7 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
     } = begun;
     let (stage, clone_kept, taken, first) = match whence {
         Whence::Start => (None, None, None, First::Started),
+        Whence::AtStage(position) => (None, None, None, First::AtStage(position)),
         Whence::Restart(Restored {
             stage,
             clone,
@@ -395,6 +418,7 @@ impl Run<'_> {
     async fn go(&mut self, first: First) -> Result<Driven> {
         let mut step = match first {
             First::Started => self.next(Happened::Started)?,
+            First::AtStage(position) => Advance::Work(position),
             First::Restarted => {
                 self.restart().await?;
                 self.next(Happened::Restarted)?
@@ -490,6 +514,7 @@ impl Run<'_> {
                 Advance::Work(position) => {
                     self.state.at = At::Working(position.clone());
                     match self.agent_stage(&position).await? {
+                        StageWent::Done if self.only_at(&position.stage).is_some() => Advance::Done,
                         StageWent::Done => self.next(Happened::ActionsDone)?,
                         StageWent::Failed(reason, tail) => {
                             return self.fail(&reason, tail.as_ref()).await;
@@ -701,7 +726,8 @@ impl Run<'_> {
                 visit
             }
             None => {
-                self.shell
+                let visit = self
+                    .shell
                     .runs
                     .at(
                         self.id(),
@@ -712,7 +738,24 @@ impl Run<'_> {
                         },
                         self.now(),
                     )
-                    .await?
+                    .await?;
+                let session = self
+                    .shell
+                    .runs
+                    .session(self.id(), stage.worker().as_str())
+                    .await?;
+                record_input(
+                    self.shell,
+                    &self.state,
+                    self.branch.as_deref(),
+                    &self.event,
+                    InputAt::Stage {
+                        visit,
+                        session: session.as_ref(),
+                    },
+                )
+                .await;
+                visit
             }
         };
         let worker = stage.worker().as_str();
@@ -728,7 +771,7 @@ impl Run<'_> {
                 worker_settings,
                 files.settings(),
                 &self.shell.operator_env,
-                None,
+                self.shell.configuration.as_ref(),
             )
             .map_err(|problem| anyhow!(problem))?;
         let given = self.shell.linewright_env.given(&resolved.session_env);
@@ -917,11 +960,17 @@ impl Run<'_> {
                 )
             },
         );
-        let mut next = match &earlier {
-            Some(_) => NextTurn::Prompt {
+        let forked = self
+            .only_at(&position.stage)
+            .and_then(|only| only.session.clone());
+        let mut next = match (&earlier, forked) {
+            (Some(_), _) => NextTurn::Prompt {
                 session: SessionRef::Id(session_id.clone()),
             },
-            None => NextTurn::Start,
+            (None, Some(copy)) => NextTurn::Prompt {
+                session: SessionRef::Record(copy),
+            },
+            (None, None) => NextTurn::Start,
         };
         let mut sent_back = 0;
         let mut last_sent: Option<Vec<String>> = None;
@@ -1007,6 +1056,11 @@ impl Run<'_> {
         };
         session::end(sessions, &spec.record, &spec.report, spec.waits.deadline());
         conversed
+    }
+
+    /// The one stage that a trial's run does, where it is `stage`.
+    fn only_at(&self, stage: &StageName) -> Option<&OnlyStage> {
+        self.shell.only.as_ref().filter(|only| only.stage == *stage)
     }
 
     /// What the run holds, as the store shows it now.
@@ -1260,6 +1314,59 @@ impl Run<'_> {
 
 /// Records that the run `run` failed for `reason`, and, on its item,
 /// `item`, says why, with the end of the log that `tail` gives, and adds
+/// When a run records what it is given.
+pub(crate) enum InputAt<'a> {
+    Start,
+    /// As the stage of `visit` starts, going on in the worker's `session`
+    /// where it has one.
+    Stage {
+        visit: Visit,
+        session: Option<&'a WorkerSession>,
+    },
+}
+
+/// Records, where `shell`'s runs record their input, what the run `state`,
+/// on `branch` and started by `event`, is given now, `at` its start or as a
+/// stage starts: for a stage that goes on in its worker's session, with that
+/// session's record up to now. A record that fails is logged: the run goes on
+/// without it.
+pub(crate) async fn record_input(
+    shell: &Shell,
+    state: &RunState,
+    branch: Option<&str>,
+    event: &EventJson,
+    at: InputAt<'_>,
+) {
+    if !shell.records_input {
+        return;
+    }
+    let recorded = async {
+        let wanted = input::Wanted {
+            items: state.held().collect(),
+            branches: std::iter::once(shell.repo.default_branch.clone())
+                .chain(branch.map(str::to_owned))
+                .collect(),
+        };
+        let event = serde_json::to_value(event).context("writing the event as JSON")?;
+        let now = shell.sessions.clock.now();
+        let mut given = input::record(shell.sessions.store.as_ref(), &wanted, now, event).await?;
+        match at {
+            InputAt::Start => shell.runs.record_input(state.id, &given).await,
+            InputAt::Stage { visit, session } => {
+                given.session = session.map(|session| input::SessionUpTo {
+                    worker: session.worker.clone(),
+                    bytes: std::fs::metadata(session.record.join(crate::task::TRANSCRIPT))
+                        .map_or(0, |metadata| metadata.len()),
+                });
+                shell.runs.record_stage_input(state.id, visit, &given).await
+            }
+        }
+    };
+    if let Err(error) = recorded.await {
+        warn!(run = %state.id, error = format!("{error:#}"), "recording what the run is given failed");
+    }
+}
+
 /// `ready-for-human`; then lets go of what it held, `held`.
 pub(crate) async fn fail(
     shell: &Shell,

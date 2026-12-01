@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Act, Permit, Read};
 use linewright_core::actions::{
-    self, AS_IS_KEEPS_ITS_NAME, Action, Missing, REQUIRED, another_named, benchmark_taken,
-    no_tasks, task_taken,
+    self, AS_IS_KEEPS_ITS_NAME, Action, CreateError, Missing, REQUIRED, another_named,
+    benchmark_taken, no_tasks, task_taken,
 };
 use linewright_core::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, CancelRefusal, ConfigurationId,
@@ -20,8 +20,9 @@ use linewright_core::benchmarks::{
 };
 use linewright_core::domain::Timestamp;
 use linewright_core::name::Name;
+use linewright_core::pipeline::StageName;
 use linewright_core::runs::RunId;
-use linewright_core::task::{BenchmarkChoice, CapturedFrom, Criteria, TaskStage};
+use linewright_core::task::{BenchmarkChoice, CapturedFrom, Criteria, Target};
 use linewright_core::work_settings::Effort;
 
 use super::{Context, Tool, id, name, refused};
@@ -34,7 +35,7 @@ pub(super) struct BenchmarkOut {
     id: BenchmarkId,
     #[schemars(with = "String")]
     name: Name,
-    stage: TaskStage,
+    target: Target,
 }
 
 impl From<Benchmark> for BenchmarkOut {
@@ -42,7 +43,7 @@ impl From<Benchmark> for BenchmarkOut {
         BenchmarkOut {
             id: benchmark.id,
             name: benchmark.name,
-            stage: benchmark.stage,
+            target: benchmark.target,
         }
     }
 }
@@ -96,7 +97,7 @@ async fn shown_task(
     }
 }
 
-/// Capture a run as a task, into a benchmark of its stage or a new one.
+/// Capture a run as a task, into a benchmark that can take it or a new one.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct AddTask {
@@ -107,6 +108,9 @@ pub(in crate::mcp) struct AddTask {
     /// The name of a new benchmark to capture it into, without
     /// `benchmark_id`.
     benchmark_name: Option<String>,
+    /// The stage that the new benchmark is of, one that the run went
+    /// through: of the whole pipeline without it.
+    benchmark_stage: Option<StageName>,
     /// The task's name.
     name: String,
     /// What a good result is.
@@ -125,8 +129,16 @@ impl Tool for AddTask {
     async fn run(self, permit: &Permit<Act>, context: &Context<'_>) -> Result<TaskOut, String> {
         let run: RunId = self.run_id.parse()?;
         let choice = match (self.benchmark_id, &self.benchmark_name) {
-            (Some(id), None) => BenchmarkChoice::Existing(benchmark_id(id)?),
-            (None, Some(new)) => BenchmarkChoice::New(name("benchmark_name", new)?),
+            (Some(id), None) if self.benchmark_stage.is_none() => {
+                BenchmarkChoice::Existing(benchmark_id(id)?)
+            }
+            (Some(_), None) => {
+                return Err("Give benchmark_stage only with benchmark_name.".into());
+            }
+            (None, Some(new)) => BenchmarkChoice::New {
+                name: name("benchmark_name", new)?,
+                target: self.benchmark_stage.into(),
+            },
             (Some(_), Some(_)) | (None, None) => {
                 return Err("Give one of benchmark_id and benchmark_name.".into());
             }
@@ -151,8 +163,9 @@ impl Tool for AddTask {
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct CreateBenchmark {
     name: String,
-    /// The stage of its tasks: triage without it.
-    stage: Option<TaskStage>,
+    /// The agent stage of the pipeline that its tasks are of: the whole
+    /// pipeline without it.
+    stage: Option<StageName>,
 }
 
 impl Tool for CreateBenchmark {
@@ -170,11 +183,15 @@ impl Tool for CreateBenchmark {
         context: &Context<'_>,
     ) -> Result<BenchmarkOut, String> {
         let name = name("name", &self.name)?;
-        let stage = self.stage.unwrap_or(TaskStage::Triage);
-        match actions::create_benchmark(permit, context.sources, &name, stage).await {
+        let target = Target::from(self.stage);
+        match actions::create_benchmark(permit, context.sources, &name, &target).await {
             Ok(benchmark) => Ok(benchmark.into()),
-            Err(MakeError::Taken(taken)) => Err(benchmark_taken(&taken)),
-            Err(MakeError::Failed(e)) => Err(format!("{e:#}")),
+            Err(CreateError::Make(MakeError::Failed(e))) => Err(format!("{e:#}")),
+            Err(
+                e @ (CreateError::Make(MakeError::Taken(_))
+                | CreateError::NotPolled
+                | CreateError::NoSuchStage(_)),
+            ) => Err(e.said()),
         }
     }
 }
@@ -314,17 +331,19 @@ impl Tool for RemoveTask {
 #[serde(deny_unknown_fields)]
 struct ConfigurationIn {
     name: String,
-    /// The model its runs use, where it is not the stage's.
+    /// The model of every worker's sessions, where it is not the
+    /// pipeline's.
     model: Option<String>,
-    /// The effort its runs use, where it is not the stage's.
+    /// The effort of every worker's sessions, where it is not the
+    /// pipeline's.
     effort: Option<Effort>,
-    /// How long its sessions may take, such as 6h, where it is not the
-    /// stage's.
+    /// How long every worker's sessions may take, such as 6h, where it is
+    /// not the pipeline's.
     session_timeout: Option<String>,
-    /// The text of each file of the brief it changes, by its path under
-    /// `briefs/`.
+    /// The text of each file of the pipeline it changes, such as
+    /// `pipeline.yaml` or a prompt, by its path under `.linewright/`.
     #[serde(default)]
-    files_of_the_brief: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
 }
 
 /// A benchmark run launched, as a tool returns it.
@@ -377,7 +396,7 @@ impl Tool for RunBenchmark {
                 model: given.model.unwrap_or_default(),
                 effort: given.effort.map(Effort::name).unwrap_or_default().into(),
                 session_timeout: given.session_timeout.unwrap_or_default(),
-                files: given.files_of_the_brief.into_iter().collect(),
+                files: given.files.into_iter().collect(),
             })
             .collect();
         let repetitions = self.repetitions.map_or(1, NonZeroU32::get).to_string();
@@ -406,6 +425,7 @@ impl Tool for RunBenchmark {
             Err(e @ LaunchRefusal::NoSuchBenchmark(_)) => Err(e.to_string()),
             Err(LaunchRefusal::NoTasks(name)) => Err(no_tasks(&name)),
             Err(LaunchRefusal::DuplicateConfiguration(name)) => Err(another_named(&name)),
+            Err(LaunchRefusal::Configuration { errors, .. }) => Err(errors.join(" ")),
             Err(LaunchRefusal::Failed(e)) => Err(format!("{e:#}")),
         }
     }
@@ -496,7 +516,7 @@ pub(super) struct CancelledOut {
     #[schemars(with = "i64")]
     id: BenchmarkRunId,
     benchmark: BenchmarkOfRun,
-    stage: TaskStage,
+    target: Target,
     launched_at: Timestamp,
     /// When it was cancelled, if that was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -521,7 +541,7 @@ impl CancelledOut {
                 id: record.benchmark.id,
                 name: record.benchmark.name,
             },
-            stage: record.benchmark.stage,
+            target: record.benchmark.target,
             launched_at: record.launched_at,
             ended_at: record.state.ended_at(),
             state: Cancelled::Cancelled,

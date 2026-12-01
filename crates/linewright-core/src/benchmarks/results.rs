@@ -337,8 +337,9 @@ mod tests {
         Benchmark, BenchmarkRunId, BenchmarkRunState, RunTask, ScoreFigures, TrialFigures, TrialKey,
     };
     use crate::cost::Usd;
+    use crate::pipeline::StageName;
     use crate::runs::{Ending, OutcomeName};
-    use crate::task::TaskStage;
+    use crate::task::Target;
 
     /// A benchmark run on the tasks `tasks` under `as-is` and `configurations`,
     /// with `trials` and every other trial pending.
@@ -362,7 +363,7 @@ mod tests {
             benchmark: Benchmark {
                 id: "1".parse().unwrap(),
                 name: "board".parse().unwrap(),
-                stage: TaskStage::Design,
+                target: Target::Stage(StageName::new("design").unwrap()),
             },
             launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
             repetitions: repetitions.try_into().unwrap(),

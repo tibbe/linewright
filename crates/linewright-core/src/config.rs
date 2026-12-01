@@ -20,12 +20,12 @@ use crate::layer::{self, Layer};
 use crate::listening::Address;
 use crate::logs::Which;
 use crate::name::Name;
+use crate::pipeline::StageName;
 use crate::prompts;
 use crate::runs::{RepoWorkDir, RunId};
 use crate::secrets;
 use crate::session_env::{PassEnv, SessionEnv, SetEnv};
 use crate::settings_file::{self, Value};
-use crate::task::TaskStage;
 use crate::variable_names::{self, VariableNames};
 use crate::webhook::{self, Webhooks};
 use crate::work_settings::{
@@ -304,12 +304,14 @@ pub enum BenchmarkCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Make the benchmark NAME, of the stage STAGE: triage, design or
-    /// implement, and write its ID.
+    /// Make the benchmark NAME, of STAGE, or of the whole pipeline without
+    /// `--stage`, and write its ID.
     Add {
         /// Kept clean, and refused when it is no name.
         name: Name,
-        stage: TaskStage,
+        /// An agent stage of the pipeline, by its name.
+        #[arg(long)]
+        stage: Option<StageName>,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,

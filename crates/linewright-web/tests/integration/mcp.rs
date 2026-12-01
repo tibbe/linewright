@@ -408,6 +408,7 @@ async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
         [
             "benchmark_id",
             "benchmark_name",
+            "benchmark_stage",
             "criteria",
             "name",
             "run_id"
@@ -435,7 +436,7 @@ async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
     );
     assert_eq!(
         arguments(&tool("list_benchmarks")),
-        ["after", "limit", "name", "stage"]
+        ["after", "limit", "name", "target"]
     );
     assert_eq!(arguments(&tool("get_benchmark")), ["benchmark_id"]);
     assert_eq!(arguments(&tool("get_task")), ["task_id"]);
@@ -496,13 +497,13 @@ async fn a_contributor_makes_a_benchmark_and_gets_it_back_which_is_logged() {
     let made = Mcp::new(&pages, &token)
         .call(
             "create_benchmark",
-            json!({ "name": "gadgets", "stage": "design" }),
+            json!({ "name": "gadgets", "stage": "triage" }),
         )
         .await;
 
     assert_eq!(
         done(&made),
-        json!({ "id": 3, "name": "gadgets", "stage": "design" })
+        json!({ "id": 3, "name": "gadgets", "target": { "stage": "triage" } })
     );
     let logged = log.lines("INFO");
     assert!(
@@ -510,7 +511,7 @@ async fn a_contributor_makes_a_benchmark_and_gets_it_back_which_is_logged() {
             .iter()
             .any(|line| line.contains("Make a benchmark: done")
                 && line.contains(r#"identity="google:cody@example.com""#)
-                && line.contains("benchmark 3 named gadgets of design")),
+                && line.contains("benchmark 3 named gadgets of the stage triage")),
         "{logged:?}"
     );
 }
@@ -735,7 +736,7 @@ async fn a_contributor_renames_a_benchmark_changes_a_task_and_removes_one() {
 
     assert_eq!(
         done(&renamed),
-        json!({ "id": 1, "name": "boards", "stage": "implement" })
+        json!({ "id": 1, "name": "boards", "target": { "stage": "implement" } })
     );
     assert_eq!(
         done(&changed),
@@ -744,7 +745,7 @@ async fn a_contributor_renames_a_benchmark_changes_a_task_and_removes_one() {
             "name": "cols",
             "run": 2,
             "criteria": "Names them.\n",
-            "benchmark": { "id": 1, "name": "boards", "stage": "implement" },
+            "benchmark": { "id": 1, "name": "boards", "target": { "stage": "implement" } },
         })
     );
     assert_eq!(
@@ -805,12 +806,12 @@ async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
             "name": "gadgets",
             "run": 1,
             "criteria": "Ships gh.\n",
-            "benchmark": { "id": 1, "name": IMPLEMENTS, "stage": "implement" },
+            "benchmark": { "id": 1, "name": IMPLEMENTS, "target": { "stage": "implement" } },
         })
     );
     assert_eq!(
         done(&into_new)["benchmark"],
-        json!({ "id": 3, "name": "fresh", "stage": "implement" })
+        json!({ "id": 3, "name": "fresh", "target": "pipeline" })
     );
     assert_eq!(
         refusal(&taken),
@@ -895,7 +896,7 @@ async fn a_contributor_renames_a_configuration_and_cancels_a_benchmark_run() {
     assert_eq!(cancelled["id"], 1);
     assert_eq!(cancelled["state"], "cancelled");
     assert_eq!(cancelled["benchmark"], json!({ "id": 1, "name": "board" }));
-    assert_eq!(cancelled["stage"], "implement");
+    assert_eq!(cancelled["target"], json!({ "stage": "implement" }));
     assert_eq!(cancelled["launched_at"], "2026-11-17T12:00:00Z");
 }
 
