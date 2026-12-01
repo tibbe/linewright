@@ -2,227 +2,191 @@
 
 Linewright works in the repository beside you, as a GitHub user of its own.
 You work with it the way you work with a teammate: through issues, labels,
-comments and pull requests. Everything it does shows on GitHub, and you never
-need anything but GitHub to steer it.
+comments and pull requests. What starts its work and what it does is the
+repository's pipeline, and you start and stop that work on GitHub.
 
 This guide is for everyone who files, decides or reviews work: engineering,
 sales, customer success. The [specs](specs/product.md) say exactly what
 Linewright does; this guide says what you do.
 
-## The labels
+## The pipeline
 
-Labels are how you steer Linewright.
+The pipeline is `.linewright/pipeline.yaml` on the repository's default
+branch, with the prompts and result schemas that it names. It says three
+things:
 
-### Where an issue is
+- **What starts a run**, under `on`: an event on GitHub, such as an issue
+  getting a label, or a schedule.
+- **The stages** that a run goes through, under `stages`. An agent stage is
+  an agent's work on a prompt, which ends with a result, such as `done` or
+  `gave-up`. A wait pauses the run until the checks of its pull request
+  finish, or until GitHub allows its merge. A loop repeats its own stages, up
+  to a number of rounds.
+- **What follows each outcome**, under each stage's `next`: the actions that
+  Linewright does on GitHub, such as commenting or opening a pull request,
+  and the stage that comes next.
 
-An issue carries one of these at a time. It says what the issue needs next.
-Applying one is enough: if an issue carries more than one, Linewright keeps
-the one applied last and removes the rest.
+Which labels start what, what each agent is asked and whether a pull request is
+merged are the pipeline's, and differ from one repository to the next. A change
+to the pipeline is a pull request like any other, and Linewright uses it once it
+is merged. A run keeps the files that it started with to its end.
 
-- `needs-triage`: not yet assessed. Linewright triages it. Apply it to have an
-  issue triaged again, such as with your answer.
-- `needs-info`: its assessment waits on a fact only a person knows. Linewright
-  assigns the people it asks; a comment from anyone but Linewright replies.
-- `ready-for-agent`: decided: an agent could build it, so Linewright builds
-  it. Apply it to have an issue built as it stands; remove it to stop the
-  work.
-- `ready-for-human`: needs a person's decision or action. Answer by applying
-  `ready-for-agent` or `needs-triage`.
+[`examples/pipeline/`](../examples/pipeline/) is a pipeline to start from:
 
-### Other labels
+- An issue labeled `needs-triage` is triaged. Triage asks the people named in
+  `assignees` for what is missing (`needs-info`), hands the issue to a person
+  (`ready-for-human`), or readies it and goes on to design it.
+- A reply to a `needs-info` issue triages it again.
+- An issue labeled `ready-for-agent`, or one with that label that you assign
+  to Linewright, is designed: built as one piece, or cut into issues that are
+  each worked the same way. An issue that also has `linewright:designed` is
+  built without designing it again.
+- A merged pull request that changes `docs/specs/` is designed, and cut into
+  issues that bring the code in step with it.
+- The work becomes a draft pull request. When its checks fail, an agent fixes
+  them, at most two times before the run fails, and once they pass the pull
+  request is marked ready for review.
+- Feedback on the pull request, or a conflict with the default branch, has an
+  agent address it, and the checks are waited for again.
+- Where an agent gives up, it says why in a comment, and labels the item
+  `ready-for-human`.
 
-- `bug`, `enhancement`: the category, in repositories without issue types.
-  Change it if triage got it wrong.
-- The required label (such as `linewright`): Linewright can be configured to
-  start work only on issues and pull requests that carry a label of your
-  choosing, so you can adopt it a little at a time. Where it is, apply that
-  label to let Linewright start on an item. Removing it keeps Linewright from
-  starting more on the item; work in flight goes on.
-- `linewright:designed`: Linewright's mark on an issue it has designed, and
-  cut into tickets where it needed cutting. A merged spec change carrying it,
-  or `linewright:spec-processed` from an earlier release, counts as taken up
-  already.
-- `linewright:stalled`: Linewright handed the issue or pull request back
-  because the work failed, such as a session that timed out or checks still
-  failing after the fix attempts, rather than over a question. Fix what
-  failed, or have Linewright try again: label the issue `ready-for-agent`, or
-  assign Linewright to the pull request. Linewright removes the label when it
-  takes the item on again.
+`lw validate` checks the pipeline in `.linewright/` as `serve` would, without
+`serve` or the network. Run it before you merge a change to it, or in the
+repository's CI: it prints each problem with its file and fails if it finds
+any.
 
-Don't label an issue `ready-for-agent` before it is clear what to build: an
-issue labeled that way is built as it stands, without triage. A new report
-gets `needs-triage`, and triage applies `ready-for-agent` once the issue is
-clear.
+## What starts a run
 
-Besides labels, assigning and pull requests say where an issue is. An issue
-assigned to Linewright is one it is working on, and an issue with an open
-pull request that closes it is in review. Linewright's pull requests carry no
-such label: Linewright works one while it is assigned to it.
+A run starts when something happens on GitHub that an entry of the pipeline's
+`on` names, such as `workitem.labeled` with the label `ready-for-agent`. The
+first entry that fits starts the run, and no other.
 
-## Reporting an issue
+- **Only what happens.** What is already there when Linewright first sees the
+  repository starts nothing: an issue that already has a label starts a run only
+  when it gets the label again. A label added and removed before Linewright
+  reads the issue starts nothing.
+- **Linewright's own changes** start no run, such as a label that a run adds,
+  but for a merge: a pull request that a run merges is `pr.merged` like any
+  other. An issue that a run files is opened with its labels, and those can
+  start runs.
+- **The required label.** Where whoever runs Linewright set `require-label`, an
+  event starts a run on an item only while the item has that label. A run that
+  started goes on without it, and a run without an item starts either way.
+- **A blocked issue.** No run starts on an issue while an open issue blocks
+  it. The event waits, and starts the run once the last blocking issue is
+  closed.
+- **One run at a time.** An issue or a pull request has at most one run in
+  flight. A run holds its item and the pull request it opens. An event on an
+  item whose run is working waits until that run ends or comes to a wait.
+  An event that would start a run on an item whose run waits cancels the
+  waiting run and starts the new one: feedback on a pull request whose checks
+  are being waited for starts the stage for feedback.
+- **Runs without an item.** A schedule, or a workflow run completing, starts
+  a run that has no item, such as one that files issues for a weekly sweep.
 
-For a bug a customer hit, or anything else that should change.
+## Assignment
 
-1. File the issue with the `needs-triage` label, which asks Linewright to
-   triage it. An issue template can apply the label for you.
-2. Linewright assigns itself and triages it: it reads the issue, the code and
-   the spec, and tries to reproduce a bug. It comments with what it found and
-   labels the issue with what happens next. It leaves alone an issue someone
-   else is assigned to, one an open issue blocks and one an open pull request
-   closes.
-3. If it labels the issue `needs-info`, it has asked you something: it
-   assigns the people it asks, usually you, names them all in its comment,
-   and unassigns itself. Someone GitHub won't let it assign, such as a person
-   without access to the repository, is named but not assigned. Reply in the
-   thread: a comment from anyone but Linewright puts the issue back to
-   `needs-triage`, and Linewright unassigns the people it assigned for the
-   question, leaving anyone someone else assigned, and triages the issue
-   again, claiming it as before.
-4. If it labels the issue `ready-for-agent`, its comment is the brief an agent
-   builds from. It stays assigned, and the work starts on its own.
-5. If it labels the issue `ready-for-human`, the maintainer decides, and its
-   comment is its recommendation. It unassigns itself. You don't need to do
-   anything.
+Linewright assigns itself to an item for as long as a run holds it, beside
+anyone else assigned. An item assigned to Linewright is one it is working on,
+or whose run waits, such as for checks.
 
-To stop a triage, unassign Linewright, remove `needs-triage` or close the
-issue. Once unassigned, Linewright leaves the issue until `needs-triage`, or
-the required label, is applied again, or until you assign it again.
+Assigning Linewright to an open issue yourself is an event,
+`workitem.assigned`, which starts a run where the pipeline has an entry for
+it.
 
-Issues Linewright files itself, such as an automation's, are triaged the same
-way when they carry `needs-triage`.
+## Stopping a run
 
-Linewright never closes an issue you filed. A duplicate, or something that
-already works, goes to the maintainer.
+Stop a run on GitHub, in one of these ways:
 
-## Deciding an issue
+- close the run's item;
+- merge or close the run's pull request;
+- unassign Linewright from the run's item or from its pull request.
 
-For the maintainer, on a `ready-for-human` issue. Linewright's comment says
-what it needs: a decision from triage, or why it could not design or finish
-the issue.
+Linewright cancels the run. Where it was doing the actions of an outcome,
+such as pushing and opening a pull request, it finishes those first, and
+does nothing more after them.
 
-1. Answer in the thread, if there is something to say.
-2. Apply a label: `ready-for-agent` to have it built as you decided, or
-   `needs-triage` to have it triaged again with your answer. Answer first:
-   the label starts the run, and the run reads the thread as it is then.
+## When a run fails
 
-A comment alone starts nothing on a `ready-for-human` issue: the label is your
-decision.
+A run fails when it cannot go on: an agent's session times out or ends
+without a result Linewright can use, a wait passes its deadline, a loop runs
+out of rounds, or a write to GitHub fails. Linewright then comments on the
+item, "The run failed:" and why, with the end of the session's log where
+there is one, and labels the item `ready-for-human`.
 
-To give Linewright an issue directly, without triage, label it
-`ready-for-agent`. Linewright assigns itself and builds it. It leaves alone an
-issue someone else is assigned to, one an open issue blocks and one an open
-pull request closes. To have it build one of those, assign it.
+A failed run is not lost: Linewright keeps its clone, with the work that was
+not pushed, its agents' sessions and the stages that it went through. Once
+you have fixed what failed, such as a permission of Linewright's token or a
+check that hangs, do one of these:
 
-Linewright designs an issue before it builds it, and posts the design as a
-comment on the issue. To have it designed again, say what you want in the
-thread and remove `linewright:designed` from the issue. An issue Linewright
-hands back is designed again when you label it `ready-for-agent`, but a
-ticket keeps the design of the issue it was cut from: remove
-`linewright:designed` too to have it designed again.
+- **Resume it**, with "Resume" on its Run screen, or `lw resume ID`. It is
+  the same run: it starts again at the stage where it failed, without
+  repeating the stages before it. An agent goes on in its session with its
+  full timeout again, a wait gets its full deadline, and where the run failed
+  at an action, Linewright does the actions that were not done.
+- **Discard it**, with "Discard" on its Run screen, or `lw discard ID`.
+  Linewright removes its clone and its unpushed work, and it can no longer
+  be resumed. Closing its item discards it too.
+- **Start over.** An event can still start a new run on the item, such as
+  labeling it again. While the new run holds the item, the failed one cannot
+  be resumed.
 
-Linewright cuts an issue too big for one agent to build well into tickets.
-The tickets are the issue's sub-issues, and the
-design comment lists them in the order they are worked. The issue becomes
-their tracking issue: it loses `ready-for-agent`, is not built itself, and
-closes once every sub-issue is closed. To have it designed again, say what you
-want in the thread, remove `linewright:designed` from it, then label it
-`ready-for-agent`. Linewright closes the pull requests it opened for its
-tickets and its tickets that are still open as not planned, removes its
-tickets from the issue's sub-issues, and designs the issue again. Sub-issues
-and pull requests you added stay as they are.
+Linewright removes `ready-for-human` from an item when a run starts on it,
+or is resumed on it.
 
-## Assigning Linewright
+## Following the work
 
-Assigning Linewright to an issue asks it to work the issue now: whoever else
-is assigned, whether or not the issue carries the required label, and also
-after Linewright was unassigned from it. What it does depends on the label:
+### Board
 
-- `needs-triage`: it triages the issue.
-- `ready-for-agent`: it builds it.
-- Either, while an open issue blocks it or an open pull request closes it:
-  it stays assigned and starts once it can. `lw status` shows what it waits
-  for.
-- `needs-info`, `ready-for-human` or no status label: there is nothing for it
-  to do yet. It unassigns itself and comments saying what the issue needs
-  first: `ready-for-agent` to have it built, or `needs-triage` to have it
-  assessed. Apply one and assign it again.
+Board, the web UI's first screen, shows each item that a run has held, that a
+run filed, or on which an event waits to start a run. Each has a card in the
+column of its status, the first of these that fits it, in this order: Done,
+Working, Needs a person, In review, Ready. The columns are:
 
-## Changing the spec
+- **Needs a person**: the item has the `ready-for-human` label, or its last
+  run failed. The screen's title counts these cards.
+- **Ready**: an event waits to start a run on it, such as while an open
+  issue blocks it, a hold is in force, or the working runs are at
+  `max-runs`.
+- **Working**: a run is working on it. The card says the stage that the run
+  is at and for how long, such as "implement · 12m".
+- **In review**: it is an open pull request, an open pull request closes it,
+  or its run waits.
+- **Done**: it is closed or merged.
 
-For engineering. The spec in `docs/specs/` is what Linewright builds from, so
-changing it is how you build.
+An issue whose sub-issues have cards heads a lane of them, with how many of
+its sub-issues are closed. Filter the board by a person to see the work they
+opened, are assigned to or review.
 
-1. Open a pull request that changes the spec, and merge it once it says what
-   you want.
-2. Linewright takes up your merged pull request by opening its issue,
-   "Spec change: " and the pull request's title, linking the pull request
-   and labeled `ready-for-agent`. From then on the work is that issue's, and
-   goes as any issue's does: Linewright designs it from the spec change and
-   its spec diff, and builds it as it is or cuts it into tickets, issues
-   small enough for one agent to build well, worked in order of what blocks
-   what.
-3. Each ticket becomes a pull request. The issue closes when every ticket is
-   closed.
+Item, reached from a card's title, shows where one item stands, what
+Linewright waits for before it acts on it next, the items it relates to and
+its runs. `lw explain N` says the same on the command line, with the failed
+run that `lw resume` can resume.
 
-Linewright takes up a spec change once, within the lookback window
-(`spec-lookback`) and, where it needs the required label, one carrying it.
-Code that already matches the spec leaves nothing to build: Linewright says
-why on the issue and closes it. To steer the work, steer the issue. Assigning
-Linewright to a merged spec change it has not taken up has it open the issue,
-also for one outside the lookback window or without the required label, and
-then it unassigns itself.
+### Runs
 
-Agents never change the spec. Where a ticket needs a spec change, Linewright
-files a `ready-for-human` issue saying what is missing.
+Runs lists every run, newest first, and keeps those that held an item, went
+through a stage or started since a time. Run shows one: why it failed, if it
+did, and its stages, a row each time the run came to an agent stage or a wait,
+so a stage that a loop repeated has a row for each round, with each stage's
+outcome and the issues and pull requests that its actions made. Under them are
+the agents' transcripts, which follow a run in flight. From Run, a person who
+may act resumes or discards a failed run, or captures a run as a task of a
+benchmark.
 
 ## Reviewing Linewright's pull requests
 
-A pull request stays a draft until its CI passes, so you are only asked to
-review green ones. Linewright fixes failing CI itself.
+Review its pull requests as you would anyone's, by commenting or reviewing.
+What follows your feedback is the pipeline's: in the pipeline to start from,
+your feedback starts a rework, whose agent makes the change, replies in your
+threads and asks you to review again. You can push commits to its branch; a
+push from Linewright never removes them.
 
-- **Ask for a change** by commenting or reviewing, as you would with anyone.
-  Linewright makes the change, replies in your thread and asks you to review
-  again. It leaves your threads for you to resolve.
-- **Merge it** with whichever method you like; Linewright keeps the branch
-  mergeable by each one your repository allows. With auto-merge on, Linewright
-  merges green pull requests itself, but waits for your approval on any you
-  commented on.
-- **Reject it** by closing it. Linewright takes that as no, and labels the
-  issue `ready-for-human`.
-- **Pause it** by unassigning Linewright from the pull request. Linewright
-  stops any run on it and leaves it as it is. Assign Linewright again to let
-  it carry on: it addresses the comments, reviews, pushes and CI that came in
-  meanwhile, with fresh attempts at fixing CI and merging.
-- When Linewright cannot get CI green or cannot merge it, it unassigns itself
-  and comments why. Assign it again to have it try again.
-
-You can push commits to its branch; Linewright keeps them. When Linewright
-stops or hands the pull request back part way through its work, it pushes the
-work so far to the branch, with what the agent left uncommitted as one commit
-titled "Unfinished work, kept when its run stopped". Its next run on the pull
-request folds that commit into its own. A pull request
-closes the issues it names with `Closes #N`. Edit those out and the issue is
-no longer handled by that pull request, so Linewright works on it again.
-
-## Stopping work on an issue
-
-Change or remove its label, unassign Linewright or close the issue. Linewright
-stops a run on the issue when the label no longer asks for that run's work.
-Relabeling the issue `ready-for-human` stops any run, and relabeling it
-`ready-for-agent` stops a triage run. When the label asks for none of
-Linewright's work, Linewright also unassigns itself. Once unassigned, by you
-or by itself, Linewright leaves the issue until `ready-for-agent`, or the
-required label, is applied again, or until you assign it again.
-
-An issue reopened after its pull request merged is worked again while
-Linewright is still assigned to it, without applying the label again.
-
-Before a pull request exists, Linewright pushes the work so far to the
-issue's branch when it stops or hands the issue back, and its comment names
-the branch, so you can see what it tried. What the agent left uncommitted is
-there as one commit titled "Unfinished work, kept when its run stopped". The
-next run continues from the branch and folds that commit into its own; delete
-the branch to have it start over. Closing the issue deletes it.
+Merge the pull request with whichever method you like, or close it to stop
+its run. Where the pipeline merges pull requests itself, Linewright's account
+must not be able to bypass the default branch's rules, so that the reviews
+that they require still hold.
 
 ## Following Linewright in a browser
 
@@ -239,9 +203,18 @@ claude.ai cannot.
 
 ## Recurring work
 
-For engineering. An automation is a Markdown file anywhere under
-`.linewright/automations/`, named by its path there, such as `team/weekly.md`,
-that tells an agent what to do on a schedule, such as filing an issue for each
-bug fixed last week without a regression test. The issues it files say which
-automation filed them, and are worked like any others. See
-[Automations](specs/automations.md).
+For engineering. An entry of `on` can name a schedule, a cron expression in
+UTC, or `workflow-run.completed`, filtered by `workflows`, `branches` and
+`conclusions`. Its run has no item: it can file issues, which are worked like
+any others. For example, this entry has an agent look every Monday for bugs
+fixed without a regression test:
+
+```yaml
+on:
+  - schedule: "0 6 * * 1"
+    then: missing-regression-tests
+```
+
+A time of a schedule that passed while Linewright was not running starts one
+run when it runs again. See [Pipeline](specs/pipeline.md) and
+[Store](specs/store.md) for every event, action and wait a pipeline can use.

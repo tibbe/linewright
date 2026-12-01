@@ -36,12 +36,6 @@ Keep the specs in step with user-visible behavior changes. Changes to specs
 require human approval. In an interactive session, a spec change ends at its
 PR: Linewright implements it once it is merged.
 
-## Briefs
-
-The briefs are Linewright's wording to its agents: the skills, the prompts,
-what it fills into them, and the result schemas. They are in
-`crates/linewright-core/briefs/`.
-
 ## Ownership
 
 This codebase is yours: what it's for and how it's built are your call, and
@@ -84,7 +78,7 @@ Before working in one of these areas, read its guide:
 
 - [Commits](./docs/commits.md)
 - [Pull requests](./docs/pull-requests.md)
-- [Tuning the briefs](./docs/tuning-briefs.md)
+- [Tuning a pipeline](./docs/tuning-a-pipeline.md)
 - [Releasing](./docs/releasing.md)
 - [Deploying Linewright on this repository](./deploy/README.md): its image is
   what Linewright's own sessions run in, so a tool they need goes there
