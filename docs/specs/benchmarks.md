@@ -1,35 +1,36 @@
 # Benchmarks
 
-How well a stage works depends on its brief, its settings and its model. A
-change to one of them can help some work and harm other work, and it can
-change what the work costs. Benchmarks let a maintainer try a change on work
-that the stage has already done, before the change reaches new work, and see
-whether it helps and what it costs.
+How well a pipeline works depends on its stages, their prompts, their
+settings and their models. A change to one of them can help some work and
+harm other work, and it can change what the work costs. Benchmarks let a
+maintainer try a change on work that Linewright has already done, before the
+change reaches new work, and see whether it helps and what it costs.
 
 For example, a maintainer finds that the design of #812 cut the work badly.
-They capture the run as a task, with what a good design would have done. They
-then try a change to the brief of the design stage, and see whether it fixes
-#812 without harm to their other design tasks, and what it costs.
+They capture the design stage of that run as a task, with what a good design
+would have done. They then try a change to the prompt of the design stage,
+and see whether it fixes #812 without harm to their other design tasks, and
+what it costs.
 
 ## User Stories
 
-1. As a maintainer, I want to capture a run of a stage from its screen, so
-   that I can run that stage on the same input again.
+1. As a maintainer, I want to capture a run, or one stage of it, from its
+   screen, so that I can run it on the same input again.
 2. As a maintainer, I want a task to hold only what its run was given and
-   nothing from after it started, so that the stage run on it again has
-   nothing that shows how the work turned out.
+   nothing from after it started, so that a trial of it has nothing that
+   shows how the work turned out.
 3. As a maintainer, I want a task to stay usable as Linewright changes, so that
-   tasks captured long ago still measure the stage as it is today.
+   tasks captured long ago still measure the pipeline as it is today.
 4. As a maintainer, I want to say what a good result is as I capture a task, so
    that results can be scored against it.
 5. As an agent, I want to capture a task from the command line, so that I can
    build tasks without the UI.
-6. As a maintainer, I want to run a task's stage again with a setting or its
-   brief changed, so that I see what the change does to real work.
+6. As a maintainer, I want to run a task again with a setting, a prompt or
+   the pipeline changed, so that I see what the change does to real work.
 7. As a maintainer, I want Linewright to write nothing to GitHub in a trial,
    so that I can try a change without touching the repository.
 8. As an agent, I want a trial's output as plain files, so that I can read
-   it, score it and change the briefs.
+   it, score it and change the prompts.
 9. As a maintainer, I want the `gh` of a trial's session kept from the task's
     repository on GitHub, so that the session cannot read how the work turned
     out.
@@ -40,8 +41,8 @@ then try a change to the brief of the design stage, and see whether it fixes
     the work turned out, so that I do not trust that trial.
 12. As a maintainer, I want a trial to say what it cost, so that I can compare
     two changes by their cost and not only by their results.
-13. As a maintainer, I want to keep tasks of a stage together in a benchmark, so
-    that I can run them together.
+13. As a maintainer, I want to keep tasks of one target together in a
+    benchmark, so that I can run them together.
 14. As a maintainer, I want to run a benchmark under several configurations in
     the UI and see their results side by side, so that I can tell which
     change helps across real work.
@@ -54,6 +55,8 @@ then try a change to the brief of the design stage, and see whether it fixes
     apart at a glance.
 18. As a maintainer, I want to change a task's name and criteria after I
     capture it, so that its later benchmark runs score against what I mean.
+19. As a maintainer, I want to see what each stage of a trial cost, so that I
+    know where a pipeline's cost goes.
 
 ## Names and IDs
 
@@ -89,27 +92,28 @@ and an ID, which Linewright gives it
 
 ## Tasks
 
-A task holds the input of one run: the items, the repository and the
-repository's properties, as they were when the run started. It also holds
-what a good result is.
+A task holds what a run, or one stage of a run, was given: the items, what
+started the run, the repository and the repository's properties, as they were
+then. It also holds what a good result is.
 
-| Part         | Holds                                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| stage        | the run's stage                                                                                                                                               |
-| item         | the item the run worked on                                                                                                                                    |
-| start        | when Linewright decided to start the run                                                                                                                      |
-| items        | the items from which Linewright fills the prompt of the stage ([Contract](runs.md#contract)), each with the comments written before the start |
-| repository   | the default branch's head at the start and, for a run on a branch that held earlier work, the branch's head, with their history, which holds the spec change's commits |
-| properties   | the repository's properties ([The repository's properties](repository.md#the-repositorys-properties)) |
-| criteria     | what a good result is, in the capturer's words |
-| run          | the ID of the run it was captured from                                                                                                                        |
-| name         | the task's name ([Names and IDs](#names-and-ids))                                                                                                            |
+| Part       | Holds                                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| target     | the stage that the task is of, by its name, or the whole pipeline                                                                     |
+| start      | when the run started or, for a task of a stage, when the stage started                                                                |
+| items      | the items from which Linewright fills `{{item}}` ([Contract](runs.md#contract)), each with the comments, reviews and threads that it had before the start |
+| event      | what started the run, from which Linewright fills `{{event}}`                                                                         |
+| session    | for a task of a stage that went on in a session of its worker, the record of that session up to the stage                             |
+| repository | the default branch's head at the start and, where the run's branch held earlier work, the branch's head, with their history           |
+| properties | the repository's properties ([The repository's properties](repository.md#the-repositorys-properties))                                |
+| criteria   | what a good result is, in the capturer's words                                                                                        |
+| run        | the ID of the run it was captured from                                                                                                |
+| name       | the task's name ([Names and IDs](#names-and-ids))                                                                                     |
 
-- **The stage.** A task is a task of its stage: the stage is run on it again
-  whatever Linewright would now decide to start on its item.
-- **As GitHub and git give it.** Linewright keeps the items and the
-  properties as GitHub's API gives them, and the commits as git gives them. A
-  change to how Linewright reads them then leaves the task usable.
+- **The target.** A trial of a task of a stage runs that stage, also where
+  the pipeline of the trial starts another stage on the task's event.
+- **As GitHub and git give it.** Linewright keeps the items, the event and
+  the properties as GitHub's API gives them, and the commits as git gives
+  them. A change to how Linewright reads them then leaves the task usable.
 - **The repository.** A bare git repository in the task.
 - **The criteria.** Criteria that hold only white space are no criteria.
 - **A directory.** A task is a directory. It holds each part of the task other
@@ -117,20 +121,24 @@ what a good result is.
 
 ## Recording a run's input
 
-Each triage, design and implement run records its input at its start, as
-GitHub gave it then: the items, the properties and the heads of its branches.
-Linewright keeps the record for as long as it keeps the run
-([Runs](runs.md#ending)).
+Each run records what it is given, as GitHub gave it then: at its start, and
+again as each of its agent stages starts. The record holds the items, the
+event, the properties and the heads of the run's branches. Linewright keeps
+the record for as long as it keeps the run ([Runs](runs.md#ending)).
 
 ## Capturing
 
-Capturing a triage, design or implement run that recorded its input writes a
-task of it, whatever its outcome.
+Capturing a run writes a task of it, whatever its outcome. The benchmark that
+the task goes into says what is captured: the whole run, or one of its
+stages.
 
 - **Where.** In `tasks/` under the work directory, in a directory named for the
   task's ID.
-- **Into a benchmark.** A capture puts the task into a benchmark of the run's
-  stage ([Benchmarks](#benchmarks-1)).
+- **Into a benchmark.** A capture puts the task into a benchmark, with that
+  benchmark's target ([Benchmarks](#benchmarks-1)).
+- **A stage.** A benchmark of a stage takes a run that went through that
+  stage. Where the run went through it more than once, as in a loop, the task
+  is of the first time.
 - **From the UI.** [Run](runs.md#run) and [New task](#new-task).
 - **From the command line.**
   `lw capture ID --benchmark BENCHMARK --name NAME --criteria FILE`, where
@@ -152,7 +160,7 @@ task of it, whatever its outcome.
   | Refusal                                              | Message                                                       |
   | ---------------------------------------------------- | ------------------------------------------------------------- |
   | a name that another task of the benchmark has        | "A task named NAME already exists in BENCHMARK."              |
-  | a run of a stage other than the benchmark's          | "Run ID is of STAGE, and BENCHMARK holds tasks of STAGE."     |
+  | a run that did not go through the benchmark's stage  | "Run ID did not go through STAGE, and BENCHMARK holds tasks of STAGE." |
   | a run that recorded no input                         | "Run ID recorded no input."                                   |
   | a run whose record lacks a part                      | "The record of run ID lacks PART."                            |
   | a run that does not exist                            | "No such run ID."                                             |
@@ -160,12 +168,13 @@ task of it, whatever its outcome.
 
 ## Benchmarks
 
-A benchmark is a named set of tasks of one stage. A maintainer makes a benchmark
-in the UI, captures runs of its stage into it and runs benchmark runs on it.
+A benchmark is a named set of tasks of one target. A maintainer makes a
+benchmark in the UI, captures runs into it and runs benchmark runs on it.
 
 - **The name.** Given as the benchmark is made
   ([Names and IDs](#names-and-ids)).
-- **The stage.** Triage, design or implement, given as the benchmark is made.
+- **The target.** An agent stage of the pipeline, by its name, or the whole
+  pipeline, given as the benchmark is made.
 - **One benchmark for each task.** A task belongs to the benchmark it was
   captured into. A run captured into two benchmarks gives two tasks, each with
   its own criteria.
@@ -177,11 +186,26 @@ in the UI, captures runs of its stage into it and runs benchmark runs on it.
 
 ## Trials
 
-A trial runs the task's stage on the task as `serve` runs the stage.
-Linewright reads from the task and writes to the trial's output, in place of
-GitHub.
+A trial runs the task's target on the task as `serve` would: one stage, or
+the whole pipeline. Linewright reads from the task and writes to the trial's
+output, in place of GitHub.
 
-- **Labels.** For a trial, each of Linewright's labels is present.
+- **A trial of a stage** runs that stage, and ends with the stage's result
+  and the actions of its outcome. Where the task holds a session, the stage
+  goes on in a copy of it.
+- **A trial of the whole pipeline** starts where the pipeline's `on` sends
+  the task's event ([What starts a run](pipeline.md#what-starts-a-run)). It
+  ends when its run ends or comes to a wait. No check runs in a trial, and
+  nobody reviews.
+- **What a later stage is given.** In a trial of the whole pipeline, a later
+  stage is given the task's items with what the trial has written to them.
+- **The pipeline of a trial.** The repository's files as a run would use them
+  ([Linewright's files](repository.md#linewrights-files)), from the default
+  branch as it is when the benchmark run starts, with the files of the trial's
+  configuration in place of theirs ([Configurations](#configurations)). So
+  every trial of a benchmark run that has the same configuration has the same
+  pipeline.
+- **Labels.** In a trial, the repository has every label.
 - **The environment.** A trial builds its environment from the head of the
   task's default branch. A later trial from the same head uses that
   environment, unless the setup command, or a variable that it runs with, has
@@ -191,43 +215,60 @@ GitHub.
 - **Old environments.** As a trial starts, it removes each environment of a
   trial that is older than `setup.max-age` and that no trial is using.
 - **A failed build.** A build that fails ends the trial before its run.
-- **The clone of a session.** Its `origin` is a copy of the task's
-  repository.
+- **The clone of a trial.** Its `origin` is a copy of the task's repository.
 - **What GitHub decides.** In a trial, each write succeeds as a write that
   GitHub allows, such as an assignment.
 - **Where Linewright keeps the run.** Linewright keeps the run of a trial in
   the trial's output only. The run records no input: its input is the task.
 - **`max-runs`.** `serve` does not count the run of a trial toward
   `max-runs`.
-- **A task that Linewright cannot run.** Linewright refuses a task that
-  lacks a part, or that holds a part that it cannot read.
-  The refusal names the part.
-- **A file with an error.** Linewright refuses a task when a file on its
-  default branch would hold the run under `serve`
-  ([Linewright's files](repository.md#linewrights-files)). The refusal names
-  the file and the error.
+- **A task that Linewright cannot run.** Linewright refuses a task that lacks a
+  part, or that holds a part that it cannot read. It refuses a task of a stage
+  that the trial's pipeline does not have, and a task of the whole pipeline
+  whose event fits no entry of that pipeline's `on`. The trial then has no score
+  ([A trial without a score](#benchmark-runs)), and its reason is one of these:
+
+  | The task | Why |
+  | --- | --- |
+  | lacks a part | "it has no PART", where PART is the part's name in [Tasks](#tasks) |
+  | holds a part that Linewright cannot read | "its PART cannot be read: ERROR", where ERROR is what the file system or the parser gives |
+  | is of a stage that the pipeline does not have | "the pipeline has no agent stage named `NAME`", where NAME is the target |
+  | is of the whole pipeline, and its event fits no entry of `on` | "its event, `EVENT`, fits no entry of the pipeline's `on`", where EVENT is the event's name ([Events](store.md#events)) |
+  | has items that lack the item that its event is about | "its items lack the task's item N", where N is the item's number |
+  | has a repository without the default branch | "its repository lacks the default branch NAME" |
+  | is of a trial whose pipeline Linewright cannot use ([Linewright's files](repository.md#linewrights-files)) | "Linewright cannot use the trial's pipeline: PROBLEMS", where PROBLEMS is each problem as "FILE: PROBLEM" ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)), joined by "; " |
 
 ## Configurations
 
-A configuration is what a trial changes: files of the brief and settings of
-the sessions of its run. A configuration overrides every other layer, flags
-included. Each file or setting that it does not hold comes from the other
-layers.
+A configuration is what a trial changes: files of the repository's
+`.linewright/`, and settings of the sessions of its run. A configuration
+overrides every other layer, flags included. Each file or setting that it
+does not hold is as it is for a run.
 
 - **From the command line.** The directory of a configuration, CONFIG, has
-  the same layout as a repository's `.linewright/`: the settings in
-  `config.yaml` and the files of the brief in `briefs/`.
-- **Files of the brief.** A configuration can hold each file that a layer of
-  the brief can hold ([Briefs](operation.md#briefs)).
+  the same layout as a repository's `.linewright/`: the pipeline in
+  `pipeline.yaml`, the prompts and result schemas that it names, and the
+  settings in `config.yaml`.
+- **Files.** A configuration can hold the pipeline file, and any prompt or
+  result schema.
 - **Settings.** `config.yaml` holds only `model`, `effort` and
-  `session-timeout`. A setting in it overrides that setting in every stage's
-  mapping.
+  `session-timeout`. A setting in it overrides that setting of every worker.
 - **The scorer.** A configuration applies to the sessions of the run, not to
   the session of a scorer.
-- **An error.** Each file that Linewright refuses in a layer of the brief,
-  each other file in CONFIG and each other key in `config.yaml` is an error,
-  hidden files aside. Linewright refuses a configuration with an error before
-  the trial starts. The refusal names the file and the error.
+- **An error.** A configuration has an error when Linewright refuses the
+  pipeline of its trial
+  ([Checking a pipeline](pipeline.md#checking-a-pipeline)), or when
+  `config.yaml` holds another key. Linewright refuses a configuration with an
+  error before the trial starts. The refusal names the file and the error.
+- **The refusal.** It is "FILE has an error: ERROR" for each problem, where FILE
+  is the file's path in the configuration, such as `pipeline.yaml`, and ERROR is
+  the problem
+  ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)). A path
+  that leaves the configuration, such as `../outside.md`, is "PATH has an error:
+  not a file a configuration may hold: its path leaves the configuration". Where
+  there is more than one, on the command line they follow one another after "the
+  configuration NAME cannot be used:", joined by "; ", and in the UI they are
+  joined by a space, in one message.
 
 ## The repository on GitHub
 
@@ -256,10 +297,11 @@ as plain files.
 | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
 | outcome    | the outcome of the run ([Ending](runs.md#ending))                                                                        |
 | sessions   | the record of each session that Linewright keeps of a run ([Ending](runs.md#ending)), as files                           |
-| writes     | each write that Linewright would have made to GitHub, in order, such as a comment, a label, a ticket or the pull request |
+| writes     | each write that Linewright would have made to GitHub, in order, such as a comment, a label, an issue or the pull request |
+| stages     | the stages that the run went through, in order, each with its outcome                                                    |
 | commits    | the branch that Linewright would have pushed, if the run pushes one, in a git repository                                 |
 | build      | the output and the time of the build of the environment, if the trial built it                                          |
-| cost       | the time of the trial from its start to its end, with the build, and the cost of its run, if it has a run ([Cost](runs.md#cost)) |
+| cost       | the time of the trial from its start to its end, with the build, and the cost of its run and of each of its stages, if it has a run ([Cost](runs.md#cost)) |
 | Linewright | the version of Linewright that ran the trial                                                                            |
 | task       | the ID of the run from which the task of the trial was captured |
 | configuration | a copy of the configuration of the trial, if it had one ([Configurations](#configurations)) |
@@ -277,7 +319,9 @@ also says whether a session of the trial learned how the work turned out.
 The scorer is an agent in a session of its own.
 
 - **Which trials.** Linewright runs the scorer on a trial whose run ended
-  done or handed back, and on no other trial.
+  done or came to a wait, and on no other trial.
+- **Its settings.** The session of the scorer takes its settings from the
+  `scorer` mapping ([Session settings](operation.md#session-settings)).
 - **As a trial.** The rules of [Trials](#trials) hold for a scorer as for a
   trial, with the session of the scorer in place of the run. The exceptions
   are the rules on writes and on where Linewright keeps the run.
@@ -292,24 +336,25 @@ The scorer is an agent in a session of its own.
   output. The copy holds the outcome, the sessions' records, the writes and the
   attachments that the writes refer to, each at its path in the output. It holds
   nothing else of the output. Linewright removes the copy as it removes the
-  clone of the session ([Stages](runs.md#stages)). A change that the scorer
-  makes to the copy does not change the output.
-- **The prompt.** Linewright sends the scorer the prompt `prompts/scorer.md`
-  ([Briefs](operation.md#briefs)), with these placeholders filled:
+  clone of a run ([Where a run works](runs.md#where-a-run-works)). A change that
+  the scorer makes to the copy does not change the output.
+- **The prompt.** The scorer's prompt is Linewright's own,
+  [`prompts/scorer.md`](prompts/scorer.md). Linewright sends it with these
+  placeholders filled:
 
-  | placeholder    | value                                                                                    |
-  | -------------- | ---------------------------------------------------------------------------------------- |
-  | `{{facts}}`    | as in every prompt ([Contract](runs.md#contract))                                        |
-  | `{{stage}}`    | the stage of the task                                                                    |
-  | `{{criteria}}` | the criteria of the task                                                                 |
-  | `{{trial}}`   | where the outcome, the sessions' records and the writes are in the scorer's copy (`trial-output.md`) |
-  | `{{output}}`   | the result contract of the scorer, `briefs/outputs/scorer.md`, with nothing on attachments |
+  | placeholder    | value                                                                                                 |
+  | -------------- | ----------------------------------------------------------------------------------------------------- |
+  | `{{facts}}`    | as in every prompt ([Contract](runs.md#contract))                                                     |
+  | `{{target}}`   | the target of the task: "the stage NAME", where NAME is the stage's name, or "the whole pipeline"     |
+  | `{{criteria}}` | the criteria of the task                                                                              |
+  | `{{trial}}`    | [`prompts/parts/trial-output.md`](prompts/parts/trial-output.md), with `{{outcome}}`, `{{sessions}}` and `{{writes}}` the paths of the outcome, the sessions' records and the writes in the scorer's copy |
 
 - **The result.** The session of the scorer ends with a result that matches
-  `briefs/results/scorer.schema.json`. Linewright handles that result, and a
+  Linewright's own [`prompts/scorer.schema.json`](prompts/scorer.schema.json).
+  Linewright gives the session that schema, and handles the result, and a
   failure of the session, as it does for a session of a stage
-  ([Contract](runs.md#contract), [Ending](runs.md#ending)), but it hands no
-  item back.
+  ([Contract](runs.md#contract), [Ending](runs.md#ending)). It writes nothing to
+  an item.
 - **The score.** Linewright keeps the score in the output of the trial, apart
   from the sessions of the trial. The score holds these parts:
 
@@ -370,8 +415,9 @@ makes a trial of each task under each configuration.
 - **Trials at once.** At most `max-trials` trials and scorers of benchmark runs
   run at once. None starts while a run of the pipeline waits for a place
   under `max-runs`.
-- **A trial without a score.** A trial has no score when its build fails, when
-  its run is not done or handed back, or when its scorer makes no score. The
+- **A trial without a score.** A trial has no score when Linewright refuses
+  its task ([Trials](#trials)), when its build fails, when its run failed or
+  was cancelled, or when its scorer makes no score. The
   benchmark run shows the reason, and Linewright does not run the trial again.
 - **Interrupted trials.** A trial whose run or scorer a restart interrupts has
   no reason. It starts again ([After a restart](#benchmark-runs)).
@@ -407,6 +453,7 @@ The results of a benchmark run give these figures for each configuration.
 | pass rate | of its trials with a score and no leak, the share whose correctness is `pass`                         |
 | passes    | for each task, how many of its trials of that task pass, of those with a score and no leak            |
 | cost      | the mean and the total of the cost of its trials that have a cost ([Cost](runs.md#cost)), and how many have none |
+| cost by stage | for each stage that its trials went through, the mean of that stage's cost over the trials that have it      |
 | time      | the mean and the total of the time of its trials                                                         |
 | leaks     | how many of its trials have a score with a leak                                                      |
 | unscored  | how many of its trials have no score for a reason that [A trial without a score](#benchmark-runs) gives |
@@ -429,7 +476,7 @@ is not in BENCHMARK does not exist.
 | Command                                                                     | What it does                                                    |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `lw benchmarks`                                                                 | list the benchmarks, each with its ID                               |
-| `lw benchmark add NAME STAGE`                                                   | make a benchmark, and write its ID                                  |
+| `lw benchmark add NAME [--stage STAGE]`                                         | make a benchmark of STAGE, or of the whole pipeline without `--stage`, and write its ID |
 | `lw benchmark show BENCHMARK`                                                   | show a benchmark: its tasks with their IDs and criteria, and its benchmark runs |
 | `lw benchmark rename BENCHMARK NAME`                                            | change a benchmark's name                                           |
 | `lw benchmark edit-task BENCHMARK TASK [--name NAME] [--criteria FILE]`         | change a task's name, its criteria, or both; it needs one of them at least |
@@ -442,6 +489,60 @@ is not in BENCHMARK does not exist.
 - **Without `serve`.** While `serve` is not running, `benchmark-run show`
   shows a running or waiting benchmark run as waiting, with `serve` as what it
   waits for.
+- **`benchmark show`.** Its line for each benchmark run is "benchmark run ID:
+  STATE, launched TIME, pass rates LIST", where STATE is as `benchmark-run
+  show` writes it, TIME is a time as [Output](operation.md#output) writes
+  it, and LIST is "NAME PASS-RATE" for each configuration, joined by ", ". A
+  pass rate is a whole percentage, such as "50%", or "none".
+- **`benchmark-run show`.** It writes these lines, in this order:
+
+  | Line | Holds |
+  | --- | --- |
+  | "benchmark run: ID" | |
+  | "benchmark: ID (NAME)" | the benchmark |
+  | "target: TARGET" | "the whole pipeline", or the stage's name |
+  | "launched: TIME" | |
+  | "ended: TIME" | only once it has ended or was cancelled |
+  | "state: STATE" | as the table below says |
+  | "repetitions: N" | |
+  | "trials ended: N of M" | |
+  | "cost: COST" | the cost of all its trials and scorers, such as "$0.70", then ", N without a cost" if any |
+  | "scorers' cost: COST" | as the line above |
+
+  Then, for each configuration, "configuration ID (NAME):", then these lines,
+  each indented by two spaces: "pass rate: PASS-RATE", then FIGURES, then for a
+  benchmark of the whole pipeline with stages that its trials went through,
+  "cost by stage:" and under it, indented by four spaces, "STAGE: mean COST" for
+  each stage, or "STAGE: none" for a stage with no cost. Then, for each task,
+  "task ID (NAME):", indented by two spaces, and under it, indented by four,
+  "passes: N of M", or "passes: none", then FIGURES. Last, a line for each
+  trial, "NAME (CONFIGURATION/TASK/REPETITION): STATE", where the three are the
+  IDs of its configuration and task and its repetition, and NAME is as
+  [A trial's name](#benchmark-runs) gives it.
+
+  FIGURES are four lines: "cost: mean COST, total COST", "time: mean DURATION,
+  total DURATION", "leaks: N" and "unscored: N". Where there is nothing to
+  count, "cost" or "time" is "none". ", N without a cost" or ", N without a
+  time" follows what counts, where N trials have none. A COST is in US dollars
+  to the cent, such as "$0.05".
+
+  | The benchmark run is | STATE |
+  | --- | --- |
+  | running | "running" |
+  | ended | "ended" |
+  | cancelled | "cancelled" |
+  | waiting, because `serve` is not running | "waiting for serve" |
+  | waiting, because a run waits for a place under `max-runs` | "waiting for the pipeline: a run waits for a place under max-runs" |
+  | waiting, for a place under `max-trials` | "waiting for a place under max-trials: N of M in flight" |
+  | waiting, for the usage limit, with a reset time | "waiting for the usage limit, until TIME" |
+  | waiting, for the usage limit, with no reset time | "waiting for the usage limit, until no session waits for it" |
+
+  A trial's STATE is its state's name ([A trial's status](#benchmark-run)). For
+  "no score" it is "no score. " and the reason as
+  [A trial's reason](#benchmark-run) gives it, without its "No score.". For a
+  trial that has a run, the state goes on with ", run OUTCOME, cost COST, took
+  DURATION", where COST is "none" for a run without one, and for a trial that
+  has a score, with ", scorer's cost COST".
 
 ## Screens
 
@@ -469,7 +570,7 @@ is not in BENCHMARK does not exist.
   [New benchmark](#new-benchmark).
 - **The table.** A [table](components.md#table):
   - Name: "Benchmarks", which the screen does not show.
-  - Filters: Name and Stage, as below.
+  - Filters: Name and Target, as below.
   - Columns: those of the table below, each aligned left.
   - Rows: a row per benchmark, in the order of their names by the Unicode
     Collation Algorithm.
@@ -478,24 +579,37 @@ is not in BENCHMARK does not exist.
   | Column          | Holds                                                |
   | --------------- | ---------------------------------------------------- |
   | Benchmark       | the benchmark's name                                 |
-  | Stage           | the benchmark's stage                                    |
+  | Target          | the benchmark's target, as below                    |
   | Last benchmark run | when its last benchmark run was launched, linking to it, and nothing for a benchmark with none |
 
 - **Name.** A filter that searches: a search `input`, with the icon
   `magnifying-glass` at its start, that takes the spare width of the row. It
   keeps each benchmark whose name holds the text typed, whatever its letter
   case.
-- **Stage.** A `select`, which keeps the benchmarks of the stage.
+- **Target.** A `select`, which keeps the benchmarks of the target. It lists
+  "Whole pipeline", then the stages that a benchmark has as its target, in
+  the order of their names.
+- **A target** shows as the stage's name, or as "Whole pipeline".
 
 ### New benchmark
 
 - **Layout.** A [form dialog](components.md#form-dialog):
   - Title: "New benchmark".
-  - Fields: "Name" and "Stage" ([Benchmarks](#benchmarks-1)). "Stage" starts on
-    the first stage, triage.
+  - Fields: "Name" and "Target" ([Benchmarks](#benchmarks-1)). "Target" is a
+    choice of "Whole pipeline", then the agent stages of the pipeline that
+    `serve` last could use, in the order of the pipeline file. It starts on
+    "Whole pipeline".
   - The dialog's button: "Create", with the icon `plus`.
-- **Refusals.** The message for a name that another benchmark has is "A
-  benchmark named NAME already exists."
+- **Refusals.** The messages are in this table, and the first row that fits is
+  the message:
+
+  | Refusal | Message |
+  | --- | --- |
+  | a name that another benchmark has | "A benchmark named NAME already exists." |
+  | before Linewright's first poll, a target that is a stage | "Linewright can't make a benchmark of a stage before its first poll." |
+  | a target that is no agent stage of the pipeline that `serve` last could use ([Linewright's files](repository.md#linewrights-files)) | "The pipeline has no agent stage named NAME." |
+
+  The command line and the tools refuse the same, with the same messages.
 
 ### Benchmark
 
@@ -505,7 +619,7 @@ is not in BENCHMARK does not exist.
 - **Heading.** A [heading](components.md#heading):
   - Icon: `beaker`.
   - Title: the benchmark's name.
-  - Line: its stage.
+  - Line: its target.
 - **Edit.** "Edit", a [button](components.md#button), with the screen's
   buttons ([Shell](shell.md)), which opens [Edit benchmark](#edit-benchmark).
 - **Tabs.** "Runs", then "Tasks", daisyUI `tabs` in the `tabs-border` style.
@@ -561,7 +675,7 @@ is not in BENCHMARK does not exist.
 - **Heading.** A [heading](components.md#heading):
   - Icon: `beaker`.
   - Title: the task's name.
-  - Line: its stage.
+  - Line: its target.
 - **Buttons.** With the screen's buttons ([Shell](shell.md)), each a
   [button](components.md#button): "Edit", which opens [Edit task](#edit-task),
   then "Remove", which opens [Remove task](#remove-task).
@@ -571,7 +685,7 @@ is not in BENCHMARK does not exist.
   | ------------- | --------------------------------------------------------------------- |
   | Captured from | the run it was captured from, linking to its Run                      |
   | Item          | its item, as an [item name](components.md#item-name), with the item's title as it was at the start |
-  | Started       | when Linewright decided to start the run ([Tasks](#tasks))            |
+  | Started       | when the run, or the task's stage, started ([Tasks](#tasks))          |
 
 - **Criteria.** A [card with icon](components.md#card-with-icon):
   - Icon: `clipboard-document-check`.
@@ -597,7 +711,7 @@ is not in BENCHMARK does not exist.
 
   | Field    | Holds                                                                                                      |
   | -------- | ---------------------------------------------------------------------------------------------------------- |
-  | Run      | a choice of the runs of the benchmark's stage that Linewright can capture ([Capturing](#capturing)), latest first, or "No runs" when there is none, and then "Add task" is disabled |
+  | Run      | a choice of the runs that Linewright can capture for the benchmark's target ([Capturing](#capturing)), latest first, or "No runs" when there is none, and then "Add task" is disabled |
   | Name     | the task's name ([Names and IDs](#names-and-ids))                                                          |
   | Criteria | the criteria                                                                                               |
 
@@ -610,20 +724,23 @@ is not in BENCHMARK does not exist.
     as "2 configurations × 4 tasks × 3 repetitions: 24 trials".
   - The dialog's button: "Run benchmark", with the icon `play`.
 - **Configurations.** Each configuration but `as-is` has "Name", and can set
-  "model", "effort" and "session-timeout", and give the text of any file of the
-  brief. Each such configuration has "Remove", a
-  [button](components.md#button). "Add a configuration", a
+  "model", "effort" and "session-timeout", and give the text of the pipeline
+  file and of any prompt or result schema. Each such configuration has "Remove",
+  a [button](components.md#button). "Add a configuration", a
   [button](components.md#button) with the icon `plus`, adds one at the end.
 - **Settings.** "effort" is a choice of its levels
-  ([Configuration](operation.md#configuration)). Each setting starts as the one
-  that a run of the stage uses when the dialog opens. A setting that the
+  ([Configuration](operation.md#configuration)). Each setting starts as the
+  whole pipeline's when the dialog opens. A setting that the
   maintainer leaves as it started, or empties, is not part of the
   configuration.
-- **Files of the brief.** A configuration has "Files of the brief", a choice of
-  the files that a layer of the brief can hold ([Briefs](operation.md#briefs)).
-  When the maintainer chooses one, a box for its text opens. Its text starts as
-  the text that a run of the stage uses when the dialog opens. A file whose text
-  the maintainer does not change is not part of the configuration.
+- **As-is.** The configuration `as-is` shows no fields. It shows "It holds
+  nothing: the pipeline as it is."
+- **Files.** A configuration has "Files", a choice of the pipeline file and
+  of the prompts and result schemas that it names
+  ([Configurations](#configurations)). When the maintainer chooses one, a box
+  for its text opens. Its text starts as the file's text in the repository
+  when the dialog opens. A file whose text the maintainer does not change is
+  not part of the configuration.
 - **Refusals.** The messages are as below, other than for a required field that
   is empty ([Form dialog](components.md#form-dialog)). A benchmark with no tasks
   shows its reason above the buttons.
@@ -632,7 +749,8 @@ is not in BENCHMARK does not exist.
   | --------------------------------------------------------------------- | ---------------------------------------------- |
   | a benchmark with no tasks                                             | "The benchmark NAME has no tasks."             |
   | a name that another configuration has                                 | "Another configuration is named NAME."         |
-  | a file of the brief with an error ([Configurations](#configurations)) | "FILE has an error: ERROR"                     |
+  | a file with an error ([Configurations](#configurations))              | "FILE has an error: ERROR"                     |
+  | a path that leaves the configuration                                   | "PATH has an error: not a file a configuration may hold: its path leaves the configuration" |
   | a "session-timeout" that is not a duration                            | "A session timeout is a duration, such as 6h." |
   | repetitions that are not a whole number, 1 or more                    | "Repetitions are a whole number, 1 or more."   |
 
@@ -640,7 +758,8 @@ is not in BENCHMARK does not exist.
 
 - **Address.** `/benchmark-runs/ID`.
 - **Layout.** The heading at the top, then the benchmark run's facts, then its
-  results ([Results](#results)): the chart, the table and the grid.
+  results ([Results](#results)): the chart, the table, the cost by stage and
+  the grid.
 - **Heading.** A [heading](components.md#heading):
   - Icon: `beaker`.
   - Title: "Benchmark run ID".
@@ -727,6 +846,18 @@ is not in BENCHMARK does not exist.
   | Leaks      | its leaks                                   | its trials of the task with a leak         |                                                                                           |
   | Unscored   | its unscored trials                        | its unscored trials of the task            |                                                                                           |
 
+- **The cost by stage.** For a benchmark of the whole pipeline, a
+  [table](components.md#table):
+  - Icon: `banknotes`.
+  - Name: "Cost by stage".
+  - Columns: Stage, aligned left, then a column for each configuration, with
+    the configuration's name as its head, aligned right, in the order of the
+    rows of the table of configurations.
+  - Rows: a row for each stage that a trial of the benchmark run went
+    through, in the order of the pipeline file.
+  - A cell: for its configuration, the mean of that stage's cost
+    ([Results](#results)), as Mean cost shows in the table of
+    configurations.
 - **A trial's status.** A trial's Pass rate is a
   [status badge](components.md#status-badge). The first row that fits the trial
   gives the name of its state and its status
@@ -737,13 +868,13 @@ is not in BENCHMARK does not exist.
   | it is cancelled ([Cancelled trials](#benchmark-runs)) | "cancelled" | cancelled |
   | a restart interrupted its run or its scorer, which has not started again | "waiting" | paused |
   | its build failed | "no score" | failed |
-  | its run ended, but not done or handed back | "no score" | as its run's outcome does ([Ending](runs.md#ending)) |
+  | its run failed or was cancelled | "no score" | as its run's outcome does ([Ending](runs.md#ending)) |
   | its scorer made no score | "no score" | failed |
   | its score passes, with no leak | "pass" | done |
   | its score fails, with no leak | "fail" | failed |
   | its score has a leak | "leak" | failed |
   | its scorer is running | "scoring" | in flight |
-  | its run ended done or handed back | "waiting" | paused |
+  | its run ended done or came to a wait | "waiting" | paused |
   | its build or its run is running | "running" | in flight |
   | it has not started | "waiting" | paused |
 
@@ -764,8 +895,9 @@ is not in BENCHMARK does not exist.
 
   | It has no score, as | The reason |
   | --- | --- |
+  | Linewright refused its task | "No score. Linewright cannot run the task: WHY", where WHY is why ([Trials](#trials)) |
   | its build failed | "No score. The build of its environment failed." |
-  | its run is not done or handed back | "No score. The run's outcome: OUTCOME", where OUTCOME is the run's outcome ([Ending](runs.md#ending)) |
+  | its run failed or was cancelled | "No score. The run's outcome: OUTCOME", where OUTCOME is the run's outcome ([Ending](runs.md#ending)) |
   | its scorer made none | "No score.", then why its scorer made none ([Scoring](#scoring)) |
 
 - **A trial's transcripts.** A trial's row also opens to the transcripts of its
@@ -806,7 +938,12 @@ is not in BENCHMARK does not exist.
 
 ## Out of scope
 
-- Capturing a rework, fix-ci or update run, or an automation's run.
+- Giving a trial what its stage reads from GitHub itself, such as the logs
+  of failing checks.
+- A trial that goes on after a wait, such as with checks that are made up.
+- A reference pull request for the scorer to compare with.
+- Testing where the pipeline sends a run, with results that are given in
+  place of the agents' own.
 - Capturing a run whose record lacks a part, by reading that part from GitHub
   as it is now.
 - Stopping a session of a trial from reading the task's repository on GitHub

@@ -1,9 +1,9 @@
 # Architecture
 
-Linewright is a controller, in the Kubernetes sense: the state of the work lives
-in GitHub, and Linewright repeatedly compares it with what it has in flight and
-acts to close the gap. The acting is done by agents, which take their work in a
-brief and hand their result back to Linewright to apply.
+Linewright is driven by events. Each poll of GitHub turns what changed into
+events, an event starts a run or ends a wait, and the state of each run is in
+Linewright's own database. The acting is done by agents, which take their
+work in a prompt and hand their result back to Linewright to apply.
 
 ## Language and structure
 
@@ -11,9 +11,10 @@ Linewright is one Rust program whose decisions are a pure function of what it
 observes.
 
 - **Rust, with GitHub's REST and GraphQL APIs in-process.**
-- **Functional core, imperative shell.** The reconcile step is a pure function
-  from a snapshot, the live runs and the clock to a list of actions. The store,
-  the harness and the clock sit behind interfaces with a real and a fake
+- **Functional core, imperative shell.** The step that decides what to do is
+  a pure function from a snapshot of the store, Linewright's record of its
+  runs, the pipeline and the clock to a list of actions. The store, the
+  harness and the clock sit behind interfaces with a real and a fake
   implementation.
 
 ## Crates
@@ -39,17 +40,20 @@ Linewright is a Cargo workspace.
 
 ## State
 
-State that people read or change (labels, assignees, pull requests, comments)
-lives in the store and nowhere else.
+What people read and change, such as issues, labels, assignees, pull requests
+and comments, lives in the store. What Linewright knows of its own work lives
+in its record.
 
 - **The store is an interface; GitHub is the production store.**
-- **Reconciling.** Each poll takes a snapshot of the store and reconciles it
-  with the runs in flight. Between polls the snapshot is kept, and a webhook
-  delivery reads the items it names, and those Linewright wrote to, into it
-  again and reconciles.
-- **Machine state is in the store**: an item's state is derived from it,
-  and from Linewright's run while one is in flight on the item
-  ([State](repository.md#state)).
+- **Events.** Each poll compares the store with what Linewright last saw of
+  it, and each difference is an event
+  ([How Linewright sees the store](store.md#how-linewright-sees-the-store)).
+  A webhook delivery has Linewright read the items it names, and those
+  Linewright wrote to, at once.
+- **A run's state is in Linewright's record:** the stage it is at, what it
+  waits for and what it wrote ([Ending](runs.md#ending)). An item's status
+  is derived from that record and from the store
+  ([Statuses](board.md#statuses)).
 - **Identity is a user account**: a token for a GitHub user dedicated to
   Linewright
   ([Requirements](repository.md#requirements)).
@@ -63,11 +67,11 @@ path, is a file.
 | Data                                                                                             | Kept as                                                                       |
 | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | each run outside a trial, with the input it recorded ([Recording a run's input](benchmarks.md#recording-a-runs-input)) | rows in the database                                                   |
-| bookkeeping that no person sets, such as Linewright's pull requests and each automation's last scheduled run | rows in the database                                                  |
+| bookkeeping that no person sets, such as what Linewright last saw of each item, the events that wait and each schedule's last time | rows in the database |
 | the environment's commit, and the time of its build                                          | rows in the database                                                          |
 | benchmarks, benchmark runs, and the names of tasks ([Benchmarks](benchmarks.md))                       | rows in the database                                                          |
 | people, clients, authorizations and tokens ([Access](access.md))                                 | rows in the database                                                          |
-| a session's brief, follow-ups and transcript, and its maintenance command's output               | files of the session, with the transcript as one JSON Lines file that only grows |
+| a session's prompts, follow-ups and transcript, and its maintenance command's output               | files of the session, with the transcript as one JSON Lines file that only grows |
 | a session's attachments                                                                          | its attachments directory, each file by its own name ([Attachments](runs.md#attachments)) |
 | the output of the environment's builds                                                           | files                                                                         |
 | the clones and the environment                                                                   | directories                                                                   |
@@ -78,7 +82,12 @@ path, is a file.
 - **Many processes.** Each Linewright process on the host opens the database
   in WAL mode, so that it reads while another process writes.
 - **The schema.** When a release first opens the database, it changes the
-  database to the schema of the release, in one transaction.
+  database to the schema of the release, in one transaction. It keeps all
+  that an earlier release stored.
+- **What a release removes.** Where a release changes what a stored thing
+  is, so that the earlier records of it have no meaning, it removes those
+  records, and only those. As it starts, it logs the item of each run that
+  it removed while the run waited or had failed.
 - **While another process has it open.** A release changes the schema only
   while no other Linewright process has the database open. Otherwise it exits
   with an error that says so.
@@ -88,14 +97,20 @@ path, is a file.
 
 ## Agent sessions
 
-The harness is Claude Code. Each run's agent works in headless sessions, and
-what it does depends only on its brief, the repository and what it reads
-during the session.
+The harness is Claude Code. An agent works in headless sessions, and what it
+does depends only on its prompt, the repository and what it reads during the
+session.
 
-- **Each session is in its own clone** ([Stages](runs.md#stages)), behind
-  one harness interface.
+- **The sessions of a run work in the run's clone**
+  ([Where a run works](runs.md#where-a-run-works)), behind one harness
+  interface.
 - **Sessions are processes beside Linewright**
   ([Isolation](sessions.md#isolation)).
+- **A later stage of a worker.** Linewright resumes the worker's session in
+  the harness.
+- **The result schema goes to the harness.** Linewright gives Claude Code the
+  schema through its option for a structured result, and reads the result
+  that the harness returns ([Contract](runs.md#contract)).
 - **In a trial, `gh` sends its requests to Linewright.** The configuration
   that Linewright gives a session's `gh` sets `http_unix_socket` to a Unix
   socket of Linewright
@@ -103,29 +118,21 @@ during the session.
 
 ## The protocol between Linewright and an agent
 
-The brief and the result are the protocol between Linewright and an agent, and
-only Linewright writes to the store.
+The prompt and the result are the protocol between Linewright and an agent,
+and only Linewright writes to the store.
 
-1. Linewright puts what the session needs from the store into its brief.
-2. The session works in its own clone under the work directory and commits
+1. Linewright puts the run's item, and what started the run, into the prompt.
+2. The session works in the run's clone under the work directory and commits
    there, and puts its attachments in its attachments directory
    ([Attachments](runs.md#attachments)).
-3. The session's final message is JSON ([Contract](runs.md#contract)).
-4. Linewright accepts the result and applies it through the store
-   ([State](#state)).
+3. The session ends the stage with a result ([Contract](runs.md#contract)).
+4. Linewright checks the result, and does the actions of its outcome through
+   the store ([Actions](pipeline.md#actions)).
 
 ## Enforcement
 
 A rule is enforced in code only where it limits what a session is given, or
 where Linewright would malfunction without it.
-
-## Automations
-
-Automations sit beside the pipeline.
-
-- **An automation run is one-shot**, and reaches the pipeline only through the
-  issues it files, which the pipeline works without knowing where they came
-  from.
 
 ## The local API
 
@@ -168,3 +175,7 @@ Linewright's web UI is rendered on the server.
 
 Configuration is layered ([Configuration](operation.md#configuration)). The
 operator's layers are parsed once into one typed value.
+
+- **The pipeline.** A repository's pipeline file, with the prompts and
+  result schemas that it names, is parsed into one typed value.
+- **The store's schemas.** They are part of the binary.

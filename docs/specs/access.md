@@ -57,7 +57,6 @@ and out and to allow a client: only the UI gives them.
 | see an item                         | read         | [Item](board.md#item)                                                    | `get_item`             |
 | see the runs                        | read         | [Runs](runs.md#runs-1)                                                   | `list_runs`            |
 | see a run                           | read         | [Run](runs.md#run)                                                       | `get_run`              |
-| see the automations                 | read         | [Automations](automations.md#automations-1)                              | `list_automations`     |
 | see the benchmarks                  | read         | [Benchmarks](benchmarks.md#benchmarks-2)                                 | `list_benchmarks`      |
 | see a benchmark                     | read         | [Benchmark](benchmarks.md#benchmark)                                     | `get_benchmark`        |
 | see a task                          | read         | [Task](benchmarks.md#task)                                               | `get_task`             |
@@ -68,6 +67,8 @@ and out and to allow a client: only the UI gives them.
 | see one's own authorizations        | read         | [Authorizations](#authorizations)                                        | `list_authorizations`  |
 | end one of one's own authorizations | read         | [End authorization](#end-authorization)                                  | `end_authorization`    |
 | capture a run as a task             | act          | "Add task" on [Run](runs.md#run), and [New task](benchmarks.md#new-task) | `add_task`             |
+| resume a failed run                 | act          | "Resume" on [Run](runs.md#run)                                           | `resume_run`           |
+| discard a failed run                | act          | [Discard run](runs.md#discard-run)                                       | `discard_run`          |
 | make a benchmark                    | act          | [New benchmark](benchmarks.md#new-benchmark)                             | `create_benchmark`     |
 | change a benchmark                  | act          | [Edit benchmark](benchmarks.md#edit-benchmark)                           | `edit_benchmark`       |
 | change a task                       | act          | [Edit task](benchmarks.md#edit-task)                                     | `edit_task`            |
@@ -79,6 +80,9 @@ and out and to allow a client: only the UI gives them.
 | disable a person                    | manage       | [Disable person](#disable-person)                                        | `disable_person`       |
 | enable a person                     | manage       | "Enable" on [People](#people-1)                                          | `enable_person`        |
 
+- **A tool's title.** The title of a tool is the name of its action in the
+  first column, with its first letter a capital, such as "Resume a failed
+  run".
 - **What the reader's role does not allow.** A screen shows a button only
   when the reader's role allows its action.
 - **At once.** When two people change the same thing, the change saved last

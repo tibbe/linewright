@@ -183,7 +183,7 @@ How the table works:
 - **A row's screen.** A row that stands for a thing with a screen of its own
   has "View" at its end, a link to that screen, drawn as a
   [row button](#row-button) whose name is the row's name, such as "View run
-  148/implement-1".
+  1234".
 - **Pages.** A table with more than 25 rows shows them 25 at a time.
   - **Under the table.** At the left is which rows show, of how many, such as
     "Showing 26–50 of 248 runs", in `secondary-text`. At the right are
@@ -322,17 +322,22 @@ session's heading.
 - **A session's heading** is in `font-semibold`. It has `mt-4` above it, but
   for the first session's. It holds the session's number and when it started,
   such as "session 1: started 5 minutes ago", then, at its right, how long it
-  has run. Where Linewright does not know when the session ended, such as
+  has worked. Where Linewright does not know when the session ended, such as
   when a restart interrupted its run, the time goes up to its last entry.
-- **A session's settings** are under its heading, in `text-sm`, in
-  `secondary-text`: the session's model and effort, which open on click to where
-  its settings and brief files came from.
+- **A session's settings** are one line under its heading, in `text-sm`, in
+  `secondary-text`: "worker WORKER, model MODEL, effort EFFORT", with the
+  session's own. The line opens on click to a block, as an entry does. The
+  block holds a line for each session setting
+  ([Session settings](operation.md#session-settings)), then one for
+  `maintenance`: "SETTING: SOURCE", where SOURCE is where the setting came
+  from ([Kept](runs.md#ending)): "the worker's", "the repository's", "the
+  operator's" or "Linewright's own".
 - **Entries** are in `font-mono` and `text-sm`.
 - **Lines.** Each entry's line starts with a column for a chevron. An entry that
   opens shows a chevron there: it points right (`chevron-right`) while the entry
   is closed and down (`chevron-down`) while it is open. A chevron is `size-4`.
-  In other entries the column is empty. A session's settings and brief files
-  open with the same chevron.
+  In other entries the column is empty. A session's settings open with the
+  same chevron.
 - **A status in an entry.** `running` and `interrupted`, which an entry shows
   as a status ([Transcripts](runs.md#transcripts)), are the status's icon,
   `size-[1em]`, in its colour, then the word, `gap-1` apart.
@@ -343,7 +348,7 @@ session's heading.
 - **Hover.** An entry's line is in `bg-base-content/10` on hover, as an item
   of a daisyUI `menu` is.
 - **What an entry opens to** is a block, such as a tool call's input and result
-  or the full text of the brief. The block is in `bg-base-200`, with
+  or the full text of a prompt. The block is in `bg-base-200`, with
   `rounded-box` corners and a padding of `px-3 py-2`. Its long lines wrap. A
   block taller than `max-h-[30rem]` stops there and scrolls on its own.
 - **A sub-agent's work** has a line down the start of its entries,
@@ -358,8 +363,10 @@ How it works:
 - **Views.** A transcript never shows what the agent was told other than its
   prompts. Verbose, it is in full ([Transcripts](runs.md#transcripts)), and a
   session's settings are open too.
-- **Prompts.** The brief and each follow-up are entries, each shown as its
-  first line.
+- **Prompts.** The prompt of each stage and each follow-up are entries. A
+  stage's prompt shows as "STAGE: LINE", where STAGE is the stage's name and
+  LINE is the prompt's first line. A prompt that no stage sent, such as a
+  scorer's, shows as "prompt: LINE". A follow-up shows as its first line.
 - **Durations.** Each entry that runs shows how long it ran, and the time
   goes up while the entry runs. If its session ends first, the time stops
   there ([Transcripts](runs.md#transcripts)).
@@ -373,11 +380,10 @@ How it works:
 - **Folding.** An entry opens on click to what its line leaves out. For a tool
   call, that is its full input and result, and its sub-agent's work. For the
   clone, it is its error, and for the maintenance command, its output. For the
-  brief or a follow-up, it is its full text. For a "thought" entry, it is the
-  thinking. A "thought" entry with no thinking
-  text does not open. An entry that failed starts open. A sub-agent's work
-  starts folded to the line of the call that started it, with the count of its
-  entries.
+  prompt of a stage or a follow-up, it is its full text. For a "thought" entry,
+  it is the thinking. A "thought" entry with no thinking text does not open. An
+  entry that failed starts open. A sub-agent's work starts folded to the line of
+  the call that started it, with the count of its entries.
 
 ## Inline code
 

@@ -1,19 +1,28 @@
 # Runs
 
-A run is one piece of Linewright's work: one stage on one issue or pull
-request, or one automation. Whatever the stage, runs share how they are
-limited, how they end and what happens when they fail.
+Work on one issue takes many steps and can take days. One agent designs the
+change and another builds it, the checks run, and a reviewer may ask for
+changes. Someone who wants to know what Linewright is doing with an issue, or
+why it stopped, needs one place to look.
 
-For example, a fix-ci run on #43 has its push refused because Linewright's
-token may not change workflow files. A retry can't change that, so the run
-hands #43 back at once, saying which permission to grant.
+That place is the run. A run is Linewright's work from the event that started
+it, such as a label on an issue, through each stage of the pipeline, until
+nothing follows. Linewright keeps every run, with the stages it went through,
+what each agent did and how it ended. The same rules hold for every run,
+whatever its pipeline: how many work at the same time, how long a session may
+work, and what happens when a run cannot finish.
+
+For example, an operator sees that issue #43 has been open for two days, and
+wonders whether anything is happening. The run on #43 shows that the implement
+stage opened a pull request yesterday, that the checks failed once and were
+fixed, and that the run now waits for the checks again.
 
 ## User Stories
 
 1. As an operator, I want several items worked at once up to a ceiling I set,
    so that throughput is mine to choose.
-2. As an operator, I want a run that cannot finish to hand its item back with
-   the reason, so that nothing stalls silently.
+2. As an operator, I want a run that cannot finish to say why on its item, so
+   that nothing stalls silently.
 3. As an operator, I want a failure retried only when a retry could help, so
    that no session is spent on a run that must fail again.
 4. As an operator, I want Linewright to wait out the usage limit and carry on
@@ -33,61 +42,118 @@ hands #43 back at once, saying which permission to grant.
    is.
 10. As a maintainer, I want to read agents' transcripts, so that I can tune
     the repository's skills and instructions.
+11. As an operator, I want a run that waits, such as for checks, not to
+    count toward my ceiling, so that waiting work does not keep new work from
+    starting.
+12. As an operator, I want a restart to lose no run, so that I can upgrade
+    Linewright while runs wait.
+13. As an operator, I want to resume a failed run where it stopped, with the
+    work that it had, so that a failure near the end does not cost the whole
+    run.
 
-## Stages
+## A run
 
-A run does one stage on one item, or runs one automation; an automation's run
-has no item.
+A run starts when something happens that the pipeline's `on` has an entry
+for, such as an issue getting a label
+([What starts a run](pipeline.md#what-starts-a-run)). It does the entry's
+actions, begins at the stage that the entry names, and goes from stage to
+stage as the pipeline says. It ends when no stage follows.
 
-| stage       | what its run does                                                                     | prompt         |
-| ----------- | ------------------------------------------------------------------------------------- | -------------- |
-| `triage`    | triages an issue ([Triage](triage.md))                                                | `triage.md`    |
-| `design`    | designs an item, and cuts it into tickets where it needs cutting ([Design](design.md)) | `design.md`    |
-| `implement` | builds a ticket into a pull request ([Implementation](implementation.md))             | `implement.md` |
-| `fix-ci`    | fixes the CI of Linewright's pull request ([Pull requests](pull_requests.md))         | `fix-ci.md`    |
-| `rework`    | addresses feedback on Linewright's pull request ([Pull requests](pull_requests.md))   | `rework.md`    |
-| `update`    | brings Linewright's pull request up to date ([Pull requests](pull_requests.md))       | `update.md`    |
+- **Its item.** The issue or pull request that the event was about. The run
+  works on that item to its end. A run that a schedule or a workflow run
+  started has no item.
+- **Its pull request.** A run that opens a pull request works on that pull
+  request too. Where the run's item is a pull request, that item is its pull
+  request.
+- **Working and waiting.** A run that has not ended is in flight. It is
+  waiting while it is at a wait, such as for checks
+  ([Waits](pipeline.md#waits)). The rest of the time it is working.
 
-- **Sessions.** A run works in agent sessions ([Sessions](sessions.md)), each
-  fresh and in its own clone, or in none where its work needs no agent, such as
-  an update without a conflict.
-- **A clone's end.** A clone is removed once its run is done with it, even
-  one made only partway.
-- **Clones left behind.** As it starts, Linewright removes, alongside its
-  work, every clone that no running Linewright is using, such as one left by
-  an exit at once ([Stopping](operation.md#stopping)). It logs the clones as
-  it begins and how long it took as it ends.
+## One run at a time
 
-A session starts as its clone starts being made, and goes on along these
-steps:
+An issue or a pull request has at most one run in flight.
 
-1. Linewright makes the session's clone
-   ([Environment](sessions.md#environment)).
-2. The maintenance command runs in it ([Maintenance](#maintenance)).
-3. The agent is sent its first prompt.
+- **What a run holds.** A run holds its item and its pull request, from its
+  start to its end. For example, a run that started on issue #43 and opened
+  pull request #50 holds both.
+- **An event while the run works.** When something happens to an item that a
+  working run holds, such as a new comment, the event waits until that run
+  ends or comes to a wait. Then Linewright handles the event as if it had
+  just happened. If several events wait, it handles them in the order in
+  which they happened.
+- **An event while the run waits.** When an event would start a run on an
+  item that a waiting run holds, Linewright cancels the waiting run and
+  starts the new one. For example, a review that asks for changes on #50
+  cancels the run that waits for #50's checks, and starts the stage that the
+  pipeline gives for feedback.
+- **Runs without an item.** The runs that one entry of `on` starts without
+  an item go one at a time, in the order of their events.
 
-- **1a. The clone cannot be made.** The session ends, as an infrastructure
-  failure ([Ending](#ending)).
+## Where a run works
+
+The agents of a run work in a clone of the repository, on a branch.
+
+- **The branch.** A run on an issue works on a branch that Linewright makes
+  for that issue from the default branch. A later run on the same issue goes
+  on from that branch. A run on an open pull request works on the pull
+  request's branch. Any other run, such as one that a schedule or a merged
+  pull request started, works on the default branch as it is, and has no
+  branch of its own.
+- **The branch's name.** `linewright/NUMBER-SLUG`, such as
+  `linewright/42-fix-login`, where NUMBER is the issue's number and SLUG is
+  its title when Linewright makes the branch: in lowercase, with each run of
+  characters other than ASCII letters and digits as one `-`, cut to 40
+  characters, and with no `-` at either end. Where SLUG is empty, the name is
+  `linewright/NUMBER`. A later run on the issue takes the branch of the
+  issue's number, whatever the issue's title is by then.
+- **The clone.** A run has one clone. Linewright makes it when the run's
+  first agent stage starts, with the run's branch checked out
+  ([Environment](sessions.md#environment)). Every session of the run works
+  in it.
+- **During a wait.** Linewright removes the clone when the run starts to
+  wait, and makes a new one if an agent stage follows the wait. A session
+  that goes on after a wait goes on in the new clone.
+- **At the end.** Linewright removes the clone when the run ends as done or
+  cancelled. A failed run keeps its clone ([A failed run](#a-failed-run)).
+  Linewright also removes a clone that it could only make partway.
+- **Clones that belong to no run.** As it starts, Linewright removes every
+  clone that belongs to no run in flight and to no failed run, such as one
+  that it was removing when it exited ([Stopping](operation.md#stopping)).
+  It does this alongside its work. It logs the clones as it begins and how
+  long it took as it ends.
+
+An agent stage goes through these steps:
+
+1. Linewright makes the run's clone, if the run has none.
+2. The maintenance command runs in a clone that was just made
+   ([Maintenance](#maintenance)).
+3. Linewright sends the stage's prompt ([Contract](#contract)) to the session
+   of the stage's worker ([Workers](pipeline.md#workers)).
+4. The agent ends the stage with a result. Linewright does the actions that
+   the pipeline gives for the result's outcome
+   ([Actions](pipeline.md#actions)).
+
+- **1a. Linewright cannot make the clone.** The stage ends as an
+  infrastructure failure ([Ending](#ending)).
 - **2a. The maintenance command does not exit with status 0.** The agent is
-  sent its first prompt all the same.
+  sent the prompt all the same.
 
 ## Maintenance
 
-A session's maintenance command brings its clone up to date with its branch
-and ready for the agent.
+The maintenance command runs in every new clone. It gets the clone ready for
+the agent, such as by installing what the clone's branch needs.
 
 - **The command.** The `maintenance` setting
   ([Configuration](operation.md#configuration)), run by `bash` in the root of
-  the clone, with nothing on its standard input, with the session's
-  environment variables
+  the clone, with nothing on its standard input. It runs with the environment
+  variables of the session that is about to work in the clone
   ([Environment variables](sessions.md#environment-variables)). With an empty
   one, nothing runs.
-- **When.** On the branch as the clone checked it out, before any update of
-  the branch with the default branch
-  ([Keeping up to date](pull_requests.md#keeping-up-to-date)).
+- **When.** Once, as soon as the clone is made, on the branch that the clone
+  has checked out.
 - **What it leaves running.** Processes the maintenance command leaves running
   end once the run is done with the clone.
-- **Its output** is kept with the session's transcript
+- **Its output** is kept with the transcript of that session
   ([Transcripts](#transcripts)).
 
 ## Performance
@@ -103,40 +169,89 @@ fastest known way.
 
 ## Contract
 
-Each stage's area decides its session's contract: the value Linewright fills
-into each of its prompt's placeholders, and the result the session ends with,
-which Linewright parses. What the agent does between the two is the prompt's.
-A stage's session is sent the prompt [Stages](#stages) names, and an
-automation's `automation.md` ([Briefs](operation.md#briefs)). Where
-Linewright fills a placeholder with its own wording rather than the item's
-data, the wording is a part in `briefs/parts/`. The placeholder's row names the
-part or, where there is a part for each case, gives examples. What Linewright
-fills into a part, such as a key of the result, is data. Linewright fills in a
-list as its items, each data or a part, separated by commas. For a placeholder
-alone on its line, it fills in a Markdown bullet list, one item per line.
+A stage's prompt and its result schema come from the pipeline
+([Stages](pipeline.md#stages)). Linewright fills in the prompt's
+placeholders, tells the session what shape the result must have, and reads
+the result. The prompt says what the agent does in between.
 
-- **Every prompt.** `{{facts}}` is the repository, its default branch and the
-  spec glob (`facts.md`), and `{{output}}` is the stage's result contract,
-  `briefs/outputs/<stage>.md`, followed by the session's attachments directory
-  and the kinds of file Linewright attaches (`attachments.md`,
-  [Attachments](#attachments)).
-- **The result** is a JSON object in the session's final message: the whole
-  message when it is one, else its last fenced code block when that holds one,
-  else the text from its first `{` to its last `}`. Linewright checks it against
-  its stage's JSON Schema (draft 2020-12) in
-  [`briefs/results/`](../../briefs/results/), whose descriptions say what each
-  key holds. A result that does not match, or that breaks a rule its schema's
-  descriptions state, is sent back to the session ([Ending](#ending)).
-- **Follow-ups.** A session sent back to work is sent a follow-up, with these
-  placeholders filled.
+- **Placeholders.** A prompt can use three placeholders. Linewright puts the
+  value in place of each one when it sends the prompt. A prompt that uses any
+  other placeholder is a file that Linewright cannot use
+  ([Linewright's files](repository.md#linewrights-files)).
 
-  | follow-up                         | placeholder        | value                                                                                                                                  |
-  | --------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-  | `follow-ups/result-error.md`      | `{{error}}`        | why the result could not be used: a part for each reason, such as `result-no-json.md` for a final message with no JSON object or `attachment-refused.md` for an attachment that GitHub refuses |
-  | `follow-ups/loose-ends.md`        | `{{problem}}`      | what is still wrong with the session's work: a part for each problem, such as `fold-unfinished.md` for unfinished commits on its branch or `held-credential.md` for a secret in its commits |
-  | `follow-ups/late-feedback.md`     | `{{feedback}}`     | the feedback posted while the session worked ([Rework](pull_requests.md#rework))                                                       |
-  | `follow-ups/late-feedback.md`     | `{{conversation}}` | the pull request's comments and its unresolved threads                                                                                 |
-  | `follow-ups/usage-limit-reset.md` | none               |                                                                                                                                        |
+  | Placeholder | Value                                                                                                                                                                   |
+  | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `{{facts}}` | [`prompts/parts/facts.md`](prompts/parts/facts.md), filled in |
+  | `{{item}}`  | what the run holds: its issue, its pull request or both, as JSON ([Items](store.md#items))                                                                              |
+  | `{{event}}` | what started the run, as JSON ([Events](store.md#events))                                                                                                               |
+
+- **The JSON.** The store area defines the shape of each JSON value.
+  Linewright writes it with an indent of two spaces, and with the keys of
+  each object in the order in which the schema lists them. It puts nothing
+  around the value, such as a code fence: that is for the prompt to give.
+- **Up to date.** Linewright reads the values when it sends the prompt. So a
+  later stage of the same run sees the item as it is then.
+- **Linewright's own prompts.** What Linewright says to a session in its own
+  words is in the files of `prompts/`. They are Linewright's own, and a
+  repository does not copy them. A run's sessions are sent these, and a scorer's
+  those of [Scoring](benchmarks.md#scoring). Linewright fills in each
+  placeholder as the table says.
+
+  | File | Linewright sends it | Its placeholders |
+  | --- | --- | --- |
+  | [`prompts/parts/facts.md`](prompts/parts/facts.md) | as `{{facts}}` | `{{repo}}`: the repository, as OWNER/NAME. `{{default_branch}}`: its default branch. `{{merge_method}}`: the merge method, `merge`, `rebase` or `squash` ([Operations](store.md#operations)). `{{attachments}}`: `attachments.md`, filled in |
+  | [`prompts/parts/attachments.md`](prompts/parts/attachments.md) | in `facts.md` | `{{directory}}`: the session's attachments directory. `{{kinds}}`: the extensions of the kinds that Linewright attaches ([Attachments](#attachments)). `{{videos}}`: those of videos. Each list in the order of [Attachments](#attachments), each extension in backticks, joined by ", " |
+  | [`prompts/follow-ups/result-error.md`](prompts/follow-ups/result-error.md) | with a result that it sends back | `{{error}}`: each reason that the result failed for, joined by "; " |
+  | [`prompts/follow-ups/usage-limit-reset.md`](prompts/follow-ups/usage-limit-reset.md) | to a session that carries on after the usage limit ([Usage limit](#usage-limit)) | |
+  | [`prompts/parts/no-json-object.md`](prompts/parts/no-json-object.md) | as the reason when the result holds no JSON object | |
+  | [`prompts/parts/no-outcome.md`](prompts/parts/no-outcome.md) | as the reason when the result has no `outcome` | `{{outcomes}}`: the outcomes that the schema allows, as a list ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)) |
+  | [`prompts/parts/unknown-outcome.md`](prompts/parts/unknown-outcome.md) | as the reason when the result's `outcome` is not one that the schema allows | `{{outcome}}`: the `outcome`. `{{outcomes}}`: as in `no-outcome.md` |
+  | [`prompts/parts/unknown-type.md`](prompts/parts/unknown-type.md), [`prompts/parts/no-types.md`](prompts/parts/no-types.md) | as the reason when a `type` is not one of the repository's issue types: the first where it has some, the second where it has none | `{{type}}`: the `type`. `{{types}}`: the repository's issue types, each in backticks, joined by ", " |
+  | [`prompts/parts/parent-not-an-issue.md`](prompts/parts/parent-not-an-issue.md) | as the reason when an issue's `parent` is `item` and the run's item is not an issue | `{{id}}`: the issue's `id` |
+  | [`prompts/parts/unknown-parent.md`](prompts/parts/unknown-parent.md) | as the reason when an issue's `parent` is the `id` of no earlier issue of the list | `{{id}}`: the `parent` |
+  | [`prompts/parts/unknown-blocker.md`](prompts/parts/unknown-blocker.md) | as the reason when an id in `blocked_by` is the `id` of no other issue of the list | `{{id}}`: that id |
+  | [`prompts/parts/duplicate-id.md`](prompts/parts/duplicate-id.md) | as the reason when two issues of the list have the same `id` | `{{id}}`: the `id` |
+  | [`prompts/parts/blocking-cycle.md`](prompts/parts/blocking-cycle.md) | as the reason when the issues' `blocked_by` make a cycle | `{{ids}}`: the ids of the cycle, in its order, each in backticks, joined by ", " |
+  | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a reply's `thread` is no thread of the pull request | `{{thread}}`: the `thread` |
+  | [`prompts/parts/held-credential.md`](prompts/parts/held-credential.md) | as the reason when the work to push holds a secret ([Secrets](operation.md#secrets)) | `{{commit}}`: the commit that adds it. `{{variable}}`: the variable whose value it is. `{{file}}`: the file it is in |
+  | [`prompts/parts/pushed-secret.md`](prompts/parts/pushed-secret.md) | as the reason when GitHub refuses a push over a secret | `{{secrets}}`: each secret that GitHub found, as `pushed-secret-found.md`, joined by "; " |
+  | [`prompts/parts/pushed-secret-found.md`](prompts/parts/pushed-secret-found.md) | in `pushed-secret.md` | `{{kind}}`: the kind of secret, as GitHub names it. `{{commit}}`: the commit. `{{path}}`: the file |
+  | [`prompts/parts/pushed-over.md`](prompts/parts/pushed-over.md) | as the reason when the store refuses a push that would remove commits that someone else pushed ([Operations](store.md#operations)) | `{{commits}}`: those commits, each as its ID in backticks, joined by ", " |
+  | [`prompts/parts/attachment-invalid-url.md`](prompts/parts/attachment-invalid-url.md) | as the reason when a reference to an attachment is not a valid URL string, or has a host, a query or a fragment ([Attachments](#attachments)) | `{{file}}`: the reference, as written |
+  | [`prompts/parts/attachment-outside.md`](prompts/parts/attachment-outside.md) | as the reason when the path is not in the attachments directory | `{{file}}`: the path |
+  | [`prompts/parts/attachment-not-a-file.md`](prompts/parts/attachment-not-a-file.md) | as the reason when the path is in the directory but is not a regular file there | `{{file}}`: the path |
+  | [`prompts/parts/attachment-kind.md`](prompts/parts/attachment-kind.md) | as the reason when the file is not of a kind that Linewright attaches | `{{file}}`: the path. `{{kinds}}`: as in `attachments.md` |
+  | [`prompts/parts/attachment-refused.md`](prompts/parts/attachment-refused.md) | as the reason when GitHub refuses the file | `{{file}}`: the path. `{{reason}}`: GitHub's reason |
+  | [`prompts/parts/attachment-secret.md`](prompts/parts/attachment-secret.md) | as the reason when the file holds a secret | `{{file}}`: the path. `{{variable}}`: the variable whose value it holds |
+- **Everything else.** A prompt is given nothing more. The agent reads what
+  else it needs from the store itself, such as the failing checks and their
+  logs, another issue or a pull request's diff
+  ([What a session has](sessions.md#what-a-session-has)).
+- **The result schema.** Linewright gives each session the result schema of
+  its stage ([Results](pipeline.md#results)).
+- **The result.** The agent ends the stage with a JSON object.
+- **Checked first.** Before it does any action of the outcome, Linewright
+  checks the result against the schema. It also checks what the actions
+  read, where it can before it writes, such as that each thread of a reply
+  exists and that the work to push holds no secret
+  ([Secrets](operation.md#secrets)).
+- **A result that Linewright cannot use.** A result that fails a check goes back
+  to the session with the reason. So does a result with an action that the store
+  refuses for a reason that the session can fix, such as a push that GitHub
+  refuses over a secret. Where the result does not match its schema, each
+  message of the schema's validator is a reason. The agent answers again, and
+  Linewright starts the actions of the new result from the first. Linewright
+  sends a result back at most `result-retries` times for a stage. After that the
+  run fails ([Ending](#ending)).
+- **The reasons that a result fails its schema.** The reasons are those of the
+  first row that fits:
+
+  | The result | The reasons |
+  | --- | --- |
+  | has an `outcome` that the schema does not allow | [`prompts/parts/unknown-outcome.md`](prompts/parts/unknown-outcome.md) |
+  | has no `outcome` | [`prompts/parts/no-outcome.md`](prompts/parts/no-outcome.md) |
+  | breaks the schema at a place in the result | for each message of the validator, "`POINTER`: MESSAGE", where POINTER is the place as a JSON Pointer |
+  | breaks the schema in the result as a whole | each message of the validator, as it is |
 
 ## Attachments
 
@@ -158,7 +273,7 @@ attachments it refers to.
   `file:///` as the base. The path of the attachment is the URL's path,
   percent-decoded. A Markdown destination is read as CommonMark reads it, so
   a space between its angle brackets is a space in the path.
-- **Refused.** The result goes back to its session ([Ending](#ending)) when
+- **Refused.** The result goes back to its session ([Contract](#contract)) when
   a reference to an attachment fails one of these tests:
   - An HTML `src` is a
     [valid URL string](https://url.spec.whatwg.org/#valid-url-string), such
@@ -180,16 +295,18 @@ attachments it refers to.
 
 ## Limits
 
-Limits bound what runs cost: how many run at once, and how long a session
-runs.
+Two limits bound what runs cost: how many work at the same time, and how long
+a session may work.
 
-- **Concurrency.** A ceiling on simultaneous runs, automation runs included
-  (`max-runs`).
-- **Session timeout.** Each session has a timeout on the time it runs
-  (`session-timeout`). The timeout bounds
-  what a run costs and ends a session that stalls, so a run that times out is
-  not retried: it hands its item back, and the comment says the work may need
-  cutting smaller or a longer timeout.
+- **Concurrency.** At most `max-runs` runs work at the same time. While that
+  many work, a run that is about to start, or to go on after a wait or a
+  resume, is queued until one of them stops working.
+- **Session timeout.** A session may work for at most `session-timeout`.
+  This covers all the stages that the session works on, and only the time
+  that it works: the time between two of its stages does not count. The
+  timeout bounds what a run costs and ends a session that stalls, so a run
+  whose session reaches it is not tried again. The run fails, and
+  Linewright's comment says so ([Ending](#ending)).
 
 ## Cost
 
@@ -204,6 +321,9 @@ sessions.
 - **Money.** The cost of the tokens is the estimate in US dollars that the
   harness gives. The operator can pay a different amount, for example under a
   subscription.
+- **Stages.** The cost of a stage is the cost of the turns of its session
+  that worked on it: the turn that the stage's prompt started, and each turn
+  that a result sent back started ([Contract](#contract)).
 - **Follow-ups and subagents.** The cost of a session includes its follow-ups
   and its subagents. Linewright counts each request to the model one time.
 - **Run totals.** For a run, Linewright adds up the tokens and their cost for
@@ -217,85 +337,151 @@ sessions.
 
 ## Ending
 
-A run ends in one of these outcomes, each with its name in JSON.
+A run is in flight until it ends. It ends in one of three ways: no stage
+follows, it fails or it is stopped. A run's outcome says how it ended, or
+that it is in flight. Each outcome has its name in JSON.
 
-| Outcome                   | In JSON       | Meaning                                                                              | Shows as ([Status](design_system.md#status)) |
-| ------------------------- | ------------- | ------------------------------------------------------------------------------------ | --------- |
-| done                      | `done`        | it did its work, or found none left to do. A triage run is done whatever it decides. | done      |
-| handed back               | `handed-back` | it could not finish and handed its item back.                                        | waiting   |
-| cancelled                 | `cancelled`   | its item stopped asking for the work, or `serve` was stopped.                        | cancelled |
-| failed                    | `failed`      | it could not finish, and nothing on GitHub says so, such as an automation's run.     | failed    |
-| in flight                 | `in-flight`   | it has not ended.                                                                    | in flight |
-| interrupted               | `interrupted` | the process running it stopped before it ended, such as by a crash or a kill.        | cancelled |
+| Outcome   | In JSON     | Meaning                                                                                                              | Shows as ([Status](design_system.md#status)) |
+| --------- | ----------- | -------------------------------------------------------------------------------------------------------------------- | --------- |
+| done      | `done`      | The run came to its end: no stage followed.                                                                          | done      |
+| failed    | `failed`    | The run could not go on. A person can resume it ([A failed run](#a-failed-run)).                                     | failed    |
+| cancelled | `cancelled` | The run was stopped before its end.                                                                                  | cancelled |
+| working   | `working`   | The run is in flight, and not at a wait.                                                                             | in flight |
+| waiting   | `waiting`   | The run is in flight, at a wait.                                                                                     | paused    |
 
-- **Handing back.** Handing an item back is as under
-  [Repository](repository.md).
-- **Spec gaps.** A spec gap that blocks the run (the spec cannot decide it)
-  hands its item back with the question. A gap that does not block it becomes
-  a separate `ready-for-human` issue describing the needed spec change, and
-  the run continues. A gap already filed for the item and still open is not
-  filed again.
-- **A result Linewright can't accept.** A session's result Linewright
-  cannot use for a reason the session can fix goes back to the session with
-  the reason, so it can answer again (`result-retries`), as a result that
-  does not match its schema does ([Contract](#contract)). Work holding a
-  secret ([Secrets](operation.md#secrets)) is one such reason, whether
-  Linewright finds the secret or GitHub refuses the push over it, and its
-  reason names the variable, the file and, in a commit, the commit.
-- **Unexpected ends.** Any unexpected end (a crash, a timeout, the agent giving
-  up, a result still not accepted) hands the run's item back with the reason and
-  the tail of the log. Except when the agent gives up, the reason for the end is
-  in the words of the first row that fits:
+A run goes from one outcome to the next as this table says.
 
-  | The session ends as | The reason |
+| Outcome | Event | Next | Effect |
+| --- | --- | --- | --- |
+| none | an event starts the run | working | as under [A run](#a-run) |
+| working | a stage ends, and an agent stage follows | working | |
+| working | a stage ends, and a wait follows | waiting | as under [Where a run works](#where-a-run-works) |
+| working | a stage ends, and no stage follows | done | as under [Where a run works](#where-a-run-works) |
+| working | the run cannot go on | failed | as under "A run that fails" below |
+| working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)) | cancelled | as under "Stopping" below |
+| waiting | what the run waits for happens, and an agent stage follows | working | as under [Where a run works](#where-a-run-works) |
+| waiting | what the run waits for happens, and a wait follows | waiting | |
+| waiting | what the run waits for happens, and no stage follows | done | |
+| waiting | the wait's deadline passes | failed | as under "A run that fails" below |
+| waiting | a person stops the run, or an event starts a run on its item ([One run at a time](#one-run-at-a-time)) | cancelled | |
+| failed | a person resumes the run | working, or waiting where it failed at a wait | as under [A failed run](#a-failed-run) |
+| failed | a person discards the run, or closes its item | failed | as under [A failed run](#a-failed-run) |
+
+- **A run that fails.** A run fails when a session ends unexpectedly, a wait
+  passes its deadline, a loop runs out of rounds, an action fails, the run lacks
+  the pull request that an operation or a wait needs, or a resumed run has files
+  that Linewright cannot use again. Linewright records the reason with the run.
+  If the run has an item, Linewright also comments on the item and adds the
+  `ready-for-human` label to it. The reason is worded as in the first row of
+  this table that fits.
+
+  | What happened | The reason |
   | --- | --- |
-  | it reaches its `session-timeout` | "it timed out after DURATION", where DURATION is the `session-timeout`, such as "30m" |
-  | Linewright cannot accept its last result ([A result Linewright can't accept](#ending)) | "its result was not accepted: WHY", where WHY is what Linewright last sent back to the session |
-  | it fails on its infrastructure, and again on the retry ([Retries](#ending)) | "it failed on its infrastructure: ERROR", where ERROR is what the part that failed gives, such as the harness's API |
-  | the harness ends it with an error | "the harness ended it with `KIND`", where KIND is the harness's name for the error, such as `error_max_turns` |
-  | the harness stops without a result, such as in a crash | "the harness stopped without a result" |
+  | a session reached its `session-timeout` | "it timed out after DURATION", where DURATION is the `session-timeout`, such as "30m" |
+  | Linewright could not use a session's result, and again after it sent the result back ([Contract](#contract)) | "its result was not accepted: WHY", where WHY is what Linewright last sent back to the session |
+  | a session failed on its infrastructure, and again on the retry ([Retries](#ending)) | "it failed on its infrastructure: ERROR", where ERROR is what the part that failed gives, such as the harness's API |
+  | the harness ended a session with an error | "the harness ended it with `KIND`", where KIND is the harness's name for the error, such as `error_max_turns` |
+  | the harness stopped without a result, such as in a crash | "the harness stopped without a result" |
+  | a wait for `checks` passed its deadline | "the checks did not finish within DEADLINE: CHECKS", where CHECKS names the checks that are still running |
+  | a wait for `merge-allowed` passed its deadline | "the merge was not allowed within DEADLINE: WHY", where WHY is what the store requires |
+  | a loop ran out of rounds | "the loop `NAME` did not end in ROUNDS rounds" |
+  | an operation or a wait needed a pull request, and the run has none | "`NAME` needs a pull request, and the run has none", where NAME is the operation, or the stage of the wait |
+  | an action failed, and again on the retry if it was retried ([Retries](#ending)) | "`OPERATION` failed: ERROR", where ERROR is what the store gives |
+  | a push was refused over a secret, and no stage's result applies | "a push was refused over a secret where no stage's result is applied" |
+  | a run was resumed, and Linewright cannot use its kept files again ([Linewright's files](repository.md#linewrights-files)) | "Linewright cannot use the run's files again: PROBLEMS", where PROBLEMS is each problem of the files as "FILE: PROBLEM" ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)), joined by "; " |
+
+  Where a wait passes its deadline, CHECKS or WHY is one of these, the first row
+  that fits:
+
+  | What the wait lacks | CHECKS or WHY |
+  | --- | --- |
+  | a wait for `checks`, and no check has appeared | "no check has appeared" |
+  | a wait for `checks`, and some checks are running | their names, each in backticks, joined by ", " |
+  | a wait for `merge-allowed`, and the pull request conflicts with the default branch | "the pull request conflicts with the default branch" |
+  | a wait for `merge-allowed`, and GitHub requires something | "GitHub requires LIST", where LIST is each requirement's name, joined by " and " |
+  | a wait for `merge-allowed`, and GitHub has not said | "GitHub has not said whether the pull request can merge" |
+
+- **The comment.** The comment that Linewright posts on the item of a failed
+  run is "The run failed: REASON." Where the run failed on a timeout, the
+  comment goes on with " The work may need cutting smaller, or
+  `session-timeout` may need to be longer." Where a session ended
+  unexpectedly and its log is not empty, the comment ends with the log's tail:
+  an empty line, then "The end of the session's log:", an empty line, and the
+  last 40 lines of the log in a code fence. For a session that ended while
+  the maintenance command ran, the heading is "The end of the maintenance
+  command's output:" and the tail is that of the command's output.
 - **Retries.** A failure is retried once first only when a retry could end
   differently, as an infrastructure failure could. One a retry cannot change
-  is handed back at once, and the comment says what the maintainer can do
-  about it: for a push GitHub refuses because Linewright's token lacks a
-  permission, which permission to grant, and for an attachment GitHub
-  refuses over Linewright's token, what the token needs.
-- **Unfinished work.** A run that works on a branch and ends before it
-  finishes pushes its work so far to the branch, with what its session left
-  uncommitted as an unfinished commit. The next run on the branch folds the
-  unfinished commit into its own commits. Work that holds a secret is
-  not pushed.
-- **Cancelling.** Except while it applies a result
-  ([Architecture](architecture.md#the-protocol-between-linewright-and-an-agent)),
-  or, for a run without a session, from its push on, a run is cancelled when its
-  item stops asking for it, as under [Steering](repository.md#steering), or when
-  `serve` stops. A cancelled run posts nothing more, and one whose pull request
-  was merged or closed pushes nothing either.
-- **Restarts.** A restart leaves the runs in flight interrupted.
-- **Kept.** Runs are kept across restarts, with their outcomes and their
-  sessions' transcripts and attachments directories, and with each session's
-  cost ([Cost](#cost)) and its model and effort, as the
-  harness reports it ran them or else as they were set, and where each of its
-  settings and brief files came from: the repository, the operator or
-  Linewright's own.
+  fails the run at once, and the comment says what the maintainer can do about
+  it:
+
+  | A failure that a retry cannot change | The reason ends with |
+  | --- | --- |
+  | a push that GitHub refuses because Linewright's token lacks a permission | "`branch.push` failed: GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where REASON is GitHub's reason, which names the permission |
+  | an attachment that GitHub refuses over Linewright's token | "GitHub refused Linewright's token the upload of the attachment `NAME` (REASON). Linewright's token needs write access to the repository, in a classic or fine-grained personal access token, to attach files to what it posts", where REASON is GitHub's reason |
+- **Stopping.** If a person stops a run while Linewright is doing the
+  actions of an outcome, Linewright finishes those actions first. A
+  cancelled run does no action after that.
+- **Restarts.** A restart ends no run. A run that was waiting goes on
+  waiting. A run that was working starts the stage it was at again, in the
+  run's clone. If an earlier stage of the run already used the session of
+  that stage's worker, the stage goes on in that session. If not, it starts
+  a new session, which takes the place of the one that the restart ended.
+  If Linewright stopped partway through the actions of an outcome, it does
+  the ones that are left, and does none twice.
+- **Kept.** Linewright keeps every run across restarts. For the run, it
+  keeps the outcome, the stages that the run went through with the outcome
+  of each, and what the actions wrote to the store, such as the issues that it
+  filed. For each session, it keeps the transcript, the attachments
+  directory, the cost ([Cost](#cost)), and the model and effort, as the
+  harness reports them or else as they were set. It also keeps where each
+  setting came from: the worker, the repository, the operator or
+  Linewright's own default.
+
+## A failed run
+
+A run that fails is not lost. Linewright keeps what the run had, and a person
+can have the same run go on from where it failed, or discard it.
+
+- **What is kept.** The run's clone, with the work in it that was not
+  pushed, the run's sessions, and the record of the stages that it
+  completed.
+- **Resuming.** A person resumes a failed run with "Resume" on [Run](#run),
+  or with `lw resume ID`. It is the same run, with the same run ID. It
+  starts again at the stage where it failed, and does not repeat the stages
+  before that one.
+- **The stage that starts again.** An agent stage goes on in the run's clone
+  and in its worker's session, and the session gets its full
+  `session-timeout` again. A wait gets its full deadline again. A loop counts
+  its rounds again, with the round in which the run failed as its first.
+  Where the run failed at an action, the stage's agent does not
+  work again: Linewright does the actions that were not done.
+- **Files that Linewright cannot use again.** A resumed run whose kept files
+  Linewright cannot use again fails again. Its reason names the files'
+  errors ([Ending](#ending)).
+- **Starting over instead.** An event can still start a new run on the item
+  ([What starts a run](pipeline.md#what-starts-a-run)). The new run works in
+  a new clone, from what was pushed. While it holds the item, the failed run
+  cannot be resumed.
+- **Discarding.** A person discards a failed run with "Discard" on
+  [Run](#run), or with `lw discard ID`. Linewright removes the run's clone.
+  The run stays failed, and cannot be resumed.
+- **A closed item.** When the item of a failed run is closed, Linewright
+  discards the run.
 
 ## Holds
 
-While a hold is in force Linewright starts none of the runs it holds and
-claims nothing it would start one on; the items wait, and start once the hold
-ends.
+A hold keeps runs from working for a while. While a hold is in force, no run
+that it applies to starts, and none goes on after a wait or a resume. They
+start, or go on, once the hold ends.
 
-| Hold            | In force                                                                      | Holds                       | Ends when                |
+| Hold            | In force                                                                      | Applies to                  | Ends when                |
 | --------------- | ----------------------------------------------------------------------------- | --------------------------- | ------------------------ |
 | a drain         | `serve` is draining or stopping ([Stopping](operation.md#stopping))           | every run                   | `serve` restarts         |
 | the usage limit | a session waits for it ([Usage limit](#usage-limit))                          | every run                   | no session waits for it  |
 | the environment | there is a setup command and no environment ([Building](sessions.md#building)) | every run                  | the environment is built |
-| a file          | a file of the repository's cannot be used ([Linewright's files](repository.md#linewrights-files)) | the runs that could read it | the default branch fixes the file |
+| the files       | the repository has never had files that Linewright could use ([Linewright's files](repository.md#linewrights-files)) | every run that is about to start | the default branch has files that it can use |
 
-- **Every run.** A hold holds a run whether or not it would start a session,
-  such as an `update` ([Stages](#stages)).
-- **Claims.** A drain holds every claim
-  ([Assignment](repository.md#assignment)).
 - **Rank.** The holds are ranked as the table lists them. Where more than one
   is in force, a line with room for one hold names the first, and a list
   names each in that order.
@@ -318,7 +504,7 @@ the session carries on at the reset time that the harness stated.
 - **A turn the harness ends.** If the harness ends a turn for the usage limit
   and states a reset time, the session waits in its clone until that time. It
   then resumes as the same session and is sent
-  `follow-ups/usage-limit-reset.md`.
+  [`prompts/follow-ups/usage-limit-reset.md`](prompts/follow-ups/usage-limit-reset.md).
 - **A reset time already passed.** It is waited out for a short time.
 - **No reset time.** A session that waits in its turn with no reset time
   waits as long as the harness does, and Linewright shows no reset time for
@@ -330,10 +516,10 @@ the session carries on at the reset time that the harness stated.
 
 - **Where it shows.** [Run](#run) and [`logs`](#lw-logs) each lay out a
   transcript in their own way, and each can show more than the rules below.
-- **Sessions and turns.** A run's transcripts show in the order of its
-  sessions. Where the rules below leave a choice, a transcript shows as the
-  agent itself shows it. Each turn after the first starts with the follow-up
-  that started it.
+- **Sessions and turns.** A run's transcripts show in the order in which its
+  sessions started. Where the rules below leave a choice, a transcript shows
+  as the agent itself shows it. Each turn after the first starts with the
+  prompt or follow-up that started it.
 - **Entries.** The agent's messages show in full. Each tool call shows on one
   line: the tool, its main argument and a short account of its result, such
   as the lines read, the exit status or, for a sub-agent, the count of its
@@ -359,9 +545,10 @@ the session carries on at the reset time that the harness stated.
   before the follow-up. Each other time that Linewright shows for a
   session, a turn or an entry leaves out the session's waits for the usage
   limit.
-- **The clone.** Linewright makes a clone for each session
-  ([Stages](#stages)). This is an entry: a line with how long it took, then
-  the error if it failed.
+- **The clone.** When Linewright makes a clone for a stage
+  ([Where a run works](#where-a-run-works)), that is an entry in the
+  transcript of the stage's session: a line with how long it took, then the
+  error if it failed.
 - **Maintenance.** The maintenance command is an entry
   ([Maintenance](#maintenance)): a line with the command, its exit status
   and how long it ran, then its output, which shows as a tool call's full
@@ -372,7 +559,7 @@ the session carries on at the reset time that the harness stated.
   entry whose session ends first shows `interrupted`. `running` shows as in
   flight, and `interrupted` as cancelled ([Status](design_system.md#status)).
 - **In full.** A transcript in full shows everything it holds, including the
-  agent's thinking, each tool's full input and result, and the brief and
+  agent's thinking, each tool's full input and result, and the prompts and
   follow-ups.
 - **Followed.** A followed transcript shows each entry as it happens. An entry
   that runs shows once it starts, and again with its account, at the time,
@@ -383,25 +570,41 @@ the session carries on at the reset time that the harness stated.
 `runs` lists every run, newest first, including runs that started no session:
 its run ID, item, stage, start, duration and outcome.
 
-- **One item.** `runs N` lists #N's, each with its sessions' model and
-  effort; `--json` also gives where each setting and brief file came from,
-  as the record holds it ([Runs](#ending)).
+- **A line.** A run is one line, "ID: OUTCOME — WHERE, started TIME, ran
+  DURATION", such as "1234: done — #12 implement, started 2026-10-14 12:00:00
+  UTC, ran 12m". WHERE is the run's item, as "#N", or "no item", then a space
+  and the run's stage. A run that has no stage has the item alone. On a
+  terminal, OUTCOME of a failed run is red, and that of a working run is
+  bold.
+- **Stage.** For a run in flight, the stage that it is at. For a run that
+  ended, the last stage that it was at.
+- **One item.** `runs N` lists the runs that held #N. For each, it adds the
+  worker, model and effort of its sessions, a line under the run for each
+  session: " WORKER: model MODEL, effort EFFORT". `--json`
+  also gives the stages that each run went through, with their outcomes, and
+  where each setting came from ([Kept](#ending)).
 - **Narrowing.** `--stage`, `--since` and `--limit` narrow the list.
-  `--since` keeps the runs that started at or after a time, or a duration
-  ago.
+  `--stage` keeps the runs that went through that stage. `--since` keeps the
+  runs that started at or after a time, or a duration ago. The help of
+  `--stage` says "Only the runs that went through this stage."
+- **A list that was cut.** A list of runs cut to `--limit` ends with the line
+  "left out: N earlier runs; show them with --limit K", where N is how many
+  runs it left out, "1 earlier run" where N is 1, and K is how many it would
+  show with them. The list in `explain` ends with "left out: N earlier runs;
+  show them with lw runs N", with the item's number for N in the command.
 - **Outcome.** A run's outcome is one of those under [Ending](#ending), by its
   name, and in JSON by its name in JSON.
-- **Duration.** A run's duration is how long it ran, or for a run in flight
-  how long it has run so far. An interrupted run has none: in JSON,
-  `duration_seconds` is null.
-- **Run ID.** A run ID is `<item>/<stage>-<n>`, the `n`th run of that stage
-  on that item, such as `43/rework-2`, or `<automation>/<n>` for an automation's
-  runs, with the stages under [Runs](runs.md). It is opaque.
+- **Duration.** The time from the run's start to its end, waits included.
+  For a run in flight, the time so far.
+- **Run ID.** A number that Linewright gives the run when it starts, such as
+  `1234`. Each run has its own, and it does not change. A command refuses a
+  value that is not a run ID with `"X" is not a run ID`, where X is the
+  value.
 
 ## `lw logs`
 
-`logs N` shows the transcript of #N's run in flight, or else of its latest run
-that started a session.
+`logs N` shows the transcript of the run in flight that holds #N. If there is
+none, it shows that of the latest run that held #N and started a session.
 
 - **Another run.** `--run ID` picks another run.
 - **The transcripts.** `logs` shows the run's transcripts as
@@ -427,7 +630,41 @@ that started a session.
 - **Maintenance.** In `logs --json`, the maintenance command's object holds
   the command, its exit status, how long it ran and its output, even where
   the transcript as text wouldn't show the output.
+- **Its lines.** `logs` starts each run's transcripts with the line "run:
+  ID", or "run: ID (it started no session)" for a run that started none, and
+  each session with "session N: started TIME", where N counts the run's
+  sessions from 1. A prompt's entry begins with "STAGE: " and a follow-up's
+  with "follow-up: ", then the first line of its text. A prompt that no
+  stage sent, such as a scorer's, begins with "prompt: ".
+- **The first prompt.** A session's first prompt shows in `logs` only with
+  `--verbose`. Each later prompt shows always.
 - **No session.** For a run that started no session, `logs` says so.
+
+## `lw resume` and `lw discard`
+
+`resume ID` resumes the failed run ID, and `discard ID` discards it
+([A failed run](#a-failed-run)).
+
+- **The answer.** Each command returns once `serve` has taken the request.
+  `resume` prints "Resumed run ID.", and `discard` prints "Discarded run
+  ID." Each exits as the monitoring commands do
+  ([Output](operation.md#output)).
+- **A run that `serve` refuses.** The command prints the message of the first
+  row that fits, and fails.
+
+  | `serve` refuses | Message |
+  | --- | --- |
+  | a run that does not exist | "No such run ID." |
+  | a run that is not failed | "Run ID is not failed." |
+  | a run that was discarded | "Run ID was discarded." |
+  | to resume a run while another run holds its item | "Run OTHER holds #N.", where OTHER is that run's ID and #N is the item |
+  | `serve` is exiting | "`serve` took no request: it is exiting" |
+
+  A request that fails inside `serve` prints the error that `serve` gives.
+- **Their help.** `lw resume --help` says "Resume the failed run ID: it goes
+  on from where it failed." `lw discard --help` says "Discard the failed run
+  ID: its clone is removed, and it cannot be resumed." The help of `--json`
+  says "Print serve's answer as JSON, as it sent it."
 
 ## `lw export`
 
@@ -442,10 +679,11 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
 
 ## Screens
 
-| Screen | Reached from                                                                                                                         | Purpose                                                                    |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Runs   | the navigation ([Shell](shell.md)), and the last row of Item's runs ([Item](board.md#item))                               | find a run                                                                 |
-| Run    | a run in a list of runs, on Automations or on Benchmark, and the notice of an automation whose last run failed                          | read a run's transcripts, follow a run in flight, and capture it as a task |
+| Screen | Reached from                                                                                 | Purpose                                                                    |
+| ------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Runs   | the navigation ([Shell](shell.md)), and the last row of Item's runs ([Item](board.md#item)) | find a run                                                                 |
+| Run    | a run in a list of runs, on Benchmark, or "Filed by" on Item ([Item](board.md#item))         | read a run's stages and transcripts, follow a run in flight, resume or discard a failed run, and capture a run as a task |
+| Discard run | "Discard" on Run                                                                        | confirm discarding a failed run                                            |
 
 ### Runs
 
@@ -454,36 +692,89 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
 - **The list of runs.** A [table](components.md#table):
   - Name: "Runs", which the screen does not show.
   - Filters: Item and Since, each an `input`, and Stage, a `select`. They keep
-    the runs of the item, of the stage, and that started since the time.
+    the runs that held the item, that went through the stage, and that
+    started since the time. Stage lists the stages that a run went through,
+    in the order of their names.
   - Columns: those of the table below. Duration aligns right, and the others
     left.
   - Rows: a row per run, newest first.
   - A row's screen: the run's [Run](#run).
+  - A stage that is not a name. Where the address names a Stage that is not a
+    stage's name, Linewright refuses it. The message is the text between
+    double quotes, a space, then the name's problem
+    ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)).
 
 | Column   | Holds                                                                                          |
 | -------- | ---------------------------------------------------------------------------------------------- |
 | Outcome  | the run's outcome, as a [status badge](components.md#status-badge)                             |
 | Run      | the run ID                                                                                     |
-| Item     | the run's item, as an [item name](components.md#item-name); for an automation's run, "automation" and its name, linking to Automations |
-| Stage    | the run's stage                                                                                |
-| Started  | when the run started, then, for an automation's run by hand, "by hand"                         |
+| Item     | the run's item, as an [item name](components.md#item-name); empty for a run without an item    |
+| Stage    | the run's stage ([`lw runs`](#lw-runs))                                                        |
+| Started  | when the run started                                                                           |
 | Duration | the run's duration                                                                             |
-
-- **"By hand"**, the mark of an automation's run by hand, is a daisyUI
-  `badge`, `badge-sm`, with no colour or style class.
 
 ### Run
 
 - **Address.** `/runs/ID`.
-- **Layout.** The heading at the top, then the run's transcripts
-  ([Transcripts](#transcripts)).
+- **Layout.** The heading at the top, then why the run failed, then the run's
+  stages, then the run's transcripts ([Transcripts](#transcripts)).
 - **Heading.** A [heading](components.md#heading):
   - Icon: `command-line`.
-  - Title: the run ID, then ", by hand" for an automation's run by hand, and
-    "(it started no session)" for a run that ended without a session.
+  - Title: "Run" and the run ID, such as "Run 1234", then "(it started no
+    session)" for a run that ended without a session.
+  - State: the [status badge](components.md#status-badge) of the run's
+    outcome ([Ending](#ending)).
   - Line: the run's item, an
-    [item name in text](components.md#item-name-in-text). For an automation's
-    run, it is "automation" and its name, linking to Automations.
+    [item name in text](components.md#item-name-in-text). For a run without
+    an item, it is what started the run: "schedule" or "workflow run".
+- **Why the run failed.** A failed run has a
+  [notice](components.md#notice) that shows as failed:
+  - Text: "Run failed: REASON", where REASON is the reason
+    ([Ending](#ending)).
+- **The stages.** A [table](components.md#table):
+  - Name: "Stages", which the screen does not show.
+  - Columns: those of the table below. Duration aligns right, and the others
+    left.
+  - Rows: one row for each time that the run came to an agent stage or a
+    wait, in order. A stage that a loop repeated has a row for each round.
+
+  | Column   | Holds                                                                    |
+  | -------- | ------------------------------------------------------------------------ |
+  | Stage    | the stage's name                                                         |
+  | Outcome  | the stage's outcome, by its name in the pipeline                         |
+  | Outputs  | each issue and pull request that the actions of the outcome made, each an [item name](components.md#item-name), one under another, `gap-1` apart, in the order in which they were made; empty where they made none |
+  | Started  | when the run came to the stage                                           |
+  | Duration | how long the run was at the stage, or has been so far                    |
+
+  - **The stage that the run is at.** Its Outcome is a
+    [status text](components.md#status-text): "working" for an agent stage,
+    which shows as in flight, and "waiting" for a wait, which shows as
+    paused.
+  - **Where the run failed.** The Outcome of the last stage that a failed
+    run was at is a [status text](components.md#status-text), "failed",
+    which shows as failed.
+  - **Where the run was cancelled.** The Outcome of the last stage that a
+    cancelled run was at is a [status text](components.md#status-text),
+    "cancelled", which shows as cancelled.
+- **Resume.** A failed run that can be resumed
+  ([A failed run](#a-failed-run)) has "Resume", a
+  [button](components.md#button), the first of the screen's buttons
+  ([Shell](shell.md)). It resumes the run:
+  - Icon: `play`.
+  - Label: "Resume".
+- **After "Resume" or "Discard".** The screen stays, with a
+  [success message](components.md#success-message) under the screen's
+  buttons: "Resumed run ID." or "Discarded run ID."
+- **A refusal on the screen.** Where Linewright refuses to resume or to
+  discard the run, a [notice](components.md#notice) that shows as failed
+  stands under the screen's buttons, with the text "Not resumed" or "Not
+  discarded", then the message of the refusal as `lw resume` prints it
+  ([`lw resume` and `lw discard`](#lw-resume-and-lw-discard)).
+- **Discard.** A failed run that was not discarded has "Discard", a
+  [button](components.md#button), with the screen's buttons, after "Resume".
+  It opens [Discard run](#discard-run):
+  - Icon: `trash`.
+  - Label: "Discard".
 - **The transcripts.** A [transcript](components.md#transcript), verbose while
   the verbose switch is on.
 - **The verbose switch.** A daisyUI `toggle`, set once for the screen.
@@ -495,7 +786,7 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
   - Label: "Jump to the latest entry".
 - **Capturing.** A run that can be captured
   ([Capturing](benchmarks.md#capturing)) has "Add task", a
-  [button](components.md#button), with the screen's buttons
+  [button](components.md#button), the last of the screen's buttons
   ([Shell](shell.md)). It opens a [form dialog](components.md#form-dialog):
   - Title: "Add task to a benchmark".
   - Fields: those of the table below.
@@ -503,8 +794,9 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
 
   | Field          | Holds                                                                                                   |
   | -------------- | ------------------------------------------------------------------------------------------------------- |
-  | Benchmark      | a choice of the benchmarks of the run's stage, then "New benchmark"                                     |
+  | Benchmark      | a choice of the benchmarks that can take the run ([Capturing](benchmarks.md#capturing)): those of the whole pipeline, and those of a stage that the run went through; then "New benchmark" |
   | Benchmark name | the name of the new benchmark, shown while "New benchmark" is chosen                                    |
+  | Target         | the target of the new benchmark, shown while "New benchmark" is chosen: a `select` of "Whole pipeline", then the agent stages that the run went through, in the order in which it first came to each. It starts on "Whole pipeline" |
   | Name           | the task's name ([Names and IDs](benchmarks.md#names-and-ids))                                          |
   | Criteria       | the criteria                                                                                            |
 
@@ -515,6 +807,13 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
     benchmark, it is "Captured run ID as the task NAME in the new benchmark
     BENCHMARK." BENCHMARK links to the benchmark's Tasks.
 
+### Discard run
+
+- **Layout.** A [confirmation](components.md#confirmation):
+  - Question: "Discard run ID? This removes its unpushed work."
+  - The button that turns it down: "Cancel".
+  - The button that goes ahead: "Discard".
+
 ## Out of scope
 
 - Resuming, after a restart, a session that was waiting out the usage limit.
@@ -523,6 +822,10 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
 - A teardown command, run as a clone is removed to release what lives outside
   it, such as a container its maintenance command started.
 - A bound on how long a plain clone of a branch takes, which the network sets.
+- Keeping a run's clone during a wait.
+- Stopping a run in Linewright's UI, with a command or with a label.
+- Resuming a failed run without a person.
+- Removing the clone of a failed run because of its age.
 - Removing old runs, with their transcripts and attachments.
 - Showing what a run cost, on Runs and Run or in the output of `runs` and
   `logs`.
