@@ -354,8 +354,17 @@ fn item_kind_icon(kind: ItemKind) -> Icon {
     }
 }
 
-/// The icon of a pull request beside its number, which a screen reader
-/// reads before it, centred on
+/// The icon of an item of `kind` beside its number, which a screen reader
+/// reads before it, in a line of text.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "askama passes a template's values by reference, at any depth"
+)]
+pub(super) fn item_kind_svg(kind: &ItemKind) -> Html {
+    item_kind_icon(*kind).named(IconSize::Text, kind_name(*kind))
+}
+
+/// The icon of a pull request as [`item_kind_svg`] draws it, centred on
 /// the line of a flex container whose items sit on their baseline.
 pub(super) fn pull_request_svg_in_flex() -> Html {
     let kind = ItemKind::PullRequest;
@@ -433,9 +442,7 @@ mod tests {
     #[test_log::test]
     fn a_named_icon_is_an_image_a_screen_reader_reads() {
         assert_eq!(
-            item_kind_icon(ItemKind::Issue)
-                .named(IconSize::Text, kind_name(ItemKind::Issue))
-                .to_string(),
+            item_kind_svg(&ItemKind::Issue).to_string(),
             r#"<svg class="icon size-[1em] inline-block align-[calc(0.5cap-0.5em)] shrink-0" viewBox="0 0 16 16" fill="currentColor" role="img" aria-label="issue" data-icon="issue-opened"><path d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg>"#,
         );
     }

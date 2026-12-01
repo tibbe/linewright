@@ -200,8 +200,8 @@ async fn the_item_pages_heading_holds_its_icon_then_its_title_and_number_as_one_
     assert_no_words_loose_in_a_flex(&html, "#item, #heading");
 }
 
-/// The item page shows no fact from the item's labels, and of Linewright's
-/// own facts the files of the repository's it cannot use.
+/// The item page shows, after an item's status, the files of the
+/// repository's that Linewright cannot use.
 #[test_log::test(tokio::test)]
 async fn the_item_page_shows_the_files_of_the_repositorys_linewright_cannot_use() {
     let error = "not one of Linewright's files";
@@ -218,14 +218,18 @@ async fn the_item_page_shows_the_files_of_the_repositorys_linewright_cannot_use(
     pages.publish(view());
     let with_none = pages.page("/items/1").await;
 
+    let left_alone = ("Status".to_string(), "Left alone".to_string());
     assert_eq!(
         item_facts(&with_one),
-        [(
-            "Repository files Linewright cannot use".to_string(),
-            format!("`.linewright/automations/weekly.md`: {error}")
-        )]
+        [
+            left_alone.clone(),
+            (
+                "Repository files Linewright cannot use".to_string(),
+                format!("`.linewright/automations/weekly.md`: {error}")
+            )
+        ]
     );
-    assert_eq!(item_facts(&with_none), Vec::<(String, String)>::new());
+    assert_eq!(item_facts(&with_none), [left_alone]);
 }
 
 /// An earlier run of the item lists as it ended, linking to its page.
@@ -257,4 +261,71 @@ async fn the_item_page_lists_an_earlier_run_as_it_ended() {
         ]]
     );
     assert_no_status_by_colour_alone(&html);
+}
+
+/// The Status fact in each of its forms, Parent issue and Sub-issues, and
+/// Filed by naming the run that filed the item, linking to it.
+#[test_log::test(tokio::test)]
+async fn the_item_page_shows_the_status_forms_related_items_and_the_run_that_filed_it() {
+    let pages = with_work(None).await;
+
+    let bill = pages.page("/items/2").await;
+    let invoices = pages.page("/items/1").await;
+    let export = pages.page("/items/4").await;
+
+    let facts = item_facts(&bill);
+    assert!(
+        facts[0].1.starts_with("Working · implement · 12m"),
+        "{facts:?}"
+    );
+    assert_eq!(
+        facts[1..],
+        [
+            (
+                "Parent issue".to_string(),
+                "Invoices #1 — 0/2 sub-issues closed".to_string()
+            ),
+            ("Filed by".to_string(), "Run 1".to_string()),
+        ]
+    );
+    let filed_by = select(&bill, "#item a[href='/runs/1']");
+    assert_eq!(filed_by.len(), 1);
+    assert!(has_classes(filed_by[0], &["link", "link-hover"]));
+    assert_eq!(
+        item_facts(&invoices),
+        [
+            ("Status".to_string(), "Left alone".to_string()),
+            (
+                "Sub-issues".to_string(),
+                "0 of 2 closedBill a customer #2Send an invoice #3".to_string()
+            ),
+        ]
+    );
+    let ended = &item_facts(&export)[0];
+    assert!(
+        ended
+            .1
+            .starts_with("Done · closed as completed · 2026-10-01 12:0"),
+        "{ended:?}"
+    );
+}
+
+/// An item that no run held or filed, and that no event waits on, is left
+/// alone, and says so of the required label it lacks.
+#[test_log::test(tokio::test)]
+async fn the_item_page_leaves_an_item_without_a_run_alone_naming_the_required_label() {
+    let pages = with_work(Some("linewright")).await;
+    pages
+        .store
+        .open_issue("maintainer", "Unrelated", "", &["ready-for-human"]);
+
+    let html = pages.page("/items/5").await;
+
+    assert_eq!(
+        item_facts(&html),
+        [(
+            "Status".to_string(),
+            "Left alone · no required label".to_string()
+        )]
+    );
 }

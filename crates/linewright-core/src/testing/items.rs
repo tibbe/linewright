@@ -1,4 +1,5 @@
 use super::clock::at;
+use crate::board::Work;
 use crate::domain::{
     Assignment, ClosedItem, ClosingPull, Issue, IssueCloseReason, IssueClosing, IssueEvent, Login,
     Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot, SubIssue,
@@ -165,6 +166,22 @@ pub fn view() -> View {
         },
         memory: Memory::default(),
         unusable: vec![],
+        work: work(),
+    }
+}
+
+/// Linewright's work in a repository whose default branch is `main`, with
+/// nothing read, no event waiting, no hold in force, no required label and
+/// a Done window of 7 days.
+pub fn work() -> Work {
+    Work {
+        items: std::collections::BTreeMap::new(),
+        waiting: vec![],
+        holds: vec![],
+        linewright: linewright(),
+        default_branch: "main".into(),
+        require_label: None,
+        done_window: chrono::TimeDelta::days(7),
     }
 }
 

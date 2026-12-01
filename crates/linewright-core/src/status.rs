@@ -25,6 +25,8 @@ pub struct View {
     pub memory: Memory,
     /// The files of the repository's Linewright cannot use, as last read.
     pub unusable: Vec<FileError>,
+    /// What the board is made from, beside the run record.
+    pub work: crate::board::Work,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,1435 @@
+//! The board and the Item screen's facts, through the functional core: from
+//! the run record, the events that wait and what Linewright last read.
+
+use std::num::NonZeroU32;
+
+use linewright_core::board::{
+    self, Board, CardStatus, Column, IssueClosed, IssueSeen, ItemFacts, ItemSeen, LaneHead,
+    PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
+};
+use linewright_core::domain::{
+    Check, CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, Requirement,
+    ReviewDecision,
+};
+use linewright_core::engine::{Hold, Holder, Why};
+use linewright_core::runs::{Output, Recorded, RunId, StageVisit, State};
+use linewright_core::testing::{at, linewright, work};
+use rstest::rstest;
+
+const NOW: &str = "2026-10-01T12:00:00Z";
+
+/// Open issue #`n`, "Issue N", opened by alice at 09:00 on 2026-10-01.
+fn issue(n: u64) -> IssueSeen {
+    IssueSeen {
+        number: Number(n),
+        title: format!("Issue {n}"),
+        author: Login::new("alice"),
+        created_at: at("2026-10-01T09:00:00Z"),
+        updated_at: at("2026-10-01T09:00:00Z"),
+        labels: vec![],
+        assignees: vec![],
+        ready_for_human_since: None,
+        open_blockers: vec![],
+        parent: None,
+        sub_issues: vec![],
+        closed_by: vec![],
+        closed: None,
+    }
+}
+
+/// Linewright's open pull request #`n`, ready for review, closing `closes`,
+/// with nothing that stops it merging.
+fn pull(n: u64, closes: &[u64]) -> PullSeen {
+    PullSeen {
+        number: Number(n),
+        title: format!("Pull {n}"),
+        author: linewright(),
+        created_at: at("2026-10-01T09:30:00Z"),
+        updated_at: at("2026-10-01T09:30:00Z"),
+        labels: vec![],
+        assignees: vec![],
+        ready_for_human_since: None,
+        state: PullState::Open { draft: false },
+        closes: closes.iter().copied().map(Number).collect(),
+        checks: vec![],
+        mergeability: Mergeability::Clean,
+        review_decision: None,
+        review_required: false,
+        reviewers: vec![],
+    }
+}
+
+/// `issue`, with the open pull request `pull` by `author` closing it.
+fn closed_by(issue: IssueSeen, pull: u64, author: &str) -> IssueSeen {
+    IssueSeen {
+        closed_by: vec![board::ClosingSeen {
+            number: Number(pull),
+            author: Login::new(author),
+            state: PullState::Open { draft: false },
+        }],
+        ..issue
+    }
+}
+
+/// Run `id` on `item`, started at 10:00, standing as `state`.
+fn run(id: u64, item: u64, state: State) -> Recorded {
+    Recorded {
+        item: Some(Number(item)),
+        ..Recorded::new(RunId::new(id).unwrap(), at("2026-10-01T10:00:00Z"), state)
+    }
+}
+
+fn failed() -> State {
+    State::Failed {
+        at: at("2026-10-01T11:00:00Z"),
+        reason: "it timed out after 30m".into(),
+        discarded: false,
+    }
+}
+
+fn done() -> State {
+    State::Done {
+        at: at("2026-10-01T10:30:00Z"),
+    }
+}
+
+/// A visit to `stage`, from `started`, ended where `ended` is, with what its
+/// actions made.
+fn visit(stage: &str, started: &str, ended: Option<&str>, outputs: Vec<Output>) -> StageVisit {
+    StageVisit {
+        stage: stage.into(),
+        round: NonZeroU32::MIN,
+        wait: false,
+        outcome: ended.map(|_| "done".into()),
+        outputs,
+        started_at: at(started),
+        ended_at: ended.map(at),
+        cost: None,
+    }
+}
+
+/// An event on #`item` that has waited since 11:30, for `why`.
+fn waits(item: u64, why: Why) -> Waiting {
+    Waiting {
+        item: Some(Number(item)),
+        at: at("2026-10-01T11:30:00Z"),
+        why,
+    }
+}
+
+/// What Linewright knows beside the run record: `items` read, and
+/// `waiting`.
+fn work_of(items: Vec<ItemSeen>, waiting: Vec<Waiting>) -> Work {
+    Work {
+        items: items
+            .into_iter()
+            .map(|item| (item.number(), item))
+            .collect(),
+        waiting,
+        ..work()
+    }
+}
+
+/// A state of the world: the items read, the runs and the events that wait.
+struct Scene {
+    items: Vec<ItemSeen>,
+    runs: Vec<Recorded>,
+    waiting: Vec<Waiting>,
+}
+
+impl Scene {
+    fn of(items: Vec<ItemSeen>, runs: Vec<Recorded>, waiting: Vec<Waiting>) -> Scene {
+        Scene {
+            items,
+            runs,
+            waiting,
+        }
+    }
+
+    fn work(&self) -> Work {
+        work_of(self.items.clone(), self.waiting.clone())
+    }
+
+    fn board(&self) -> Board {
+        board::board(&self.work(), &self.runs, at(NOW))
+    }
+
+    /// #`n`'s card on the board: its column, its line as the board words it
+    /// and its card status.
+    fn card(&self, n: u64) -> Option<(Column, Option<String>, Option<CardStatus>)> {
+        let board = self.board();
+        let (column, card) = board.card(Number(n))?;
+        Some((
+            column,
+            card_line(card).map(|line| line.to_string()),
+            card.status(),
+        ))
+    }
+
+    fn facts(&self, n: u64) -> ItemFacts {
+        let read = self
+            .items
+            .iter()
+            .find(|item| item.number() == Number(n))
+            .unwrap();
+        board::item_facts(&self.work(), &self.runs, read, at(NOW))
+    }
+}
+
+fn issue_with(f: impl FnOnce(&mut IssueSeen)) -> ItemSeen {
+    let mut issue = issue(1);
+    f(&mut issue);
+    ItemSeen::Issue(issue)
+}
+
+/// The time 11:30, when the events of [`waits`] happened, as a line ends
+/// with it.
+const WAITED: &str = "2026-10-01 11:30:00 UTC";
+
+fn closed_with_a_working_run() -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| {
+            issue.closed = Some(IssueClosed {
+                at: at("2026-10-01T11:45:00Z"),
+                merged_in: None,
+                reason: Some(IssueCloseReason::Completed),
+            });
+        })],
+        vec![run(1, 1, State::Working)],
+        vec![],
+    )
+}
+
+fn working_with_ready_for_human() -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| {
+            issue.labels = vec!["ready-for-human".into()];
+        })],
+        vec![run(1, 1, State::Working)],
+        vec![],
+    )
+}
+
+fn ready_for_human_with_an_open_pull_request() -> Scene {
+    Scene::of(
+        vec![ItemSeen::Issue(IssueSeen {
+            labels: vec!["ready-for-human".into()],
+            ..closed_by(issue(1), 42, "factory")
+        })],
+        vec![run(1, 1, done())],
+        vec![],
+    )
+}
+
+fn last_run_failed_with_an_event_waiting() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![run(1, 1, failed())],
+        vec![waits(1, Why::Queued)],
+    )
+}
+
+fn an_open_pull_request_closes_it_with_an_event_waiting() -> Scene {
+    Scene::of(
+        vec![ItemSeen::Issue(closed_by(issue(1), 42, "bob"))],
+        vec![run(1, 1, done())],
+        vec![waits(1, Why::Queued)],
+    )
+}
+
+fn its_run_waits() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![run(1, 1, State::Waiting)],
+        vec![],
+    )
+}
+
+fn an_event_waits() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![],
+        vec![waits(1, Why::Queued)],
+    )
+}
+
+fn its_last_run_ended_done() -> Scene {
+    Scene::of(vec![issue_with(|_| {})], vec![run(1, 1, done())], vec![])
+}
+
+#[rstest]
+#[case::done_before_working(closed_with_a_working_run, Some(Column::Done))]
+#[case::working_before_needing_a_person(working_with_ready_for_human, Some(Column::Working))]
+#[case::needs_a_person_by_its_label(
+    ready_for_human_with_an_open_pull_request,
+    Some(Column::NeedsAPerson)
+)]
+#[case::needs_a_person_by_its_failed_run(
+    last_run_failed_with_an_event_waiting,
+    Some(Column::NeedsAPerson)
+)]
+#[case::in_review_by_its_pull_request(
+    an_open_pull_request_closes_it_with_an_event_waiting,
+    Some(Column::InReview)
+)]
+#[case::in_review_by_its_waiting_run(its_run_waits, Some(Column::InReview))]
+#[case::ready(an_event_waits, Some(Column::Ready))]
+#[case::no_row_fits(its_last_run_ended_done, None)]
+#[test_log::test]
+fn an_item_has_the_status_of_the_first_row_that_fits(
+    #[case] scene: fn() -> Scene,
+    #[case] status: Option<Column>,
+) {
+    assert_eq!(scene().card(1).map(|(column, ..)| column), status);
+}
+
+/// An open pull request of Linewright's run is In review, as its own card.
+#[test_log::test]
+fn an_open_pull_request_is_in_review() {
+    let scene = Scene::of(
+        vec![ItemSeen::Pull(pull(42, &[]))],
+        vec![Recorded {
+            pull: Some(Number(42)),
+            ..run(1, 42, done())
+        }],
+        vec![],
+    );
+
+    assert_eq!(scene.card(42), Some((Column::InReview, None, None)));
+}
+
+/// An item that no run held or filed and on which no event waits has no
+/// card, whatever its labels, and the Item screen leaves it alone, saying so
+/// where it lacks the required label.
+#[test_log::test]
+fn an_item_no_run_held_filed_or_waits_on_has_no_card_and_is_left_alone() {
+    let scene = Scene::of(
+        vec![issue_with(|issue| {
+            issue.labels = vec!["ready-for-human".into()];
+        })],
+        vec![run(1, 2, State::Working)],
+        vec![waits(3, Why::Queued)],
+    );
+    let required = Work {
+        require_label: Some("linewright".into()),
+        ..scene.work()
+    };
+    let read = &scene.items[0];
+
+    assert_eq!(scene.card(1), None);
+    assert_eq!(
+        scene.facts(1).status,
+        StatusFact::LeftAlone {
+            no_required_label: false
+        }
+    );
+    assert_eq!(
+        board::item_facts(&required, &scene.runs, read, at(NOW)).status,
+        StatusFact::LeftAlone {
+            no_required_label: true
+        }
+    );
+}
+
+/// A run that filed an issue makes it Linewright's work.
+#[test_log::test]
+fn an_issue_a_run_filed_is_linewrights_work() {
+    let scene = Scene::of(
+        vec![ItemSeen::Issue(issue(1)), ItemSeen::Issue(issue(7))],
+        vec![Recorded {
+            stages: vec![visit(
+                "design",
+                "2026-10-01T10:00:00Z",
+                Some("2026-10-01T10:20:00Z"),
+                vec![Output::Issue(7)],
+            )],
+            ..run(1, 1, done())
+        }],
+        vec![waits(7, Why::Blocked(vec![Number(1)]))],
+    );
+
+    assert_eq!(
+        scene.card(7),
+        Some((
+            Column::Ready,
+            Some(format!("blocked by #1 · {WAITED}")),
+            None
+        ))
+    );
+    assert_eq!(scene.facts(7).filed_by, RunId::new(1));
+}
+
+fn assigned_to_three() -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| {
+            issue.labels = vec!["ready-for-human".into()];
+            issue.ready_for_human_since = Some(at("2026-10-01T10:40:00Z"));
+            issue.assignees = vec![
+                Login::new("alice"),
+                linewright(),
+                Login::new("bob"),
+                Login::new("carol"),
+            ];
+        })],
+        vec![run(1, 1, done())],
+        vec![],
+    )
+}
+
+fn waiting_for_a_person_alone() -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| {
+            issue.labels = vec!["ready-for-human".into()];
+            issue.assignees = vec![linewright()];
+        })],
+        vec![run(1, 1, done())],
+        vec![],
+    )
+}
+
+fn blocked() -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| {
+            issue.open_blockers = vec![Number(14), Number(12)];
+        })],
+        vec![],
+        vec![waits(1, Why::Blocked(vec![Number(14), Number(12)]))],
+    )
+}
+
+fn paused() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![],
+        vec![waits(1, Why::Hold(Hold::Environment))],
+    )
+}
+
+fn queued() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![],
+        vec![waits(1, Why::Queued)],
+    )
+}
+
+fn held_by_a_working_run_elsewhere() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![],
+        vec![waits(1, Why::Turn(Holder::Run(RunId::new(5).unwrap())))],
+    )
+}
+
+fn working_at_implement() -> Scene {
+    Scene::of(
+        vec![issue_with(|_| {})],
+        vec![Recorded {
+            stages: vec![
+                visit(
+                    "design",
+                    "2026-10-01T10:00:00Z",
+                    Some("2026-10-01T11:00:00Z"),
+                    vec![],
+                ),
+                visit("implement", "2026-10-01T11:48:00Z", None, vec![]),
+            ],
+            ..run(1, 1, State::Working)
+        }],
+        vec![],
+    )
+}
+
+fn in_review_on_linewrights_pull_request() -> Scene {
+    Scene::of(
+        vec![
+            ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
+            ItemSeen::Pull(PullSeen {
+                checks: vec![Check {
+                    name: "test".into(),
+                    state: CheckState::Failed,
+                }],
+                ..pull(42, &[1])
+            }),
+        ],
+        vec![Recorded {
+            pull: Some(Number(42)),
+            ..run(1, 1, done())
+        }],
+        vec![],
+    )
+}
+
+fn in_review_on_someone_elses_pull_request() -> Scene {
+    Scene::of(
+        vec![ItemSeen::Issue(closed_by(issue(1), 42, "alice"))],
+        vec![run(1, 1, done())],
+        vec![],
+    )
+}
+
+fn closed_with(closed: IssueClosed) -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| issue.closed = Some(closed))],
+        vec![run(1, 1, done())],
+        vec![],
+    )
+}
+
+fn closed_in_a_merge() -> Scene {
+    closed_with(IssueClosed {
+        at: at("2026-10-01T11:45:00Z"),
+        merged_in: Some(Number(42)),
+        reason: Some(IssueCloseReason::Completed),
+    })
+}
+
+fn closed_as(reason: Option<IssueCloseReason>) -> Scene {
+    closed_with(IssueClosed {
+        at: at("2026-10-01T11:45:00Z"),
+        merged_in: None,
+        reason,
+    })
+}
+
+fn closed_as_completed() -> Scene {
+    closed_as(Some(IssueCloseReason::Completed))
+}
+
+fn closed_as_not_planned() -> Scene {
+    closed_as(Some(IssueCloseReason::NotPlanned))
+}
+
+fn closed_as_a_duplicate() -> Scene {
+    closed_as(Some(IssueCloseReason::Duplicate))
+}
+
+fn closed_for_no_known_reason() -> Scene {
+    closed_as(None)
+}
+
+fn pull_ended(state: PullState) -> Scene {
+    Scene::of(
+        vec![ItemSeen::Pull(PullSeen {
+            state,
+            ..pull(1, &[])
+        })],
+        vec![Recorded {
+            pull: Some(Number(1)),
+            ..run(1, 1, done())
+        }],
+        vec![],
+    )
+}
+
+fn merged() -> Scene {
+    pull_ended(PullState::Merged {
+        at: at("2026-10-01T11:45:00Z"),
+    })
+}
+
+fn closed_without_merging() -> Scene {
+    pull_ended(PullState::Closed {
+        at: at("2026-10-01T11:45:00Z"),
+    })
+}
+
+#[rstest]
+#[case::run_failed(
+    last_run_failed_with_an_event_waiting,
+    Column::NeedsAPerson,
+    Some("run failed · 2026-10-01 11:00:00 UTC"),
+    Some(CardStatus::Failed)
+)]
+#[case::assigned_to_people(
+    assigned_to_three,
+    Column::NeedsAPerson,
+    Some("assigned to alice, bob and carol · 2026-10-01 10:40:00 UTC"),
+    Some(CardStatus::WaitingForAPerson)
+)]
+#[case::nothing_but_the_time_in_needs_a_person(
+    waiting_for_a_person_alone,
+    Column::NeedsAPerson,
+    Some("2026-10-01 09:00:00 UTC"),
+    Some(CardStatus::WaitingForAPerson)
+)]
+#[case::blocked_by_its_lowest_blocker(
+    blocked,
+    Column::Ready,
+    Some("blocked by #12 · 2026-10-01 11:30:00 UTC"),
+    None
+)]
+#[case::paused(
+    paused,
+    Column::Ready,
+    Some("paused until the environment is built · 2026-10-01 11:30:00 UTC"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::queued(
+    queued,
+    Column::Ready,
+    Some("queued · 2026-10-01 11:30:00 UTC"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::nothing_but_the_time_in_ready(
+    held_by_a_working_run_elsewhere,
+    Column::Ready,
+    Some("2026-10-01 11:30:00 UTC"),
+    None
+)]
+#[case::working(
+    working_at_implement,
+    Column::Working,
+    Some("implement · 12m"),
+    Some(CardStatus::InFlight)
+)]
+#[case::in_review_with_what_stops_its_pull_request(
+    in_review_on_linewrights_pull_request,
+    Column::InReview,
+    Some("#42 · checks failed"),
+    Some(CardStatus::Failed)
+)]
+#[case::in_review_on_someone_elses_pull_request(
+    in_review_on_someone_elses_pull_request,
+    Column::InReview,
+    Some("#42 by alice"),
+    None
+)]
+#[case::closed_in_a_merge(
+    closed_in_a_merge,
+    Column::Done,
+    Some("closed in #42 · 2026-10-01 11:45:00 UTC"),
+    None
+)]
+#[case::closed_as_completed(
+    closed_as_completed,
+    Column::Done,
+    Some("closed as completed · 2026-10-01 11:45:00 UTC"),
+    None
+)]
+#[case::closed_as_not_planned(
+    closed_as_not_planned,
+    Column::Done,
+    Some("closed as not planned · 2026-10-01 11:45:00 UTC"),
+    None
+)]
+#[case::closed_as_a_duplicate(
+    closed_as_a_duplicate,
+    Column::Done,
+    Some("closed as a duplicate · 2026-10-01 11:45:00 UTC"),
+    None
+)]
+#[case::closed_for_no_known_reason(
+    closed_for_no_known_reason,
+    Column::Done,
+    Some("closed · 2026-10-01 11:45:00 UTC"),
+    None
+)]
+#[case::merged(merged, Column::Done, Some("merged · 2026-10-01 11:45:00 UTC"), None)]
+#[case::closed_without_merging(
+    closed_without_merging,
+    Column::Done,
+    Some("closed without merging · 2026-10-01 11:45:00 UTC"),
+    None
+)]
+#[test_log::test]
+fn a_cards_line_is_the_first_row_of_its_column_that_holds(
+    #[case] scene: fn() -> Scene,
+    #[case] column: Column,
+    #[case] line: Option<&str>,
+    #[case] status: Option<CardStatus>,
+) {
+    assert_eq!(
+        scene().card(1),
+        Some((column, line.map(str::to_string), status))
+    );
+}
+
+/// An item in Done shows as done where it merged or a merged pull request
+/// closed it, and as cancelled where it closed otherwise.
+#[test_log::test]
+fn an_item_in_done_shows_as_done_or_cancelled_by_how_it_ended() {
+    let ended = |scene: Scene| {
+        let board = scene.board();
+        match board.card(Number(1)).unwrap().1.line {
+            Some(board::CardLine::Ended { ended, .. }) => ended.done(),
+            ref line => panic!("{line:?}"),
+        }
+    };
+
+    assert!(ended(closed_in_a_merge()));
+    assert!(ended(merged()));
+    assert!(!ended(closed_as_completed()));
+    assert!(!ended(closed_without_merging()));
+}
+
+fn stopped(pull: PullSeen, waiting: Vec<Waiting>) -> Scene {
+    Scene::of(
+        vec![ItemSeen::Pull(pull)],
+        vec![Recorded {
+            pull: Some(Number(1)),
+            ..run(1, 1, done())
+        }],
+        waiting,
+    )
+}
+
+fn failing_and_running() -> Vec<Check> {
+    vec![
+        Check {
+            name: "lint".into(),
+            state: CheckState::Pending,
+        },
+        Check {
+            name: "test".into(),
+            state: CheckState::Failed,
+        },
+    ]
+}
+
+fn held_with_failed_checks() -> Scene {
+    stopped(
+        PullSeen {
+            checks: failing_and_running(),
+            ..pull(1, &[])
+        },
+        vec![waits(1, Why::Hold(Hold::Drain))],
+    )
+}
+
+fn queued_with_failed_checks() -> Scene {
+    stopped(
+        PullSeen {
+            checks: failing_and_running(),
+            ..pull(1, &[])
+        },
+        vec![waits(1, Why::Queued)],
+    )
+}
+
+fn checks_failed_and_running() -> Scene {
+    stopped(
+        PullSeen {
+            checks: failing_and_running(),
+            mergeability: Mergeability::Conflicting,
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn checks_running_in_conflict() -> Scene {
+    stopped(
+        PullSeen {
+            checks: vec![Check {
+                name: "test".into(),
+                state: CheckState::Pending,
+            }],
+            mergeability: Mergeability::Conflicting,
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn conflicting_draft() -> Scene {
+    stopped(
+        PullSeen {
+            mergeability: Mergeability::Conflicting,
+            state: PullState::Open { draft: true },
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn behind_draft() -> Scene {
+    stopped(
+        PullSeen {
+            mergeability: Mergeability::Behind,
+            state: PullState::Open { draft: true },
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn draft_with_changes_requested() -> Scene {
+    stopped(
+        PullSeen {
+            state: PullState::Open { draft: true },
+            review_decision: Some(ReviewDecision::ChangesRequested),
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn changes_requested_and_review_required() -> Scene {
+    stopped(
+        PullSeen {
+            review_decision: Some(ReviewDecision::ChangesRequested),
+            review_required: true,
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn review_required_of_a_code_owner() -> Scene {
+    stopped(
+        PullSeen {
+            mergeability: Mergeability::Blocked {
+                requires: vec![Requirement::CodeOwnerReview { owners: vec![] }],
+            },
+            review_decision: Some(ReviewDecision::Approved),
+            review_required: true,
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn approved() -> Scene {
+    stopped(
+        PullSeen {
+            review_decision: Some(ReviewDecision::Approved),
+            ..pull(1, &[])
+        },
+        vec![],
+    )
+}
+
+fn nothing_stops_it() -> Scene {
+    stopped(pull(1, &[]), vec![])
+}
+
+#[rstest]
+#[case::paused(
+    held_with_failed_checks,
+    Some("paused until `serve` restarts"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::queued(
+    queued_with_failed_checks,
+    Some("queued"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::checks_failed(
+    checks_failed_and_running,
+    Some("checks failed"),
+    Some(CardStatus::Failed)
+)]
+#[case::checks_running(
+    checks_running_in_conflict,
+    Some("checks running"),
+    Some(CardStatus::InFlight)
+)]
+#[case::conflicts(conflicting_draft, Some("conflicts"), Some(CardStatus::Failed))]
+#[case::behind_the_default_branch(behind_draft, Some("behind main"), None)]
+#[case::draft(draft_with_changes_requested, Some("draft"), None)]
+#[case::changes_requested(
+    changes_requested_and_review_required,
+    Some("changes requested"),
+    Some(CardStatus::WaitingForAPerson)
+)]
+#[case::review_required(
+    review_required_of_a_code_owner,
+    Some("review required"),
+    Some(CardStatus::WaitingForAPerson)
+)]
+#[case::approved(approved, Some("approved"), None)]
+#[case::nothing(nothing_stops_it, None, None)]
+#[test_log::test]
+fn what_stops_a_pull_request_merging_is_the_first_row_that_holds(
+    #[case] scene: fn() -> Scene,
+    #[case] line: Option<&str>,
+    #[case] status: Option<CardStatus>,
+) {
+    assert_eq!(
+        scene().card(1),
+        Some((Column::InReview, line.map(str::to_string), status))
+    );
+}
+
+/// A pull request, with a run on it, shows on the card of the issue that it
+/// closes; one that closes no issue with a card has its own.
+#[test_log::test]
+fn a_pull_request_shows_on_the_card_of_the_issue_it_closes() {
+    let scene = Scene::of(
+        vec![
+            ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
+            ItemSeen::Pull(pull(42, &[1])),
+            ItemSeen::Pull(pull(43, &[9])),
+        ],
+        vec![
+            Recorded {
+                pull: Some(Number(42)),
+                ..run(1, 1, done())
+            },
+            Recorded {
+                stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
+                ..run(2, 42, State::Working)
+            },
+            Recorded {
+                pull: Some(Number(43)),
+                ..run(3, 43, done())
+            },
+        ],
+        vec![],
+    );
+    let board = scene.board();
+
+    assert_eq!(
+        scene.card(1),
+        Some((
+            Column::Working,
+            Some("rework · 10m".into()),
+            Some(CardStatus::InFlight)
+        ))
+    );
+    assert!(board.card(Number(42)).is_none());
+    assert_eq!(
+        scene.card(43).map(|(column, ..)| column),
+        Some(Column::InReview)
+    );
+}
+
+/// #1, "Invoices", whose run is working, with sub-issues #2, whose run
+/// failed, #3, closed, and #4, not Linewright's work; and #5 on its own, on
+/// which an event waits.
+fn a_parent_with_sub_issues() -> Scene {
+    let parent = IssueSeen {
+        title: "Invoices".into(),
+        sub_issues: vec![
+            SubIssueSeen {
+                number: Number(2),
+                open: true,
+            },
+            SubIssueSeen {
+                number: Number(3),
+                open: false,
+            },
+            SubIssueSeen {
+                number: Number(4),
+                open: true,
+            },
+        ],
+        ..issue(1)
+    };
+    let sub = |n: u64| IssueSeen {
+        parent: Some(Number(1)),
+        author: linewright(),
+        ..issue(n)
+    };
+    let filed = Recorded {
+        stages: vec![visit(
+            "design",
+            "2026-10-01T10:00:00Z",
+            Some("2026-10-01T10:10:00Z"),
+            vec![Output::Issue(2), Output::Issue(3)],
+        )],
+        ..run(1, 1, State::Working)
+    };
+    Scene::of(
+        vec![
+            ItemSeen::Issue(parent),
+            ItemSeen::Issue(sub(2)),
+            ItemSeen::Issue(IssueSeen {
+                closed: Some(IssueClosed {
+                    at: at("2026-10-01T11:00:00Z"),
+                    merged_in: None,
+                    reason: Some(IssueCloseReason::Completed),
+                }),
+                ..sub(3)
+            }),
+            ItemSeen::Issue(issue(5)),
+        ],
+        vec![filed, run(2, 2, failed()), run(3, 3, done())],
+        vec![waits(5, Why::Queued)],
+    )
+}
+
+/// Sub-issues with cards make a lane headed by their parent, which has no
+/// card of its own; an item alone is a lane of its own.
+#[test_log::test]
+fn sub_issues_with_cards_make_a_lane_headed_by_their_parent() {
+    let scene = a_parent_with_sub_issues();
+    let board = scene.board();
+    let heads: Vec<LaneHead> = board.lanes.iter().map(|lane| lane.head.clone()).collect();
+    let parents = board.lane_headed_by(Number(1)).unwrap();
+
+    assert_eq!(
+        heads,
+        [
+            LaneHead::Parent {
+                number: Number(1),
+                title: "Invoices".into(),
+                sub_issues_closed: 1,
+                sub_issues: 3,
+                closed_at: None,
+            },
+            LaneHead::Item {
+                number: Number(5),
+                title: "Issue 5".into(),
+                pull_request: false,
+            },
+        ]
+    );
+    assert_eq!(
+        (
+            parents.cards(Column::NeedsAPerson).len(),
+            parents.cards(Column::Done).len()
+        ),
+        (1, 1)
+    );
+    assert!(
+        parents.cards(Column::Working).is_empty(),
+        "the parent has no card"
+    );
+    assert!(board.card(Number(1)).is_none());
+    assert_eq!(board.needing_a_person, 1);
+}
+
+/// A lane is finished once its cards are all in Done and its head's issue is
+/// closed, at the later of those times; finished lanes come after the rest,
+/// and leave the board once they finished before the Done window.
+#[test_log::test]
+fn a_finished_lane_comes_last_and_leaves_once_the_done_window_passes() {
+    let closed = |n: u64, when: &str| {
+        ItemSeen::Issue(IssueSeen {
+            closed: Some(IssueClosed {
+                at: at(when),
+                merged_in: None,
+                reason: Some(IssueCloseReason::Completed),
+            }),
+            ..issue(n)
+        })
+    };
+    let scene = Scene::of(
+        vec![
+            closed(1, "2026-09-30T10:00:00Z"),
+            closed(2, "2026-09-20T10:00:00Z"),
+            ItemSeen::Issue(issue(3)),
+        ],
+        vec![run(1, 1, done()), run(2, 2, done())],
+        vec![waits(3, Why::Queued)],
+    );
+    let board = scene.board();
+
+    assert_eq!(
+        board
+            .lanes
+            .iter()
+            .map(|lane| (lane.head.number(), lane.finished()))
+            .collect::<Vec<_>>(),
+        [
+            (Number(3), None),
+            (Number(1), Some(at("2026-09-30T10:00:00Z"))),
+        ]
+    );
+}
+
+/// A lane's sub-issues all closed leave it open while its parent is.
+#[test_log::test]
+fn a_lane_whose_parent_is_open_is_not_finished() {
+    let mut scene = a_parent_with_sub_issues();
+    scene.runs.retain(|run| run.item != Some(Number(2)));
+    scene.items.retain(|item| item.number() != Number(2));
+    scene.waiting.clear();
+    scene.items.retain(|item| item.number() != Number(5));
+    let board = scene.board();
+
+    assert_eq!(board.lane_headed_by(Number(1)).unwrap().finished(), None);
+}
+
+/// Person narrows the board to the cards of whoever opened, is assigned to or
+/// reviews the item, its pull request or a sub-issue's parent; an issue a
+/// run filed counts as opened by whoever opened the run's item.
+#[test_log::test]
+fn the_person_filter_matches_whoever_is_party_to_a_card() {
+    let mut scene = a_parent_with_sub_issues();
+    scene.items.push(ItemSeen::Pull(PullSeen {
+        reviewers: vec![Login::new("rita")],
+        assignees: vec![linewright()],
+        ..pull(42, &[5])
+    }));
+    scene.runs.push(Recorded {
+        pull: Some(Number(42)),
+        ..run(4, 5, done())
+    });
+    for item in &mut scene.items {
+        if let ItemSeen::Issue(issue) = item
+            && issue.number == Number(5)
+        {
+            issue.author = Login::new("erin");
+            issue.assignees = vec![Login::new("sam")];
+        }
+    }
+    let board = scene.board();
+    let cards_of = |person: &str| {
+        let narrowed = board.narrowed(&Login::new(person));
+        let mut numbers: Vec<u64> = Column::ALL
+            .into_iter()
+            .flat_map(|column| {
+                narrowed
+                    .lanes
+                    .iter()
+                    .flat_map(move |lane| lane.cards(column).iter().map(|card| card.number.0))
+            })
+            .collect();
+        numbers.sort_unstable();
+        (numbers, narrowed.needing_a_person)
+    };
+
+    assert_eq!(
+        board.people(),
+        ["alice", "erin", "rita", "sam"].map(Login::new)
+    );
+    assert_eq!(cards_of("alice"), (vec![2, 3], 1));
+    assert_eq!(cards_of("erin"), (vec![5], 1));
+    assert_eq!(cards_of("rita"), (vec![5], 1));
+    assert_eq!(cards_of("sam"), (vec![5], 1));
+    assert_eq!(cards_of(linewright().as_str()), (vec![], 1));
+}
+
+/// An issue that a run without an item filed stays Linewright's: it matches
+/// no one.
+#[test_log::test]
+fn an_issue_a_run_without_an_item_filed_matches_no_one() {
+    let scene = Scene::of(
+        vec![ItemSeen::Issue(IssueSeen {
+            author: linewright(),
+            ..issue(7)
+        })],
+        vec![Recorded {
+            item: None,
+            stages: vec![visit(
+                "sweep",
+                "2026-10-01T10:00:00Z",
+                Some("2026-10-01T10:10:00Z"),
+                vec![Output::Issue(7)],
+            )],
+            ..run(1, 1, done())
+        }],
+        vec![waits(7, Why::Queued)],
+    );
+
+    assert_eq!(scene.board().people(), Vec::<Login>::new());
+}
+
+/// An item with a status that heads no lane has its card; an issue that heads
+/// a lane has its status, its lane's finish, and nothing more.
+#[test_log::test]
+fn the_status_fact_has_its_forms() {
+    let scene = a_parent_with_sub_issues();
+
+    match scene.facts(2).status {
+        StatusFact::Card { column, card } => {
+            assert_eq!(column, Column::NeedsAPerson);
+            assert_eq!(
+                card_line(&card).map(|line| line.to_string()),
+                Some("run failed · 2026-10-01 11:00:00 UTC".into())
+            );
+        }
+        status @ (StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) => {
+            panic!("{status:?}")
+        }
+    }
+    assert_eq!(
+        scene.facts(1).status,
+        StatusFact::LaneHead {
+            column: Some(Column::Working),
+            no_required_label: false,
+            finished: None,
+        }
+    );
+}
+
+/// A pull request that shows on its issue's card has, on the Item screen, the
+/// card it would have on its own.
+#[test_log::test]
+fn a_pull_request_on_its_issues_card_has_its_own_card_on_the_item_screen() {
+    let scene = in_review_on_linewrights_pull_request();
+
+    assert!(scene.board().card(Number(42)).is_none());
+    match scene.facts(42).status {
+        StatusFact::Card { column, card } => {
+            assert_eq!(column, Column::InReview);
+            assert_eq!(
+                card_line(&card).map(|line| line.to_string()),
+                Some("checks failed".into())
+            );
+        }
+        status @ (StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) => {
+            panic!("{status:?}")
+        }
+    }
+}
+
+/// Parent issue, Sub-issues, Filed by, Pull requests and Closes, with each
+/// related item's card status, and a parent as its lane's head.
+#[test_log::test]
+fn the_facts_name_the_related_items_and_the_run_that_filed_it() {
+    let scene = a_parent_with_sub_issues();
+    let facts = scene.facts(2);
+    let parent = scene.facts(1);
+
+    assert!(matches!(
+        facts.parent,
+        Some(Related::LaneHead(ref heading)) if heading.number() == Number(1)
+    ));
+    assert_eq!(facts.filed_by, RunId::new(1));
+    assert_eq!(parent.filed_by, None);
+    let sub_issues = parent.sub_issues.unwrap();
+    assert_eq!(sub_issues.closed, 1);
+    assert_eq!(
+        sub_issues.items,
+        [
+            Related::Item {
+                number: Number(2),
+                title: Some("Issue 2".into()),
+                pull_request: false,
+                status: Some(CardStatus::Failed),
+            },
+            Related::Item {
+                number: Number(3),
+                title: Some("Issue 3".into()),
+                pull_request: false,
+                status: None,
+            },
+            Related::Item {
+                number: Number(4),
+                title: None,
+                pull_request: false,
+                status: None,
+            },
+        ]
+    );
+
+    let review = in_review_on_linewrights_pull_request();
+    assert_eq!(
+        review.facts(1).pull_requests,
+        [Related::Item {
+            number: Number(42),
+            title: Some("Pull 42".into()),
+            pull_request: true,
+            status: Some(CardStatus::Failed),
+        }]
+    );
+    assert_eq!(
+        review.facts(42).closes,
+        [Related::Item {
+            number: Number(1),
+            title: Some("Issue 1".into()),
+            pull_request: false,
+            status: Some(CardStatus::Failed),
+        }]
+    );
+}
+
+/// Waiting for names each thing that an event on the item waits for: the run
+/// that holds it, its blockers, every hold in force, or a place among the
+/// working runs.
+#[test_log::test]
+fn waiting_for_names_what_the_events_on_an_item_wait_for() {
+    let scene = Scene {
+        waiting: vec![
+            waits(1, Why::Held(Holder::Run(RunId::new(3).unwrap()))),
+            waits(1, Why::Blocked(vec![Number(7), Number(8)])),
+            waits(1, Why::Hold(Hold::Environment)),
+            waits(1, Why::Queued),
+        ],
+        ..Scene::of(
+            vec![issue_with(|_| {})],
+            vec![run(3, 1, State::Working)],
+            vec![],
+        )
+    };
+    let work = Work {
+        holds: vec![Hold::Drain, Hold::UsageLimit { resets_at: None }],
+        ..scene.work()
+    };
+    let facts = board::item_facts(&work, &scene.runs, &scene.items[0], at(NOW));
+
+    assert_eq!(
+        facts
+            .waiting_for
+            .iter()
+            .map(|wait| board::waiting_for_line(wait).to_string())
+            .collect::<Vec<_>>(),
+        [
+            "run 3, until it ends or comes to a wait",
+            "#7 and #8, until they are closed",
+            "the drain, until `serve` restarts",
+            "the usage limit, until no session waits for it",
+            "the environment, until it is built",
+            "a place among the working runs, until fewer than `max-runs` runs work",
+        ]
+    );
+    assert_eq!(
+        board::waiting_for_line(&WaitFor::Blocked(vec![Number(7)])).to_string(),
+        "#7, until it is closed"
+    );
+    assert_eq!(
+        board::waiting_for_line(&WaitFor::Hold(Hold::Files)).to_string(),
+        "the repository's files, until the default branch has files that Linewright can use"
+    );
+}
+
+/// When a card last changed orders the unfinished lanes, latest first, and a
+/// working run counts as a change now.
+#[test_log::test]
+fn unfinished_lanes_are_latest_changed_first() {
+    let updated = |n: u64, when: &str| {
+        ItemSeen::Issue(IssueSeen {
+            updated_at: at(when),
+            ..issue(n)
+        })
+    };
+    let scene = Scene::of(
+        vec![
+            updated(1, "2026-10-01T11:00:00Z"),
+            updated(2, "2026-10-01T11:50:00Z"),
+            updated(3, "2026-10-01T09:00:00Z"),
+        ],
+        vec![run(1, 3, State::Working)],
+        vec![waits(1, Why::Queued), waits(2, Why::Queued)],
+    );
+
+    assert_eq!(
+        scene
+            .board()
+            .lanes
+            .iter()
+            .map(|lane| lane.head.number().0)
+            .collect::<Vec<_>>(),
+        [3, 2, 1]
+    );
+}
+
+/// An item whose issue has no parent heads a lane of its own, its one card.
+#[test_log::test]
+fn an_item_alone_heads_its_own_lane() {
+    let scene = an_event_waits();
+    let board = scene.board();
+
+    assert_eq!(
+        board.lanes[0].head,
+        LaneHead::Item {
+            number: Number(1),
+            title: "Issue 1".into(),
+            pull_request: false,
+        }
+    );
+}
+
+/// Where a sub-issue's parent is itself a sub-issue, only the parent of the
+/// cards heads a lane, and the issue above it keeps its card.
+#[test_log::test]
+fn an_issue_above_a_lanes_head_keeps_its_card() {
+    let under = |n: u64, parent: Option<u64>| {
+        ItemSeen::Issue(IssueSeen {
+            parent: parent.map(Number),
+            ..issue(n)
+        })
+    };
+    let scene = Scene::of(
+        vec![under(1, None), under(2, Some(1)), under(3, Some(2))],
+        vec![
+            run(1, 1, State::Working),
+            run(2, 2, State::Working),
+            run(3, 3, failed()),
+        ],
+        vec![],
+    );
+    let board = scene.board();
+
+    assert_eq!(
+        board
+            .lanes
+            .iter()
+            .map(|lane| lane.head.number().0)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        scene.card(1).map(|(column, ..)| column),
+        Some(Column::Working)
+    );
+    assert!(board.card(Number(2)).is_none());
+    assert_eq!(
+        board
+            .lane_headed_by(Number(2))
+            .unwrap()
+            .cards(Column::NeedsAPerson)[0]
+            .number,
+        Number(3)
+    );
+}
+
+/// `ready-for-human` on the pull request on an issue's card puts the card in
+/// Needs a person.
+#[test_log::test]
+fn ready_for_human_on_the_pull_request_of_a_card_needs_a_person() {
+    let scene = Scene::of(
+        vec![
+            ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
+            ItemSeen::Pull(PullSeen {
+                labels: vec!["ready-for-human".into()],
+                ready_for_human_since: Some(at("2026-10-01T10:45:00Z")),
+                ..pull(42, &[1])
+            }),
+        ],
+        vec![Recorded {
+            pull: Some(Number(42)),
+            ..run(1, 1, done())
+        }],
+        vec![],
+    );
+
+    assert_eq!(
+        scene.card(1),
+        Some((
+            Column::NeedsAPerson,
+            Some("2026-10-01 10:45:00 UTC".into()),
+            Some(CardStatus::WaitingForAPerson)
+        ))
+    );
+}
+
+/// A poll reads for the board each item of Linewright's work not read yet,
+/// each read item that changed, lane heads and others' pull requests among
+/// them, and each open pull request.
+#[test_log::test]
+fn the_board_reads_what_it_lacks_what_changed_and_the_open_pull_requests() {
+    let read: std::collections::BTreeMap<Number, ItemSeen> = [
+        ItemSeen::Issue(issue(1)),
+        ItemSeen::Issue(issue(2)),
+        ItemSeen::Pull(pull(3, &[1])),
+        ItemSeen::Pull(PullSeen {
+            state: PullState::Merged {
+                at: at("2026-10-01T10:00:00Z"),
+            },
+            ..pull(4, &[])
+        }),
+        ItemSeen::Issue(issue(9)),
+    ]
+    .into_iter()
+    .map(|item| (item.number(), item))
+    .collect();
+    let work = [1, 2, 3, 4, 5].map(Number).into();
+    let changed = [2, 9].map(Number).into();
+
+    assert_eq!(
+        board::to_read(&work, &read, &changed),
+        [2, 3, 5, 9].map(Number)
+    );
+    assert_eq!(
+        board::read_with(&ItemSeen::Issue(IssueSeen {
+            parent: Some(Number(7)),
+            ..closed_by(issue(1), 42, "bob")
+        })),
+        [7, 42].map(Number)
+    );
+}

@@ -123,3 +123,83 @@ async fn the_column_heads_are_a_row_in_the_page_colour_with_each_name_in_semibol
         assert!(has_classes(name, &["font-semibold"]), "{}", name.html());
     }
 }
+
+/// The text of each lane's head, in the board's order.
+fn lane_heads(html: &Html) -> Vec<String> {
+    select(html, "#board .lane-head")
+        .into_iter()
+        .map(text)
+        .collect()
+}
+
+/// Each card in the lane `lane`, as its column, its number and its line.
+fn lane_cards(html: &Html, lane: &str) -> Vec<(String, String)> {
+    select(html, &format!("#{lane} ul.cell"))
+        .into_iter()
+        .flat_map(|cell| {
+            let column = cell.attr("aria-label").unwrap_or_default().to_string();
+            select_in(cell, "li")
+                .into_iter()
+                .map(move |card| (column.clone(), text(card)))
+        })
+        .collect()
+}
+
+/// Sub-issues with cards make a lane headed by their parent, with how many
+/// of them are closed, and a lane whose cards are all done is folded away
+/// under the finished lanes, saying when it finished.
+#[test_log::test(tokio::test)]
+async fn the_board_shows_a_lane_of_sub_issues_and_folds_a_finished_lane() {
+    let pages = with_work(None).await;
+
+    let html = pages.page("/").await;
+
+    let heads = lane_heads(&html);
+    assert_eq!(heads[0], "Invoices #1 — 0/2 sub-issues closed");
+    assert!(
+        heads[1].starts_with("Export fails #4 — finished 2026-10-01 12:0"),
+        "{heads:?}"
+    );
+    assert_eq!(heads.len(), 2);
+    let cards = lane_cards(&html, "lane-1");
+    assert_eq!(
+        cards[0],
+        (
+            "Needs a person".to_string(),
+            "Send an invoice #3 run failed · 2026-10-01 11:30:00 UTC".to_string()
+        )
+    );
+    assert_eq!(cards[1].0, "Working");
+    assert!(
+        cards[1].1.starts_with("Bill a customer #2 implement · 12m"),
+        "{cards:?}"
+    );
+    assert_eq!(cards.len(), 2);
+    assert_eq!(
+        text(select(&html, "#finished > summary")[0]),
+        "1 finished lane"
+    );
+    assert_eq!(select(&html, "#finished details#lane-4").len(), 1);
+    let done = select(&html, "#lane-4 li");
+    assert!(has_classes(done[0], &["opacity-60"]), "{}", done[0].html());
+    assert_eq!(text(select(&html, "title")[0]), "(1) Board · Linewright");
+}
+
+/// Person lists whoever a card matches: a sub-issue that a run filed counts
+/// as opened by the one who opened its parent; and narrowing keeps the
+/// lanes with a card that matches, and the count of the whole board.
+#[test_log::test(tokio::test)]
+async fn the_person_filter_lists_and_narrows_to_whoever_a_card_matches() {
+    let pages = with_work(None).await;
+
+    let all = pages.page("/").await;
+    let alices = pages.page("/?person=alice").await;
+
+    assert_eq!(
+        person_select(&all),
+        [": All people", "alice: alice", "maintainer: maintainer"]
+    );
+    assert_eq!(lane_heads(&alices).len(), 1);
+    assert_eq!(select(&alices, "#lane-4").len(), 1);
+    assert_eq!(text(select(&alices, "title")[0]), "(1) Board · Linewright");
+}

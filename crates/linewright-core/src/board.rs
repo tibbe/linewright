@@ -1,8 +1,28 @@
 //! The board: the items of Linewright's work as cards, in the columns of
-//! their statuses. No item has a status yet, so the board has no cards.
+//! their statuses and in a lane per piece of work, from the run record, the
+//! events that wait and what Linewright last read of each item.
 
+mod facts;
+mod seen;
+mod words;
+
+pub use facts::{ItemFacts, Related, StatusFact, SubIssues, WaitFor, item_facts};
+pub use seen::{ClosingSeen, IssueClosed, IssueSeen, ItemSeen, PullSeen, SubIssueSeen};
+pub use words::{card_line, waiting_for_line};
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::TimeDelta;
 use schemars::JsonSchema;
 use serde::Serialize;
+
+use crate::domain::{
+    CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, ReviewDecision,
+    Timestamp, label,
+};
+use crate::engine::{Hold, Why};
+use crate::runs::{Output, Recorded, RunId, State};
 
 /// A status of an item, each a column of the board, in the board's order,
 /// left to right.
@@ -34,4 +54,888 @@ impl Column {
             Column::Done => "Done",
         }
     }
+}
+
+/// What `serve` knows of its work beside the run record: what it last read
+/// of each item, the events that wait and the holds in force.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Work {
+    /// What Linewright last read of each item of its work, and of the
+    /// parent issues and the pull requests that close them.
+    pub items: BTreeMap<Number, ItemSeen>,
+    /// The events that wait to start a run, in the order in which they
+    /// happened.
+    pub waiting: Vec<Waiting>,
+    /// The holds in force, by rank.
+    pub holds: Vec<Hold>,
+    pub linewright: Login,
+    pub default_branch: String,
+    /// The label that `require-label` names.
+    pub require_label: Option<String>,
+    /// How long a finished lane stays on the board (`done-window`).
+    pub done_window: TimeDelta,
+}
+
+/// An event that waits to start a run, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    /// `None` for an event without an item.
+    pub item: Option<Number>,
+    pub at: Timestamp,
+    pub why: Why,
+}
+
+/// The board, its lanes in the board's order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    pub lanes: Vec<Lane>,
+    /// The count of cards in Needs a person.
+    pub needing_a_person: usize,
+}
+
+impl Board {
+    /// Each card on it, with its column: lane by lane, and in each, column by
+    /// column.
+    pub fn cards(&self) -> impl Iterator<Item = (Column, &Card)> {
+        self.lanes.iter().flat_map(Lane::all_cards)
+    }
+
+    /// The card #`number` has on the board, and its column.
+    pub fn card(&self, number: Number) -> Option<(Column, &Card)> {
+        self.cards().find(|(_, card)| card.number == number)
+    }
+
+    /// It with only the cards that match `person`, and the lanes left with
+    /// a card, each lane's head, finished state and place as they are on it,
+    /// and the count of cards in Needs a person on the whole board.
+    #[must_use]
+    pub fn narrowed(&self, person: &Login) -> Board {
+        Board {
+            lanes: self
+                .lanes
+                .iter()
+                .filter_map(|lane| lane.narrowed(person))
+                .collect(),
+            needing_a_person: self.needing_a_person,
+        }
+    }
+
+    /// Each person some card on it matches, by login, each once.
+    pub fn people(&self) -> Vec<Login> {
+        let people: BTreeSet<Login> = self
+            .lanes
+            .iter()
+            .flat_map(|lane| lane.columns.iter().flatten())
+            .flat_map(|card| card.people.iter().cloned())
+            .collect();
+        people.into_iter().collect()
+    }
+
+    /// The lane that the issue #`number` heads, as a parent of sub-issues
+    /// with cards.
+    pub fn lane_headed_by(&self, number: Number) -> Option<&Lane> {
+        self.lanes.iter().find(
+            |lane| matches!(lane.head, LaneHead::Parent { number: head, .. } if head == number),
+        )
+    }
+}
+
+/// A lane, its head, its finished state and its place on the board those of
+/// the whole lane, however it is narrowed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lane {
+    pub head: LaneHead,
+    /// By column, each ascending by number.
+    columns: [Vec<Card>; Column::ALL.len()],
+    finished: Option<Timestamp>,
+    place: (bool, Reverse<Timestamp>, Number),
+}
+
+impl Lane {
+    pub fn cards(&self, column: Column) -> &[Card] {
+        &self.columns[column as usize]
+    }
+
+    /// Each of its cards, with its column, column by column.
+    pub fn all_cards(&self) -> impl Iterator<Item = (Column, &Card)> {
+        Column::ALL
+            .into_iter()
+            .flat_map(move |column| self.cards(column).iter().map(move |card| (column, card)))
+    }
+
+    /// When it finished, once its cards are all in Done and its head's issue,
+    /// where it heads sub-issues, is closed: the latest of those times.
+    pub fn finished(&self) -> Option<Timestamp> {
+        self.finished
+    }
+
+    pub fn heading(&self) -> LaneHeading {
+        LaneHeading {
+            head: self.head.clone(),
+            finished: self.finished,
+        }
+    }
+
+    fn narrowed(&self, person: &Login) -> Option<Lane> {
+        let columns = self.columns.clone().map(|cards| {
+            cards
+                .into_iter()
+                .filter(|card| card.people.contains(person))
+                .collect::<Vec<_>>()
+        });
+        columns.iter().any(|cards| !cards.is_empty()).then(|| Lane {
+            columns,
+            ..self.clone()
+        })
+    }
+}
+
+/// What a lane is the work of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaneHead {
+    /// An issue with sub-issues that have cards, which are the lane's cards.
+    Parent {
+        number: Number,
+        title: String,
+        sub_issues_closed: usize,
+        sub_issues: usize,
+        /// When the issue closed, if it is closed.
+        closed_at: Option<Timestamp>,
+    },
+    /// An item on its own, the lane's one card.
+    Item {
+        number: Number,
+        title: String,
+        pull_request: bool,
+    },
+}
+
+impl LaneHead {
+    pub fn number(&self) -> Number {
+        match self {
+            LaneHead::Parent { number, .. } | LaneHead::Item { number, .. } => *number,
+        }
+    }
+}
+
+/// What a lane's head shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaneHeading {
+    pub head: LaneHead,
+    /// When it finished, if it did.
+    pub finished: Option<Timestamp>,
+}
+
+impl LaneHeading {
+    pub fn number(&self) -> Number {
+        self.head.number()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub number: Number,
+    pub title: String,
+    pub pull_request: bool,
+    /// What its column does not say; `None` shows the title alone, or
+    /// nothing but when it entered its column where it says so.
+    pub line: Option<CardLine>,
+    /// When it entered its column, which its line ends with: set in Needs a
+    /// person and Ready alone.
+    pub entered: Option<Timestamp>,
+    /// When it last changed.
+    pub changed: Timestamp,
+    /// The people it matches.
+    pub people: BTreeSet<Login>,
+}
+
+impl Card {
+    /// Its card status, that of its line.
+    pub fn status(&self) -> Option<CardStatus> {
+        self.line.as_ref().and_then(CardLine::status)
+    }
+
+    /// In Done, whether it shows as done, rather than as cancelled; `None`
+    /// elsewhere.
+    pub fn done(&self) -> Option<bool> {
+        match self.line {
+            Some(CardLine::Ended { ended, .. }) => Some(ended.done()),
+            _ => None,
+        }
+    }
+}
+
+/// The line under a card's title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardLine {
+    /// Its last run failed.
+    RunFailed,
+    /// Its assignees other than Linewright, in GitHub's order.
+    AssignedTo(Vec<Login>),
+    /// In Needs a person, nothing but the time.
+    WaitsForAPerson,
+    BlockedBy(Number),
+    Held(Held),
+    Running(Running),
+    /// Of an item other than its pull request.
+    Review {
+        pull_request: Number,
+        /// Who opened it, when not Linewright.
+        author: Option<Login>,
+        stops: Option<Stop>,
+    },
+    /// Of the pull request itself, what stops it merging.
+    MergeStop(Stop),
+    Ended {
+        ended: Ended,
+        /// When it entered Done.
+        at: Timestamp,
+    },
+}
+
+impl CardLine {
+    /// Its card status, if it has one.
+    pub fn status(&self) -> Option<CardStatus> {
+        match self {
+            CardLine::RunFailed => Some(CardStatus::Failed),
+            CardLine::AssignedTo(_) | CardLine::WaitsForAPerson => {
+                Some(CardStatus::WaitingForAPerson)
+            }
+            CardLine::Held(held) => Some(held.status()),
+            CardLine::Running(_) => Some(CardStatus::InFlight),
+            CardLine::Review { stops, .. } => stops.as_ref().and_then(Stop::status),
+            CardLine::MergeStop(stop) => stop.status(),
+            CardLine::BlockedBy(_) | CardLine::Ended { .. } => None,
+        }
+    }
+}
+
+/// What holds back the run that would start on an item: a hold, or the
+/// working runs at `max-runs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Paused(Hold),
+    Queued,
+}
+
+impl Held {
+    pub fn status(self) -> CardStatus {
+        CardStatus::PausedOrQueued
+    }
+}
+
+/// How pressing what a card's line reports is, most pressing first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardStatus {
+    Failed,
+    WaitingForAPerson,
+    InFlight,
+    PausedOrQueued,
+}
+
+/// A working run: the stage it is at, and since when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    /// `None` while it does the actions of its entry, before any stage.
+    pub stage: Option<String>,
+    pub since: Timestamp,
+    pub seconds: u64,
+}
+
+/// What stops a pull request merging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Held(Held),
+    ChecksFailed,
+    ChecksRunning,
+    Conflicts,
+    /// Behind the default branch, `branch`.
+    Behind {
+        branch: String,
+    },
+    Draft,
+    ChangesRequested,
+    ReviewRequired,
+    Approved,
+}
+
+impl Stop {
+    pub fn status(&self) -> Option<CardStatus> {
+        match self {
+            Stop::ChecksFailed | Stop::Conflicts => Some(CardStatus::Failed),
+            Stop::ChecksRunning => Some(CardStatus::InFlight),
+            Stop::Held(held) => Some(held.status()),
+            Stop::ChangesRequested | Stop::ReviewRequired => Some(CardStatus::WaitingForAPerson),
+            Stop::Behind { .. } | Stop::Draft | Stop::Approved => None,
+        }
+    }
+}
+
+/// How an item in Done ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// An issue that the merge of this pull request closed.
+    ClosedIn(Number),
+    /// An issue closed otherwise, with GitHub's reason where known.
+    Closed(Option<IssueCloseReason>),
+    Merged,
+    ClosedUnmerged,
+}
+
+impl Ended {
+    /// Whether it shows as done, rather than as cancelled: where it merged
+    /// or a merged pull request closed it.
+    pub fn done(self) -> bool {
+        matches!(self, Ended::ClosedIn(_) | Ended::Merged)
+    }
+}
+
+/// What the board and its cards are made from: the work, the run record and
+/// the time.
+struct Known<'a> {
+    work: &'a Work,
+    runs: &'a [Recorded],
+    now: Timestamp,
+}
+
+impl<'a> Known<'a> {
+    fn item(&self, number: Number) -> Option<&'a ItemSeen> {
+        self.work.items.get(&number)
+    }
+
+    /// Whether #`number` is Linewright's work: a run held it or filed it, or
+    /// an event waits to start a run on it.
+    fn is_work(&self, number: Number) -> bool {
+        self.runs.iter().any(|run| {
+            run.held(number)
+                || run
+                    .stages
+                    .iter()
+                    .any(|visit| visit.outputs.contains(&Output::PullRequest(number.0)))
+        }) || self.filed_by(number).is_some()
+            || self.waits_on(&[number]).next().is_some()
+    }
+
+    /// The run that filed #`number`.
+    fn filed_by(&self, number: Number) -> Option<&'a Recorded> {
+        self.runs.iter().find(|run| {
+            run.stages
+                .iter()
+                .flat_map(|visit| &visit.outputs)
+                .any(|output| *output == Output::Issue(number.0))
+        })
+    }
+
+    /// The runs that held any of `on`.
+    fn runs_on<'b>(&'b self, on: &'b [Number]) -> impl Iterator<Item = &'a Recorded> + 'b {
+        self.runs
+            .iter()
+            .filter(|run| on.iter().any(|&n| run.held(n)))
+    }
+
+    /// The events that wait to start a run on any of `on`.
+    fn waits_on<'b>(&'b self, on: &'b [Number]) -> impl Iterator<Item = &'a Waiting> + 'b {
+        self.work
+            .waiting
+            .iter()
+            .filter(|waiting| waiting.item.is_some_and(|item| on.contains(&item)))
+    }
+
+    /// The people party to #`number` alone: who opened it, is assigned to
+    /// it or reviews it, Linewright aside.
+    fn party_to(&self, number: Number) -> BTreeSet<Login> {
+        let Some(item) = self.item(number) else {
+            return BTreeSet::new();
+        };
+        let mut people = self.openers(number);
+        people.extend(item.assignees().iter().cloned());
+        if let Some(pull) = item.pull() {
+            people.extend(pull.reviewers.iter().cloned());
+        }
+        people.remove(&self.work.linewright);
+        people
+    }
+
+    /// Who opened #`number`: for an issue that a run filed, who opened that
+    /// run's item, followed back to an account other than Linewright's.
+    fn openers(&self, number: Number) -> BTreeSet<Login> {
+        let mut followed = BTreeSet::new();
+        let mut next = Some(number);
+        while let Some(n) = next.take() {
+            if !followed.insert(n) {
+                break;
+            }
+            let Some(item) = self.item(n) else {
+                break;
+            };
+            if item.author() != &self.work.linewright {
+                return BTreeSet::from([item.author().clone()]);
+            }
+            next = self.filed_by(n).and_then(|run| run.item);
+        }
+        BTreeSet::new()
+    }
+}
+
+/// The board at `now`, from `work` and the run record `runs`. A pull request
+/// shows on the card of each issue that it closes and that has a card, and
+/// has a card of its own otherwise. An issue whose sub-issues have cards
+/// heads their lane and has no card of its own. A lane that finished before
+/// the Done window opened is left off.
+pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
+    let known = Known { work, runs, now };
+    let numbers = work_numbers(&known);
+    let pulls: Vec<&PullSeen> = numbers
+        .iter()
+        .filter_map(|n| known.item(*n).and_then(ItemSeen::pull))
+        .collect();
+    let mut issues: Vec<((Column, Card), Vec<Number>)> = vec![];
+    for &n in &numbers {
+        let Some(ItemSeen::Issue(issue)) = known.item(n) else {
+            continue;
+        };
+        let folded: Vec<Number> = pulls
+            .iter()
+            .filter(|pull| pull.closes.contains(&issue.number))
+            .map(|pull| pull.number)
+            .collect();
+        if let Some(card) = card_of(&known, n, &folded) {
+            issues.push((card, folded));
+        }
+    }
+    let parents = lane_heads(&known, issues.iter().map(|((_, card), _)| card.number));
+    let mut cards: Vec<(Column, Card)> = vec![];
+    let mut folded_on_a_card: BTreeSet<Number> = BTreeSet::new();
+    for (card, folded) in issues {
+        if parents.contains(&card.1.number) {
+            continue;
+        }
+        folded_on_a_card.extend(folded);
+        cards.push(card);
+    }
+    for pull in &pulls {
+        if folded_on_a_card.contains(&pull.number) {
+            continue;
+        }
+        if let Some(card) = card_of(&known, pull.number, &[]) {
+            cards.push(card);
+        }
+    }
+    cards.sort_by_key(|(_, card)| card.number);
+
+    let mut lanes: BTreeMap<Number, (LaneHead, [Vec<Card>; Column::ALL.len()])> = BTreeMap::new();
+    for (column, mut card) in cards {
+        let head = match parent_of(&known, card.number) {
+            Some(parent) => {
+                card.people.extend(known.party_to(parent.number));
+                parent_head(parent)
+            }
+            None => LaneHead::Item {
+                number: card.number,
+                title: card.title.clone(),
+                pull_request: card.pull_request,
+            },
+        };
+        lanes
+            .entry(head.number())
+            .or_insert_with(|| (head, Default::default()))
+            .1[column as usize]
+            .push(card);
+    }
+    let done_opened = now - work.done_window;
+    let mut lanes: Vec<Lane> = lanes
+        .into_values()
+        .map(|(head, columns)| lane_of(head, columns))
+        .filter(|lane| lane.finished.is_none_or(|at| at >= done_opened))
+        .collect();
+    lanes.sort_by_key(|lane| lane.place);
+    let needing_a_person = lanes
+        .iter()
+        .map(|lane| lane.cards(Column::NeedsAPerson).len())
+        .sum();
+    Board {
+        lanes,
+        needing_a_person,
+    }
+}
+
+/// The items of Linewright's work: each that a run in `runs` held or filed,
+/// and each that an event of `waiting` waits on.
+pub fn work_items(runs: &[Recorded], waiting: &[Waiting]) -> BTreeSet<Number> {
+    let mut numbers: BTreeSet<Number> = BTreeSet::new();
+    for run in runs {
+        numbers.extend(run.item);
+        numbers.extend(run.pull);
+        numbers.extend(
+            run.stages
+                .iter()
+                .flat_map(|visit| &visit.outputs)
+                .map(|output| output.number()),
+        );
+    }
+    numbers.extend(waiting.iter().filter_map(|waiting| waiting.item));
+    numbers
+}
+
+/// Which items to read again for the board, of `work` and of `items`, those
+/// read before: each not read yet, each in `changed`, and each open pull
+/// request, whose checks change without a change of the pull request.
+pub fn to_read(
+    work: &BTreeSet<Number>,
+    items: &BTreeMap<Number, ItemSeen>,
+    changed: &BTreeSet<Number>,
+) -> Vec<Number> {
+    let unread = work.iter().filter(|n| !items.contains_key(n));
+    let again = items
+        .iter()
+        .filter(|(n, item)| changed.contains(n) || (item.is_pull() && item.is_open()))
+        .map(|(n, _)| n);
+    let numbers: BTreeSet<Number> = unread.chain(again).copied().collect();
+    numbers.into_iter().collect()
+}
+
+/// What to read with `item` for the board: an issue's parent, and the open
+/// pull requests that close it.
+pub fn read_with(item: &ItemSeen) -> Vec<Number> {
+    match item {
+        ItemSeen::Issue(issue) => issue
+            .parent
+            .into_iter()
+            .chain(issue.open_closing().map(|pull| pull.number))
+            .collect(),
+        ItemSeen::Pull(_) => vec![],
+    }
+}
+
+/// The items of Linewright's work that Linewright has read, ascending.
+fn work_numbers(known: &Known) -> Vec<Number> {
+    work_items(known.runs, &known.work.waiting)
+        .into_iter()
+        .filter(|n| known.item(*n).is_some())
+        .collect()
+}
+
+/// The issues that head lanes, of the issues `carded` that have cards: the
+/// parents of those cards that head no lane themselves.
+fn lane_heads(known: &Known, carded: impl Iterator<Item = Number>) -> BTreeSet<Number> {
+    let carded: Vec<Number> = carded.collect();
+    let parents_of = |heads: &BTreeSet<Number>| -> BTreeSet<Number> {
+        carded
+            .iter()
+            .filter(|n| !heads.contains(n))
+            .filter_map(|n| parent_of(known, *n).map(|parent| parent.number))
+            .collect()
+    };
+    let mut heads = BTreeSet::new();
+    for _ in 0..=carded.len() {
+        let next = parents_of(&heads);
+        if next == heads {
+            break;
+        }
+        heads = next;
+    }
+    heads
+}
+
+/// The issue that the issue #`number` is a sub-issue of, where Linewright
+/// read it.
+fn parent_of<'a>(known: &Known<'a>, number: Number) -> Option<&'a IssueSeen> {
+    let parent = known.item(number)?.issue()?.parent?;
+    known.item(parent)?.issue()
+}
+
+fn parent_head(issue: &IssueSeen) -> LaneHead {
+    LaneHead::Parent {
+        number: issue.number,
+        title: issue.title.clone(),
+        sub_issues_closed: issue.sub_issues.iter().filter(|sub| !sub.open).count(),
+        sub_issues: issue.sub_issues.len(),
+        closed_at: issue.closed.map(|closed| closed.at),
+    }
+}
+
+fn lane_of(head: LaneHead, columns: [Vec<Card>; Column::ALL.len()]) -> Lane {
+    let open = Column::ALL
+        .into_iter()
+        .filter(|&column| column != Column::Done)
+        .any(|column| !columns[column as usize].is_empty());
+    let finished = if open {
+        None
+    } else {
+        let done = columns[Column::Done as usize]
+            .iter()
+            .filter_map(|card| match card.line {
+                Some(CardLine::Ended { at, .. }) => Some(at),
+                _ => None,
+            })
+            .max();
+        match head {
+            LaneHead::Parent {
+                closed_at: None, ..
+            } => None,
+            LaneHead::Parent { closed_at, .. } => done.max(closed_at),
+            LaneHead::Item { .. } => done,
+        }
+    };
+    let changed = columns
+        .iter()
+        .flatten()
+        .map(|card| card.changed)
+        .max()
+        .unwrap_or_default();
+    Lane {
+        place: (
+            finished.is_some(),
+            Reverse(finished.unwrap_or(changed)),
+            head.number(),
+        ),
+        finished,
+        head,
+        columns,
+    }
+}
+
+/// The card of #`number`, with the pull requests `folded` on it, and its
+/// column; `None` where it has no status.
+fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, Card)> {
+    if !known.is_work(number) {
+        return None;
+    }
+    let item = known.item(number)?;
+    let mut on = vec![number];
+    on.extend_from_slice(folded);
+    let (column, line, entered) = standing(known, item, &on)?;
+    let closing: Vec<Number> = item
+        .issue()
+        .into_iter()
+        .flat_map(|issue| issue.closed_by.iter().map(|pull| pull.number))
+        .chain(folded.iter().copied())
+        .collect();
+    let mut people = known.party_to(number);
+    for &pull in &closing {
+        people.extend(known.party_to(pull));
+    }
+    let mut changed_on = on.clone();
+    changed_on.extend(closing);
+    Some((
+        column,
+        Card {
+            number,
+            title: item.title().to_string(),
+            pull_request: item.is_pull(),
+            line,
+            entered,
+            changed: last_change(known, &changed_on),
+            people,
+        },
+    ))
+}
+
+/// The status of `item`, the card of the items `on`, its line, and when it
+/// entered its column where its line says so.
+fn standing(
+    known: &Known,
+    item: &ItemSeen,
+    on: &[Number],
+) -> Option<(Column, Option<CardLine>, Option<Timestamp>)> {
+    if let Some(ended) = ended(item) {
+        let at = item.ended_at().unwrap_or_else(|| item.updated_at());
+        return Some((Column::Done, Some(CardLine::Ended { ended, at }), None));
+    }
+    let runs: Vec<&Recorded> = known.runs_on(on).collect();
+    if let Some(run) = runs.iter().find(|run| run.state == State::Working) {
+        return Some((
+            Column::Working,
+            Some(CardLine::Running(running(run, known.now))),
+            None,
+        ));
+    }
+    let last = runs.iter().max_by_key(|run| (run.started_at, run.id));
+    let failed = last.and_then(|run| match run.state {
+        State::Failed { at, .. } => Some(at),
+        State::Working | State::Waiting | State::Done { .. } | State::Cancelled { .. } => None,
+    });
+    let labeled = on
+        .iter()
+        .filter_map(|&n| known.item(n))
+        .any(|held| held.has_label(label::READY_FOR_HUMAN));
+    if failed.is_some() || labeled {
+        let assignees: Vec<Login> = item
+            .assignees()
+            .iter()
+            .filter(|login| **login != known.work.linewright)
+            .cloned()
+            .collect();
+        let line = if failed.is_some() {
+            CardLine::RunFailed
+        } else if !assignees.is_empty() {
+            CardLine::AssignedTo(assignees)
+        } else {
+            CardLine::WaitsForAPerson
+        };
+        let entered = failed
+            .or_else(|| {
+                on.iter()
+                    .filter_map(|&n| known.item(n)?.ready_for_human_since())
+                    .max()
+            })
+            .unwrap_or_else(|| item.created_at());
+        return Some((Column::NeedsAPerson, Some(line), Some(entered)));
+    }
+    let waiting_run = runs.iter().find(|run| run.state == State::Waiting);
+    let open_closing = item.issue().and_then(IssueSeen::open_closing);
+    if item.is_pull() || open_closing.is_some() || waiting_run.is_some() {
+        return Some((
+            Column::InReview,
+            review_line(known, item, on, waiting_run.copied()),
+            None,
+        ));
+    }
+    let waits: Vec<&Waiting> = known.waits_on(on).collect();
+    let first = waits.iter().map(|waiting| waiting.at).min()?;
+    let blocker = item
+        .issue()
+        .into_iter()
+        .flat_map(|issue| issue.open_blockers.iter().copied())
+        .chain(waits.iter().flat_map(|waiting| match &waiting.why {
+            Why::Blocked(blockers) => blockers.clone(),
+            Why::Held(_) | Why::Turn(_) | Why::Hold(_) | Why::Queued => vec![],
+        }))
+        .min();
+    let line = match blocker {
+        Some(blocker) => Some(CardLine::BlockedBy(blocker)),
+        None => held(&waits).map(CardLine::Held),
+    };
+    Some((Column::Ready, line, Some(first)))
+}
+
+/// How `item` ended, while it is closed or merged.
+fn ended(item: &ItemSeen) -> Option<Ended> {
+    match item {
+        ItemSeen::Issue(issue) => {
+            let closed = issue.closed?;
+            Some(match closed.merged_in {
+                Some(pull) => Ended::ClosedIn(pull),
+                None => Ended::Closed(closed.reason),
+            })
+        }
+        ItemSeen::Pull(pull) => match pull.state {
+            PullState::Open { .. } => None,
+            PullState::Merged { .. } => Some(Ended::Merged),
+            PullState::Closed { .. } => Some(Ended::ClosedUnmerged),
+        },
+    }
+}
+
+/// The stage `run` is at, and since when as of `now`.
+fn running(run: &Recorded, now: Timestamp) -> Running {
+    let visit = run.stages.last().filter(|visit| visit.ended_at.is_none());
+    let since = visit.map_or(run.started_at, |visit| visit.started_at);
+    Running {
+        stage: visit.map(|visit| visit.stage.clone()),
+        since,
+        seconds: u64::try_from((now - since).num_seconds()).unwrap_or(0),
+    }
+}
+
+/// The first hold by rank that `waits` wait for, or else the working runs at
+/// `max-runs`.
+fn held(waits: &[&Waiting]) -> Option<Held> {
+    let hold = waits
+        .iter()
+        .filter_map(|waiting| match waiting.why {
+            Why::Hold(hold) => Some(hold),
+            Why::Held(_) | Why::Turn(_) | Why::Blocked(_) | Why::Queued => None,
+        })
+        .min();
+    match hold {
+        Some(hold) => Some(Held::Paused(hold)),
+        None => waits
+            .iter()
+            .any(|waiting| waiting.why == Why::Queued)
+            .then_some(Held::Queued),
+    }
+}
+
+/// The line in In review: of a pull request, what stops it merging; of an
+/// issue, its pull request, then what stops that merging.
+fn review_line(
+    known: &Known,
+    item: &ItemSeen,
+    on: &[Number],
+    waiting_run: Option<&Recorded>,
+) -> Option<CardLine> {
+    let waits: Vec<&Waiting> = known.waits_on(on).collect();
+    if let Some(pull) = item.pull() {
+        return merge_stop(known, pull.number, &waits).map(CardLine::MergeStop);
+    }
+    let issue = item.issue()?;
+    let open = issue.open_closing();
+    let pull_request = open
+        .map(|pull| pull.number)
+        .or(waiting_run.and_then(|run| run.pull))?;
+    let author = open
+        .map(|pull| pull.author.clone())
+        .or_else(|| known.item(pull_request).map(|pull| pull.author().clone()))
+        .filter(|author| *author != known.work.linewright);
+    Some(CardLine::Review {
+        pull_request,
+        author,
+        stops: merge_stop(known, pull_request, &waits),
+    })
+}
+
+/// What stops #`pull_request` merging, the first that holds, with `waits`
+/// the events that wait on its card.
+fn merge_stop(known: &Known, pull_request: Number, waits: &[&Waiting]) -> Option<Stop> {
+    if let Some(held) = held(waits) {
+        return Some(Stop::Held(held));
+    }
+    let pull = known.item(pull_request)?.pull()?;
+    let checks = |state: CheckState| pull.checks.iter().any(|check| check.state == state);
+    [
+        checks(CheckState::Failed).then_some(Stop::ChecksFailed),
+        checks(CheckState::Pending).then_some(Stop::ChecksRunning),
+        matches!(pull.mergeability, Mergeability::Conflicting).then_some(Stop::Conflicts),
+        matches!(pull.mergeability, Mergeability::Behind).then(|| Stop::Behind {
+            branch: known.work.default_branch.clone(),
+        }),
+        matches!(pull.state, PullState::Open { draft: true }).then_some(Stop::Draft),
+        (pull.review_decision == Some(ReviewDecision::ChangesRequested))
+            .then_some(Stop::ChangesRequested),
+        pull.review_required.then_some(Stop::ReviewRequired),
+        (pull.review_decision == Some(ReviewDecision::Approved)).then_some(Stop::Approved),
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+}
+
+/// When anything last happened to `on`, a card's items: as GitHub last
+/// updated them, and as Linewright's runs on them started and ended. A run
+/// in flight is happening now.
+fn last_change(known: &Known, on: &[Number]) -> Timestamp {
+    let read = on
+        .iter()
+        .filter_map(|&n| known.item(n))
+        .map(ItemSeen::updated_at);
+    let runs = known.runs_on(on).flat_map(|run| {
+        let end = if run.outcome().in_flight() {
+            Some(known.now)
+        } else {
+            run.state.ended_at()
+        };
+        [Some(run.started_at), end].into_iter().flatten()
+    });
+    read.chain(runs).max().unwrap_or_default()
+}
+
+/// The working run that holds #`number`.
+fn holding_run(known: &Known, number: Number) -> Option<RunId> {
+    known
+        .runs
+        .iter()
+        .find(|run| run.held(number) && run.state == State::Working)
+        .map(|run| run.id)
 }

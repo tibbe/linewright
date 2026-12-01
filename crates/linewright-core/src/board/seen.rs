@@ -1,0 +1,337 @@
+//! What Linewright last read of an item of its work, as the board and the
+//! Item screen need it.
+
+use crate::domain::{
+    Check, ClosingPull, Issue, IssueCloseReason, IssueEvent, Login, Mergeability, MergedPull,
+    Number, Pull, PullState, ReviewDecision, Timestamp, label,
+};
+use crate::store::AnyItem;
+
+/// An issue or a pull request, as last read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemSeen {
+    Issue(IssueSeen),
+    Pull(PullSeen),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueSeen {
+    pub number: Number,
+    pub title: String,
+    pub author: Login,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub labels: Vec<String>,
+    /// In GitHub's order.
+    pub assignees: Vec<Login>,
+    /// When it last got `ready-for-human`, while it has it.
+    pub ready_for_human_since: Option<Timestamp>,
+    pub open_blockers: Vec<Number>,
+    pub parent: Option<Number>,
+    pub sub_issues: Vec<SubIssueSeen>,
+    /// The pull requests that close it.
+    pub closed_by: Vec<ClosingSeen>,
+    /// `None` while it is open.
+    pub closed: Option<IssueClosed>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubIssueSeen {
+    pub number: Number,
+    pub open: bool,
+}
+
+/// A pull request that closes an issue, as the issue's read names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosingSeen {
+    pub number: Number,
+    pub author: Login,
+    pub state: PullState,
+}
+
+/// How an issue closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IssueClosed {
+    pub at: Timestamp,
+    /// The pull request whose merge closed it, where known.
+    pub merged_in: Option<Number>,
+    pub reason: Option<IssueCloseReason>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullSeen {
+    pub number: Number,
+    pub title: String,
+    pub author: Login,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub labels: Vec<String>,
+    pub assignees: Vec<Login>,
+    /// When it last got `ready-for-human`, while it has it.
+    pub ready_for_human_since: Option<Timestamp>,
+    pub state: PullState,
+    /// The issues that it closes.
+    pub closes: Vec<Number>,
+    pub checks: Vec<Check>,
+    pub mergeability: Mergeability,
+    pub review_decision: Option<ReviewDecision>,
+    /// Whether GitHub requires a review that it has not had.
+    pub review_required: bool,
+    /// Those a review is requested of by name, and those who reviewed it.
+    pub reviewers: Vec<Login>,
+}
+
+impl ItemSeen {
+    /// `read` as the board keeps it.
+    pub fn of(read: &AnyItem) -> ItemSeen {
+        match read {
+            AnyItem::HeldIssue(issue) | AnyItem::LeftOutIssue(issue) => {
+                ItemSeen::Issue(IssueSeen::of(issue, None))
+            }
+            AnyItem::ClosedIssue { issue, closing } => ItemSeen::Issue(IssueSeen::of(
+                issue,
+                Some(IssueClosed {
+                    at: closing.at,
+                    merged_in: closing.merged_by,
+                    reason: closing.reason,
+                }),
+            )),
+            AnyItem::Pull(pull) => ItemSeen::Pull(PullSeen::of(pull)),
+            AnyItem::Merged { pull, .. } => ItemSeen::Pull(PullSeen::merged(pull)),
+        }
+    }
+
+    pub fn number(&self) -> Number {
+        match self {
+            ItemSeen::Issue(issue) => issue.number,
+            ItemSeen::Pull(pull) => pull.number,
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        match self {
+            ItemSeen::Issue(issue) => &issue.title,
+            ItemSeen::Pull(pull) => &pull.title,
+        }
+    }
+
+    pub fn is_pull(&self) -> bool {
+        matches!(self, ItemSeen::Pull(_))
+    }
+
+    pub fn issue(&self) -> Option<&IssueSeen> {
+        match self {
+            ItemSeen::Issue(issue) => Some(issue),
+            ItemSeen::Pull(_) => None,
+        }
+    }
+
+    pub fn pull(&self) -> Option<&PullSeen> {
+        match self {
+            ItemSeen::Pull(pull) => Some(pull),
+            ItemSeen::Issue(_) => None,
+        }
+    }
+
+    /// Whether it is open.
+    pub fn is_open(&self) -> bool {
+        match self {
+            ItemSeen::Issue(issue) => issue.closed.is_none(),
+            ItemSeen::Pull(pull) => matches!(pull.state, PullState::Open { .. }),
+        }
+    }
+
+    pub fn author(&self) -> &Login {
+        match self {
+            ItemSeen::Issue(issue) => &issue.author,
+            ItemSeen::Pull(pull) => &pull.author,
+        }
+    }
+
+    pub fn labels(&self) -> &[String] {
+        match self {
+            ItemSeen::Issue(issue) => &issue.labels,
+            ItemSeen::Pull(pull) => &pull.labels,
+        }
+    }
+
+    pub fn assignees(&self) -> &[Login] {
+        match self {
+            ItemSeen::Issue(issue) => &issue.assignees,
+            ItemSeen::Pull(pull) => &pull.assignees,
+        }
+    }
+
+    pub fn has_label(&self, name: &str) -> bool {
+        self.labels().iter().any(|l| l == name)
+    }
+
+    pub fn created_at(&self) -> Timestamp {
+        match self {
+            ItemSeen::Issue(issue) => issue.created_at,
+            ItemSeen::Pull(pull) => pull.created_at,
+        }
+    }
+
+    pub fn updated_at(&self) -> Timestamp {
+        match self {
+            ItemSeen::Issue(issue) => issue.updated_at,
+            ItemSeen::Pull(pull) => pull.updated_at,
+        }
+    }
+
+    pub fn ready_for_human_since(&self) -> Option<Timestamp> {
+        match self {
+            ItemSeen::Issue(issue) => issue.ready_for_human_since,
+            ItemSeen::Pull(pull) => pull.ready_for_human_since,
+        }
+    }
+
+    /// When it closed or merged, while it is not open.
+    pub fn ended_at(&self) -> Option<Timestamp> {
+        match self {
+            ItemSeen::Issue(issue) => issue.closed.map(|closed| closed.at),
+            ItemSeen::Pull(pull) => match pull.state {
+                PullState::Open { .. } => None,
+                PullState::Merged { at } | PullState::Closed { at } => Some(at),
+            },
+        }
+    }
+}
+
+impl IssueSeen {
+    /// The open pull request that closes it with the lowest number.
+    pub fn open_closing(&self) -> Option<&ClosingSeen> {
+        self.closed_by
+            .iter()
+            .filter(|pull| matches!(pull.state, PullState::Open { .. }))
+            .min_by_key(|pull| pull.number)
+    }
+
+    fn of(issue: &Issue, closed: Option<IssueClosed>) -> IssueSeen {
+        IssueSeen {
+            number: issue.number,
+            title: issue.title.clone(),
+            author: issue.author.clone(),
+            created_at: issue.created_at,
+            updated_at: issue.updated_at,
+            labels: issue.labels.clone(),
+            assignees: issue.assignees.clone(),
+            ready_for_human_since: ready_for_human_since(&issue.labels, &issue.events),
+            open_blockers: issue.open_blockers(),
+            parent: issue.parent.map(|parent| parent.number),
+            sub_issues: issue
+                .sub_issues
+                .iter()
+                .map(|sub| SubIssueSeen {
+                    number: sub.number,
+                    open: sub.is_open(),
+                })
+                .collect(),
+            closed_by: issue.closed_by.iter().map(ClosingSeen::of).collect(),
+            closed: closed.or_else(|| {
+                (!issue.open).then_some(IssueClosed {
+                    at: issue.created_at,
+                    merged_in: None,
+                    reason: None,
+                })
+            }),
+        }
+    }
+}
+
+impl ClosingSeen {
+    fn of(pull: &ClosingPull) -> ClosingSeen {
+        ClosingSeen {
+            number: pull.number,
+            author: pull.author.clone(),
+            state: pull.state,
+        }
+    }
+}
+
+impl PullSeen {
+    fn of(pull: &Pull) -> PullSeen {
+        let labelings: Vec<IssueEvent> = pull
+            .labelings
+            .iter()
+            .map(|labeling| IssueEvent::Labeled {
+                label: labeling.label.clone(),
+                by: labeling.by.clone(),
+                at: labeling.at,
+            })
+            .collect();
+        let reviewers = reviewers(
+            &pull.review_requests,
+            pull.reviews.iter().map(|review| &review.author),
+        );
+        PullSeen {
+            number: pull.number,
+            title: pull.title.clone(),
+            author: pull.author.clone(),
+            created_at: pull.created_at,
+            updated_at: pull.updated_at,
+            labels: pull.labels.clone(),
+            assignees: pull.assignees.clone(),
+            ready_for_human_since: ready_for_human_since(&pull.labels, &labelings),
+            state: pull.state,
+            closes: pull.closes.clone(),
+            checks: pull.checks.clone(),
+            mergeability: pull.mergeability.clone(),
+            review_decision: pull.review_decision,
+            review_required: pull.review_required(),
+            reviewers,
+        }
+    }
+
+    fn merged(pull: &MergedPull) -> PullSeen {
+        let reviewers = reviewers(&pull.review_requests, &pull.reviewers);
+        PullSeen {
+            number: pull.number,
+            title: pull.title.clone(),
+            author: pull.author.clone(),
+            created_at: pull.merged_at,
+            updated_at: pull.updated_at,
+            labels: pull.labels.clone(),
+            assignees: pull.assignees.clone(),
+            ready_for_human_since: ready_for_human_since(&pull.labels, &pull.events),
+            state: PullState::Merged { at: pull.merged_at },
+            closes: pull.closes.clone(),
+            checks: vec![],
+            mergeability: Mergeability::Clean,
+            review_decision: None,
+            review_required: false,
+            reviewers,
+        }
+    }
+}
+
+/// Those `requested` by name and those who `reviewed`, by login, each once.
+fn reviewers<'a>(requested: &[Login], reviewed: impl IntoIterator<Item = &'a Login>) -> Vec<Login> {
+    let mut reviewers: Vec<Login> = requested.to_vec();
+    reviewers.extend(reviewed.into_iter().cloned());
+    reviewers.sort();
+    reviewers.dedup();
+    reviewers
+}
+
+/// When `ready-for-human` was last added, by `events`, while `labels` hold
+/// it.
+fn ready_for_human_since(labels: &[String], events: &[IssueEvent]) -> Option<Timestamp> {
+    if !labels.iter().any(|l| l == label::READY_FOR_HUMAN) {
+        return None;
+    }
+    events
+        .iter()
+        .filter_map(|event| match event {
+            IssueEvent::Labeled {
+                label: name, at, ..
+            } if name == label::READY_FOR_HUMAN => Some(*at),
+            IssueEvent::Labeled { .. }
+            | IssueEvent::Unlabeled { .. }
+            | IssueEvent::Reopened { .. }
+            | IssueEvent::Commented { .. }
+            | IssueEvent::Assignment(_) => None,
+        })
+        .max()
+}
