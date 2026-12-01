@@ -610,6 +610,31 @@ fn a_failed_run_does_not_go_on_while_another_run_holds_its_item() {
 }
 
 #[test_log::test]
+fn a_resumed_run_queued_under_max_runs_holds_its_item_and_an_event_on_it_waits() {
+    let mut given = Given::new();
+    given.max_runs = 1;
+    let mut resumed = in_flight(1, 2, Some(7), None, false);
+    resumed.failed = true;
+    given.runs = vec![resumed, in_flight(2, 2, Some(9), None, false)];
+    given.ready = vec![Ready {
+        run: id(1),
+        at: at(11, 0),
+    }];
+    given.new = vec![labeled(7, "ready-for-agent", at(11, 30))];
+    given.observed = observed(&[(7, issue(&["ready-for-agent"]))]);
+
+    let dispatched = given.dispatch();
+
+    assert_eq!(dispatched.go_on, []);
+    assert_eq!(dispatched.start, []);
+    assert_eq!(dispatched.cancel, []);
+    assert_eq!(
+        whys(&dispatched),
+        [(at(11, 30), Why::Held(Holder::Run(id(1))))]
+    );
+}
+
+#[test_log::test]
 fn an_event_on_a_pull_request_that_a_run_on_an_issue_opened_waits_for_that_run() {
     let mut given = Given::new();
     given.runs = vec![in_flight(1, 2, Some(43), Some(50), false)];
@@ -619,5 +644,23 @@ fn an_event_on_a_pull_request_that_a_run_on_an_issue_opened_waits_for_that_run()
     assert_eq!(
         whys(&given.dispatch()),
         [(at(10, 0), Why::Held(Holder::Run(id(1))))]
+    );
+}
+
+#[test_log::test]
+fn a_failed_run_is_held_by_another_run_that_holds_its_item_or_its_pull_request_not_by_itself() {
+    let mut failed = in_flight(1, 2, Some(7), Some(8), false);
+    failed.failed = true;
+    let held = [Number(7), Number(8)];
+    let on_the_pull = in_flight(2, 3, Some(8), Some(8), true);
+    let elsewhere = in_flight(3, 2, Some(9), None, false);
+
+    assert_eq!(
+        holder(&[failed.clone(), elsewhere.clone()], id(1), &held),
+        None
+    );
+    assert_eq!(
+        holder(&[failed, elsewhere, on_the_pull], id(1), &held),
+        Some((id(2), Number(8)))
     );
 }

@@ -15,7 +15,7 @@ use std::num::NonZeroU32;
 pub use advance::{Advance, Happened, Kept, Mismatch, Waited, advance, at_restart, waited};
 pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
-    Waits, Why, dispatch,
+    Waits, Why, dispatch, holder,
 };
 pub use reason::{ActionError, ChecksLack, FailReason, MergeLack};
 pub use stop::{HeldRead, Openness, stopped};
