@@ -41,6 +41,15 @@ impl Mapping {
         self.0.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Its keys, in order.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|(key, _)| key.as_str())
+    }
+
     /// The value of `key`, `None` when it is not there.
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.0

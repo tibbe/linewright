@@ -290,6 +290,39 @@ impl std::str::FromStr for PassEnv {
     }
 }
 
+/// `entries` as `session-env`'s values, by name, whatever the harness.
+/// Refuses a name given twice, and a name or value an environment can't
+/// hold.
+pub fn held(
+    entries: impl IntoIterator<Item = (String, String)>,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut values = BTreeMap::new();
+    for (name, value) in entries {
+        let cannot_hold = |what: &str| {
+            Err(format!(
+                "the setting `{SET_SETTING}` sets {what}, which an environment can't hold"
+            ))
+        };
+        if name.is_empty() {
+            return cannot_hold("a variable with an empty name");
+        }
+        if name.contains('=') {
+            return cannot_hold(&format!("`{name}`, a name with `=`"));
+        }
+        if name.contains('\0') {
+            return cannot_hold(&format!("{name:?}, a name with a NUL byte"));
+        }
+        if value.contains('\0') {
+            return cannot_hold(&format!("`{name}` to a value with a NUL byte"));
+        }
+        if values.contains_key(&name) {
+            return Err(format!("the setting `{SET_SETTING}` sets `{name}` twice"));
+        }
+        values.insert(name, value);
+    }
+    Ok(values)
+}
+
 impl SetEnv {
     /// One layer's values. Refuses a name given twice, a name or value an
     /// environment can't hold, and a name Linewright may set itself for
@@ -298,35 +331,15 @@ impl SetEnv {
         entries: impl IntoIterator<Item = (String, String)>,
         harness: &Variables,
     ) -> Result<SetEnv, String> {
-        let mut values = BTreeMap::new();
-        for (name, value) in entries {
-            let cannot_hold = |what: &str| {
-                Err(format!(
-                    "the setting `{SET_SETTING}` sets {what}, which an environment can't hold"
-                ))
-            };
-            if name.is_empty() {
-                return cannot_hold("a variable with an empty name");
-            }
-            if name.contains('=') {
-                return cannot_hold(&format!("`{name}`, a name with `=`"));
-            }
-            if name.contains('\0') {
-                return cannot_hold(&format!("{name:?}, a name with a NUL byte"));
-            }
-            if value.contains('\0') {
-                return cannot_hold(&format!("`{name}` to a value with a NUL byte"));
-            }
-            if not_set_by_operator(harness).any(|own| own == name) {
-                return Err(format!(
-                    "the setting `{SET_SETTING}` sets `{name}`: Linewright sets `{name}` for \
-                     sessions itself"
-                ));
-            }
-            if values.contains_key(&name) {
-                return Err(format!("the setting `{SET_SETTING}` sets `{name}` twice"));
-            }
-            values.insert(name, value);
+        let values = held(entries)?;
+        if let Some(name) = values
+            .keys()
+            .find(|name| not_set_by_operator(harness).any(|own| own == name.as_str()))
+        {
+            return Err(format!(
+                "the setting `{SET_SETTING}` sets `{name}`: Linewright sets `{name}` for \
+                 sessions itself"
+            ));
         }
         Ok(SetEnv { values })
     }
