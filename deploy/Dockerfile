@@ -43,7 +43,10 @@ arm64) target=aarch64 sha=2b3284d5da3b46a47dc4229e75bb7b88ac4aa99c8d754fb7d2f849
 *) echo "sccache: no release for $TARGETARCH" >&2; exit 1 ;;
 esac
 name="sccache-v$SCCACHE_VERSION-$target-unknown-linux-musl"
-curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/sccache.tar.gz \
+# curl's --retry alone retries only some HTTP errors:
+# https://curl.se/docs/manpage.html#--retry-all-errors
+curl --proto '=https' --tlsv1.2 -sSfL --retry 5 --retry-all-errors \
+  -o /tmp/sccache.tar.gz \
   "https://github.com/mozilla/sccache/releases/download/v$SCCACHE_VERSION/$name.tar.gz"
 echo "$sha  /tmp/sccache.tar.gz" | sha256sum -c -
 mkdir -p /usr/local/libexec
