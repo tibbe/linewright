@@ -764,7 +764,7 @@ async fn session(
         .map_err(|error| opened.ended(sessions, infra(error)))?;
     let repo = &task.properties().settings;
     let target = format!("the stage {}", task.stage());
-    let (mut spec, _attachments) = opened.spec(|attachments| {
+    let (mut spec, _attachments) = opened.spec(results::scorer_schema(), |attachments| {
         prompts::scorer(
             &Facts {
                 repo: &repo.repo,
@@ -777,8 +777,8 @@ async fn session(
             &copy,
         )
     });
-    let (result, _) = converse(sessions, ctx, &mut spec, NextTurn::Start, |message| {
-        results::parse_scorer(message).map_err(|error| parse_retry(&error))
+    let (result, _) = converse(sessions, ctx, &mut spec, NextTurn::Start, |result| {
+        results::parse_scorer(result).map_err(|error| parse_retry(&error))
     })
     .await?;
     Ok(result)

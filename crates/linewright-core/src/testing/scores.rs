@@ -2,11 +2,12 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::harness::Answer;
 use super::trial_runs::entries;
 
-/// A scorer's result: the verdict `verdict`, and a leak found when `calls`
+/// A scorer's structured result: the verdict `verdict`, and a leak found when `calls`
 /// quotes any.
-pub fn scored_as(verdict: &str, calls: &[&str]) -> String {
+pub fn scored_as(verdict: &str, calls: &[&str]) -> Answer {
     json!({
         "outcome": "judged",
         "correctness": {"reasoning": format!("It is a {verdict}."), "verdict": verdict},
@@ -16,7 +17,7 @@ pub fn scored_as(verdict: &str, calls: &[&str]) -> String {
             "calls": calls,
         },
     })
-    .to_string()
+    .into()
 }
 
 /// The score kept in the output `out`.

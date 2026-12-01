@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -14,11 +15,11 @@ use crate::domain::Timestamp;
 use crate::environment;
 use crate::git;
 use crate::harness::{
-    GhReach, Harness, NextTurn, Purpose, Reporter, SessionError, SessionSpec, Turn,
+    GhReach, Harness, NextTurn, Purpose, Reporter, SessionError, SessionRef, SessionSpec, Turn,
 };
 use crate::prompts;
 use crate::redaction::Redaction;
-use crate::results::{self, ParseError};
+use crate::results::ParseError;
 use crate::runs::UnexpectedEnd;
 use crate::secrets::Secrets;
 use crate::store::{Identity, Store};
@@ -304,6 +305,7 @@ impl Drop for Workspace {
 pub fn purpose_name(purpose: &Purpose) -> String {
     match purpose {
         Purpose::Scorer => "scorer".into(),
+        Purpose::Stage(stage) => format!("stage-{stage}"),
     }
 }
 
@@ -316,9 +318,7 @@ pub(crate) fn new_record_dir(
 ) -> Result<PathBuf> {
     let parent = sessions_dir.join(purpose_name(purpose));
     std::fs::create_dir_all(&parent).context("creating the sessions directory")?;
-    let kind = match purpose {
-        Purpose::Scorer => "scorer",
-    };
+    let kind = purpose_name(purpose);
     let base = format!("{}-{kind}", now.format("%Y%m%dT%H%M%SZ"));
     for n in 1.. {
         let dir = if n == 1 {
@@ -346,7 +346,8 @@ pub(crate) fn parse_retry(error: &ParseError) -> Rejection {
     Rejection::Retry(prompts::result_error(&prompts::parse_reasons(error)))
 }
 
-/// Runs a session until `accept` takes its result. A result it rejects goes
+/// Runs a session until `accept` takes its structured result, or its lack
+/// of one. A result it rejects goes
 /// back to the session, at most `result-retries` times. The session's end is
 /// in its transcript once it returns, however it ends.
 pub(crate) async fn converse<T>(
@@ -354,7 +355,7 @@ pub(crate) async fn converse<T>(
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
     first: NextTurn,
-    accept: impl Fn(&str) -> Result<T, Rejection>,
+    accept: impl Fn(Option<&Value>) -> Result<T, Rejection>,
 ) -> Result<(T, Turn), Failure> {
     let conversed = conversation(sessions, ctx, spec, first, accept).await;
     end(sessions, &spec.record, &spec.report, spec.waits.deadline());
@@ -381,17 +382,20 @@ async fn conversation<T>(
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
     first: NextTurn,
-    accept: impl Fn(&str) -> Result<T, Rejection>,
+    accept: impl Fn(Option<&Value>) -> Result<T, Rejection>,
 ) -> Result<(T, Turn), Failure> {
     let mut sent_back = 0;
     let mut turn = take_turn(sessions, ctx, spec, first).await?;
     loop {
-        let followup = match accept(&turn.message) {
+        let followup = match accept(turn.result.as_ref()) {
             Ok(result) => {
-                let json = results::json_value(&turn.message)
-                    .map(|v| serde_json::to_string_pretty(&v).unwrap_or_default())
-                    .unwrap_or_else(|| turn.message.clone());
-                record(spec, "result.json", &json);
+                if let Some(json) = &turn.result {
+                    record(
+                        spec,
+                        "result.json",
+                        &serde_json::to_string_pretty(json).unwrap_or_default(),
+                    );
+                }
                 return Ok((result, turn));
             }
             Err(Rejection::Retry(followup)) => followup,
@@ -408,7 +412,7 @@ async fn conversation<T>(
         }
         sent_back += 1;
         let step = NextTurn::Resume {
-            session: turn.session.clone(),
+            session: SessionRef::Id(turn.session.clone()),
             prompt: followup,
         };
         turn = take_turn(sessions, ctx, spec, step).await?;
@@ -485,7 +489,7 @@ async fn take_turn(
             .map_err(infra)?;
         info!(subject, %resets_at, "usage limit reset; resuming the session");
         next = NextTurn::Resume {
-            session,
+            session: SessionRef::Id(session),
             prompt: prompts::usage_limit_reset(),
         };
     }
@@ -833,9 +837,14 @@ impl Opened<'_> {
         end(sessions, &self.record, &self.report, self.waits.deadline());
     }
 
-    /// The session, sent the `prompt` made for its attachments directory,
-    /// and that directory.
-    pub(crate) fn spec(self, prompt: impl FnOnce(&Path) -> String) -> (SessionSpec, Dir) {
+    /// The session, of a new ID, sent the `prompt` made for its attachments
+    /// directory and ending with a result of `result_schema`, and that
+    /// directory.
+    pub(crate) fn spec(
+        self,
+        result_schema: Arc<Value>,
+        prompt: impl FnOnce(&Path) -> String,
+    ) -> (SessionSpec, Dir) {
         let Opened {
             settings,
             purpose,
@@ -848,6 +857,8 @@ impl Opened<'_> {
             waits,
         } = self;
         let spec = SessionSpec {
+            session: uuid::Uuid::new_v4().to_string(),
+            result_schema,
             record,
             attachments: attachments.path().to_path_buf(),
             prompt: prompt(attachments.path()),

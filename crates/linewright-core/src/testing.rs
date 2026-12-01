@@ -60,14 +60,19 @@
 //!
 //! - `VARIABLES`: the variables of the scripted harness's program.
 //! - `Call`: what a script is called with: the session spec, session and follow-up.
-//! - `ScriptedHarness`: a harness whose turns run the scorer's script.
-//!   - `on_scorer`: sets the scorer's script.
+//! - `Answer`: how a scripted turn ends: a structured result or none, and a
+//!   message.
+//! - `ScriptedTurn`: what a scripted turn was given: its purpose, the session
+//!   it went on in, its prompt and its result schema.
+//! - `ScriptedHarness`: a harness whose turns run the script of their purpose.
+//!   - `on_scorer`, `on_stage`: sets the scorer's script, or a stage's.
 //!   - `reports_model`, `reports_spend`: what each turn reports.
 //!   - `takes`: makes the next turn take some time.
 //!   - `hold`: holds the next turn open, as a `HeldTurn`.
 //!   - `waits_in_turn`: the next turn waits for the usage limit in its turn,
 //!     until the `InTurnLimit` lifts.
 //!   - `scorer_prompts`: the prompts its scorers' turns were given.
+//!   - `turns`: what each turn was given.
 //! - `HeldTurn`: the agent of a turn held open, producing output when told to
 //!   (`writes`) and ending its turn when dropped.
 //! - `fake_environment`: the environment a fake harness's session starts from.
@@ -77,6 +82,7 @@
 //! - `refused_until`: a turn refused for a usage limit that resets at a given time.
 //! - `assert_in_a_process_group_of_its_own`: asserts a process group is not
 //!   the tests' own.
+//! - `LoggedTurn`: a turn of the fake `claude` as it logs it.
 //! - `Scenario`, `Step`: what the fake `claude` does on `--version` and on a
 //!   turn.
 //!

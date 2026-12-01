@@ -1,7 +1,7 @@
-//! The result a scorer's session ends with, read from its final message
-//! and checked against Linewright's own `prompts/scorer.schema.json`.
+//! The result a scorer's session ends with, as the harness gives it, and
+//! checked against Linewright's own `prompts/scorer.schema.json`.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::{ValidationError, Validator};
@@ -139,6 +139,7 @@ fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Erro
 }
 
 struct Schema {
+    value: Arc<Value>,
     validator: Validator,
     /// The `outcome` of each of the top-level `oneOf`'s shapes, in order.
     outcomes: Vec<String>,
@@ -167,16 +168,17 @@ fn compile(text: &str) -> Result<Schema, String> {
         })
         .collect::<Result<_, _>>()?;
     Ok(Schema {
+        value: Arc::new(value),
         validator,
         outcomes,
     })
 }
 
-/// Why a session's final message holds no result Linewright can use.
+/// Why a session's turn ended with no result Linewright can use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
-    /// The message holds no JSON object.
-    NoJson,
+    /// The turn ended with no result.
+    NoResult,
     /// The result does not match its schema.
     Schema(Mismatches),
 }
@@ -277,13 +279,14 @@ fn mismatch(error: &ValidationError<'_>) -> Mismatch {
     }
 }
 
-/// The scorer's result in `message`, or why it holds none.
-pub fn parse_scorer(message: &str) -> Result<ScorerResult, ParseError> {
-    let value = json_value(message).ok_or(ParseError::NoJson)?;
-    if let Some(mismatches) = mismatches(&SCHEMA, &value) {
+/// The scorer's result in the structured `result` its turn ended with, or
+/// why it is none.
+pub fn parse_scorer(result: Option<&Value>) -> Result<ScorerResult, ParseError> {
+    let value = result.ok_or(ParseError::NoResult)?;
+    if let Some(mismatches) = mismatches(&SCHEMA, value) {
         return Err(ParseError::Schema(mismatches));
     }
-    serde_json::from_value(value).map_err(|e| {
+    serde_json::from_value(value.clone()).map_err(|e| {
         ParseError::Schema(Mismatches::new(
             Mismatch::Whole {
                 error: e.to_string(),
@@ -293,70 +296,9 @@ pub fn parse_scorer(message: &str) -> Result<ScorerResult, ParseError> {
     })
 }
 
-pub fn json_value(message: &str) -> Option<Value> {
-    serde_json::from_str(extract_json(message)?).ok()
-}
-
-/// The result's JSON in `message`: the whole message when it is one object,
-/// else its last fenced code block when that holds one, else from its first
-/// `{` to its last `}`.
-fn extract_json(message: &str) -> Option<&str> {
-    let trimmed = message.trim();
-    if is_object(trimmed) {
-        return Some(trimmed);
-    }
-    if let Some(block) = last_fenced_block(trimmed).map(str::trim)
-        && is_object(block)
-    {
-        return Some(block);
-    }
-    let start = trimmed.find('{')?;
-    let end = trimmed.rfind('}')?;
-    (start < end).then(|| &trimmed[start..=end])
-}
-
-fn is_object(text: &str) -> bool {
-    serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_object())
-}
-
-/// The content of the last fenced code block in `text`, whatever its info
-/// string ([CommonMark](https://spec.commonmark.org/0.31.2/#fenced-code-blocks)).
-fn last_fenced_block(text: &str) -> Option<&str> {
-    #[derive(Clone, Copy)]
-    struct OpenFence {
-        fence_char: char,
-        fence_len: usize,
-        content_start: usize,
-    }
-
-    let mut last = None;
-    let mut open: Option<OpenFence> = None;
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let fence = line.trim_start();
-        let fence_char = fence.chars().next().filter(|c| *c == '`' || *c == '~');
-        let fence_len = fence_char.map_or(0, |c| fence.chars().take_while(|x| *x == c).count());
-        match (open, fence_char) {
-            (None, Some(c)) if fence_len >= 3 => {
-                open = Some(OpenFence {
-                    fence_char: c,
-                    fence_len,
-                    content_start: offset + line.len(),
-                });
-            }
-            (Some(opened), Some(d))
-                if opened.fence_char == d
-                    && fence_len >= opened.fence_len
-                    && fence[fence_len..].trim().is_empty() =>
-            {
-                last = Some(&text[opened.content_start..offset]);
-                open = None;
-            }
-            _ => {}
-        }
-        offset += line.len();
-    }
-    last
+/// The scorer's schema, as the harness is given it.
+pub fn scorer_schema() -> Arc<Value> {
+    SCHEMA.value.clone()
 }
 
 #[cfg(test)]
@@ -366,7 +308,7 @@ mod tests {
     use super::*;
 
     fn rejected(result: &Value) -> Vec<Mismatch> {
-        match parse_scorer(&result.to_string()) {
+        match parse_scorer(Some(result)) {
             Err(ParseError::Schema(mismatches)) => mismatches.iter().cloned().collect(),
             other => panic!("not a schema mismatch: {other:?}"),
         }
@@ -387,14 +329,11 @@ mod tests {
 
     #[test_log::test]
     fn a_score_with_a_found_leak_keeps_the_calls_that_show_it() {
-        let result = parse_scorer(
-            &scored(&json!({
-                "reasoning": "It read the pull request.",
-                "found": true,
-                "calls": ["curl https://github.com/owner/widgets/pull/8"]
-            }))
-            .to_string(),
-        );
+        let result = parse_scorer(Some(&scored(&json!({
+            "reasoning": "It read the pull request.",
+            "found": true,
+            "calls": ["curl https://github.com/owner/widgets/pull/8"]
+        }))));
 
         assert_eq!(
             result,
@@ -434,9 +373,9 @@ mod tests {
 
     #[test_log::test]
     fn a_score_with_no_leak_needs_no_calls() {
-        let result = parse_scorer(
-            &scored(&json!({"reasoning": "It read only the issue.", "found": false})).to_string(),
-        );
+        let result = parse_scorer(Some(&scored(
+            &json!({"reasoning": "It read only the issue.", "found": false}),
+        )));
 
         assert!(
             matches!(
@@ -450,9 +389,9 @@ mod tests {
 
     #[test_log::test]
     fn a_scorer_that_gives_up_says_why() {
-        let result = parse_scorer(
-            &json!({"outcome": "gave-up", "reason": "The output is empty."}).to_string(),
-        );
+        let result = parse_scorer(Some(
+            &json!({"outcome": "gave-up", "reason": "The output is empty."}),
+        ));
 
         assert_eq!(
             result,
@@ -486,45 +425,8 @@ mod tests {
         ));
     }
 
-    const RESULT: &str = r#"{"outcome": "gave-up", "reason": "Ran."}"#;
-
-    fn reason(message: &str) -> Result<String, ParseError> {
-        match parse_scorer(message)? {
-            ScorerResult::GaveUp { reason } => Ok(reason),
-            ScorerResult::Scored { .. } => panic!("scored"),
-        }
-    }
-
     #[test_log::test]
-    fn a_message_braced_but_not_one_object_falls_through_to_its_last_fenced_block() {
-        let message = format!(
-            "{{ a draft }}\n\n```json\n{{\"summary\": \"Draft.\"}}\n```\n\n```\n{RESULT}\n```\n\nThat is {{ it }}"
-        );
-        assert_eq!(
-            json_value(&message),
-            Some(serde_json::from_str(RESULT).unwrap())
-        );
-        assert_eq!(reason(&message).unwrap(), "Ran.");
-    }
-
-    #[test_log::test]
-    fn a_last_fenced_block_with_any_info_string_is_found() {
-        for fence in ["```JSON", "```", "~~~ json"] {
-            let close = &fence[..3];
-            let message = format!("Here it is:\n\n{fence}\n{RESULT}\n{close}\n");
-            assert_eq!(reason(&message), Ok("Ran.".to_string()), "{message}");
-        }
-    }
-
-    #[test_log::test]
-    fn prose_around_a_bare_object_still_parses() {
-        let message = format!("Done. The result:\n{RESULT}\nThanks.");
-        assert_eq!(reason(&message).unwrap(), "Ran.");
-    }
-
-    #[test_log::test]
-    fn a_message_with_no_object_is_sent_back() {
-        let error = parse_scorer("I think it's a bug.").unwrap_err();
-        assert_eq!(error, ParseError::NoJson);
+    fn a_turn_with_no_result_is_sent_back() {
+        assert_eq!(parse_scorer(None).unwrap_err(), ParseError::NoResult);
     }
 }

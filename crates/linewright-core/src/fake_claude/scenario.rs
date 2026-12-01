@@ -54,13 +54,18 @@ pub enum Step {
     Stderr(String),
     /// Appends its arguments, one per line and then a blank line, to
     /// `dir/args.log`, `GH_TOKEN=… GITHUB_TOKEN=…` to `dir/tokens.log`,
-    /// `TMPDIR=…` to `dir/tmpdir.log` and `$CLAUDE_CODE_SHELL` to
-    /// `dir/shell.log`, and writes the environment it was spawned with as
+    /// `TMPDIR=…` to `dir/tmpdir.log`, `$CLAUDE_CODE_SHELL` to
+    /// `dir/shell.log` and the turn as a [`LoggedTurn`] line to
+    /// `dir/turns.jsonl`, and writes the environment it was spawned with as
     /// `NAME=value` lines over `dir/env.log`.
     Log { dir: PathBuf },
     /// Appends `entry` as a line to `projects/<session>.jsonl`, the session
-    /// being the argument after `--session-id` or `--resume`.
+    /// being the argument after `--session-id`, or else after `--resume`.
     Keep { projects: PathBuf, entry: Value },
+    /// Streams the `result` event of a turn that ends with the structured
+    /// result `structured_output`, as Claude Code does given `--json-schema`:
+    /// <https://code.claude.com/docs/en/headless#get-structured-output>.
+    Answer { structured_output: Value },
     /// Waits until the path exists.
     WaitFor(PathBuf),
     /// Creates the file.
@@ -100,6 +105,17 @@ pub enum Step {
     Hold,
     /// Exits with the status.
     Exit(i32),
+}
+
+/// A turn as [`Step::Log`] logs it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoggedTurn {
+    /// The directory the turn ran in.
+    pub dir: PathBuf,
+    /// What it read on its standard input.
+    pub prompt: String,
+    /// The schema after `--json-schema`, if it was given one.
+    pub schema: Option<Value>,
 }
 
 /// When the usage limit a [`Step::WaitForUsageLimit`] waits for lifts.

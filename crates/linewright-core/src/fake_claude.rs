@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
-use scenario::{Lift, STAGE_VARIABLE, Scenario, Step};
+use scenario::{Lift, LoggedTurn, STAGE_VARIABLE, Scenario, Step};
 
 use crate::domain::Timestamp;
 
@@ -46,17 +46,22 @@ pub fn main() -> anyhow::Result<()> {
         _ => {}
     }
     let mut scenario = scenario(&invoked)?;
+    let mut prompt = String::new();
     let steps = if args.first().is_some_and(|arg| arg == "--version") {
         scenario.version
     } else {
-        std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt)?;
         std::env::var(STAGE_VARIABLE)
             .ok()
             .and_then(|stage| scenario.stages.remove(&stage))
             .unwrap_or(scenario.turn)
     };
+    let turn = Invoked {
+        args: &args,
+        prompt: &prompt,
+    };
     for step in steps {
-        if let Some(status) = carry_out(step, &args, scenario.stamped_ahead_millis)? {
+        if let Some(status) = carry_out(step, &turn, scenario.stamped_ahead_millis)? {
             std::process::exit(status);
         }
     }
@@ -83,13 +88,30 @@ fn scenario(invoked: &OsStr) -> anyhow::Result<Scenario> {
     serde_json::from_str(&text).with_context(|| format!("parsing the scenario {}", json.display()))
 }
 
-/// Carries out `step`, the fake having been given `args`, returning the
+/// What the fake was given on a turn: its arguments and its prompt.
+struct Invoked<'a> {
+    args: &'a [OsString],
+    prompt: &'a str,
+}
+
+impl Invoked<'_> {
+    /// The argument after the last `flag`, if any.
+    fn after(&self, flag: &str) -> Option<&OsString> {
+        self.args
+            .windows(2)
+            .filter(|pair| pair[0] == flag)
+            .map(|pair| &pair[1])
+            .next_back()
+    }
+}
+
+/// Carries out `step`, the fake having been given `invoked`, returning the
 /// status to exit with if the step ends the fake. Streamed events are
 /// stamped as [`Scenario::stamped_ahead_millis`], `stamped_ahead_millis`,
 /// says.
 fn carry_out(
     step: Step,
-    args: &[OsString],
+    invoked: &Invoked,
     stamped_ahead_millis: Option<i64>,
 ) -> anyhow::Result<Option<i32>> {
     match step {
@@ -113,13 +135,11 @@ fn carry_out(
             stderr.write_all(text.as_bytes())?;
             stderr.flush()?;
         }
-        Step::Log { dir } => log(&dir, args)?,
+        Step::Log { dir } => log(&dir, invoked)?,
         Step::Keep { projects, entry } => {
-            let session = args
-                .windows(2)
-                .filter(|pair| pair[0] == "--session-id" || pair[0] == "--resume")
-                .map(|pair| &pair[1])
-                .next_back()
+            let session = invoked
+                .after("--session-id")
+                .or_else(|| invoked.after("--resume"))
                 .context("no --session-id or --resume")?;
             std::fs::create_dir_all(&projects)?;
             let mut name = session.clone();
@@ -159,6 +179,14 @@ fn carry_out(
             contents,
             message,
         } => commit(&path, &contents, &message)?,
+        Step::Answer { structured_output } => say(&serde_json::json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "",
+            "structured_output": structured_output,
+        })
+        .to_string())?,
         Step::Hang => std::thread::sleep(LEFT_FOR),
         Step::Hold => loop {
             std::thread::park();
@@ -250,10 +278,10 @@ fn say(line: &str) -> std::io::Result<()> {
 }
 
 /// Logs what the fake was given, as [`Step::Log`] says.
-fn log(dir: &Path, args: &[OsString]) -> anyhow::Result<()> {
+fn log(dir: &Path, invoked: &Invoked) -> anyhow::Result<()> {
     let var = |name| std::env::var_os(name).unwrap_or_default();
     let mut logged = Vec::new();
-    for arg in args {
+    for arg in invoked.args {
         logged.extend_from_slice(&line(&[arg.as_bytes()]));
     }
     logged.push(b'\n');
@@ -284,6 +312,20 @@ fn log(dir: &Path, args: &[OsString]) -> anyhow::Result<()> {
         .flat_map(|(name, value)| line(&[name.as_bytes(), b"=", value.as_bytes()]))
         .collect();
     std::fs::write(dir.join("env.log"), env)?;
+    let schema = invoked
+        .after("--json-schema")
+        .map(|schema| serde_json::from_slice(schema.as_bytes()))
+        .transpose()
+        .context("parsing the --json-schema")?;
+    let turn = LoggedTurn {
+        dir: std::env::current_dir()?,
+        prompt: invoked.prompt.to_string(),
+        schema,
+    };
+    append(
+        &dir.join("turns.jsonl"),
+        &line(&[serde_json::to_string(&turn)?.as_bytes()]),
+    )?;
     Ok(())
 }
 

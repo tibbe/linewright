@@ -1000,12 +1000,11 @@ fn paced(pace_millis: u64, work: Vec<Value>) -> Vec<Step> {
         .collect()
 }
 
-/// The session's end, answering with `result`.
+/// The session's end, answering with the structured result `result`.
 fn finished(result: &Value) -> Step {
-    Step::Stream(vec![json!({
-        "type": "result", "subtype": "success", "is_error": false,
-        "result": result.to_string(),
-    })])
+    Step::Answer {
+        structured_output: result.clone(),
+    }
 }
 
 fn said(text: &str) -> Value {
