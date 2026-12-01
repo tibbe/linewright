@@ -1304,6 +1304,88 @@ async fn the_grid_shows_the_passes_leaks_and_unscored_of_each_task_and_configura
 }
 
 #[test_log::test(tokio::test)]
+async fn a_benchmark_run_of_the_whole_pipeline_shows_its_cost_by_stage_between_the_table_and_the_grid()
+ {
+    let pages = with_benchmark_run().await;
+    let work_dir = pages.path("");
+    let of_a_stage = pages.page("/benchmark-runs/1").await;
+    let pool = back_door(&work_dir).await;
+    sqlx::query("UPDATE benchmarks SET stage = NULL WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let through_no_stage = pages.page("/benchmark-runs/1").await;
+    for (key, stages) in [
+        (
+            (1, 0, 0),
+            r#"[{"stage": "design", "money": 0.1}, {"stage": "implement", "money": 0.2}]"#,
+        ),
+        (
+            (2, 0, 0),
+            r#"[{"stage": "design", "money": 0.3}, {"stage": "implement", "money": null}]"#,
+        ),
+        ((1, 0, 1), r#"[{"stage": "design", "money": 0.05}]"#),
+    ] {
+        trial(&work_dir, 1, key, &format!("stages = '{stages}'")).await;
+    }
+
+    let html = pages.page("/benchmark-runs/1").await;
+
+    let names = |page: &Html| -> Vec<Option<String>> {
+        table_cards(page)
+            .into_iter()
+            .map(|card| card.name)
+            .collect()
+    };
+    assert_eq!(
+        names(&of_a_stage),
+        [Some("Configurations".into()), Some("Passes by task".into())],
+        "a benchmark of a stage has no cost by stage"
+    );
+    assert_eq!(
+        names(&html),
+        [
+            Some("Configurations".into()),
+            Some("Cost by stage".into()),
+            Some("Passes by task".into())
+        ]
+    );
+    assert_eq!(
+        text(select(&through_no_stage, "#cost-by-stage p")[0]),
+        "No stages"
+    );
+    let title = select(&html, ".card-title")
+        .into_iter()
+        .find(|title| text(*title) == "Cost by stage")
+        .unwrap();
+    assert_eq!(
+        select_in(title, ":scope > svg")[0].attr("data-icon"),
+        Some("banknotes")
+    );
+    let heads: Vec<String> = select(&html, "#cost-by-stage thead th")
+        .into_iter()
+        .map(text)
+        .collect();
+    assert_eq!(heads, ["Stage", "as-is", "short"]);
+    let aligned: Vec<bool> = select(&html, "#cost-by-stage thead th")
+        .into_iter()
+        .map(|head| head.value().classes().any(|class| class == "text-right"))
+        .collect();
+    assert_eq!(aligned, [false, true, true]);
+    assert_eq!(
+        rows(&html, "#cost-by-stage"),
+        [["design", "$0.20", "$0.05"], ["implement", "$0.20", "–"]]
+    );
+    let mut events = stream(&pages, "/events/benchmark-runs/1").await;
+    let sent = regions(&events.recv().await.unwrap());
+    assert_eq!(
+        rows(region_of(&sent, "cost-by-stage"), "#cost-by-stage").len(),
+        2
+    );
+}
+
+#[test_log::test(tokio::test)]
 async fn a_trial_opens_to_the_transcripts_of_its_run_and_of_its_scorer() {
     let pages = with_benchmark_run().await;
 

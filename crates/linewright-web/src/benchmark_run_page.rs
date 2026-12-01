@@ -18,13 +18,14 @@ use linewright_core::actions::{
     TrialTranscript,
 };
 use linewright_core::api::Sources;
-use linewright_core::benchmarks::results::{ConfigurationResults, Figures, Passes};
+use linewright_core::benchmarks::results::{ConfigurationResults, Figures, Passes, Results};
 use linewright_core::benchmarks::{
     BenchmarkOfRun, BenchmarkRunId, BenchmarkRunRecord, CancelRefusal, RunTask, Shown, TrialAnswer,
     TrialName, dollars, duration, percent, without,
 };
 use linewright_core::name::Name;
 use linewright_core::phrase::Status;
+use linewright_core::task::Target;
 
 use super::buttons::{ScreenButton, Verb};
 use super::caller::{Asking, Reader};
@@ -41,7 +42,7 @@ use super::run_page::{
 };
 use super::shell::{self, Area, Frame, Heading, Navigation, Place, Within};
 use super::stats::{ABSENT, Stat, absent};
-use super::table::{Align, Fold};
+use super::table::{Align, Fold, TableRows};
 use super::write::{Refused, Write, alert};
 use super::{
     ErrorPage, Page, benchmark_path, benchmark_run_path, events, nothing_there, render,
@@ -75,6 +76,8 @@ struct BenchmarkRunView {
     /// A page of the grid's rows.
     grid: Grid,
     grid_nav: Option<PagesShown>,
+    /// For a benchmark of the whole pipeline.
+    cost_by_stage: Option<CostByStage>,
 }
 
 /// The horizontal axis of the chart.
@@ -197,6 +200,18 @@ struct Point {
 struct Grid {
     configurations: Vec<Name>,
     rows: Vec<GridRow>,
+}
+
+/// The table of what each stage cost under each configuration.
+struct CostByStage {
+    configurations: Vec<Name>,
+    rows: TableRows<StageCostRow>,
+}
+
+struct StageCostRow {
+    stage: String,
+    /// For each configuration, the mean of the stage's cost.
+    cells: Vec<String>,
 }
 
 struct GridRow {
@@ -480,6 +495,8 @@ impl BenchmarkRunView {
             chart: [Axis::Cost, Axis::Time].map(|axis| plot(axis, &ranked)),
             rows: rows(permit, benchmark_run, &ranked[configurations_page.range()]),
             grid: grid(benchmark_run, &ranked, grid_page.range()),
+            cost_by_stage: (benchmark_run.target == Target::Pipeline)
+                .then(|| cost_by_stage(&benchmark_run.results, &ranked)),
         }
     }
 }
@@ -703,6 +720,55 @@ fn grid(
     }
 }
 
+/// A column of the cost by stage, the first naming each row.
+#[derive(Clone, Copy)]
+enum StageCostColumn {
+    Stage,
+    /// One for each configuration.
+    Configuration,
+}
+
+impl StageCostColumn {
+    /// How the column's head and cells align.
+    fn align(self) -> Align {
+        match self {
+            StageCostColumn::Stage => Align::Start,
+            StageCostColumn::Configuration => Align::End,
+        }
+    }
+}
+
+/// The cost by stage of `results`: a row for each stage that a trial went
+/// through, a cell for each of the `ranked` configurations, as Mean cost
+/// shows its mean.
+fn cost_by_stage(results: &Results, ranked: &[(usize, &ConfigurationResults)]) -> CostByStage {
+    CostByStage {
+        configurations: ranked
+            .iter()
+            .map(|(_, configuration)| configuration.name.clone())
+            .collect(),
+        rows: TableRows::of(
+            results
+                .stages
+                .iter()
+                .map(|stage| StageCostRow {
+                    stage: stage.clone(),
+                    cells: ranked
+                        .iter()
+                        .map(|(_, configuration)| {
+                            configuration
+                                .cost_of(stage)
+                                .and_then(|cost| cost.mean)
+                                .map_or_else(|| ABSENT.into(), dollars)
+                        })
+                        .collect(),
+                })
+                .collect(),
+            "stages",
+        ),
+    }
+}
+
 /// How many of a task's trials pass, of those with a score and no
 /// leak, as "2 of 3", and absent with none.
 fn passes_of(passes: Option<Passes>) -> String {
@@ -890,6 +956,12 @@ struct GridRegion<'a> {
     benchmark_run: &'a BenchmarkRunView,
 }
 
+#[derive(Template)]
+#[template(path = "benchmark_run_cost_by_stage.html")]
+struct CostByStageRegion<'a> {
+    cost_by_stage: &'a CostByStage,
+}
+
 /// The query of the stream of a page that draws the dialog "Cancel" opens.
 const CANCELS: &str = "cancels";
 
@@ -980,8 +1052,8 @@ impl BenchmarkRunView {
     }
 
     /// Its regions of the page's stream.
-    fn regions(&self) -> [(&'static str, String); 4] {
-        [
+    fn regions(&self) -> Vec<(&'static str, String)> {
+        let mut regions = vec![
             (
                 "benchmark-run",
                 render(&FactsRegion {
@@ -1006,7 +1078,14 @@ impl BenchmarkRunView {
                     benchmark_run: self,
                 }),
             ),
-        ]
+        ];
+        if let Some(cost_by_stage) = &self.cost_by_stage {
+            regions.push((
+                "cost-by-stage",
+                render(&CostByStageRegion { cost_by_stage }),
+            ));
+        }
+        regions
     }
 }
 

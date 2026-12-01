@@ -19,6 +19,13 @@
 {%- include "benchmark_run_configurations.html" %}
 {%- endif %}
 {%- endcall %}
+{%- if let Some(cost_by_stage) = benchmark_run.cost_by_stage %}
+{%- call(part) ui::table_card("Cost by stage", Some(crate::icons::CardIcon::Cost), shows_name = true) %}
+{%- if part == crate::table::Part::Table %}
+{%- include "benchmark_run_cost_by_stage.html" %}
+{%- endif %}
+{%- endcall %}
+{%- endif %}
 {%- call(part) ui::table_card("Passes by task", Some(crate::icons::CardIcon::Grid), shows_name = true) %}
 {%- if part == crate::table::Part::Table %}
 {%- include "benchmark_run_grid.html" %}

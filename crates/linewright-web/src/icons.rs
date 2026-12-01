@@ -43,6 +43,7 @@ icons! {
     Server: "server", "icons/heroicons/server.svg";
     AdjustmentsHorizontal: "adjustments-horizontal", "icons/heroicons/adjustments-horizontal.svg";
     TableCells: "table-cells", "icons/heroicons/table-cells.svg";
+    Banknotes: "banknotes", "icons/heroicons/banknotes.svg";
     ChartBar: "chart-bar", "icons/heroicons/chart-bar.svg";
     ClipboardDocumentCheck: "clipboard-document-check", "icons/heroicons/clipboard-document-check.svg";
     CheckCircle: "check-circle", "icons/heroicons/check-circle.svg";
@@ -308,6 +309,8 @@ pub(super) enum CardIcon {
     Configurations,
     /// A grid of passes, a task's under each configuration.
     Grid,
+    /// What each stage cost.
+    Cost,
     /// A chart.
     Chart,
     /// A task's criteria.
@@ -324,6 +327,7 @@ impl CardIcon {
             CardIcon::Beaker => Icon::Beaker,
             CardIcon::Configurations => Icon::AdjustmentsHorizontal,
             CardIcon::Grid => Icon::TableCells,
+            CardIcon::Cost => Icon::Banknotes,
             CardIcon::Chart => Icon::ChartBar,
             CardIcon::Criteria => Icon::ClipboardDocumentCheck,
             CardIcon::Authorizations => Icon::Key,
@@ -339,6 +343,7 @@ impl CardIcon {
             | CardIcon::Beaker
             | CardIcon::Configurations
             | CardIcon::Grid
+            | CardIcon::Cost
             | CardIcon::Chart
             | CardIcon::Criteria
             | CardIcon::Authorizations => self.icon().svg(IconSize::CardTitle),
