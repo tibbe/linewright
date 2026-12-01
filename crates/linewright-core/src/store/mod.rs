@@ -4,6 +4,7 @@ pub mod attempts_read;
 pub mod fixtures;
 pub mod local;
 pub mod properties;
+pub mod schemas;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

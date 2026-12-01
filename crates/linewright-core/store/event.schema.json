@@ -1,0 +1,238 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "linewright:event",
+  "title": "What started a run",
+  "description": "The value of `{{event}}`: one object, in the shape of the event or of a schedule.",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/workitem.labeled"
+    },
+    {
+      "$ref": "#/definitions/workitem.assigned"
+    },
+    {
+      "$ref": "#/definitions/workitem.commented"
+    },
+    {
+      "$ref": "#/definitions/pr.merged"
+    },
+    {
+      "$ref": "#/definitions/pr.feedback"
+    },
+    {
+      "$ref": "#/definitions/pr.conflict"
+    },
+    {
+      "$ref": "#/definitions/workflow-run.completed"
+    },
+    {
+      "$ref": "#/definitions/schedule"
+    }
+  ],
+  "definitions": {
+    "workitem.labeled": {
+      "description": "An issue got a label, or was opened with one.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "workitem.labeled"
+        },
+        "label": {
+          "description": "The label's name.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "actor": {
+          "description": "The login of who did it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "label",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "workitem.assigned": {
+      "description": "Linewright was assigned to an issue.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "workitem.assigned"
+        },
+        "actor": {
+          "description": "The login of who did it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "workitem.commented": {
+      "description": "A comment was posted on an issue.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "workitem.commented"
+        },
+        "comment": {
+          "$ref": "linewright:issue#/definitions/comment",
+          "description": "The comment."
+        }
+      },
+      "required": [
+        "event",
+        "comment"
+      ],
+      "additionalProperties": false
+    },
+    "pr.merged": {
+      "description": "A pull request was merged into the default branch.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pr.merged"
+        },
+        "actor": {
+          "description": "The login of who did it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pr.feedback": {
+      "description": "New feedback came on a pull request that Linewright opened.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pr.feedback"
+        },
+        "comments": {
+          "description": "The new comments on the pull request, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "linewright:issue#/definitions/comment"
+          }
+        },
+        "reviews": {
+          "description": "The new reviews, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "linewright:pull-request#/definitions/review"
+          }
+        },
+        "threads": {
+          "description": "The review threads that hold new comments, each with its new comments only.",
+          "type": "array",
+          "items": {
+            "$ref": "linewright:pull-request#/definitions/thread"
+          }
+        }
+      },
+      "required": [
+        "event",
+        "comments",
+        "reviews",
+        "threads"
+      ],
+      "additionalProperties": false
+    },
+    "pr.conflict": {
+      "description": "A pull request that Linewright opened came to conflict with the default branch.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pr.conflict"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    "workflow-run.completed": {
+      "description": "An attempt of a workflow run completed.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "workflow-run.completed"
+        },
+        "workflow": {
+          "description": "The name of the workflow run's workflow.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "attempt": {
+          "description": "The number of the attempt, from 1.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "conclusion": {
+          "description": "The conclusion that the store gives the attempt.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "description": "The commit that the workflow run ran on.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "url": {
+          "description": "The link to the workflow run.",
+          "type": "string",
+          "format": "uri"
+        },
+        "branch": {
+          "description": "The workflow run's branch. Left out when it has none.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "workflow",
+        "attempt",
+        "conclusion",
+        "commit",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "schedule": {
+      "description": "A schedule of the pipeline came due.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "schedule"
+        },
+        "schedule": {
+          "description": "The cron expression of the entry.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "time": {
+          "description": "The time that the schedule gave, in UTC.",
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "event",
+        "schedule",
+        "time"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
