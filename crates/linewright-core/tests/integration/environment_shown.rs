@@ -61,7 +61,11 @@ async fn a_rebuild_starts_now_or_after_the_build_in_progress_and_a_drain_refuses
     environment.settle().await;
 
     assert_eq!(
-        [started, queued, refused],
+        (started.build(), queued.build()),
+        (Ok(tallied(2)), Ok(tallied(3)))
+    );
+    assert_eq!(
+        [started, queued, refused.clone()],
         [
             RebuildTaken::Started { build: tallied(2) },
             RebuildTaken::Queued { build: tallied(3) },
@@ -69,6 +73,10 @@ async fn a_rebuild_starts_now_or_after_the_build_in_progress_and_a_drain_refuses
                 reason: "`serve` is draining, and a drain starts no build".into()
             },
         ]
+    );
+    assert_eq!(
+        refused.build(),
+        Err("`serve` is draining, and a drain starts no build".into())
     );
     assert_eq!(
         environment.tally().ended.get(&tallied(3)),
@@ -79,7 +87,7 @@ async fn a_rebuild_starts_now_or_after_the_build_in_progress_and_a_drain_refuses
 }
 
 #[test_log::test(tokio::test)]
-async fn a_config_file_linewright_cannot_use_refuses_a_rebuild_even_from_the_start_and_without_a_setup_command_there_is_none()
+async fn a_config_file_linewright_cannot_use_goes_on_with_the_last_setup_command_and_from_the_start_there_is_none()
  {
     let world = World::new().await;
     let dir = tempfile::tempdir().unwrap();
@@ -96,26 +104,41 @@ async fn a_config_file_linewright_cannot_use_refuses_a_rebuild_even_from_the_sta
     environment
         .poll(SetupRead::Unusable, world.clock.now())
         .await;
-    let refused = environment.rebuild();
+    let started = environment.rebuild();
     let other_dir = tempfile::tempdir().unwrap();
     let mut unusable_from_the_start = environment_of(&world, other_dir.path()).await;
     unusable_from_the_start
         .poll(SetupRead::Unusable, world.clock.now())
         .await;
     let refused_from_the_start = unusable_from_the_start.rebuild();
+    environment.settle().await;
 
-    let reason = "`.linewright/config.yaml` cannot be used, which holds the builds";
     assert_eq!(
-        [none, refused, refused_from_the_start],
+        [none, started, refused_from_the_start],
         [
             RebuildTaken::NoSetupCommand,
-            RebuildTaken::Refused {
-                reason: reason.into()
-            },
-            RebuildTaken::Refused {
-                reason: reason.into()
-            },
+            RebuildTaken::Started { build: tallied(2) },
+            RebuildTaken::NoSetupCommand,
         ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn without_a_setup_command_a_rebuild_under_a_drain_says_there_is_none() {
+    let world = World::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut environment = environment_of(&world, dir.path()).await;
+    environment
+        .poll(SetupRead::Given(None), world.clock.now())
+        .await;
+    environment.drain();
+
+    let refused = environment.rebuild();
+
+    assert_eq!(refused, RebuildTaken::NoSetupCommand);
+    assert_eq!(
+        refused.build(),
+        Err("there is no setup command: set `setup.command` to build the environment".into())
     );
 }
 
