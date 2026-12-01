@@ -93,7 +93,7 @@ impl Conclusion {
 
 /// The conclusion of a completed attempt: one of [`Conclusion`], or one
 /// GitHub has added since.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AttemptConclusion {
     Known(Conclusion),
