@@ -27,6 +27,7 @@ pub mod database;
 pub mod domain;
 pub mod drain;
 pub mod ending;
+pub mod engine;
 pub mod environment;
 pub mod event_stream;
 pub mod explain;

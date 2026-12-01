@@ -1,0 +1,471 @@
+use super::*;
+use std::time::Duration;
+
+use crate::domain::{Check, CheckState, Mergeability, Requirement};
+use crate::pipeline::{Action, Operation};
+use crate::runs::UnexpectedEnd;
+use crate::store::json::NonEmpty;
+
+/// A run on issue #7, started by the entry of `on` that leads to design,
+/// at `at`, with the pull request #8 where `pull`.
+fn run(at: At, pull: bool) -> RunState {
+    RunState {
+        id: id(1),
+        entry: entry(2),
+        item: Some(Number(7)),
+        pull: pull.then_some(Number(8)),
+        at,
+        failed: false,
+    }
+}
+
+fn failed(at: At) -> RunState {
+    RunState {
+        failed: true,
+        ..run(at, true)
+    }
+}
+
+fn next(state: &RunState, happened: Happened) -> Advance {
+    advance(state, &pipeline(), happened, at(12, 0)).unwrap()
+}
+
+fn after(name: &str, n: u32, outcome_name: &str) -> After {
+    After::Outcome {
+        position: position(name, n),
+        outcome: outcome(outcome_name),
+    }
+}
+
+fn acting(name: &str, n: u32, outcome_name: &str) -> At {
+    At::Acting(after(name, n, outcome_name))
+}
+
+fn waiting(name: &str, n: u32) -> At {
+    At::Waiting {
+        position: position(name, n),
+        deadline: at(18, 0),
+    }
+}
+
+fn actions(advance: &Advance) -> &[Action] {
+    let Advance::Act { actions, .. } = advance else {
+        panic!("{advance:?} does no actions");
+    };
+    actions
+}
+
+fn operations(advance: &Advance) -> Vec<Operation> {
+    actions(advance).iter().map(Action::operation).collect()
+}
+
+fn labels_added(advance: &Advance) -> Vec<String> {
+    actions(advance)
+        .iter()
+        .filter_map(|action| {
+            if let Action::LabelAdd(labels) = action {
+                Some(labels.iter().cloned())
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .collect()
+}
+
+fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserved {
+    PullObserved {
+        checks: checks
+            .iter()
+            .map(|(name, state)| Check {
+                name: (*name).to_string(),
+                state: *state,
+            })
+            .collect(),
+        last_push: at(9, 0),
+        mergeability,
+    }
+}
+
+#[test_log::test]
+fn a_started_run_does_its_entrys_actions_then_works_at_its_entrys_stage() {
+    let started = run(At::Acting(After::Entry), false);
+
+    let acts = next(&started, Happened::Started);
+
+    assert!(
+        matches!(
+            acts,
+            Advance::Act {
+                after: After::Entry,
+                ..
+            }
+        ),
+        "{acts:?}"
+    );
+    assert_eq!(operations(&acts), [Operation::WorkitemLabelAdd]);
+    assert_eq!(labels_added(&acts), ["seen"]);
+    assert_eq!(
+        next(&started, Happened::ActionsDone),
+        Advance::Work(position("design", 1))
+    );
+}
+
+#[test_log::test]
+fn a_run_whose_entry_names_no_stage_is_done_after_its_actions() {
+    let merged = RunState {
+        entry: entry(4),
+        ..run(At::Acting(After::Entry), true)
+    };
+
+    assert_eq!(
+        operations(&next(&merged, Happened::Started)),
+        [Operation::WorkitemLabelAdd]
+    );
+    assert_eq!(next(&merged, Happened::ActionsDone), Advance::Done);
+}
+
+#[test_log::test]
+fn a_stage_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows() {
+    let designing = run(At::Working(position("design", 1)), false);
+
+    let acts = next(&designing, Happened::StageEnded(outcome("designed")));
+
+    assert_eq!(
+        acts,
+        Advance::Act {
+            after: after("design", 1, "designed"),
+            actions: vec![Action::Comment],
+        }
+    );
+    assert_eq!(
+        next(
+            &run(acting("design", 1, "designed"), false),
+            Happened::ActionsDone
+        ),
+        Advance::Work(position("implement", 1))
+    );
+}
+
+#[test_log::test]
+fn a_stage_that_ends_with_a_wait_following_waits_until_its_deadline() {
+    let implemented = run(acting("implement", 1, "done"), true);
+
+    assert_eq!(
+        next(&implemented, Happened::ActionsDone),
+        Advance::Wait {
+            position: position("ci", 1),
+            deadline: at(18, 0),
+        }
+    );
+}
+
+#[test_log::test]
+fn a_stage_that_ends_with_no_stage_following_is_done() {
+    let designing = run(At::Working(position("design", 1)), false);
+
+    assert_eq!(
+        operations(&next(&designing, Happened::StageEnded(outcome("nothing")))),
+        [Operation::Comment, Operation::WorkitemLabelAdd]
+    );
+    assert_eq!(
+        next(
+            &run(acting("design", 1, "nothing"), false),
+            Happened::ActionsDone
+        ),
+        Advance::Done
+    );
+}
+
+#[test_log::test]
+fn a_working_run_that_cannot_go_on_fails_with_the_reason() {
+    let reason = FailReason::Session(UnexpectedEnd::NoResult);
+
+    assert_eq!(
+        next(
+            &run(At::Working(position("design", 1)), false),
+            Happened::Failed(reason.clone())
+        ),
+        Advance::Fail(reason.clone())
+    );
+    assert_eq!(
+        next(
+            &run(acting("implement", 1, "done"), true),
+            Happened::Failed(reason.clone())
+        ),
+        Advance::Fail(reason)
+    );
+}
+
+#[test_log::test]
+fn a_run_that_a_person_stops_is_cancelled_whether_it_works_or_waits() {
+    for at in [At::Working(position("design", 1)), waiting("ci", 1)] {
+        assert_eq!(next(&run(at, true), Happened::Stopped), Advance::Cancelled);
+    }
+}
+
+#[test_log::test]
+fn a_wait_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows() {
+    let at_ci = run(waiting("ci", 1), true);
+
+    assert_eq!(
+        next(&at_ci, Happened::WaitEnded(outcome("failed"))),
+        Advance::Act {
+            after: after("ci", 1, "failed"),
+            actions: Vec::new(),
+        }
+    );
+    assert_eq!(
+        next(&run(acting("ci", 1, "failed"), true), Happened::ActionsDone),
+        Advance::Work(position("fix", 1))
+    );
+}
+
+#[test_log::test]
+fn a_wait_that_ends_the_loop_goes_to_the_wait_that_follows_the_loop() {
+    assert_eq!(
+        next(&run(acting("ci", 2, "passed"), true), Happened::ActionsDone),
+        Advance::Wait {
+            position: position("ready", 1),
+            deadline: at(13, 30),
+        }
+    );
+}
+
+#[test_log::test]
+fn a_wait_that_ends_with_no_stage_following_is_done_after_its_actions() {
+    let ready = run(waiting("ready", 1), true);
+
+    assert_eq!(
+        operations(&next(&ready, Happened::WaitEnded(outcome("allowed")))),
+        [Operation::PrMerge]
+    );
+    assert_eq!(
+        next(
+            &run(acting("ready", 1, "allowed"), true),
+            Happened::ActionsDone
+        ),
+        Advance::Done
+    );
+}
+
+#[test_log::test]
+fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
+    let running = pull(
+        &[
+            ("build", CheckState::Pending),
+            ("lint", CheckState::Passed),
+            ("test", CheckState::Pending),
+        ],
+        Mergeability::Unknown,
+    );
+    let six_hours = Duration::from_hours(6);
+    let cases = [
+        (
+            waiting("ci", 1),
+            running,
+            FailReason::ChecksDeadline {
+                deadline: six_hours,
+                lack: ChecksLack::Running(NonEmpty::new("build".into(), vec!["test".into()])),
+            },
+        ),
+        (
+            waiting("ci", 1),
+            pull(&[], Mergeability::Unknown),
+            FailReason::ChecksDeadline {
+                deadline: six_hours,
+                lack: ChecksLack::NoneAppeared,
+            },
+        ),
+        (
+            waiting("ready", 1),
+            pull(&[], Mergeability::Conflicting),
+            FailReason::MergeDeadline {
+                deadline: Duration::from_mins(90),
+                lack: MergeLack::Conflicts,
+            },
+        ),
+        (
+            waiting("ready", 1),
+            pull(
+                &[],
+                Mergeability::Blocked {
+                    requires: vec![Requirement::Approval],
+                },
+            ),
+            FailReason::MergeDeadline {
+                deadline: Duration::from_mins(90),
+                lack: MergeLack::Requires(NonEmpty::new(Requirement::Approval, Vec::new())),
+            },
+        ),
+        (
+            waiting("ready", 1),
+            pull(&[], Mergeability::Unknown),
+            FailReason::MergeDeadline {
+                deadline: Duration::from_mins(90),
+                lack: MergeLack::NotSaid,
+            },
+        ),
+    ];
+    for (at, observed, reason) in cases {
+        assert_eq!(
+            next(&run(at, true), Happened::DeadlinePassed(observed)),
+            Advance::Fail(reason)
+        );
+    }
+}
+
+#[test_log::test]
+fn a_wait_whose_store_shows_what_it_waited_for_at_its_deadline_ends_as_it_would_have() {
+    assert_eq!(
+        next(
+            &run(waiting("ci", 1), true),
+            Happened::DeadlinePassed(pull(
+                &[("build", CheckState::Failed)],
+                Mergeability::Unknown
+            ))
+        ),
+        Advance::Act {
+            after: after("ci", 1, "failed"),
+            actions: Vec::new(),
+        }
+    );
+}
+
+#[test_log::test]
+fn a_run_without_a_pull_request_fails_at_a_wait() {
+    assert_eq!(
+        next(
+            &run(acting("implement", 1, "done"), false),
+            Happened::ActionsDone
+        ),
+        Advance::Fail(FailReason::NoPull {
+            name: "ci".to_string()
+        })
+    );
+}
+
+#[test_log::test]
+fn each_return_to_a_loops_start_is_a_round_and_one_round_too_many_fails_the_run() {
+    assert_eq!(
+        next(&run(acting("fix", 1, "done"), true), Happened::ActionsDone),
+        Advance::Wait {
+            position: position("ci", 2),
+            deadline: at(18, 0),
+        }
+    );
+    assert_eq!(
+        next(&run(acting("ci", 2, "failed"), true), Happened::ActionsDone),
+        Advance::Work(position("fix", 2))
+    );
+    assert_eq!(
+        next(&run(acting("fix", 2, "done"), true), Happened::ActionsDone),
+        Advance::Fail(FailReason::OutOfRounds {
+            name: stage("checks"),
+            rounds: round(2),
+        })
+    );
+}
+
+#[test_log::test]
+fn a_resumed_run_works_again_at_the_agent_stage_where_it_failed() {
+    assert_eq!(
+        next(
+            &failed(At::Working(position("design", 1))),
+            Happened::Resumed
+        ),
+        Advance::Work(position("design", 1))
+    );
+}
+
+#[test_log::test]
+fn a_resumed_run_waits_again_at_the_wait_where_it_failed_with_its_full_deadline() {
+    assert_eq!(
+        next(&failed(waiting("ready", 1)), Happened::Resumed),
+        Advance::Wait {
+            position: position("ready", 1),
+            deadline: at(13, 30),
+        }
+    );
+}
+
+#[test_log::test]
+fn a_resumed_run_that_failed_at_an_action_does_its_actions_not_its_stage() {
+    assert_eq!(
+        next(&failed(acting("implement", 1, "done")), Happened::Resumed),
+        Advance::Act {
+            after: after("implement", 1, "done"),
+            actions: vec![Action::BranchPush, Action::PrCreate { draft: true }],
+        }
+    );
+}
+
+#[test_log::test]
+fn a_resumed_loop_counts_its_rounds_again_from_the_round_in_which_it_failed() {
+    let out_of_rounds = failed(acting("fix", 2, "done"));
+
+    let Advance::Act { after, .. } = next(&out_of_rounds, Happened::Resumed) else {
+        panic!("the resumed run does not act");
+    };
+    assert_eq!(after, self::after("fix", 1, "done"));
+    assert_eq!(
+        next(&run(At::Acting(after), true), Happened::ActionsDone),
+        Advance::Wait {
+            position: position("ci", 2),
+            deadline: at(18, 0),
+        }
+    );
+
+    assert_eq!(
+        next(&failed(At::Working(position("fix", 2))), Happened::Resumed),
+        Advance::Work(position("fix", 1))
+    );
+}
+
+#[test_log::test]
+fn a_failed_run_that_a_person_discards_or_whose_item_closes_is_discarded() {
+    assert_eq!(
+        next(
+            &failed(At::Working(position("design", 1))),
+            Happened::Discarded
+        ),
+        Advance::Discard
+    );
+}
+
+#[test_log::test]
+fn what_does_not_fit_where_the_run_is_is_a_mismatch() {
+    let pipeline = pipeline();
+    let cases = [
+        (
+            run(waiting("ci", 1), true),
+            Happened::StageEnded(outcome("done")),
+        ),
+        (
+            run(At::Working(position("design", 1)), false),
+            Happened::WaitEnded(outcome("passed")),
+        ),
+        (
+            run(At::Working(position("design", 1)), false),
+            Happened::StageEnded(outcome("built")),
+        ),
+        (
+            run(At::Working(position("nowhere", 1)), false),
+            Happened::StageEnded(outcome("done")),
+        ),
+        (
+            run(At::Working(position("design", 1)), false),
+            Happened::Resumed,
+        ),
+        (failed(waiting("ci", 1)), Happened::ActionsDone),
+        (failed(waiting("ci", 1)), Happened::Stopped),
+    ];
+    for (state, happened) in cases {
+        let decided = advance(&state, &pipeline, happened.clone(), at(12, 0));
+        assert!(
+            decided.is_err(),
+            "{happened:?} at {:?}: {decided:?}",
+            state.at
+        );
+    }
+}
