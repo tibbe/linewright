@@ -14,7 +14,7 @@ async fn made(work_dir: &Path) -> PathBuf {
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_benchmarks_lists_each_benchmark_with_its_stage_and_how_many_tasks() {
+async fn lw_benchmarks_lists_each_benchmark_with_its_target_and_how_many_tasks() {
     let work_dir = tempfile::tempdir().unwrap();
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
@@ -34,8 +34,8 @@ async fn lw_benchmarks_lists_each_benchmark_with_its_stage_and_how_many_tasks() 
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&json.stdout).unwrap(),
         json!({"benchmarks": [
-            {"id": 1, "name": "board", "stage": "implement", "tasks": 2},
-            {"id": 2, "name": "triage-basics", "stage": "triage", "tasks": 0},
+            {"id": 1, "name": "board", "target": {"stage": "implement"}, "tasks": 2},
+            {"id": 2, "name": "triage-basics", "target": {"stage": "triage"}, "tasks": 0},
         ]})
     );
 }
@@ -51,16 +51,86 @@ async fn lw_benchmarks_with_no_database_lists_none() {
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_benchmark_add_asks_serve_which_makes_a_benchmark_of_its_stage() {
+async fn lw_benchmark_add_asks_serve_which_makes_a_benchmark_of_the_whole_pipeline() {
     let work_dir = tempfile::tempdir().unwrap();
     let serve = FakeServe::over(work_dir.path()).await;
 
-    let output = serve.lw(&["benchmark", "add", "board", "design"]).await;
+    let output = serve.lw(&["benchmark", "add", "board"]).await;
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(output.stdout, "Made the benchmark 1 (board), of design\n");
+    assert_eq!(
+        output.stdout,
+        "Made the benchmark 1 (board), of the whole pipeline\n"
+    );
     let listed = serve.lw(&["benchmarks"]).await;
-    assert_eq!(listed.stdout, "1 (board): design, no tasks\n");
+    assert_eq!(listed.stdout, "1 (board): the whole pipeline, no tasks\n");
+    serve.stop().await;
+}
+
+/// The pipeline file of a repository whose one agent stage is `triage`.
+const TRIAGE_PIPELINE: [(&str, &str); 3] = [
+    (
+        ".linewright/pipeline.yaml",
+        "workers:
+  agent: {}
+on:
+  - event: workitem.labeled
+    labels: [needs-triage]
+    then: triage
+stages:
+  triage:
+    worker: agent
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    next:
+      triaged:
+        then: end
+",
+    ),
+    (".linewright/prompts/triage.md", "Triage it.\n\n{{item}}\n"),
+    (
+        ".linewright/results/triage.schema.json",
+        r#"{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"outcome": {"const": "triaged"}}, "required": ["outcome"]}"#,
+    ),
+];
+
+/// A benchmark of a stage is made of an agent stage of the pipeline that
+/// `serve` last could use, and refused otherwise, as before `serve`'s first
+/// poll, with New benchmark's messages.
+#[test_log::test(tokio::test)]
+async fn lw_benchmark_add_of_a_stage_takes_an_agent_stage_of_the_pipeline_serve_could_use() {
+    let before = tempfile::tempdir().unwrap();
+    let not_polled = FakeServe::over(before.path()).await;
+    let (world, work_dir) = world_in_work_dir().await;
+    world
+        .store
+        .commit("maintainer", "main", &TRIAGE_PIPELINE, "Add the pipeline")
+        .await
+        .unwrap();
+    let serve = FakeServe::serving(world, work_dir.path()).await;
+
+    let too_soon = not_polled
+        .lw(&["benchmark", "add", "board", "--stage", "triage"])
+        .await;
+    let no_such = serve
+        .lw(&["benchmark", "add", "board", "--stage", "design"])
+        .await;
+    let made = serve
+        .lw(&["benchmark", "add", "board", "--stage", "triage"])
+        .await;
+
+    assert_eq!(too_soon.code, Some(1), "{}", too_soon.stderr);
+    assert_eq!(
+        too_soon.stderr,
+        "lw: Linewright can't make a benchmark of a stage before its first poll.\n"
+    );
+    assert_eq!(no_such.code, Some(1), "{}", no_such.stderr);
+    assert_eq!(
+        no_such.stderr,
+        "lw: The pipeline has no agent stage named design.\n"
+    );
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    assert_eq!(made.stdout, "Made the benchmark 1 (board), of triage\n");
     serve.stop().await;
 }
 
@@ -71,30 +141,35 @@ async fn lw_benchmark_add_of_a_name_a_benchmark_has_exits_1_saying_why() {
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
 
-    let output = serve.lw(&["benchmark", "add", "board", "design"]).await;
+    let output = serve
+        .lw(&["benchmark", "add", "board", "--stage", "design"])
+        .await;
 
     assert_eq!(output.code, Some(1), "{}", output.stderr);
-    assert_eq!(output.stderr, "lw: a benchmark is already named board\n");
+    assert_eq!(
+        output.stderr,
+        "lw: A benchmark named board already exists.\n"
+    );
     let listed = serve.lw(&["benchmarks"]).await;
     assert_eq!(listed.stdout, "1 (board): implement, no tasks\n");
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_benchmark_add_of_a_stage_no_task_has_or_no_name_is_a_command_line_error() {
+async fn lw_benchmark_add_of_no_stages_name_or_no_name_is_a_command_line_error() {
     let work_dir = tempfile::tempdir().unwrap();
 
-    let rework = lw_in(work_dir.path(), &["benchmark", "add", "board", "rework"]).await;
-    let named = lw_in(
+    let end = lw_in(
         work_dir.path(),
-        &["benchmark", "add", " \t\u{200b}", "design"],
+        &["benchmark", "add", "board", "--stage", "end"],
     )
     .await;
+    let named = lw_in(work_dir.path(), &["benchmark", "add", " \t\u{200b}"]).await;
 
-    assert_eq!(rework.code, Some(2), "{}", rework.stderr);
+    assert_eq!(end.code, Some(2), "{}", end.stderr);
     assert!(
-        rework.stderr.contains("one of triage, design, implement"),
+        end.stderr.contains("\"end\" is not a stage's name"),
         "{}",
-        rework.stderr
+        end.stderr
     );
     assert_eq!(named.code, Some(2), "{}", named.stderr);
     assert!(
@@ -111,19 +186,22 @@ async fn lw_benchmark_add_tells_names_of_other_letter_case_apart() {
     let work_dir = tempfile::tempdir().unwrap();
     let serve = FakeServe::over(work_dir.path()).await;
 
-    let upper = serve.lw(&["benchmark", "add", "Board", "triage"]).await;
-    let lower = serve.lw(&["benchmark", "add", "board", "triage"]).await;
-    let again = serve.lw(&["benchmark", "add", "Board", "triage"]).await;
+    let upper = serve.lw(&["benchmark", "add", "Board"]).await;
+    let lower = serve.lw(&["benchmark", "add", "board"]).await;
+    let again = serve.lw(&["benchmark", "add", "Board"]).await;
 
     assert_eq!(upper.code, Some(0), "{}", upper.stderr);
     assert_eq!(lower.code, Some(0), "{}", lower.stderr);
     assert_eq!(again.code, Some(1), "{}", again.stderr);
-    assert_eq!(again.stderr, "lw: a benchmark is already named Board\n");
+    assert_eq!(
+        again.stderr,
+        "lw: A benchmark named Board already exists.\n"
+    );
     let listed = serve.lw(&["benchmarks"]).await;
     assert_eq!(
         listed.stdout,
-        "2 (board): triage, no tasks\n\
-         1 (Board): triage, no tasks\n"
+        "2 (board): the whole pipeline, no tasks\n\
+         1 (Board): the whole pipeline, no tasks\n"
     );
 }
 
@@ -148,7 +226,7 @@ async fn lw_benchmark_show_shows_its_tasks_with_their_criteria_in_the_order_they
     assert_eq!(text.code, Some(0), "{}", text.stderr);
     assert_eq!(
         text.stdout,
-        "benchmark: 1 (board)\nstage: implement\n\
+        "benchmark: 1 (board)\ntarget: implement\n\
          task 1 (lanes): captured from 1\n  Stacks them.\n\n  On a phone.\n\
          task 2 (columns): captured from 2\n  Names them.\n\
          benchmark runs: none\n"
@@ -159,7 +237,7 @@ async fn lw_benchmark_show_shows_its_tasks_with_their_criteria_in_the_order_they
         json!({
             "id": 1,
             "name": "board",
-            "stage": "implement",
+            "target": {"stage": "implement"},
             "tasks": [
                 {"id": 1, "name": "lanes", "run": 1, "criteria": "Stacks them.\n\nOn a phone.\n"},
                 {"id": 2, "name": "columns", "run": 2, "criteria": "Names them.\n"},
@@ -182,7 +260,7 @@ async fn lw_benchmark_show_says_when_a_tasks_criteria_do_not_read() {
     assert_eq!(text.code, Some(0), "{}", text.stderr);
     assert_eq!(
         text.stdout,
-        "benchmark: 1 (board)\nstage: implement\n\
+        "benchmark: 1 (board)\ntarget: implement\n\
          task 1 (lanes): captured from 1\n  \
          the criteria do not read: criteria.md holds only white space\n\
          benchmark runs: none\n"
@@ -209,7 +287,7 @@ async fn lw_benchmark_show_of_a_benchmark_with_no_tasks_says_so() {
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert_eq!(
         output.stdout,
-        "benchmark: 1 (board)\nstage: triage\ntasks: none\nbenchmark runs: none\n"
+        "benchmark: 1 (board)\ntarget: triage\ntasks: none\nbenchmark runs: none\n"
     );
 }
 
@@ -225,7 +303,7 @@ async fn lw_benchmark_show_takes_a_benchmarks_id_and_not_its_name() {
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert_eq!(
         output.stdout,
-        "benchmark: 1 (add)\nstage: triage\ntasks: none\nbenchmark runs: none\n"
+        "benchmark: 1 (add)\ntarget: triage\ntasks: none\nbenchmark runs: none\n"
     );
     assert_eq!(named.code, Some(2), "{}", named.stderr);
     assert!(
@@ -317,9 +395,7 @@ async fn lw_benchmark_add_and_remove_task_answer_in_json() {
     keep_benchmark(&repo, "board", "implement").await;
     keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
 
-    let added = serve
-        .lw(&["benchmark", "add", "designs", "design", "--json"])
-        .await;
+    let added = serve.lw(&["benchmark", "add", "designs", "--json"]).await;
     let removed = serve
         .lw(&["benchmark", "remove-task", "1", "1", "--json"])
         .await;
@@ -327,7 +403,7 @@ async fn lw_benchmark_add_and_remove_task_answer_in_json() {
     assert_eq!(added.code, Some(0), "{}", added.stderr);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&added.stdout).unwrap(),
-        json!({"id": 2, "name": "designs", "stage": "design"})
+        json!({"id": 2, "name": "designs", "target": "pipeline"})
     );
     assert_eq!(removed.code, Some(0), "{}", removed.stderr);
     assert_eq!(
@@ -445,7 +521,7 @@ async fn lw_benchmark_edit_task_changes_a_tasks_name_its_criteria_or_both() {
     let shown = serve.lw(&["benchmark", "show", "1"]).await;
     assert_eq!(
         shown.stdout,
-        "benchmark: 1 (board)\nstage: implement\n\
+        "benchmark: 1 (board)\ntarget: implement\n\
          task 1 (Sort the lanes): captured from 1\n  Sorts them.\n\
          task 2 (columns): captured from 2\n  Hides them.\n\
          benchmark runs: none\n"
@@ -545,7 +621,7 @@ async fn lw_benchmark_edit_task_refused_changes_neither_the_name_nor_the_criteri
     let shown = serve.lw(&["benchmark", "show", "1"]).await;
     assert_eq!(
         shown.stdout,
-        "benchmark: 1 (board)\nstage: implement\n\
+        "benchmark: 1 (board)\ntarget: implement\n\
          task 1 (lanes): captured from 1\n  Stacks them.\n\
          task 2 (columns): captured from 2\n  Names them.\n\
          benchmark runs: none\n"

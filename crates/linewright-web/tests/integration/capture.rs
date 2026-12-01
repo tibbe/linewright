@@ -102,11 +102,12 @@ fn form_shown(form: &Html) -> FormShown<'_> {
     (fields, refusals.first().map(|refusal| text(*refusal)))
 }
 
-/// The capture's form with `benchmark` chosen, `new_benchmark` named,
-/// `name` and `criteria`, and `refusal`, if any.
+/// The capture's form with `benchmark` chosen, `new_benchmark` named, of
+/// `target`, `name` and `criteria`, and `refusal`, if any.
 fn shown<'a>(
     benchmark: &str,
     new_benchmark: &str,
+    target: &str,
     name: &str,
     criteria: &str,
     refusal: Option<&str>,
@@ -115,6 +116,7 @@ fn shown<'a>(
         vec![
             ("benchmark", benchmark.to_string()),
             ("new-benchmark", new_benchmark.to_string()),
+            ("new-benchmark-target", target.to_string()),
             ("name", name.to_string()),
             ("criteria", criteria.to_string()),
         ],
@@ -154,7 +156,10 @@ async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under
         .into_iter()
         .map(text)
         .collect();
-    assert_eq!(labels, ["Benchmark", "Benchmark name", "Name", "Criteria"]);
+    assert_eq!(
+        labels,
+        ["Benchmark", "Benchmark name", "Target", "Name", "Criteria"]
+    );
     for label in select_in(form, "fieldset label") {
         let field = label.attr("for").unwrap();
         assert_eq!(
@@ -166,7 +171,7 @@ async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under
     let fragment = Html::parse_fragment(&form.inner_html());
     assert_eq!(
         form_shown(&fragment),
-        shown(IMPLEMENTS_ID, "", "", "", None)
+        shown(IMPLEMENTS_ID, "", "Whole pipeline", "", "", None)
     );
     assert_eq!(placed(&fragment), (vec![], None));
     let required: Vec<(&str, Option<&str>)> = select(&fragment, "[name][required]")
@@ -177,6 +182,7 @@ async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under
         required,
         [
             ("new-benchmark", Some(r"[\s\S]*\S[\s\S]*")),
+            ("new-benchmark-target", None),
             ("name", Some(r"[\s\S]*\S[\s\S]*")),
             ("criteria", None),
         ]
@@ -185,7 +191,7 @@ async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under
         .into_iter()
         .map(text)
         .collect();
-    assert_eq!(hints, ["Required."; 4]);
+    assert_eq!(hints, ["Required."; 5]);
     assert_eq!(select(&fragment, ".optional").len(), 0);
     let actions: Vec<String> = select_in(form, ".modal-action button")
         .into_iter()
@@ -194,10 +200,10 @@ async fn add_task_opens_a_dialog_titled_add_task_to_a_benchmark_each_field_under
     assert_eq!(actions, ["Cancel", "Add task"]);
 }
 
-/// "Benchmark name" shows while "New benchmark" is chosen, as the stylesheet
-/// hides the `.new-benchmark-name` of a capture's form without it, its label,
-/// hint and all; and it is disabled while hidden, so that the browser neither
-/// checks nor sends it.
+/// "Benchmark name" and "Target" show while "New benchmark" is chosen, as the
+/// stylesheet hides the `.new-benchmark-name` of a capture's form without it,
+/// label, hint and all; and they are disabled while hidden, so that the
+/// browser neither checks nor sends them.
 #[test_log::test(tokio::test)]
 async fn the_benchmark_name_is_hidden_and_disabled_but_with_new_benchmark_chosen() {
     let pages = implemented(Recorded::Whole).await;
@@ -207,22 +213,31 @@ async fn the_benchmark_name_is_hidden_and_disabled_but_with_new_benchmark_chosen
 
     let form = capture_form(&html).unwrap();
     let hidden = select_in(form, ".new-benchmark-name");
-    assert_eq!(hidden.len(), 1, "{}", form.html());
-    let held: Vec<&str> = select_in(hidden[0], "label, [name], .validator-hint")
-        .into_iter()
-        .map(|element| element.value().name())
-        .collect();
-    assert_eq!(held, ["label", "input", "p"]);
+    assert_eq!(hidden.len(), 2, "{}", form.html());
+    let held = |field: ElementRef<'_>| -> Vec<String> {
+        select_in(field, "label, [name], .validator-hint")
+            .into_iter()
+            .map(|element| element.value().name().to_owned())
+            .collect()
+    };
+    assert_eq!(held(hidden[0]), ["label", "input", "p"]);
+    assert_eq!(held(hidden[1]), ["label", "select", "p"]);
     let new_benchmark = select_in(form, "select[name=benchmark] option.new-benchmark");
     assert_eq!(new_benchmark.len(), 1);
     assert_eq!(new_benchmark[0].attr("value"), Some(""));
-    let disabled = |holder: ElementRef<'_>| {
-        select_in(holder, "input[name=new-benchmark]")[0]
+    let disabled = |holder: ElementRef<'_>, field: &str| {
+        select_in(holder, &format!("[name={field}]"))[0]
             .attr("disabled")
             .is_some()
     };
-    assert!(disabled(form));
-    assert!(!disabled(refused.root_element()), "{}", refused.html());
+    for field in ["new-benchmark", "new-benchmark-target"] {
+        assert!(disabled(form, field), "{field}");
+        assert!(
+            !disabled(refused.root_element(), field),
+            "{field}: {}",
+            refused.html()
+        );
+    }
 }
 
 #[test_log::test(tokio::test)]
@@ -307,11 +322,13 @@ enum Chosen<'a> {
 }
 
 impl<'a> Chosen<'a> {
-    /// The form's `benchmark` and `new-benchmark` that choose it.
-    fn fields(self) -> (&'a str, &'a str) {
+    /// The form's `benchmark`, `new-benchmark` and `new-benchmark-target`
+    /// that choose it, as a browser sends them: a new benchmark of the whole
+    /// pipeline, as its target starts.
+    fn fields(self) -> (&'a str, &'a str, &'a str) {
         match self {
-            Chosen::Benchmark(benchmark) => (benchmark, ""),
-            Chosen::New(benchmark) => ("", benchmark),
+            Chosen::Benchmark(benchmark) => (benchmark, "", ""),
+            Chosen::New(benchmark) => ("", benchmark, "Whole pipeline"),
         }
     }
 }
@@ -335,11 +352,12 @@ async fn post_capture(
 
 /// The capture form's fields, into `into`, naming the task `name` with
 /// `criteria`.
-fn fields<'a>(into: Chosen<'a>, name: &'a str, criteria: &'a str) -> [(&'a str, &'a str); 4] {
-    let (benchmark, new_benchmark) = into.fields();
+fn fields<'a>(into: Chosen<'a>, name: &'a str, criteria: &'a str) -> [(&'a str, &'a str); 5] {
+    let (benchmark, new_benchmark, target) = into.fields();
     [
         ("benchmark", benchmark),
         ("new-benchmark", new_benchmark),
+        ("new-benchmark-target", target),
         ("name", name),
         ("criteria", criteria),
     ]
@@ -387,7 +405,10 @@ async fn a_capture_closes_the_dialog_and_says_under_the_heading_what_it_made_lin
             Some("/benchmarks/1/tasks".into())
         )]
     );
-    assert_eq!(form_shown(&form), shown(IMPLEMENTS_ID, "", "", "", None));
+    assert_eq!(
+        form_shown(&form),
+        shown(IMPLEMENTS_ID, "", "Whole pipeline", "", "", None)
+    );
     assert_eq!(tasks(&pages), ["1"]);
     assert_eq!(
         std::fs::read_to_string(pages.path("tasks/1").join("criteria.md")).unwrap(),
@@ -493,6 +514,7 @@ async fn a_cross_site_capture_is_refused_and_writes_nothing() {
         shown(
             IMPLEMENTS_ID,
             "",
+            "",
             "gadgets",
             CRITERIA,
             Some("a capture is taken only from the web UI's own pages")
@@ -561,7 +583,10 @@ async fn a_capture_into_a_new_benchmark_makes_it_says_so_and_offers_it_next_time
             Some("/benchmarks/3/tasks".into())
         )]
     );
-    assert_eq!(form_shown(&form), shown("3", "", "", "", None));
+    assert_eq!(
+        form_shown(&form),
+        shown("3", "", "Whole pipeline", "", "", None)
+    );
     let offered = |answered: &Html| -> Vec<String> {
         select(answered, "select[name=benchmark] option")
             .into_iter()
@@ -605,6 +630,7 @@ async fn a_refused_capture_answers_the_form_as_sent_with_the_reason_and_leaves_t
         shown(
             IMPLEMENTS_ID,
             "",
+            "",
             "gadgets",
             "Ships.\n",
             Some("Run 1 recorded no input.")
@@ -624,7 +650,7 @@ async fn a_capture_into_a_benchmark_of_another_stage_is_refused_and_writes_nothi
     assert_eq!(status, 422);
     assert_eq!(
         placed(&answer),
-        above_buttons("Run 1 is of implement, and designs holds tasks of design.")
+        above_buttons("Run 1 did not go through design, and designs holds tasks of design.")
     );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
@@ -690,10 +716,10 @@ async fn with_no_benchmark_offered_new_benchmark_is_chosen_and_its_name_enabled(
     assert_eq!(name.attr("disabled"), None, "{}", answer.html());
 }
 
-/// A run that is not a triage, design or implement run is refused above the
+/// A run that did not go through the benchmark's stage is refused above the
 /// buttons.
 #[test_log::test(tokio::test)]
-async fn a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
+async fn a_run_that_did_not_go_through_the_benchmarks_stage_is_refused_above_the_buttons() {
     let pages = implemented(Recorded::Whole).await;
     pages
         .record(&json!({
@@ -717,7 +743,10 @@ async fn a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
     assert_eq!(status, 422);
     let (refused, whole) = placed(&answer);
     assert_eq!(refused, []);
-    assert!(whole.is_some_and(|whole| whole.contains("the run 2 is a rework run")));
+    assert_eq!(
+        whole.as_deref(),
+        Some("Run 2 did not go through implement, and implements holds tasks of implement.")
+    );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 
@@ -732,6 +761,34 @@ async fn a_benchmark_that_no_longer_exists_is_refused_under_benchmark() {
     assert_eq!(
         placed(&answer),
         under("benchmark", "there is no benchmark 9")
+    );
+    assert_eq!(tasks(&pages), Vec::<String>::new());
+}
+
+/// A new benchmark of a stage that the pipeline `serve` last could use
+/// lacks is refused as New benchmark refuses it, and writes nothing.
+#[test_log::test(tokio::test)]
+async fn a_new_benchmark_of_a_stage_the_pipeline_lacks_is_refused_above_the_buttons() {
+    let pages = implemented(Recorded::Whole).await;
+
+    let (status, answer) = post(
+        &pages,
+        RUN_PAGE,
+        &[SAME_ORIGIN],
+        &[
+            ("benchmark", ""),
+            ("new-benchmark", "fresh"),
+            ("new-benchmark-target", "implement"),
+            ("name", "gadgets"),
+            ("criteria", CRITERIA),
+        ],
+    )
+    .await;
+
+    assert_eq!(status, 422);
+    assert_eq!(
+        placed(&answer),
+        above_buttons("The pipeline has no agent stage named implement.")
     );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }

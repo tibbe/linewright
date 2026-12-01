@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ErrorAnswer, Missing, Sources, error_response, json_response};
 use crate::access::Permit;
-use crate::actions::{self, AddTaskError, LaunchOfDirsRefusal};
+use crate::actions::{self, AddTaskError, CreateError, LaunchOfDirsRefusal};
 use crate::api::FailedRunAct;
 use crate::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, CancelRefusal, ConfigurationId, EditTaskError,
@@ -23,7 +23,7 @@ use crate::benchmarks::{
 use crate::factory;
 use crate::name::Name;
 use crate::runs::RunId;
-use crate::task::{BenchmarkChoice, CaptureError, Criteria, Refusal, TaskStage};
+use crate::task::{BenchmarkChoice, CaptureError, Criteria, Refusal, Target};
 
 /// The routes, under `/api/`.
 pub(super) fn routes() -> Router<Sources> {
@@ -147,7 +147,7 @@ async fn captured(sources: &Sources, body: &Bytes) -> Result<Captured, Unacted> 
     )
     .await
     .map_err(|e| match e {
-        AddTaskError::NotPolled => Unacted::Refused(e.to_string()),
+        AddTaskError::NotPolled | AddTaskError::NoSuchStage(_) => Unacted::Refused(e.to_string()),
         AddTaskError::Capture {
             error: CaptureError::NoSuchBenchmark(_),
             why,
@@ -170,11 +170,12 @@ async fn captured(sources: &Sources, body: &Bytes) -> Result<Captured, Unacted> 
     })
 }
 
-/// What `POST /api/benchmarks` takes: make the benchmark `name` of `stage`.
+/// What `POST /api/benchmarks` takes: make the benchmark `name` of
+/// `target`.
 #[derive(Serialize, Deserialize)]
 pub struct BenchmarkAsked {
     pub name: Name,
-    pub stage: TaskStage,
+    pub target: Target,
 }
 
 async fn make_benchmark(State(sources): State<Sources>, body: Bytes) -> Response {
@@ -183,11 +184,13 @@ async fn make_benchmark(State(sources): State<Sources>, body: Bytes) -> Response
 
 async fn made_benchmark(sources: &Sources, body: &Bytes) -> Result<Benchmark, Unacted> {
     let asked: BenchmarkAsked = asked(body)?;
-    actions::create_benchmark(&Permit::operator(), sources, &asked.name, asked.stage)
+    actions::create_benchmark(&Permit::operator(), sources, &asked.name, &asked.target)
         .await
         .map_err(|e| match e {
-            MakeError::Taken(_) => Unacted::Refused(e.to_string()),
-            MakeError::Failed(e) => failed(&e),
+            CreateError::Make(MakeError::Failed(e)) => failed(&e),
+            CreateError::Make(MakeError::Taken(_))
+            | CreateError::NotPolled
+            | CreateError::NoSuchStage(_) => Unacted::Refused(e.said()),
         })
 }
 
@@ -401,9 +404,11 @@ async fn launched_benchmark_run(
             Unacted::NoSuch(Missing::Benchmark, e.to_string())
         }
         LaunchOfDirsRefusal::Launch(LaunchRefusal::Failed(e)) => failed(&e),
-        LaunchOfDirsRefusal::Configuration(_)
+        LaunchOfDirsRefusal::Configuration { .. }
         | LaunchOfDirsRefusal::Launch(
-            LaunchRefusal::NoTasks(_) | LaunchRefusal::DuplicateConfiguration(_),
+            LaunchRefusal::NoTasks(_)
+            | LaunchRefusal::DuplicateConfiguration(_)
+            | LaunchRefusal::Configuration { .. },
         ) => Unacted::Refused(e.to_string()),
     })?;
     Ok(LaunchedAnswer {

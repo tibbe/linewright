@@ -34,6 +34,7 @@ use crate::factory::NotDone;
 use crate::host::HostName;
 use crate::listening::Listening;
 use crate::logs::{self, FollowQuery, Following, LogsError, NoSuchRun, Which};
+use crate::pipeline::Files;
 use crate::redaction::Redaction;
 use crate::runs::{self, ListError, RepoWorkDir, RunId, Runs};
 use crate::status::{self, Polling, Serving, Status, StatusSources, TrialsInFlight, View};
@@ -192,6 +193,7 @@ pub struct Served {
     store: Arc<dyn Store>,
     redaction: Redaction,
     session_settings: Partial,
+    files: Option<Arc<Files>>,
 }
 
 impl Served {
@@ -209,7 +211,26 @@ impl Served {
             store,
             redaction,
             session_settings,
+            files: None,
         }
+    }
+
+    /// It, with `files` as the last files of the repository's that
+    /// Linewright could use.
+    #[must_use]
+    pub fn with_files(self, files: Option<Arc<Files>>) -> Served {
+        Served { files, ..self }
+    }
+
+    /// The repository's default branch.
+    pub fn default_branch(&self) -> &str {
+        &self.view.work.default_branch
+    }
+
+    /// The last files of the repository's that Linewright could use, `None`
+    /// while it never could.
+    pub fn files(&self) -> Option<&Arc<Files>> {
+        self.files.as_ref()
     }
 
     /// The model, effort and session timeout of the whole pipeline with the

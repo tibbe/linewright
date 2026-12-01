@@ -5,7 +5,7 @@ use crate::domain::Number;
 use crate::name::Name;
 use crate::runs::{RunId, Runs};
 use crate::store::Store;
-use crate::task::{self, BenchmarkChoice, CaptureError, Criteria, TaskStage};
+use crate::task::{self, BenchmarkChoice, CaptureError, Criteria, Target};
 use crate::testing::{World, back_door, keep_record, runs_in};
 
 pub async fn runs(world: &World) -> Runs {
@@ -39,7 +39,8 @@ pub async fn made(world: &World, name: &str) -> BenchmarkId {
     {
         return found.id;
     }
-    match benchmarks.make(&name, TaskStage::Implement).await {
+    let implement = Target::Stage("implement".parse().unwrap());
+    match benchmarks.make(&name, &implement).await {
         Ok(made) => made.id,
         Err(MakeError::Taken(_)) => {
             benchmarks
@@ -96,10 +97,15 @@ pub async fn capture_into(
 /// properties.
 pub async fn record_as_before_the_properties(work: &Path) {
     let pool = back_door(work).await;
-    sqlx::query("UPDATE run_inputs SET input = json_remove(input, '$.properties')")
-        .execute(&pool)
-        .await
-        .unwrap_or_else(|e| panic!("taking out the properties: {e}"));
+    for update in [
+        "UPDATE run_inputs SET input = json_remove(input, '$.properties')",
+        "UPDATE run_stage_inputs SET input = json_remove(input, '$.properties')",
+    ] {
+        sqlx::query(update)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("taking out the properties: {e}"));
+    }
     pool.close().await;
 }
 

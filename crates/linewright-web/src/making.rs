@@ -11,6 +11,8 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use linewright_core::name::Name;
+use linewright_core::pipeline::StageName;
+use linewright_core::task::{Target, WHOLE_PIPELINE};
 
 use super::html::{self, Html};
 use super::render;
@@ -312,4 +314,22 @@ pub(super) use linewright_core::actions::REQUIRED;
 /// The name `sent`, clean, or else [`REQUIRED`] while it is no name.
 pub(super) fn parse_name(sent: &str) -> Result<Name, &'static str> {
     Name::parse(sent).map_err(|_| REQUIRED)
+}
+
+/// The target `sent`, as a target shows, or else [`REQUIRED`] while it is
+/// empty, and why it is no target otherwise.
+pub(super) fn parse_target(sent: &str) -> Result<Target, String> {
+    if sent.is_empty() {
+        Err(REQUIRED.to_owned())
+    } else {
+        sent.parse()
+    }
+}
+
+/// The targets offered for a new benchmark, as they show: "Whole pipeline",
+/// then `stages`, in their order.
+pub(super) fn targets_offered(stages: &[StageName]) -> Vec<String> {
+    std::iter::once(WHOLE_PIPELINE.to_owned())
+        .chain(stages.iter().map(ToString::to_string))
+        .collect()
 }

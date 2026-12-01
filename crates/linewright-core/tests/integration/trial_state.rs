@@ -71,10 +71,15 @@ fn scorer_makes_none() -> TrialChange {
     TrialChange::RunEnds(run(Ending::Done)),
     TrialState::Ran { run: run(Ending::Done) }
 )]
-#[case::a_run_that_ends_handed_back_awaits_its_scorer(
+#[case::a_run_that_comes_to_a_wait_awaits_its_scorer(
+    TrialState::Running,
+    TrialChange::RunEnds(run(Ending::Waiting)),
+    TrialState::Ran { run: run(Ending::Waiting) }
+)]
+#[case::a_run_that_ends_handed_back_ends_its_trial_without_a_score(
     TrialState::Running,
     TrialChange::RunEnds(run(Ending::HandedBack)),
-    TrialState::Ran { run: run(Ending::HandedBack) }
+    unscored(NoScore::Outcome(run(Ending::HandedBack)))
 )]
 #[case::a_run_that_fails_ends_its_trial_without_a_score(
     TrialState::Running,

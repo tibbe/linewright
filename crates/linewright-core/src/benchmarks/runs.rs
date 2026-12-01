@@ -18,6 +18,7 @@ use crate::cost::Usd;
 use crate::database::{self, Database};
 use crate::domain::Timestamp;
 use crate::name::Name;
+use crate::pipeline::FilesRead;
 use crate::results::Verdict;
 use crate::runs::{Ending, OutcomeName, Unended};
 use crate::task;
@@ -330,7 +331,7 @@ pub enum Cancelled {
     /// Before its run started.
     BeforeRun,
     /// The cancel stopped its run, with what that run spent until it
-    /// stopped. Its outcome is never done or handed back.
+    /// stopped. Its outcome is never done or waiting.
     RunStopped(TrialFigures),
     /// Its run ended, to be scored, and the cancel came before its scorer
     /// made a score.
@@ -367,11 +368,11 @@ pub struct TrialFigures {
 }
 
 impl TrialFigures {
-    /// Whether the scorer scores its run: done or handed back.
+    /// Whether the scorer scores its run: done, or come to a wait.
     fn scoreable(&self) -> bool {
         matches!(
             self.outcome,
-            OutcomeName::Ended(Ending::Done | Ending::HandedBack)
+            OutcomeName::Ended(Ending::Done | Ending::Waiting)
         )
     }
 }
@@ -394,7 +395,7 @@ pub enum NoScore {
     /// Linewright refused its task, for `why`, so it has no run, and no
     /// cost: the time it took until then.
     Refused { why: String, time: Duration },
-    /// Its run is not done or handed back.
+    /// Its run failed or was cancelled.
     Outcome(TrialFigures),
     /// Its scorer made no score.
     Scorer {
@@ -487,6 +488,10 @@ const KEPT: &str = ".kept";
 /// The directory, in [`KEPT`], of the configurations.
 const CONFIGURATIONS: &str = "configurations";
 
+/// The directory, in [`KEPT`], of the repository's files as the benchmark
+/// run started.
+const PIPELINE: &str = "pipeline";
+
 /// Why a benchmark run was not launched.
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchRefusal {
@@ -496,6 +501,10 @@ pub enum LaunchRefusal {
     NoTasks(Name),
     #[error("two configurations are named {0}")]
     DuplicateConfiguration(Name),
+    /// The configuration `name` has these errors, each as "FILE has an
+    /// error: ERROR".
+    #[error("the configuration {name} cannot be used: {}", errors.join("; "))]
+    Configuration { name: Name, errors: Vec<String> },
     #[error(transparent)]
     Failed(#[from] anyhow::Error),
 }
@@ -631,6 +640,52 @@ impl BenchmarkRuns {
         kept_configuration(&self.dir(id), configuration)
     }
 
+    /// The repository's files of Linewright's, by their paths under
+    /// `.linewright/`, as the benchmark run `id` started: `None` where it
+    /// kept none yet.
+    ///
+    /// # Errors
+    ///
+    /// When they cannot be read.
+    pub fn pipeline(&self, id: BenchmarkRunId) -> Result<Option<FilesRead>> {
+        trial::kept_files(&self.dir(id).join(KEPT).join(PIPELINE))
+    }
+
+    /// Keeps `read` as the repository's files of the benchmark run `id`,
+    /// unless it kept some already, and gives those it keeps: of two at
+    /// once, one is kept, whole.
+    ///
+    /// # Errors
+    ///
+    /// When they cannot be written or read.
+    pub fn keep_pipeline(&self, id: BenchmarkRunId, read: &FilesRead) -> Result<FilesRead> {
+        let kept = self.dir(id).join(KEPT);
+        let building = tempfile::Builder::new()
+            .prefix(".pipeline-")
+            .tempdir_in(&kept)
+            .with_context(|| format!("making a directory in {}", kept.display()))?;
+        trial::keep_files(building.path(), read.iter())?;
+        let renamed = rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            building.path(),
+            rustix::fs::CWD,
+            kept.join(PIPELINE),
+            rustix::fs::RenameFlags::NOREPLACE,
+        );
+        match renamed {
+            Ok(()) => {
+                let _moved = building.keep();
+            }
+            Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {}
+            Err(e) => {
+                return Err(anyhow::Error::from(std::io::Error::from(e))
+                    .context("keeping the repository's files"));
+            }
+        }
+        self.pipeline(id)?
+            .context("the repository's files were kept, and are gone")
+    }
+
     /// The output of the trial of `task` under `configuration` in the
     /// repetition `repetition` of the benchmark run `id`.
     pub fn output_dir(
@@ -655,8 +710,9 @@ impl BenchmarkRuns {
 
     /// Launches a benchmark run at `at` on the tasks the benchmark `benchmark`
     /// holds, under `as-is` and then `configurations`, each run `repetitions`
-    /// times, every trial pending, with a copy of each task and configuration
-    /// in its directory. It is all or nothing.
+    /// times, every trial pending, with a copy of each task and configuration,
+    /// and of `pipeline`, the repository's files, if given, in its directory.
+    /// It is all or nothing.
     ///
     /// # Errors
     ///
@@ -667,6 +723,7 @@ impl BenchmarkRuns {
         &self,
         benchmark: BenchmarkId,
         configurations: Vec<(Name, Configuration)>,
+        pipeline: Option<&FilesRead>,
         repetitions: Repetitions,
         at: Timestamp,
     ) -> Result<Launched, LaunchRefusal> {
@@ -687,7 +744,7 @@ impl BenchmarkRuns {
             return Err(LaunchRefusal::NoTasks(found.name));
         }
         let built = self
-            .build(&tasks, &configurations)
+            .build(&tasks, &configurations, pipeline)
             .await
             .context(launching.clone())?;
         let configuration_names: Vec<Name> = std::iter::once(as_is_name())
@@ -712,6 +769,7 @@ impl BenchmarkRuns {
         &self,
         tasks: &[TaskId],
         configurations: &[(Name, Configuration)],
+        pipeline: Option<&FilesRead>,
     ) -> Result<Built> {
         let benchmark_runs_dir = self.benchmark_runs_dir();
         std::fs::create_dir_all(&benchmark_runs_dir)
@@ -728,6 +786,10 @@ impl BenchmarkRuns {
                 .await
                 .with_context(|| format!("copying the task {task} from {}", from.display()))?;
             copied.push(before);
+        }
+        if let Some(pipeline) = pipeline {
+            trial::keep_files(&dir.path().join(KEPT).join(PIPELINE), pipeline.iter())
+                .context("keeping the repository's files")?;
         }
         let as_is = kept_configuration(dir.path(), ConfigurationId::AS_IS);
         std::fs::create_dir_all(&as_is).with_context(|| format!("making {}", as_is.display()))?;
@@ -1357,7 +1419,15 @@ fn place(seq: i64) -> Result<usize> {
 
 /// A benchmark run's row with its benchmark's: the benchmark's ID, name and
 /// stage, then the benchmark run's launch, repetitions, state and end.
-type BenchmarkRunRow = (i64, String, String, String, i64, String, Option<String>);
+type BenchmarkRunRow = (
+    i64,
+    String,
+    Option<String>,
+    String,
+    i64,
+    String,
+    Option<String>,
+);
 
 /// The benchmark run `id` as its rows hold it, if there is one.
 async fn read_record(
@@ -1429,7 +1499,7 @@ async fn read_record(
         }
         Ok::<_, anyhow::Error>(BenchmarkRunRecord {
             id,
-            benchmark: super::benchmark_of(benchmark, &benchmark_name, &stage)?,
+            benchmark: super::benchmark_of(benchmark, &benchmark_name, stage.as_deref())?,
             launched_at: database::parse_time(&launched_at)?,
             repetitions: u32::try_from(repetitions)
                 .ok()
@@ -1665,6 +1735,7 @@ mod tests {
             .launch(
                 "1".parse().expect("a benchmark's ID"),
                 vec![],
+                None,
                 Repetitions::MIN,
                 "2026-11-17T12:00:00Z".parse().expect("a time"),
             )
@@ -1767,7 +1838,7 @@ mod tests {
         let mut seen = vec![];
         for change in [
             TrialChange::RunStarts,
-            TrialChange::RunEnds(figures(Ending::HandedBack)),
+            TrialChange::RunEnds(figures(Ending::Waiting)),
             TrialChange::ScorerStarts,
             TrialChange::Scored(score.clone()),
         ] {
@@ -1790,7 +1861,7 @@ mod tests {
         .await;
 
         let open = BenchmarkRunState::Open;
-        let handed_back = figures(Ending::HandedBack);
+        let waiting = figures(Ending::Waiting);
         assert_eq!(
             seen,
             [
@@ -1798,19 +1869,19 @@ mod tests {
                 (
                     open,
                     TrialState::Ran {
-                        run: handed_back.clone()
+                        run: waiting.clone()
                     }
                 ),
                 (
                     open,
                     TrialState::Scoring {
-                        run: handed_back.clone()
+                        run: waiting.clone()
                     }
                 ),
                 (
                     open,
                     TrialState::Ended(TrialEnd::Scored {
-                        run: handed_back,
+                        run: waiting,
                         score,
                     })
                 ),

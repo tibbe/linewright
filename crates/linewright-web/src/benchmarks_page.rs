@@ -13,13 +13,15 @@ use serde::Deserialize;
 use tracing::warn;
 
 use linewright_core::access::{Permit, Read};
+use linewright_core::actions::CreateError;
 use linewright_core::actions::{
     self, Action, BenchmarkRow, BenchmarksFilters, BenchmarksScreen, benchmark_taken,
 };
 use linewright_core::api::Sources;
 use linewright_core::benchmarks::MakeError;
 use linewright_core::name::Name;
-use linewright_core::task::TaskStage;
+use linewright_core::pipeline::StageName;
+use linewright_core::task::{Target, WHOLE_PIPELINE};
 
 use super::buttons::ScreenButton;
 use super::caller::{Asking, Reader};
@@ -47,7 +49,7 @@ struct FilterQuery {
     #[serde(default)]
     name: String,
     #[serde(default)]
-    stage: String,
+    target: String,
 }
 
 /// The narrowing the filters ask for.
@@ -64,12 +66,12 @@ impl Narrowing {
         let fields = &query.filters;
         let fields = FilterQuery {
             name: fields.name.trim().to_string(),
-            stage: fields.stage.trim().to_string(),
+            target: fields.target.trim().to_string(),
         };
-        let narrowed = given(&fields.stage)
-            .map(str::parse::<TaskStage>)
+        let narrowed = given(&fields.target)
+            .map(str::parse::<Target>)
             .transpose()
-            .map(|stage| BenchmarksFilters::new(Some(&fields.name), stage));
+            .map(|target| BenchmarksFilters::new(Some(&fields.name), target));
         Narrowing {
             fields,
             narrowed,
@@ -79,10 +81,10 @@ impl Narrowing {
 
     /// The fields given and the page `page`, as the query of `path`.
     fn path(&self, path: &str, page: Requested) -> String {
-        let FilterQuery { name, stage } = &self.fields;
+        let FilterQuery { name, target } = &self.fields;
         with_filters(
             path,
-            &[("name", name), ("stage", stage), ("page", &page.field())],
+            &[("name", name), ("target", target), ("page", &page.field())],
         )
     }
 
@@ -95,25 +97,53 @@ impl Narrowing {
 /// The filters, filled in as the reader left them.
 struct Filters {
     name: String,
-    stages: Vec<(&'static str, bool)>,
+    /// "Whole pipeline", then each stage that a benchmark has as its target,
+    /// in the order of their names, each with whether it is chosen.
+    targets: Vec<(String, bool)>,
 }
 
 impl Filters {
-    fn of(fields: &FilterQuery) -> Filters {
+    /// The filters as `fields` fill them, of the benchmarks' `targets`.
+    fn of(fields: &FilterQuery, targets: &[Target]) -> Filters {
+        let mut stages: Vec<&Target> = targets
+            .iter()
+            .filter(|target| target.stage().is_some())
+            .collect();
+        stages.sort();
+        stages.dedup();
         Filters {
             name: fields.name.clone(),
-            stages: TaskStage::ALL
-                .into_iter()
-                .map(|stage| (stage.name(), fields.stage == stage.name()))
+            targets: std::iter::once(&Target::Pipeline)
+                .chain(stages)
+                .map(|target| {
+                    let shown = target.to_string();
+                    let chosen = fields.target == shown;
+                    (shown, chosen)
+                })
                 .collect(),
         }
     }
 }
 
+/// The targets of every benchmark, unnarrowed, for the Target filter: none
+/// where they cannot be read, which the table says.
+async fn targets(permit: &Permit<Read>, sources: &Sources) -> Vec<Target> {
+    actions::list_benchmarks(permit, sources, &BenchmarksFilters::default())
+        .await
+        .map(|screen| {
+            screen
+                .benchmarks
+                .into_iter()
+                .map(|row| row.listed.benchmark.target)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// A benchmark's row.
 struct Row {
     name: Name,
-    stage: TaskStage,
+    target: Target,
     view: View,
     /// Its latest benchmark run, if it has one.
     last: Option<LastBenchmarkRun>,
@@ -135,7 +165,7 @@ impl Row {
                 name: format!("benchmark {}", benchmark.name),
             },
             name: benchmark.name,
-            stage: benchmark.stage,
+            target: benchmark.target,
             last: row.last_benchmark_run.map(|last| LastBenchmarkRun {
                 href: benchmark_run_path(last.id),
                 launched: html::time(last.launched_at),
@@ -148,7 +178,7 @@ impl Row {
 #[derive(Clone, Copy)]
 enum BenchmarksColumn {
     Name,
-    Stage,
+    Target,
     LastBenchmarkRun,
     /// "View", linking to the benchmark's Benchmark.
     View,
@@ -157,7 +187,7 @@ enum BenchmarksColumn {
 impl BenchmarksColumn {
     const ALL: [BenchmarksColumn; 4] = [
         BenchmarksColumn::Name,
-        BenchmarksColumn::Stage,
+        BenchmarksColumn::Target,
         BenchmarksColumn::LastBenchmarkRun,
         BenchmarksColumn::View,
     ];
@@ -165,7 +195,7 @@ impl BenchmarksColumn {
     fn head(self) -> &'static str {
         match self {
             BenchmarksColumn::Name => "Benchmark",
-            BenchmarksColumn::Stage => "Stage",
+            BenchmarksColumn::Target => "Target",
             BenchmarksColumn::LastBenchmarkRun => "Last benchmark run",
             BenchmarksColumn::View => "",
         }
@@ -175,7 +205,7 @@ impl BenchmarksColumn {
     fn align(self) -> Align {
         match self {
             BenchmarksColumn::Name
-            | BenchmarksColumn::Stage
+            | BenchmarksColumn::Target
             | BenchmarksColumn::LastBenchmarkRun
             | BenchmarksColumn::View => Align::Start,
         }
@@ -195,12 +225,24 @@ enum BenchmarksShown {
 /// The New benchmark dialog's fields.
 pub(super) struct NewBenchmarkFields {
     name: String,
-    stage: TaskStage,
+    /// The target chosen, as it shows.
+    target: String,
+    /// The targets that "Target" offers, as they show: "Whole pipeline",
+    /// then the agent stages of the pipeline that `serve` last could use,
+    /// in the order of the pipeline file.
+    targets: Vec<String>,
 }
 
 impl NewBenchmarkFields {
-    /// The stage that "Stage" starts on: the first.
-    const STARTING_STAGE: TaskStage = TaskStage::ALL[0];
+    /// The fields as the dialog opens, offering `stages` beside the whole
+    /// pipeline, which "Target" starts on.
+    fn blank(stages: &[StageName]) -> NewBenchmarkFields {
+        NewBenchmarkFields {
+            name: String::new(),
+            target: WHOLE_PIPELINE.to_owned(),
+            targets: making::targets_offered(stages),
+        }
+    }
 }
 
 impl Form for NewBenchmarkFields {
@@ -211,23 +253,20 @@ impl Form for NewBenchmarkFields {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum NewBenchmarkField {
     Name,
-    Stage,
+    Target,
 }
 
 impl Field for NewBenchmarkField {
     fn required(&self) -> bool {
         match self {
-            NewBenchmarkField::Name | NewBenchmarkField::Stage => true,
+            NewBenchmarkField::Name | NewBenchmarkField::Target => true,
         }
     }
 }
 
 impl Default for NewBenchmarkFields {
     fn default() -> NewBenchmarkFields {
-        NewBenchmarkFields {
-            name: String::new(),
-            stage: NewBenchmarkFields::STARTING_STAGE,
-        }
+        NewBenchmarkFields::blank(&[])
     }
 }
 
@@ -315,12 +354,13 @@ pub(super) async fn benchmarks_page(
 ) -> Response {
     let narrowing = Narrowing::of(&query);
     let (status, benchmarks) = listed(&permit, &sources, &narrowing).await;
+    let stages = actions::pipeline_stages(&permit, &sources);
     let page = BenchmarksPage {
         page: page(&narrowing, navigation),
         frame: Frame::of(&permit, &sources).await,
-        filters: Filters::of(&narrowing.fields),
+        filters: Filters::of(&narrowing.fields, &targets(&permit, &sources).await),
         benchmarks,
-        new_benchmark: Making::blank(),
+        new_benchmark: Making::of(NewBenchmarkFields::blank(&stages)),
     };
     (status, page).into_response()
 }
@@ -359,21 +399,21 @@ struct MakeForm {
     #[serde(default)]
     name: String,
     #[serde(default)]
-    stage: String,
+    target: String,
 }
 
 impl MakeForm {
-    /// The name and stage it sends, or the refusal of each field that does
+    /// The name and target it sends, or the refusal of each field that does
     /// not hold one.
-    fn checked(&self) -> Result<(Name, TaskStage), FieldRefusals<NewBenchmarkField>> {
+    fn checked(&self) -> Result<(Name, Target), FieldRefusals<NewBenchmarkField>> {
         let name = making::parse_name(&self.name);
-        let stage = self.stage.parse::<TaskStage>();
-        match (name, stage) {
-            (Ok(name), Ok(stage)) => Ok((name, stage)),
+        let target = making::parse_target(&self.target);
+        match (name, target) {
+            (Ok(name), Ok(target)) => Ok((name, target)),
             (Err(name), Ok(_)) => Err(FieldRefusals::of(NewBenchmarkField::Name, name)),
-            (Ok(_), Err(stage)) => Err(FieldRefusals::of(NewBenchmarkField::Stage, stage)),
-            (Err(name), Err(stage)) => Err(FieldRefusals::of(NewBenchmarkField::Name, name)
-                .and(NewBenchmarkField::Stage, stage)),
+            (Ok(_), Err(target)) => Err(FieldRefusals::of(NewBenchmarkField::Target, target)),
+            (Err(name), Err(target)) => Err(FieldRefusals::of(NewBenchmarkField::Name, name)
+                .and(NewBenchmarkField::Target, target)),
         }
     }
 }
@@ -390,57 +430,71 @@ pub(super) async fn make_benchmark(
 ) -> Answer<NewBenchmarkForm> {
     const WRITE: Write = Write::MakeBenchmark;
     let sent = WRITE.read_form::<MakeForm>(&body);
-    let fields = match &sent {
-        Ok(form) => NewBenchmarkFields {
-            name: form.name.clone(),
-            stage: form
-                .stage
-                .parse()
-                .unwrap_or(NewBenchmarkFields::STARTING_STAGE),
-        },
-        Err(_) => NewBenchmarkFields::default(),
+    let given = sent
+        .as_ref()
+        .ok()
+        .map(|form| (form.name.clone(), form.target.clone()));
+    let fields = |stages: &[StageName]| {
+        let blank = NewBenchmarkFields::blank(stages);
+        match &given {
+            Some((name, target)) => NewBenchmarkFields {
+                name: name.clone(),
+                target: target.clone(),
+                ..blank
+            },
+            None => blank,
+        }
     };
-    let refuse = |status, refusal| Answer::Refused {
+    let refuse = |status, refusal, stages: &[StageName]| Answer::Refused {
         status,
         form: NewBenchmarkForm {
-            new_benchmark: Making::refused(fields, refusal),
+            new_benchmark: Making::refused(fields(stages), refusal),
         },
     };
     let (permit, form) = match WRITE.permit_with(Action::CreateBenchmark, &asking, &uri, sent) {
         Ok(permitted) => permitted,
         Err(refused) => {
             let (status, why) = refused.into_parts();
-            return refuse(status, Refusal::Whole(why));
+            return refuse(status, Refusal::Whole(why), &[]);
         }
     };
-    let (name, stage) = match form.checked() {
+    let stages = actions::pipeline_stages(&permit.clone().into(), &sources);
+    let (name, target) = match form.checked() {
         Ok(checked) => checked,
         Err(refusals) => {
-            return refuse(StatusCode::UNPROCESSABLE_ENTITY, Refusal::Fields(refusals));
+            return refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Refusal::Fields(refusals),
+                &stages,
+            );
         }
     };
-    match actions::create_benchmark(&permit, &sources, &name, stage).await {
+    match actions::create_benchmark(&permit, &sources, &name, &target).await {
         Ok(_) => Answer::Made {
             blank: NewBenchmarkForm {
-                new_benchmark: Making::blank(),
+                new_benchmark: Making::of(NewBenchmarkFields::blank(&stages)),
             },
             shown: MadeShown::OnScreen,
         },
         Err(e) => {
             let (status, refusal) = match &e {
-                MakeError::Taken(taken) => (
+                CreateError::Make(MakeError::Taken(taken)) => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Refusal::Fields(FieldRefusals::of(
                         NewBenchmarkField::Name,
                         benchmark_taken(taken),
                     )),
                 ),
-                MakeError::Failed(e) => (
+                CreateError::NotPolled | CreateError::NoSuchStage(_) => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Refusal::Fields(FieldRefusals::of(NewBenchmarkField::Target, e.said())),
+                ),
+                CreateError::Make(MakeError::Failed(e)) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Refusal::Whole(format!("{e:#}")),
                 ),
             };
-            refuse(status, refusal)
+            refuse(status, refusal, &stages)
         }
     }
 }

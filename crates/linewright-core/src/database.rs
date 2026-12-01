@@ -107,7 +107,66 @@ static MIGRATIONS: &[Migration] = &[
     numbered_runs::DROP_IDS_BEFORE,
     Migration::Sql(OBSERVED_TABLES),
     Migration::Sql(RESTARTS),
+    Migration::Sql(BENCHMARK_TARGETS),
 ];
+
+/// Benchmarks of a stage by its name or of the whole pipeline, the input
+/// that runs record as each agent stage starts, and trials whose run came
+/// to a wait. A benchmark's `stage` is its target's stage, NULL for the
+/// whole pipeline: an earlier benchmark keeps its stage. `run_stage_inputs`
+/// holds the input of the visit of a run's stage. `benchmarks` and `trials`
+/// are made again, as their CHECK constraints hold the values that change.
+/// <https://www.sqlite.org/lang_altertable.html#otheralter>
+const BENCHMARK_TARGETS: &str = "CREATE TABLE run_stage_inputs (
+        run INTEGER NOT NULL,
+        visit INTEGER NOT NULL,
+        input TEXT NOT NULL,
+        PRIMARY KEY (run, visit),
+        FOREIGN KEY (run, visit) REFERENCES run_stages (run, visit) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE benchmarks_targeted (
+        id INTEGER PRIMARY KEY CHECK (id > 0),
+        name TEXT NOT NULL UNIQUE,
+        stage TEXT
+    ) STRICT;
+    INSERT INTO benchmarks_targeted (id, name, stage) SELECT id, name, stage FROM benchmarks;
+    DROP TABLE benchmarks;
+    ALTER TABLE benchmarks_targeted RENAME TO benchmarks;
+    CREATE TABLE trials_waiting (
+        benchmark_run INTEGER NOT NULL REFERENCES benchmark_runs (id),
+        repetition INTEGER NOT NULL CHECK (repetition > 0),
+        task_seq INTEGER NOT NULL,
+        configuration_seq INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN
+            ('pending', 'running', 'ran', 'scoring', 'scored', 'unscored')),
+        outcome TEXT CHECK (outcome IN ('done', 'handed-back', 'cancelled', 'usage-limit',
+            'failed', 'waiting', 'in-flight', 'interrupted')),
+        money REAL CHECK (money >= 0),
+        seconds REAL CHECK (seconds >= 0),
+        correctness TEXT CHECK (correctness IN ('pass', 'fail')),
+        leak INTEGER CHECK (leak IN (0, 1)),
+        scorer_money REAL CHECK (scorer_money >= 0),
+        unscored TEXT CHECK (unscored IN ('build', 'refused', 'outcome', 'scorer', 'cancelled')),
+        reason TEXT,
+        PRIMARY KEY (benchmark_run, repetition, task_seq, configuration_seq),
+        FOREIGN KEY (benchmark_run, task_seq) REFERENCES benchmark_run_tasks (benchmark_run, seq),
+        FOREIGN KEY (benchmark_run, configuration_seq)
+            REFERENCES benchmark_run_configurations (benchmark_run, seq),
+        CHECK (unscored IN ('build', 'refused') OR (outcome IS NULL) = (seconds IS NULL)),
+        CHECK (unscored NOT IN ('build', 'refused') OR outcome IS NULL AND seconds IS NOT NULL),
+        CHECK (money IS NULL OR outcome IS NOT NULL),
+        CHECK (state NOT IN ('pending', 'running') OR outcome IS NULL),
+        CHECK (state NOT IN ('ran', 'scoring', 'scored') OR outcome IS NOT NULL),
+        CHECK ((correctness IS NOT NULL) = (state = 'scored')),
+        CHECK ((leak IS NOT NULL) = (state = 'scored')),
+        CHECK (scorer_money IS NULL OR state = 'scored' OR unscored IS 'scorer'),
+        CHECK ((unscored IS NOT NULL) = (state = 'unscored')),
+        CHECK (unscored IS NOT 'outcome' AND unscored IS NOT 'scorer' OR outcome IS NOT NULL),
+        CHECK ((reason IS NOT NULL) = (unscored IN ('scorer', 'refused')))
+    ) STRICT;
+    INSERT INTO trials_waiting SELECT * FROM trials;
+    DROP TABLE trials;
+    ALTER TABLE trials_waiting RENAME TO trials;";
 
 /// What a restart goes on from: each run's clone, by its name under
 /// `clones`, and the head of its branch that it last took or pushed; and the

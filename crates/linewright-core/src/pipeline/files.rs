@@ -41,6 +41,13 @@ impl FilesRead {
         self.0.get(path).map(Vec::as_slice)
     }
 
+    /// Each file, by its path, with its bytes, in the order of the paths.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.0
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+    }
+
     /// The paths of the files, in order.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)

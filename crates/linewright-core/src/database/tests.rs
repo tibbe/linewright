@@ -1009,7 +1009,10 @@ async fn a_tasks_id_is_never_given_again_after_its_removal_nor_after_tasks_is_ma
     let db = Database::open(work_dir.path()).await.unwrap();
     let benchmarks = crate::benchmarks::Benchmarks::new(db);
     let board = benchmarks
-        .make(&"board".parse().unwrap(), crate::task::TaskStage::Design)
+        .make(
+            &"board".parse().unwrap(),
+            &crate::task::Target::Stage("design".parse().unwrap()),
+        )
         .await
         .unwrap();
     kept_task(&benchmarks, &board, "lanes").await;
@@ -1486,7 +1489,7 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
 
 /// The schema before the migration that drops the automations' records,
 /// the pull records and the pushed branches.
-static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 6).0;
+static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(25).0;
 
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and_drops_their_bookkeeping()
@@ -1548,7 +1551,7 @@ async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and
 }
 
 /// The schema of the release before runs were numbered.
-static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 5).0;
+static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(26).0;
 
 fn write_json(path: &Path, value: &serde_json::Value) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1794,4 +1797,50 @@ async fn a_database_of_the_previous_release_opens_with_each_earlier_run_under_it
             crate::runs::Outcome::Done
         )
     );
+}
+
+/// The schema of the release before benchmarks had targets.
+static BEFORE_BENCHMARK_TARGETS: &[Migration] = MIGRATIONS.split_at(31).0;
+
+#[test_log::test(tokio::test)]
+async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_the_whole_pipeline()
+{
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_BENCHMARK_TARGETS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO benchmarks (id, name, stage) VALUES (1, 'designs', 'design');
+         UPDATE ids SET last = 1 WHERE of = 'benchmarks'",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+    let benchmarks = crate::benchmarks::Benchmarks::new(db);
+    let whole = benchmarks
+        .make(&"exports".parse().unwrap(), &crate::task::Target::Pipeline)
+        .await
+        .unwrap();
+
+    let targets: Vec<(String, crate::task::Target)> = benchmarks
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|listed| (listed.benchmark.name.to_string(), listed.benchmark.target))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            (
+                "designs".to_owned(),
+                crate::task::Target::Stage("design".parse().unwrap())
+            ),
+            ("exports".to_owned(), crate::task::Target::Pipeline),
+        ]
+    );
+    assert_eq!(whole.id.to_string(), "2");
 }

@@ -90,7 +90,7 @@ async fn lw_capture_json_prints_serves_answer() {
             "run": 1,
             "task": 1,
             "name": "gadgets",
-            "benchmark": {"id": 1, "name": IMPLEMENTS, "stage": "implement"},
+            "benchmark": {"id": 1, "name": IMPLEMENTS, "target": {"stage": "implement"}},
             "dir": dir,
         })
     );
@@ -143,16 +143,20 @@ async fn lw_capture_of_a_run_id_that_names_no_run_exits_4_saying_why() {
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_capture_of_a_run_without_an_item_exits_1_saying_why() {
+async fn lw_capture_of_a_run_that_did_not_go_through_the_benchmarks_stage_exits_1_saying_why() {
     let (world, work_dir) = world_in_work_dir().await;
-    hourly_run_kept(&work_dir.path().join(REPO)).await;
+    let repo = work_dir.path().join(REPO);
+    hourly_run_kept(&repo).await;
+    keep_benchmark(&repo, "implements", "implement").await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
 
     let output = lw_capture(&serve, "1", "hourly", "Gadgets.\n").await;
 
     assert_eq!(output.code, Some(1), "{}", output.stderr);
     assert!(
-        output.stderr.contains("the run 1 is a run without an item"),
+        output.stderr.contains(
+            "the run 1 did not go through implement, and implements holds tasks of implement"
+        ),
         "{}",
         output.stderr
     );

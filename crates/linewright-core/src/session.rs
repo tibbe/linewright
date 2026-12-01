@@ -170,7 +170,7 @@ impl Cancellation {
         self.0.cancel();
     }
 
-    async fn cancelled(&self) {
+    pub(crate) async fn cancelled(&self) {
         self.0.cancelled().await;
     }
 }

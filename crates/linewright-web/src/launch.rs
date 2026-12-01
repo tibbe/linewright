@@ -17,6 +17,7 @@ use linewright_core::api::Sources;
 use linewright_core::benchmarks::{Benchmark, LaunchRefusal, as_is_name};
 use linewright_core::config;
 use linewright_core::name::Name;
+use linewright_core::pipeline::PIPELINE_FILE;
 use linewright_core::repo_files::FileError;
 use linewright_core::settings_file;
 use linewright_core::trial::Configuration;
@@ -31,10 +32,32 @@ use super::making::{
 };
 use super::write::Write;
 
-/// The text of each file that a configuration may give, by its path: none,
-/// as a configuration holds only its settings.
-fn starting_texts(_: &Sources) -> BTreeMap<String, String> {
-    BTreeMap::new()
+/// The text of each file that a configuration may give, by its path under
+/// `.linewright/`: the pipeline file and the prompts and result schemas that
+/// it names, each as the repository holds it, as `serve` last could use
+/// them; none before its first poll, or while it never could.
+fn starting_texts(sources: &Sources) -> BTreeMap<String, String> {
+    let Some(files) = sources
+        .served
+        .borrow()
+        .as_ref()
+        .and_then(|served| served.files().cloned())
+    else {
+        return BTreeMap::new();
+    };
+    let named = std::iter::once(PIPELINE_FILE.to_owned()).chain(
+        files
+            .pipeline()
+            .agent_stages()
+            .into_iter()
+            .flat_map(|(_, stage)| [stage.prompt().to_string(), stage.result().to_string()]),
+    );
+    named
+        .filter_map(|path| {
+            let text = String::from_utf8_lossy(files.read().get(&path)?).into_owned();
+            Some((path, text))
+        })
+        .collect()
 }
 
 /// The settings of the whole pipeline now, as the dialog shows them: as
@@ -541,7 +564,7 @@ impl ConfigurationFields {
         };
         let settings_refused = !refused.is_empty();
         for FileError { path, error } in errors {
-            match path.strip_prefix(BRIEFS) {
+            match (path != SETTINGS).then_some(path.as_str()) {
                 Some(under) => refused.push((
                     self.field(ConfigurationField::Brief(under.to_string())),
                     format!("{under} has an error: {error}"),
@@ -577,7 +600,7 @@ impl ConfigurationFields {
         for (path, text) in &self.briefs {
             let started = self.started.get(path).or_else(|| starting.get(path));
             if started != Some(text) {
-                files.insert(format!("{BRIEFS}{path}"), text.clone().into_bytes());
+                files.insert(path.clone(), text.clone().into_bytes());
             }
         }
         files
@@ -905,9 +928,6 @@ const NOT_A_DURATION: &str = "A session timeout is a duration, such as 6h.";
 /// The path under a configuration of its settings.
 const SETTINGS: &str = "config.yaml";
 
-/// The directory under a configuration of its files of the brief.
-const BRIEFS: &str = "briefs/";
-
 /// The status and the refusal of a benchmark run on `fields` that was not
 /// launched, or why launching it failed: two configurations of one name
 /// under each configuration of that name, and the rest of no field.
@@ -921,6 +941,18 @@ fn launch_refused(
         LaunchRefusal::NoTasks(name) => whole(StatusCode::UNPROCESSABLE_ENTITY, no_tasks(name)),
         LaunchRefusal::DuplicateConfiguration(name) => {
             let why = another_named(name);
+            let named = fields
+                .configurations
+                .iter()
+                .filter(|configuration| configuration.name.trim() == name.as_str())
+                .map(|configuration| (configuration.field(ConfigurationField::Name), why.clone()));
+            match FieldRefusals::collect(named) {
+                Some(refusals) => (StatusCode::UNPROCESSABLE_ENTITY, Refusal::Fields(refusals)),
+                None => whole(StatusCode::UNPROCESSABLE_ENTITY, why),
+            }
+        }
+        LaunchRefusal::Configuration { name, errors } => {
+            let why = errors.join(" ");
             let named = fields
                 .configurations
                 .iter()
@@ -1072,19 +1104,20 @@ mod tests {
         );
     }
 
-    /// A file that a configuration may not hold, named by its path under
-    /// `briefs/`, as its box's label shows it.
+    /// A path that leaves the configuration, named as its box's label shows
+    /// it.
     #[test_log::test]
-    fn a_file_a_configuration_may_not_hold_is_refused_under_its_box() {
+    fn a_path_that_leaves_the_configuration_is_refused_under_its_box() {
         assert_eq!(
             refused(&[
                 ("repetitions", "1"),
                 ("c2.name", "short"),
-                ("c2.briefs/prompts/implement.md", "Implement {{nothing}}.\n"),
+                ("c2.briefs/../outside.md", "Outside.\n"),
             ]),
             FieldRefusals::of(
-                configuration_field(2, ConfigurationField::Brief("prompts/implement.md".into())),
-                "prompts/implement.md has an error: not a file a configuration may hold: it holds `config.yaml`"
+                configuration_field(2, ConfigurationField::Brief("../outside.md".into())),
+                "../outside.md has an error: not a file a configuration may hold: its path leaves \
+                 the configuration"
             )
         );
     }
@@ -1099,7 +1132,7 @@ mod tests {
                 ("c1.name", ""),
                 ("c2.name", "\u{200b}"),
                 ("c3.name", "twin"),
-                ("c3.briefs/prompts/implement.md", "Implement {{nothing}}.\n"),
+                ("c3.briefs/../outside.md", "Outside.\n"),
                 ("c6.name", "twin"),
                 ("c6.effort", "lots"),
             ]),
@@ -1120,8 +1153,9 @@ mod tests {
                 another_twin
             )
             .and(
-                configuration_field(3, ConfigurationField::Brief("prompts/implement.md".into())),
-                "prompts/implement.md has an error: not a file a configuration may hold: it holds `config.yaml`"
+                configuration_field(3, ConfigurationField::Brief("../outside.md".into())),
+                "../outside.md has an error: not a file a configuration may hold: its path leaves \
+                 the configuration"
             )
             .and(
                 configuration_field(6, ConfigurationField::Name),
@@ -1174,6 +1208,40 @@ mod tests {
             panic!("refused under a field");
         };
         assert_eq!(why, "The benchmark board has no tasks.");
+    }
+
+    /// The errors of a configuration whose trials' pipeline Linewright cannot
+    /// use are one message, joined by a space, under the configuration's
+    /// name.
+    #[test_log::test]
+    fn a_configuration_with_errors_is_refused_in_one_message_under_its_name() {
+        let fields = sent(&[("repetitions", "1"), ("c2.name", "short")]);
+
+        let (status, refusal) = launch_refused(
+            &fields,
+            &LaunchRefusal::Configuration {
+                name: "short".parse().unwrap(),
+                errors: vec![
+                    "pipeline.yaml has an error: the file is not there".into(),
+                    "extra.md has an error: is no file that Linewright uses: the pipeline does \
+                     not name it"
+                        .into(),
+                ],
+            },
+        );
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let Refusal::Fields(refusals) = refusal else {
+            panic!("refused as a whole");
+        };
+        assert_eq!(
+            refusals,
+            FieldRefusals::of(
+                configuration_field(2, ConfigurationField::Name),
+                "pipeline.yaml has an error: the file is not there extra.md has an error: is no \
+                 file that Linewright uses: the pipeline does not name it"
+            )
+        );
     }
 
     /// A launch that passes gives its repetitions and each configuration, by

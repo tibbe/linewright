@@ -12,7 +12,7 @@ use linewright_core::benchmarks::{
 use linewright_core::holds::{BenchmarkRunHold, InForce, Memory};
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName};
-use linewright_core::task::TaskStage;
+use linewright_core::task::Target;
 use linewright_core::testing::{at, draining_since, limited_until};
 
 fn id(n: u32) -> BenchmarkRunId {
@@ -81,7 +81,7 @@ fn benchmark_run(
         benchmark: Benchmark {
             id: "1".parse().unwrap(),
             name: "board".parse().unwrap(),
-            stage: TaskStage::Design,
+            target: Target::Stage("design".parse().unwrap()),
         },
         launched_at: at("2026-11-17T12:00:00Z"),
         repetitions: NonZeroU32::new(repetitions).unwrap(),

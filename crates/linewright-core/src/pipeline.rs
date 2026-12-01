@@ -165,6 +165,25 @@ impl Pipeline {
     pub fn stages(&self) -> &Stages<Stage> {
         &self.stages
     }
+
+    /// Every agent stage, those of loops among them, in the file's order.
+    pub fn agent_stages(&self) -> Vec<(&StageName, &AgentStage)> {
+        let mut agents = Vec::new();
+        for (name, stage) in self.stages.iter() {
+            match stage {
+                Stage::Agent(agent) => agents.push((name, agent)),
+                Stage::Wait(_) => {}
+                Stage::Loop(stage) => {
+                    for (inner_name, inner) in stage.stages.iter() {
+                        if let Inner::Agent(agent) = inner {
+                            agents.push((inner_name, agent));
+                        }
+                    }
+                }
+            }
+        }
+        agents
+    }
 }
 
 /// The workers by name, in the file's order, each named by a stage.

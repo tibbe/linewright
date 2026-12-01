@@ -177,6 +177,47 @@ struct Pages {
     dir: tempfile::TempDir,
 }
 
+/// The files of the pipeline that [`Pages::with_pipeline`] holds, by their
+/// paths under `.linewright/`: the agent stages `triage`, then `implement`,
+/// of one worker.
+const PIPELINE_FILES: [(&str, &str); 5] = [
+    (
+        "pipeline.yaml",
+        "workers:
+  agent: {}
+on:
+  - event: workitem.labeled
+    labels: [ready-for-agent]
+    then: triage
+stages:
+  triage:
+    worker: agent
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    next:
+      triaged:
+        then: implement
+  implement:
+    worker: agent
+    prompt: prompts/implement.md
+    result: results/implement.schema.json
+    next:
+      done:
+        then: end
+",
+    ),
+    ("prompts/triage.md", "Triage the issue.\n\n{{item}}\n"),
+    ("prompts/implement.md", "Implement the issue.\n\n{{item}}\n"),
+    (
+        "results/triage.schema.json",
+        r#"{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"outcome": {"const": "triaged"}}, "required": ["outcome"]}"#,
+    ),
+    (
+        "results/implement.schema.json",
+        r#"{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"outcome": {"const": "done"}}, "required": ["outcome"]}"#,
+    ),
+];
+
 /// The session settings of the whole pipeline in [`Pages`]: the model
 /// `claude-sonnet-5-5`, effort medium, and a session timeout of 6 hours.
 fn pipeline_settings() -> linewright_core::work_settings::Partial {
@@ -277,13 +318,49 @@ impl Pages {
         view: linewright_core::status::View,
         settings: linewright_core::work_settings::Partial,
     ) {
+        let files = self
+            .served
+            .borrow()
+            .as_ref()
+            .and_then(|served| served.files().cloned());
         let served = linewright_core::api::Served::new(
             view,
             self.store.clone(),
             linewright_core::redaction::Redaction::default(),
             settings,
-        );
+        )
+        .with_files(files);
         self.served.send_replace(Some(served));
+    }
+
+    /// These pages, their store holding [`PIPELINE_FILES`] on its default
+    /// branch, which `serve` last could use.
+    async fn with_pipeline(self) -> Pages {
+        let files: Vec<(String, &str)> = PIPELINE_FILES
+            .iter()
+            .map(|(path, text)| (format!(".linewright/{path}"), *text))
+            .collect();
+        let committed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.as_str(), *text))
+            .collect();
+        self.store
+            .commit("maintainer", "main", &committed, "Add the pipeline")
+            .await
+            .unwrap();
+        let read = linewright_core::pipeline::FilesRead::new(
+            PIPELINE_FILES
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())),
+        );
+        let checked = linewright_core::pipeline::check(&read, None)
+            .unwrap_or_else(|problems| panic!("the pipeline: {problems:?}"));
+        self.served.send_modify(|served| {
+            *served = served
+                .take()
+                .map(|served| served.with_files(Some(std::sync::Arc::new(checked))));
+        });
+        self
     }
 
     /// The web UI listening on a port of its own, at [`public_url`].
@@ -357,9 +434,18 @@ impl Pages {
         keep_record(&work_dir(&self.dir), record).await;
     }
 
-    /// Keeps `input` as the input the run `id` recorded.
+    /// Keeps `input` as the input the run `id` recorded at its start and
+    /// as its first stage started, with [`labeled_event`] as its event where
+    /// it gives none.
     async fn input(&self, id: &str, input: &serde_json::Value) {
-        keep_input(&work_dir(&self.dir), id, input).await;
+        let mut input = input.clone();
+        if let Some(fields) = input.as_object_mut() {
+            fields
+                .entry("event")
+                .or_insert_with(linewright_core::testing::labeled_event);
+        }
+        keep_input(&work_dir(&self.dir), id, &input).await;
+        keep_stage_input(&work_dir(&self.dir), id, 1, &input).await;
     }
 
     /// Writes each of `files`, a path under the work directory and what it

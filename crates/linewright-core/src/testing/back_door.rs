@@ -3,17 +3,17 @@
 
 use serde_json::json;
 
-use super::records::{keep_input, keep_record, recorded_input};
+use super::records::{keep_input, keep_record, keep_stage_input, recorded_input};
 use super::world::World;
 use crate::clock::Clock;
 use crate::database::time_text;
 use crate::domain::Number;
 
 impl World {
-    /// Records the run `id` of `stage` on `item`, as a triage, design or
-    /// implement run of an earlier release that ended done, with one session
-    /// with its transcript, and the input it recorded: `items` and
-    /// `branches`, read from the store as it is.
+    /// Records the run `id` on `item`, through its one agent stage `stage`,
+    /// that ended done, with one session with its transcript, and the input
+    /// it recorded at its start and as its stage started: `items` and
+    /// `branches`, read from the store as it is, and its event.
     pub async fn run_recorded(
         &self,
         id: u64,
@@ -43,13 +43,10 @@ impl World {
             "ended_at": time_text(at),
             "sessions": [session],
         });
-        let input = recorded_input(&self.store, items, branches, at).await;
+        let input =
+            serde_json::to_value(recorded_input(&self.store, items, branches, at).await).unwrap();
         keep_record(&self.work_dir, &record).await;
-        keep_input(
-            &self.work_dir,
-            &id.to_string(),
-            &serde_json::to_value(input).unwrap(),
-        )
-        .await;
+        keep_input(&self.work_dir, &id.to_string(), &input).await;
+        keep_stage_input(&self.work_dir, &id.to_string(), 1, &input).await;
     }
 }

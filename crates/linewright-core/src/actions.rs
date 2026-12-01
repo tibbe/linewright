@@ -354,7 +354,7 @@ impl Display for Missing {
 mod tests {
     use super::*;
     use crate::access::{Act, Operator};
-    use crate::task::TaskStage;
+    use crate::task::Target;
     use crate::testing::{Log, sources_before_polling, work_dir_holding};
 
     /// A tool that only shows something is marked read-only.
@@ -396,7 +396,7 @@ mod tests {
             &Permit::<Act, Operator>::operator(),
             &sources,
             &"gadgets".parse().unwrap(),
-            TaskStage::Design,
+            &Target::Pipeline,
         )
         .await
         .unwrap();

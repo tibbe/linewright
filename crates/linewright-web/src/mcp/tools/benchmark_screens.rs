@@ -10,7 +10,7 @@ use linewright_core::actions::{
     self, Action, BenchmarkRow, BenchmarkRunScreen, BenchmarkScreen, BenchmarksFilters, Missing,
     Outputs, TaskScreen, TranscriptScreen, TrialEntry,
 };
-use linewright_core::task::TaskStage;
+use linewright_core::task::Target;
 use linewright_core::transcript::lines::Verbosity;
 
 use super::benchmarks::{benchmark_id, benchmark_run_id, task_id};
@@ -28,8 +28,8 @@ pub(in crate::mcp) struct ListBenchmarks {
     /// Keeps the benchmarks whose name holds this text, whatever its letter
     /// case.
     name: Option<String>,
-    /// Keeps the benchmarks of this stage.
-    stage: Option<TaskStage>,
+    /// Keeps the benchmarks of this target.
+    target: Option<Target>,
     /// How many to give at most: 100 without it.
     limit: Option<NonZeroUsize>,
     /// The `after` of the list that gave the ones before: gives those after
@@ -58,7 +58,7 @@ impl Tool for ListBenchmarks {
         permit: &Permit<Read>,
         context: &Context<'_>,
     ) -> Result<BenchmarksPage, String> {
-        let filters = BenchmarksFilters::new(self.name.as_deref(), self.stage);
+        let filters = BenchmarksFilters::new(self.name.as_deref(), self.target);
         let shown = actions::list_benchmarks(permit, context.sources, &filters)
             .await
             .map_err(|e| format!("{e:#}"))?;

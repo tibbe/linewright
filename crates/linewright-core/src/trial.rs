@@ -6,9 +6,11 @@ mod journal;
 pub mod scorer;
 
 pub use configuration::{Configuration, ConfigurationRefusal};
+pub(crate) use configuration::{keep_files, kept_files};
 pub use gh_gate::{Gate, GhConfigDir, Upstream};
 pub use journal::Journal;
 
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -16,23 +18,32 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::clock::{Clock, RunningFrom, SystemClock};
 use crate::clones::Clones;
 use crate::cost::{RunCost, Spend, Usd};
+use crate::database::Database;
+use crate::engine::{After, At, Position, RunState};
 use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harness};
+use crate::pipeline::{Files, FilesRead, Pipeline, Problem, StageName, Starter};
 use crate::repo_files::{self, RepoLayer};
+use crate::run::{self, Driven, OnlyStage, Shell, Stop, Stopping};
 use crate::runs::files::RunFiles;
-use crate::runs::{Ending, Outcome, RunId};
+use crate::runs::{Begin, Ending, Outcome, RunId, Runs, SESSIONS as RUN_SESSIONS, StartedBy};
+
+use crate::domain::Number;
 use crate::session::{Cancellation, Sessions};
+use crate::store::filters::{EventName, Facts};
+use crate::store::json::EventJson;
 use crate::store::local::LocalStore;
 use crate::store::{RepoSettings, Store};
-use crate::task::CapturedFrom;
-use crate::task::{Task, Unrunnable};
+use crate::task::{
+    CapturedFrom, Target, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState, TaskRefusal,
+};
 use crate::usage_limit::UsageLimitWaits;
 use crate::winding_up::WindingUp;
 use crate::{COMMAND, version_and_commit};
@@ -150,7 +161,7 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
 pub enum Unrun {
     /// Linewright cannot run the task.
     #[error("Linewright cannot run the task: {0}")]
-    Refused(#[from] Unrunnable),
+    Refused(#[from] Refused),
     /// The build of its environment failed.
     #[error(transparent)]
     BuildFailed(#[from] trials::BuildFailed),
@@ -227,6 +238,12 @@ impl Output {
             Ok(()) => written.cost_written = true,
             Err(e) => error!(error = format!("{e:#}"), "writing the cost failed"),
         }
+    }
+
+    /// Notes that the trial's run began as `run`, whose cost the output
+    /// keeps once the trial ends.
+    fn began(&self, run: RunId) {
+        self.lock_written().run = Some(run);
     }
 
     /// What the trial spent, once [`Output::finished`] says it ended.
@@ -341,37 +358,91 @@ fn write_whole_new(path: &Path, partial: &Path, text: impl AsRef<[u8]>) -> std::
     written
 }
 
-/// Runs `task` with `configuration` over every other layer, with the task
-/// in place of GitHub, and keeps what it did in `out`: the version, the ID of
-/// the task's run and a copy of `configuration` first, and the cost once it
-/// returns, however it does. No task holds an event yet, so Linewright
-/// refuses each.
+/// Why Linewright cannot run a task, as the trial's reason says it.
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+    /// The task lacks a part, or holds one that cannot be read.
+    #[error(transparent)]
+    Task(#[from] TaskRefusal),
+    /// The task is of a stage that the trial's pipeline does not have.
+    #[error("the pipeline has no agent stage named `{0}`")]
+    NoStage(StageName),
+    /// The task is of the whole pipeline, and its event, by this name, fits
+    /// no entry of the trial's pipeline's `on`.
+    #[error("its event, `{0}`, fits no entry of the pipeline's `on`")]
+    NoEntry(&'static str),
+    /// Linewright cannot use the trial's pipeline, for these problems.
+    #[error("Linewright cannot use the trial's pipeline: {}", problems_text(.0))]
+    Pipeline(Vec<Problem>),
+}
+
+/// `problems`, each as "FILE: PROBLEM", joined by "; ".
+fn problems_text(problems: &[Problem]) -> String {
+    problems
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The part of an output that holds the stages its run went through.
+const STAGES: &str = "stages.json";
+
+/// A stage that a trial's run went through, as its output keeps it.
+#[derive(Serialize)]
+struct StageGone {
+    stage: String,
+    round: std::num::NonZeroU32,
+    /// `None` for the stage that the run was at as it ended.
+    outcome: Option<String>,
+}
+
+/// Runs `task`'s target on the task as `serve` would, with `config` and
+/// `harness`, on the pipeline `pipeline`, the repository's files as the
+/// benchmark run started, with `configuration`'s files in place of theirs
+/// and its settings over every other layer, with the task in place of
+/// GitHub, and keeps what it did in `out`: the version, the ID of the task's
+/// run and a copy of `configuration` first, then the run, its stages and
+/// its outcome as it ends, and the cost once it returns, however it does.
+/// A trial of a stage runs that stage and the actions of its outcome, going
+/// on in a copy of the task's session where it holds one; a trial of the
+/// whole pipeline starts where `on` sends the task's event, and ends when
+/// its run ends or comes to a wait. `under` cancels the run, and says what
+/// its sessions do at the usage limit.
 ///
 /// # Errors
 ///
-/// [`Unrun::Refused`] for the task, and [`Unrun::Failed`] when the output
-/// cannot be written.
-pub fn run(
+/// [`Unrun::Refused`] for a task that Linewright cannot run,
+/// [`Unrun::BuildFailed`] when the build of the environment fails, and
+/// [`Unrun::Failed`] when the output cannot be written, the setting of the
+/// trial cannot be had, or the run cannot be begun.
+pub async fn run(
     task: &Task,
     out: &Output,
-    commit: &str,
+    harness: Arc<dyn Harness>,
+    config: FactoryConfig,
+    pipeline: &FilesRead,
     configuration: Option<&Configuration>,
+    under: &Under,
 ) -> Result<Ending, Unrun> {
-    let ran = refuse(task, out, commit, configuration);
+    let ran = run_unfinished(task, out, harness, config, pipeline, configuration, under).await;
     out.finished();
     ran
 }
 
 /// [`run`], but for writing the cost.
-fn refuse(
+async fn run_unfinished(
     task: &Task,
     out: &Output,
-    commit: &str,
+    harness: Arc<dyn Harness>,
+    config: FactoryConfig,
+    pipeline: &FilesRead,
     configuration: Option<&Configuration>,
+    under: &Under,
 ) -> Result<Ending, Unrun> {
     out.write(
         VERSION,
-        &format!("{COMMAND} {}\n", version_and_commit(commit)),
+        &format!("{COMMAND} {}\n", version_and_commit(config.commit)),
     )?;
     out.write(TASK, &format!("{}\n", task.run()))?;
     if let Some(configuration) = configuration {
@@ -379,7 +450,332 @@ fn refuse(
             .keep(&out.path().join(CONFIGURATION))
             .context("keeping a copy of the configuration")?;
     }
-    Err(task.unrunnable().into())
+    let read = configuration.map_or_else(|| pipeline.clone(), |c| c.over(pipeline));
+    let files = Arc::new(
+        crate::pipeline::check(&read, Some(&config.operator_env)).map_err(Refused::Pipeline)?,
+    );
+    let start = starting(task, files.pipeline())?;
+    let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
+    in_own_dir(&work_dir, winding_up, "trial", async |own| {
+        let trial = Trial {
+            task,
+            out,
+            harness,
+            config: &config,
+            configuration,
+            under,
+        };
+        let ending = run_in(trial, &files, start, own).await?;
+        write_outcome(out.path(), outcome_of(ending))?;
+        Ok(ending)
+    })
+    .await?
+}
+
+/// The outcome of a run that ended as `ending`, [`Ending::HandedBack`]
+/// counting as failed.
+fn outcome_of(ending: Ending) -> Outcome {
+    match ending {
+        Ending::Done => Outcome::Done,
+        Ending::Waiting => Outcome::Waiting,
+        Ending::Failed | Ending::HandedBack => Outcome::Failed,
+        Ending::Cancelled => Outcome::Cancelled,
+    }
+}
+
+/// Where a trial's run starts: the entry of `on` that it counts as started
+/// by, and, for a trial of a stage, that stage.
+struct Starting {
+    entry: NonZeroU32,
+    event: EventJson,
+    stage: Option<Position>,
+}
+
+/// Where a trial of `task` on `pipeline` starts.
+///
+/// # Errors
+///
+/// When the task's event does not read, its stage is no agent stage of
+/// `pipeline`, or, for a task of the whole pipeline, its event fits no
+/// entry of `pipeline`'s `on`.
+fn starting(task: &Task, pipeline: &Pipeline) -> Result<Starting, Refused> {
+    let event: EventJson = serde_json::from_value(task.event().clone()).map_err(|e| {
+        Refused::Task(TaskRefusal::Unreadable {
+            part: TaskPart::Event,
+            error: e.to_string(),
+        })
+    })?;
+    let entry = entry_of(task, pipeline, &event);
+    match task.target() {
+        Target::Stage(stage) => {
+            if !pipeline
+                .agent_stages()
+                .iter()
+                .any(|(name, _)| *name == stage)
+            {
+                return Err(Refused::NoStage(stage.clone()));
+            }
+            Ok(Starting {
+                entry: entry.unwrap_or(NonZeroU32::MIN),
+                event,
+                stage: Some(Position::first(stage.clone())),
+            })
+        }
+        Target::Pipeline => match entry {
+            Some(entry) => Ok(Starting {
+                entry,
+                event,
+                stage: None,
+            }),
+            None => Err(Refused::NoEntry(
+                EventName::of(&event).map_or("schedule", EventName::name),
+            )),
+        },
+    }
+}
+
+/// The first entry of `pipeline`'s `on` that `event`, the event of `task`,
+/// fits, with its item as the task holds it, from 1.
+fn entry_of(task: &Task, pipeline: &Pipeline, event: &EventJson) -> Option<NonZeroU32> {
+    let item = task
+        .item()
+        .and_then(|n| task.items().iter().find(|item| item.number == n));
+    let changed = match item.map(|item| &item.kind) {
+        Some(TaskItemKind::Pull(TaskPull {
+            state: TaskPullState::Merged { merge, .. },
+            ..
+        })) => merge.files.clone(),
+        _ => vec![],
+    };
+    let labels = item.map(|item| item.labels.clone()).unwrap_or_default();
+    let facts = Facts {
+        labels: &labels,
+        changed: &changed,
+    };
+    (1..).zip(pipeline.on()).find_map(|(n, entry)| {
+        let fits = match (entry.starter(), event) {
+            (Starter::Schedule(schedule), EventJson::Schedule { schedule: text, .. }) => {
+                schedule.text() == text
+            }
+            (Starter::Schedule(_), _) => false,
+            (Starter::Events(filters), json) => filters.iter().any(|f| f.fits(json, facts)),
+        };
+        fits.then(|| NonZeroU32::new(n)).flatten()
+    })
+}
+
+/// The branch that the run of `task` works on: the branch beside the
+/// default branch that the task's repository holds, else, for a task of an
+/// issue, the branch that a run makes for it, and for one of an open pull
+/// request, its branch.
+fn branch_of(task: &Task) -> Option<String> {
+    let default_branch = &task.properties().settings.default_branch;
+    if let Some(branch) = task.heads().keys().find(|branch| *branch != default_branch) {
+        return Some(branch.clone());
+    }
+    let item = task
+        .items()
+        .iter()
+        .find(|item| Some(item.number) == task.item())?;
+    match &item.kind {
+        TaskItemKind::Issue(_) => Some(run::branch_name(item.number, &item.title)),
+        TaskItemKind::Pull(TaskPull {
+            head,
+            state: TaskPullState::Open { .. },
+            ..
+        }) => Some(head.clone()),
+        TaskItemKind::Pull(_) => None,
+    }
+}
+
+/// The pull request that the run of `task`, on `branch`, holds: its item
+/// where that is one, else an open one of `branch` that the task holds.
+fn pull_of(task: &Task, branch: Option<&str>) -> Option<Number> {
+    task.items().iter().find_map(|item| match &item.kind {
+        TaskItemKind::Pull(pull)
+            if Some(item.number) == task.item()
+                || (Some(pull.head.as_str()) == branch
+                    && matches!(pull.state, TaskPullState::Open { .. })) =>
+        {
+            Some(item.number)
+        }
+        TaskItemKind::Pull(_) | TaskItemKind::Issue(_) => None,
+    })
+}
+
+/// What [`run`] runs a trial of: its task, the output it writes to, and
+/// what its sessions run with.
+struct Trial<'a> {
+    task: &'a Task,
+    out: &'a Output,
+    harness: Arc<dyn Harness>,
+    config: &'a FactoryConfig,
+    configuration: Option<&'a Configuration>,
+    under: &'a Under,
+}
+
+/// [`run`] of `trial` on `files`, from `start`, in the trial's own directory
+/// `own`, once its output's first parts are written and its pipeline is
+/// checked.
+async fn run_in(
+    trial: Trial<'_>,
+    files: &Arc<Files>,
+    start: Starting,
+    own: OwnDir<'_>,
+) -> Result<Ending, Unrun> {
+    let Trial {
+        task,
+        out,
+        harness,
+        config,
+        configuration,
+        under,
+    } = trial;
+    let setting = Setting::prepare(
+        task,
+        config,
+        harness.clone(),
+        &own.path.join("store"),
+        &out.path().join(COMMITS),
+        |build| write_build(out.path(), build),
+    )
+    .await?;
+    let store: Arc<dyn Store> = Arc::new(Journal::new(setting.store.clone(), out.path()));
+    let database = Database::open(&own.path.join("record"))
+        .await
+        .context("opening the record of the trial's run")?;
+    let runs = Runs::new(database);
+    let only = match &start.stage {
+        Some(position) => Some(OnlyStage {
+            stage: position.stage.clone(),
+            session: match task.session() {
+                Some(transcript) => {
+                    let copy = own.path.join("session.jsonl");
+                    std::fs::copy(transcript, &copy).context("copying the task's session")?;
+                    Some(copy)
+                }
+                None => None,
+            },
+        }),
+        None => None,
+    };
+    let shell = Arc::new(Shell {
+        sessions: setting.sessions(
+            task,
+            store,
+            harness,
+            config,
+            own.clones(),
+            &under.usage_limit,
+        ),
+        runs: runs.clone(),
+        work: config.work.clone(),
+        operator_env: config.operator_env.clone(),
+        linewright_env: config.linewright_env.clone(),
+        repo: setting.settings.clone(),
+        required_label: config.require_label.clone(),
+        sessions_dir: out.path().join(RUN_SESSIONS),
+        records_input: false,
+        configuration: configuration.map(|c| c.settings().clone()),
+        only,
+    });
+    let kept: crate::runs::Files = files
+        .read()
+        .iter()
+        .map(|(path, bytes)| {
+            (
+                path.to_string(),
+                String::from_utf8_lossy(bytes).into_owned(),
+            )
+        })
+        .collect();
+    let files_id = runs.keep_files(&kept).await?;
+    let branch = branch_of(task);
+    let pull = pull_of(task, branch.as_deref());
+    let item = task.item();
+    let now = setting.clock.now();
+    let id = runs
+        .begin(&Begin {
+            started_by: StartedBy {
+                event: serde_json::to_value(&start.event).context("writing the event as JSON")?,
+                entry: start.entry,
+            },
+            item,
+            pull,
+            branch: branch.clone(),
+            files: files_id,
+            at: now,
+        })
+        .await?;
+    out.began(id);
+    info!(run = %id, task = %task.run(), target = %task.target(), "running a trial");
+    let (at, whence) = match start.stage {
+        Some(position) => (
+            At::Working(position.clone()),
+            run::Whence::AtStage(position),
+        ),
+        None => (At::Acting(After::Entry), run::Whence::Start),
+    };
+    let state = RunState {
+        id,
+        entry: start.entry,
+        item,
+        pull,
+        at,
+        failed: false,
+    };
+    let (stopping, stops) = Stopping::new();
+    let cancel = under.cancel.clone();
+    let cancelling = tokio::spawn(async move {
+        cancel.cancelled().await;
+        stopping.stop(Stop::Cancel);
+    });
+    let drove = run::drive(
+        shell,
+        run::Begun {
+            state,
+            files: Arc::clone(files),
+            event: start.event,
+            branch,
+            whence,
+        },
+        stops,
+    )
+    .await;
+    cancelling.abort();
+    drop(setting);
+    let ending = match drove.driven {
+        Ok(Driven::Done) => Ending::Done,
+        Ok(Driven::Waiting(_)) => Ending::Waiting,
+        Ok(Driven::Failed) => Ending::Failed,
+        Ok(Driven::Cancelled | Driven::Stopped) => Ending::Cancelled,
+        Err(error) => {
+            warn!(run = %id, error = format!("{error:#}"), "a trial's run stopped partway");
+            Ending::Failed
+        }
+    };
+    let recorded = runs
+        .get(id)
+        .await?
+        .context("the trial's run is not recorded")?;
+    RunFiles::new(out.path()).write(&recorded)?;
+    let stages: Vec<StageGone> = recorded
+        .stages
+        .iter()
+        .map(|visit| StageGone {
+            stage: visit.stage.clone(),
+            round: visit.round,
+            outcome: visit.outcome.clone(),
+        })
+        .collect();
+    out.write(
+        STAGES,
+        &format!(
+            "{}\n",
+            serde_json::to_string_pretty(&stages).context("writing the stages")?
+        ),
+    )?;
+    Ok(ending)
 }
 
 /// A directory of a trial's or a scorer's own, among the trials', and what

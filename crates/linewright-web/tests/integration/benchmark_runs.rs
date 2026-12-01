@@ -1878,6 +1878,10 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
         0
     );
     assert_eq!(
+        text(select_in(form, "fieldset.as-is p")[0]),
+        "It holds nothing: the pipeline as it is."
+    );
+    assert_eq!(
         launch_form(&Html::parse_fragment(&form.inner_html())),
         LaunchShown {
             configurations: vec![],
@@ -1911,7 +1915,10 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     assert_eq!(template.len(), 1);
     let added = Html::parse_fragment(&template[0].inner_html());
     let labels: Vec<String> = select(&added, "label").into_iter().map(text).collect();
-    assert_eq!(labels, ["Name", "model", "effort", "session-timeout",]);
+    assert_eq!(
+        labels,
+        ["Name", "model", "effort", "session-timeout", "Files"]
+    );
     assert_eq!(
         making_shown(&added),
         MakingShown {
@@ -1996,12 +2003,19 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
             ("max".to_string(), false),
         ]
     );
-    assert_eq!(select(&added, "select.brief-file").len(), 0);
+    let files: Vec<String> = select(&added, "select.brief-file option")
+        .into_iter()
+        .map(text)
+        .collect();
+    assert_eq!(
+        files,
+        ["–"].into_iter().chain(PIPELINE_PATHS).collect::<Vec<_>>()
+    );
     let removes: Vec<String> = select(&added, "button").into_iter().map(text).collect();
     assert_eq!(removes, ["Remove"]);
     let texts: std::collections::BTreeMap<String, String> =
         serde_json::from_str(select(&html, "#brief-texts")[0].attr("data-texts").unwrap()).unwrap();
-    assert!(texts.is_empty(), "{texts:?}");
+    assert_eq!(texts, pipeline_texts());
     let settings: serde_json::Value = serde_json::from_str(
         select(&html, "#stage-settings")[0]
             .attr("data-settings")
@@ -2014,10 +2028,30 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     );
 }
 
+/// The paths of the files a configuration may give over the pipeline that
+/// [`with_benchmarks`] holds: the pipeline file and the prompts and result
+/// schemas that it names, in the order of their paths.
+const PIPELINE_PATHS: [&str; 5] = [
+    "pipeline.yaml",
+    "prompts/implement.md",
+    "prompts/triage.md",
+    "results/implement.schema.json",
+    "results/triage.schema.json",
+];
+
+/// The text of each of [`PIPELINE_PATHS`], as the repository holds it.
+fn pipeline_texts() -> std::collections::BTreeMap<String, String> {
+    PIPELINE_FILES
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect()
+}
+
 /// The page's stream sends the whole pipeline's settings, from which the
-/// dialog starts a configuration, and no file a configuration may give.
+/// dialog starts a configuration, and the text of each file a configuration
+/// may give.
 #[test_log::test(tokio::test)]
-async fn the_benchmark_pages_stream_sends_the_pipelines_settings_and_no_file() {
+async fn the_benchmark_pages_stream_sends_the_pipelines_settings_and_its_files() {
     let pages = with_benchmarks().await;
     let mut events = stream(&pages, "/events/benchmarks/1").await;
 
@@ -2034,7 +2068,7 @@ async fn the_benchmark_pages_stream_sends_the_pipelines_settings_and_no_file() {
             .unwrap(),
     )
     .unwrap();
-    assert!(texts.is_empty(), "{texts:?}");
+    assert_eq!(texts, pipeline_texts());
     let settings = regions(&first)
         .into_iter()
         .find(|(id, _)| id == "stage-settings")
@@ -2099,7 +2133,8 @@ fn named(name: &str) -> ConfigurationShown {
 }
 
 /// A refused launch answers the form as sent, with the reason under the field
-/// it refuses, here a file that a configuration may not hold.
+/// it refuses, here the configuration's name, for a prompt whose trials'
+/// pipeline Linewright cannot use.
 #[test_log::test(tokio::test)]
 async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_field() {
     let pages = with_benchmarks().await;
@@ -2122,9 +2157,9 @@ async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_fie
     assert_eq!(
         shown.refused,
         [(
-            "c1.briefs/prompts/implement.md",
-            "prompts/implement.md has an error: not a file a configuration may hold: it holds \
-             `config.yaml`"
+            "c1.name",
+            "prompts/implement.md has an error: uses the placeholder `{{nothing}}`: a prompt's \
+             placeholders are `{{facts}}`, `{{item}}` and `{{event}}`"
                 .to_string()
         )]
     );

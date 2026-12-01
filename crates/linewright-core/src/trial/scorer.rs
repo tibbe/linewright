@@ -45,11 +45,12 @@ pub const SCORE: &str = "score.json";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scoreable {
     Done,
-    HandedBack,
+    /// It came to a wait.
+    Waiting,
 }
 
 /// The output of a trial that a scorer can score: its run ended done or
-/// handed back, and it was run from the task it is scored against.
+/// came to a wait, and it was run from the task it is scored against.
 #[derive(Clone, Debug)]
 pub struct ScoreableTrial {
     /// Absolute.
@@ -67,7 +68,7 @@ pub enum ScoreRefusal {
     #[error("the output has no `{OUTCOME}` part")]
     NoOutcome,
     #[error(
-        "the trial's outcome is `{0}`: only a trial whose run ended done or handed back is scored"
+        "the trial's outcome is `{0}`: only a trial whose run ended done or came to a wait is scored"
     )]
     Outcome(String),
     #[error("the output has no `{TASK}` part, which names the run its task was captured from")]
@@ -85,15 +86,15 @@ impl ScoreableTrial {
     ///
     /// # Errors
     ///
-    /// When the output's outcome is missing or other than done or handed
-    /// back, its `task` part is missing or names a run other than `task`'s,
+    /// When the output's outcome is missing or other than done or waiting,
+    /// its `task` part is missing or names a run other than `task`'s,
     /// it holds a score, or a part cannot be read.
     pub async fn open(dir: &Path, task: &Task) -> Result<ScoreableTrial, ScoreRefusal> {
         let dir = std::path::absolute(dir).map_err(ScoreRefusal::Unusable)?;
         let ended = read_part(&dir, OUTCOME)?.ok_or(ScoreRefusal::NoOutcome)?;
         let outcome = match serde_json::from_value(serde_json::Value::String(ended.clone())) {
             Ok(OutcomeName::Ended(Ending::Done)) => Scoreable::Done,
-            Ok(OutcomeName::Ended(Ending::HandedBack)) => Scoreable::HandedBack,
+            Ok(OutcomeName::Ended(Ending::Waiting)) => Scoreable::Waiting,
             Ok(_) | Err(_) => return Err(ScoreRefusal::Outcome(ended)),
         };
         let named = read_part(&dir, TASK)?.ok_or(ScoreRefusal::NoTask)?;
@@ -703,9 +704,12 @@ async fn scorer_in(
         own.clones(),
         &under.usage_limit,
     );
-    let settings = config
-        .work
-        .for_session(&setting.repo.settings, &config.environments);
+    let resolved =
+        config
+            .work
+            .for_scorer(&config.scorer, &setting.repo.settings, &config.operator_env);
+    let given = config.linewright_env.given(&resolved.session_env);
+    let settings = resolved.settings(given);
     let mut retries = 0;
     let result = loop {
         match session(task, scoreable, record, &sessions, &settings, &under.cancel).await {
@@ -761,7 +765,7 @@ async fn session(
         .context("copying the trial for the scorer")
         .map_err(|error| opened.ended(sessions, infra(error)))?;
     let repo = &task.properties().settings;
-    let target = format!("the stage {}", task.stage());
+    let target = task.target().words();
     let (mut spec, _attachments) = opened.spec(results::scorer_schema(), |attachments| {
         prompts::scorer(
             &Facts {

@@ -5,7 +5,7 @@
 {%- match part %}
 {%- when crate::table::Part::Filters %}
 {%- call ui::filter_search("Name", "name", filters.name) %}{% endcall %}
-{%- call ui::filter_select("Stage", "stage", "All stages", filters.stages) %}{% endcall %}
+{%- call ui::filter_select("Target", "target", "All targets", filters.targets) %}{% endcall %}
 {%- when crate::table::Part::Buttons %}
 {%- when crate::table::Part::Table %}
 {%- include "benchmarks_table.html" %}

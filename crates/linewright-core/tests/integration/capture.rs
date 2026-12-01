@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use linewright_core::benchmarks::Benchmark;
 use linewright_core::domain::Number;
 use linewright_core::git::{self, CommitId};
 use linewright_core::name::Name;
 use linewright_core::store::{API_VERSION, Store};
 use linewright_core::task::{
-    self, BenchmarkChoice, CaptureError, Criteria, Refusal, TaskPart, TaskStage,
+    self, BenchmarkChoice, CaptureError, Criteria, Refusal, Target, TaskPart,
 };
 use linewright_core::testing::captures::*;
 use linewright_core::testing::*;
@@ -15,6 +14,19 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 const SECRET: &str = "s3cr3t-of-the-maintainer";
+
+/// The target of the benchmark [`IMPLEMENTS`]: the stage `implement`.
+fn implement() -> Target {
+    Target::Stage("implement".parse().unwrap())
+}
+
+/// A new benchmark `name` of `target`.
+fn new_benchmark(name: &str, target: Target) -> BenchmarkChoice {
+    BenchmarkChoice::New {
+        name: benchmark(name),
+        target,
+    }
+}
 
 /// The lines `git` writes with `args` in the repository at `dir`, failing
 /// the test when it fails.
@@ -154,6 +166,7 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
             [
                 "task.json",
                 "items.json",
+                "event.json",
                 "properties.json",
                 "repository.git",
                 "criteria.md"
@@ -164,7 +177,7 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
     assert_eq!(
         read_json(&dir.join("task.json")),
         json!({
-            "stage": "implement",
+            "target": { "stage": "implement" },
             "item": ticket.0,
             "start": started_at,
             "run": 1,
@@ -241,11 +254,10 @@ async fn a_task_reads_with_its_benchmark_and_what_its_directory_gives_and_once_r
     );
     let facts = shown.facts.unwrap();
     assert_eq!(
-        (facts.stage, facts.item, facts.title, facts.start),
+        (facts.target, facts.item, facts.start),
         (
-            TaskStage::Implement,
-            ticket,
-            world.issue(ticket).title,
+            implement(),
+            Some((ticket, world.issue(ticket).title)),
             started_at
         )
     );
@@ -290,20 +302,19 @@ async fn a_run_id_that_names_no_run_is_refused() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_run_without_an_item_is_refused() {
+async fn a_run_that_did_not_go_through_the_benchmarks_stage_is_refused() {
     let world = World::new().await;
     hourly_run_kept(&world.work_dir).await;
 
     let refused = capture(&world, "1", "hourly", "Gadgets.\n").await;
 
     assert!(
-        matches!(refused, Err(CaptureError::NotCapturable { .. })),
+        matches!(refused, Err(CaptureError::OtherStage { .. })),
         "{refused:?}"
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "the run 1 is a run without an item: only a triage, design or implement run can be \
-         captured"
+        "the run 1 did not go through implement, and implements holds tasks of implement"
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
 }
@@ -546,7 +557,7 @@ async fn tasks_of(world: &World, name: &str) -> Option<Vec<(String, String, Stri
             .map(|task| {
                 let criteria = task
                     .criteria
-                    .map_or_else(|refused| refused.why, |c| c.as_str().into());
+                    .map_or_else(|refused| refused.why(), |c| c.as_str().into());
                 (task.name.to_string(), task.run.to_string(), criteria)
             })
             .collect(),
@@ -569,12 +580,15 @@ async fn a_capture_keeps_the_task_in_its_benchmark() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_capture_into_a_benchmark_of_another_stage_is_refused_and_writes_nothing() {
+async fn a_capture_into_a_benchmark_of_a_stage_the_run_did_not_go_through_is_refused() {
     let world = World::new().await;
     let run = implemented(&world).await;
     let designs = benchmarks(&world)
         .await
-        .make(&benchmark("designs"), TaskStage::Design)
+        .make(
+            &benchmark("designs"),
+            &Target::Stage("design".parse().unwrap()),
+        )
         .await
         .unwrap();
 
@@ -593,7 +607,7 @@ async fn a_capture_into_a_benchmark_of_another_stage_is_refused_and_writes_nothi
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        format!("the benchmark designs holds tasks of design, and the run {run} is of implement")
+        format!("the run {run} did not go through design, and designs holds tasks of design")
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
     assert_eq!(tasks_of(&world, "designs").await, Some(vec![]));
@@ -622,7 +636,7 @@ async fn a_capture_into_a_benchmark_that_does_not_exist_is_refused() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_capture_into_a_new_benchmark_makes_it_of_the_runs_stage() {
+async fn a_capture_into_a_new_benchmark_makes_it_of_its_target() {
     let world = World::new().await;
     let run = implemented(&world).await;
 
@@ -631,7 +645,7 @@ async fn a_capture_into_a_new_benchmark_makes_it_of_the_runs_stage() {
         &run,
         "gadgets",
         "Gadgets.\n",
-        BenchmarkChoice::New(benchmark("fresh")),
+        new_benchmark("fresh", implement()),
     )
     .await
     .unwrap();
@@ -641,10 +655,7 @@ async fn a_capture_into_a_new_benchmark_makes_it_of_the_runs_stage() {
         .named(&benchmark("fresh"))
         .await
         .unwrap();
-    assert_eq!(
-        found.map(|benchmark| benchmark.stage),
-        Some(TaskStage::Implement)
-    );
+    assert_eq!(found.map(|benchmark| benchmark.target), Some(implement()));
     assert_eq!(
         tasks_of(&world, "fresh").await,
         Some(vec![("gadgets".into(), run, "Gadgets.\n".into())])
@@ -662,7 +673,7 @@ async fn a_new_benchmark_a_benchmark_already_has_the_name_of_is_refused() {
         &run,
         "second",
         "Gadgets.\n",
-        BenchmarkChoice::New(benchmark(IMPLEMENTS)),
+        new_benchmark(IMPLEMENTS, implement()),
     )
     .await;
 
@@ -688,7 +699,7 @@ async fn a_failed_capture_into_a_new_benchmark_leaves_no_benchmark() {
         &run,
         "gadgets",
         "Lost.\n",
-        BenchmarkChoice::New(benchmark("fresh")),
+        new_benchmark("fresh", implement()),
     )
     .await;
 
@@ -709,7 +720,7 @@ async fn a_run_captured_into_two_benchmarks_gives_two_tasks() {
         &run,
         "gadgets-fast",
         "Adds gadgets fast.\n",
-        BenchmarkChoice::New(benchmark("fast")),
+        new_benchmark("fast", Target::Pipeline),
     )
     .await
     .unwrap();
@@ -807,10 +818,6 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
 #[rstest]
 #[case::no_such_run(CaptureError::NoSuchRun(id("7")), Refusal::NoSuch)]
 #[case::no_such_benchmark(CaptureError::NoSuchBenchmark("9".parse().unwrap()), Refusal::NoSuch)]
-#[case::a_run_without_an_item(
-    CaptureError::NotCapturable { run: id("1"), what: "a run without an item".into() },
-    Refusal::Refused
-)]
 #[case::no_input(CaptureError::NoInput(id("7")), Refusal::Refused)]
 #[case::lacking_a_part(
     CaptureError::Lacks {
@@ -833,12 +840,8 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
 #[case::another_stage(
     CaptureError::OtherStage {
         run: id("7"),
-        stage: TaskStage::Implement,
-        benchmark: Benchmark {
-            id: "1".parse().unwrap(),
-            name: benchmark("designs"),
-            stage: TaskStage::Design,
-        },
+        stage: "design".parse().unwrap(),
+        benchmark: benchmark("designs"),
     },
     Refusal::Refused
 )]

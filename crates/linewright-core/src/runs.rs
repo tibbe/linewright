@@ -564,6 +564,8 @@ pub enum Ending {
     #[serde(alias = "usage-limit")]
     Cancelled,
     Failed,
+    /// Its run came to a wait.
+    Waiting,
 }
 
 /// The outcome of a trial's run, as benchmark runs keep it, by its name in
@@ -599,6 +601,7 @@ impl OutcomeName {
                 Ending::HandedBack => "handed back",
                 Ending::Cancelled => "cancelled",
                 Ending::Failed => "failed",
+                Ending::Waiting => "waiting",
             },
             OutcomeName::Unended(Unended::InFlight) => "in flight",
             OutcomeName::Unended(Unended::Interrupted) => "interrupted",
@@ -613,6 +616,7 @@ impl OutcomeName {
                 Ending::Failed => Status::Failed,
                 Ending::HandedBack => Status::Waiting,
                 Ending::Cancelled => Status::Cancelled,
+                Ending::Waiting => Outcome::Waiting.status(),
             },
             OutcomeName::Unended(Unended::InFlight) => Status::InFlight,
             OutcomeName::Unended(Unended::Interrupted) => Status::Cancelled,
@@ -1130,6 +1134,24 @@ impl Runs {
     /// none.
     pub async fn read_input(&self, id: RunId) -> Result<Option<Input>> {
         rows::read_input(self.db.pool(), id).await
+    }
+
+    /// Records `input` as what run `id` was given at its start, in place of
+    /// any it recorded before.
+    pub async fn record_input(&self, id: RunId, input: &Input) -> Result<()> {
+        rows::record_input(self.db.pool(), id, None, input).await
+    }
+
+    /// Records `input` as what run `id` was given as the stage of `visit`
+    /// started, in place of any it recorded before.
+    pub async fn record_stage_input(&self, id: RunId, visit: Visit, input: &Input) -> Result<()> {
+        rows::record_input(self.db.pool(), id, Some(visit), input).await
+    }
+
+    /// The input run `id` recorded as the stage of `visit` started, `None`
+    /// when it recorded none.
+    pub async fn read_stage_input(&self, id: RunId, visit: Visit) -> Result<Option<Input>> {
+        rows::read_stage_input(self.db.pool(), id, visit).await
     }
 
     /// A record that does not read is logged and taken as missing.

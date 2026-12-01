@@ -13,7 +13,7 @@ use tracing::{error, info, warn};
 
 use crate::api::{FailedRunAct, Publish, Served};
 use crate::benchmark_runs::plan::Gate;
-use crate::benchmark_runs::runner::BenchmarkRunsRunner;
+use crate::benchmark_runs::runner::{BenchmarkRunsRunner, RepositoryFiles};
 use crate::benchmarks::BenchmarkRuns;
 use crate::board::{self, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
@@ -51,7 +51,7 @@ use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
 use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
 use crate::webhook::{Pending, Subject};
 use crate::winding_up::WindingUp;
-use crate::work_settings::{Environments, SessionWork};
+use crate::work_settings::{Environments, ScorerSettings, SessionWork};
 use tokio::task::JoinSet;
 
 #[derive(Clone, Debug)]
@@ -77,11 +77,17 @@ pub struct FactoryConfig {
     pub bash: PathBuf,
     /// The operator's settings for sessions.
     pub work: SessionWork,
+    /// The operator's `scorer` mapping: the session settings of a scorer.
+    pub scorer: Arc<ScorerSettings>,
     /// What sessions are given of Linewright's environment.
     pub environments: Environments,
     /// What the sessions of benchmark runs' trials and scorers are given of
     /// it, their `gh` reaching GitHub through a gate.
     pub trial_environments: Environments,
+    /// Linewright's environment, of which a trial's or a scorer's sessions
+    /// are given what their settings let through, their `gh` reaching
+    /// GitHub through a gate.
+    pub trial_linewright_env: LinewrightEnv,
     /// `None` follows the repository's settings.
     pub merge_method: Option<MergeMethod>,
     pub work_dir: PathBuf,
@@ -392,10 +398,15 @@ impl Factory {
         let usage_limit = UsageLimitWaits::default();
         let benchmark_runs = BenchmarkRunsRunner::new(
             BenchmarkRuns::new(config.database.clone()),
+            RepositoryFiles {
+                store: store.clone(),
+                default_branch: settings.default_branch.clone(),
+            },
             clock.clone(),
             harness.clone(),
             FactoryConfig {
                 environments: config.trial_environments.clone(),
+                linewright_env: config.trial_linewright_env.clone(),
                 ..config.clone()
             },
             config.max_trials,
@@ -449,6 +460,9 @@ impl Factory {
             repo: settings.clone(),
             required_label: config.require_label.clone(),
             sessions_dir: config.work_dir.join(crate::runs::SESSIONS),
+            records_input: true,
+            configuration: None,
+            only: None,
         };
         let schedules = runs.schedules().await?;
         let pipeline = Pipelines {
@@ -885,35 +899,38 @@ impl Factory {
 
     fn served(&self, next_poll: Timestamp) -> Option<Served> {
         let kept = self.kept.as_ref()?;
-        Some(Served::new(
-            View {
-                polls: Polls {
-                    last: kept.taken_at,
-                    next: next_poll,
+        Some(
+            Served::new(
+                View {
+                    polls: Polls {
+                        last: kept.taken_at,
+                        next: next_poll,
+                    },
+                    memory: self.memory.clone(),
+                    unusable: self
+                        .pipeline
+                        .problems
+                        .iter()
+                        .map(repo_files::unusable)
+                        .collect(),
+                    work: Work {
+                        items: self.board_items.clone(),
+                        waiting: self.waiting(),
+                        holds: self.holds(),
+                        linewright: self.linewright.clone(),
+                        default_branch: self.settings.default_branch.clone(),
+                        require_label: self.pipeline.require_label.clone(),
+                        done_window: self.done_window,
+                    },
                 },
-                memory: self.memory.clone(),
-                unusable: self
-                    .pipeline
-                    .problems
-                    .iter()
-                    .map(repo_files::unusable)
-                    .collect(),
-                work: Work {
-                    items: self.board_items.clone(),
-                    waiting: self.waiting(),
-                    holds: self.holds(),
-                    linewright: self.linewright.clone(),
-                    default_branch: self.settings.default_branch.clone(),
-                    require_label: self.pipeline.require_label.clone(),
-                    done_window: self.done_window,
-                },
-            },
-            self.store.clone(),
-            self.secrets.redaction().clone(),
-            self.work
-                .for_session(&kept.repo.settings, &Environments::default())
-                .chosen(),
-        ))
+                self.store.clone(),
+                self.secrets.redaction().clone(),
+                self.work
+                    .for_session(&kept.repo.settings, &Environments::default())
+                    .chosen(),
+            )
+            .with_files(self.pipeline.files.clone()),
+        )
     }
 
     /// The `setup` table as `repo` gives it.
@@ -1339,6 +1356,22 @@ impl Pipelines {
             event = EventName::of(&start.event.json).map_or("schedule", EventName::name),
             "a run starts"
         );
+        let state = RunState {
+            id,
+            entry: start.entry,
+            item: start.item,
+            pull: start.pull,
+            at: At::Acting(After::Entry),
+            failed: false,
+        };
+        run::record_input(
+            &self.shell,
+            &state,
+            branch.as_deref(),
+            &start.event.json,
+            run::InputAt::Start,
+        )
+        .await;
         let store = &self.shell.sessions.store;
         if let Some(item) = start.item {
             if let Err(error) = store.assign(item).await {
@@ -1348,14 +1381,6 @@ impl Pipelines {
                 warn!(run = %id, error = format!("{error:#}"), "removing `ready-for-human`");
             }
         }
-        let state = RunState {
-            id,
-            entry: start.entry,
-            item: start.item,
-            pull: start.pull,
-            at: At::Acting(After::Entry),
-            failed: false,
-        };
         self.in_flight.insert(id, state.clone());
         self.spawn(run::Begun {
             state,

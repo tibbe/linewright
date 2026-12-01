@@ -79,8 +79,8 @@ impl TrialShown<'_> {
         }
     }
 
-    /// The status it shows as: a run not done or handed back shows as its
-    /// outcome does, and the other causes of no score as failed.
+    /// The status it shows as: a run that failed or was cancelled shows as
+    /// its outcome does, and the other causes of no score as failed.
     pub fn status(&self) -> Status {
         match self {
             TrialShown::Cancelled => Status::Cancelled,
@@ -160,7 +160,7 @@ mod tests {
                 }),
             ),
             (
-                "its run ended, but not done or handed back",
+                "its run failed or was cancelled",
                 BenchmarkRunState::Open,
                 unscored(NoScore::Outcome(ended("failed"))),
             ),
@@ -194,10 +194,10 @@ mod tests {
                 TrialState::Scoring { run: ended("done") },
             ),
             (
-                "its run ended done or handed back",
+                "its run ended done or came to a wait",
                 BenchmarkRunState::Open,
                 TrialState::Ran {
-                    run: ended("handed-back"),
+                    run: ended("waiting"),
                 },
             ),
             (
@@ -227,7 +227,7 @@ mod tests {
                 ),
                 ("its build failed", ("no score", Status::Failed)),
                 (
-                    "its run ended, but not done or handed back",
+                    "its run failed or was cancelled",
                     ("no score", Status::Failed)
                 ),
                 ("its scorer made no score", ("no score", Status::Failed)),
@@ -236,7 +236,7 @@ mod tests {
                 ("its score has a leak", ("leak", Status::Failed)),
                 ("its scorer is running", ("scoring", Status::InFlight)),
                 (
-                    "its run ended done or handed back",
+                    "its run ended done or came to a wait",
                     ("waiting", Status::Paused)
                 ),
                 (

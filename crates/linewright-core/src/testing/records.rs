@@ -251,6 +251,22 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     pool.close().await;
 }
 
+/// Keeps `input` as the input that the run `id`, kept in the database of
+/// `work_dir`, recorded as the stage of its visit `visit` started.
+pub async fn keep_stage_input(work_dir: &Path, id: &str, visit: u32, input: &serde_json::Value) {
+    let id: crate::runs::RunId = id.parse().unwrap_or_else(|e| panic!("the run {id}: {e}"));
+    let input = input.to_string();
+    let pool = back_door(work_dir).await;
+    sqlx::query("INSERT OR REPLACE INTO run_stage_inputs (run, visit, input) VALUES (?, ?, ?)")
+        .bind(i64::try_from(id.get()).unwrap())
+        .bind(i64::from(visit))
+        .bind(input)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a stage's input: {e}"));
+    pool.close().await;
+}
+
 /// Keeps `input` as the input the run `id`, kept in the database of
 /// `work_dir`, recorded.
 pub async fn keep_input(work_dir: &Path, id: &str, input: &serde_json::Value) {
@@ -266,8 +282,19 @@ pub async fn keep_input(work_dir: &Path, id: &str, input: &serde_json::Value) {
     pool.close().await;
 }
 
-/// The input a run started at `start` records when it is given `items` and
-/// `branches`, read from `store` as it holds them now, through
+/// The event that the runs that [`recorded_input`] records were started by:
+/// `ready-for-agent` added to their item by `maintainer`.
+pub fn labeled_event() -> serde_json::Value {
+    serde_json::json!({
+        "event": "workitem.labeled",
+        "label": "ready-for-agent",
+        "actor": "maintainer",
+    })
+}
+
+/// The input a run started at `start` by [`labeled_event`] records when it
+/// is given `items` and `branches`, read from `store` as it holds them now,
+/// through
 /// [`Store::record_items`], [`Store::heads`] and
 /// [`Store::record_properties`], with the current
 /// [`API_VERSION`](crate::store::API_VERSION). Of `branches`, only those
@@ -300,6 +327,8 @@ pub async fn recorded_input(
                 .await
                 .unwrap_or_else(|e| read("properties", e)),
         ),
+        event: Some(labeled_event()),
+        session: None,
     }
 }
 
@@ -459,6 +488,7 @@ pub async fn keep_benchmark_run(work_dir: &Path, run: &KeptBenchmarkRun<'_>) {
         assert!(from.is_dir(), "the task {task} has no directory to copy");
         copy_dir(&from, &tasks.join(task.to_string()));
     }
+    std::fs::create_dir_all(kept.join("pipeline")).unwrap();
     let configurations = kept.join("configurations");
     std::fs::create_dir_all(configurations.join("1")).unwrap();
     for (id, (_, files)) in (2..).zip(run.configurations) {
@@ -611,6 +641,7 @@ pub async fn keep_task_dir(
     let files = [
         ("task.json", pretty_json("task", &task)),
         ("items.json", pretty_json("items", &input.items)),
+        ("event.json", pretty_json("event", &input.event)),
         (
             "properties.json",
             pretty_json("properties", &input.properties),
@@ -651,13 +682,13 @@ pub fn keep_task_facts(
     }
 }
 
-/// The `task.json` that a capture of the run `run` of `stage` on `item`
+/// The `task.json` that a capture of the stage `stage` of the run `run` on `item`
 /// leaves, had it started at `start`, with the current
 /// [`API_VERSION`](crate::store::API_VERSION).
 fn task_file(run: &str, stage: &str, item: Number, start: &serde_json::Value) -> serde_json::Value {
     let run: crate::runs::RunId = run.parse().unwrap_or_else(|e| panic!("the run {run}: {e}"));
     serde_json::json!({
-        "stage": stage,
+        "target": { "stage": stage },
         "item": item,
         "start": start,
         "run": run,

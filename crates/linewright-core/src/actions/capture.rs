@@ -8,10 +8,9 @@ use crate::access::{Act, Holder, Permit, Read};
 use crate::api::Sources;
 use crate::benchmarks::KeptTask;
 use crate::name::Name;
+use crate::pipeline::StageName;
 use crate::runs::RunId;
-use crate::task::{
-    self, BenchmarkChoice, CapturableRun, CaptureError, Criteria, Refusal, TaskStage,
-};
+use crate::task::{self, BenchmarkChoice, CapturableRun, CaptureError, Criteria, Refusal, Target};
 
 /// Run `run`, if it can be captured, or why not.
 pub async fn capturable_run(
@@ -22,45 +21,46 @@ pub async fn capturable_run(
     task::capturable_run(&sources.runs, run).await
 }
 
-/// The stage of run `run` that a capture takes, `None` for a run that
-/// cannot be captured or does not exist.
+/// The agent stages that run `run` went through, in the order it first came
+/// to each, `None` for a run that does not exist.
 ///
 /// # Errors
 ///
 /// When the run's record cannot be read.
-pub async fn run_stage(
+pub async fn stages_of_run(
     _: &Permit<Read>,
     sources: &Sources,
     run: RunId,
-) -> anyhow::Result<Option<TaskStage>> {
+) -> anyhow::Result<Option<Vec<StageName>>> {
     Ok(sources
         .runs
         .get(run)
         .await?
         .as_ref()
-        .and_then(task::capturable_stage)
-        .map(|(stage, _)| stage))
+        .map(task::stages_gone_through))
 }
 
-/// The runs of `stage` that can be captured, latest first. Runs that do not
-/// read are logged and left out.
-pub async fn capturable_runs(_: &Permit<Read>, sources: &Sources, stage: TaskStage) -> Vec<RunId> {
-    let recorded = match sources.runs.read().await {
+/// The runs that can be captured into the benchmark `benchmark`, whose
+/// target is `target`, latest first. Runs that do not read are logged and
+/// left out.
+pub async fn capturable_runs(
+    _: &Permit<Read>,
+    sources: &Sources,
+    target: &Target,
+    benchmark: &Name,
+) -> Vec<RunId> {
+    let mut recorded = match sources.runs.read().await {
         Ok(recorded) => recorded,
         Err(e) => {
             warn!(error = format!("{e:#}"), "reading the runs failed");
             return vec![];
         }
     };
-    let mut of_stage: Vec<_> = recorded
-        .into_iter()
-        .filter(|run| task::capturable_stage(run).is_some_and(|(of, _)| of == stage))
-        .collect();
-    of_stage.sort_by_key(|run| std::cmp::Reverse(run.started_at));
+    recorded.sort_by_key(|run| std::cmp::Reverse(run.started_at));
     let mut runs = vec![];
-    for id in of_stage.into_iter().map(|run| run.id) {
-        match task::capturable_run(&sources.runs, &id).await {
-            Ok(_) => runs.push(id),
+    for id in recorded.into_iter().map(|run| run.id) {
+        match task::capturable_for(&sources.runs, id, target, benchmark).await {
+            Ok(()) => runs.push(id),
             Err(e) if e.refusal() == Refusal::Failed => {
                 warn!(run = %id, error = e.why(), "reading whether a run can be captured failed");
             }
@@ -76,6 +76,10 @@ pub enum AddTaskError {
     /// `serve` has not polled yet.
     #[error("Linewright can't capture a run before its first poll.")]
     NotPolled,
+    /// A new benchmark of a stage that is no agent stage of the pipeline
+    /// that `serve` last could use.
+    #[error("The pipeline has no agent stage named {0}.")]
+    NoSuchStage(StageName),
     /// The capture was refused or failed for `error`, as `why` says of it,
     /// redacted.
     #[error("{why}")]
@@ -96,8 +100,7 @@ impl AddTaskError {
                 stage,
                 benchmark,
             } => format!(
-                "Run {run} is of {stage}, and {} holds tasks of {}.",
-                benchmark.name, benchmark.stage
+                "Run {run} did not go through {stage}, and {benchmark} holds tasks of {stage}."
             ),
             CaptureError::NoInput(run) => format!("Run {run} recorded no input."),
             CaptureError::Lacks { run, part } => {
@@ -105,9 +108,7 @@ impl AddTaskError {
             }
             CaptureError::NoSuchRun(run) => no_such_run(run),
             CaptureError::BenchmarkTaken(name) => benchmark_taken(name),
-            CaptureError::NotCapturable { .. }
-            | CaptureError::NoSuchBenchmark(_)
-            | CaptureError::Failed(_) => why.clone(),
+            CaptureError::NoSuchBenchmark(_) | CaptureError::Failed(_) => why.clone(),
         }
     }
 }
@@ -123,7 +124,8 @@ pub fn no_such_run(run: &impl std::fmt::Display) -> String {
 /// # Errors
 ///
 /// Before `serve`'s first poll, and as [`task::capturable`] and
-/// [`task::capture`].
+/// [`task::capture`], and, into a new benchmark of a stage, as
+/// [`super::create_benchmark`] refuses that stage.
 pub async fn add_task(
     permit: &Permit<Act, impl Holder>,
     sources: &Sources,
@@ -143,6 +145,21 @@ pub async fn add_task(
         );
         return Err(refused);
     };
+    if let BenchmarkChoice::New {
+        target: Target::Stage(stage),
+        ..
+    } = choice
+        && !super::benchmarks::stages_served(sources).contains(stage)
+    {
+        let refused = AddTaskError::NoSuchStage(stage.clone());
+        logged(
+            permit.holder(),
+            Action::AddTask,
+            &changed,
+            Ended::Refused(&refused),
+        );
+        return Err(refused);
+    }
     let benchmarks = benchmarks(sources);
     let captured = match task::capturable(&sources.runs, &benchmarks, run, name, choice).await {
         Ok(capturable) => task::capture(served.store(), capturable, criteria, &benchmarks).await,

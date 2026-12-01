@@ -77,7 +77,12 @@ impl TaskView {
                     title,
                     started_at,
                 } => ItemAndStart::Read {
-                    item: html::rendered(&InlineItem::of(*item, title, repo)),
+                    item: match (item, title) {
+                        (Some(item), Some(title)) => {
+                            html::rendered(&InlineItem::of(*item, title, repo))
+                        }
+                        _ => absent(),
+                    },
                     started: html::time(*started_at),
                 },
                 TaskFactsScreen::Unreadable { facts_unreadable } => {
@@ -163,11 +168,11 @@ struct QuestionRegion<'a> {
 }
 
 /// The page of `task`: under its benchmark, its heading its name with its
-/// stage under it, and "Edit" then "Remove" among the screen's buttons.
+/// target under it, and "Edit" then "Remove" among the screen's buttons.
 fn page(task: &TaskScreen, navigation: Navigation) -> Page {
     let heading = Heading {
         icon: Some(CardIcon::Beaker),
-        line: Some(html::escape(&task.benchmark.stage.to_string())),
+        line: Some(html::escape(&task.benchmark.target.to_string())),
         ..Heading::named(task.task.name.as_str())
     };
     Page::new(

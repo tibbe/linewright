@@ -31,8 +31,9 @@ use sqlx::SqliteConnection;
 
 use crate::database::Database;
 use crate::name::{self, Name};
+use crate::pipeline::StageName;
 use crate::runs::RunId;
-use crate::task::{self, CaptureError, CapturedFrom, Criteria, TaskFacts, TaskRefusal, TaskStage};
+use crate::task::{self, CaptureError, CapturedFrom, Criteria, Target, TaskFacts, TaskRefusal};
 
 /// An ID that Linewright gives: a positive number, the next of its counter.
 macro_rules! given_id {
@@ -113,12 +114,12 @@ given_id!(
     "a task's"
 );
 
-/// A named set of tasks of one stage.
+/// A named set of tasks of one target.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 pub struct Benchmark {
     pub id: BenchmarkId,
     pub name: Name,
-    pub stage: TaskStage,
+    pub target: Target,
 }
 
 /// The benchmark a capture puts its task into, resolved: one there is, or one
@@ -126,7 +127,7 @@ pub struct Benchmark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChosenBenchmark {
     Existing(Benchmark),
-    New { name: Name, stage: TaskStage },
+    New { name: Name, target: Target },
 }
 
 impl ChosenBenchmark {
@@ -137,10 +138,10 @@ impl ChosenBenchmark {
         }
     }
 
-    pub fn stage(&self) -> TaskStage {
+    pub fn target(&self) -> &Target {
         match self {
-            ChosenBenchmark::Existing(benchmark) => benchmark.stage,
-            ChosenBenchmark::New { stage, .. } => *stage,
+            ChosenBenchmark::Existing(benchmark) => &benchmark.target,
+            ChosenBenchmark::New { target, .. } => target,
         }
     }
 }
@@ -182,7 +183,7 @@ pub struct TaskShown {
     pub benchmark: Benchmark,
     /// The run it was captured from.
     pub run: CapturedFrom,
-    /// Its stage, item and start, or why they do not read.
+    /// Its target, item and start, or why they do not read.
     pub facts: Result<TaskFacts, TaskRefusal>,
     /// Its criteria, or why they do not read.
     pub criteria: Result<Criteria, TaskRefusal>,
@@ -312,9 +313,9 @@ impl Benchmarks {
         self.tasks_dir().join(id.to_string())
     }
 
-    /// Makes the benchmark `name` of `stage`, with the next benchmark's ID,
+    /// Makes the benchmark `name` of `target`, with the next benchmark's ID,
     /// refused when a benchmark has the name.
-    pub async fn make(&self, name: &Name, stage: TaskStage) -> Result<Benchmark, MakeError> {
+    pub async fn make(&self, name: &Name, target: &Target) -> Result<Benchmark, MakeError> {
         let making = || format!("making the benchmark {name}");
         let mut tx = self
             .db
@@ -322,7 +323,7 @@ impl Benchmarks {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .with_context(making)?;
-        let benchmark = insert_benchmark(&mut tx, name, stage).await?;
+        let benchmark = insert_benchmark(&mut tx, name, target).await?;
         tx.commit().await.with_context(making)?;
         Ok(benchmark)
     }
@@ -342,7 +343,7 @@ impl Benchmarks {
     /// Every benchmark, in the order of their names by the Unicode Collation
     /// Algorithm, with how many tasks it holds.
     pub async fn list(&self) -> Result<Vec<BenchmarkListed>> {
-        let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        let rows: Vec<(i64, String, Option<String>, i64)> = sqlx::query_as(
             "SELECT benchmarks.id, benchmarks.name, benchmarks.stage, COUNT(tasks.id)
              FROM benchmarks
              LEFT JOIN tasks ON tasks.benchmark = benchmarks.id
@@ -355,7 +356,7 @@ impl Benchmarks {
             .into_iter()
             .map(|(id, name, stage, tasks)| {
                 Ok(BenchmarkListed {
-                    benchmark: benchmark_of(id, &name, &stage)?,
+                    benchmark: benchmark_of(id, &name, stage.as_deref())?,
                     tasks: usize::try_from(tasks).context(READING)?,
                 })
             })
@@ -372,13 +373,13 @@ impl Benchmarks {
 
     /// The benchmark named `name`, if there is one.
     pub async fn named(&self, name: &Name) -> Result<Option<Benchmark>> {
-        let row: Option<(i64, String)> =
+        let row: Option<(i64, Option<String>)> =
             sqlx::query_as("SELECT id, stage FROM benchmarks WHERE name = ?")
                 .bind(name.as_str())
                 .fetch_optional(self.db.pool())
                 .await
                 .context(READING)?;
-        row.map(|(id, stage)| benchmark_of(id, name.as_str(), &stage))
+        row.map(|(id, stage)| benchmark_of(id, name.as_str(), stage.as_deref()))
             .transpose()
     }
 
@@ -419,7 +420,7 @@ impl Benchmarks {
     /// The task `id` with its benchmark, and what its directory gives of it
     /// now; `None` when there is no such task, such as once it is removed.
     pub async fn task(&self, id: TaskId) -> Result<Option<TaskShown>> {
-        let row: Option<(String, String, i64, String, String)> = sqlx::query_as(
+        let row: Option<(String, String, i64, String, Option<String>)> = sqlx::query_as(
             "SELECT tasks.name, tasks.run, benchmarks.id, benchmarks.name, benchmarks.stage
              FROM tasks JOIN benchmarks ON benchmarks.id = tasks.benchmark
              WHERE tasks.id = ?",
@@ -435,7 +436,7 @@ impl Benchmarks {
         Ok(Some(TaskShown {
             id,
             name: Name::parse(&name).context(READING)?,
-            benchmark: benchmark_of(benchmark, &benchmark_name, &stage)?,
+            benchmark: benchmark_of(benchmark, &benchmark_name, stage.as_deref())?,
             run: run.parse().map_err(anyhow::Error::msg).context(READING)?,
             facts: task::read_facts(&dir),
             criteria: task::read_criteria(&dir),
@@ -639,8 +640,8 @@ impl Benchmarks {
             .context(keeping.clone())?;
         let benchmark = match chosen {
             ChosenBenchmark::Existing(benchmark) => benchmark.clone(),
-            ChosenBenchmark::New { name: new, stage } => {
-                match insert_benchmark(&mut tx, new, *stage).await {
+            ChosenBenchmark::New { name: new, target } => {
+                match insert_benchmark(&mut tx, new, target).await {
                     Ok(benchmark) => benchmark,
                     Err(MakeError::Taken(taken)) => {
                         return Err(CaptureError::BenchmarkTaken(taken));
@@ -726,12 +727,12 @@ async fn next_task_id(conn: &mut SqliteConnection, tasks_dir: &Path) -> Result<T
     TaskId::from_row(next)
 }
 
-/// Inserts the row of the benchmark `name` of `stage` with `conn`, with the
+/// Inserts the row of the benchmark `name` of `target` with `conn`, with the
 /// next benchmark's ID, refused when a benchmark has its name.
 async fn insert_benchmark(
     conn: &mut SqliteConnection,
     name: &Name,
-    stage: TaskStage,
+    target: &Target,
 ) -> Result<Benchmark, MakeError> {
     let making = || format!("making the benchmark {name}");
     let id: i64 =
@@ -742,14 +743,14 @@ async fn insert_benchmark(
     let inserted = sqlx::query("INSERT INTO benchmarks (id, name, stage) VALUES (?, ?, ?)")
         .bind(id)
         .bind(name.as_str())
-        .bind(stage.name())
+        .bind(target.stage().map(StageName::as_str))
         .execute(&mut *conn)
         .await;
     match inserted {
         Ok(_) => Ok(Benchmark {
             id: BenchmarkId::from_row(id)?,
             name: name.clone(),
-            stage,
+            target: target.clone(),
         }),
         Err(e) if unique_violation(&e) => Err(MakeError::Taken(name.clone())),
         Err(e) => Err(anyhow::Error::from(e).context(making()).into()),
@@ -758,24 +759,32 @@ async fn insert_benchmark(
 
 /// The benchmark `id`, if there is one.
 async fn find_benchmark(conn: &mut SqliteConnection, id: BenchmarkId) -> Result<Option<Benchmark>> {
-    let row: Option<(String, String)> =
+    let row: Option<(String, Option<String>)> =
         sqlx::query_as("SELECT name, stage FROM benchmarks WHERE id = ?")
             .bind(id.row())
             .fetch_optional(&mut *conn)
             .await
             .context(READING)?;
-    row.map(|(name, stage)| benchmark_of(id.row(), &name, &stage))
+    row.map(|(name, stage)| benchmark_of(id.row(), &name, stage.as_deref()))
         .transpose()
 }
 
 const READING: &str = "reading the benchmarks";
 
-/// The benchmark a row holds.
-fn benchmark_of(id: i64, name: &str, stage: &str) -> Result<Benchmark> {
+/// The benchmark a row holds: of its stage, or of the whole pipeline
+/// without one.
+fn benchmark_of(id: i64, name: &str, stage: Option<&str>) -> Result<Benchmark> {
     Ok(Benchmark {
         id: BenchmarkId::from_row(id).context(READING)?,
         name: Name::parse(name).context(READING)?,
-        stage: stage.parse().map_err(anyhow::Error::msg).context(READING)?,
+        target: match stage {
+            None => Target::Pipeline,
+            Some(stage) => Target::Stage(
+                StageName::parse(stage)
+                    .map_err(anyhow::Error::msg)
+                    .context(READING)?,
+            ),
+        },
     })
 }
 
@@ -808,7 +817,9 @@ pub fn render_benchmarks(answer: &BenchmarksAnswer) -> String {
         let _ = writeln!(
             text,
             "{} ({}): {}, {tasks}",
-            listed.benchmark.id, listed.benchmark.name, listed.benchmark.stage
+            listed.benchmark.id,
+            listed.benchmark.name,
+            listed.benchmark.target.in_text()
         );
     }
     text
@@ -847,7 +858,7 @@ impl CriteriaAnswer {
     pub fn of(criteria: &Result<Criteria, TaskRefusal>) -> CriteriaAnswer {
         match criteria {
             Ok(criteria) => CriteriaAnswer::Criteria(criteria.as_str().to_string()),
-            Err(refused) => CriteriaAnswer::Unreadable(refused.why.clone()),
+            Err(refused) => CriteriaAnswer::Unreadable(refused.why()),
         }
     }
 }
@@ -885,8 +896,10 @@ impl BenchmarkAnswer {
 /// run, latest first.
 pub fn render_benchmark(answer: &BenchmarkAnswer) -> String {
     let mut text = format!(
-        "benchmark: {} ({})\nstage: {}\n",
-        answer.benchmark.id, answer.benchmark.name, answer.benchmark.stage
+        "benchmark: {} ({})\ntarget: {}\n",
+        answer.benchmark.id,
+        answer.benchmark.name,
+        answer.benchmark.target.in_text()
     );
     if answer.tasks.is_empty() {
         text.push_str("tasks: none\n");

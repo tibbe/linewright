@@ -6,7 +6,7 @@ use super::world::World;
 use crate::benchmarks::Benchmarks;
 use crate::domain::Number;
 use crate::name::Name;
-use crate::task::{self, BenchmarkChoice, Criteria, Task};
+use crate::task::{self, BenchmarkChoice, Criteria, Target, Task};
 
 /// A triage run on an issue that an earlier release recorded in `world`,
 /// captured as a task: the issue and the task's directory.
@@ -29,7 +29,10 @@ pub async fn task(world: &World, run: &str) -> PathBuf {
     let runs = runs_in(&work).await;
     let benchmarks = Benchmarks::new(runs.database().clone());
     let name = Name::parse(run).unwrap_or_else(|e| panic!("naming {run}: {e}"));
-    let benchmark = BenchmarkChoice::New(name.clone());
+    let benchmark = BenchmarkChoice::New {
+        name: name.clone(),
+        target: Target::Stage("triage".parse().unwrap()),
+    };
     let capturable = task::capturable(&runs, &benchmarks, &id, &name, &benchmark)
         .await
         .unwrap_or_else(|e| panic!("capturing {run}: {e}"));

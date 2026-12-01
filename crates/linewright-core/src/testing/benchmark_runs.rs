@@ -7,8 +7,9 @@ use serde_json::json;
 use crate::benchmarks::{BenchmarkRunId, BenchmarkRunRecord, BenchmarkRuns, Benchmarks};
 use crate::factory::Factory;
 use crate::name::Name;
+use crate::pipeline::FilesRead;
 use crate::runs::RunId;
-use crate::task::{self, BenchmarkChoice, Criteria};
+use crate::task::{self, BenchmarkChoice, Criteria, Target};
 use crate::testing::{Answer, REPO, Serving, World, at, runs_in};
 use crate::trial::Configuration;
 use crate::webhook::Pending;
@@ -50,7 +51,10 @@ pub async fn with_benchmark(max_trials: usize) -> (World, tempfile::TempDir) {
     }
     let runs = runs_in(&repo).await;
     let benchmarks = Benchmarks::new(runs.database().clone());
-    let mut choice = BenchmarkChoice::New("triage".parse().unwrap());
+    let mut choice = BenchmarkChoice::New {
+        name: "triage".parse().unwrap(),
+        target: Target::Stage("triage".parse().unwrap()),
+    };
     for (id, (task, issue)) in (1..).zip(issues) {
         let run = RunId::new(id).unwrap();
         let name: Name = task.parse().unwrap();
@@ -79,6 +83,7 @@ pub async fn launch(
         .launch(
             "1".parse().unwrap(),
             configurations,
+            Some(&FilesRead::new([])),
             NonZeroU32::new(repetitions).unwrap(),
             at("2026-11-17T12:00:00Z"),
         )
