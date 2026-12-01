@@ -1408,6 +1408,7 @@ mod tests {
                 leaks: 0,
                 unscored: 0,
             },
+            cost_by_stage: Vec::new(),
             tasks: Vec::new(),
         }
     }

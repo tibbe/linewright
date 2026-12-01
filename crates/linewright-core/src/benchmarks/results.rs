@@ -1,6 +1,7 @@
 //! A benchmark run's results: figures of the trials that have ended, worked out
 //! on each read.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
@@ -32,6 +33,9 @@ pub struct Results {
     /// The cost of all its trials and its scorers, in US dollars, and how
     /// many of its trials that have ended have none.
     pub cost: Total,
+    /// Each agent stage that a trial of it went through, in the order of
+    /// the pipeline file.
+    pub stages: Vec<String>,
 }
 
 /// A configuration's figures.
@@ -44,8 +48,28 @@ pub struct ConfigurationResults {
     pub pass_rate: Option<f64>,
     #[serde(flatten)]
     pub figures: Figures,
+    /// Each agent stage that its trials went through, in the order of
+    /// [`Results::stages`].
+    pub cost_by_stage: Vec<StageCost>,
     /// For each task, in the benchmark run's order.
     pub tasks: Vec<TaskResults>,
+}
+
+impl ConfigurationResults {
+    /// What `stage` cost in its trials, if they went through it.
+    pub fn cost_of(&self, stage: &str) -> Option<&StageCost> {
+        self.cost_by_stage.iter().find(|cost| cost.stage == stage)
+    }
+}
+
+/// What an agent stage cost in a configuration's trials that went through
+/// it.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct StageCost {
+    pub stage: String,
+    /// The mean in US dollars over the trials that have its cost; `None`
+    /// when none has.
+    pub mean: Option<f64>,
 }
 
 /// The figures of a configuration's trials, or of its trials of a task.
@@ -169,6 +193,13 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
         .map(|tally| tally.ended)
         .sum::<usize>()
         + stopped.count();
+    let stages = in_one_order(
+        record
+            .trials
+            .values()
+            .filter_map(TrialState::run)
+            .map(|run| run.stages.iter().map(|stage| stage.stage.as_str())),
+    );
     let configurations: Vec<ConfigurationResults> = record
         .configurations
         .iter()
@@ -181,6 +212,16 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
                 name: name.clone(),
                 pass_rate: share(all.pass, all.of),
                 figures: all.figures(),
+                cost_by_stage: stages
+                    .iter()
+                    .filter_map(|stage| {
+                        let sum = all.stages.get(stage)?;
+                        Some(StageCost {
+                            stage: stage.clone(),
+                            mean: sum.mean().mean,
+                        })
+                    })
+                    .collect(),
                 tasks: record
                     .tasks
                     .iter()
@@ -205,8 +246,15 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
                 let cost = &configuration.figures.cost;
                 (total + cost.total, none + cost.none)
             });
+    let stages = stages
+        .into_iter()
+        .filter(|stage| {
+            configurations
+                .iter()
+                .any(|configuration| configuration.cost_of(stage).is_some())
+        })
+        .collect();
     Results {
-        configurations,
         cost: Total {
             total: trials_cost + stopped.total + scorers.total,
             none: without_cost + stopped.none,
@@ -217,7 +265,38 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
         },
         trials_ended,
         all: record.trials.len(),
+        configurations,
+        stages,
     }
+}
+
+/// The names of `lists` in one order that keeps the order of each list:
+/// each name not yet placed goes after the one before it in its list, or
+/// before the first one after it that is placed.
+fn in_one_order<'a>(lists: impl Iterator<Item = impl Iterator<Item = &'a str>>) -> Vec<String> {
+    let mut order: Vec<String> = Vec::new();
+    for list in lists {
+        let list: Vec<&str> = list.collect();
+        let mut after: Option<usize> = None;
+        for (place, name) in list.iter().enumerate() {
+            if let Some(at) = order.iter().position(|had| had == name) {
+                after = Some(at);
+                continue;
+            }
+            let at = after.map_or_else(
+                || {
+                    list[place..]
+                        .iter()
+                        .find_map(|later| order.iter().position(|had| had == later))
+                        .unwrap_or(order.len())
+                },
+                |before| before + 1,
+            );
+            order.insert(at, (*name).to_string());
+            after = Some(at);
+        }
+    }
+    order
 }
 
 /// The figures of a configuration's trials of a task as they are counted.
@@ -231,12 +310,20 @@ struct Tally {
     time: Sum,
     leaks: usize,
     unscored: usize,
+    /// Each stage's cost, by the stage's name.
+    stages: BTreeMap<String, Sum>,
 }
 
 impl Tally {
     /// Counts a trial that ended with its run's figures.
     fn trial(&mut self, trial: &TrialFigures) {
         self.ended(trial.money, trial.time);
+        for stage in &trial.stages {
+            self.stages
+                .entry(stage.stage.clone())
+                .or_default()
+                .add(stage.money.map(f64::from));
+        }
     }
 
     /// Counts a trial that ended, with its cost, if it has one, and its time.
@@ -256,6 +343,14 @@ impl Tally {
             time: self.time.and(&other.time),
             leaks: self.leaks + other.leaks,
             unscored: self.unscored + other.unscored,
+            stages: other
+                .stages
+                .iter()
+                .fold(self.stages, |mut stages, (name, sum)| {
+                    let had = stages.entry(name.clone()).or_default();
+                    *had = std::mem::take(had).and(sum);
+                    stages
+                }),
         }
     }
 
@@ -270,7 +365,7 @@ impl Tally {
 }
 
 /// A figure's sum as the trials are counted.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Sum {
     total: f64,
     counted: usize,
@@ -340,6 +435,7 @@ mod tests {
     use crate::pipeline::StageName;
     use crate::runs::{Ending, OutcomeName};
     use crate::task::Target;
+    use crate::trial::StageSpent;
 
     /// A benchmark run on the tasks `tasks` under `as-is` and `configurations`,
     /// with `trials` and every other trial pending.
@@ -433,6 +529,95 @@ mod tests {
         assert!(
             (figure - expected).abs() < 1e-9,
             "{figure} is not {expected}"
+        );
+    }
+
+    /// A trial that ran through `stages`, each with its cost if it has one.
+    fn through(stages: &[(&str, Option<f64>)]) -> TrialState {
+        TrialState::Ran {
+            run: TrialFigures {
+                stages: stages
+                    .iter()
+                    .map(|(stage, money)| StageSpent {
+                        stage: (*stage).to_string(),
+                        money: money.map(|money| Usd::new(money).unwrap()),
+                    })
+                    .collect(),
+                ..trial(None, 10)
+            },
+        }
+    }
+
+    fn by_stage(configuration: &ConfigurationResults) -> Vec<(&str, Option<f64>)> {
+        configuration
+            .cost_by_stage
+            .iter()
+            .map(|stage| {
+                (
+                    stage.stage.as_str(),
+                    stage.mean.map(|mean| (mean * 1000.0).round() / 1000.0),
+                )
+            })
+            .collect()
+    }
+
+    #[test_log::test]
+    fn each_stage_costs_the_mean_over_a_configurations_trials_that_have_its_cost_in_the_pipelines_order()
+     {
+        let record = benchmark_run(
+            &["columns", "lanes"],
+            &["terse"],
+            1,
+            vec![
+                (
+                    key(1, 0, 0),
+                    through(&[("design", Some(0.25)), ("implement", Some(0.5))]),
+                ),
+                (
+                    key(1, 1, 0),
+                    through(&[
+                        ("design", Some(0.75)),
+                        ("implement", None),
+                        ("fix-ci", Some(0.1)),
+                    ]),
+                ),
+                (
+                    key(1, 0, 1),
+                    through(&[("triage", Some(0.05)), ("design", Some(0.5))]),
+                ),
+                (
+                    key(1, 1, 1),
+                    through(&[
+                        ("design", Some(0.5)),
+                        ("implement", Some(0.5)),
+                        ("review", None),
+                    ]),
+                ),
+            ],
+        );
+
+        let results = results(&record);
+
+        assert_eq!(
+            results.stages,
+            ["triage", "design", "implement", "review", "fix-ci"]
+        );
+        assert_eq!(
+            by_stage(&results.configurations[0]),
+            [
+                ("design", Some(0.5)),
+                ("implement", Some(0.5)),
+                ("fix-ci", Some(0.1))
+            ]
+        );
+        assert_eq!(
+            by_stage(&results.configurations[1]),
+            [
+                ("triage", Some(0.05)),
+                ("design", Some(0.5)),
+                ("implement", Some(0.5)),
+                ("review", None)
+            ]
         );
     }
 

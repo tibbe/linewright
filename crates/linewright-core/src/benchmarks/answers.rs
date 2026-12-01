@@ -663,6 +663,7 @@ mod tests {
                         leaks: 1,
                         unscored: 0,
                     },
+                    cost_by_stage: vec![],
                     tasks: vec![
                         task_results(
                             "1",
@@ -688,6 +689,7 @@ mod tests {
                         leaks: 0,
                         unscored: 2,
                     },
+                    cost_by_stage: vec![],
                     tasks: vec![task_results(
                         "2",
                         "lanes",
@@ -711,6 +713,7 @@ mod tests {
                 total: 0.7,
                 none: 1,
             },
+            stages: vec![],
         }
     }
 
