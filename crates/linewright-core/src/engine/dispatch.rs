@@ -1,0 +1,365 @@
+//! Which event starts which run, which waits and why, and which runs go on.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+
+use crate::domain::{ItemKind, Number, Timestamp};
+use crate::pipeline::{Entry, Pipeline, Starter};
+use crate::runs::RunId;
+use crate::store::filters::{EventName, Facts};
+use crate::store::json::EventJson;
+
+use super::{Event, Observed, RunState};
+
+/// What the store shows of an item, as an event's start reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemObserved {
+    pub kind: ItemKind,
+    pub open: bool,
+    pub labels: Vec<String>,
+    /// The open issues that block it.
+    pub open_blockers: Vec<Number>,
+    /// For a merged pull request, the paths of the files that it changed.
+    pub changed: Vec<String>,
+}
+
+/// A hold, ranked as the variants are listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Hold {
+    Drain,
+    UsageLimit {
+        resets_at: Option<Timestamp>,
+    },
+    Environment,
+    /// The repository has never had files that Linewright could use.
+    Files,
+}
+
+impl Hold {
+    /// Whether it keeps a run from going on after a wait or a resume, and
+    /// not only from starting.
+    fn holds_going_on(self) -> bool {
+        !matches!(self, Hold::Files)
+    }
+}
+
+/// A schedule of the pipeline: the entry of `on`, from 1, with its cron
+/// expression. A changed expression is a new schedule.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScheduleKey {
+    pub entry: NonZeroU32,
+    pub schedule: String,
+}
+
+/// Each schedule's last time.
+pub type LastTimes = BTreeMap<ScheduleKey, Timestamp>;
+
+/// A run that is about to go on: at a wait that ended, or failed and asked
+/// to resume, since `at`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ready {
+    pub run: RunId,
+    pub at: Timestamp,
+}
+
+/// What a dispatch decides from.
+#[derive(Clone, Copy, Debug)]
+pub struct Dispatching<'a> {
+    pub pipeline: &'a Pipeline,
+    /// The events new since the last dispatch.
+    pub new: &'a [Event],
+    /// The events that waited after the last dispatch.
+    pub waiting: &'a [Event],
+    /// The runs in flight, and each failed run of `ready`.
+    pub runs: &'a [RunState],
+    /// The runs that are about to go on, each one of `runs`.
+    pub ready: &'a [Ready],
+    /// What the store shows of each item of an event. An event whose item
+    /// it lacks starts nothing.
+    pub observed: &'a Observed,
+    /// The holds in force.
+    pub holds: &'a [Hold],
+    /// The label that `require-label` names.
+    pub require_label: Option<&'a str>,
+    pub max_runs: usize,
+    pub schedules: &'a LastTimes,
+    pub now: Timestamp,
+}
+
+/// What a dispatch decides.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dispatched {
+    /// The runs to start, in order.
+    pub start: Vec<Start>,
+    /// The runs of `ready` that go on now, in order.
+    pub go_on: Vec<RunId>,
+    /// The runs to cancel, each at a wait, for a run of `start` on its item.
+    pub cancel: Vec<RunId>,
+    /// Every event that waits now, in the order in which they happened.
+    pub wait: Vec<Waits>,
+    /// Each schedule's last time, where it changed.
+    pub schedules: LastTimes,
+}
+
+/// A run to start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub event: Event,
+    /// The entry of `on`, from 1.
+    pub entry: NonZeroU32,
+    pub item: Option<Number>,
+    pub pull: Option<Number>,
+}
+
+/// An event that waits, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waits {
+    pub event: Event,
+    pub why: Why,
+}
+
+/// Why an event waits: the first of these, in the order listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// A working run holds its item.
+    Held(Holder),
+    /// A run that its entry started without an item is in flight.
+    Turn(Holder),
+    /// These open issues block its item.
+    Blocked(Vec<Number>),
+    /// The first hold in force, by rank.
+    Hold(Hold),
+    /// `max-runs` runs work.
+    Queued,
+}
+
+/// A run that an event waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Run(RunId),
+    /// The run of [`Dispatched::start`] at this index, from 0.
+    Started(usize),
+}
+
+/// A run as a dispatch counts it.
+struct Counted {
+    id: Holder,
+    entry: NonZeroU32,
+    item: Option<Number>,
+    pull: Option<Number>,
+    working: bool,
+}
+
+impl Counted {
+    fn holds(&self, item: Number) -> bool {
+        self.item == Some(item) || self.pull == Some(item)
+    }
+}
+
+/// What happens to the runs and events of `input`.
+pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
+    let mut out = Dispatched::default();
+    let hold_start = first_hold(input.holds.iter().copied());
+    let hold_going_on = first_hold(input.holds.iter().copied().filter(|h| h.holds_going_on()));
+
+    let mut counted: Vec<Counted> = input
+        .runs
+        .iter()
+        .filter(|run| !run.failed)
+        .map(|run| Counted {
+            id: Holder::Run(run.id),
+            entry: run.entry,
+            item: run.item,
+            pull: run.pull,
+            working: !run.waiting(),
+        })
+        .collect();
+
+    let mut readied = input.ready.to_vec();
+    readied.sort_by_key(|ready| ready.at);
+    for ready in readied {
+        let Some(run) = input.runs.iter().find(|run| run.id == ready.run) else {
+            continue;
+        };
+        let working = counted.iter().filter(|c| c.working).count();
+        let held_by_another = counted.iter().any(|c| {
+            c.id != Holder::Run(run.id)
+                && [run.item, run.pull]
+                    .into_iter()
+                    .flatten()
+                    .any(|n| c.holds(n))
+        });
+        if hold_going_on.is_some() || working >= input.max_runs || held_by_another {
+            continue;
+        }
+        out.go_on.push(run.id);
+        match counted.iter_mut().find(|c| c.id == Holder::Run(run.id)) {
+            Some(c) => c.working = true,
+            None => counted.push(Counted {
+                id: Holder::Run(run.id),
+                entry: run.entry,
+                item: run.item,
+                pull: run.pull,
+                working: true,
+            }),
+        }
+    }
+
+    let mut events: Vec<Event> = input.waiting.to_vec();
+    events.extend(input.new.iter().cloned());
+    events.extend(due(input, &mut out.schedules));
+    events.sort_by_key(|event| event.at);
+
+    for event in events {
+        let Some((entry, item)) = entry_for(input, &event) else {
+            continue;
+        };
+        let why = if let Some((n, observed)) = item {
+            let held = counted.iter().find(|c| c.holds(n));
+            if let Some(run) = held.filter(|c| c.working) {
+                Some(Why::Held(run.id))
+            } else if observed.kind == ItemKind::Issue && !observed.open_blockers.is_empty() {
+                Some(Why::Blocked(observed.open_blockers.clone()))
+            } else {
+                None
+            }
+        } else {
+            counted
+                .iter()
+                .find(|c| c.item.is_none() && c.entry == entry)
+                .map(|c| Why::Turn(c.id))
+        };
+        let why = why.or_else(|| hold_start.map(Why::Hold)).or_else(|| {
+            (counted.iter().filter(|c| c.working).count() >= input.max_runs).then_some(Why::Queued)
+        });
+        if let Some(why) = why {
+            out.wait.push(Waits { event, why });
+            continue;
+        }
+        let (number, pull) = match item {
+            Some((n, observed)) => (
+                Some(n),
+                (observed.kind == ItemKind::PullRequest).then_some(n),
+            ),
+            None => (None, None),
+        };
+        if let Some(n) = number
+            && let Some(i) = counted.iter().position(|c| c.holds(n))
+            && let Holder::Run(id) = counted.remove(i).id
+        {
+            out.cancel.push(id);
+        }
+        counted.push(Counted {
+            id: Holder::Started(out.start.len()),
+            entry,
+            item: number,
+            pull,
+            working: true,
+        });
+        out.start.push(Start {
+            event,
+            entry,
+            item: number,
+            pull,
+        });
+    }
+    out
+}
+
+fn first_hold(holds: impl Iterator<Item = Hold>) -> Option<Hold> {
+    holds.min()
+}
+
+/// The entry of `on` that `event` starts a run of, with its item, or
+/// `None` where it starts none.
+fn entry_for<'a>(
+    input: &Dispatching<'a>,
+    event: &Event,
+) -> Option<(NonZeroU32, Option<(Number, &'a ItemObserved)>)> {
+    let observed = match event.item {
+        Some(n) => Some((n, input.observed.get(&n)?)),
+        None => None,
+    };
+    let facts = observed.map_or_else(Facts::default, |(_, item)| Facts {
+        labels: &item.labels,
+        changed: &item.changed,
+    });
+    let entry = entries(input.pipeline).find_map(|(n, entry)| {
+        let fitting = match (entry.starter(), &event.json) {
+            (Starter::Schedule(schedule), EventJson::Schedule { schedule: text, .. }) => {
+                event.schedule == Some(n) && schedule.text() == text
+            }
+            (Starter::Events(filters), json) => filters.iter().any(|f| f.fits(json, facts)),
+            (Starter::Schedule(_), _) => false,
+        };
+        fitting.then_some(n)
+    })?;
+    let Some((n, item)) = observed else {
+        return Some((entry, None));
+    };
+    if !item.open && EventName::of(&event.json) != Some(EventName::PrMerged) {
+        return None;
+    }
+    if let Some(label) = input.require_label
+        && !item
+            .labels
+            .iter()
+            .any(|had| had.eq_ignore_ascii_case(label))
+    {
+        return None;
+    }
+    Some((entry, Some((n, item))))
+}
+
+fn entries(pipeline: &Pipeline) -> impl Iterator<Item = (NonZeroU32, &Entry)> {
+    (1..)
+        .zip(pipeline.on())
+        .filter_map(|(n, entry)| Some((NonZeroU32::new(n)?, entry)))
+}
+
+/// The events of the schedules that came due by `input.now`, but for one
+/// whose event still waits, each schedule's new last time put in `times`.
+fn due(input: &Dispatching<'_>, times: &mut LastTimes) -> Vec<Event> {
+    let mut events = Vec::new();
+    for (entry, on) in entries(input.pipeline) {
+        let Starter::Schedule(schedule) = on.starter() else {
+            continue;
+        };
+        let key = ScheduleKey {
+            entry,
+            schedule: schedule.text().to_string(),
+        };
+        let Some(last) = input.schedules.get(&key) else {
+            times.insert(key, input.now);
+            continue;
+        };
+        let passed = schedule
+            .cron()
+            .find_next_occurrence(last, false)
+            .is_ok_and(|next| next <= input.now);
+        if !passed {
+            continue;
+        }
+        let Ok(time) = schedule.cron().find_previous_occurrence(&input.now, true) else {
+            continue;
+        };
+        times.insert(key, time);
+        if input
+            .waiting
+            .iter()
+            .any(|event| event.schedule == Some(entry))
+        {
+            continue;
+        }
+        events.push(Event {
+            json: EventJson::Schedule {
+                schedule: schedule.text().to_string(),
+                time,
+            },
+            item: None,
+            schedule: Some(entry),
+            at: time,
+        });
+    }
+    events
+}

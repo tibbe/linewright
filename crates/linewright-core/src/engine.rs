@@ -1,0 +1,105 @@
+//! What happens next to runs: which event starts which run, and what
+//! follows each stage, decided from values alone, the clock among them.
+
+mod advance;
+mod dispatch;
+mod reason;
+#[cfg(test)]
+mod tests;
+mod wait;
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+
+pub use advance::{Advance, Happened, Mismatch, advance};
+pub use dispatch::{
+    Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
+    Waits, Why, dispatch,
+};
+pub use reason::{ActionError, ChecksLack, FailReason, MergeLack};
+pub use wait::{PullObserved, wait_outcome};
+
+use crate::domain::{Number, Timestamp};
+use crate::pipeline::{Outcome, StageName};
+use crate::runs::RunId;
+use crate::store::json::EventJson;
+
+/// Something that happened in the store, or a time of a schedule, as a
+/// run's start reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub json: EventJson,
+    /// The issue or pull request that it is about; `None` for a workflow
+    /// run and a schedule.
+    pub item: Option<Number>,
+    /// For a time of a schedule, the entry of `on`, from 1, whose schedule
+    /// it is; `None` for an event of the store.
+    pub schedule: Option<NonZeroU32>,
+    pub at: Timestamp,
+}
+
+/// A run, as far as what happens next to it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunState {
+    pub id: RunId,
+    /// The entry of the pipeline's `on` that started it, from 1.
+    pub entry: NonZeroU32,
+    pub item: Option<Number>,
+    pub pull: Option<Number>,
+    /// Where it is, or, for a failed run, where it failed.
+    pub at: At,
+    pub failed: bool,
+}
+
+impl RunState {
+    /// Whether the run is in flight at a wait.
+    pub fn waiting(&self) -> bool {
+        matches!(self.at, At::Waiting { .. })
+    }
+}
+
+/// Where a run is in its pipeline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum At {
+    /// Doing the actions that follow `After`. A run starts here, after its
+    /// entry.
+    Acting(After),
+    /// At an agent stage.
+    Working(Position),
+    /// At a wait, which fails at `deadline`.
+    Waiting {
+        position: Position,
+        deadline: Timestamp,
+    },
+}
+
+/// What a run's actions follow: the entry of `on` that started it, or an
+/// outcome of a stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum After {
+    Entry,
+    Outcome {
+        position: Position,
+        outcome: Outcome,
+    },
+}
+
+/// A stage, and the round of its loop: 1 outside a loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub stage: StageName,
+    pub round: NonZeroU32,
+}
+
+impl Position {
+    /// `stage` in the first round.
+    pub fn first(stage: StageName) -> Position {
+        Position {
+            stage,
+            round: NonZeroU32::MIN,
+        }
+    }
+}
+
+/// The observed items by number.
+pub type Observed = BTreeMap<Number, ItemObserved>;

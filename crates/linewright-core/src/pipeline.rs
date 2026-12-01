@@ -298,6 +298,10 @@ impl LoopStage {
 pub struct Outcome(String);
 
 impl Outcome {
+    pub fn new(name: impl Into<String>) -> Outcome {
+        Outcome(name.into())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
