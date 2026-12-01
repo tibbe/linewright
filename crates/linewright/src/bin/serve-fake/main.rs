@@ -15,9 +15,8 @@
 //! `.linewright/config.yaml` does not parse, so that the seed's items wait on
 //! its hold.
 //!
-//! The seed's implement run stays in flight until it is cancelled, so
-//! `SIGQUIT` stops `serve-fake`, and `SIGTERM` or `SIGINT` leaves it draining
-//! until a second signal.
+//! The seed's pipeline runs on its issue labeled `ready-for-agent` as
+//! `serve-fake` starts, through its two stages to its end.
 //!
 //! It runs `lw` and `fake-claude` from beside itself, as
 //! `cargo build --package linewright --features fake-claude` leaves them.
@@ -41,7 +40,7 @@ use linewright_core::serving::{self, Starting};
 use linewright_core::store::local::LocalStore;
 use linewright_core::winding_up::WindingUp;
 
-use linewright_core::fake_claude::scenario::{self, Scenario};
+use linewright_core::fake_claude::scenario::Scenario;
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -88,6 +87,7 @@ async fn serve() -> Result<()> {
     seed::interrupted_run(&config.work_dir.join(seed::REPO)).await?;
     seed::waited_run(&config.work_dir.join(seed::REPO)).await?;
     seed::earlier_runs(&config.work_dir.join(seed::REPO)).await?;
+    seed::seen_before(&config.work_dir.join(seed::REPO)).await?;
     seed::close_done(&store)?;
     if std::env::var_os(UNUSABLE_CONFIG).is_some() {
         seed::break_settings(&store).await?;
@@ -171,10 +171,8 @@ const UNNAMED: &str = "SERVE_FAKE_UNNAMED";
 const UNUSABLE_CONFIG: &str = "SERVE_FAKE_UNUSABLE_CONFIG";
 
 /// Serving the seed's repository from `dir` on `ui_port`, at the public URL
-/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, the
-/// sessions told they are the scorer's, as `fake-claude` takes its steps by it,
-/// and the `manager` setting naming the seed's manager unless [`UNNAMED`] is
-/// set.
+/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, and the
+/// `manager` setting naming the seed's manager unless [`UNNAMED`] is set.
 fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     let work = std::env::var_os(WORK_DIR).map_or_else(|| dir.join("work"), PathBuf::from);
     let mut text = format!(
@@ -191,11 +189,6 @@ fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     if std::env::var_os(UNNAMED).is_none() {
         writeln!(text, "manager: \"google:{}\"", seed::MANAGER)?;
     }
-    writeln!(
-        text,
-        "session-env: {{{variable}: scorer}}",
-        variable = scenario::STAGE_VARIABLE,
-    )?;
     let path = dir.join("linewright.yaml");
     std::fs::write(&path, text)?;
     let settings = Settings {

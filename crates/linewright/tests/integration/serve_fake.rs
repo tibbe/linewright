@@ -230,6 +230,21 @@ async fn serve_fake_serves_the_board_and_the_earlier_runs_over_https() {
 }
 
 #[test_log::test(tokio::test)]
+async fn serve_fake_runs_its_seeded_pipeline_on_its_labeled_issue_through_the_record() {
+    let served = Served::start().await;
+
+    let listed = served
+        .eventually_page("/runs?stage=split", |html| text(html).contains("done"))
+        .await;
+
+    let [run] = &runs(&listed)[..] else {
+        panic!("one run went through `split`: {:?}", runs(&listed));
+    };
+    served.page(run).await;
+    served.stop().await;
+}
+
+#[test_log::test(tokio::test)]
 async fn serve_fake_and_the_browser_clock_it_names_tell_the_time_from_the_seeds_start() {
     let served = Served::start().await;
 
