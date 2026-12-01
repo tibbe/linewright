@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::attachments;
@@ -23,7 +25,8 @@ use crate::pipeline::{Action, AgentStage, Files, Inner, Operation, Outcome, Stag
 use crate::prompts;
 use crate::results;
 use crate::runs::{
-    self, ActionKey, Output, Ran, RunId, Runs, SessionReports, UnexpectedEnd, Visit, WorkerSession,
+    self, ActionKey, Journalled, Output, Ran, RunId, Runs, SessionReports, UnexpectedEnd, Visit,
+    WorkerSession,
 };
 use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
@@ -74,12 +77,108 @@ impl LinewrightEnv {
     }
 }
 
-/// A run that starts, as it is recorded.
+/// A run that starts, or goes on after a restart, as it is recorded.
 pub(crate) struct Begun {
     pub state: RunState,
     pub files: Arc<Files>,
     pub event: EventJson,
     pub branch: Option<String>,
+    /// What the record kept of a run that a restart left in flight; `None`
+    /// for a run that starts.
+    pub restored: Option<Restored>,
+}
+
+/// What the record kept of a run that a restart left in flight, beside
+/// where it was.
+#[derive(Clone, Debug)]
+pub(crate) struct Restored {
+    /// The stage that it was at, `None` before its first.
+    pub stage: Option<KeptStage>,
+    /// Its clone, by its name under `clones`.
+    pub clone: Option<String>,
+    /// The head of its branch that it last took or pushed.
+    pub taken: Option<CommitId>,
+}
+
+/// The stage that a run that a restart left in flight was at.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptStage {
+    pub visit: Visit,
+    /// Its result, once accepted.
+    pub result: Option<Value>,
+    /// Whether it was recorded as ended, the actions of its outcome all
+    /// done.
+    pub ended: bool,
+}
+
+/// How a working run is stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// `serve` stops: the run's session ends, once the action in progress
+    /// is done, and the run stays in flight, to go on at the next start.
+    Exit,
+    /// A person stopped it: once the actions in progress are done, it is
+    /// cancelled.
+    Cancel,
+}
+
+impl Stop {
+    /// The stop of a run stopped by `self` after `earlier`: a cancel, once
+    /// either is one.
+    fn after(self, earlier: Option<Stop>) -> Stop {
+        match (earlier, self) {
+            (Some(Stop::Cancel), _) | (_, Stop::Cancel) => Stop::Cancel,
+            (None | Some(Stop::Exit), Stop::Exit) => Stop::Exit,
+        }
+    }
+}
+
+/// The factory's end of what stops a run's drive.
+#[derive(Clone)]
+pub(crate) struct Stopping {
+    stop: Arc<watch::Sender<Option<Stop>>>,
+    sessions: CancellationToken,
+}
+
+/// The drive's end of what stops it, from [`Stopping::new`].
+pub(crate) struct Stops {
+    stop: watch::Receiver<Option<Stop>>,
+    sessions: CancellationToken,
+}
+
+impl Stopping {
+    pub fn new() -> (Stopping, Stops) {
+        let (stop, stopped) = watch::channel(None);
+        let sessions = CancellationToken::new();
+        (
+            Stopping {
+                stop: Arc::new(stop),
+                sessions: sessions.clone(),
+            },
+            Stops {
+                stop: stopped,
+                sessions,
+            },
+        )
+    }
+
+    /// Stops the run as `stop` says, a cancel taking the place of an exit,
+    /// and ends its session.
+    pub fn stop(&self, stop: Stop) {
+        self.stop.send_modify(|now| *now = Some(stop.after(*now)));
+        self.sessions.cancel();
+    }
+
+    /// How the run was stopped, if it was.
+    pub fn stopped(&self) -> Option<Stop> {
+        *self.stop.borrow()
+    }
+}
+
+impl Stops {
+    fn now(&self) -> Option<Stop> {
+        *self.stop.borrow()
+    }
 }
 
 /// Where a run's drive left it.
@@ -87,8 +186,11 @@ pub(crate) struct Begun {
 pub(crate) enum Driven {
     Done,
     Failed,
+    Cancelled,
     /// At a wait, which a later step ends.
     Waiting,
+    /// Stopped by [`Stop::Exit`], in flight, its clone kept.
+    Stopped,
 }
 
 /// A run's drive: the run, as it was left, and where.
@@ -97,15 +199,26 @@ pub(crate) struct Drove {
     pub driven: Result<Driven>,
 }
 
-/// Drives the run `begun`, which `shell` recorded, from its start until it
-/// ends or comes to a wait.
-pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun) -> Drove {
+/// Drives the run `begun`, which `shell` recorded, from its start, or from
+/// where a restart left it, until it ends, comes to a wait or `stops` stops
+/// it.
+pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drove {
     let Begun {
         state,
         files,
         event,
         branch,
+        restored,
     } = begun;
+    let restarted = restored.is_some();
+    let (stage, clone_kept, taken) = match restored {
+        Some(Restored {
+            stage,
+            clone,
+            taken,
+        }) => (stage, clone, taken),
+        None => (None, None, None),
+    };
     let mut run = Run {
         shell: &shell,
         state,
@@ -113,16 +226,25 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun) -> Drove {
         event,
         branch,
         clone: None,
-        taken: None,
+        clone_kept,
+        taken,
         filed: std::collections::BTreeMap::new(),
+        stops,
+        journal: std::collections::BTreeMap::new(),
+        kept_stage: stage,
     };
-    let driven = run.go().await;
+    let driven = run.go(restarted).await;
     if let Err(error) = &driven {
         warn!(
             run = %run.state.id,
             error = format!("{error:#}"),
             "the run stopped partway; it stays in flight"
         );
+    }
+    if matches!(driven, Ok(Driven::Stopped) | Err(_))
+        && let Some(clone) = run.clone.take()
+    {
+        clone.keep();
     }
     Drove {
         state: run.state,
@@ -138,11 +260,20 @@ struct Run<'a> {
     event: EventJson,
     branch: Option<String>,
     clone: Option<Workspace>,
+    /// The name of the clone that the record keeps as the run's.
+    clone_kept: Option<String>,
     /// The head of the run's branch in the store when the run last pushed it
     /// or took it.
     taken: Option<CommitId>,
     /// The issues filed by the action in progress, by their `id`.
     filed: std::collections::BTreeMap<String, Number>,
+    stops: Stops,
+    /// The journal of the actions begun before a restart and not yet done
+    /// again since.
+    journal: std::collections::BTreeMap<ActionKey, Journalled>,
+    /// For a run that a restart left in flight, the stage that it was at,
+    /// until that stage is taken up again.
+    kept_stage: Option<KeptStage>,
 }
 
 /// How an agent stage, with the actions of its outcome, went.
@@ -150,6 +281,8 @@ enum StageWent {
     /// Its actions are done.
     Done,
     Failed(FailReason, Option<LogTail>),
+    /// A stop ended its session, or came before the next of its actions.
+    Stopped,
 }
 
 /// How a list of actions went.
@@ -163,6 +296,8 @@ enum Acted {
         reasons: Vec<Reason>,
     },
     Failed(FailReason),
+    /// `serve` stops before the next write.
+    Stopped,
 }
 
 impl Run<'_> {
@@ -184,14 +319,67 @@ impl Run<'_> {
             .map_err(|mismatch| anyhow!(mismatch))
     }
 
-    async fn go(&mut self) -> Result<Driven> {
-        let mut step = self.next(Happened::Started)?;
+    /// Drives the run from its start, or, `restarted`, from where a restart
+    /// left it.
+    async fn go(&mut self, restarted: bool) -> Result<Driven> {
+        let mut step = if restarted {
+            self.restart().await?;
+            self.next(Happened::Restarted)?
+        } else {
+            self.next(Happened::Started)?
+        };
         loop {
+            let stop = match (&step, self.stops.now()) {
+                (Advance::Act { .. } | Advance::Work(_) | Advance::Wait { .. }, stop)
+                | (Advance::Done, stop @ Some(Stop::Cancel)) => stop,
+                (Advance::Done | Advance::Fail(_) | Advance::Cancelled | Advance::Discard, _) => {
+                    None
+                }
+            };
+            if let Some(stop) = stop {
+                return self.stopped(stop).await;
+            }
             step = match step {
                 Advance::Act { after, actions } => {
-                    self.state.at = At::Acting(after);
-                    match self.act(&actions, &Value::Null, None, None).await? {
-                        Acted::Done(_) => self.next(Happened::ActionsDone)?,
+                    self.state.at = At::Acting(after.clone());
+                    let kept = match &after {
+                        After::Entry => None,
+                        After::Outcome { .. } => Some(self.kept_stage.take().context(
+                            "an outcome's actions are done apart from its stage only after a restart",
+                        )?),
+                    };
+                    if kept.as_ref().is_some_and(|kept| kept.ended) {
+                        step = self.next(Happened::ActionsDone)?;
+                        continue;
+                    }
+                    let (result, visit) = match &kept {
+                        Some(kept) => {
+                            (kept.result.clone().unwrap_or(Value::Null), Some(kept.visit))
+                        }
+                        None => (Value::Null, None),
+                    };
+                    let attachments = self.attachments_of(&after).await?;
+                    let acted = self
+                        .act(&actions, &result, visit, attachments.as_ref())
+                        .await?;
+                    match acted {
+                        Acted::Done(outputs) => {
+                            if let (After::Outcome { outcome, .. }, Some(visit)) = (&after, visit) {
+                                self.shell
+                                    .runs
+                                    .stage_ended(
+                                        self.id(),
+                                        visit,
+                                        outcome.as_str(),
+                                        &outputs,
+                                        None,
+                                        self.now(),
+                                    )
+                                    .await?;
+                            }
+                            self.next(Happened::ActionsDone)?
+                        }
+                        Acted::Stopped => return self.stopped_now().await,
                         Acted::SendBack { operation, reasons } => {
                             let secret = reasons.iter().any(|reason| {
                                 matches!(
@@ -219,6 +407,7 @@ impl Run<'_> {
                         StageWent::Failed(reason, tail) => {
                             return self.fail(&reason, tail.as_ref()).await;
                         }
+                        StageWent::Stopped => return self.stopped_now().await,
                     }
                 }
                 Advance::Wait { position, deadline } => {
@@ -235,70 +424,147 @@ impl Run<'_> {
                         )
                         .await?;
                     self.state.at = At::Waiting { position, deadline };
-                    self.clone = None;
+                    self.let_clone_go().await?;
                     return Ok(Driven::Waiting);
                 }
                 Advance::Done => {
                     self.shell.runs.done(self.id(), self.now()).await?;
                     self.clone = None;
-                    self.let_go().await;
+                    let_go(self.store(), self.id(), self.state.held()).await;
                     info!(run = %self.id(), "the run is done");
                     return Ok(Driven::Done);
                 }
                 Advance::Fail(reason) => return self.fail(&reason, None).await,
-                Advance::Cancelled | Advance::Discard => {
-                    self.shell.runs.cancel(self.id(), self.now()).await?;
-                    self.clone = None;
-                    self.let_go().await;
-                    return Ok(Driven::Done);
-                }
+                Advance::Cancelled | Advance::Discard => return self.cancelled().await,
             };
         }
+    }
+
+    /// What the stop that stopped the run makes of it.
+    async fn stopped_now(&mut self) -> Result<Driven> {
+        let stop = self.stops.now().context("the run stopped with no stop")?;
+        self.stopped(stop).await
+    }
+
+    /// What the stop `stop` makes of the run.
+    async fn stopped(&mut self, stop: Stop) -> Result<Driven> {
+        match stop {
+            Stop::Exit => {
+                info!(run = %self.id(), "the run stops, in flight, to go on at the next start");
+                Ok(Driven::Stopped)
+            }
+            Stop::Cancel => match self.next(Happened::Stopped)? {
+                Advance::Cancelled => self.cancelled().await,
+                other @ (Advance::Act { .. }
+                | Advance::Work(_)
+                | Advance::Wait { .. }
+                | Advance::Done
+                | Advance::Fail(_)
+                | Advance::Discard) => Err(anyhow!("a stopped run is cancelled, not {other:?}")),
+            },
+        }
+    }
+
+    /// Records that the run was cancelled, removes its clone and lets go of
+    /// what it held.
+    async fn cancelled(&mut self) -> Result<Driven> {
+        self.shell.runs.cancel(self.id(), self.now()).await?;
+        self.clone = None;
+        let_go(self.store(), self.id(), self.state.held()).await;
+        info!(run = %self.id(), "the run is cancelled");
+        Ok(Driven::Cancelled)
+    }
+
+    /// Removes the run's clone, which the record then no longer keeps.
+    async fn let_clone_go(&mut self) -> Result<()> {
+        self.clone = None;
+        if self.clone_kept.take().is_some() {
+            self.shell.runs.keep_clone(self.id(), None).await?;
+        }
+        Ok(())
+    }
+
+    /// Records the run's clone, once made, as the record's.
+    async fn keep_clone(&mut self) -> Result<()> {
+        let Some(name) = self.clone.as_ref().map(Workspace::name) else {
+            return Ok(());
+        };
+        if self.clone_kept.as_deref() != Some(name.as_str()) {
+            self.shell.runs.keep_clone(self.id(), Some(&name)).await?;
+            self.clone_kept = Some(name);
+        }
+        Ok(())
+    }
+
+    /// Records `head` as the head of the run's branch that it took or
+    /// pushed.
+    async fn took(&mut self, head: CommitId) -> Result<()> {
+        self.shell.runs.took(self.id(), &head).await?;
+        self.taken = Some(head);
+        Ok(())
+    }
+
+    /// Takes up again, after a restart, the run's clone and the journal of
+    /// its actions.
+    async fn restart(&mut self) -> Result<()> {
+        info!(run = %self.id(), at = ?self.state.at, "the run goes on where a restart left it");
+        if let Some(name) = self.clone_kept.clone() {
+            self.clone = session::Workspace::reopen(&self.shell.sessions, &name).await?;
+            if self.clone.is_none() {
+                warn!(run = %self.id(), clone = name, "the run's clone is gone; a new one is made");
+                self.let_clone_go().await?;
+            }
+        }
+        self.journal = self
+            .shell
+            .runs
+            .actions(self.id())
+            .await?
+            .into_iter()
+            .map(|journalled| (journalled.key, journalled))
+            .collect();
+        Ok(())
+    }
+
+    /// The attachments directory of the session whose stage's outcome
+    /// `after` is, for its actions; none for an entry's.
+    async fn attachments_of(&self, after: &After) -> Result<Option<attachments::Dir>> {
+        let After::Outcome { position, .. } = after else {
+            return Ok(None);
+        };
+        let Some(stage) = agent(self.files, &position.stage) else {
+            return Ok(None);
+        };
+        let session = self
+            .shell
+            .runs
+            .session(self.id(), stage.worker().as_str())
+            .await?;
+        session
+            .map(|session| {
+                attachments::Dir::create(&session.record)
+                    .context("opening the attachments directory")
+            })
+            .transpose()
     }
 
     /// Records that the run failed for `reason`, keeps its clone, and, on
     /// its item, says why and adds `ready-for-human`.
     async fn fail(&mut self, reason: &FailReason, tail: Option<&LogTail>) -> Result<Driven> {
-        self.shell.runs.fail(self.id(), reason, self.now()).await?;
         self.state.failed = true;
         if let Some(clone) = self.clone.take() {
             clone.keep();
         }
-        warn!(run = %self.id(), reason = %reason, "the run failed");
-        if let Some(item) = self.state.item {
-            let comment = self
-                .shell
-                .sessions
-                .secrets
-                .redaction()
-                .apply(&failure_comment(reason, tail));
-            if let Err(error) = self.store().comment(item, &comment).await {
-                warn!(run = %self.id(), error = format!("{error:#}"), "commenting on the failure");
-            }
-            let add = Write::AddLabel {
-                on: item,
-                label: Label {
-                    name: label::READY_FOR_HUMAN.into(),
-                    missing: Missing::Create,
-                },
-            };
-            if let Err(error) =
-                operations::execute(self.store(), &add, &RunFacts::default(), Doubt::Fresh).await
-            {
-                warn!(run = %self.id(), error = %error, "labeling the failed run's item");
-            }
-        }
-        self.let_go().await;
+        fail(
+            self.shell,
+            self.id(),
+            self.state.item,
+            self.state.held(),
+            reason,
+            tail,
+        )
+        .await?;
         Ok(Driven::Failed)
-    }
-
-    /// Unassigns Linewright from what the run held.
-    async fn let_go(&self) {
-        for held in self.state.held() {
-            if let Err(error) = self.store().unassign(held).await {
-                warn!(run = %self.id(), item = %held, error = format!("{error:#}"), "unassigning");
-            }
-        }
     }
 
     /// The agent stage at `position`, with the actions of its outcome: its
@@ -311,19 +577,27 @@ impl Run<'_> {
         let contract = files
             .contract(&position.stage)
             .with_context(|| format!("the stage `{}` has no contract", position.stage))?;
-        let visit = self
-            .shell
-            .runs
-            .at(
-                self.id(),
-                &runs::Position {
-                    stage: position.stage.to_string(),
-                    round: position.round,
-                    waiting: false,
-                },
-                self.now(),
-            )
-            .await?;
+        let visit = match self.kept_stage.take().map(|kept| kept.visit) {
+            Some(visit) => {
+                self.shell.runs.forget_actions(self.id(), visit).await?;
+                self.journal.clear();
+                visit
+            }
+            None => {
+                self.shell
+                    .runs
+                    .at(
+                        self.id(),
+                        &runs::Position {
+                            stage: position.stage.to_string(),
+                            round: position.round,
+                            waiting: false,
+                        },
+                        self.now(),
+                    )
+                    .await?
+            }
+        };
         let worker = stage.worker().as_str();
         let worker_settings = files
             .pipeline()
@@ -363,7 +637,8 @@ impl Run<'_> {
             let failed_to_start = records.earlier.is_none()
                 && !records.turned()
                 && matches!(went, Err(Failure::Infrastructure(_)));
-            if let Some(kept) = records.kept().filter(|_| !failed_to_start) {
+            let stopped_new = records.earlier.is_none() && matches!(went, Err(Failure::Cancelled));
+            if let Some(kept) = records.kept().filter(|_| !failed_to_start && !stopped_new) {
                 self.shell.runs.keep_session(self.id(), &kept).await?;
             }
             match went {
@@ -382,9 +657,13 @@ impl Run<'_> {
                 Err(Failure::Ended(Ended { end, log_tail })) => {
                     return Ok(StageWent::Failed(FailReason::Session(end), log_tail));
                 }
+                Err(Failure::Cancelled) if self.stops.now().is_some() => {
+                    return Ok(StageWent::Stopped);
+                }
                 Err(Failure::Cancelled) => {
                     return Err(anyhow!("the stage's session was cancelled"));
                 }
+                Ok(Conversed::Stopped) => return Ok(StageWent::Stopped),
                 Ok(Conversed::Failed(reason)) => return Ok(StageWent::Failed(reason, None)),
                 Ok(Conversed::Broken(error)) => return Err(error),
                 Ok(Conversed::Done { outcome, outputs }) => {
@@ -403,6 +682,20 @@ impl Run<'_> {
                 }
             }
         }
+    }
+
+    /// Records `result` as the accepted result of the stage of `visit`,
+    /// with what its turns spent and the worker's session as it is, before
+    /// any action of its outcome, so that a restart does those left.
+    async fn accepted(&self, visit: Visit, result: &Value, records: &StageRecords) -> Result<()> {
+        self.shell
+            .runs
+            .accepted(self.id(), visit, result, records.stage_spend().as_ref())
+            .await?;
+        if let Some(kept) = records.kept() {
+            self.shell.runs.keep_session(self.id(), &kept).await?;
+        }
+        Ok(())
     }
 
     fn redacted(&self, error: &anyhow::Error) -> String {
@@ -431,7 +724,7 @@ impl Run<'_> {
         } = *at;
         let shell = self.shell;
         let sessions = &shell.sessions;
-        let cancel = Cancellation::default();
+        let cancel = Cancellation::within(&self.stops.sessions);
         let ctx = SessionCtx {
             settings,
             cancel: &cancel,
@@ -450,7 +743,7 @@ impl Run<'_> {
         let (clone_from, new_branch) = match (&self.branch, existing) {
             (Some(_), Some(head)) => {
                 if self.clone.is_none() {
-                    self.taken = Some(head);
+                    self.took(head).await.map_err(infra)?;
                 }
                 (from.clone(), None)
             }
@@ -471,7 +764,9 @@ impl Run<'_> {
             (&clone_from, new_branch.as_deref()),
             counted,
         )
-        .await?;
+        .await;
+        self.keep_clone().await.map_err(infra)?;
+        let opened = opened?;
         let record = opened.record.clone();
         let session_id = earlier
             .as_ref()
@@ -537,6 +832,12 @@ impl Run<'_> {
                         Err(error) => break Ok(Conversed::Broken(error)),
                     };
                     let (after, actions) = step;
+                    if let Err(error) = self.accepted(visit, &result, records).await {
+                        break Ok(Conversed::Broken(error));
+                    }
+                    if self.stops.now().is_some() {
+                        break Ok(Conversed::Stopped);
+                    }
                     self.state.at = At::Acting(after);
                     let acting = spec.waits.deadline().paused();
                     let acted = self
@@ -557,6 +858,7 @@ impl Run<'_> {
                             break Ok(Conversed::Done { outcome, outputs });
                         }
                         Acted::Failed(reason) => break Ok(Conversed::Failed(reason)),
+                        Acted::Stopped => break Ok(Conversed::Stopped),
                         Acted::SendBack { reasons, .. } => {
                             if let Err(error) = shell.runs.forget_actions(self.id(), visit).await {
                                 break Ok(Conversed::Broken(error));
@@ -675,7 +977,8 @@ impl Run<'_> {
     /// Does `actions`, in order, from `result`, the result of the stage of
     /// `visit`, or of no stage: each write journalled before it is made and
     /// once it is done. Before any write, every action's writes are planned,
-    /// and the reasons they cannot be made go back to the session.
+    /// and the reasons they cannot be made go back to the session. Once
+    /// `serve` stops, no action starts.
     async fn act(
         &mut self,
         actions: &[Action],
@@ -704,6 +1007,9 @@ impl Run<'_> {
         }
         let mut outputs = Vec::new();
         for (index, action) in actions.iter().enumerate() {
+            if self.stops.now() == Some(Stop::Exit) {
+                return Ok(Acted::Stopped);
+            }
             let facts = self.facts(attachments).await?;
             let writes = match operations::plan(action, result, &facts, &repo) {
                 Ok(writes) => writes,
@@ -760,13 +1066,39 @@ impl Run<'_> {
         write: &Write,
         attachments: Option<&attachments::Dir>,
     ) -> Result<Result<Written, WriteError>> {
-        let begun_at = self.now();
-        self.shell
-            .runs
-            .action_begun(key, &serde_json::to_value(write)?, begun_at)
-            .await?;
+        let (write, begun_at, doubt) = match self.journal.remove(key) {
+            Some(Journalled {
+                written: Some((written, _)),
+                ..
+            }) => {
+                return Ok(Ok(serde_json::from_value(written)
+                    .context("reading what a write made, as the journal keeps it")?));
+            }
+            Some(Journalled {
+                intent, begun_at, ..
+            }) => {
+                let begun: Write = serde_json::from_value(intent)
+                    .context("reading a write begun, as the journal keeps it")?;
+                info!(
+                    run = %self.id(),
+                    action = key.action,
+                    entry = key.entry,
+                    "a write begun before a restart is looked up first"
+                );
+                (begun, begun_at, Doubt::Begun { at: begun_at })
+            }
+            None => {
+                let begun_at = self.now();
+                self.shell
+                    .runs
+                    .action_begun(key, &serde_json::to_value(write)?, begun_at)
+                    .await?;
+                (write.clone(), begun_at, Doubt::Fresh)
+            }
+        };
+        let write = &write;
         let facts = self.facts(attachments).await?;
-        let mut done = operations::execute(self.store(), write, &facts, Doubt::Fresh).await;
+        let mut done = operations::execute(self.store(), write, &facts, doubt).await;
         if let Err(WriteError::Retry(error)) = &done {
             warn!(run = %self.id(), error = format!("{error:#}"), "a write failed; retrying once");
             done = operations::execute(self.store(), write, &facts, Doubt::Begun { at: begun_at })
@@ -799,10 +1131,62 @@ impl Run<'_> {
                 Some(Output::PullRequest(pull.0))
             }
             Written::Pushed { head } => {
-                self.taken = Some(head.clone());
+                self.took(head.clone()).await?;
                 None
             }
         })
+    }
+}
+
+/// Records that the run `run` failed for `reason`, and, on its item,
+/// `item`, says why, with the end of the log that `tail` gives, and adds
+/// `ready-for-human`; then lets go of what it held, `held`.
+pub(crate) async fn fail(
+    shell: &Shell,
+    run: RunId,
+    item: Option<Number>,
+    held: impl Iterator<Item = Number>,
+    reason: &FailReason,
+    tail: Option<&LogTail>,
+) -> Result<()> {
+    let store = shell.sessions.store.as_ref();
+    shell
+        .runs
+        .fail(run, reason, shell.sessions.clock.now())
+        .await?;
+    warn!(run = %run, reason = %reason, "the run failed");
+    if let Some(item) = item {
+        let comment = shell
+            .sessions
+            .secrets
+            .redaction()
+            .apply(&failure_comment(reason, tail));
+        if let Err(error) = store.comment(item, &comment).await {
+            warn!(run = %run, error = format!("{error:#}"), "commenting on the failure");
+        }
+        let add = Write::AddLabel {
+            on: item,
+            label: Label {
+                name: label::READY_FOR_HUMAN.into(),
+                missing: Missing::Create,
+            },
+        };
+        if let Err(error) =
+            operations::execute(store, &add, &RunFacts::default(), Doubt::Fresh).await
+        {
+            warn!(run = %run, error = %error, "labeling the failed run's item");
+        }
+    }
+    let_go(store, run, held).await;
+    Ok(())
+}
+
+/// Unassigns Linewright from `held`, what the run `run` held.
+pub(crate) async fn let_go(store: &dyn Store, run: RunId, held: impl Iterator<Item = Number>) {
+    for item in held {
+        if let Err(error) = store.unassign(item).await {
+            warn!(run = %run, item = %item, error = format!("{error:#}"), "unassigning");
+        }
     }
 }
 
@@ -823,6 +1207,8 @@ enum Conversed {
         outputs: Vec<Output>,
     },
     Failed(FailReason),
+    /// `serve` stopped partway through the outcome's actions.
+    Stopped,
     /// It stopped on an error of its own record or of the store, which
     /// leaves the run where it was.
     Broken(anyhow::Error),

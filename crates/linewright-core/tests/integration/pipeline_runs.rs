@@ -1,6 +1,7 @@
 //! The repository's pipeline, run: an event that an entry of `on` fits
 //! starts a run, which goes through its agent stages and their actions to
-//! its end.
+//! its end, goes on where it was after a restart, and is cancelled when a
+//! person stops it.
 
 use std::path::Path;
 use std::process::Command;
@@ -10,6 +11,7 @@ use linewright_core::database::Database;
 use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
 use linewright_core::runs::{Outcome, Output, RunId, Runs};
+use linewright_core::store::local::Write;
 use linewright_core::testing::*;
 use serde_json::json;
 
@@ -427,4 +429,306 @@ async fn a_repository_that_never_had_files_that_linewright_can_use_starts_no_run
 
     assert_eq!(world.harness.turns(), []);
     assert_eq!(runs_of(&world).await.read().await.unwrap(), []);
+}
+
+/// Linewright's comments on `issue` whose body is `body`.
+fn linewrights_comments(world: &World, issue: Number, body: &str) -> usize {
+    world
+        .issue(issue)
+        .comments
+        .iter()
+        .filter(|c| c.author == Login::new(LINEWRIGHT) && c.body == body)
+        .count()
+}
+
+/// The issues that runs filed: those that alice did not open.
+fn filed(world: &World) -> Vec<String> {
+    world
+        .store
+        .issues()
+        .into_iter()
+        .filter(|issue| issue.author != Login::new("alice"))
+        .map(|issue| issue.title)
+        .collect()
+}
+
+/// The names of the directories under the work directory's `clones`.
+fn clone_dirs(world: &World) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(world.work_dir.join("clones"))
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_serve_killed_between_two_writes_of_an_outcome_does_the_writes_left_and_none_twice() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let issue = ask_for_work(&world);
+    let mut comment_landed = world.store.pause_after(Write::Comment { number: issue });
+    world.factory.cycle().await.unwrap();
+    comment_landed.reached().await;
+
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    assert_eq!(
+        linewrights_comments(&world, issue, "Stream the report."),
+        1,
+        "the comment, landed but not recorded, is found and not posted again"
+    );
+    assert_eq!(filed(&world), ["Stream the report", "Export it"]);
+    let purposes: Vec<Purpose> = world
+        .harness
+        .turns()
+        .into_iter()
+        .map(|t| t.purpose)
+        .collect();
+    assert_eq!(
+        purposes,
+        [
+            Purpose::Stage("design".into()),
+            Purpose::Stage("implement".into())
+        ],
+        "the stage whose actions were left is not worked again"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    let stages: Vec<(&str, Option<&str>, usize)> = recorded
+        .stages
+        .iter()
+        .map(|s| (s.stage.as_str(), s.outcome.as_deref(), s.outputs.len()))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            ("design", Some("designed"), 2),
+            ("implement", Some("done"), 1)
+        ]
+    );
+    drop(comment_landed);
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_serve_stopped_while_a_stage_works_starts_it_again_in_the_workers_session_and_the_runs_clone()
+ {
+    let mut world = with_the_pipeline().await;
+    let held = std::sync::Arc::new(std::sync::Mutex::new(None));
+    world.harness.on_stage("design", {
+        let harness = world.harness.clone();
+        let held = held.clone();
+        move |call| {
+            std::fs::write(call.spec.dir.join("notes.txt"), "left by design\n").unwrap();
+            let turn = harness.hold();
+            turn.writes("implementing\n");
+            *held.lock().unwrap() = Some(turn);
+            Ok(designed().into())
+        }
+    });
+    let notes_found = std::sync::Arc::new(std::sync::Mutex::new(None));
+    world.harness.on_stage("implement", {
+        let notes_found = notes_found.clone();
+        move |call| {
+            *notes_found.lock().unwrap() = Some(call.spec.dir.join("notes.txt").exists());
+            std::fs::remove_file(call.spec.dir.join("notes.txt")).unwrap();
+            commit_in(&call.spec.dir);
+            Ok(json!({
+                "outcome": "done",
+                "pull_request": { "title": "Stream the report", "body": "It streams." }
+            })
+            .into())
+        }
+    });
+    ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    let design_records = world.work_dir.join("sessions/1/stage-design");
+    eventually(|| {
+        std::fs::read_dir(&design_records).is_ok_and(|records| {
+            records.flatten().any(|record| {
+                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
+                    .is_ok_and(|output| output.contains("implementing"))
+            })
+        })
+    })
+    .await;
+
+    world.stop_and_restart().await;
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns.iter().map(|t| t.purpose.clone()).collect::<Vec<_>>(),
+        [
+            Purpose::Stage("design".into()),
+            Purpose::Stage("implement".into())
+        ],
+        "the stopped turn ended unfinished, and the stage started again"
+    );
+    let Some(SessionRef::Id(_)) = &turns[1].from else {
+        panic!(
+            "the stage goes on in the worker's session that design used: {:?}",
+            turns[1].from
+        );
+    };
+    assert_eq!(
+        *notes_found.lock().unwrap(),
+        Some(true),
+        "the stage works again in the run's clone"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    let stages: Vec<(&str, Option<&str>)> = recorded
+        .stages
+        .iter()
+        .map(|s| (s.stage.as_str(), s.outcome.as_deref()))
+        .collect();
+    assert_eq!(
+        stages,
+        [("design", Some("designed")), ("implement", Some("done"))],
+        "the run came to implement once"
+    );
+    assert_eq!(recorded.sessions.len(), 1, "{:?}", recorded.sessions);
+    assert_eq!(world.store.pulls().len(), 1);
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_serve_stopped_while_a_workers_first_stage_works_starts_it_again_in_a_new_session() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let held = world.harness.hold();
+    held.writes("designing\n");
+    ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    let design_records = world.work_dir.join("sessions/1/stage-design");
+    eventually(|| {
+        std::fs::read_dir(&design_records).is_ok_and(|records| {
+            records.flatten().any(|record| {
+                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
+                    .is_ok_and(|output| output.contains("designing"))
+            })
+        })
+    })
+    .await;
+
+    world.stop_and_restart().await;
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns
+            .iter()
+            .map(|t| (t.purpose.clone(), t.from.is_some()))
+            .collect::<Vec<_>>(),
+        [
+            (Purpose::Stage("design".into()), false),
+            (Purpose::Stage("implement".into()), true)
+        ],
+        "no earlier stage used the worker's session, so design starts a new one"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    assert_eq!(recorded.sessions.len(), 1, "{:?}", recorded.sessions);
+    drop(held);
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_person_who_closes_the_item_while_the_run_does_its_actions_cancels_it_after_them() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let issue = ask_for_work(&world);
+    let comment_landed = {
+        let mut paused = world.store.pause_after(Write::Comment { number: issue });
+        world.factory.cycle().await.unwrap();
+        paused.reached().await;
+        paused
+    };
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.close_issue_as_completed(issue).unwrap();
+
+    world.factory.cycle().await.unwrap();
+    comment_landed.release();
+    world.factory.settle().await;
+
+    assert_eq!(
+        filed(&world),
+        ["Stream the report", "Export it"],
+        "the actions in progress are finished"
+    );
+    let purposes: Vec<Purpose> = world
+        .harness
+        .turns()
+        .into_iter()
+        .map(|t| t.purpose)
+        .collect();
+    assert_eq!(
+        purposes,
+        [Purpose::Stage("design".into())],
+        "no stage follows"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Cancelled);
+    let issue_now = world.issue(issue);
+    assert_eq!(
+        last_comment(&issue_now),
+        "Stream the report.",
+        "a cancelled run posts nothing more"
+    );
+    assert!(!issue_now.assignees.contains(&Login::new(LINEWRIGHT)));
+    world.factory.winding_up().wait().await;
+    assert_eq!(
+        clone_dirs(&world),
+        Vec::<String>::new(),
+        "its clone is removed"
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_person_who_unassigns_linewright_while_a_stage_works_cancels_the_run() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let _held = world.harness.hold();
+    let issue = ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.cycle().await.unwrap();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.unassign_as("alice", issue, LINEWRIGHT).unwrap();
+
+    world.factory.cycle().await.unwrap();
+    world.factory.settle().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Cancelled);
+    assert_eq!(world.harness.turns(), [], "the stage's session ended");
+    assert!(
+        world.issue(issue).comments.is_empty(),
+        "a cancelled run posts nothing: {:?}",
+        world.issue(issue).comments
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn at_start_a_failed_runs_clone_is_kept_and_a_clone_of_no_run_is_removed() {
+    let mut world = with_the_pipeline().await;
+    world
+        .harness
+        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    ask_for_work(&world);
+    world.poll().await;
+    let runs = runs_of(&world).await;
+    let kept = runs.clones().await.unwrap();
+    assert_eq!(kept.len(), 1, "the failed run keeps its clone: {kept:?}");
+    std::fs::create_dir_all(world.work_dir.join("clones/stage-design-orphan/repo")).unwrap();
+
+    world.restart(|_| {}).await;
+    world.factory.winding_up().wait().await;
+
+    assert_eq!(clone_dirs(&world), kept);
 }

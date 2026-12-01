@@ -205,7 +205,9 @@ where
     match factory.serve(config.poll_interval, pending, publish).await {
         ServeEnd::Drained => {}
         ServeEnd::Stop => {
-            info!("stopping: cancelling the runs in flight");
+            info!(
+                "stopping: ending the sessions of the working runs, which go on at the next start"
+            );
             factory.stop().await;
         }
     }

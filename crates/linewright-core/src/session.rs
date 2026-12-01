@@ -161,6 +161,11 @@ impl From<Ended> for Failure {
 pub struct Cancellation(CancellationToken);
 
 impl Cancellation {
+    /// A cancellation that `token`'s cancels too.
+    pub(crate) fn within(token: &CancellationToken) -> Cancellation {
+        Cancellation(token.child_token())
+    }
+
     pub(crate) fn cancel(&self) {
         self.0.cancel();
     }
@@ -300,6 +305,38 @@ impl Workspace {
     /// command left running.
     pub(crate) fn keep(mut self) {
         self.clone_dir.keep();
+    }
+
+    /// The clone's name under `clones`.
+    pub(crate) fn name(&self) -> String {
+        self.clone_dir.name()
+    }
+
+    /// The clone named `name` that a run made earlier, taken up again with
+    /// its work as it was left: `None` where it is not there, or holds no
+    /// repository.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be locked.
+    pub(crate) async fn reopen(sessions: &Sessions, name: &str) -> Result<Option<Workspace>> {
+        let Some(clone_dir) = sessions.clones.reopen(name).await? else {
+            return Ok(None);
+        };
+        let dir = Workspace::repo_in(clone_dir.path());
+        if !dir.join(".git").exists() {
+            return Ok(None);
+        }
+        let scratch = clone_dir.path().join("tmp");
+        tokio::fs::create_dir_all(&scratch)
+            .await
+            .context("creating a scratch directory")?;
+        Ok(Some(Workspace {
+            leftovers: None,
+            clone_dir,
+            dir,
+            scratch,
+        }))
     }
 }
 

@@ -412,7 +412,7 @@ async fn in_own_dir<T>(
     work: impl AsyncFnOnce(OwnDir<'_>) -> T,
 ) -> Result<T> {
     let trials = Clones::new(&work_dir.join(TRIALS), winding_up);
-    trials.sweep();
+    trials.sweep(std::collections::BTreeSet::new());
     let own = trials
         .make(prefix)
         .await
