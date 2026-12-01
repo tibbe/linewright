@@ -1,0 +1,14 @@
+[
+  {
+    "head": {
+      "label": "tibbe:default-pipeline",
+      "ref": "default-pipeline"
+    },
+    "number": 1804,
+    "state": "open",
+    "user": {
+      "login": "tibbe",
+      "type": "User"
+    }
+  }
+]

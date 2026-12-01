@@ -27,7 +27,7 @@ use linewright_core::domain::{
     Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling, Linked, Login,
     ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, Parent, Pull, PullHeld, PullSigns,
     PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState,
-    SubIssue, SubIssueState, Thread, Timestamp, Windows, WorkFacts, label,
+    SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, WorkFacts, label,
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
@@ -519,13 +519,50 @@ fn issue_made(
         .map(|listed| Number(listed.number))
 }
 
+/// The issues among `listed`, newest first, titled `title` that
+/// `linewright` opened since `since`, oldest first.
+fn issues_titled(
+    listed: Vec<ListedIssue>,
+    linewright: &Login,
+    title: &str,
+    since: Timestamp,
+) -> Vec<Number> {
+    let mut found: Vec<Number> = listed
+        .into_iter()
+        .filter(|listed| {
+            listed.pull_request.is_none()
+                && Login::new(listed.user.login.as_str()) == *linewright
+                && listed.created_at >= since
+                && listed.title == title
+        })
+        .map(|listed| Number(listed.number))
+        .collect();
+    found.reverse();
+    found
+}
+
+/// The open pull request among `listed`, those from one branch.
+fn open_of(listed: &[ListedPull]) -> Option<Number> {
+    listed.first().map(|pull| Number(pull.number))
+}
+
+/// The bodies of the comments among `listed` that `linewright` posted since
+/// `since`, in their order.
+fn comments_since(listed: Vec<ListedComment>, linewright: &Login, since: Timestamp) -> Vec<String> {
+    listed
+        .into_iter()
+        .filter(|comment| {
+            Login::new(comment.user.login.as_str()) == *linewright && comment.created_at >= since
+        })
+        .map(|comment| comment.body.unwrap_or_default())
+        .collect()
+}
+
 /// Whether `linewright` commented `body` among `listed` since `since`.
 fn commented(listed: Vec<ListedComment>, linewright: &Login, body: &str, since: Timestamp) -> bool {
-    listed.into_iter().any(|comment| {
-        Login::new(comment.user.login.as_str()) == *linewright
-            && comment.created_at >= since
-            && comment.body.as_deref().unwrap_or_default() == body
-    })
+    comments_since(listed, linewright, since)
+        .iter()
+        .any(|posted| posted == body)
 }
 
 /// The pull request among `listed`, all from one head, that `linewright`
@@ -537,16 +574,93 @@ fn pull_made(listed: Vec<ListedPull>, linewright: &Login) -> Option<Number> {
         .map(|pull| Number(pull.number))
 }
 
+/// The bodies of the comments of a thread, `comments`, that `linewright`
+/// posted since `since`, in their order.
+fn replies_since(
+    comments: Vec<ThreadComment>,
+    linewright: &Login,
+    since: Timestamp,
+) -> Vec<String> {
+    comments
+        .into_iter()
+        .filter(|comment| {
+            comment
+                .author
+                .as_ref()
+                .is_some_and(|a| Login::new(a.login.as_str()) == *linewright)
+                && comment.created_at >= since
+        })
+        .map(|comment| comment.body)
+        .collect()
+}
+
 /// Whether `linewright` replied `body` in the thread of `comments` since
 /// `since`.
 fn replied(comments: Vec<ThreadComment>, linewright: &Login, body: &str, since: Timestamp) -> bool {
-    comments.into_iter().any(|comment| {
-        comment
-            .author
-            .is_some_and(|a| Login::new(a.login) == *linewright)
-            && comment.created_at >= since
-            && comment.body == body
-    })
+    replies_since(comments, linewright, since)
+        .iter()
+        .any(|posted| posted == body)
+}
+
+/// How a branch compares with another
+/// (<https://docs.github.com/en/rest/commits/commits#compare-two-commits>).
+#[derive(Deserialize)]
+struct Compared {
+    behind_by: u64,
+}
+
+impl Compared {
+    /// Whether the head compared holds every commit of the base.
+    fn holds_the_base(&self) -> bool {
+        self.behind_by == 0
+    }
+}
+
+/// What GitHub answers `updatePullRequestBranch` with
+/// (<https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Updated {
+    update_pull_request_branch: UpdatedBranch,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatedBranch {
+    pull_request: UpdatedHead,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatedHead {
+    head_ref_oid: String,
+}
+
+impl Updated {
+    fn head(&self) -> git::CommitId {
+        git::CommitId::from(
+            self.update_pull_request_branch
+                .pull_request
+                .head_ref_oid
+                .as_str(),
+        )
+    }
+}
+
+/// A pull request's branches, as GitHub gives them
+/// (<https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request>).
+#[derive(Deserialize)]
+struct PullBranches {
+    node_id: String,
+    head: BranchTip,
+    base: BranchTip,
+}
+
+#[derive(Deserialize)]
+struct BranchTip {
+    #[serde(rename = "ref")]
+    name: String,
+    sha: String,
 }
 
 /// Whether `listed` holds the issue whose id is `id`.
@@ -992,17 +1106,50 @@ impl GitHub {
     /// Links the issue whose id is `id` by a `POST` of `body` to
     /// `list_path`, a path under the repository that lists the issues linked
     /// so.
+    ///
+    /// GitHub refuses a link that is already there with 422
+    /// (<https://docs.github.com/en/rest/issues/sub-issues#add-sub-issue>,
+    /// <https://docs.github.com/en/rest/issues/issue-dependencies#add-a-dependency-an-issue-is-blocked-by>),
+    /// which is then the link made.
     async fn link(&self, list_path: &str, body: Value, id: u64) -> Result<()> {
         let path = self.repo_path(list_path);
-        let IgnoredAny = self
-            .make(&path, body, || async {
-                let listed: Vec<ListedIssueId> = self
-                    .rest(Method::GET, &format!("{path}?per_page=100"), None)
-                    .await?;
-                Ok(linked_already(&listed, id).then_some(IgnoredAny))
-            })
+        let linked = || async {
+            let listed: Vec<ListedIssueId> = self
+                .rest(Method::GET, &format!("{path}?per_page=100"), None)
+                .await?;
+            Ok(linked_already(&listed, id).then_some(IgnoredAny))
+        };
+        match self.make(&path, body, linked).await {
+            Ok(IgnoredAny) => Ok(()),
+            Err(error)
+                if error
+                    .downcast_ref::<ErrorResponse>()
+                    .is_some_and(|r| r.status == StatusCode::UNPROCESSABLE_ENTITY) =>
+            {
+                match linked().await? {
+                    Some(IgnoredAny) => Ok(()),
+                    None => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The last hundred comments of the review thread whose ID is `thread`.
+    async fn thread_comments(&self, thread: &str) -> Result<Vec<ThreadComment>> {
+        let data: ThreadData = self
+            .graphql(
+                "query($thread: ID!) {
+                  node(id: $thread) {
+                    ... on PullRequestReviewThread {
+                      comments(last: 100) { nodes { author { __typename login } body createdAt } }
+                    }
+                  }
+                }",
+                json!({"thread": thread}),
+            )
             .await?;
-        Ok(())
+        Ok(data.node.comments.nodes)
     }
 
     /// The repository's numeric id.
@@ -3948,23 +4095,104 @@ impl Store for GitHub {
                 .map(|_| ())
             },
             || async {
-                let data: ThreadData = self
-                    .graphql(
-                        "query($thread: ID!) {
-                          node(id: $thread) {
-                            ... on PullRequestReviewThread {
-                              comments(last: 100) { nodes { author { __typename login } body createdAt } }
-                            }
-                          }
-                        }",
-                        json!({"thread": thread}),
-                    )
-                    .await?;
-                let comments = data.node.comments.nodes;
+                let comments = self.thread_comments(thread).await?;
                 Ok(replied(comments, &self.linewright(), body, since).then_some(()))
             },
         )
         .await
+    }
+
+    /// <https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<git::CommitId> {
+        let pull: PullBranches = self
+            .rest(
+                Method::GET,
+                &self.repo_path(&format!("/pulls/{}", pr.0)),
+                None,
+            )
+            .await?;
+        let compared: Compared = self
+            .rest(
+                Method::GET,
+                &self.repo_path(&format!(
+                    "/compare/{}...{}",
+                    percent_encode(&pull.base.name),
+                    pull.head.sha
+                )),
+                None,
+            )
+            .await?;
+        if compared.holds_the_base() {
+            return Ok(git::CommitId::from(pull.head.sha.as_str()));
+        }
+        let method = match method {
+            UpdateMethod::Rebase => "REBASE",
+            UpdateMethod::Merge => "MERGE",
+        };
+        let updated: Updated = self
+            .graphql(
+                "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
+                  updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method}) {
+                    pullRequest { headRefOid }
+                  }
+                }",
+                json!({"id": pull.node_id, "head": pull.head.sha, "method": method}),
+            )
+            .await?;
+        tracing::debug!(pr = pr.0, branch = pull.head.name, "branch updated");
+        Ok(updated.head())
+    }
+
+    /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
+    async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>> {
+        let head = format!("{}:{branch}", self.owner);
+        let listed: Vec<ListedPull> = self
+            .rest(
+                Method::GET,
+                &self.repo_path(&format!("/pulls?head={}&state=open", percent_encode(&head))),
+                None,
+            )
+            .await?;
+        Ok(open_of(&listed))
+    }
+
+    /// <https://docs.github.com/en/rest/issues/comments#list-issue-comments>
+    async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>> {
+        let path = self.repo_path(&format!("/issues/{}/comments", number.0));
+        let listed: Vec<ListedComment> = every_page(100, |page| {
+            let path = format!(
+                "{path}?since={}&per_page=100&page={page}",
+                query_time(since)
+            );
+            async move { self.rest(Method::GET, &path, None).await }
+        })
+        .await?;
+        Ok(comments_since(listed, &self.linewright(), since))
+    }
+
+    /// <https://docs.github.com/en/rest/issues/issues#list-repository-issues>
+    async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
+        let path = self.repo_path("/issues");
+        let listed: Vec<ListedIssue> = every_page(100, |page| {
+            let path = format!(
+                "{path}?creator={}&state=all&sort=created&direction=desc&since={}&per_page=100&page={page}",
+                percent_encode(&self.viewer.login),
+                query_time(since)
+            );
+            async move { self.rest(Method::GET, &path, None).await }
+        })
+        .await?;
+        Ok(issues_titled(listed, &self.linewright(), title, since))
+    }
+
+    async fn linewright_replies(
+        &self,
+        _pr: Number,
+        thread: &str,
+        since: Timestamp,
+    ) -> Result<Vec<String>> {
+        let comments = self.thread_comments(thread).await?;
+        Ok(replies_since(comments, &self.linewright(), since))
     }
 
     async fn resolve_thread(&self, _pr: Number, thread: &str) -> Result<()> {
@@ -6146,6 +6374,124 @@ mod retry_tests {
             "Removed the comment from the test step.",
             at("2026-10-30T20:52:00Z")
         ));
+    }
+
+    #[test_log::test]
+    fn linewrights_comments_since_a_time_are_its_own_posted_then_or_later_in_order() {
+        let bodies = |login: &str, since: &str| {
+            comments_since(comments_on_930(), &Login::new(login), at(since))
+        };
+        let listed: Vec<Value> =
+            serde_json::from_str(include_str!("fixtures/issue-comments.json")).unwrap();
+        let body = |index: usize| listed[index]["body"].as_str().unwrap().to_string();
+
+        assert_eq!(
+            bodies("tibbe-bot", "2026-11-01T09:30:14Z"),
+            [body(1), body(2)]
+        );
+        assert_eq!(bodies("tibbe-bot", "2026-11-01T09:46:10Z"), [body(2)]);
+        assert_eq!(
+            bodies("tibbe", "2026-11-01T09:00:00Z"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test_log::test]
+    fn linewrights_issues_are_found_by_their_title_from_when_they_were_opened() {
+        let title = "Which comments count as \"Linewright has commented on it this round\" for a blocked merge";
+        let linewright = Login::new("tibbe-bot");
+
+        assert_eq!(
+            issues_titled(
+                issues_created(),
+                &linewright,
+                title,
+                at("2026-11-01T09:30:22Z")
+            ),
+            [Number(934)]
+        );
+        assert_eq!(
+            issues_titled(
+                issues_created(),
+                &linewright,
+                title,
+                at("2026-11-01T09:30:23Z")
+            ),
+            Vec::<Number>::new()
+        );
+        assert_eq!(
+            issues_titled(
+                issues_created(),
+                &Login::new("tibbe"),
+                title,
+                at("2026-11-01T09:00:00Z")
+            ),
+            Vec::<Number>::new()
+        );
+        assert_eq!(
+            issues_titled(
+                issues_created(),
+                &linewright,
+                "Work a pull request by a facts record and the first row that holds",
+                at("2026-11-01T09:00:00Z")
+            ),
+            [Number(931)]
+        );
+    }
+
+    #[test_log::test]
+    fn a_pull_request_title_is_not_taken_for_an_issues() {
+        assert_eq!(
+            issues_titled(
+                issues_created(),
+                &Login::new("tibbe-bot"),
+                "Take up a spec change by opening its issue",
+                at("2026-11-01T09:00:00Z")
+            ),
+            Vec::<Number>::new()
+        );
+    }
+
+    #[test_log::test]
+    fn linewrights_replies_since_a_time_are_its_own_posted_then_or_later() {
+        let linewright = Login::new("tibbe-bot");
+
+        assert_eq!(
+            replies_since(thread_on_862(), &linewright, at("2026-10-30T20:47:00Z")),
+            ["Removed the comment from the test step."]
+        );
+        assert_eq!(
+            replies_since(thread_on_862(), &linewright, at("2026-10-30T20:52:00Z")),
+            Vec::<String>::new()
+        );
+    }
+
+    /// `fixtures/pulls-open-by-head.json` is what GitHub returned for the
+    /// open pull requests from `tibbe:default-pipeline` on
+    /// <https://github.com/tibbe/linewright>, cut here to the fields read.
+    #[test_log::test]
+    fn the_open_pull_request_of_a_branch_is_read_though_a_person_opened_it() {
+        let listed: Vec<ListedPull> =
+            serde_json::from_str(include_str!("fixtures/pulls-open-by-head.json")).unwrap();
+
+        assert_eq!(open_of(&listed), Some(Number(1804)));
+        assert_eq!(open_of(&[]), None);
+    }
+
+    /// `fixtures/pull-1845.json` is what GitHub returned for
+    /// <https://github.com/tibbe/linewright/pull/1845>, and
+    /// `fixtures/compare-behind.json` and `fixtures/compare-ahead.json` for
+    /// the comparison of its head with `main` and with its head's parent,
+    /// each cut here to the fields read.
+    #[test_log::test]
+    fn a_branch_holds_the_base_where_github_counts_it_behind_by_none() {
+        let pull: PullBranches =
+            serde_json::from_str(include_str!("fixtures/pull-1845.json")).unwrap();
+        let compared = |text: &str| serde_json::from_str::<Compared>(text).unwrap();
+
+        assert_eq!(pull.base.name, "main");
+        assert!(!compared(include_str!("fixtures/compare-behind.json")).holds_the_base());
+        assert!(compared(include_str!("fixtures/compare-ahead.json")).holds_the_base());
     }
 
     /// `fixtures/sub-issues-listed.json` and `fixtures/blocked-by.json` are

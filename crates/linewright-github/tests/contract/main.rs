@@ -28,6 +28,7 @@ mod check;
 mod files;
 mod issues;
 mod labels;
+mod lookups;
 mod merges;
 mod pulls;
 mod recording;
@@ -50,6 +51,7 @@ fn areas() -> Vec<(&'static str, Vec<(&'static str, Contract)>)> {
         ("files", files::contracts()),
         ("pulls", pulls::contracts()),
         ("merges", merges::contracts()),
+        ("lookups", lookups::contracts()),
         ("attachments", attachments::contracts()),
         ("recording", recording::contracts()),
     ]

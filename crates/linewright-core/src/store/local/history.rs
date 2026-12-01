@@ -182,6 +182,16 @@ pub async fn merge(repo: &Path, merge: MergeOf<'_>) -> Result<String> {
     Ok(after)
 }
 
+/// Merges `base` into `head` as `by`, as GitHub updates a pull request's
+/// branch by merge, and returns the merge commit, moving no ref. Fails
+/// where the two conflict.
+pub async fn merge_into(repo: &Path, head: &str, base: &str, by: &str) -> Result<String> {
+    let tree = merged_tree(repo, head, base).await?;
+    let message = format!("Merge {base} into {head}");
+    let by = Signature::of(by);
+    commit_tree(repo, &tree, &[head, base], &message, &by, &by).await
+}
+
 /// The title GitHub gives the squash of `head` into `before` by default: the
 /// subject of the pull request's commit when it has one, and otherwise its
 /// `title`
