@@ -249,7 +249,9 @@ async fn answered(pages: &Pages, path: &str) -> Value {
 }
 
 /// A fact that `status`, `runs`, `explain` and `logs` also give in `--json` has
-/// the name it has there, here with the same value on the same world.
+/// the name it has there, here with the same value on the same world. The
+/// status is the exception: `explain` gives it by its name alone, and the
+/// tool with its card.
 #[test_log::test(tokio::test)]
 async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     let pages = super::super::run::implemented_as_recorded().await;
@@ -271,6 +273,8 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
 
     assert_eq!(server["linewright"], status["linewright"]);
     explained.as_object_mut().unwrap().remove("last_read");
+    let explained_status = explained.as_object_mut().unwrap().remove("status").unwrap();
+    assert_eq!(explained_status, item["status"]["status"]);
     let mut item = item.clone();
     item.as_object_mut().unwrap().remove("last_read");
     assert_eq!(
@@ -377,7 +381,8 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     }
 }
 
-/// An item, by the names `explain --json` gives its facts.
+/// An item, by the names `explain --json` gives its facts, but for its status,
+/// which `explain` gives by its name alone.
 #[test_log::test(tokio::test)]
 async fn get_items_facts_have_the_names_explain_gives_them() {
     let pages = Pages::of(view()).await;
@@ -397,6 +402,11 @@ async fn get_items_facts_have_the_names_explain_gives_them() {
         .remove("last_read")
         .unwrap();
     assert!(item["last_read"].is_string() && read_again.is_string());
+    let status = explained.as_object_mut().unwrap().remove("status").unwrap();
+    assert_eq!(
+        (status, &item["status"]["form"]),
+        (serde_json::Value::Null, &json!("left-alone"))
+    );
     assert_eq!(
         shared(&item, &explained),
         ["number", "pull_request", "title"]

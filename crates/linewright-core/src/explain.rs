@@ -4,27 +4,123 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Item, Number, Timestamp};
+use crate::board::{self, Column, ItemSeen, Related, StatusFact};
+use crate::domain::{Number, Timestamp};
 use crate::phrase::Phrase;
 use crate::repo_files::FileError;
-use crate::runs::{self, Recorded, Run};
-use crate::status::{Paint, View, unusable_file};
-use crate::store::AnyItem;
+use crate::runs::{self, Recorded, Run, RunId};
+use crate::status::{Paint, View, file_error};
 
-/// What `explain` answers of an item: its title, when `serve` last read
-/// it, Linewright's own facts and its runs.
+/// What `explain` answers of an item: where it stands, what Linewright waits
+/// for on it, the items it relates to and its runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Explanation {
     pub number: Number,
     pub title: String,
     /// Whether it is a pull request.
     pub pull_request: bool,
+    #[serde(flatten)]
+    pub standing: Standing,
     pub last_read: Timestamp,
+    /// Each thing Linewright waits for before it acts on it next.
+    #[serde(default)]
+    pub waiting_for: Vec<String>,
     /// The files of the repository's Linewright cannot use, by path.
     #[serde(default)]
     pub unusable_files: Vec<FileError>,
+    /// The issue that it is a sub-issue of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_issue: Option<Number>,
+    /// Its sub-issues, for an issue that has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_issues: Option<SubIssues>,
+    /// The open or merged pull requests that close it.
+    #[serde(default)]
+    pub pull_requests: Vec<Number>,
+    /// The issues that it closes.
+    #[serde(default)]
+    pub closes: Vec<Number>,
+    /// The run that filed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed_by: Option<RunId>,
+    /// The run in flight that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_in_flight: Option<Run>,
+    /// The latest failed run on it that can be resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_run: Option<RunId>,
     #[serde(flatten)]
     pub runs: ItemRuns,
+}
+
+/// Where an item stands. Its JSON gives the status by its name in
+/// kebab-case, null for an item without one; reading it fails on a card's
+/// line without a status, or a lacking label beside one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "StandingAnswer", try_from = "StandingAnswer")]
+pub enum Standing {
+    /// Its status, with the line of its card where the card has one.
+    Status {
+        status: Column,
+        card_line: Option<String>,
+    },
+    /// No status: Linewright leaves it alone. `lacks_label` is the required
+    /// label, where it lacks it.
+    LeftAlone { lacks_label: Option<String> },
+}
+
+#[derive(Serialize, Deserialize)]
+struct StandingAnswer {
+    status: Option<Column>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lacks_label: Option<String>,
+}
+
+impl From<Standing> for StandingAnswer {
+    fn from(standing: Standing) -> StandingAnswer {
+        match standing {
+            Standing::Status { status, card_line } => StandingAnswer {
+                status: Some(status),
+                card_line,
+                lacks_label: None,
+            },
+            Standing::LeftAlone { lacks_label } => StandingAnswer {
+                status: None,
+                card_line: None,
+                lacks_label,
+            },
+        }
+    }
+}
+
+impl TryFrom<StandingAnswer> for Standing {
+    type Error = &'static str;
+
+    fn try_from(answer: StandingAnswer) -> Result<Standing, &'static str> {
+        match answer {
+            StandingAnswer {
+                status: Some(status),
+                card_line,
+                lacks_label: None,
+            } => Ok(Standing::Status { status, card_line }),
+            StandingAnswer {
+                status: None,
+                card_line: None,
+                lacks_label,
+            } => Ok(Standing::LeftAlone { lacks_label }),
+            StandingAnswer { status: None, .. } => Err("a card's line without a status"),
+            StandingAnswer { .. } => Err("a lacking required label beside a status"),
+        }
+    }
+}
+
+/// An issue's sub-issues, and how many of them are closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubIssues {
+    pub items: Vec<Number>,
+    pub closed: usize,
 }
 
 /// An item's latest [`PAST_RUNS_SHOWN`] runs, newest first, with how many
@@ -77,9 +173,13 @@ impl TryFrom<ItemRunsAnswer> for ItemRuns {
 pub const PAST_RUNS_SHOWN: usize = 3;
 
 impl ItemRuns {
+    /// The past runs, those that ended, that held `item`.
     fn of(recorded: &[Recorded], item: Number, now: Timestamp) -> ItemRuns {
-        let mut past: Vec<&Recorded> = recorded.iter().filter(|run| run.held(item)).collect();
-        past.sort_by_key(|run| std::cmp::Reverse((run.started_at, run.id)));
+        let mut past: Vec<&Recorded> = recorded
+            .iter()
+            .filter(|run| run.held(item) && !run.outcome().in_flight())
+            .collect();
+        runs::newest_first(&mut past);
         let past_runs_left_out = past.len().saturating_sub(PAST_RUNS_SHOWN);
         past.truncate(PAST_RUNS_SHOWN);
         ItemRuns {
@@ -100,46 +200,170 @@ impl ItemRuns {
 
 /// What `explain` answers of `read`, #N as `serve` read it from GitHub at
 /// `now`, with `view`'s facts and the runs `recorded`.
-pub fn explain(view: &View, recorded: &[Recorded], read: &AnyItem, now: Timestamp) -> Explanation {
+pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timestamp) -> Explanation {
     let number = read.number();
-    let unusable_files = view.unusable.clone();
+    let facts = board::item_facts(&view.work, recorded, read, now);
+    let left_alone = |no_required_label: bool| Standing::LeftAlone {
+        lacks_label: view
+            .work
+            .require_label
+            .clone()
+            .filter(|_| no_required_label),
+    };
+    let standing = match &facts.status {
+        StatusFact::Card { column, card } => Standing::Status {
+            status: *column,
+            card_line: board::card_line(card).map(|line| line.to_string()),
+        },
+        StatusFact::LaneHead {
+            column: Some(column),
+            ..
+        } => Standing::Status {
+            status: *column,
+            card_line: None,
+        },
+        StatusFact::LaneHead {
+            column: None,
+            no_required_label,
+            ..
+        }
+        | StatusFact::LeftAlone { no_required_label } => left_alone(*no_required_label),
+    };
+    let numbers = |items: &[Related]| items.iter().map(Related::number).collect();
+    let held = |run: &&Recorded| run.held(number);
+    let run_in_flight = recorded
+        .iter()
+        .filter(held)
+        .find(|run| run.outcome().in_flight());
     Explanation {
         number,
         title: read.title().to_string(),
-        pull_request: matches!(read.item(), Item::Pull(_)),
+        pull_request: read.is_pull(),
+        standing,
         last_read: now,
-        unusable_files,
+        waiting_for: facts
+            .waiting_for
+            .iter()
+            .map(|wait| board::waiting_for_line(wait).to_string())
+            .collect(),
+        unusable_files: view.unusable.clone(),
+        parent_issue: facts.parent.as_ref().map(Related::number),
+        sub_issues: facts.sub_issues.as_ref().map(|sub_issues| SubIssues {
+            items: numbers(&sub_issues.items),
+            closed: sub_issues.closed,
+        }),
+        pull_requests: numbers(&facts.pull_requests),
+        closes: numbers(&facts.closes),
+        filed_by: facts.filed_by,
+        run_in_flight: run_in_flight.map(|run| run.clone().listed(now, false)),
+        failed_run: recorded
+            .iter()
+            .filter(held)
+            .filter(|run| run.resumable(recorded))
+            .max_by_key(|run| (run.started_at, run.id))
+            .map(|run| run.id),
         runs: ItemRuns::of(recorded, number, now),
     }
 }
 
-/// `explanation` as `explain` writes it: its heading, then a line for each
-/// fact.
+/// `explanation` as `explain` writes it: a line for each part it has, as
+/// "LABEL: VALUE": #N and its title, its status, when it was last read, what
+/// it waits for, the files Linewright cannot use, the items it relates to,
+/// the run that filed it, its run in flight, its failed run and its past
+/// runs.
 pub fn render(explanation: &Explanation, colour: bool) -> String {
     let paint = Paint(colour);
-    let mut text = String::new();
-    let _ = writeln!(
-        text,
-        "{}: {}",
-        paint.bold(format!("#{}", explanation.number.0)),
-        explanation.title
-    );
-    let _ = writeln!(
-        text,
-        "last read: {}",
-        Phrase::default().time(explanation.last_read)
-    );
+    let issue_list = |numbers: &[Number]| {
+        Phrase::join(numbers.iter().map(|n| Phrase::default().issue(*n)), ", ").to_string()
+    };
+    let mut lines: Vec<(String, String)> = vec![
+        (
+            paint.bold(format!("#{}", explanation.number.0)),
+            explanation.title.clone(),
+        ),
+        ("status".into(), status_value(explanation)),
+        (
+            "last read".into(),
+            Phrase::default().time(explanation.last_read).to_string(),
+        ),
+    ];
+    let mut line = |label: &str, value: String| lines.push((label.into(), value));
+    for wait in &explanation.waiting_for {
+        line("waiting for", wait.clone());
+    }
     for file in &explanation.unusable_files {
-        let _ = writeln!(text, "{}", paint.red(unusable_file(file)));
+        line(
+            "repository file Linewright cannot use",
+            file_error(file).to_string(),
+        );
     }
-    let runs = &explanation.runs;
-    for run in &runs.past_runs {
-        let _ = writeln!(text, "past run: {}", runs::render_run(run, paint));
+    if let Some(parent) = explanation.parent_issue {
+        line("parent issue", issue_list(&[parent]));
     }
-    if runs.past_runs_left_out > 0 {
-        let how = format!("lw runs {}", runs.runs_of.0);
-        let left_out = runs::left_out_phrase(runs.past_runs_left_out, &how);
-        let _ = writeln!(text, "left out: {left_out}");
+    if let Some(sub_issues) = &explanation.sub_issues {
+        line(
+            "sub-issues",
+            format!(
+                "{} ({} of {} closed)",
+                issue_list(&sub_issues.items),
+                sub_issues.closed,
+                sub_issues.items.len()
+            ),
+        );
+    }
+    if !explanation.pull_requests.is_empty() {
+        line("pull requests", issue_list(&explanation.pull_requests));
+    }
+    if !explanation.closes.is_empty() {
+        line("closes", issue_list(&explanation.closes));
+    }
+    if let Some(run) = explanation.filed_by {
+        line("filed by", format!("run {run}"));
+    }
+    if let Some(run) = &explanation.run_in_flight {
+        line("run in flight", runs::render_run(run, paint));
+    }
+    if let Some(run) = explanation.failed_run {
+        line(
+            "failed run",
+            format!("{run}, which `lw resume {run}` resumes"),
+        );
+    }
+    let item_runs = &explanation.runs;
+    for run in &item_runs.past_runs {
+        line("past run", runs::render_run(run, paint));
+    }
+    if item_runs.past_runs_left_out > 0 {
+        let how = format!("lw runs {}", item_runs.runs_of.0);
+        line(
+            "left out",
+            runs::left_out_phrase(item_runs.past_runs_left_out, &how).to_string(),
+        );
+    }
+    let mut text = String::new();
+    for (label, value) in lines {
+        let _ = writeln!(text, "{label}: {value}");
     }
     text
+}
+
+/// The value of the line "status".
+fn status_value(explanation: &Explanation) -> String {
+    match &explanation.standing {
+        Standing::Status {
+            status,
+            card_line: Some(line),
+        } => format!("{} — {line}", status.name()),
+        Standing::Status {
+            status,
+            card_line: None,
+        } => status.name().to_owned(),
+        Standing::LeftAlone {
+            lacks_label: Some(label),
+        } => format!(
+            "none: Linewright leaves it alone, and no run starts on it without the label \
+             `{label}`"
+        ),
+        Standing::LeftAlone { lacks_label: None } => "none: Linewright leaves it alone".to_owned(),
+    }
 }

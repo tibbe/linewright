@@ -76,6 +76,16 @@ pub enum WaitFor {
     Queued,
 }
 
+impl Related {
+    /// The item's number.
+    pub fn number(&self) -> Number {
+        match self {
+            Related::Item { number, .. } => *number,
+            Related::LaneHead(heading) => heading.number(),
+        }
+    }
+}
+
 impl ItemFacts {
     /// The facts of an item that Linewright knows nothing more of: one
     /// without a status, related to nothing.

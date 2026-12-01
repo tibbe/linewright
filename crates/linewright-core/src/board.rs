@@ -26,7 +26,9 @@ use crate::runs::{Output, Recorded, RunId, State};
 
 /// A status of an item, each a column of the board, in the board's order,
 /// left to right.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Column {
     NeedsAPerson,
