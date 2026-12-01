@@ -2,6 +2,7 @@
 pub mod attempts_read;
 #[cfg(feature = "test-utils")]
 pub mod fixtures;
+pub mod json;
 pub mod local;
 pub mod properties;
 pub mod schemas;
