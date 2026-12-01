@@ -3,21 +3,31 @@
 Linewright is a spec-driven software factory: you write the specification, and
 coding agents turn it into working software.
 
-Merge a change to the spec in your repository, or file an issue, and
-[Claude Code](https://code.claude.com) agents implement it and open a pull
-request. You steer it with issues, labels, comments and reviews.
+Your repository says, in one file, which steps its work goes through: its
+pipeline. Something that happens on GitHub, such as a label on an issue or a
+merged change to the spec, starts a run of it, and
+[Claude Code](https://code.claude.com) agents do each stage's work until a
+pull request is ready for you.
 
 ## How it works
 
-- **Spec in, pull request out.** A merged spec change or an issue starts the
-  work, and a reviewed, green pull request ends it.
-- **Agents check each other.** Separate sessions triage issues, design and
-  implement the work, review it and fix failing CI before a person sees the
-  pull request.
+- **Your pipeline.** `.linewright/pipeline.yaml` names the stages, what
+  follows each of them and what starts work, with a prompt and a result
+  schema for each agent stage. Start from the one in
+  [`examples/pipeline/`](examples/pipeline/), and change it to fit your
+  project.
+- **Agents judge, the pipeline decides, Linewright writes.** An agent ends its
+  stage with a result, such as `done` or `gave-up`, and the pipeline says
+  what Linewright then does on GitHub, such as opening a pull request, and
+  which stage follows.
 - **Everything happens on GitHub.** Linewright works as a GitHub user of its
-  own. When it can't go on, it hands the item back with a comment saying why.
-- **Recurring work.** Automations in `.linewright/automations/` run an agent on
-  a schedule, such as a weekly sweep for bugs fixed without a regression test.
+  own, and is assigned to each item while a run holds it. You stop a run
+  by closing the item or unassigning Linewright.
+- **Runs that fail can go on.** When a run fails, Linewright says why on the
+  item. Once you have fixed what failed, resume the run where it stopped.
+- **Tuned against real work.** Capture a run, or one stage of it, as a task,
+  and try a change to a prompt, a setting or the whole pipeline on it before
+  it reaches new work.
 
 ## Requirements
 
@@ -31,7 +41,19 @@ request. You steer it with issues, labels, comments and reviews.
 
 Download `lw` from the
 [latest release](https://github.com/tibbe/linewright/releases/latest), or build
-it from source with `cargo install --path crates/linewright`. Then:
+it from source with `cargo install --path crates/linewright`.
+
+Give your repository a pipeline: copy
+[`examples/pipeline/`](examples/pipeline/) to `.linewright/` in it, check it,
+and merge it into the default branch.
+
+```sh
+mkdir -p .linewright
+cp -r path/to/linewright/examples/pipeline/. .linewright/
+lw validate
+```
+
+Then start Linewright:
 
 ```sh
 export GH_TOKEN=...            # the token of Linewright's GitHub account
@@ -43,9 +65,9 @@ To run it in a container, build your own image from
 `ghcr.io/tibbe/linewright`, adding your project's toolchain. See
 [Running Linewright](docs/running.md#the-container-image).
 
-Then file an issue: Linewright triages it and, once it is clear what to
-build, builds it. The [user guide](docs/user-guide.md) shows how to steer it
-with labels.
+With that pipeline, label an issue `needs-triage`: Linewright triages it,
+designs it and builds it into a pull request. The
+[user guide](docs/user-guide.md) shows how to work with it.
 
 > [!WARNING]
 > Agent sessions run commands and can read every file of the user Linewright
@@ -55,10 +77,12 @@ with labels.
 
 ## Documentation
 
-- [Working with Linewright](docs/user-guide.md): filing, deciding and reviewing
-  work through labels, comments and pull requests.
+- [Working with Linewright](docs/user-guide.md): starting, following and
+  stopping its work on GitHub, and resuming a run that failed.
 - [Running Linewright](docs/running.md): installation, configuration, GitHub
   setup and monitoring.
+- [Tuning a pipeline](docs/tuning-a-pipeline.md): trying a change to its
+  prompts, result schemas and workers against benchmarks.
 - `lw --help`: every command and setting.
 - [`deploy/`](deploy/README.md): how Linewright runs on itself, locked down
   in Docker.

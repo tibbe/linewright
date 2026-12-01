@@ -23,68 +23,99 @@ export ANTHROPIC_API_KEY=...   # or any login Claude Code already has
 lw --repo owner/name --model opus serve
 ```
 
-`lw serve` polls the repository until stopped, and runs the automations in
-`.linewright/automations/` that are due. One `serve` runs per repository on a
-host, and it does all of Linewright's work: every other command asks it to
-act, and fails when it is not running, or shows what Linewright knows or
-keeps. `lw drain` stops it once the runs in flight have finished, and
-`lw automation run NAME` asks it to run the automation in
-`.linewright/automations/NAME` once, as its trigger would, printing the run's
-ID or what the run waits for.
+`lw serve` polls the repository until stopped, and runs the repository's
+pipeline ([The repository's files](#the-repositorys-files)). One `serve` runs
+per repository on a host, and it does all of Linewright's work: every other
+command asks it to act, and fails when it is not running, or shows what
+Linewright knows or keeps. `lw drain` stops it once no run is working: a run
+that waits, such as for checks, stays in flight and goes on once `serve`
+starts again.
 
 ## Settings
 
-Every setting is a flag, a `LINEWRIGHT_<FLAG>` environment variable or a key
-in `linewright.yaml`, except `session-env`, which has no variable;
-`lw --help` lists them with their defaults. A setting in a mapping, such as
-`command` under `setup`, is the flag `--setup-command` and the variable
-`LINEWRIGHT_SETUP_COMMAND`.
+Every setting is a flag, a `LINEWRIGHT_<FLAG>` environment variable or a key in
+`linewright.yaml`, except `session-env`, which has no variable, and `scorer`,
+which is only a key in `linewright.yaml`; `lw --help` lists them with their
+defaults. A setting in a mapping, such as `command` under `setup`, is the flag
+`--setup-command` and the variable `LINEWRIGHT_SETUP_COMMAND`.
 
-### Stage settings
+Some settings shape every run, whatever the pipeline:
 
-`model`, `effort` (`low`, `medium`, `high`, `xhigh` or `max`) and
-`session-timeout` are for the whole pipeline, and a stage's mapping under
-`stages` in `linewright.yaml` can set its own for its sessions. `model` has no
-default: you set it for the whole pipeline, to one your credentials can use, and
-Linewright starts no session without it. `effort` is `medium` unless you set it.
-A stage's `session-pass-env` and `session-env` add their variables to the whole
-pipeline's for that stage's sessions only, and a value the stage's `session-env`
-sets wins over the whole pipeline's. The stages are `triage`, `design`,
-`implement`, `rework`, `fix-ci` and `update`. The scorer of a trial is no stage,
-but its session takes its settings from `stages.scorer` as a stage's sessions
-do. A stage's settings have no flags or variables.
+- `max-runs` (4 unless set) bounds the runs that work at once. A run that
+  waits, such as for checks, does not count, and a run about to start, or to
+  go on after a wait or a resume, is queued until there is a place.
+- `require-label`, where set, has an event start a run on an item only while
+  the item has that label. Linewright adds it to every issue and pull request
+  that a run creates.
+- `result-retries` (1 unless set) is how many times a stage's result that
+  Linewright cannot use goes back to its session before the run fails.
+- `ci-grace` (2m unless set) is how long a wait for `checks` gives a pull
+  request's checks to appear after its last push. Where none has appeared by
+  then, the wait ends as `passed`.
+- `merge-method` is how `pr.merge` merges, and how `pr.update-branch` brings a
+  branch up to date: by default, the first of merge, rebase and squash that the
+  repository allows, and merge only where it does not require linear history.
+
+### Session settings
+
+`model`, `effort` (`low`, `medium`, `high`, `xhigh` or `max`),
+`session-timeout`, `session-env` and `session-pass-env` are the session
+settings. What the layers give, from your flags, variables and
+`linewright.yaml`, and the repository's `.linewright/config.yaml`, is the
+whole pipeline's. `model` has no default: you set it for the whole pipeline,
+to one your credentials can use, and Linewright starts no session without it.
+`effort` is `medium` unless you set it, and `session-timeout` 6h.
+
+A worker of the pipeline can set its own, in `.linewright/pipeline.yaml`, and
+a setting it sets takes the place of the whole pipeline's for its sessions:
 
 ```yaml
-model: sonnet
-effort: medium
-
-stages:
-  implement:
+workers:
+  design:
     model: opus
     effort: high
     session-timeout: 2h
-    session-pass-env: [DEPLOY_KEY]
 ```
+
+A session's timeout covers every stage of the worker's in the run, and only
+the time that it works: a wait between two stages does not count.
 
 A model or effort Linewright sets wins over `ANTHROPIC_MODEL`,
 `CLAUDE_CODE_EFFORT_LEVEL` and the repository's Claude Code settings.
 
-The repository can set `model`, `effort` and `session-timeout` too, for the
-whole pipeline and under `stages`, and `setup` and `maintenance` for the
-whole pipeline, in `.linewright/config.yaml` on its default branch. Its settings
-win over your file, and your flags and variables win over its whole-pipeline
-settings.
+The repository can set `model`, `effort` and `session-timeout` too, and
+`setup` and `maintenance`, in `.linewright/config.yaml` on its default branch.
+Its settings win over your file, and your flags and variables win over its
+settings. Any other key there, such as `max-runs`, is a problem of its files.
 
-An automation's front matter takes the same settings as the repository's file,
-such as `session-timeout: 15m`, and they win over the whole pipeline's for its
-runs.
+`session-env` and `session-pass-env` are different: the repository's, in
+`config.yaml` or a worker's mapping, are settings apart from yours, and stay
+within what yours allow. Your `session-pass-env` names the variables of
+Linewright's environment that a session may be given, and the repository's
+names those that it is given: where the repository's names none, sessions get
+none of them. Your `session-env` sets its values in every session, and the
+repository's sets others. A name in the repository's `session-pass-env` that
+yours does not cover, or a name in its `session-env` that yours sets, is a
+problem of its files.
+
+A scorer ([Trials and scores](#trials-and-scores)) is of no worker. It takes
+the session settings from the `scorer` mapping in `linewright.yaml`, and what
+that mapping leaves out from the whole pipeline. `scorer` has no flag or
+variable, and the repository's file cannot set it.
+
+```yaml
+model: sonnet
+scorer:
+  model: opus
+  effort: high
+```
 
 ### The environment
 
 Instead of every session installing the project's dependencies, Linewright can
-make the repository ready once, in the environment, and start every session's
+make the repository ready once, in the environment, and start every run's
 clone from it. The setup command builds the environment, and the maintenance
-command runs in each session's clone to bring it up to date with its branch.
+command runs in each new clone to bring it up to date with its branch.
 
 ```yaml
 maintenance: npm install
@@ -95,9 +126,8 @@ setup:
   timeout: 60m
 ```
 
-Neither can be set under `stages` or in an automation's front matter. Without a
-setup command there is no environment, and each session's clone is a plain clone
-of its branch.
+Neither can be set for a worker. Without a setup command there is no
+environment, and each run's clone is a plain clone of its branch.
 
 - **The setup command** runs with `bash` in the root of a clone of the default
   branch at its head, with nothing on its standard input and the sessions'
@@ -105,8 +135,8 @@ of its branch.
   A build that runs past `timeout` (60m unless set) fails. Processes it leaves
   running end when it ends: only its files are kept, so start services, such
   as a database, in the maintenance command.
-- **What a session's clone gets.** A copy of the environment, such as its
-  `node_modules` or `.venv`, with the session's branch checked out in it,
+- **What a run's clone gets.** A copy of the environment, such as its
+  `node_modules` or `.venv`, with the run's branch checked out in it,
   sharing the environment's disk space where the filesystem supports it. What
   the setup command writes outside its clone, such as in `~/.cache`, isn't
   copied, but sessions on the same host see it anyway. A copied file that
@@ -116,50 +146,62 @@ of its branch.
   `session-pass-env` or `session-env`, changes; once it is older than
   `max-age` (24h unless set); and on `lw environment rebuild`. A build
   replaces the environment only once it succeeds, so sessions keep starting
-  from the last good one meanwhile. Until a first build succeeds, runs that
-  need a session wait.
+  from the last good one meanwhile. Until a first build succeeds, no run
+  works.
 - **A build that fails** shows in `lw status` and `lw environment`; the last
   good environment stays in use, and the next change, `max-age` or
   `lw environment rebuild` builds again.
-- **Draining** waits for runs, not builds, and starts none; an environment
-  survives restarts.
+- **Draining** waits for working runs, not builds, and starts none; an
+  environment survives restarts.
 
 ### The maintenance command
 
-`maintenance` is a command each session starts with, which brings its clone
+`maintenance` is a command that runs once in each new clone, which brings it
 up to date with its branch and ready for the agent, such as by installing
-what its branch changes or starting a database. `bash` runs it in the root of
-the clone, with nothing on its standard input, in the session's environment
-variables (see [Variables your build needs](#variables-your-build-needs)).
-Keep it quick when nothing has changed: every session runs it.
+what its branch changes or starting a database. A run makes its clone when
+its first agent stage starts, and again for an agent stage after a wait.
+`bash` runs it in the root of the clone, with nothing on its standard input,
+in the environment variables of the session about to work there (see
+[Variables your build needs](#variables-your-build-needs)). Keep it quick
+when nothing has changed.
 
-- **Its timeout** is the session's, `session-timeout`, which counts from when
-  the session's clone starts being made.
-- **A command that fails**, not exiting with status 0, doesn't stop its
-  session: the agent starts all the same, in the clone as the command left it,
-  and isn't told. The command's output shows in the session's transcript. A
-  command that times out hands back at once.
+- **Its timeout** is that session's, `session-timeout`, which counts from
+  when the clone starts being made.
+- **A command that fails**, not exiting with status 0, doesn't stop the
+  session: the agent starts all the same, in the clone as the command left
+  it, and isn't told. The command's output shows in the session's transcript.
+  A command that times out fails the run.
 - **What it leaves running**, such as a dev server, ends when the run is done
   with the clone: Linewright sends its process group SIGTERM, then SIGKILL. A
   process that leaves the group, or a container it starts, outlives the run.
-- **Its output** is kept with the run, redacted, in `maintenance.log` in the
+- **Its output** is kept with the run, redacted, in `setup.log` in the
   session's directory under `sessions/` in the work directory.
 
-### Briefs
+## The repository's files
 
-`briefs` names a directory of your own versions of the files of the briefs
-Linewright sends sessions, laid out as Linewright's own
-[`briefs/`](../crates/linewright-core/briefs/), such as `prompts/implement.md`,
-`parts/result-no-json.md` or `plugin/skills/tdd/SKILL.md`. Each file in it is
-taken in place of Linewright's, and the rest stay Linewright's. It may hold any
-file under `prompts/`, `parts/`, `outputs/` and `plugin/`, but not the result
-schemas in `results/`. Linewright logs at startup which files it takes from the
-directory, by their paths under it, and exits with an error naming every file in
-it that it may not hold, is not UTF-8 text, or whose placeholders are not the
-file's: one missing, or one Linewright doesn't know. A file of the plugin has
-none. Hidden files, whose name or directory's name starts with `.`, are skipped.
-A repository's `.linewright/briefs/`, laid out the same way, comes before it.
-[Tuning the briefs](tuning-briefs.md) has how to try a change.
+The repository tells Linewright what to do in `.linewright/` on its default
+branch: its pipeline in `pipeline.yaml`, with the prompts and result schemas
+that it names, and its settings in `config.yaml`. Any other file there, but
+for a hidden one, is a problem.
+[`examples/pipeline/`](../examples/pipeline/) is a pipeline to start from,
+and the [user guide](user-guide.md#the-pipeline) says what it does.
+
+A run reads the files as it starts, and works from them to its end, whatever
+its branch holds. The `setup` settings are read at each poll.
+
+`lw validate [DIR]` checks the files in DIR, `.linewright` by default, as
+`serve` would, without `serve` or the network. It prints each problem as
+`FILE: PROBLEM` and exits 1, or prints nothing and exits 0. Run it in the
+repository's CI, so that a pipeline with a problem is not merged. It leaves
+out what depends on your settings, such as which variables a session may be
+given.
+
+When the default branch has files that Linewright cannot use, `serve` goes on
+with the files it last could use, and `lw status`, `lw explain`, Server and a
+notice on every screen of the web UI name each file and its problem, until
+the default branch fixes them. A repository that has never had files that
+Linewright could use starts no run. A failed run keeps the files it started
+with, and fails again on resume where this release cannot use them.
 
 ## The container image
 
@@ -230,23 +272,25 @@ it, set it to a read-only token:
 A fine-grained token
 [can't call the Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens),
 so sessions holding one can't list a pull request's checks with `gh pr checks`.
-They still read GitHub Actions' runs and logs and commit statuses. The failures
-of the checks Linewright asks a session to fix are in its brief.
+They still read GitHub Actions' runs and logs and commit statuses, with
+`gh run list` and `gh run view --log-failed`. An agent reads the failing checks
+it is to fix itself, so say in your prompt how.
 
 ### Variables your build needs
 
 Sessions get the basic variables of a shell (such as `PATH`, `HOME` and the
 locale), the proxy and certificate variables, and Claude Code's own
-`ANTHROPIC_*` and `CLAUDE_*`. Name the rest in `session-pass-env` to pass them
-from Linewright's environment; a name ending in `*` names every variable with
-that prefix. Claude Code's settings outside those prefixes, such as
+`ANTHROPIC_*` and `CLAUDE_*`. Name the rest in your `session-pass-env` to let
+sessions be given them from Linewright's environment, and in the repository's
+`session-pass-env` to give them; a name ending in `*` names every variable
+with that prefix. Claude Code's settings outside those prefixes, such as
 `DISABLE_TELEMETRY`, are part of the rest: pass them too, or set them in a
 [managed settings file](https://code.claude.com/docs/en/managed-settings),
 which sessions read. At startup Linewright logs the names of the variables it
-keeps from sessions, and which of those each stage's mapping gives its
-sessions, so a build that fails only in a session shows there what to add.
+keeps from sessions, and the names `session-env` sets for the whole pipeline,
+so a build that fails only in a session shows there what to add.
 
-| for | add to `session-pass-env` |
+| for | name in your and the repository's `session-pass-env` |
 |---|---|
 | Rust | `CARGO_HOME`, `RUSTUP_HOME` |
 | Java | `JAVA_HOME` |
@@ -263,12 +307,19 @@ Linewright's environment. For a Rust project, `linewright.yaml` would have:
 session-pass-env: [CARGO_HOME, RUSTUP_HOME]
 session-env:
   RUST_LOG: info
+```
+
+and the repository's `.linewright/config.yaml`:
+
+```yaml
+session-pass-env: [CARGO_HOME, RUSTUP_HOME]
+session-env:
   CARGO_TERM_COLOR: never
 ```
 
 Credentials your agents need for other services, such as a cloud account or a
-database, go in `session-pass-env` too, and every session gets them; keep them
-out of `session-env`, which is not redacted. Name the variables that hold
+database, go in `session-pass-env` too; keep them out of `session-env`, which
+is not redacted. Name the variables that hold
 secrets in `secrets` as well, so that Linewright redacts them; it redacts on
 its own those sessions get without your naming them, such as Claude Code's
 login, a credential in its `ANTHROPIC_CUSTOM_HEADERS`, or a proxy's password:
@@ -277,6 +328,10 @@ login, a credential in its `ANTHROPIC_CUSTOM_HEADERS`, or a proxy's password:
 session-pass-env: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION]
 secrets: [AWS_SECRET_ACCESS_KEY]
 ```
+
+As with every variable you let through, a session gets them only where the
+repository's `session-pass-env`, in its `config.yaml` or a worker's mapping,
+names them too.
 
 A `--secrets` flag and `LINEWRIGHT_SECRETS` add their names to those in
 `linewright.yaml`.
@@ -291,31 +346,34 @@ sessions to have, such as in `~/.config/gh`, `~/.netrc`, `~/.aws` or
 
 ## Trials and scores
 
-A trial runs a task's stage again on the task
-([Capturing a task](tuning-briefs.md#capturing-a-task)), in place of GitHub,
-and a scorer then scores what it made against the task's criteria. `serve`
-runs both, for a benchmark run ([Benchmark runs](#benchmark-runs)). A capture
-needs its criteria, as
+A trial runs a task again
+([Capturing a task](tuning-a-pipeline.md#capturing-a-task)), in place of GitHub:
+the task's stage, or the whole pipeline from where its `on` sends the task's
+event until the run ends or comes to a wait. No check runs in a trial, and
+nobody reviews. A scorer then scores what it made against the task's
+criteria. `serve` runs both, for a benchmark run
+([Benchmark runs](#benchmark-runs)). A capture needs its criteria, as
 `lw capture ID --benchmark BENCHMARK --name NAME --criteria FILE`, since they
 are what the scorer scores by. The scorer is an agent in a session of its own:
 it reads the trial's sessions and writes, and its clone has the branch the
 trial pushed checked out, or the default branch when it pushed none. It also
 looks for a leak: a session that learned how the work turned out, such as from
-the merged pull request, whose trial says nothing about the stage.
+the merged pull request, whose trial says nothing about the work.
 
-To try a change, run the trials under a configuration: a directory laid out as
-`.linewright/`, whose `config.yaml` sets only `model`, `effort` and
-`session-timeout`, none of them under `stages`, and whose `briefs/` holds files
-of the brief. Each of them overrides every other layer, flags and stages'
-mappings included, and the rest comes from those layers. A benchmark run's
-launch refuses a configuration with an error, naming the file and the error, and
-each trial keeps a copy of it in its output's `configuration/`. The scorer does
-not take it.
+A trial's pipeline is the repository's files on the default branch as the
+benchmark run starts. To try a change, run the trials under a configuration:
+a directory laid out as `.linewright/`, holding the pipeline file, any prompt
+or result schema, and a `config.yaml` that sets only `model`, `effort` and
+`session-timeout`. Each file in it takes the place of the repository's, and
+each setting overrides every worker's and every layer, flags included. A
+benchmark run's launch refuses a configuration with an error, naming the file
+and the error, and each trial keeps a copy of it in its output's
+`configuration/`. The scorer does not take it.
 
 A trial's and a scorer's sessions have a `gh` kept from the task's repository
-on GitHub, and the scorer's session takes its settings from `stages.scorer`
-([Stage settings](#stage-settings)). A scorer scores only a trial whose run
-ended done or handed back, and keeps the score in the trial's output:
+on GitHub, and the scorer's session takes its settings from `scorer`
+([Session settings](#session-settings)). A scorer scores only a trial whose
+run ended done or came to a wait, and keeps the score in the trial's output:
 
 ```text
 score.json  the verdict (pass or fail), whether a leak was found and the tool
@@ -337,7 +395,7 @@ with `--repetitions N` trials of each task under each configuration, 1 by
 default:
 
 ```sh
-lw benchmark-run launch 1 --configuration "Short brief=tries/short" --repetitions 3
+lw benchmark-run launch 1 --configuration "Shorter prompt=tries/short" --repetitions 3
 ```
 
 The launch keeps a copy of each task of the benchmark and of each configuration
@@ -352,7 +410,9 @@ where CONFIG and TASK are the configuration's and the task's IDs.
 `lw benchmark-run show ID` shows a benchmark run's state, each trial, and each
 configuration's results: its pass rate and passes for each task, of the trials
 with a score and no leak, the mean and total of its trials' cost and time, its
-leaks and its trials without a score, with the scorers' cost apart.
+leaks and its trials without a score, with the scorers' cost apart. For a
+benchmark of the whole pipeline, it also gives the mean cost of each stage
+that its trials went through.
 `lw benchmark show BENCHMARK` lists the benchmark's benchmark runs, latest
 first, `lw benchmark-run rename-configuration ID CONFIGURATION NAME` changes
 the name of a configuration, other than `as-is`, by its ID, and
@@ -362,16 +422,17 @@ running or not; the others ask `serve`, and exit 3 when it is not running. They
 exit 4 for a benchmark or a benchmark run that does not exist.
 
 The web UI does the same from a benchmark's page: it lists the benchmark's
-benchmark runs and launches one, with `as-is` first and each other
-configuration given a name, its `model`, `effort` and `session-timeout`, and
-the text of any file of the brief. Each starts as a run of the stage would use
-it when the form opens, and only the settings and files you change go into
-it. Each benchmark
-run's page follows it as it runs, with a chart of each configuration's mean cost
-against its pass rate, the passes of each task under each configuration, and
-each configuration's figures, which open to its tasks and their trials, and from
-each trial to the transcripts of its run and of its scorer. It renames a
-configuration and cancels an open benchmark run too.
+benchmark runs and launches one, with `as-is` first and each other configuration
+given a name, its `model`, `effort` and `session-timeout`, and the text of the
+pipeline file and of any prompt or result schema it names. Each setting starts
+as the whole pipeline's, and each file as the repository's, when the form opens,
+and only the settings and files you change go into it. Each benchmark run's page
+follows it as it runs, with a chart of each configuration's mean cost against
+its pass rate, the passes of each task under each configuration, each
+configuration's figures, its cost by stage for a benchmark of the whole
+pipeline, which open to its tasks and their trials, and from each trial to the
+transcripts of its run and of its scorer. It renames a configuration and cancels
+an open benchmark run too.
 
 `serve` runs the benchmark runs' trials and scorers, oldest benchmark run
 first, a trial's scorer before the next trial, and at most `max-trials` of them
@@ -384,12 +445,24 @@ interrupted starts again once `serve` does, a trial into a new output.
 
 ## Monitoring
 
-`lw status` shows what the running `serve` is doing and what holds it back.
-`lw explain N` shows where issue or pull request #N stands and what Linewright
-waits for before it acts on it next, or why it leaves the item alone. `lw runs`
-lists the runs, and `lw logs N` shows a run's transcript, with `--follow` as it
-happens. `lw environment` shows the environment and its builds' output.
-`lw help COMMAND` has each one's options; each takes `--json`.
+`lw status` shows what the running `serve` is doing and what holds it back:
+the working runs out of `max-runs`, each run in flight with its stage and
+whether it works or waits, and each item that needs a person. `lw explain N`
+shows where issue or pull request #N stands, its status as Board shows it,
+what Linewright waits for before it acts on it next, its run in flight and a
+failed run on it that can be resumed, or that Linewright leaves it alone.
+`lw runs` lists the runs, each with the stage it is at or ended at, and
+`--stage` keeps those that went through a stage; `lw logs N` shows a run's
+transcript, with `--follow` as it happens. `lw environment` shows the
+environment and its builds' output. `lw help COMMAND` has each one's options;
+each takes `--json`.
+
+A run that fails comments on its item and labels it `ready-for-human`.
+`lw resume ID` resumes it at the stage where it failed, once you have fixed
+what failed, and `lw discard ID` removes its clone, so that it cannot be
+resumed. Each asks `serve`, and prints `Resumed run ID.` or `Discarded run
+ID.`, or why `serve` refused, such as another run holding its item. The Run
+screen does the same with "Resume" and "Discard".
 
 The commands talk to `serve` over a Unix socket that only its user can open,
 under `$XDG_RUNTIME_DIR/linewright/`, or `linewright-<uid>/` in the temporary
@@ -397,7 +470,7 @@ directory without it. `runs` and `logs` read the records `serve` keeps in the
 work directory when no `serve` runs. They exit 3 when they need a `serve` and
 none runs for the repository, and 4 when #N or the run ID names nothing.
 
-`lw export ID DIR` writes a run's outcome, briefs, transcripts and attachments
+`lw export ID DIR` writes a run's outcome, prompts, transcripts and attachments
 into DIR as plain files, in the form a trial's output gives its run, whether
 or not `serve` runs. DIR is made if missing and refused unless empty. A run
 in flight is written as it is when the command
@@ -490,7 +563,8 @@ still runs, for the reason [the spec](specs/webhooks.md) gives.
 
 4. As a repository admin, create the webhook in the repository's
    **Settings → Webhooks → Add webhook**. Linewright's account doesn't need
-   admin rights, and with `--auto-merge` must not have them. Set:
+   admin rights, and where the pipeline merges pull requests must not have
+   them. Set:
    - **Payload URL**: the reverse proxy's HTTPS URL, such as
      `https://linewright.example.com/`.
    - **Content type**: `application/json` or GitHub's default,
