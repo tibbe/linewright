@@ -1622,6 +1622,28 @@ fn setting_value(key: &str, form: Text, value: Value) -> Result<String> {
 /// `value`, of the table setting `key`, `session-env`, as the values it
 /// sets. The error for an array points to `session-pass-env`.
 fn set_env(key: &str, value: Value, harness: &Variables) -> Result<SetEnv> {
+    SetEnv::new(env_values(key, value)?, harness).map_err(|e| anyhow!(e))
+}
+
+/// `value`, of `session-env`, as the values it sets, by name, whatever the
+/// harness. The error names the setting, and for an array points to
+/// `session-pass-env`.
+pub(crate) fn session_env_values(value: Value) -> Result<BTreeMap<String, String>> {
+    crate::session_env::held(env_values(SESSION_ENV, value)?).map_err(|e| anyhow!(e))
+}
+
+/// `value`, of `session-pass-env`, as the names it passes. The error names
+/// the setting and the entry at fault.
+pub(crate) fn session_pass_env(value: Value) -> Result<PassEnv> {
+    let Form::Text(form) = session_form(SessionSetting::SessionPassEnv) else {
+        unreachable!("`session-pass-env` is held as text");
+    };
+    setting_value(PASS_ENV, form, value)?
+        .parse()
+        .map_err(|e: String| anyhow!(e))
+}
+
+fn env_values(key: &str, value: Value) -> Result<Vec<(String, String)>> {
     let Value::Mapping(table) = value else {
         let pass = match value {
             Value::List(_) => "; `session-pass-env` names variables to pass",
@@ -1632,7 +1654,7 @@ fn set_env(key: &str, value: Value, harness: &Variables) -> Result<SetEnv> {
              `RUST_LOG: info`{pass}"
         );
     };
-    let entries = table
+    table
         .into_iter()
         .map(|(name, entry)| match entry {
             Value::Scalar(text) => Ok((name, text)),
@@ -1640,6 +1662,5 @@ fn set_env(key: &str, value: Value, harness: &Variables) -> Result<SetEnv> {
                 bail!("the setting `{key}` sets `{name}` to {other}, not a string")
             }
         })
-        .collect::<Result<Vec<_>>>()?;
-    SetEnv::new(entries, harness).map_err(|e| anyhow!(e))
+        .collect::<Result<Vec<_>>>()
 }
