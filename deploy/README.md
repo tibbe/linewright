@@ -160,19 +160,21 @@ From another machine, run each command in the host's clone:
   started a session, `--run ID` another run's, and `--verbose` all of it.
 - Each agent session's record, under
   `/data/OWNER/NAME/sessions/` in the container. There is a directory for
-  each issue (`issue-N`), spec PR (`pr-N`) and automation (`automation-NAME`,
-  each `/` in its name written `%2F`),
-  and in it one for each session, named by its start time (UTC) and kind:
-  - `brief.md`: what the session was asked, and `followup-N.md` after it;
+  each run, named by its run ID, and in it one for each stage that started a
+  session (`stage-NAME`), with a directory for each session, named by its
+  start time (UTC) and that stage:
+  - `brief.md`: its first prompt, and `followup-N.md` for each prompt after
+    it, such as a later stage's of the same worker, with `stages.jsonl`
+    naming the files that hold a stage's prompt, and that stage;
   - `output.jsonl`: its output, written as it runs;
   - `result.json`, `transcript.jsonl` and `stderr.log`,
     written when it ends.
 
-  For example, the latest session for issue 3:
+  For example, the sessions of run 1234:
 
   ```sh
   docker compose exec linewright bash -c \
-    'ls -td /data/tibbe/linewright/sessions/issue-3/* | head -1'
+    'ls -d /data/tibbe/linewright/sessions/1234/*/*'
   ```
 
 - What the proxy refused: `docker compose logs proxy | grep '"allow":false'`.
