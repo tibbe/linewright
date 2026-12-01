@@ -20,6 +20,7 @@ use tracing::warn;
 use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
 use crate::domain::{Number, Repo, Timestamp};
+use crate::engine::{LastTimes, ScheduleKey};
 use crate::git::CommitId;
 use crate::harness::Reported;
 use crate::input::Input;
@@ -68,6 +69,25 @@ impl std::str::FromStr for RunId {
         }
         id.parse().ok().and_then(RunId::new).ok_or_else(not_one)
     }
+}
+
+/// `schedule` as its row of the record keeps it: its entry, a space, and
+/// its cron expression.
+fn schedule_row(schedule: &ScheduleKey) -> String {
+    format!("{} {}", schedule.entry, schedule.schedule)
+}
+
+/// The schedule whose row of the record is `row`.
+fn schedule_of_row(row: &str) -> Result<ScheduleKey> {
+    let (entry, schedule) = row
+        .split_once(' ')
+        .with_context(|| format!("the schedule `{row}` names no entry"))?;
+    Ok(ScheduleKey {
+        entry: entry.parse().with_context(|| {
+            format!("the schedule `{row}` names `{entry}`, which is not an entry of `on`")
+        })?,
+        schedule: schedule.to_string(),
+    })
 }
 
 /// Why `value` is refused as a run ID, the value as it was given.
@@ -1059,14 +1079,28 @@ impl Runs {
         rows::event_handled(self.db.pool(), id).await
     }
 
-    /// Records `at` as the last time of `schedule`, a cron expression.
-    pub async fn schedule_ran(&self, schedule: &str, at: Timestamp) -> Result<()> {
-        rows::schedule_ran(self.db.pool(), schedule, at).await
+    /// Records `at` as the last time of `schedule`.
+    pub async fn schedule_ran(&self, schedule: &ScheduleKey, at: Timestamp) -> Result<()> {
+        rows::schedule_ran(self.db.pool(), &schedule_row(schedule), at).await
     }
 
-    /// The last time of each schedule, by its cron expression.
-    pub async fn schedules(&self) -> Result<BTreeMap<String, Timestamp>> {
-        rows::schedules(self.db.pool()).await
+    /// The last time of each schedule, leaving out, with a warning, a row
+    /// that names no schedule.
+    pub async fn schedules(&self) -> Result<LastTimes> {
+        Ok(rows::schedules(self.db.pool())
+            .await?
+            .into_iter()
+            .filter_map(|(row, at)| match schedule_of_row(&row) {
+                Ok(schedule) => Some((schedule, at)),
+                Err(error) => {
+                    warn!(
+                        error = format!("{error:#}"),
+                        "a schedule's last time is left out"
+                    );
+                    None
+                }
+            })
+            .collect())
     }
 
     /// The runs `query` asks for, newest first, and how many of them its
@@ -1799,10 +1833,14 @@ mod tests {
         )
         .await
         .unwrap();
-        runs.schedule_ran("0 6 * * 1", at("2026-10-12T06:00:00Z"))
+        let weekly = ScheduleKey {
+            entry: NonZeroU32::new(3).unwrap(),
+            schedule: "0 6 * * 1".into(),
+        };
+        runs.schedule_ran(&weekly, at("2026-10-12T06:00:00Z"))
             .await
             .unwrap();
-        runs.schedule_ran("0 6 * * 1", at("2026-10-19T06:00:00Z"))
+        runs.schedule_ran(&weekly, at("2026-10-19T06:00:00Z"))
             .await
             .unwrap();
         drop(runs);
@@ -1927,7 +1965,7 @@ mod tests {
         assert_eq!(reopened.waiting_events().await.unwrap().len(), 1);
         assert_eq!(
             reopened.schedules().await.unwrap(),
-            BTreeMap::from([("0 6 * * 1".to_owned(), at("2026-10-19T06:00:00Z"))])
+            BTreeMap::from([(weekly, at("2026-10-19T06:00:00Z"))])
         );
     }
 
