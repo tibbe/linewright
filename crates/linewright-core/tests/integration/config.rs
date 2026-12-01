@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use clap::{CommandFactory, Parser};
@@ -6,6 +6,7 @@ use linewright_core::access::providers::Providers;
 use linewright_core::config::{Cli, Config, LogFormat, ResolveError};
 use linewright_core::domain::MergeMethod;
 use linewright_core::layer::{Layer, Sourced};
+use linewright_core::pipeline::{WorkerSettings, check_pipeline};
 use linewright_core::session_env::{PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::{VARIABLES, model};
 use linewright_core::variable_names::VariableNames;
@@ -1830,4 +1831,295 @@ fn a_setup_duration_that_does_not_parse_is_an_error_naming_it() {
 
     assert!(operators.contains("`setup.max-age`"), "{operators}");
     assert!(repositorys.contains("`setup.timeout`"), "{repositorys}");
+}
+
+/// The settings of a pipeline's worker whose mapping is `mapping`, such as
+/// `"{model: haiku}"`.
+fn worker(mapping: &str) -> WorkerSettings {
+    let pipeline = format!(
+        "workers:\n  w: {mapping}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: \
+         r.json\n    next: {{}}\n"
+    );
+    check_pipeline(Some(&pipeline))
+        .unwrap()
+        .workers()
+        .iter()
+        .next()
+        .unwrap()
+        .1
+        .clone()
+}
+
+/// The operator's `session-env` and `session-pass-env` of `config`.
+fn operator_env(config: &Config) -> SessionEnv {
+    config.session_env.clone()
+}
+
+/// The names of the variables of `environment` that `env` gives a
+/// session, with their values.
+fn given(env: &SessionEnv, environment: &[(&str, &str)]) -> Vec<(String, String)> {
+    let split = env.split(
+        environment
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into())),
+        &[],
+    );
+    split
+        .given
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test_log::test]
+fn a_worker_without_values_of_its_own_takes_what_the_layers_give() {
+    let config = resolve(
+        &["--effort", "high"],
+        &[],
+        Some("model: sonnet\nsession-timeout: 5m\nmaintenance: make\n"),
+    )
+    .unwrap();
+    let repo = RepoSettings::parse("session-timeout: 30m\n").unwrap();
+
+    let resolved = sessions(&config)
+        .for_worker(&worker("{}"), &repo, &operator_env(&config), None)
+        .unwrap();
+
+    assert_eq!(
+        resolved.model,
+        Sourced::new(model("sonnet"), Layer::Operator)
+    );
+    assert_eq!(resolved.effort, Sourced::new(Effort::High, Layer::Operator));
+    assert_eq!(
+        resolved.session_timeout,
+        Sourced::new(Duration::from_mins(30), Layer::Repository)
+    );
+    assert_eq!(
+        resolved.sources(),
+        BTreeMap::from([
+            (Setting::MODEL, Layer::Operator),
+            (Setting::EFFORT, Layer::Operator),
+            (Setting::SESSION_TIMEOUT, Layer::Repository),
+            (Setting::Maintenance, Layer::Operator),
+            (Setting::SESSION_ENV, Layer::Linewright),
+            (Setting::SESSION_PASS_ENV, Layer::Linewright),
+        ])
+    );
+}
+
+#[test_log::test]
+fn a_workers_own_values_take_the_place_of_the_layers_and_a_configurations_of_both() {
+    let config = resolve(
+        &["--effort", "high", "--model", "sonnet"],
+        &[],
+        Some("session-timeout: 5m\n"),
+    )
+    .unwrap();
+    let repo = RepoSettings::parse("model: opus\neffort: low\n").unwrap();
+    let own = worker("{model: haiku, effort: max, session-timeout: 1h}");
+    let configuration = Partial {
+        effort: Some(Effort::Xhigh),
+        ..Partial::default()
+    };
+
+    let by_worker = sessions(&config)
+        .for_worker(&own, &repo, &operator_env(&config), None)
+        .unwrap();
+    let by_configuration = sessions(&config)
+        .for_worker(&own, &repo, &operator_env(&config), Some(&configuration))
+        .unwrap();
+
+    assert_eq!(by_worker.model, Sourced::new(model("haiku"), Layer::Worker));
+    assert_eq!(by_worker.effort, Sourced::new(Effort::Max, Layer::Worker));
+    assert_eq!(
+        by_worker.session_timeout,
+        Sourced::new(Duration::from_hours(1), Layer::Worker)
+    );
+    assert_eq!(
+        by_configuration.effort,
+        Sourced::new(Effort::Xhigh, Layer::Configuration)
+    );
+    assert_eq!(by_configuration.model, by_worker.model);
+    assert_eq!(
+        by_configuration.sources()[&Setting::EFFORT],
+        Layer::Configuration
+    );
+    assert_eq!(by_configuration.sources()[&Setting::MODEL], Layer::Worker);
+}
+
+#[test_log::test]
+fn the_repositorys_variables_are_a_setting_apart_from_the_operators() {
+    let config = resolve(
+        &[],
+        &[],
+        Some("session-pass-env: [CARGO_*, NPM_TOKEN]\nsession-env:\n  RUST_LOG: info\n"),
+    )
+    .unwrap();
+    let repo =
+        RepoSettings::parse("session-pass-env: [CARGO_HOME]\nsession-env:\n  MODE: ci\n").unwrap();
+    let environment = [
+        ("CARGO_HOME", "/cargo"),
+        ("CARGO_TARGET_DIR", "/target"),
+        ("NPM_TOKEN", "secret"),
+    ];
+
+    let from_repo = sessions(&config)
+        .for_worker(&worker("{}"), &repo, &operator_env(&config), None)
+        .unwrap();
+    let from_worker = sessions(&config)
+        .for_worker(
+            &worker("{session-env: {MODE: dev}}"),
+            &repo,
+            &operator_env(&config),
+            None,
+        )
+        .unwrap();
+    let from_none = sessions(&config)
+        .for_worker(
+            &worker("{}"),
+            &RepoSettings::default(),
+            &operator_env(&config),
+            None,
+        )
+        .unwrap();
+
+    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
+    assert_eq!(
+        given(&from_repo.session_env, &environment),
+        [
+            pair("CARGO_HOME", "/cargo"),
+            pair("MODE", "ci"),
+            pair("RUST_LOG", "info")
+        ]
+    );
+    assert_eq!(
+        from_repo.sources()[&Setting::SESSION_ENV],
+        Layer::Repository
+    );
+    assert_eq!(
+        from_repo.sources()[&Setting::SESSION_PASS_ENV],
+        Layer::Repository
+    );
+    assert_eq!(
+        given(&from_worker.session_env, &environment),
+        [
+            pair("CARGO_HOME", "/cargo"),
+            pair("MODE", "dev"),
+            pair("RUST_LOG", "info")
+        ]
+    );
+    assert_eq!(from_worker.sources()[&Setting::SESSION_ENV], Layer::Worker);
+    assert_eq!(
+        given(&from_none.session_env, &environment),
+        [pair("RUST_LOG", "info")]
+    );
+    assert_eq!(from_none.sources()[&Setting::SESSION_ENV], Layer::Operator);
+    assert_eq!(
+        from_none.sources()[&Setting::SESSION_PASS_ENV],
+        Layer::Linewright
+    );
+}
+
+#[test_log::test]
+fn a_repositorys_variable_that_the_operators_sets_or_does_not_cover_is_a_wrong_value() {
+    let config = resolve(
+        &[],
+        &[],
+        Some("session-pass-env: [CARGO_*]\nsession-env:\n  RUST_LOG: info\n"),
+    )
+    .unwrap();
+
+    for (repo, mapping, problem) in [
+        (
+            "session-env:\n  RUST_LOG: debug\n",
+            "{}",
+            "the setting `session-env` sets `RUST_LOG`, which the operator's `session-env` sets",
+        ),
+        (
+            "",
+            "{session-pass-env: [NPM_TOKEN]}",
+            "the setting `session-pass-env` names `NPM_TOKEN`, which the operator's \
+             `session-pass-env` does not cover",
+        ),
+    ] {
+        let repo = RepoSettings::parse(repo).unwrap();
+
+        let resolved =
+            sessions(&config).for_worker(&worker(mapping), &repo, &operator_env(&config), None);
+
+        assert_eq!(resolved.unwrap_err().to_string(), problem);
+    }
+}
+
+#[test_log::test]
+fn a_scorer_that_is_no_mapping_of_session_settings_is_a_wrong_value() {
+    for (file, problem) in [
+        (
+            "scorer: haiku\n",
+            "`scorer` is \"haiku\", not a mapping of session settings",
+        ),
+        (
+            "scorer:\n  colour: blue\n",
+            "`scorer` has an unknown setting `colour`: it holds `model`, `effort`, \
+             `session-timeout`, `session-env`, `session-pass-env`",
+        ),
+        (
+            "scorer:\n  effort: huge\n",
+            "the setting `effort` is \"huge\": it is `low`, `medium`, `high`, `xhigh` or `max`",
+        ),
+    ] {
+        let error = resolve(&[], &[], Some(file)).unwrap_err();
+
+        assert!(error.ends_with(problem), "{file}: {error}");
+        assert!(error.contains("linewright.yaml"), "{file}: {error}");
+    }
+}
+
+#[test_log::test]
+fn a_scorers_session_takes_its_mapping_then_the_whole_pipelines_settings() {
+    let config = resolve(
+        &["--effort", "high"],
+        &[],
+        Some(
+            "model: sonnet\nsession-pass-env: [CARGO_*]\nscorer:\n  model: haiku\n  \
+             session-pass-env: [NPM_TOKEN]\n  session-env:\n    MODE: score\n",
+        ),
+    )
+    .unwrap();
+    let repo =
+        RepoSettings::parse("session-timeout: 30m\nsession-pass-env: [CARGO_HOME]\n").unwrap();
+
+    let resolved = sessions(&config).for_scorer(&config.scorer, &repo, &operator_env(&config));
+
+    assert_eq!(
+        resolved.model,
+        Sourced::new(model("haiku"), Layer::Operator)
+    );
+    assert_eq!(resolved.effort, Sourced::new(Effort::High, Layer::Operator));
+    assert_eq!(
+        resolved.session_timeout,
+        Sourced::new(Duration::from_mins(30), Layer::Repository)
+    );
+    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
+    assert_eq!(
+        given(
+            &resolved.session_env,
+            &[
+                ("CARGO_TARGET_DIR", "/target"),
+                ("NPM_TOKEN", "t"),
+                ("OTHER", "o")
+            ]
+        ),
+        [
+            pair("CARGO_TARGET_DIR", "/target"),
+            pair("NPM_TOKEN", "t"),
+            pair("MODE", "score")
+        ]
+    );
+    assert_eq!(resolved.sources()[&Setting::SESSION_ENV], Layer::Operator);
 }
