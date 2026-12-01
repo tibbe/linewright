@@ -267,6 +267,39 @@ async fn the_runs_page_says_why_a_narrowing_does_not_read() {
 }
 
 #[test_log::test(tokio::test)]
+async fn the_runs_page_refuses_a_stage_that_is_not_a_stages_name_with_its_problem() {
+    let pages = two_issues_triaged().await;
+
+    let mut said = vec![];
+    for stage in [
+        "Bad_Name",
+        "end",
+        "a-name-much-longer-than-thirty-two-characters",
+    ] {
+        let (status, body) = pages.get(&format!("/runs?stage={stage}")).await;
+        let html = Html::parse_document(&body);
+        said.push((status, text(select(&html, "#runs")[0])));
+    }
+
+    assert_eq!(
+        said,
+        [
+            (
+                400,
+                "\"Bad_Name\" is not lowercase letters and digits in groups joined by a single `-`"
+                    .to_string()
+            ),
+            (400, "\"end\" is not a stage's name".to_string()),
+            (
+                400,
+                "\"a-name-much-longer-than-thirty-two-characters\" is longer than 32 characters"
+                    .to_string()
+            ),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
 async fn the_runs_table_is_in_a_card_showing_no_name_with_the_filters_in_a_row_and_durations_aligned_right()
  {
     let pages = two_issues_triaged().await;
