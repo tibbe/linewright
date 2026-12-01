@@ -1,15 +1,14 @@
 //! The file form of a run: its record, and its sessions' directories, under
 //! a directory.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Begin, Ending, Keeping, Ran, Recorded, RunId, RunOf, Running, SessionEntry, SessionKept,
-    Started, StartedBy, State, cost_of, entries, is_locked, off_runtime,
+    Ending, Ran, Recorded, RunId, RunOf, SessionEntry, SessionKept, Started, StartedBy, State,
+    cost_of, entries, is_locked,
 };
 use crate::cost::{RunCost, SessionCost};
 use crate::domain::{Number, Timestamp};
@@ -35,19 +34,6 @@ impl Record {
         RunId {
             of: self.of.clone(),
             n: self.n,
-        }
-    }
-
-    /// The record of run `id` as it begins at `now`.
-    pub(super) fn begun(id: RunId, started_by: Option<StartedBy>, now: Timestamp) -> Record {
-        Record {
-            of: id.of,
-            n: id.n,
-            started_by,
-            started_at: now,
-            end: None,
-            sessions: vec![],
-            answered_until: None,
         }
     }
 
@@ -187,45 +173,6 @@ impl RunFiles {
         }
     }
 
-    /// Begins a run of `begin` here, which records no input, numbered after
-    /// every run of the same item and stage, or of the same automation,
-    /// with no two runs given the same number, even by two processes at
-    /// once.
-    pub(crate) async fn begin(&self, begin: Begin, now: Timestamp) -> Result<Running> {
-        let files = self.clone();
-        off_runtime(move || files.begin_now(begin, now)).await
-    }
-
-    fn begin_now(&self, begin: Begin, now: Timestamp) -> Result<Running> {
-        let (of, started_by) = begin.into_parts();
-        let dir = self.dir_of(&of);
-        std::fs::create_dir_all(&dir).context("creating the runs' directory")?;
-        let prefix = file_prefix(&of);
-        let mut n = numbers(&dir, &prefix).max().unwrap_or(0) + 1;
-        let (lock, lock_path) = loop {
-            let path = dir.join(format!("{prefix}{n}.lock"));
-            match File::options().write(true).create_new(true).open(&path) {
-                Ok(file) => break (file, path),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-                Err(e) => {
-                    return Err(e).with_context(|| format!("creating {}", path.display()));
-                }
-            }
-        };
-        lock.try_lock()
-            .with_context(|| format!("locking {}", lock_path.display()))?;
-        let record = Record::begun(RunId { of, n }, started_by, now);
-        let path = lock_path.with_extension("json");
-        records::save(&path, &record, "a run's record")?;
-        Ok(Running::new(
-            record,
-            Keeping::Files { path },
-            lock_path,
-            self.dir.clone(),
-            lock,
-        ))
-    }
-
     /// Writes `recorded` here, each session's directory kept relative to
     /// this directory where it is under it. A run with no end is written
     /// with none.
@@ -331,14 +278,4 @@ fn file_prefix(of: &RunOf) -> String {
         RunOf::Work { stage, .. } => format!("{}-", stage.name()),
         RunOf::Automation { .. } => String::new(),
     }
-}
-
-fn numbers(dir: &Path, prefix: &str) -> impl Iterator<Item = u32> {
-    entries(dir)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(move |path| {
-            let stem = path.file_stem()?.to_str()?;
-            stem.strip_prefix(prefix)?.parse().ok()
-        })
 }

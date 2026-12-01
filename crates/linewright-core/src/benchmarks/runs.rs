@@ -265,7 +265,10 @@ impl TrialState {
     /// Its time, once it has one: its run's, or the time to a build that
     /// failed.
     pub fn time(&self) -> Option<Duration> {
-        if let TrialState::Ended(TrialEnd::Unscored(NoScore::BuildFailed { time })) = self {
+        if let TrialState::Ended(TrialEnd::Unscored(
+            NoScore::BuildFailed { time } | NoScore::Refused { time, .. },
+        )) = self
+        {
             Some(*time)
         } else {
             self.run().map(|run| run.time)
@@ -290,7 +293,7 @@ impl TrialState {
         matches!(
             self,
             TrialState::Ended(
-                TrialEnd::Unscored(NoScore::BuildFailed { .. })
+                TrialEnd::Unscored(NoScore::BuildFailed { .. } | NoScore::Refused { .. })
                     | TrialEnd::Cancelled(Cancelled::BeforeRun)
             )
         )
@@ -388,6 +391,9 @@ pub enum NoScore {
     /// The build of its environment failed, so it has no run, and no cost:
     /// the time it took until then.
     BuildFailed { time: Duration },
+    /// Linewright refused its task, for `why`, so it has no run, and no
+    /// cost: the time it took until then.
+    Refused { why: String, time: Duration },
     /// Its run is not done or handed back.
     Outcome(TrialFigures),
     /// Its scorer made no score.
@@ -403,7 +409,7 @@ impl NoScore {
     /// The figures of its run, if it began.
     pub fn run(&self) -> Option<&TrialFigures> {
         match self {
-            NoScore::BuildFailed { .. } => None,
+            NoScore::BuildFailed { .. } | NoScore::Refused { .. } => None,
             NoScore::Outcome(run) | NoScore::Scorer { run, .. } => Some(run),
         }
     }
@@ -412,6 +418,9 @@ impl NoScore {
     pub fn reason(&self) -> String {
         match self {
             NoScore::BuildFailed { .. } => "No score. The build of its environment failed.".into(),
+            NoScore::Refused { why, .. } => {
+                format!("No score. Linewright cannot run the task: {why}")
+            }
             NoScore::Outcome(run) => {
                 format!("No score. The run's outcome: {}", run.outcome.word())
             }
@@ -539,6 +548,9 @@ pub enum TrialChange {
     /// Running, the build of its environment fails: ended without a score,
     /// with the time it took.
     BuildFails { time: Duration },
+    /// Running, Linewright refuses its task for `why`: ended without a
+    /// score, with the time it took.
+    TaskRefused { why: String, time: Duration },
     /// Running, its run ends: ran when its run can be scored, and else
     /// ended without a score.
     RunEnds(TrialFigures),
@@ -567,7 +579,9 @@ impl TrialChange {
     pub fn on_cancel(change: Option<TrialChange>) -> TrialChange {
         match change {
             Some(TrialChange::RunEnds(run)) => TrialChange::Cancelled { stopped: Some(run) },
-            Some(TrialChange::BuildFails { .. }) => TrialChange::CancelledBeforeRun,
+            Some(TrialChange::BuildFails { .. } | TrialChange::TaskRefused { .. }) => {
+                TrialChange::CancelledBeforeRun
+            }
             Some(
                 TrialChange::RunStarts
                 | TrialChange::ScorerStarts
@@ -1135,6 +1149,9 @@ impl TrialState {
             (TrialState::Running, TrialChange::BuildFails { time }) => {
                 TrialState::Ended(TrialEnd::Unscored(NoScore::BuildFailed { time }))
             }
+            (TrialState::Running, TrialChange::TaskRefused { why, time }) => {
+                TrialState::Ended(TrialEnd::Unscored(NoScore::Refused { why, time }))
+            }
             (TrialState::Ran { run }, TrialChange::ScorerStarts) => TrialState::Scoring { run },
             (TrialState::Scoring { run }, TrialChange::Scored(score)) => {
                 TrialState::Ended(TrialEnd::Scored { run, score })
@@ -1498,6 +1515,14 @@ fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
             (Some("cancelled"), None, run) => TrialState::Ended(TrialEnd::Cancelled(
                 run.map_or(Cancelled::BeforeRun, Cancelled::of_run),
             )),
+            (Some("refused"), Some(why), None) => {
+                TrialState::Ended(TrialEnd::Unscored(NoScore::Refused {
+                    why,
+                    time: Duration::try_from_secs_f64(
+                        seconds.context("a trial whose task was refused has no time")?,
+                    )?,
+                }))
+            }
             (Some("build"), None, None) => {
                 TrialState::Ended(TrialEnd::Unscored(NoScore::BuildFailed {
                     time: Duration::try_from_secs_f64(
@@ -1559,6 +1584,11 @@ impl Columns {
                     NoScore::BuildFailed { time } => {
                         columns.seconds = Some(time.as_secs_f64());
                         "build"
+                    }
+                    NoScore::Refused { why, time } => {
+                        columns.seconds = Some(time.as_secs_f64());
+                        columns.reason = Some(why.clone());
+                        "refused"
                     }
                     NoScore::Outcome(_) => "outcome",
                     NoScore::Scorer {
@@ -1818,6 +1848,42 @@ mod tests {
         assert_eq!(
             state_of(&restarted, trial(id, 0)).await.1,
             TrialState::Ended(TrialEnd::Unscored(NoScore::BuildFailed { time }))
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_trial_whose_task_is_refused_ends_without_a_score_kept_across_a_restart() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let (benchmark_runs, id) = launched(work_dir.path()).await;
+        let time = Duration::from_millis(40);
+        let why = "it has no event".to_string();
+
+        steps(
+            &benchmark_runs,
+            trial(id, 0),
+            vec![
+                TrialChange::RunStarts,
+                TrialChange::TaskRefused {
+                    why: why.clone(),
+                    time,
+                },
+            ],
+        )
+        .await;
+        drop(benchmark_runs);
+        let restarted = BenchmarkRuns::new(Database::open(work_dir.path()).await.unwrap());
+
+        let (_, state) = state_of(&restarted, trial(id, 0)).await;
+        assert_eq!(
+            state,
+            TrialState::Ended(TrialEnd::Unscored(NoScore::Refused { why, time }))
+        );
+        let TrialState::Ended(TrialEnd::Unscored(no_score)) = state else {
+            unreachable!()
+        };
+        assert_eq!(
+            no_score.reason(),
+            "No score. Linewright cannot run the task: it has no event"
         );
     }
 

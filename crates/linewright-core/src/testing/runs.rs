@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use chrono::TimeDelta;
 
 use crate::domain::Number;
-use crate::reconcile::WorkKind;
 use crate::runs::{
     Ending, Layers, Ran, Recorded, RunId, RunOf, SessionEntry, SessionKept, Started, StartedBy,
     State,
 };
+use crate::stage::WorkKind;
 use crate::testing::at;
 use crate::work_settings::Effort;
 

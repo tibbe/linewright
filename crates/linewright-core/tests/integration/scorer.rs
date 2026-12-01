@@ -7,30 +7,28 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use linewright_core::apply::hand_back::LogTail;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend};
 use linewright_core::factory::FactoryConfig;
 use linewright_core::harness::SessionError;
-use linewright_core::reconcile::WorkKind;
 use linewright_core::runs::UnexpectedEnd;
-use linewright_core::session::Ended;
+use linewright_core::session::{Ended, LogTail};
 use linewright_core::task::Task;
 use linewright_core::testing::scores::*;
 use linewright_core::testing::trial_runs::{self, *};
 use linewright_core::testing::*;
 use linewright_core::trial::scorer::{self, Score, ScorerRecord, Unscored};
 use linewright_core::usage_limit::UsageLimitHeld;
-use linewright_core::work_settings::{Effort, Partial, Setup, SetupCommand, StageKey, StageTable};
+use linewright_core::work_settings::{Effort, Setup, SetupCommand};
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use crate::trial::{gh_answer, ran_trial_with};
+use crate::trial::gh_answer;
 
 /// Scores, as the benchmark runner does, the output `out` of a trial of the
 /// task in `task` with the scorers `harness` scripts and the factory config
 /// `adjust` makes of the tests' own, its work directory under `under`,
 /// keeping the score it makes, and waits for what it leaves to remove.
-async fn scoring(
+pub(crate) async fn scoring(
     task: &Path,
     out: &Path,
     under: &Path,
@@ -73,17 +71,8 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
     let scorer_settings = |config: &mut FactoryConfig| {
         edit_work(config, |work| {
-            work.stages.insert(
-                StageKey::Scorer,
-                StageTable {
-                    settings: Partial {
-                        model: Some(model("judge-model")),
-                        effort: Some(Effort::High),
-                        session_timeout: None,
-                    },
-                    ..StageTable::default()
-                },
-            );
+            work.file.model = Some(model("judge-model"));
+            work.file.effort = Some(Effort::High);
         });
     };
 
@@ -116,7 +105,16 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
         kept["session"]["layers"]["settings"]["model"],
         json!("operator")
     );
-    assert_eq!(harness.scorer_prompts().len(), 1);
+    let prompts = harness.scorer_prompts();
+    let [prompt] = prompts.as_slice() else {
+        panic!("one prompt: {prompts:?}");
+    };
+    assert!(
+        prompt.contains("Judge what a trial of the stage triage made.")
+            && prompt.contains(&format!("- Repository: `{REPO}`"))
+            && !prompt.contains("{{"),
+        "{prompt}"
+    );
     assert_eq!(
         scorer_records(&out),
         vec![record.strip_prefix("scorer/").unwrap().to_string()]
@@ -404,7 +402,7 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
             None
         ]
     );
-    let follow_up = marker("prompts/follow-ups/usage-limit-reset.md", &[]);
+    let follow_up = linewright_core::prompts::usage_limit_reset();
     assert_eq!(*followups.lock().unwrap(), [None, Some(follow_up)]);
 }
 
@@ -448,6 +446,16 @@ async fn a_scorers_session_that_fails_on_its_infrastructure_again_on_the_retry_e
     assert_eq!(entries(&out), vec!["outcome", "task"]);
 }
 
+/// The path in backticks after `label` in the scorer's `prompt`, as
+/// `prompts/parts/trial-output.md` names a part of the trial.
+fn named_path(prompt: &str, label: &str) -> PathBuf {
+    let after = prompt
+        .split_once(&format!("{label}: `"))
+        .unwrap_or_else(|| panic!("no {label:?} in {prompt}"))
+        .1;
+    PathBuf::from(after.split_once('`').unwrap().0)
+}
+
 /// What a scorer saw of the trial in its copy, from the paths its prompt
 /// names.
 #[derive(Debug)]
@@ -465,9 +473,15 @@ struct Copied {
 /// it then overwrites the copy's first write of in place.
 fn seen_then_overwritten(call: &Call) -> Copied {
     let prompt = &call.spec.prompt;
-    let outcome = PathBuf::from(filled_in(prompt, "outcome"));
-    let sessions = PathBuf::from(filled_in(prompt, "sessions"));
-    let writes = PathBuf::from(filled_in(prompt, "writes"));
+    let outcome = named_path(prompt, "How its run ended");
+    let sessions = named_path(
+        prompt,
+        "Each session's record, with its prompt and its transcript",
+    );
+    let writes = named_path(
+        prompt,
+        "What Linewright would have written to GitHub, in order",
+    );
     let root = outcome.parent().unwrap().to_path_buf();
     assert_eq!(sessions, root.join("sessions"));
     assert_eq!(writes, root.join("writes"));
@@ -705,59 +719,5 @@ async fn the_scorers_clone_has_the_last_branch_the_trial_pushed_checked_out() {
     assert_eq!(
         *seen,
         vec![("1-count-the-widgets".to_string(), Some("7\n".to_string()))]
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_scorer_of_a_trial_with_a_configuration_runs_without_it() {
-    let mut world = World::new().await;
-    let (_, task) = triage_task(&mut world).await;
-    let harness = Arc::new(ScriptedHarness::default());
-    let models = Arc::new(Mutex::new(vec![]));
-    let triage_models = models.clone();
-    harness.on(WorkKind::Triage, move |call| {
-        triage_models
-            .lock()
-            .unwrap()
-            .push(("triage", call.spec.model.clone()));
-        Ok(triaged())
-    });
-    let scorer_models = models.clone();
-    harness.on_scorer(move |call| {
-        scorer_models
-            .lock()
-            .unwrap()
-            .push(("scorer", call.spec.model.clone()));
-        Ok(scored_as("pass", &[]))
-    });
-    let under = tempfile::tempdir().unwrap();
-    let configuration = configuration(
-        &under.path().join("configuration"),
-        &[("config.yaml", "model: configuration-model\n")],
-    );
-    let scoreable = ran_trial_with(
-        &task,
-        under.path(),
-        harness.clone(),
-        |_| {},
-        Some(&configuration),
-    )
-    .await;
-
-    scoring(&task, &scoreable.out, under.path(), harness, |_| {})
-        .await
-        .unwrap();
-
-    assert_eq!(
-        *models.lock().unwrap(),
-        vec![
-            ("triage", model("configuration-model")),
-            ("scorer", model(MODEL)),
-        ]
-    );
-    let score = score_in(&scoreable.out);
-    assert_eq!(
-        score["session"]["layers"]["settings"]["model"], "operator",
-        "{score}"
     );
 }

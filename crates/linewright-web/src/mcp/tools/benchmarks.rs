@@ -365,11 +365,11 @@ impl Tool for RunBenchmark {
     async fn run(self, permit: &Permit<Act>, context: &Context<'_>) -> Result<LaunchedOut, String> {
         let benchmark = benchmark_id(self.benchmark_id)?;
         let reading: Permit<Read> = permit.clone().into();
-        let stage = match actions::benchmark_shown(&reading, context.sources, benchmark).await {
-            Ok(Some(shown)) => shown.benchmark.stage,
+        match actions::benchmark_shown(&reading, context.sources, benchmark).await {
+            Ok(Some(_)) => {}
             Ok(None) => return Err(Missing::Benchmark(benchmark.to_string()).to_string()),
             Err(e) => return Err(format!("{e:#}")),
-        };
+        }
         let given = self
             .configurations
             .into_iter()
@@ -382,8 +382,8 @@ impl Tool for RunBenchmark {
             })
             .collect();
         let repetitions = self.repetitions.map_or(1, NonZeroU32::get).to_string();
-        let (repetitions, configurations) =
-            given_launch(context.sources, stage, &repetitions, given).map_err(|refusals| {
+        let (repetitions, configurations) = given_launch(context.sources, &repetitions, given)
+            .map_err(|refusals| {
                 refusals
                     .iter()
                     .map(|(argument, reason)| refused(argument, reason))

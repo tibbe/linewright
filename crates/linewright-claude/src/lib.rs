@@ -798,8 +798,6 @@ impl ClaudeCode {
                 "bypassPermissions",
             ])
             .args(isolation_args(&clone, &spec.model, spec.effort))
-            .arg("--plugin-dir")
-            .arg(&spec.plugin)
             .args(session.args())
             .current_dir(&spec.dir)
             .env_clear()

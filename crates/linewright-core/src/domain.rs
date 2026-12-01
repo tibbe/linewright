@@ -172,20 +172,6 @@ fn is_login_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-'
 }
 
-/// `comment`, opening with a mention of each of `people` it does not mention.
-pub fn addressed_to(people: &[Login], comment: &str) -> String {
-    let unnamed: Vec<String> = people
-        .iter()
-        .filter(|person| !person.is_mentioned_in(comment))
-        .map(|person| format!("@{person}"))
-        .collect();
-    if unnamed.is_empty() {
-        comment.to_string()
-    } else {
-        format!("{}\n\n{comment}", unnamed.join(" "))
-    }
-}
-
 impl fmt::Display for Login {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -200,16 +186,11 @@ pub mod label {
     pub const BUG: &str = "bug";
     pub const ENHANCEMENT: &str = "enhancement";
     pub const DESIGNED: &str = "linewright:designed";
-    /// See [`super::HandBackKind::Stall`].
+    /// What an earlier release labeled an item it handed back in a stall.
     pub const STALLED: &str = "linewright:stalled";
     /// What [`DESIGNED`] was called before an earlier release: read as it,
     /// never set.
     pub const SPEC_PROCESSED: &str = "linewright:spec-processed";
-
-    pub const ANSWERS: [(&str, &str); 2] = [
-        (READY_FOR_AGENT, "to implement it as decided"),
-        (NEEDS_TRIAGE, "to triage it again"),
-    ];
 
     /// One of Linewright's labels, with what it means.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -696,9 +677,52 @@ impl Filed {
         if author != linewright {
             return None;
         }
-        crate::tracking::filed_of(title, body)
-            .or_else(|| crate::spec_gap::ticket_of(body).map(|ticket| Filed::SpecGap { ticket }))
+        filed_of(title, body).or_else(|| gap_of(body).map(|ticket| Filed::SpecGap { ticket }))
     }
+}
+
+/// How the title of a spec change's issue began.
+const SPEC_CHANGE_TITLE: &str = "Spec change: ";
+
+/// How a spec change's issue's body began, before the spec change's number.
+const SPEC_CHANGE_LINK: &str = "Opened for the spec change in ";
+
+/// How the body of the tracking issue an earlier release filed for a spec
+/// change's tickets began, before a spec change had an issue of its own.
+const TRACKING_LINK: &str = "Tickets for the spec change in ";
+
+/// How a spec gap's body ended, before the number of the item whose work
+/// found it.
+const SPEC_GAP_FOOTER: &str = "Found while working on #";
+
+/// What an issue so titled was filed as, by the link to a spec change its
+/// body begins with.
+fn filed_of(title: &str, body: &str) -> Option<Filed> {
+    if !title.starts_with(SPEC_CHANGE_TITLE) {
+        return None;
+    }
+    let first = body.lines().next()?;
+    if let Some(rest) = first.strip_prefix(SPEC_CHANGE_LINK) {
+        return linked(rest).map(|spec_change| Filed::SpecChange { spec_change });
+    }
+    linked(first.strip_prefix(TRACKING_LINK)?).map(|spec_change| Filed::Tracking { spec_change })
+}
+
+/// The number `#N` that `text` begins with.
+fn linked(text: &str) -> Option<Number> {
+    let digits: String = text
+        .strip_prefix('#')?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok().map(Number)
+}
+
+/// The item a spec gap's `body` says its work found it.
+fn gap_of(body: &str) -> Option<Number> {
+    let last = body.trim_end().lines().last()?;
+    let digits = last.strip_prefix(SPEC_GAP_FOOTER)?.strip_suffix('.')?;
+    digits.parse().ok().map(Number)
 }
 
 /// Whether an item is marked for Linewright.
@@ -715,32 +739,12 @@ fn is_tracking(labels: &[String], sub_issues: &[SubIssue], linewright: &Login) -
         && tickets_cut(sub_issues, linewright).next().is_some()
 }
 
-/// When `tickets` finished: once every one is closed, when the last of them
-/// closed. `None` while one is open, or when one's close time is unknown.
-pub fn tickets_finished(tickets: &[&SubIssue]) -> Option<Timestamp> {
-    tickets
-        .iter()
-        .map(|ticket| match ticket.state {
-            SubIssueState::Open => None,
-            SubIssueState::Closed { at } => at,
-        })
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
-        .max()
-}
-
 /// Those of `sub_issues` `linewright` opened and added: the tickets it cut.
 pub fn tickets_cut<'a>(
     sub_issues: &'a [SubIssue],
     linewright: &'a Login,
 ) -> impl Iterator<Item = &'a SubIssue> {
     sub_issues.iter().filter(move |s| is_cut(s, linewright))
-}
-
-/// Whether an issue under `parent`, opened by `author`, is a ticket cut
-/// from its parent's item, as [`Issue::was_cut`] tells.
-fn was_cut(parent: Option<Parent>, author: Option<&Login>, linewright: &Login) -> bool {
-    parent.is_some_and(|parent| parent.spec_change.is_some() || author == Some(linewright))
 }
 
 fn is_cut(sub_issue: &SubIssue, linewright: &Login) -> bool {
@@ -799,65 +803,11 @@ impl Issue {
         self.status_label() == Some(status)
     }
 
-    /// The status labels the issue carries besides the one it holds.
-    pub fn stale_status_labels(&self) -> Vec<StatusLabel> {
-        let held = self.status_label();
-        StatusLabel::ALL
-            .into_iter()
-            .filter(|s| Some(*s) != held && self.has_label(s.label()))
-            .collect()
-    }
-
-    pub fn last_labeled(&self, status: StatusLabel) -> Option<Timestamp> {
-        self.last_labeling(status).map(|order| order.at)
-    }
-
-    /// The status label the issue held just after the event at `when`: the
-    /// one it holds, with each label applied or removed since undone.
-    pub fn status_label_as_of(&self, when: EventOrder) -> Option<StatusLabel> {
-        let (before, mut since): (Vec<_>, Vec<_>) = self
-            .events
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (EventOrder::of(i, e), e))
-            .partition(|(order, _)| *order <= when);
-        since.sort_by_key(|(order, _)| *order);
-        let mut then = self.clone();
-        for (_, event) in since.into_iter().rev() {
-            match event {
-                IssueEvent::Labeled { label, .. } => then.labels.retain(|l| l != label),
-                IssueEvent::Unlabeled { label, .. } => then.labels.push(label.clone()),
-                IssueEvent::Reopened { .. }
-                | IssueEvent::Commented { .. }
-                | IssueEvent::Assignment(_) => {}
-            }
-        }
-        then.events = before.into_iter().map(|(_, e)| e.clone()).collect();
-        then.status_label()
-    }
-
-    /// When `status` was last applied, with the event's place among the events
-    /// to order labels applied at the same time.
-    fn last_labeling(&self, status: StatusLabel) -> Option<EventOrder> {
-        last_labeling(&self.events, status.label())
-    }
-
     /// The spec change Linewright opened it for, as its issue or, before a
     /// spec change had an issue of its own, its tickets' tracking issue, if
     /// it did.
     pub fn spec_change(&self) -> Option<Number> {
         self.filed.and_then(Filed::spec_change)
-    }
-
-    pub fn cut_from(&self) -> Option<Number> {
-        self.parent.and_then(|parent| parent.spec_change)
-    }
-
-    /// Whether it is a ticket cut from its parent's item: a sub-issue of a
-    /// spec change's tracking issue, or one `linewright` opened under the
-    /// issue it cut. Its design is then that item's, not its own.
-    pub fn was_cut(&self, linewright: &Login) -> bool {
-        was_cut(self.parent, Some(&self.author), linewright)
     }
 
     /// Its sub-issues `linewright` opened and added: the tickets it cut from
@@ -893,10 +843,6 @@ impl Issue {
         }
     }
 
-    pub fn closed_with_no_open_pull(&self) -> bool {
-        !self.open && !self.closed_by.iter().any(ClosingPull::is_open)
-    }
-
     pub fn is_assigned(&self, login: &Login) -> bool {
         self.assignees.contains(login)
     }
@@ -924,63 +870,20 @@ impl Issue {
     }
 
     /// Whether `linewright` has worked it, with `closing` the pull requests
-    /// that close it, such as [`Snapshot::pulls_closing`] gives.
+    /// that close it.
     pub fn worked_by(&self, linewright: &Login, closing: &[ClosingPull]) -> bool {
         self.signs(closing).work.worked_by(linewright)
     }
 
-    /// Whether it asks for `linewright`'s work: it is open, and assigned to
-    /// Linewright, such as by hand, or, with `marking` [`Marking::Marked`],
-    /// labeled with a status label that asks for Linewright's work.
-    pub fn asks_for_work(&self, linewright: &Login, marking: Marking) -> bool {
-        self.signs(&self.closed_by)
-            .asks_for_work(linewright, marking)
-    }
-
     /// Whether `linewright` may manage it: it has worked it, as
     /// [`Issue::worked_by`] tells with `closing`, or it asks for Linewright's
-    /// work, as [`Issue::asks_for_work`] tells with `marking`.
+    /// work with `marking`.
     pub fn candidate(&self, linewright: &Login, closing: &[ClosingPull], marking: Marking) -> bool {
         self.signs(closing).candidate(linewright, marking)
     }
 
     pub fn last_reopened(&self) -> Option<Timestamp> {
         last_reopened(&self.events)
-    }
-
-    /// The people a `needs-info` question asks: those `named`, or the
-    /// reporter when it names none, `linewright` never.
-    pub fn people_asked(&self, named: &[Login], linewright: &Login) -> Vec<Login> {
-        let named: Vec<Login> = named.iter().filter(|p| *p != linewright).cloned().collect();
-        if !named.is_empty() {
-            named
-        } else if &self.author != linewright {
-            vec![self.author.clone()]
-        } else {
-            vec![]
-        }
-    }
-
-    /// Its assignees but `login`, in GitHub's order.
-    pub fn assignees_but(&self, login: &Login) -> Vec<Login> {
-        self.assignees
-            .iter()
-            .filter(|a| *a != login)
-            .cloned()
-            .collect()
-    }
-
-    /// The other assignees `actor` assigned: those whose last assignment
-    /// among the events `actor` made. One whose assignment fell out of the
-    /// events read counts as assigned by someone else.
-    pub fn assigned_by(&self, actor: &Login) -> Vec<Login> {
-        self.assignees
-            .iter()
-            .filter(|a| {
-                *a != actor && last_assignment(&self.events, a).is_some_and(|(_, by)| by == actor)
-            })
-            .cloned()
-            .collect()
     }
 }
 
@@ -1302,14 +1205,6 @@ pub enum Item {
     Pull(Number),
 }
 
-/// Whether a hand-back is a stall.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HandBackKind {
-    /// Labels the item [`label::STALLED`].
-    Stall,
-    Decision,
-}
-
 impl Item {
     pub fn number(self) -> Number {
         match self {
@@ -1367,13 +1262,6 @@ impl MergedPull {
         self.has_label(label::STALLED)
     }
 
-    /// The label that says it was designed, if it carries one.
-    pub fn designed_label(&self) -> Option<DesignedLabel> {
-        [DesignedLabel::Designed, DesignedLabel::SpecProcessed]
-            .into_iter()
-            .find(|designed| self.has_label(designed.name()))
-    }
-
     pub fn is_assigned(&self, login: &Login) -> bool {
         self.assignees.contains(login)
     }
@@ -1386,22 +1274,6 @@ impl MergedPull {
             events: &self.events,
         }
         .worked_by(linewright)
-    }
-
-    /// When `linewright` was last unassigned from it, by anyone, if
-    /// `required_label`, when one is set, was not applied since.
-    pub fn unassigned_since_labeled(
-        &self,
-        linewright: &Login,
-        required_label: Option<&str>,
-    ) -> Option<Timestamp> {
-        let unassigned = last_unassigned(&self.events, linewright)?;
-        let labeled = required_label
-            .and_then(|required| last_labeling(&self.events, required))
-            .map(|order| order.at);
-        labeled
-            .is_none_or(|labeled| labeled < unassigned)
-            .then_some(unassigned)
     }
 }
 
@@ -1472,12 +1344,6 @@ impl ManagedFacts {
     /// Whether it is a tracking issue, as [`Issue::is_tracking`] tells.
     pub fn is_tracking(&self, linewright: &Login) -> bool {
         is_tracking(&self.labels, &self.sub_issues, linewright)
-    }
-
-    /// Whether the issue, under `parent`, is a ticket cut from its parent's
-    /// item, as [`Issue::was_cut`] tells.
-    pub fn was_cut(&self, parent: Option<Parent>, linewright: &Login) -> bool {
-        was_cut(parent, self.work.author.as_ref(), linewright)
     }
 
     fn signs(&self, open: bool) -> ManagedSigns<'_> {
@@ -2234,31 +2100,6 @@ impl Snapshot {
         self.merged.iter().find(|p| p.number == number)
     }
 
-    /// The issue of spec change #`spec_change`, the first Linewright opened
-    /// for it, if it is taken up by one: of the spec changes' issues, and of
-    /// the issues it holds, open or closed, which a refresh may have read
-    /// since.
-    pub fn spec_change_issue(&self, spec_change: Number) -> Option<Number> {
-        let held = self
-            .issues
-            .iter()
-            .filter_map(|issue| Some((issue.number, issue.filed?)));
-        let closed = self.closed.iter().filter_map(|item| match &item.kind {
-            ClosedKind::Issue { facts, .. } => Some((item.number, facts.filed?)),
-            ClosedKind::Pull { .. } => None,
-        });
-        let read = held
-            .chain(closed)
-            .filter(|(_, filed)| filed.spec_change() == Some(spec_change))
-            .map(|(number, _)| number);
-        self.spec_change_issues
-            .iter()
-            .filter(|issue| issue.spec_change == spec_change)
-            .map(|issue| issue.number)
-            .chain(read)
-            .min()
-    }
-
     /// As [`Issue::is_stalled`], of #`number`, an issue, a pull request or a
     /// merged one the snapshot holds.
     pub fn is_stalled(&self, number: Number) -> bool {
@@ -2367,22 +2208,6 @@ impl Snapshot {
             .filter(move |item| item.number == number)
             .map(Held::Closed);
         issue.into_iter().chain(pull).chain(merged).chain(closed)
-    }
-
-    pub fn pulls_closing(&self, issue: &Issue) -> Vec<ClosingPull> {
-        let held = self
-            .pulls
-            .iter()
-            .filter(|p| p.closes.contains(&issue.number))
-            .map(ClosingPull::from);
-        let others = issue
-            .closed_by
-            .iter()
-            .filter(|p| self.pull(p.number).is_none())
-            .cloned();
-        let mut pulls: Vec<ClosingPull> = held.chain(others).collect();
-        pulls.sort_by_key(|p| p.number);
-        pulls
     }
 
     pub fn ticket_branch(&self, issue: &Issue) -> String {
@@ -2564,19 +2389,6 @@ impl Snapshot {
 
     pub fn remove_peoples_pull(&mut self, number: Number) {
         self.peoples_pulls.retain(|p| p.number != number);
-    }
-
-    /// Puts `pull`, read now, among the pull requests a snapshot taken now
-    /// holds it among ([`Pull::held`]), and out of the people's otherwise.
-    pub fn put_read_pull(&mut self, pull: Pull, linewright: &Login) {
-        match pull.held(linewright) {
-            Some(PullHeld::Linewrights) => {
-                self.remove_peoples_pull(pull.number);
-                self.put_pull(pull);
-            }
-            Some(PullHeld::Peoples) => self.put_peoples_pull(pull),
-            None => self.remove_peoples_pull(pull.number),
-        }
     }
 
     pub fn put_merged(&mut self, pull: MergedPull) {

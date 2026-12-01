@@ -6,30 +6,25 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::automation::AutomationName;
-use crate::briefs::Briefs;
 use crate::cost::{RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
 use crate::domain::{ItemKind, Number, Repo, Timestamp};
-use crate::harness::{Purpose, Reported, Reporter};
+use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
-use crate::reconcile::{EndedRun, WorkKind};
-use crate::records;
-use crate::session::{self, RecordsSessions};
+use crate::stage::AutomationName;
+use crate::stage::WorkKind;
 use crate::status::Paint;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
-use crate::workflow_run::{AttemptId, TriggeredRun};
-use files::{End, Record, RecordedSession, RunFiles};
-use rows::{Change, RunRow};
+use crate::workflow_run::AttemptId;
+use files::RunFiles;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
@@ -64,32 +59,6 @@ pub enum StartedBy {
     Schedule,
     Hand,
     WorkflowRun(AttemptId),
-}
-
-/// What a run about to begin is of, and for an automation's run how it
-/// started, which an item's run has no say in.
-#[derive(Clone, Debug)]
-pub(crate) enum Begin {
-    Work {
-        item: Number,
-        stage: WorkKind,
-    },
-    Automation {
-        automation: AutomationName,
-        started_by: StartedBy,
-    },
-}
-
-impl Begin {
-    fn into_parts(self) -> (RunOf, Option<StartedBy>) {
-        match self {
-            Begin::Work { item, stage } => (RunOf::Work { item, stage }, None),
-            Begin::Automation {
-                automation,
-                started_by,
-            } => (RunOf::Automation { automation }, Some(started_by)),
-        }
-    }
 }
 
 /// A run's ID with, of an automation's run, how it started; an item's run
@@ -448,14 +417,15 @@ impl TryFrom<String> for KeptSource {
 }
 
 impl Ran {
-    pub fn new(settings: &SessionSettings, briefs: &Briefs) -> Ran {
+    /// What a session ran with `settings`.
+    pub fn new(settings: &SessionSettings) -> Ran {
         Ran {
             model: Some(settings.model.value.to_string()),
             reported_model: None,
             effort: Some(settings.effort.value),
             layers: Layers {
                 settings: settings.sources(),
-                briefs: briefs.layers().clone(),
+                briefs: BTreeMap::new(),
             },
         }
     }
@@ -488,33 +458,6 @@ impl Runs {
     /// The database the runs are kept in.
     pub fn database(&self) -> &Database {
         &self.db
-    }
-
-    /// Begins a run of `begin`, numbered after every run of the same item
-    /// and stage, or of the same automation, with no two runs given the
-    /// same number, even by two processes at once. It holds its lock, so
-    /// that it reads as in flight, before any other process can read it.
-    pub(crate) async fn begin(&self, begin: Begin, now: Timestamp) -> Result<Running> {
-        let (of, started_by) = begin.into_parts();
-        let mut tx = self
-            .db
-            .pool()
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .context("beginning a run")?;
-        let n = rows::next_n(&mut tx, &of).await?;
-        let record = Record::begun(RunId { of, n }, started_by, now);
-        let row = rows::insert(&mut tx, &record).await?;
-        let lock_path = lock_path(self.work_dir(), &record.id());
-        let lock = hold(&lock_path)?;
-        tx.commit().await.context("beginning a run")?;
-        Ok(Running::new(
-            record,
-            Keeping::Database(RunRow::new(self.db.clone(), row)),
-            lock_path,
-            self.work_dir().to_path_buf(),
-            lock,
-        ))
     }
 
     /// The input run `id` recorded at its start, `None` when it recorded
@@ -569,119 +512,12 @@ fn lock_path(work_dir: &Path, id: &RunId) -> PathBuf {
         .with_extension("lock")
 }
 
-/// The lock at `path`, made if need be, held.
-fn hold(path: &Path) -> Result<File> {
-    std::fs::create_dir_all(path.parent().expect("a lock is in a directory"))
-        .context("creating the runs' locks' directory")?;
-    let lock = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    lock.try_lock()
-        .with_context(|| format!("locking {}", path.display()))?;
-    Ok(lock)
-}
-
 /// Whether the lock at `path` is held, by this process or another.
 fn is_locked(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
     };
     matches!(file.try_lock(), Err(TryLockError::WouldBlock))
-}
-
-/// What `work` gives, done on a thread where blocking is allowed: once
-/// begun, it runs to its end even if the caller is dropped. A panic in it
-/// goes on in the caller. It never gives anything when the runtime shuts
-/// down before `work` begins.
-async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    to_the_end(tokio::task::spawn_blocking(work)).await
-}
-
-/// What the task `task` gives. A panic in it goes on in the caller. It never
-/// gives anything when the runtime shuts down before `task` ends.
-async fn to_the_end<T>(task: tokio::task::JoinHandle<T>) -> T {
-    match task.await {
-        Ok(done) => done,
-        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-        Err(_) => std::future::pending().await,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InFlight {
-    pub id: RunId,
-    pub started_at: Timestamp,
-}
-
-impl InFlight {
-    pub fn at(&self, now: Timestamp) -> RunInFlight {
-        RunInFlight {
-            id: self.id.clone(),
-            started_at: self.started_at,
-            duration_seconds: (now - self.started_at).num_seconds(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(into = "RunInFlightAnswer", try_from = "RunInFlightAnswer")]
-pub struct RunInFlight {
-    pub id: RunId,
-    pub started_at: Timestamp,
-    pub duration_seconds: i64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RunInFlightAnswer {
-    id: String,
-    #[serde(flatten)]
-    of: RunOf,
-    started_at: Timestamp,
-    duration_seconds: i64,
-}
-
-impl From<RunInFlight> for RunInFlightAnswer {
-    fn from(run: RunInFlight) -> RunInFlightAnswer {
-        RunInFlightAnswer {
-            id: run.id.to_string(),
-            of: run.id.of,
-            started_at: run.started_at,
-            duration_seconds: run.duration_seconds,
-        }
-    }
-}
-
-impl TryFrom<RunInFlightAnswer> for RunInFlight {
-    type Error = String;
-
-    fn try_from(answer: RunInFlightAnswer) -> Result<RunInFlight, String> {
-        let id: RunId = answer.id.parse()?;
-        if id.of != answer.of {
-            return Err(format!("the run {id} is not of what the answer says"));
-        }
-        Ok(RunInFlight {
-            id,
-            started_at: answer.started_at,
-            duration_seconds: answer.duration_seconds,
-        })
-    }
-}
-
-impl RunInFlight {
-    pub(crate) fn render(&self, paint: Paint) -> String {
-        format!("{}: {}", paint.bold(&self.id), self.describe())
-    }
-
-    /// What the run is of and how long it has run.
-    pub(crate) fn describe(&self) -> Phrase {
-        describe_of(&self.id.of).text(", running for ").span(
-            TimeDelta::seconds(self.duration_seconds),
-            Some(self.started_at),
-        )
-    }
 }
 
 fn describe_of(of: &RunOf) -> Phrase {
@@ -697,215 +533,9 @@ fn describe_of(of: &RunOf) -> Phrase {
     }
 }
 
-/// A run dropped without ending, as when its process dies, reads as
-/// interrupted.
-pub(crate) struct Running {
-    /// Shared with its sessions' [`SessionRecorder`]s.
-    kept: RunRecord,
-    lock_path: PathBuf,
-    /// The directory its sessions' records are under: the work directory,
-    /// or the directory of the file form that keeps it.
-    dir: PathBuf,
-    /// Locked while the run is in flight. The kernel releases the lock when
-    /// the process ends however it ends.
-    _lock: File,
-}
-
-/// Where a run is kept, which decides whether it records its input.
-enum Keeping {
-    /// In the work directory's database, with its input.
-    Database(RunRow),
-    /// As the file form of one run alone, at `path`, with no input.
-    Files { path: PathBuf },
-}
-
-impl Running {
-    fn new(
-        record: Record,
-        keeping: Keeping,
-        lock_path: PathBuf,
-        dir: PathBuf,
-        lock: File,
-    ) -> Running {
-        Running {
-            kept: RunRecord {
-                id: record.id(),
-                record: Arc::new(Mutex::new(record)),
-                keeping: Arc::new(keeping),
-                writing: Arc::default(),
-            },
-            lock_path,
-            dir,
-            _lock: lock,
-        }
-    }
-
-    pub fn id(&self) -> &RunId {
-        &self.kept.id
-    }
-
-    pub fn in_flight(&self) -> InFlight {
-        InFlight {
-            id: self.kept.id.clone(),
-            started_at: self.kept.record.lock().unwrap().started_at,
-        }
-    }
-
-    /// Records a session, and gives what records what the harness reports
-    /// of it.
-    pub async fn session(
-        &self,
-        dir: &Path,
-        settings: &SessionSettings,
-        briefs: &Briefs,
-    ) -> SessionRecorder {
-        let dir = dir.strip_prefix(&self.dir).unwrap_or(dir);
-        let reports = SessionReports::new(Ran::new(settings, briefs));
-        let index = {
-            let mut record = self.kept.record.lock().unwrap();
-            record.sessions.push(RecordedSession::Ran {
-                dir: dir.to_path_buf(),
-                ran: reports.ran().clone(),
-                cost: Some(reports.cost()),
-            });
-            record.sessions.len() - 1
-        };
-        self.kept.write_or_log(Change::Session(index)).await;
-        SessionRecorder {
-            kept: self.kept.clone(),
-            index,
-            reports: Mutex::new(reports),
-        }
-    }
-
-    /// What keeps the input the run was given, `None` for a run that
-    /// records none.
-    pub fn input_recorder(&self) -> Option<InputRecorder> {
-        match &*self.kept.keeping {
-            Keeping::Database(row) => Some(InputRecorder(row.clone())),
-            Keeping::Files { .. } => None,
-        }
-    }
-
-    pub async fn answered(&self, at: Timestamp) {
-        self.kept.record.lock().unwrap().answered_until = Some(at);
-        self.kept.write_or_log(Change::Answered).await;
-    }
-
-    /// Once begun, the run ends even if the caller is dropped.
-    pub async fn end(self, now: Timestamp, ending: Ending) {
-        to_the_end(tokio::spawn(async move {
-            self.kept.record.lock().unwrap().end = Some(End { at: now, ending });
-            self.kept.write_or_log(Change::EndAndSessions).await;
-            if let Err(e) = std::fs::remove_file(&self.lock_path) {
-                warn!(path = %self.lock_path.display(), error = %e, "removing a run's lock failed");
-            }
-        }))
-        .await;
-    }
-}
-
-/// Its sessions' records are kept in the sessions directory of its
-/// directory, and each is a session of its record.
-#[async_trait::async_trait]
-impl RecordsSessions for Running {
-    fn record_dir(&self, purpose: &Purpose, now: Timestamp) -> Result<PathBuf> {
-        session::new_record_dir(&sessions_dir(&self.dir), purpose, now)
-    }
-
-    async fn session(&self, dir: &Path, settings: &SessionSettings, briefs: &Briefs) -> Reporter {
-        let recorder = Arc::new(Running::session(self, dir, settings, briefs).await);
-        let ending = recorder.clone();
-        Reporter::new(move |reported| recorder.reported(reported))
-            .ending(move |time| ending.ended(time))
-    }
-}
-
 /// The directory of a work directory that keeps the records of the
 /// sessions of its runs.
 pub(crate) const SESSIONS: &str = "sessions";
-
-/// Where the records of the sessions of the runs under `dir` are kept.
-fn sessions_dir(dir: &Path) -> PathBuf {
-    dir.join(SESSIONS)
-}
-
-/// Keeps the input a run was given.
-pub(crate) struct InputRecorder(RunRow);
-
-impl InputRecorder {
-    /// Keeps `input` as what the run was given, as it is: unredacted.
-    pub async fn record(&self, input: Input) -> Result<()> {
-        self.0.write_input(&input).await
-    }
-}
-
-/// A run's record, as it is while the run is in flight, and where it is
-/// kept.
-#[derive(Clone)]
-struct RunRecord {
-    id: RunId,
-    record: Arc<Mutex<Record>>,
-    keeping: Arc<Keeping>,
-    /// Held by each write, which writes the record as it is once it holds
-    /// it: a write that runs late never writes an older record over a newer
-    /// one.
-    writing: Arc<tokio::sync::Mutex<()>>,
-}
-
-impl RunRecord {
-    async fn write(&self, change: Change) -> Result<()> {
-        let _writing = self.writing.lock().await;
-        let record = self.record.lock().unwrap().clone();
-        match &*self.keeping {
-            Keeping::Database(row) => row.write(&record, change).await,
-            Keeping::Files { path } => {
-                let path = path.clone();
-                off_runtime(move || records::save(&path, &record, "a run's record")).await
-            }
-        }
-    }
-
-    async fn write_or_log(&self, change: Change) {
-        if let Err(e) = self.write(change).await {
-            warn!(run = %self.id, error = format!("{e:#}"), "recording the run failed");
-        }
-    }
-}
-
-/// Records what the harness reports of one of a run's sessions, and its
-/// end, as [`SessionReports`] makes them. Each change is written in a task
-/// of its own, as the record is when that task writes it.
-pub(crate) struct SessionRecorder {
-    kept: RunRecord,
-    /// The session's among the record's.
-    index: usize,
-    reports: Mutex<SessionReports>,
-}
-
-impl SessionRecorder {
-    pub fn reported(&self, reported: Reported) {
-        self.change(|reports| reports.reported(reported));
-    }
-
-    /// The session ended, its session timeout having counted `time`.
-    pub fn ended(&self, time: std::time::Duration) {
-        self.change(|reports| reports.ended(time));
-    }
-
-    fn change(&self, change: impl FnOnce(&mut SessionReports)) {
-        let mut reports = session::lock_set_whole(&self.reports);
-        change(&mut reports);
-        if let RecordedSession::Ran { ran, cost, .. } =
-            &mut self.kept.record.lock().unwrap().sessions[self.index]
-        {
-            *ran = reports.ran().clone();
-            *cost = Some(reports.cost());
-        }
-        let (kept, index) = (self.kept.clone(), self.index);
-        tokio::spawn(async move { kept.write_or_log(Change::Session(index)).await });
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recorded {
@@ -967,22 +597,6 @@ impl Recorded {
     /// cost kept counts as one with no figures.
     pub fn cost(&self) -> RunCost {
         cost_of(&self.sessions)
-    }
-
-    /// This run, where it ran on a pull request and its record has an end.
-    pub fn ended_on_pull(&self) -> Option<EndedRun> {
-        match (&self.id.of, self.state) {
-            (RunOf::Work { item, stage }, State::Ended { at, ending }) if stage.is_on_pull() => {
-                Some(EndedRun {
-                    pr: *item,
-                    kind: *stage,
-                    ending,
-                    at,
-                    answered_until: self.answered_until,
-                })
-            }
-            _ => None,
-        }
     }
 }
 
@@ -1152,38 +766,6 @@ pub fn of_item(recorded: &[Recorded], number: Number) -> Vec<Recorded> {
         .iter()
         .filter(|run| run.id.of.item() == Some(number))
         .cloned()
-        .collect()
-}
-
-/// An automation's last run: its newest, by its trigger or by hand, and how
-/// it started.
-pub fn last_of_automation<'a>(
-    recorded: &'a [Recorded],
-    name: &AutomationName,
-) -> Option<(&'a Recorded, StartedBy)> {
-    recorded
-        .iter()
-        .filter_map(|run| match (&run.id.of, run.started_by) {
-            (RunOf::Automation { automation }, Some(by)) if automation == name => Some((run, by)),
-            _ => None,
-        })
-        .min_by(|(a, _), (b, _)| newest_first(a, b))
-}
-
-/// The runs of automations that attempts of workflow runs started.
-pub fn triggered_runs(recorded: &[Recorded]) -> Vec<TriggeredRun> {
-    recorded
-        .iter()
-        .filter_map(|run| match (&run.id.of, run.started_by) {
-            (RunOf::Automation { automation }, Some(StartedBy::WorkflowRun(attempt))) => {
-                Some(TriggeredRun {
-                    automation: automation.clone(),
-                    attempt,
-                    state: run.state,
-                })
-            }
-            _ => None,
-        })
         .collect()
 }
 
@@ -1480,8 +1062,6 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
 mod tests {
 
     use super::*;
-    use crate::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
-    use crate::work_settings::{Environments, Model, RepoSettings, RunKind, SessionWork};
 
     fn at(time: &str) -> Timestamp {
         time.parse().unwrap()
@@ -1489,12 +1069,7 @@ mod tests {
 
     /// Keeps `record` in the database of `runs`, as a run left it.
     async fn keep(runs: &Runs, record: serde_json::Value) {
-        let record: Record =
-            serde_json::from_value(record).unwrap_or_else(|e| panic!("reading the record: {e}"));
-        let mut conn = runs.db.pool().acquire().await.unwrap();
-        rows::insert(&mut conn, &record)
-            .await
-            .unwrap_or_else(|e| panic!("keeping the record: {e:#}"));
+        crate::testing::keep_record(runs.database().work_dir(), &record).await;
     }
 
     /// Each outcome, by its name in JSON, and the status it shows as.
@@ -1548,392 +1123,12 @@ mod tests {
         })
     }
 
-    /// The IDs of the runs of `begins`, begun one after another in `runs`
-    /// and ended.
-    async fn begun(runs: &Runs, begins: Vec<Begin>) -> Vec<String> {
-        let mut ids = vec![];
-        for begin in begins {
-            let running = runs
-                .begin(begin, at("2026-10-15T09:00:00Z"))
-                .await
-                .unwrap_or_else(|e| panic!("beginning a run: {e:#}"));
-            ids.push(running.id().to_string());
-            running.end(at("2026-10-15T09:01:00Z"), Ending::Done).await;
-        }
-        ids
-    }
-
     /// The runs of the database of `work_dir`.
     async fn runs_in(work_dir: &Path) -> Runs {
         let db = Database::open(work_dir)
             .await
             .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
         Runs::new(db)
-    }
-
-    fn work(item: u64, stage: WorkKind) -> Begin {
-        Begin::Work {
-            item: Number(item),
-            stage,
-        }
-    }
-
-    fn automation(name: &str, n: u32) -> serde_json::Value {
-        serde_json::json!({
-            "automation": name,
-            "n": n,
-            "started_by": "schedule",
-            "started_at": "2026-10-14T06:00:00Z",
-            "end": {"at": "2026-10-14T06:05:00Z", "ending": "done"},
-            "sessions": [],
-        })
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn the_runs_attempts_started_read_back_with_their_attempts_and_others_are_not_triggered()
-    {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        let attempt = crate::workflow_run::AttemptId {
-            run: crate::workflow_run::WorkflowRunId(18_000_000_001),
-            attempt: std::num::NonZeroU32::new(2).unwrap(),
-        };
-        let fix_ci = |started_by| Begin::Automation {
-            automation: "fix-ci.md".parse().unwrap(),
-            started_by,
-        };
-
-        begun(
-            &runs,
-            vec![
-                fix_ci(StartedBy::Hand),
-                fix_ci(StartedBy::WorkflowRun(attempt)),
-                fix_ci(StartedBy::Schedule),
-            ],
-        )
-        .await;
-
-        let recorded = runs.read().await.unwrap();
-        assert_eq!(
-            triggered_runs(&recorded),
-            [TriggeredRun {
-                automation: "fix-ci.md".parse().unwrap(),
-                attempt,
-                state: State::Ended {
-                    at: at("2026-10-15T09:01:00Z"),
-                    ending: Ending::Done,
-                },
-            }]
-        );
-        let by: Vec<Option<StartedBy>> = recorded.iter().map(|run| run.started().by()).collect();
-        assert_eq!(
-            by,
-            [
-                Some(StartedBy::Hand),
-                Some(StartedBy::WorkflowRun(attempt)),
-                Some(StartedBy::Schedule)
-            ]
-        );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_run_is_numbered_on_from_the_recorded_runs_of_its_stage_on_its_item_or_of_its_automation()
-     {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        for (item, stage, n) in [
-            (1, "triage", 1),
-            (1, "triage", 2),
-            (1, "implement", 1),
-            (3, "rework", 1),
-        ] {
-            keep(&runs, ended(item, stage, n)).await;
-        }
-        keep(&runs, automation("team/weekly.md", 2)).await;
-
-        let ids = begun(
-            &runs,
-            vec![
-                work(1, WorkKind::Triage),
-                work(1, WorkKind::Triage),
-                work(1, WorkKind::Implement),
-                work(3, WorkKind::Rework),
-                work(3, WorkKind::FixCi),
-                work(2, WorkKind::Triage),
-                Begin::Automation {
-                    automation: "team/weekly.md".parse().unwrap(),
-                    started_by: StartedBy::Hand,
-                },
-                Begin::Automation {
-                    automation: "daily.md".parse().unwrap(),
-                    started_by: StartedBy::Hand,
-                },
-            ],
-        )
-        .await;
-
-        assert_eq!(
-            ids,
-            [
-                "1/triage-3",
-                "1/triage-4",
-                "1/implement-2",
-                "3/rework-2",
-                "3/fix-ci-1",
-                "2/triage-1",
-                "team/weekly.md/3",
-                "daily.md/1",
-            ]
-        );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_run_reads_as_in_flight_to_another_handle_and_as_interrupted_once_its_process_lets_go()
-     {
-        let work_dir = tempfile::tempdir().unwrap();
-        let running = runs_in(work_dir.path())
-            .await
-            .begin(work(1, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-            .await
-            .unwrap();
-        let other = runs_in(work_dir.path()).await;
-
-        let in_flight = other.read().await.unwrap();
-        drop(running);
-        let let_go = other.read().await.unwrap();
-
-        assert_eq!(
-            [in_flight, let_go].map(|read| read.iter().map(|run| run.state).collect::<Vec<_>>()),
-            [vec![State::InFlight], vec![State::Interrupted]]
-        );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn runs_begun_at_once_through_two_handles_take_numbers_of_their_own() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let (one, two) = (
-            runs_in(work_dir.path()).await,
-            runs_in(work_dir.path()).await,
-        );
-        let begin = |runs: Runs| async move {
-            let mut ids = vec![];
-            for _ in 0..5 {
-                let running = runs
-                    .begin(work(1, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-                    .await
-                    .unwrap();
-                ids.push(running.id().n);
-            }
-            ids
-        };
-
-        let (a, b) = tokio::join!(tokio::spawn(begin(one)), tokio::spawn(begin(two)));
-
-        let mut numbers: Vec<u32> = a.unwrap().into_iter().chain(b.unwrap()).collect();
-        numbers.sort_unstable();
-        assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn what_a_runs_sessions_ran_with_reads_back_from_its_record() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let settings = opus_for_triage();
-        let session = work_dir.path().join("sessions/1/triage-1");
-        let running = runs_in(work_dir.path())
-            .await
-            .begin(work(1, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-            .await
-            .unwrap();
-
-        running
-            .session(&session, &settings, &Briefs::shipped())
-            .await
-            .reported(Reported::Model("claude-opus-5-5".into()));
-        running.end(at("2026-10-15T09:01:00Z"), Ending::Done).await;
-        let recorded = runs_in(work_dir.path()).await.read().await.unwrap();
-
-        let [run] = &recorded[..] else {
-            panic!("one run: {recorded:#?}");
-        };
-        let [
-            SessionEntry {
-                dir,
-                kept: Some(SessionKept { ran, .. }),
-            },
-        ] = &run.sessions[..]
-        else {
-            panic!("one session with what it ran with: {run:#?}");
-        };
-        assert_eq!(dir, &session);
-        assert_eq!(
-            (
-                ran.model.as_deref(),
-                ran.reported_model.as_deref(),
-                ran.effort
-            ),
-            (Some("opus"), Some("claude-opus-5-5"), Some(Effort::Medium))
-        );
-        assert_eq!(
-            serde_json::to_value(&ran.layers.settings).unwrap(),
-            serde_json::json!({
-                "model": "operator",
-                "effort": "linewright",
-                "session-timeout": "linewright",
-                "maintenance": "linewright",
-                "session-env": "linewright",
-                "session-pass-env": "linewright",
-            })
-        );
-        assert_eq!(
-            ran.layers.briefs.get("prompts/triage.md"),
-            Some(&Layer::Linewright)
-        );
-    }
-
-    /// A triage run's settings, with the operator's model `opus`.
-    fn opus_for_triage() -> SessionSettings {
-        SessionWork::with_model(Model::new("opus".into()).unwrap()).for_run(
-            RunKind::Stage(WorkKind::Triage),
-            &RepoSettings::default(),
-            &Environments::default(),
-        )
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_report_written_after_its_run_ended_keeps_the_end() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        let running = runs
-            .begin(work(1, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-            .await
-            .unwrap();
-        let recorder = running
-            .session(
-                &work_dir.path().join("sessions/1/triage-1"),
-                &opus_for_triage(),
-                &Briefs::shipped(),
-            )
-            .await;
-
-        recorder.reported(Reported::Model("claude-opus-5-5".into()));
-        running.end(at("2026-10-15T09:01:00Z"), Ending::Done).await;
-        recorder.reported(Reported::Model("claude-opus-5-6".into()));
-        let models = |recorded: &[Recorded]| -> Vec<Option<String>> {
-            recorded
-                .iter()
-                .flat_map(|run| &run.sessions)
-                .map(|session| session.ran().and_then(Ran::model_ran).map(str::to_owned))
-                .collect()
-        };
-        let recorded = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let recorded = runs.read().await.unwrap();
-                if models(&recorded) == [Some("claude-opus-5-6".to_owned())] {
-                    break recorded;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("the late report is written");
-
-        let [run] = &recorded[..] else {
-            panic!("one run: {recorded:#?}");
-        };
-        assert_eq!(
-            run.state,
-            State::Ended {
-                at: at("2026-10-15T09:01:00Z"),
-                ending: Ending::Done
-            }
-        );
-    }
-
-    /// What `opus` used in a turn: `tokens` of each kind, for `dollars`.
-    fn opus_used(tokens: u64, dollars: f64) -> Figures {
-        Figures(BTreeMap::from([(
-            "claude-opus-5-5".to_string(),
-            Spend {
-                tokens: Some(Tokens {
-                    input: tokens,
-                    output: tokens,
-                    cache_write: tokens,
-                    cache_read: tokens,
-                }),
-                usd: Usd::new(dollars),
-            },
-        )]))
-    }
-
-    /// The cost kept of each session of each run of `recorded`.
-    fn costs(recorded: &[Recorded]) -> Vec<Option<SessionCost>> {
-        recorded
-            .iter()
-            .flat_map(|run| &run.sessions)
-            .map(|session| session.kept.as_ref().and_then(|kept| kept.cost.clone()))
-            .collect()
-    }
-
-    /// The costs of the sessions of `runs`, once they read other than
-    /// `before`.
-    async fn costs_once_changed(
-        runs: &Runs,
-        before: &[Option<SessionCost>],
-    ) -> Vec<Option<SessionCost>> {
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let read = costs(&runs.read().await.unwrap());
-                if read != before {
-                    break read;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("the costs stayed {before:?}"))
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_sessions_cost_is_kept_as_its_turns_and_its_end_are_reported() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        let running = runs
-            .begin(work(1, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-            .await
-            .unwrap();
-        let recorder = running
-            .session(
-                &work_dir.path().join("sessions/1/triage-1"),
-                &opus_for_triage(),
-                &Briefs::shipped(),
-            )
-            .await;
-
-        let before = costs(&runs.read().await.unwrap());
-        recorder.reported(Reported::TurnStarted);
-        let mid_turn = costs_once_changed(&runs, &before).await;
-        recorder.reported(Reported::TurnEnded(TurnSpend::OfSessionSoFar(opus_used(
-            10, 1.5,
-        ))));
-        recorder.ended(std::time::Duration::from_secs(90));
-        running.end(at("2026-10-15T09:01:00Z"), Ending::Done).await;
-        let recorded = runs_in(work_dir.path()).await.read().await.unwrap();
-
-        assert_eq!(
-            before,
-            [Some(SessionCost {
-                time: None,
-                spend: Some(Figures::default()),
-            })]
-        );
-        assert_eq!(mid_turn, [Some(SessionCost::default())]);
-        assert_eq!(
-            costs(&recorded),
-            [Some(SessionCost {
-                time: Some(std::time::Duration::from_secs(90)),
-                spend: Some(opus_used(10, 1.5)),
-            })]
-        );
     }
 
     #[test_log::test(tokio::test)]
@@ -1978,66 +1173,6 @@ mod tests {
                 spend: None,
             }
         );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_run_of_the_store_records_its_input_and_one_kept_as_files_cannot() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let begin = || work(1, WorkKind::Triage);
-        let started = at("2026-10-15T09:00:00Z");
-
-        let stored = runs_in(work_dir.path())
-            .await
-            .begin(begin(), started)
-            .await
-            .unwrap();
-        let as_files = RunFiles::new(out.path())
-            .begin(begin(), started)
-            .await
-            .unwrap();
-
-        assert_eq!(
-            (
-                stored.input_recorder().is_some(),
-                as_files.input_recorder().is_some()
-            ),
-            (true, false)
-        );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_run_kept_as_files_reads_in_flight_while_it_runs_ended_once_it_ends_and_interrupted_if_it_stopped_without_an_end()
-     {
-        let out = tempfile::tempdir().unwrap();
-        let files = RunFiles::new(out.path());
-        let ended: RunId = "1/triage-1".parse().unwrap();
-        let stopped: RunId = "2/triage-1".parse().unwrap();
-        let state = |id| files.read(id).unwrap().map(|run| run.state);
-        assert_eq!(state(&ended), None);
-
-        let running = files
-            .begin(work(1, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-            .await
-            .unwrap();
-        let in_flight = state(&ended);
-        running.end(at("2026-10-15T09:05:00Z"), Ending::Done).await;
-        drop(
-            files
-                .begin(work(2, WorkKind::Triage), at("2026-10-15T09:00:00Z"))
-                .await
-                .unwrap(),
-        );
-
-        assert_eq!(in_flight, Some(State::InFlight));
-        assert_eq!(
-            state(&ended),
-            Some(State::Ended {
-                at: at("2026-10-15T09:05:00Z"),
-                ending: Ending::Done,
-            })
-        );
-        assert_eq!(state(&stopped), Some(State::Interrupted));
     }
 
     #[test_log::test]

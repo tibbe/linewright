@@ -1,7 +1,6 @@
 use linewright_core::domain::MergeMethod::{self, Merge, Rebase, Squash};
 use linewright_core::domain::Repo;
 use linewright_core::store::{Categories, RepoSettings, missing_permission};
-use linewright_core::testing::rejected;
 
 /// The settings GitHub gives a repository that allows `allowed`, requiring a
 /// linear history or not.
@@ -154,4 +153,12 @@ fn a_push_refused_for_another_reason_names_no_missing_permission() {
     ] {
         assert_eq!(missing_permission(&output), None, "{output}");
     }
+}
+
+/// git's output for a push the remote rejected for `reason`.
+fn rejected(reason: &str) -> String {
+    format!(
+        "To https://github.com/acme/widgets.git\n ! [remote rejected] HEAD -> branch ({reason})\n\
+         error: failed to push some refs to 'https://github.com/acme/widgets.git'"
+    )
 }

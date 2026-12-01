@@ -92,35 +92,6 @@ impl Served {
         waited.unwrap_or_else(|_| panic!("{path} never showed it"))
     }
 
-    /// The first event with an ID the stream at `path` sends that `holds`
-    /// holds of, failing after a minute.
-    async fn first_event(&self, path: &str, holds: impl Fn(&str) -> bool) -> String {
-        let url = self.url(path);
-        let mut response = self
-            .get(&url)
-            .send()
-            .await
-            .unwrap_or_else(|e| panic!("following {url}: {e}"));
-        assert_eq!(response.status(), 200, "{url}");
-        let mut unread = String::new();
-        let waited = tokio::time::timeout(Duration::from_secs(60), async {
-            while let Ok(Some(chunk)) = response.chunk().await {
-                unread.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(end) = unread.find("\n\n") {
-                    let block: String = unread.drain(..end + 2).collect();
-                    if block.lines().any(|line| line.starts_with("id: ")) && holds(&block) {
-                        return Some(block);
-                    }
-                }
-            }
-            None
-        })
-        .await;
-        waited
-            .unwrap_or_else(|_| panic!("{url} sent nothing in time"))
-            .unwrap_or_else(|| panic!("{url} ended"))
-    }
-
     /// Stops `serve-fake` as `SIGQUIT` does, failing unless it exits 0
     /// within 30 seconds.
     async fn stop(mut self) {
@@ -211,40 +182,6 @@ fn runs(html: &Html) -> Vec<String> {
     attributes(html, "a[href^='/runs/']", "href")
 }
 
-/// Where the page follows its run from, while the run is in flight.
-fn followed_from(html: &Html) -> Option<String> {
-    attributes(html, "#stream[hx-sse\\:connect]", "hx-sse:connect").pop()
-}
-
-/// The stream at `followed`, a page's, following its run from the run's
-/// first line rather than after the last line the page showed. Panics
-/// unless `followed` is a path with a `follow` parameter.
-#[track_caller]
-fn from_the_start(followed: &str) -> String {
-    let mut url = reqwest::Url::parse("https://serve-fake/")
-        .and_then(|base| base.join(followed))
-        .unwrap_or_else(|e| panic!("{followed}: {e}"));
-    let pairs: Vec<(String, String)> = url
-        .query_pairs()
-        .map(|(name, value)| {
-            let value = if name == "follow" {
-                "start".into()
-            } else {
-                value
-            };
-            (name.into_owned(), value.into_owned())
-        })
-        .collect();
-    assert!(pairs.iter().any(|(name, _)| name == "follow"), "{followed}");
-    url.query_pairs_mut().clear().extend_pairs(pairs);
-    format!("{}?{}", url.path(), url.query().unwrap_or_default())
-}
-
-/// The link `html` has to an implement run.
-fn implement_run(html: &Html) -> Option<String> {
-    runs(html).into_iter().find(|run| run.contains("implement"))
-}
-
 /// When each duration `html` shows still running started, which the
 /// browser counts from.
 fn running_since(html: &Html) -> Vec<String> {
@@ -264,7 +201,7 @@ fn times(html: &Html) -> Vec<String> {
 }
 
 #[test_log::test(tokio::test)]
-async fn serve_fake_serves_the_seeds_board_and_streams_its_runs_in_flight_over_https() {
+async fn serve_fake_serves_the_board_and_the_earlier_runs_over_https() {
     let served = Served::start().await;
     assert!(
         served.url.starts_with("https://127.0.0.1:") && served.url.ends_with('/'),
@@ -272,27 +209,22 @@ async fn serve_fake_serves_the_seeds_board_and_streams_its_runs_in_flight_over_h
         served.url
     );
 
-    served
-        .eventually_page("/", |html| {
-            let board = text(html);
-            board.contains("Show a session's duration in its heading")
-                && board.contains("The board's lanes don't fit a phone's screen")
-        })
+    let board = served
+        .eventually_page("/", |html| text(html).contains("Needs a person"))
+        .await;
+    let listed = served
+        .eventually_page("/runs", |html| !runs(html).is_empty())
         .await;
 
-    let listed = served
-        .eventually_page("/runs", |html| implement_run(html).is_some())
-        .await;
-    let run = implement_run(&listed).expect("an implement run");
-    let page = served
-        .eventually_page(&run, |html| followed_from(html).is_some())
-        .await;
-    served
-        .first_event(
-            &from_the_start(&followed_from(&page).expect("followed")),
-            |event| event.contains("entry"),
-        )
-        .await;
+    assert_eq!(
+        board
+            .select(&Selector::parse("h2.column").unwrap())
+            .map(|column| column.text().collect::<String>())
+            .collect::<Vec<_>>(),
+        ["Needs a person", "Ready", "Working", "In review", "Done"]
+    );
+    let run = runs(&listed).into_iter().next().expect("a run");
+    served.page(&run).await;
 
     served.stop().await;
 }
@@ -301,12 +233,8 @@ async fn serve_fake_serves_the_seeds_board_and_streams_its_runs_in_flight_over_h
 async fn serve_fake_and_the_browser_clock_it_names_tell_the_time_from_the_seeds_start() {
     let served = Served::start().await;
 
-    let listed = served
-        .eventually_page("/runs", |html| implement_run(html).is_some())
-        .await;
-    let run = implement_run(&listed).expect("an implement run");
     let page = served
-        .eventually_page(&run, |html| !running_since(html).is_empty())
+        .eventually_page("/server", |html| !times(html).is_empty())
         .await;
 
     let times = times(&page);
@@ -343,7 +271,7 @@ async fn serve_fake_seeds_an_ended_benchmark_run_with_leaks_and_trials_without_a
     for said in [
         "8 of 8",
         "1 leak",
-        "No score. The run's outcome: failed",
+        "No score. Linewright cannot run the task: it has no event",
         "No score. The scorer gave up",
         "No score. The build of its environment failed.",
         "gh pr view 4 --comments",

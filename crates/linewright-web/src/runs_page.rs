@@ -15,8 +15,8 @@ use linewright_core::actions;
 use linewright_core::api::Sources;
 use linewright_core::config::{self, Since};
 use linewright_core::domain::{Number, Timestamp};
-use linewright_core::reconcile::WorkKind;
 use linewright_core::runs;
+use linewright_core::stage::WorkKind;
 
 use super::caller::Reader;
 use super::names::Naming;
@@ -159,10 +159,8 @@ async fn listed(
     };
     match actions::list_runs(permit, sources, &query, now).await {
         Ok(listing) => {
-            let snapshot = actions::view_snapshot(permit, sources);
             let naming = Naming::Titled {
                 repo: &sources.work_dir.repo,
-                snapshot: snapshot.as_deref(),
             };
             let runs = RunsShown::all(&listing, &naming, narrowing.page, |page| {
                 narrowing.href(page)

@@ -36,7 +36,10 @@ async fn an_exported_run_is_read_by_the_scorers_copy_as_a_trials_output() {
     let [session] = record["sessions"].as_array().unwrap().as_slice() else {
         panic!("one session: {record:#}");
     };
-    let session = session["dir"].as_str().unwrap();
+    let session = session
+        .as_str()
+        .or_else(|| session["dir"].as_str())
+        .unwrap();
     assert!(session.starts_with("sessions/"), "{session}");
     let exported = files_under(&out.join(session));
     assert!(!exported.is_empty());

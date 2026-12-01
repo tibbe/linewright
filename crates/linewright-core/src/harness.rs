@@ -6,11 +6,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::automation::AutomationName;
 use crate::clock::Clock;
 use crate::cost::TurnSpend;
 use crate::domain::Timestamp;
-use crate::reconcile::{Subject, WorkKind};
 use crate::redaction::Redaction;
 use crate::session_env::Given;
 use crate::trial::GhConfigDir;
@@ -19,11 +17,6 @@ use crate::work_settings::{Effort, Model};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
-    Work {
-        subject: Subject,
-        kind: WorkKind,
-    },
-    Automation(AutomationName),
     /// The scorer of a trial.
     Scorer,
 }
@@ -57,7 +50,6 @@ pub struct SessionSpec {
     pub record: PathBuf,
     /// The session's attachments directory, in its record.
     pub attachments: PathBuf,
-    pub plugin: PathBuf,
     pub prompt: String,
     pub model: Model,
     pub effort: Effort,

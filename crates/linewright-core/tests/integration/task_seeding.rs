@@ -6,17 +6,14 @@ use chrono::TimeDelta;
 use linewright_core::clock::{Clock, RunningFrom};
 use linewright_core::domain::{MergeMethod, Number, Scope, Windows, label};
 use linewright_core::git::CommitId;
-use linewright_core::input;
-use linewright_core::reconcile::Work;
-use linewright_core::spec_gap;
 use linewright_core::store::local::LocalStore;
 use linewright_core::store::{NewIssue, NewPull, Store};
 use linewright_core::task::{Merge, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState};
 use linewright_core::testing::*;
 
-/// A design run on the first ticket of a spec change cut into tickets,
-/// given its parent, its spec change and an open spec gap filed for it,
-/// written as the task a capture of it leaves.
+/// A design run of an earlier release on a ticket, a sub-issue of its
+/// tracking issue, given its parent, a spec change merged and an open issue
+/// besides, written as the task a capture of it leaves.
 struct DesignTask {
     world: World,
     dir: PathBuf,
@@ -28,19 +25,41 @@ struct DesignTask {
 
 async fn design_task() -> DesignTask {
     let world = World::new().await;
-    let cut = world.spec_change_cut_into_tickets().await;
-    let ticket = cut.tickets[0];
-    let spec_change = world.issue(ticket).parent.and_then(|p| p.spec_change);
-    let spec_change = ok(spec_change.ok_or("none"), "the spec change");
-    let gap = world
-        .store
+    let store = &world.store;
+    let spec_change = store
+        .open_pull_as(
+            "maintainer",
+            "gadgets-spec",
+            "Spec gadgets",
+            "",
+            &[("docs/spec.md", "# Spec\n\nGadgets exist.\n")],
+        )
+        .await;
+    let spec_change = ok(spec_change, "opening the spec change");
+    let tip = head(store, "gadgets-spec").await;
+    ok(
+        store.merge(spec_change, &tip, MergeMethod::Merge).await,
+        "merging the spec change",
+    );
+    let tracking = store.open_issue("maintainer", "Gadgets", "Add gadgets.", &[]);
+    let ticket = store.open_issue(
+        "factory",
+        "Store gadgets",
+        "Keep them.",
+        &["ready-for-agent"],
+    );
+    ok(
+        store.add_sub_issue(tracking, ticket).await,
+        "linking the ticket",
+    );
+    let gap = store
         .create_issue(NewIssue {
             title: "Should gadgets expire?".into(),
-            body: spec_gap::body("The spec does not say.", ticket),
+            body: "The spec does not say.".into(),
             labels: vec!["ready-for-human".into()],
         })
         .await;
-    let gap = ok(gap, "filing the spec gap");
+    let gap = ok(gap, "filing the gap");
     let commented = world
         .store
         .comment_as("maintainer", ticket, "Written before.");
@@ -57,7 +76,7 @@ async fn design_task() -> DesignTask {
         &world.store,
         &format!("{}/design-1", ticket.0),
         world.clock.now(),
-        &[ticket, cut.tracking, spec_change, gap],
+        &[ticket, tracking, spec_change, gap],
         &["main"],
         "The design cuts the work in two.\n",
     )
@@ -66,7 +85,7 @@ async fn design_task() -> DesignTask {
         world,
         dir,
         ticket,
-        tracking: cut.tracking,
+        tracking,
         spec_change,
         gap,
     }
@@ -153,17 +172,8 @@ async fn the_snapshot_of_the_seeded_store_holds_the_tasks_item_linked_as_in_the_
         .issue(ticket)
         .expect("the snapshot holds the ticket");
     let parent = issue.parent.expect("the ticket has its parent");
-    assert_eq!(
-        (parent.number, parent.spec_change),
-        (tracking, Some(spec_change))
-    );
-    assert_eq!(
-        spec_gap::filed_for(&snapshot, ticket)
-            .into_iter()
-            .map(|filed| filed.number)
-            .collect::<Vec<_>>(),
-        [gap]
-    );
+    assert_eq!(parent.number, tracking);
+    assert!(snapshot.issue(gap).is_some(), "the snapshot holds #{gap}");
     assert!(
         snapshot
             .merged
@@ -172,8 +182,6 @@ async fn the_snapshot_of_the_seeded_store_holds_the_tasks_item_linked_as_in_the_
         "{:?}",
         snapshot.merged
     );
-    let wanted = input::wanted(&snapshot, &Work::DesignIssue { issue: ticket }, "main").unwrap();
-    assert_eq!(wanted.items, numbers(&task));
     let diff = store
         .diff(spec_change, &["docs/spec.md".to_string()])
         .await

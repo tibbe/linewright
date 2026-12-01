@@ -6,87 +6,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row as _, SqliteConnection, SqliteExecutor, SqlitePool};
+use sqlx::{Row as _, SqliteExecutor, SqlitePool};
 
-use super::files::{End, Record, RecordedSession};
 use super::{Ran, Recorded, RunId, RunOf, SessionEntry, SessionKept, Started, StartedBy, State};
 use crate::cost::SessionCost;
-use crate::database::{Database, parse_time, time_text};
+use crate::database::parse_time;
 use crate::domain::Number;
 use crate::input::Input;
 use crate::workflow_run::AttemptId;
-
-/// What a write of a run changes of its rows.
-#[derive(Clone, Copy)]
-pub(super) enum Change {
-    /// Its session at this index among its record's.
-    Session(usize),
-    Answered,
-    /// Its end, and every session as the record has it.
-    EndAndSessions,
-}
-
-/// A run's row in `runs`, in the database `db`.
-#[derive(Clone)]
-pub(super) struct RunRow {
-    db: Database,
-    id: i64,
-}
-
-impl RunRow {
-    pub(super) fn new(db: Database, id: i64) -> RunRow {
-        RunRow { db, id }
-    }
-
-    /// Writes what `change` changes of the run, as `record` has it.
-    pub(super) async fn write(&self, record: &Record, change: Change) -> Result<()> {
-        let pool = self.db.pool();
-        match change {
-            Change::Session(index) => {
-                let mut conn = pool.acquire().await.context("recording a session")?;
-                write_session(&mut conn, self.id, record, index).await
-            }
-            Change::Answered => {
-                sqlx::query("UPDATE runs SET answered_until = ? WHERE id = ?")
-                    .bind(record.answered_until.map(time_text))
-                    .bind(self.id)
-                    .execute(pool)
-                    .await
-                    .context("recording what the run answered")?;
-                Ok(())
-            }
-            Change::EndAndSessions => {
-                let mut tx = pool.begin().await.context("recording the run's end")?;
-                let (ended_at, ending) = end_columns(record.end)?;
-                sqlx::query("UPDATE runs SET ended_at = ?, ending = ? WHERE id = ?")
-                    .bind(ended_at)
-                    .bind(ending)
-                    .bind(self.id)
-                    .execute(&mut *tx)
-                    .await
-                    .context("recording the run's end")?;
-                for index in 0..record.sessions.len() {
-                    write_session(&mut tx, self.id, record, index).await?;
-                }
-                tx.commit().await.context("recording the run's end")
-            }
-        }
-    }
-
-    /// Keeps `input` as what the run was given.
-    pub(super) async fn write_input(&self, input: &Input) -> Result<()> {
-        let mut conn = self
-            .db
-            .pool()
-            .acquire()
-            .await
-            .context("recording a run's input")?;
-        write_input(&mut conn, self.id, input).await
-    }
-}
 
 /// What a run is of, as the columns of `runs` hold it.
 struct OfColumns {
@@ -145,28 +74,11 @@ impl OfColumns {
 }
 
 /// How an automation's run started, as the columns of `runs` hold it.
-struct StartedByColumns {
-    started_by: Option<&'static str>,
-    /// `workflow_run` and `run_attempt`, of a run an attempt started.
-    attempt: Option<(i64, i64)>,
-}
+struct StartedByColumns;
 
 const WORKFLOW_RUN: &str = "workflow-run";
 
 impl StartedByColumns {
-    fn of(by: Option<StartedBy>) -> Result<StartedByColumns> {
-        let (started_by, attempt) = match by {
-            None => (None, None),
-            Some(StartedBy::Schedule) => (Some("schedule"), None),
-            Some(StartedBy::Hand) => (Some("hand"), None),
-            Some(StartedBy::WorkflowRun(attempt)) => (Some(WORKFLOW_RUN), Some(attempt.columns()?)),
-        };
-        Ok(StartedByColumns {
-            started_by,
-            attempt,
-        })
-    }
-
     /// How the run of `row` started.
     fn read(row: &SqliteRow) -> Result<Option<StartedBy>> {
         Ok(match row.try_get::<Option<&str>, _>("started_by")? {
@@ -178,107 +90,6 @@ impl StartedByColumns {
             Some(by) => Some(parse_enum(by)?),
         })
     }
-}
-
-/// The next number of a run of `of`: one after every run of it kept.
-pub(super) async fn next_n(conn: &mut SqliteConnection, of: &RunOf) -> Result<u32> {
-    let of = OfColumns::of(of)?;
-    let last: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT max(n) FROM runs WHERE {WHERE_OF}"
-    )))
-    .bind(of.kind)
-    .bind(of.item)
-    .bind(of.stage)
-    .bind(of.automation)
-    .fetch_one(conn)
-    .await
-    .context("numbering a run")?;
-    u32::try_from(last.unwrap_or(0) + 1).context("numbering a run")
-}
-
-/// Inserts the run `record` and its sessions, and gives its row's ID.
-pub(super) async fn insert(conn: &mut SqliteConnection, record: &Record) -> Result<i64> {
-    let of = OfColumns::of(&record.of)?;
-    let (ended_at, ending) = end_columns(record.end)?;
-    let by = StartedByColumns::of(record.started_by)?;
-    let row: i64 = sqlx::query_scalar(
-        "INSERT INTO runs
-            (kind, item, stage, automation, n, started_by, workflow_run, run_attempt, started_at,
-                ended_at, ending, answered_until)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        RETURNING id",
-    )
-    .bind(of.kind)
-    .bind(of.item)
-    .bind(of.stage)
-    .bind(of.automation)
-    .bind(record.n)
-    .bind(by.started_by)
-    .bind(by.attempt.map(|(run, _)| run))
-    .bind(by.attempt.map(|(_, attempt)| attempt))
-    .bind(time_text(record.started_at))
-    .bind(ended_at)
-    .bind(ending)
-    .bind(record.answered_until.map(time_text))
-    .fetch_one(&mut *conn)
-    .await
-    .context("inserting a run")?;
-    for index in 0..record.sessions.len() {
-        write_session(&mut *conn, row, record, index).await?;
-    }
-    Ok(row)
-}
-
-/// The `ended_at` and `ending` of `end`.
-fn end_columns(end: Option<End>) -> Result<(Option<String>, Option<String>)> {
-    Ok(match end {
-        Some(End { at, ending }) => (Some(time_text(at)), Some(enum_text(&ending)?)),
-        None => (None, None),
-    })
-}
-
-/// Writes the session at `index` of `record`, the run kept at `row`.
-async fn write_session(
-    conn: &mut SqliteConnection,
-    row: i64,
-    record: &Record,
-    index: usize,
-) -> Result<()> {
-    let (dir, ran, cost) = match &record.sessions[index] {
-        RecordedSession::Ran { dir, ran, cost } => (
-            dir,
-            Some(serde_json::to_string(ran)?),
-            cost.as_ref().map(serde_json::to_string).transpose()?,
-        ),
-        RecordedSession::Dir(dir) => (dir, None, None),
-    };
-    let dir = dir
-        .to_str()
-        .with_context(|| format!("the session's directory {} is not UTF-8", dir.display()))?;
-    sqlx::query(
-        "INSERT INTO sessions (run, seq, dir, ran, cost) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (run, seq) DO UPDATE
-            SET dir = excluded.dir, ran = excluded.ran, cost = excluded.cost",
-    )
-    .bind(row)
-    .bind(i64::try_from(index)?)
-    .bind(dir)
-    .bind(ran)
-    .bind(cost)
-    .execute(conn)
-    .await
-    .context("recording a session")?;
-    Ok(())
-}
-
-async fn write_input(conn: &mut SqliteConnection, row: i64, input: &Input) -> Result<()> {
-    sqlx::query("INSERT OR REPLACE INTO run_inputs (run, input) VALUES (?, ?)")
-        .bind(row)
-        .bind(serde_json::to_string(input)?)
-        .execute(conn)
-        .await
-        .context("recording a run's input")?;
-    Ok(())
 }
 
 /// A run's row, with what it is of.
@@ -420,15 +231,6 @@ fn session(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {
         .with_context(|| format!("reading what the session in {} cost", dir.display()))?;
     let kept = ran.map(|ran| SessionKept { ran, cost });
     Ok(SessionEntry { dir, kept })
-}
-
-/// The text a unit variant of an enum serializes as.
-fn enum_text(value: &impl Serialize) -> Result<String> {
-    let value = serde_json::to_value(value)?;
-    let serde_json::Value::String(text) = value else {
-        anyhow::bail!("{value} does not serialize as text");
-    };
-    Ok(text)
 }
 
 /// The enum whose unit variant serializes as `text`.

@@ -11,7 +11,6 @@ use crate::access::providers::{
     self, ClientId, ClientSecret, GitHub, GitHubEndpoints, Google, GoogleEndpoints, Provider,
     Providers, SignUpDomains, SignUpOrgs,
 };
-use crate::automation::AutomationName;
 use crate::benchmarks::{BenchmarkId, BenchmarkRunId, ConfigurationId, Repetitions, TaskId};
 use crate::domain::{MergeMethod, Number, Repo, Timestamp};
 use crate::drain::Timeout;
@@ -21,19 +20,17 @@ use crate::layer::{self, Layer};
 use crate::listening::Address;
 use crate::logs::Which;
 use crate::name::Name;
-use crate::reconcile::WorkKind;
 use crate::runs::{RepoWorkDir, RunId};
 use crate::secrets;
 use crate::session_env::{PassEnv, SessionEnv, SetEnv};
 use crate::settings_file::{self, Value};
-use crate::spec_glob::SpecGlob;
+use crate::stage::WorkKind;
 use crate::task::TaskStage;
 use crate::variable_names::{self, VariableNames};
 use crate::webhook::{self, Webhooks};
 use crate::work_settings::{
     Effort, EnvLayers, MAINTENANCE, Maintenance, Model, Partial, PipelineSettings, RepoSettings,
-    RepositorySetting, SETUP, Setup, SetupPartial, StageKey, StageSetting, StageTable,
-    WorkSettings,
+    RepositorySetting, SETUP, SessionSetting, Setup, SetupPartial, WorkSettings,
 };
 
 /// Where the web UI is served, where people reach it, and how it signs
@@ -172,11 +169,6 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Automations: `automation run NAME` runs one now, then exits.
-    Automation {
-        #[command(subcommand)]
-        command: AutomationCommand,
-    },
     /// Capture run ID, such as 43/implement-2, as a task named NAME in the
     /// benchmark BENCHMARK, in `tasks/` under the work directory, and write
     /// the task's ID.
@@ -235,7 +227,7 @@ pub enum BenchmarkRunCommand {
         benchmark: BenchmarkId,
         /// A configuration named NAME, the text before the first `=`, laid
         /// out in the directory DIR as a repository's `.linewright/`: its
-        /// `config.yaml` and the files of its `briefs/`.
+        /// `config.yaml`.
         #[arg(long = "configuration", value_name = "NAME=DIR", value_parser = parse_configuration)]
         configurations: Vec<(Name, PathBuf)>,
         /// How many trials to make of each task under each configuration.
@@ -415,21 +407,6 @@ pub enum EnvironmentCommand {
     },
 }
 
-#[derive(Subcommand, Debug)]
-pub enum AutomationCommand {
-    /// Ask `serve` to run the automation at `.linewright/automations/NAME`,
-    /// such as `team/weekly.md`, on the default branch once, as its trigger
-    /// would; its schedule stays as it was. Prints the run's ID, or what the
-    /// run waits for.
-    Run {
-        #[arg(value_name = "NAME")]
-        name: AutomationName,
-        /// Print `serve`'s answer as JSON, as it sent it.
-        #[arg(long)]
-        json: bool,
-    },
-}
-
 /// The settings as flags, unparsed: a string, or a string per entry for a
 /// table.
 #[derive(Args, Debug, Default)]
@@ -479,12 +456,6 @@ pub struct Settings {
     /// `github:LOGIN` [default: none]
     #[arg(long, global = true, value_name = "IDENTITY")]
     pub manager: Option<String>,
-    /// The tracked Markdown files that are the spec [default: docs/**/*.md]
-    #[arg(long, global = true)]
-    pub spec_glob: Option<String>,
-    /// How far back merged spec changes are picked up [default: 7d]
-    #[arg(long, global = true)]
-    pub spec_lookback: Option<String>,
     /// How long a finished item stays in the board's Done column [default: 7d]
     #[arg(long, global = true)]
     pub done_window: Option<String>,
@@ -498,31 +469,22 @@ pub struct Settings {
     /// Where clones and session transcripts go [default: linewright/ under the user's data directory]
     #[arg(long, global = true)]
     pub work_dir: Option<String>,
-    /// The model for every stage; a stage's mapping in the config file,
-    /// `stages.NAME`, can set its own (required, for `serve`)
+    /// The model of every session (required, for `serve`)
     #[arg(long, global = true)]
     pub model: Option<String>,
     /// How hard the agent thinks: `low`, `medium`, `high`, `xhigh` or `max`,
-    /// for every stage; a stage's mapping in the config file, `stages.NAME`,
-    /// can set its own [default: medium]
+    /// in every session [default: medium]
     #[arg(long, global = true)]
     pub effort: Option<String>,
-    /// A directory laid out as the briefs Linewright ships, each file in it
-    /// taken in place of Linewright's own [default: none]
-    #[arg(long, global = true)]
-    pub briefs: Option<String>,
     /// A variable to set in agent sessions, its value taken as written and
     /// replacing a passed variable of the same name; given once per
-    /// variable, and added to the config file's; a stage's mapping in the
-    /// config file, `stages.NAME`, can add values for its sessions
-    /// [default: none]
+    /// variable, and added to the config file's [default: none]
     #[arg(long, global = true, value_name = "NAME=VALUE", action = ArgAction::Append)]
     pub session_env: Vec<String>,
     /// The variables of Linewright's environment that agent sessions are given
     /// besides the ones they always get, comma-separated, and added to those
     /// the environment and the config file name; a name ending in `*` names
-    /// every variable with that prefix; a stage's mapping in the config file,
-    /// `stages.NAME`, can add names for its sessions [default: none]
+    /// every variable with that prefix [default: none]
     #[arg(long, global = true, value_name = "NAMES")]
     pub session_pass_env: Option<String>,
     /// The variables of Linewright's environment whose values are secrets,
@@ -532,8 +494,7 @@ pub struct Settings {
     /// with that prefix [default: none]
     #[arg(long, global = true, value_name = "NAMES")]
     pub secrets: Option<String>,
-    /// Each agent session's timeout; a stage's mapping in the config file,
-    /// `stages.NAME`, can set its own [default: 6h]
+    /// Each agent session's timeout [default: 6h]
     #[arg(long, global = true)]
     pub session_timeout: Option<String>,
     /// The command that makes each agent session's clone ready before the
@@ -557,18 +518,9 @@ pub struct Settings {
     /// How often an unparseable result goes back to its session [default: 1]
     #[arg(long, global = true)]
     pub result_retries: Option<String>,
-    /// How long to wait for CI to appear [default: 5m]
+    /// How long to wait for CI to appear [default: 2m]
     #[arg(long, global = true)]
     pub ci_grace: Option<String>,
-    /// How long to wait for CI to complete [default: 6h]
-    #[arg(long, global = true)]
-    pub ci_timeout: Option<String>,
-    /// CI fix attempts before handing back [default: 2]
-    #[arg(long, global = true)]
-    pub ci_attempts: Option<String>,
-    /// Merge green pull requests instead of leaving them for review [default: off]
-    #[arg(long, global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub auto_merge: Option<String>,
     /// `merge`, `squash` or `rebase` [default: from the repository's settings]
     #[arg(long, global = true)]
     pub merge_method: Option<String>,
@@ -593,23 +545,17 @@ pub struct Config {
     pub webhooks: Option<Webhooks>,
     /// `None` when `public-url` is not set.
     pub ui: Option<Ui>,
-    pub spec_glob: SpecGlob,
-    pub spec_lookback: TimeDelta,
     pub done_window: TimeDelta,
     pub max_runs: usize,
     pub max_trials: usize,
     pub work_dir: PathBuf,
-    /// `model`, `effort`, `session-timeout`, `maintenance` and the stages'
-    /// tables, and where `session-env` and `session-pass-env` came from.
+    /// `model`, `effort`, `session-timeout` and `maintenance`, and where
+    /// `session-env` and `session-pass-env` came from.
     pub work: WorkSettings,
-    pub briefs: Option<PathBuf>,
     pub session_env: SessionEnv,
     pub secrets: VariableNames,
     pub result_retries: u32,
     pub ci_grace: TimeDelta,
-    pub ci_timeout: TimeDelta,
-    pub ci_attempts: u32,
-    pub auto_merge: bool,
     /// `None` follows the repository's settings.
     pub merge_method: Option<MergeMethod>,
     pub require_label: Option<String>,
@@ -629,15 +575,12 @@ impl Settings {
             (GITHUB_CLIENT_ID, &self.github_client_id),
             (GITHUB_SIGNUP_ORGS, &self.github_signup_orgs),
             (MANAGER, &self.manager),
-            ("spec-glob", &self.spec_glob),
-            ("spec-lookback", &self.spec_lookback),
             ("done-window", &self.done_window),
             ("max-runs", &self.max_runs),
             ("max-trials", &self.max_trials),
             ("work-dir", &self.work_dir),
             ("model", &self.model),
             ("effort", &self.effort),
-            ("briefs", &self.briefs),
             ("session-pass-env", &self.session_pass_env),
             ("secrets", &self.secrets),
             ("session-timeout", &self.session_timeout),
@@ -647,9 +590,6 @@ impl Settings {
             (SETUP_TIMEOUT, &self.setup_timeout),
             ("result-retries", &self.result_retries),
             ("ci-grace", &self.ci_grace),
-            ("ci-timeout", &self.ci_timeout),
-            ("ci-attempts", &self.ci_attempts),
-            ("auto-merge", &self.auto_merge),
             ("merge-method", &self.merge_method),
             ("require-label", &self.require_label),
             ("log-format", &self.log_format),
@@ -697,24 +637,24 @@ const fn list(holds: &'static str) -> Form {
 }
 
 /// The keys of `session-env` and `session-pass-env`.
-const SESSION_ENV: &str = StageSetting::SessionEnv.name();
-const PASS_ENV: &str = StageSetting::SessionPassEnv.name();
+const SESSION_ENV: &str = SessionSetting::SessionEnv.name();
+const PASS_ENV: &str = SessionSetting::SessionPassEnv.name();
 
 /// A variable's name, what `session-pass-env` and `secrets` hold.
 const VARIABLE_NAME: &str = "a variable's name";
 
-/// The form of `setting`, a stage's setting.
-const fn stage_form(setting: StageSetting) -> Form {
+/// The form of `setting`, a session setting.
+const fn session_form(setting: SessionSetting) -> Form {
     match setting {
-        StageSetting::Repository(_) => VALUE,
-        StageSetting::SessionPassEnv => list(VARIABLE_NAME),
-        StageSetting::SessionEnv => Form::Table,
+        SessionSetting::Repository(_) => VALUE,
+        SessionSetting::SessionPassEnv => list(VARIABLE_NAME),
+        SessionSetting::SessionEnv => Form::Table,
     }
 }
 
-/// `setting`, a stage's setting, as an entry of `SETTINGS`.
-const fn stage_entry(setting: StageSetting) -> (&'static str, Form) {
-    (setting.name(), stage_form(setting))
+/// `setting`, a session setting, as an entry of `SETTINGS`.
+const fn session_entry(setting: SessionSetting) -> (&'static str, Form) {
+    (setting.name(), session_form(setting))
 }
 
 const UI_ADDRESS: &str = "ui-address";
@@ -735,7 +675,7 @@ const SETUP_TIMEOUT: &str = "setup.timeout";
 
 /// The operator's settings, each with its form. A setting whose name holds
 /// a dot is a key of the mapping named before the dot.
-const SETTINGS: [(&str, Form); 35] = [
+const SETTINGS: [(&str, Form); 29] = [
     ("repo", VALUE),
     ("poll-interval", VALUE),
     ("webhook-address", VALUE),
@@ -746,28 +686,24 @@ const SETTINGS: [(&str, Form); 35] = [
     (GITHUB_CLIENT_ID, VALUE),
     (GITHUB_SIGNUP_ORGS, list("an organization or a team")),
     (MANAGER, VALUE),
-    ("spec-glob", VALUE),
-    ("spec-lookback", VALUE),
     ("done-window", VALUE),
     ("max-runs", VALUE),
     ("max-trials", VALUE),
     ("work-dir", VALUE),
-    stage_entry(StageSetting::Repository(RepositorySetting::Model)),
-    stage_entry(StageSetting::Repository(RepositorySetting::Effort)),
-    ("briefs", VALUE),
-    stage_entry(StageSetting::SessionEnv),
-    stage_entry(StageSetting::SessionPassEnv),
+    session_entry(SessionSetting::Repository(RepositorySetting::Model)),
+    session_entry(SessionSetting::Repository(RepositorySetting::Effort)),
+    session_entry(SessionSetting::SessionEnv),
+    session_entry(SessionSetting::SessionPassEnv),
     ("secrets", list(VARIABLE_NAME)),
-    stage_entry(StageSetting::Repository(RepositorySetting::SessionTimeout)),
+    session_entry(SessionSetting::Repository(
+        RepositorySetting::SessionTimeout,
+    )),
     (MAINTENANCE, VALUE),
     (SETUP_COMMAND, VALUE),
     (SETUP_MAX_AGE, VALUE),
     (SETUP_TIMEOUT, VALUE),
     ("result-retries", VALUE),
     ("ci-grace", VALUE),
-    ("ci-timeout", VALUE),
-    ("ci-attempts", VALUE),
-    ("auto-merge", VALUE),
     ("merge-method", VALUE),
     ("require-label", VALUE),
     ("log-format", VALUE),
@@ -1053,7 +989,6 @@ impl Config {
             path,
             top: file,
             tables: file_tables,
-            stages,
         } = read_file(settings.config.as_deref(), cwd, harness)?;
         let variable = |key: &str| env(&variable_name(key));
         if settings.setup.is_some() {
@@ -1160,18 +1095,6 @@ impl Config {
             value
                 .parse::<u32>()
                 .map_err(|e| not_one(key, &value, e.into()))
-        };
-        let glob = value("spec-glob", "docs/**/*.md");
-        let spec_glob = SpecGlob::new(&glob).map_err(|e| not_one("spec-glob", &glob, e.into()))?;
-        let auto_merge = match get("auto-merge").as_deref() {
-            None | Some("false") => false,
-            Some("true") => true,
-            Some(other) => {
-                return Err(wrong(
-                    "auto-merge",
-                    format!("the setting `auto-merge` is {other:?}: it is `true` or `false`"),
-                ));
-            }
         };
         let parse_merge_method = |name: String| {
             name.parse::<MergeMethod>().map_err(|()| {
@@ -1458,39 +1381,25 @@ impl Config {
                 maintenance: text(in_file(MAINTENANCE)).map(Maintenance::from),
                 setup: setup(&in_file)?,
             },
-            stages,
             env_layers: EnvLayers {
                 set: operator_if(session_env_set),
                 pass: operator_if(!layers(PASS_ENV).layers().is_empty()),
             },
         };
-        let (ci_grace, ci_timeout) = (delta("ci-grace", "5m")?, delta("ci-timeout", "6h")?);
-        if ci_timeout <= ci_grace {
-            return Err(blame(
-                &["ci-grace", "ci-timeout"],
-                anyhow!("the setting `ci-timeout` must be longer than `ci-grace`"),
-            ));
-        }
         Ok(Config {
             repo: get("repo"),
             poll_interval: duration("poll-interval", "60s")?,
             webhooks,
             ui,
-            spec_glob,
-            spec_lookback: delta("spec-lookback", "7d")?,
             done_window: delta("done-window", "7d")?,
             max_runs: number("max-runs", "4")? as usize,
             max_trials: number("max-trials", "1")? as usize,
             work_dir,
             work,
-            briefs: get("briefs").map(PathBuf::from),
             session_env,
             secrets,
             result_retries: number("result-retries", "1")?,
-            ci_grace,
-            ci_timeout,
-            ci_attempts: number("ci-attempts", "2")?,
-            auto_merge,
+            ci_grace: delta("ci-grace", "2m")?,
             merge_method,
             require_label: get("require-label"),
             log_format,
@@ -1515,8 +1424,6 @@ struct FileSettings {
     top: BTreeMap<String, String>,
     /// The tables' values, by setting.
     tables: BTreeMap<String, SetEnv>,
-    /// The `stages.NAME` mappings.
-    stages: BTreeMap<StageKey, StageTable>,
 }
 
 fn read_file(
@@ -1534,7 +1441,6 @@ fn read_file(
                 path,
                 top: BTreeMap::new(),
                 tables: BTreeMap::new(),
-                stages: BTreeMap::new(),
             });
         }
         Err(e) => {
@@ -1547,9 +1453,6 @@ fn read_file(
     };
     settings_in(&path, &text, harness).map_err(ResolveError::Elsewhere)
 }
-
-/// The key of the stages' mappings.
-const STAGES: &str = "stages";
 
 /// The error for `setup` given as a command, as `setup` names it where it
 /// was given, and `command` and `maintenance` name those settings there.
@@ -1570,41 +1473,6 @@ fn variable_name(key: &str) -> String {
     format!("LINEWRIGHT_{}", key.to_uppercase().replace(['-', '.'], "_"))
 }
 
-/// The error for the whole-pipeline setting `key` set `at` a place that
-/// sets only a stage's or an automation's sessions.
-pub(crate) fn only_the_whole_pipelines_error(key: &str, at: &str) -> anyhow::Error {
-    anyhow!("{at} sets `{key}`, which is the whole pipeline's: set it at the top level")
-}
-
-/// Refuses `key`, in a stage's mapping `at`, when only the whole pipeline
-/// sets it.
-fn not_the_whole_pipelines(key: &str, at: &str) -> Result<()> {
-    if key == MAINTENANCE || key == SETUP {
-        return Err(only_the_whole_pipelines_error(key, at));
-    }
-    Ok(())
-}
-
-/// The setting `key` names in a stage's mapping, `at`, in the operator's
-/// file.
-fn operator_stage_setting(key: &str, at: &str) -> Result<StageSetting> {
-    not_the_whole_pipelines(key, at)?;
-    StageSetting::named(key).ok_or_else(|| {
-        let keys = StageSetting::ALL.map(StageSetting::name);
-        anyhow!(
-            "{at} has an unknown setting `{key}`: a stage's mapping holds `{}`",
-            keys.join("`, `")
-        )
-    })
-}
-
-/// The setting `key` names in a stage's mapping, `at`, in the repository's
-/// file.
-fn repository_stage_setting(key: &str, at: &str) -> Result<RepositorySetting> {
-    not_the_whole_pipelines(key, at)?;
-    repository_setting(key, at, &RepositorySetting::keys())
-}
-
 /// The session setting `key` names in the repository's file, `at` naming
 /// where, which holds the keys `holds`, as a list in an error. An error
 /// says when the key is the operator's.
@@ -1617,33 +1485,6 @@ fn repository_setting(key: &str, at: &str, holds: &str) -> Result<RepositorySett
         bail!("the setting `{key}` is the operator's: {holds}");
     }
     bail!("{at} has an unknown setting `{key}`: {holds}")
-}
-
-/// Sets `setting` in `table`, a stage's in the operator's file, to `value`,
-/// for sessions of the harness whose variables are `harness`.
-fn set(
-    table: &mut StageTable,
-    setting: StageSetting,
-    value: Value,
-    harness: &Variables,
-) -> Result<()> {
-    match setting {
-        StageSetting::Repository(setting) => set_session(&mut table.settings, setting, value)?,
-        StageSetting::SessionEnv => {
-            table.session_env = Some(set_env(setting.name(), value, harness)?);
-        }
-        StageSetting::SessionPassEnv => {
-            let names = setting_value(
-                setting.name(),
-                Text::List {
-                    holds: VARIABLE_NAME,
-                },
-                value,
-            )?;
-            table.session_pass_env = Some(names.parse().map_err(|e: String| anyhow!(e))?);
-        }
-    }
-    Ok(())
 }
 
 /// Sets `setting` in `settings` to `value`, as the repository's file and
@@ -1671,16 +1512,8 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
         path: path.to_path_buf(),
         top: BTreeMap::new(),
         tables: BTreeMap::new(),
-        stages: BTreeMap::new(),
     };
     for (key, value) in table {
-        if key == STAGES {
-            settings.stages = stage_tables(value, |stage: &mut StageTable, name, given, at| {
-                set(stage, operator_stage_setting(name, at)?, given, harness)
-            })
-            .with_context(|| path.display().to_string())?;
-            continue;
-        }
         if !table_keys(&key).is_empty() {
             let entries =
                 settings_table(&key, value).with_context(|| path.display().to_string())?;
@@ -1713,14 +1546,8 @@ impl RepoSettings {
         let keys = settings_file::parse(file).context("it does not parse")?;
         let mut top = Partial::default();
         let mut pipeline = PipelineSettings::default();
-        let mut stages = BTreeMap::new();
         for (key, value) in keys {
             match key.as_str() {
-                STAGES => {
-                    stages = stage_tables(value, |stage: &mut Partial, name, given, at| {
-                        set_session(stage, repository_stage_setting(name, at)?, given)
-                    })?;
-                }
                 MAINTENANCE => {
                     let text = setting_value(MAINTENANCE, Text::Value, value)?;
                     pipeline.maintenance = Some(Maintenance::from(text));
@@ -1738,7 +1565,7 @@ impl RepoSettings {
                 }
             }
         }
-        Ok(RepoSettings::new(top, pipeline, stages))
+        Ok(RepoSettings::new(top, pipeline))
     }
 }
 
@@ -1756,32 +1583,6 @@ pub fn configuration_settings(file: &str) -> Result<Partial> {
         set_session(&mut settings, setting, value)?;
     }
     Ok(settings)
-}
-
-/// `stages.NAME` mappings, each a `Table` whose keys `set` sets, given the
-/// table, the key, its value and the table's name. An error names the table.
-fn stage_tables<Table: Default>(
-    stages: Value,
-    set: impl Fn(&mut Table, &str, Value, &str) -> Result<()>,
-) -> Result<BTreeMap<StageKey, Table>> {
-    let Value::Mapping(stages) = stages else {
-        bail!("`{STAGES}` is {stages}, not a mapping of stages such as `implement`");
-    };
-    stages
-        .into_iter()
-        .map(|(name, table)| {
-            let at = format!("`{STAGES}.{name}`");
-            let stage: StageKey = name.parse().map_err(|e| anyhow!("{at}: {e}"))?;
-            let Value::Mapping(table) = table else {
-                bail!("{at} is {table}, not a mapping");
-            };
-            let mut parsed = Table::default();
-            for (key, value) in table {
-                set(&mut parsed, &key, value, &at).context(at.clone())?;
-            }
-            Ok((stage, parsed))
-        })
-        .collect()
 }
 
 fn parse_model(text: String) -> Result<Model> {

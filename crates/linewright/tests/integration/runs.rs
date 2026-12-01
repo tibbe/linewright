@@ -1,28 +1,31 @@
-use linewright_core::reconcile::WorkKind;
 use linewright_core::testing::*;
 use serde_json::json;
 
 use crate::programs::*;
 
-fn triage_ready(world: &World) {
-    world.harness.on(WorkKind::Triage, |_| {
-        Ok(json!({
-            "outcome": "ready-for-agent",
-            "category": "bug",
-            "comment": "## Agent Brief\n\n**Summary:** It crashes."
-        })
-        .to_string())
-    });
+/// Keeps in `world`'s database the triage run `n` of #`item` that an earlier
+/// release ran, started at `started_at` and ended done a minute later, with
+/// `sessions`.
+async fn triaged(world: &World, item: u64, n: u32, started_at: &str, sessions: serde_json::Value) {
+    let ended_at = (at(started_at) + chrono::TimeDelta::minutes(1)).to_rfc3339();
+    keep_record(
+        &world.work_dir,
+        &json!({
+            "item": item,
+            "stage": "triage",
+            "n": n,
+            "started_at": started_at,
+            "end": {"at": ended_at, "ending": "done"},
+            "sessions": sessions,
+        }),
+    )
+    .await;
 }
 
 #[test_log::test(tokio::test)]
-async fn a_triage_run_is_listed_under_its_run_id_with_its_outcome() {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    triage_ready(&world);
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
+async fn an_earlier_triage_run_is_listed_under_its_run_id_with_its_outcome() {
+    let (world, work_dir) = world_in_work_dir().await;
+    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
 
     let output = lw_in(work_dir.path(), &["runs"]).await;
 
@@ -36,31 +39,21 @@ async fn a_triage_run_is_listed_under_its_run_id_with_its_outcome() {
     );
 }
 
-fn triage_again(world: &World, issue: linewright_core::domain::Number) {
-    world.store.unlabel_as(issue, "ready-for-agent").unwrap();
-    world
-        .store
-        .label_as("maintainer", issue, "needs-triage")
-        .unwrap();
-}
-
-/// A world whose triage sessions run with the operator's model, on a
-/// harness that reports running `claude-opus-5-5-20261101`.
-async fn triage_reporting_opus() -> (World, tempfile::TempDir) {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    world.harness.reports_model("claude-opus-5-5-20261101");
-    triage_ready(&world);
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
-    (world, work_dir)
-}
-
 #[test_log::test(tokio::test)]
-async fn a_session_records_the_model_and_effort_set_where_they_came_from_and_the_model_the_harness_reported()
+async fn an_earlier_session_lists_the_model_and_effort_set_where_they_came_from_and_the_model_the_harness_reported()
  {
-    let (_world, work_dir) = triage_reporting_opus().await;
+    let (world, work_dir) = world_in_work_dir().await;
+    let kept = json!({
+        "dir": "sessions/issue-1/20261001T120000Z-triage",
+        "model": MODEL,
+        "reported_model": "claude-opus-5-5-20261101",
+        "effort": "medium",
+        "layers": {
+            "settings": {"model": "operator", "effort": "linewright"},
+            "briefs": {"prompts/triage.md": "linewright"},
+        },
+    });
+    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([kept])).await;
 
     let json = lw_in(work_dir.path(), &["runs", "1", "--json"]).await;
 
@@ -76,12 +69,8 @@ async fn a_session_records_the_model_and_effort_set_where_they_came_from_and_the
 
 #[test_log::test(tokio::test)]
 async fn runs_of_an_item_with_none_exits_4_saying_so() {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    triage_ready(&world);
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
+    let (world, work_dir) = world_in_work_dir().await;
+    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
 
     let output = lw_in(work_dir.path(), &["runs", "7"]).await;
 
@@ -96,12 +85,8 @@ async fn runs_of_an_item_with_none_exits_4_saying_so() {
 
 #[test_log::test(tokio::test)]
 async fn runs_json_prints_the_answer_as_json() {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    triage_ready(&world);
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
+    let (world, work_dir) = world_in_work_dir().await;
+    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
 
     let output = lw_in(work_dir.path(), &["runs", "--json"]).await;
 
@@ -112,15 +97,9 @@ async fn runs_json_prints_the_answer_as_json() {
 
 #[test_log::test(tokio::test)]
 async fn the_filters_narrow_the_list_from_the_command_line() {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    triage_ready(&world);
-    let issue =
-        world
-            .store
-            .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
-    triage_again(&world, issue);
-    world.poll().await;
+    let (world, work_dir) = world_in_work_dir().await;
+    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
+    triaged(&world, 1, 2, "2026-10-01T13:00:00Z", json!([])).await;
     let dir = work_dir.path();
 
     let limited = lw_in(
@@ -154,42 +133,6 @@ async fn the_filters_narrow_the_list_from_the_command_line() {
         (Some(0), "")
     );
     assert_eq!(no_stage.code, Some(2), "{}", no_stage.stderr);
-}
-
-#[test_log::test(tokio::test)]
-async fn an_operators_part_is_sent_and_recorded_as_the_operators() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let operators = tempfile::tempdir().unwrap();
-    std::fs::create_dir(operators.path().join("parts")).unwrap();
-    std::fs::write(
-        operators.path().join("parts/result-no-json.md"),
-        "The operator's own words.\n",
-    )
-    .unwrap();
-    let mut world = World::with(|config| {
-        config.work_dir = work_dir.path().join(REPO);
-        config.briefs =
-            linewright_core::briefs::OperatorBriefs::read_over(markers(), Some(operators.path()))
-                .unwrap();
-    })
-    .await;
-    world
-        .harness
-        .on(WorkKind::Triage, |_| Ok("I think it's a bug.".into()));
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
-
-    let output = lw_in(work_dir.path(), &["runs", "1", "--json"]).await;
-
-    let sent = world.harness.prompts(WorkKind::Triage);
-    assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1], could_not_be_used("The operator's own words."));
-    let answer: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
-    let briefs = &answer["runs"][0]["sessions"][0]["layers"]["briefs"];
-    assert_eq!(briefs["parts/result-no-json.md"], "operator");
-    assert_eq!(briefs["prompts/follow-ups/result-error.md"], "linewright");
 }
 
 #[test_log::test(tokio::test)]

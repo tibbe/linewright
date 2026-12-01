@@ -11,10 +11,9 @@ use crate::domain::Timestamp;
 use crate::holds::{BenchmarkRunHold, Hold};
 use crate::name::Name;
 use crate::phrase::Phrase;
-use crate::reconcile::Wait;
 use crate::results::Verdict;
 use crate::runs::OutcomeName;
-use crate::status::describe_wait;
+use crate::status::describe_hold;
 use crate::task::TaskStage;
 
 use super::results::{self, Figures, Mean, Results};
@@ -63,7 +62,7 @@ impl WaitingFor {
                 in_flight,
                 max_trials,
             } => format!("a place under max-trials: {in_flight} of {max_trials} in flight").into(),
-            WaitingFor::Hold(hold) => describe_wait(&Wait::from(Hold::from(*hold))),
+            WaitingFor::Hold(hold) => describe_hold(&Hold::from(*hold)),
         }
     }
 }
@@ -186,6 +185,11 @@ pub enum WhyUnscored {
     Build {
         seconds: f64,
     },
+    /// Linewright refused its task: it has no run, only its time.
+    Refused {
+        reason: String,
+        seconds: f64,
+    },
     Outcome,
     Scorer {
         reason: String,
@@ -220,7 +224,7 @@ impl TrialAnswer {
     pub fn seconds(&self) -> Option<f64> {
         match self {
             TrialAnswer::Unscored {
-                why: WhyUnscored::Build { seconds },
+                why: WhyUnscored::Build { seconds } | WhyUnscored::Refused { seconds, .. },
                 ..
             } => Some(*seconds),
             TrialAnswer::Pending
@@ -260,6 +264,10 @@ impl From<&TrialState> for TrialAnswer {
                 run: no_score.run().map(Into::into),
                 why: match no_score {
                     NoScore::BuildFailed { time } => WhyUnscored::Build {
+                        seconds: time.as_secs_f64(),
+                    },
+                    NoScore::Refused { why, time } => WhyUnscored::Refused {
+                        reason: why.clone(),
                         seconds: time.as_secs_f64(),
                     },
                     NoScore::Outcome(_) => WhyUnscored::Outcome,
@@ -438,6 +446,13 @@ fn describe_trial(state: &TrialAnswer) -> String {
                 WhyUnscored::Build { seconds } => (
                     format!(
                         "the build of its environment failed, took {}",
+                        duration(*seconds)
+                    ),
+                    None,
+                ),
+                WhyUnscored::Refused { reason, seconds } => (
+                    format!(
+                        "Linewright cannot run the task: {reason}, took {}",
                         duration(*seconds)
                     ),
                     None,

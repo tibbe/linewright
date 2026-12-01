@@ -4,7 +4,6 @@
 //! how it ended.
 
 mod authorizations;
-mod automations;
 mod benchmark_run;
 mod benchmark_screens;
 mod benchmarks;
@@ -17,7 +16,6 @@ mod trial;
 mod work;
 
 pub use authorizations::*;
-pub use automations::*;
 pub use benchmark_run::*;
 pub use benchmark_screens::*;
 pub use benchmarks::*;
@@ -43,7 +41,6 @@ pub enum Action {
     GetItem,
     ListRuns,
     GetRun,
-    ListAutomations,
     ListBenchmarks,
     GetBenchmark,
     GetTask,
@@ -67,12 +64,11 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 24] = [
         Action::GetBoard,
         Action::GetItem,
         Action::ListRuns,
         Action::GetRun,
-        Action::ListAutomations,
         Action::ListBenchmarks,
         Action::GetBenchmark,
         Action::GetTask,
@@ -103,7 +99,6 @@ impl Action {
             | Action::GetItem
             | Action::ListRuns
             | Action::GetRun
-            | Action::ListAutomations
             | Action::ListBenchmarks
             | Action::GetBenchmark
             | Action::GetTask
@@ -132,7 +127,6 @@ impl Action {
             Action::GetItem => "get_item",
             Action::ListRuns => "list_runs",
             Action::GetRun => "get_run",
-            Action::ListAutomations => "list_automations",
             Action::ListBenchmarks => "list_benchmarks",
             Action::GetBenchmark => "get_benchmark",
             Action::GetTask => "get_task",
@@ -163,7 +157,6 @@ impl Action {
             Action::GetItem => "See an item",
             Action::ListRuns => "See the runs",
             Action::GetRun => "See a run",
-            Action::ListAutomations => "See the automations",
             Action::ListBenchmarks => "See the benchmarks",
             Action::GetBenchmark => "See a benchmark",
             Action::GetTask => "See a task",
@@ -194,7 +187,6 @@ impl Action {
             | Action::GetItem
             | Action::ListRuns
             | Action::GetRun
-            | Action::ListAutomations
             | Action::ListBenchmarks
             | Action::GetBenchmark
             | Action::GetTask
@@ -367,7 +359,6 @@ mod tests {
                 "get_item",
                 "list_runs",
                 "get_run",
-                "list_automations",
                 "list_benchmarks",
                 "get_benchmark",
                 "get_task",

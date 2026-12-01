@@ -1,42 +1,41 @@
-use linewright_core::reconcile::WorkKind;
-use linewright_core::secrets::Secrets;
 use linewright_core::testing::*;
+use linewright_core::transcript::{clone_ended, clone_started, session_ended};
 use serde_json::json;
 
 use crate::programs::*;
 
-/// Implementing sessions stream the recorded transcript: its first turn
-/// ends in an answer that is not a result, and its second, after the
-/// follow-up, in one that is.
-pub(crate) fn implement_as_recorded(world: &World) {
-    before_the_recorded_transcript(world);
-    world.harness.on(WorkKind::Implement, |call| {
-        let turn = match call.followup {
-            None => linewright_core::testing::TURN_1,
-            Some(_) => linewright_core::testing::TURN_2,
-        };
-        let output = call.spec.record.join(linewright_core::transcript::OUTPUT);
-        let before = std::fs::read_to_string(&output).unwrap_or_default();
-        std::fs::write(&output, before + turn).unwrap();
-        if call.followup.is_none() {
-            return Ok("Done.".into());
-        }
-        commit_in(&call.spec.dir, &[("src/done.txt", "done\n")], "Do it");
-        Ok(json!({"outcome": "done", "pr_title": "Do it", "pr_body": "Does it."}).to_string())
-    });
-}
+/// The session of #1's earlier implement run, by its directory under the
+/// work directory.
+const SESSION: &str = "sessions/issue-1/20261013T100906Z-implement";
 
-/// #1 implemented in a run whose sessions stream the recorded transcript.
+/// #1 implemented in a run of an earlier release, its one session's
+/// transcript the recorded one: its clone made, then its two turns.
 async fn implemented_as_recorded() -> (World, tempfile::TempDir) {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    implement_as_recorded(&world);
-    world.store.open_issue(
-        "maintainer",
-        "Ship gh",
-        "Please.",
-        &["ready-for-agent", "linewright:designed"],
-    );
-    world.poll().await;
+    let (world, work_dir) = world_in_work_dir().await;
+    let started = at("2026-10-13T10:09:06Z");
+    let transcript = [
+        clone_started(started) + "\n",
+        clone_ended(started, 0.2, None) + "\n",
+        TURN_1.to_string(),
+        TURN_2.to_string(),
+        session_ended(at("2026-10-13T10:12:00Z")) + "\n",
+    ]
+    .concat();
+    let dir = world.work_dir.join(SESSION);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(linewright_core::transcript::OUTPUT), transcript).unwrap();
+    keep_record(
+        &world.work_dir,
+        &json!({
+            "item": 1,
+            "stage": "implement",
+            "n": 1,
+            "started_at": "2026-10-13T10:09:06Z",
+            "end": {"at": "2026-10-13T10:12:01Z", "ending": "done"},
+            "sessions": [SESSION],
+        }),
+    )
+    .await;
     (world, work_dir)
 }
 
@@ -48,8 +47,7 @@ async fn logs_shows_the_items_latest_run_compact() {
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     let lines: Vec<&str> = output.stdout.lines().collect();
-    assert_eq!(lines.len(), 19, "{}", output.stdout);
-    assert_eq!(lines[0], "run: 1/implement-1");
+    assert_eq!(lines[0], "run: 1/implement-1", "{}", output.stdout);
     assert_eq!(lines[1], "session 1: started 2026-10-13 10:09:06 UTC");
     assert_eq!(lines[2], " 0:00  clone → 0s");
 }
@@ -91,70 +89,4 @@ async fn following_a_run_that_has_ended_shows_its_transcript_and_exits() {
         assert_eq!(followed.code, Some(0), "{}", followed.stderr);
         assert_eq!(followed.stdout, shown.stdout, "{way:?}");
     }
-}
-
-/// `world_in_work_dir`'s, with `maintenance` the maintenance command of every session
-/// and `secrets` Linewright's secrets.
-async fn world_maintaining_with(maintenance: &str, secrets: Secrets) -> (World, tempfile::TempDir) {
-    let work_dir = tempfile::tempdir().unwrap();
-    let world = World::with(|config| {
-        config.work_dir = work_dir.path().join(REPO);
-        config.secrets = secrets;
-        maintaining_with(config, maintenance);
-    })
-    .await;
-    (world, work_dir)
-}
-
-#[test_log::test(tokio::test)]
-async fn logs_shows_the_maintenance_command_a_session_ran() {
-    let (mut world, work_dir) =
-        world_maintaining_with("echo 'added 3 packages'", Secrets::default()).await;
-    implement_as_recorded(&world);
-    world.store.open_issue(
-        "maintainer",
-        "Ship gh",
-        "Please.",
-        &["ready-for-agent", "linewright:designed"],
-    );
-    world.poll().await;
-
-    let output = lw_in(work_dir.path(), &["logs", "1"]).await;
-
-    assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(
-        output.stdout.lines().nth(3),
-        Some(" 0:01  maintenance: echo 'added 3 packages' → exit 0, 0s"),
-        "{}",
-        output.stdout
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn logs_shows_a_secret_in_the_maintenance_command_redacted() {
-    let (mut world, work_dir) = world_maintaining_with(
-        "echo 'token npm_s3cr3t' > /dev/null",
-        secrets_of(&[("NPM_TOKEN", "npm_s3cr3t")]),
-    )
-    .await;
-    implement_as_recorded(&world);
-    world.store.open_issue(
-        "maintainer",
-        "Ship gh",
-        "Please.",
-        &["ready-for-agent", "linewright:designed"],
-    );
-    world.poll().await;
-
-    let output = lw_in(work_dir.path(), &["logs", "1"]).await;
-
-    assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert!(
-        output
-            .stdout
-            .contains("maintenance: echo 'token [redacted]' > /dev/null")
-            && !output.stdout.contains("npm_s3cr3t"),
-        "{}",
-        output.stdout
-    );
 }

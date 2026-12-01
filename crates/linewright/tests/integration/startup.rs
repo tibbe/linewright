@@ -121,73 +121,11 @@ fn startup_logs_the_names_but_not_the_values_of_the_variables_sessions_are_not_g
 }
 
 #[test_log::test]
-fn startup_logs_the_variables_a_stages_mapping_gives_its_sessions() {
-    let bin = path_to_start_on();
-    let config = tempfile::tempdir().unwrap();
-    let file = config.path().join("linewright.yaml");
-    std::fs::write(
-        &file,
-        "stages:\n  implement:\n    session-pass-env: [DEPLOY_KEY]\n",
-    )
-    .unwrap();
-
-    let (_, log) = lw(
-        bin.path(),
-        &[
-            "--repo",
-            "owner/name",
-            "--log-format",
-            "json",
-            "--config",
-            file.to_str().unwrap(),
-            "serve",
-        ],
-        &[
-            ("GH_TOKEN", "linewright-token"),
-            ("DEPLOY_KEY", "hunter2"),
-            ("MY_SECRET", "hunter3"),
-            GITHUB_UNREACHABLE,
-        ],
-    );
-
-    let logged: Vec<serde_json::Value> = log
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .filter(|line: &serde_json::Value| line["fields"]["variables"].is_string())
-        .collect();
-    let withheld = logged[0]["fields"]["variables"].as_str().unwrap();
-    assert!(
-        withheld.split(' ').any(|name| name == "DEPLOY_KEY"),
-        "{log}"
-    );
-    let staged: Vec<(&str, &str)> = logged[1..]
-        .iter()
-        .map(|line| {
-            (
-                line["fields"]["stage"].as_str().unwrap(),
-                line["fields"]["variables"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(staged, [("implement", "DEPLOY_KEY")], "{log}");
-    assert!(!log.contains("hunter2"), "{log}");
-}
-
-#[test_log::test]
 fn startup_logs_the_names_but_not_the_values_session_env_sets() {
     let bin = path_to_start_on();
     let config = tempfile::tempdir().unwrap();
     let file = config.path().join("linewright.yaml");
-    std::fs::write(
-        &file,
-        "session-env: {CI: value-1, RUST_LOG: value-2}\n\
-         stages:\n  \
-         implement:\n    \
-         session-env: {RUST_LOG: value-3, DEPLOY: value-4}\n  \
-         design:\n    \
-         session-pass-env: [OTHER]\n",
-    )
-    .unwrap();
+    std::fs::write(&file, "session-env: {CI: value-1, RUST_LOG: value-2}\n").unwrap();
 
     let (_, log) = lw(
         bin.path(),
@@ -218,18 +156,7 @@ fn startup_logs_the_names_but_not_the_values_session_env_sets() {
             ))
         })
         .collect();
-    assert_eq!(
-        set,
-        [
-            (None, "CI FLAGGED RUST_LOG".into(), None),
-            (
-                Some("implement".into()),
-                "DEPLOY RUST_LOG".into(),
-                Some("CI FLAGGED".into())
-            ),
-        ],
-        "{log}"
-    );
+    assert_eq!(set, [(None, "CI FLAGGED RUST_LOG".into(), None)], "{log}");
     assert!(!log.contains("value-"), "{log}");
 }
 
@@ -311,6 +238,43 @@ fn secrets_naming_a_variable_that_is_unset_or_empty_is_an_error_at_startup_namin
                  set it, or take it out of `secrets`"
             ),
             "{error}"
+        );
+    }
+}
+
+#[test_log::test]
+fn a_setting_linewright_no_longer_has_is_an_error_at_startup_as_an_unknown_setting() {
+    let bin = path_to_start_on();
+    let config = tempfile::tempdir().unwrap();
+    for setting in [
+        "spec-glob: \"docs/**\"",
+        "spec-lookback: 7d",
+        "ci-timeout: 6h",
+        "ci-attempts: 2",
+        "auto-merge: true",
+        "briefs: briefs",
+        "stages:\n  design:\n    effort: xhigh",
+    ] {
+        let file = config.path().join("linewright.yaml");
+        std::fs::write(&file, format!("{setting}\n")).unwrap();
+        let key = setting.split(':').next().unwrap();
+
+        let (started, error) = lw(
+            bin.path(),
+            &[
+                "--repo",
+                "owner/name",
+                "--config",
+                file.to_str().unwrap(),
+                "serve",
+            ],
+            &[("GH_TOKEN", "linewright-token"), GITHUB_UNREACHABLE],
+        );
+
+        assert!(!started, "{setting}");
+        assert!(
+            error.contains(&format!("has an unknown setting `{key}`")),
+            "{setting}: {error}"
         );
     }
 }
@@ -703,52 +667,10 @@ fn serve_first_logs_the_version_and_the_commit_as_text_too() {
 }
 
 #[test_log::test(tokio::test)]
-async fn startup_creates_the_designed_label_with_what_it_says_an_item_has_had() {
-    let world = World::new().await;
-
-    assert_eq!(
-        world.store.label_description("linewright:designed"),
-        Some("Designed, and cut into tickets where it needed cutting".to_string())
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn startup_creates_the_stalled_label_saying_the_item_was_handed_back_in_a_stall() {
-    let world = World::new().await;
-
-    assert_eq!(
-        world.store.label_description("linewright:stalled"),
-        Some("Handed back in a stall".to_string())
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn startup_creates_the_status_labels_with_what_each_says_an_issue_needs() {
-    let world = World::new().await;
-
-    assert_eq!(
-        [
-            "needs-triage",
-            "needs-info",
-            "ready-for-agent",
-            "ready-for-human"
-        ]
-        .map(|name| world.store.label_description(name)),
-        [
-            "Not yet assessed",
-            "Its assessment waits on a fact only a person knows",
-            "Decided: an agent could build it",
-            "Needs a person's decision or action",
-        ]
-        .map(|description| Some(description.to_string()))
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn startup_sets_a_linewright_label_with_another_description_back_to_its_meaning() {
+async fn startup_creates_and_describes_no_label() {
     let repository = Repository {
         labels: vec![label::Label {
-            name: "Linewright:Stalled",
+            name: "linewright:stalled",
             description: "Stuck",
         }],
         ..Repository::default()
@@ -757,9 +679,18 @@ async fn startup_sets_a_linewright_label_with_another_description_back_to_its_me
     let world = World::with_repository(repository, |_| {}).await;
 
     assert_eq!(
-        world.store.label_description("Linewright:Stalled"),
-        Some("Handed back in a stall".to_string())
+        world.store.label_description("linewright:stalled"),
+        Some("Stuck".to_string())
     );
+    for name in [
+        "needs-triage",
+        "needs-info",
+        "ready-for-agent",
+        "ready-for-human",
+        "linewright:designed",
+    ] {
+        assert_eq!(world.store.label_description(name), None, "{name}");
+    }
 }
 
 #[test_log::test(tokio::test)]
@@ -855,96 +786,6 @@ fn without_a_separate_token_or_with_an_empty_one_sessions_are_given_linewrights(
 }
 
 #[test_log::test]
-fn a_prompt_with_a_placeholder_linewright_does_not_fill_is_an_error_naming_it() {
-    let briefs = briefs_with("prompts/update.md", |text| {
-        text.replace("{{ticket}}", "{{tikcet}}")
-    });
-
-    let (succeeded, error) = lw(
-        std::path::Path::new(""),
-        &[
-            "--repo",
-            "owner/name",
-            "--briefs",
-            briefs.path().to_str().unwrap(),
-            "serve",
-        ],
-        &[],
-    );
-
-    assert!(!succeeded, "{error}");
-    assert!(
-        error.contains("- prompts/update.md: it has unknown placeholders: `{{tikcet}}`"),
-        "{error}"
-    );
-}
-
-#[test_log::test]
-fn startup_logs_the_files_the_operators_briefs_provide() {
-    let briefs = briefs_with("prompts/implement.md", |text| text);
-    std::fs::write(briefs.path().join(".DS_Store"), "Finder's.").unwrap();
-
-    let (succeeded, log) = lw(
-        std::path::Path::new(""),
-        &[
-            "--repo",
-            "owner/name",
-            "--briefs",
-            briefs.path().to_str().unwrap(),
-            "--log-format",
-            "json",
-            "serve",
-        ],
-        &[],
-    );
-
-    assert!(!succeeded, "fails later, without `git`: {log}");
-    let logged = |message: &str| {
-        log.lines()
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .find(|line| line["fields"]["message"] == message)
-            .and_then(|line| line["fields"]["files"].as_str().map(String::from))
-            .unwrap_or_else(|| panic!("no {message:?} logged: {log}"))
-    };
-    assert_eq!(
-        logged("the operator's briefs provide these files"),
-        "prompts/implement.md"
-    );
-}
-
-#[test_log::test]
-fn linewrights_own_briefs_can_be_the_operators_briefs() {
-    let shipped = linewright_core::testing::repository().join("crates/linewright-core/briefs");
-    let dir = tempfile::tempdir().unwrap();
-    for path in linewright_core::briefs::Briefs::shipped().layers().keys() {
-        let copy = dir.path().join(path);
-        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-        std::fs::copy(shipped.join(path), copy).unwrap();
-    }
-    let briefs = dir.path();
-
-    let (succeeded, log) = lw(
-        std::path::Path::new(""),
-        &[
-            "--repo",
-            "owner/name",
-            "--briefs",
-            briefs.to_str().unwrap(),
-            "--log-format",
-            "json",
-            "serve",
-        ],
-        &[],
-    );
-
-    assert!(!succeeded, "fails later, without `git`: {log}");
-    assert!(
-        log.contains("the operator's briefs provide these files"),
-        "{log}"
-    );
-}
-
-#[test_log::test]
 fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next_signal_stops_and_logs_exiting_last()
  {
     let bin = tempfile::tempdir().unwrap();
@@ -1027,35 +868,4 @@ fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next_signa
         ),
         "{log}"
     );
-}
-
-/// How many times `issue` was labeled `linewright:designed`.
-fn designed_labelings(issue: &linewright_core::domain::Issue) -> usize {
-    issue
-        .events
-        .iter()
-        .filter(|event| {
-            matches!(event, linewright_core::domain::IssueEvent::Labeled { label: name, .. }
-                if name == label::DESIGNED)
-        })
-        .count()
-}
-
-#[test_log::test(tokio::test)]
-async fn startup_labels_an_old_open_spec_change_tracking_issue_designed_once_and_its_cut_goes_on() {
-    let mut world = World::new().await;
-    let cut = world.old_spec_change_cut().await;
-    let before = designed_labelings(&world.issue(cut.tracking));
-
-    for _ in 0..2 {
-        world.restart(|_| {}).await;
-        world.poll().await;
-    }
-
-    let tracking = world.issue(cut.tracking);
-    assert!(tracking.has_label(label::DESIGNED), "{tracking:?}");
-    assert_eq!(designed_labelings(&tracking), before + 1);
-    for ticket in cut.tickets {
-        assert!(world.issue(ticket).open, "#{ticket} was closed");
-    }
 }

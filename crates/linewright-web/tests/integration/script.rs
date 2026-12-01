@@ -26,7 +26,7 @@ function setTimeout() {}
 
 /// The script the board serves.
 async fn served_script() -> String {
-    let pages = Pages::of(view(vec![], vec![])).await;
+    let pages = Pages::of(view()).await;
     let html = pages.page("/").await;
     let src = select(&html, "script[src]")
         .into_iter()

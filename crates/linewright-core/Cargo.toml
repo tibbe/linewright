@@ -26,12 +26,10 @@ axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
-croner = { workspace = true }
 dirs = { workspace = true }
 form_urlencoded = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }
-globset = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 http-body-util = { workspace = true }

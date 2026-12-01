@@ -168,7 +168,6 @@ pub(crate) async fn sources_of(
         work_dir,
         ends: ends.clone(),
         environment: serving.environment.clone(),
-        automations: serving.automations.clone(),
         benchmark_runs: serving.benchmark_runs.clone(),
         exiting: winding_up.exiting(),
     }
@@ -254,41 +253,112 @@ async fn send(
     send_over(stream, method, Some(host), resource, &[]).await
 }
 
-/// A world whose work dir is `REPO`'s.
-async fn with_ticket_and_automation() -> World {
+/// A world whose work dir is `REPO`'s, holding the issue #1.
+async fn with_an_issue() -> World {
     let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
-    open_issue_linewright_labeled(
-        &world.store,
+    world.store.open_issue(
         "maintainer",
         "Do the thing",
         "Please.",
         &["ready-for-human"],
     );
     world
-        .store
-        .commit(
-            "maintainer",
-            "main",
-            &[(
-                ".linewright/automations/weekly.md",
-                "---\non:\n  schedule: \"0 6 * * 1\"\n---\nLook.\n",
-            )],
-            "Add an automation",
+}
+
+/// The session of #1's triage run under way, by its directory under the work
+/// directory.
+const SESSION: &str = "sessions/issue-1/20261013T100907Z-triage";
+
+/// #1's triage run under way in another process, as a release that ran
+/// stages left one: its record with no end, its lock held, and its
+/// session's transcript written as the agent produces it.
+struct RunUnderWay {
+    work_dir: std::path::PathBuf,
+    lock: std::fs::File,
+}
+
+impl RunUnderWay {
+    /// The run, in `world`'s work directory, its session's clone made.
+    async fn start(world: &World) -> RunUnderWay {
+        let work_dir = world.work_dir.clone();
+        keep_record(
+            &work_dir,
+            &serde_json::json!({
+                "item": 1,
+                "stage": "triage",
+                "n": 1,
+                "started_at": "2026-10-13T10:09:07Z",
+                "end": null,
+                "sessions": [SESSION],
+            }),
         )
+        .await;
+        let session = work_dir.join(SESSION);
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(
+            session.join(linewright_core::transcript::BRIEF),
+            "Triage #1.\n",
+        )
+        .unwrap();
+        let started = at("2026-10-13T10:09:07Z");
+        std::fs::write(
+            session.join(linewright_core::transcript::OUTPUT),
+            format!(
+                "{}\n{}\n",
+                linewright_core::transcript::clone_started(started),
+                linewright_core::transcript::clone_ended(started, 0.0, None)
+            ),
+        )
+        .unwrap();
+        let locks = work_dir.join("locks/runs/items/1");
+        std::fs::create_dir_all(&locks).unwrap();
+        let lock = std::fs::File::create(locks.join("triage-1.lock")).unwrap();
+        lock.try_lock().unwrap();
+        RunUnderWay { work_dir, lock }
+    }
+
+    /// The agent writes `output` to the session's transcript.
+    fn writes(&self, output: &str) {
+        use std::io::Write as _;
+        let mut transcript = std::fs::OpenOptions::new()
+            .append(true)
+            .open(
+                self.work_dir
+                    .join(SESSION)
+                    .join(linewright_core::transcript::OUTPUT),
+            )
+            .unwrap();
+        transcript.write_all(output.as_bytes()).unwrap();
+    }
+
+    /// The session and the run end, done.
+    async fn ends(self) {
+        self.writes(&format!(
+            "{}\n",
+            linewright_core::transcript::session_ended(at("2026-10-13T10:12:07Z"))
+        ));
+        let pool = back_door(&self.work_dir).await;
+        sqlx::query(
+            "UPDATE runs SET ended_at = '2026-10-13T10:12:08Z', ending = 'done' \
+             WHERE item = 1 AND stage = 'triage' AND n = 1",
+        )
+        .execute(&pool)
         .await
         .unwrap();
-    world
+        pool.close().await;
+        drop(self.lock);
+    }
 }
 
 #[test_log::test(tokio::test)]
 async fn status_shows_serves_answer_uncoloured_off_a_terminal() {
-    let answering = Answering::start(with_ticket_and_automation().await).await;
+    let answering = Answering::start(with_an_issue().await).await;
 
     let output = answering.lw(&["status"]).await;
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert!(
-        output.stdout.lines().any(|line| line.starts_with("#1: ")),
+        output.stdout.starts_with("serving since: "),
         "{}",
         output.stdout
     );
@@ -323,11 +393,11 @@ async fn status_shows_the_polls_failed_since_the_last_that_succeeded_with_the_la
     })
     .await;
     let store = world.store.clone();
-    store.fail_reads("GitHub is down");
+    store.fail_listing(".linewright", "GitHub is down");
     let answering = Answering::start_polling(world, Duration::from_millis(500)).await;
     polls_failed(&answering, 1).await;
     answering.clock.advance(chrono::TimeDelta::minutes(5));
-    store.fail_reads("GitHub refused ghp_sekrit");
+    store.fail_listing(".linewright", "GitHub refused ghp_sekrit");
     polls_failed(&answering, 2).await;
     answering.serving.drain();
 
@@ -340,9 +410,8 @@ async fn status_shows_the_polls_failed_since_the_last_that_succeeded_with_the_la
         .and_then(|line| line.split_once(" UTC, the last at 2026-10-01 12:05:"))
         .unwrap_or_else(|| panic!("{}", text.stdout));
     assert_eq!(since.len(), 2, "{line}");
-    assert_eq!(
-        &last[2..],
-        " UTC: taking a snapshot: GitHub refused [redacted]",
+    assert!(
+        last[2..].starts_with(" UTC: ") && last.ends_with("GitHub refused [redacted]"),
         "{line}"
     );
     answering.stop().await;
@@ -350,7 +419,7 @@ async fn status_shows_the_polls_failed_since_the_last_that_succeeded_with_the_la
 
 #[test_log::test(tokio::test)]
 async fn status_json_prints_the_api_answer_as_it_is() {
-    let answering = Answering::start(with_ticket_and_automation().await).await;
+    let answering = Answering::start(with_an_issue().await).await;
     let (status, answer) = get(answering.runtime_dir.path(), "localhost", "/api/status").await;
 
     let output = answering.lw(&["status", "--json"]).await;
@@ -402,7 +471,7 @@ async fn status_without_serve_running_exits_3_saying_so_in_one_line() {
 /// "a command that answers a question, or asks `serve` to act, logs nothing".
 #[test_log::test(tokio::test)]
 async fn a_command_that_answers_or_asks_serve_to_act_writes_nothing_to_stderr() {
-    let answering = Answering::start(with_ticket_and_automation().await).await;
+    let answering = Answering::start(with_an_issue().await).await;
     let runtime_dir = answering.runtime_dir.path();
 
     for format in ["text", "json"] {
@@ -430,6 +499,7 @@ async fn a_wrong_command_line_exits_2() {
         &["status", "--no-such-flag"][..],
         &["status", "--poll-interval", "often"][..],
         &["drain", "--no-such-flag"][..],
+        &["automation", "run", "weekly.md"][..],
     ];
 
     for args in wrong {
@@ -458,11 +528,18 @@ async fn a_wrong_setting_outside_the_command_line_exits_1() {
 
 #[test_log::test(tokio::test)]
 async fn runs_gives_the_same_answer_with_serve_running_and_without() {
-    let answering = Answering::start(with_issue_for_triage().await).await;
+    let world = with_an_issue().await;
+    world
+        .run_recorded(
+            "1/triage-1",
+            &[linewright_core::domain::Number(1)],
+            &["main"],
+        )
+        .await;
+    let answering = Answering::start(world).await;
     let work_dir = answering._dir.path().join("work");
     let work_dir = work_dir.to_str().unwrap();
     let args = ["--work-dir", work_dir, "runs", "1"];
-    eventually_async(|| async { answering.lw(&args).await.stdout.contains("done") }).await;
 
     let served = [
         answering.lw(&args).await,
@@ -498,13 +575,23 @@ async fn runs_gives_the_same_answer_with_serve_running_and_without() {
 
 #[test_log::test(tokio::test)]
 async fn a_run_whose_serve_died_is_listed_as_interrupted() {
-    let world = with_issue_for_triage().await;
-    world.harness.takes(Duration::from_mins(1));
+    let world = with_an_issue().await;
+    keep_record(
+        &world.work_dir,
+        &serde_json::json!({
+            "item": 1,
+            "stage": "triage",
+            "n": 1,
+            "started_at": "2026-10-01T12:00:00Z",
+            "end": null,
+            "sessions": [],
+        }),
+    )
+    .await;
     let answering = Answering::start(world).await;
     let work_dir = answering._dir.path().join("work");
     let work_dir = work_dir.to_str().unwrap();
     let args = ["--work-dir", work_dir, "runs"];
-    eventually_async(|| async { !answering.lw(&args).await.stdout.is_empty() }).await;
     let Answering {
         serving,
         api,
@@ -528,7 +615,7 @@ async fn a_run_whose_serve_died_is_listed_as_interrupted() {
 
 #[test_log::test(tokio::test)]
 async fn explain_shows_serves_answer_for_the_item() {
-    let answering = Answering::start(with_ticket_and_automation().await).await;
+    let answering = Answering::start(with_an_issue().await).await;
 
     let output = answering.lw(&["explain", "1"]).await;
 
@@ -556,27 +643,13 @@ async fn explain_of_a_number_with_no_item_exits_4_saying_so() {
 
 #[test_log::test(tokio::test)]
 async fn logs_gives_the_same_answer_with_serve_running_and_without() {
-    let world = with_issue_for_triage().await;
-    world
-        .harness
-        .on(linewright_core::reconcile::WorkKind::Triage, |call| {
-            std::fs::write(
-                call.spec.record.join(linewright_core::transcript::OUTPUT),
-                linewright_core::testing::TURN_1,
-            )
-            .unwrap();
-            Ok(serde_json::json!({
-                "outcome": "ready-for-agent",
-                "category": "bug",
-                "comment": "## Agent Brief\n\n**Summary:** It crashes."
-            })
-            .to_string())
-        });
+    let world = with_an_issue().await;
+    let run = RunUnderWay::start(&world).await;
+    run.writes(TURN_1);
+    run.ends().await;
     let answering = Answering::start(world).await;
     let work_dir = answering._dir.path().join("work");
     let work_dir = work_dir.to_str().unwrap();
-    let runs = ["--work-dir", work_dir, "runs", "1"];
-    eventually_async(|| async { answering.lw(&runs).await.stdout.contains("done") }).await;
     let ways: [&[&str]; 4] = [
         &["logs", "1"],
         &["logs", "1", "--verbose"],
@@ -613,7 +686,7 @@ async fn logs_gives_the_same_answer_with_serve_running_and_without() {
     assert_eq!(served[0].code, Some(0), "{}", served[0].stderr);
     assert!(
         served[0].stdout.starts_with(
-            "run: 1/triage-1\nsession 1: started 2026-10-13 10:09:08 UTC\n 0:03  Bash("
+            "run: 1/triage-1\nsession 1: started 2026-10-13 10:09:07 UTC\n 0:00  clone → 0s\n"
         ),
         "{}",
         served[0].stdout
@@ -624,55 +697,6 @@ async fn logs_gives_the_same_answer_with_serve_running_and_without() {
         "{}",
         served[3].stderr
     );
-}
-
-fn line_starting<'a>(text: &'a str, start: &str) -> Option<&'a str> {
-    text.lines().find(|line| line.starts_with(start))
-}
-
-fn runs_in_flight(answer: &str) -> usize {
-    let answer: serde_json::Value = serde_json::from_str(answer).unwrap_or_default();
-    answer["runs"].as_array().map_or(0, Vec::len)
-}
-
-#[test_log::test(tokio::test)]
-async fn status_and_explain_show_the_run_in_flight_until_it_ends() {
-    let world = with_issue_for_triage().await;
-    let agent = world.harness.hold();
-    let answering = Answering::start(world).await;
-    eventually_async(|| async {
-        runs_in_flight(&answering.lw(&["status", "--json"]).await.stdout) == 1
-    })
-    .await;
-
-    let status = answering.lw(&["status"]).await;
-    let explained = answering.lw(&["explain", "1"]).await;
-    let status_json = answering.lw(&["status", "--json"]).await;
-    let explain_json = answering.lw(&["explain", "1", "--json"]).await;
-    drop(agent);
-    eventually_async(|| async {
-        runs_in_flight(&answering.lw(&["status", "--json"]).await.stdout) == 0
-    })
-    .await;
-    let ended = answering.lw(&["explain", "1", "--json"]).await;
-
-    assert!(
-        line_starting(&status.stdout, "1/triage-1: ").is_some(),
-        "{}",
-        status.stdout
-    );
-    assert!(
-        line_starting(&explained.stdout, "run in flight: 1/triage-1: ").is_some(),
-        "{}",
-        explained.stdout
-    );
-    let status_json: serde_json::Value = serde_json::from_str(&status_json.stdout).unwrap();
-    let explain_json: serde_json::Value = serde_json::from_str(&explain_json.stdout).unwrap();
-    assert_eq!(status_json["runs"][0]["id"], "1/triage-1");
-    assert_eq!(explain_json["run_in_flight"]["id"], "1/triage-1");
-    let ended: serde_json::Value = serde_json::from_str(&ended.stdout).unwrap();
-    assert_eq!(ended["run_in_flight"], serde_json::Value::Null, "{ended}");
-    answering.stop().await;
 }
 
 struct Watching {
@@ -748,9 +772,8 @@ fn gathered(
 
 #[test_log::test(tokio::test)]
 async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_produces_it() {
-    let world = with_issue_for_triage().await;
-    before_the_recorded_transcript(&world);
-    let agent = world.harness.hold();
+    let world = with_an_issue().await;
+    let agent = RunUnderWay::start(&world).await;
     let answering = Answering::start(world).await;
     let turn = turn_1();
     agent.writes(&turn.through_the_first_bash_result);
@@ -788,7 +811,7 @@ async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_pr
         .stdout;
     agent.writes(&turn.the_rest);
     follow.shows("3:00  {\"outcome\"").await;
-    drop(agent);
+    agent.ends().await;
     let (code, shown, _) = follow.exits().await;
     let (_, json, _) = json.exits().await;
 
@@ -898,9 +921,8 @@ fn event(id: Option<&str>, event: &str, data: &str) -> api::ServerEvent {
 
 #[test_log::test(tokio::test)]
 async fn the_api_streams_a_transcript_as_events_that_a_reader_resumes_by_event_id() {
-    let world = with_issue_for_triage().await;
-    before_the_recorded_transcript(&world);
-    let agent = world.harness.hold();
+    let world = with_an_issue().await;
+    let agent = RunUnderWay::start(&world).await;
     let answering = Answering::start(world).await;
     let runtime_dir = answering.runtime_dir.path();
     let turn = turn_1();
@@ -916,7 +938,7 @@ async fn the_api_streams_a_transcript_as_events_that_a_reader_resumes_by_event_i
 
     let first = events(runtime_dir, "/api/logs/follow?item=1", None, Some(2)).await;
     agent.writes(&turn.after_the_first_bash_result());
-    drop(agent);
+    agent.ends().await;
     let resumed = events(
         runtime_dir,
         "/api/logs/follow?item=1",
@@ -969,7 +991,7 @@ async fn logs_reads_the_records_when_serve_hangs_up_unanswered_as_it_stops() {
     stopped.await.unwrap();
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert_eq!(output.stdout, served);
-    drop(agent);
+    agent.ends().await;
     answering.stop().await;
 }
 
@@ -986,7 +1008,7 @@ async fn logs_follow_carries_on_from_the_records_when_serve_hangs_up_unanswered_
     let follow = follow_through(&answering, runtime_dir.path());
     stopped.await.unwrap();
     agent.writes(&turn_1().after_the_first_bash_result());
-    drop(agent);
+    agent.ends().await;
 
     shows_the_rest_once_serve_stops(&answering, follow).await;
     answering.stop().await;
@@ -1010,16 +1032,15 @@ async fn logs_follow_carries_on_from_the_records_when_serve_hangs_up_part_way_as
     stopping.cancel();
     stopped.await.unwrap();
     agent.writes(&format!("{}{}", turn.its_result, turn.the_rest));
-    drop(agent);
+    agent.ends().await;
 
     shows_the_rest_once_serve_stops(&answering, follow).await;
     answering.stop().await;
 }
 
-async fn triage_under_way() -> (HeldTurn, Answering, tempfile::TempDir) {
-    let world = with_issue_for_triage().await;
-    before_the_recorded_transcript(&world);
-    let agent = world.harness.hold();
+async fn triage_under_way() -> (RunUnderWay, Answering, tempfile::TempDir) {
+    let world = with_an_issue().await;
+    let agent = RunUnderWay::start(&world).await;
     let answering = Answering::start(world).await;
     agent.writes(&turn_1().through_the_first_bash_result);
     eventually_async(|| async {
@@ -1112,9 +1133,8 @@ fn stops_as_asked(
 
 #[test_log::test(tokio::test)]
 async fn logs_follow_says_why_and_exits_1_when_serve_cannot_follow_the_run() {
-    let world = with_issue_for_triage().await;
-    before_the_recorded_transcript(&world);
-    let agent = world.harness.hold();
+    let world = with_an_issue().await;
+    let agent = RunUnderWay::start(&world).await;
     let answering = Answering::start(world).await;
     let turn = turn_1();
     agent.writes(&turn.through_the_first_bash_result);
@@ -1146,48 +1166,57 @@ async fn logs_follow_says_why_and_exits_1_when_serve_cannot_follow_the_run() {
         stderr.contains("reading the record of 1/triage-1"),
         "{stderr}"
     );
-    drop(agent);
+    agent.ends().await;
     answering.stop().await;
 }
 
-/// A triage held open, so its run stays in flight until the turn returned
-/// is dropped, and `serve` answering with it in flight.
-async fn triage_held() -> (HeldTurn, Answering) {
-    let world = with_issue_for_triage().await;
-    let agent = world.harness.hold();
-    let answering = Answering::start(world).await;
-    eventually_async(|| async {
-        answering
-            .lw(&["status"])
-            .await
-            .stdout
-            .contains("runs in flight: 1 of")
-    })
-    .await;
-    (agent, answering)
+/// The removal of a clone held pending, so that `serve` waits for it as it
+/// exits until the sender returned sends or is dropped, and `serve`
+/// answering.
+async fn removal_held() -> (std::sync::mpsc::Sender<()>, Answering) {
+    let answering = Answering::start(World::new().await).await;
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    answering.winding_up.spawn_blocking(
+        Remaining::Clone {
+            name: "issue-1-held".into(),
+        },
+        move || {
+            let _released = held.recv();
+        },
+    );
+    (release, answering)
 }
+
+/// What `drain` shows of the held removal while `serve` waits for it.
+const WAITING_FOR_THE_REMOVAL: &str = "waiting for: the removal of clone issue-1-held\n";
 
 fn drain_line(status: &str) -> Option<&str> {
     status.lines().find(|line| line.starts_with("drain: "))
 }
 
 #[test_log::test(tokio::test)]
-async fn drain_names_the_run_in_flight_and_again_as_it_ends_and_returns_once_serve_has_exited() {
-    let (agent, answering) = triage_held().await;
+async fn drain_names_what_serve_waits_for_and_again_as_it_ends_and_returns_once_serve_has_exited() {
+    let (agent, answering) = removal_held().await;
     let runtime_dir = answering.runtime_dir.path().to_path_buf();
     let exited = answering.exits_once_served();
 
     let drain = Watching::start(&runtime_dir, &["drain"]);
-    drain.shows("waiting for: 1/triage-1\n").await;
+    drain.shows(WAITING_FOR_THE_REMOVAL).await;
     let before_it_ends = drain.shown();
     drop(agent);
     let (code, shown, stderr) = drain.exits().await;
 
-    assert_eq!(before_it_ends, "drain: begun\nwaiting for: 1/triage-1\n");
+    assert_eq!(
+        before_it_ends,
+        format!("drain: begun\n{WAITING_FOR_THE_REMOVAL}")
+    );
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         shown,
-        "drain: begun\nwaiting for: 1/triage-1\nended: 1/triage-1\nserve: exited\n"
+        format!(
+            "drain: begun\n{WAITING_FOR_THE_REMOVAL}\
+             ended: the removal of clone issue-1-held\nserve: exited\n"
+        )
     );
     assert_eq!(
         within(STOPPING, "serve exits", exited).await.unwrap(),
@@ -1197,19 +1226,18 @@ async fn drain_names_the_run_in_flight_and_again_as_it_ends_and_returns_once_ser
 
 #[test_log::test(tokio::test)]
 async fn drain_no_wait_returns_once_serve_has_taken_it_and_serve_goes_on_draining() {
-    let (agent, answering) = triage_held().await;
+    let (agent, answering) = removal_held().await;
 
     let output = answering.lw(&["drain", "--no-wait"]).await;
     let status = answering.lw(&["status"]).await;
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(output.stdout, "drain: begun\nwaiting for: 1/triage-1\n");
+    assert_eq!(output.stdout, "drain: begun\n");
     assert!(
         drain_line(&status.stdout).is_some_and(|line| line.starts_with("drain: under way since ")),
         "{}",
         status.stdout
     );
-    assert!(!answering.serving.has_ended());
     let exited = answering.exits_once_served();
     drop(agent);
     assert_eq!(
@@ -1270,7 +1298,7 @@ impl std::io::Write for ClaimedAsLogged {
 #[test_log::test(tokio::test)]
 async fn serve_waits_for_a_removal_pending_at_exit_logging_it_and_lets_go_of_the_repository_once_it_ended()
  {
-    let (agent, answering) = triage_held().await;
+    let answering = Answering::start(World::new().await).await;
     let runtime_dir = answering.runtime_dir.path().to_path_buf();
     let (logged, _guard) = ClaimedAsLogged::capture(&runtime_dir);
     let winding_up = answering.winding_up.clone();
@@ -1285,12 +1313,7 @@ async fn serve_waits_for_a_removal_pending_at_exit_logging_it_and_lets_go_of_the
     );
     let exited = answering.exits_once_served();
     let drain = Watching::start(&runtime_dir, &["drain"]);
-    drain.shows("waiting for: 1/triage-1\n").await;
-
-    drop(agent);
-    drain
-        .shows("waiting for: the removal of clone issue-1-held\n")
-        .await;
+    drain.shows(WAITING_FOR_THE_REMOVAL).await;
     let claimed_while_pending = api::is_claimed(&socket_dir_in(&runtime_dir), REPO).unwrap();
     let shown_while_pending = drain.shown();
     release.send(()).unwrap();
@@ -1330,16 +1353,16 @@ async fn serve_waits_for_a_removal_pending_at_exit_logging_it_and_lets_go_of_the
 
 #[test_log::test(tokio::test)]
 async fn killing_a_waiting_drain_leaves_serve_draining() {
-    let (agent, answering) = triage_held().await;
-    let mut drain = Watching::start(answering.runtime_dir.path(), &["drain"]);
-    drain.shows("waiting for: 1/triage-1\n").await;
+    let (agent, answering) = removal_held().await;
+    let runtime_dir = answering.runtime_dir.path().to_path_buf();
+    let exited = answering.exits_once_served();
+    let mut drain = Watching::start(&runtime_dir, &["drain"]);
+    drain.shows(WAITING_FOR_THE_REMOVAL).await;
 
     drain.child.kill().await.unwrap();
-    let status = answering.lw(&["status"]).await;
+    let status = lw(&runtime_dir, &["status"]).await;
 
     assert!(drain_line(&status.stdout).is_some(), "{}", status.stdout);
-    assert!(!answering.serving.has_ended());
-    let exited = answering.exits_once_served();
     drop(agent);
     assert_eq!(
         within(STOPPING, "serve exits", exited).await.unwrap(),
@@ -1349,14 +1372,14 @@ async fn killing_a_waiting_drain_leaves_serve_draining() {
 
 #[test_log::test(tokio::test)]
 async fn drain_of_serve_draining_after_an_earlier_drain_says_so_and_waits_for_it_to_exit() {
-    let (agent, answering) = triage_held().await;
+    let (agent, answering) = removal_held().await;
     let earlier = answering.lw(&["drain", "--no-wait"]).await;
     assert_eq!(earlier.code, Some(0), "{}", earlier.stderr);
     let runtime_dir = answering.runtime_dir.path().to_path_buf();
     let exited = answering.exits_once_served();
 
     let drain = Watching::start(&runtime_dir, &["drain"]);
-    drain.shows("waiting for: 1/triage-1\n").await;
+    drain.shows(WAITING_FOR_THE_REMOVAL).await;
     drop(agent);
     let (code, shown, stderr) = drain.exits().await;
 
@@ -1374,7 +1397,7 @@ async fn drain_of_serve_draining_after_an_earlier_drain_says_so_and_waits_for_it
 
 #[test_log::test(tokio::test)]
 async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
-    let (agent, answering) = triage_held().await;
+    let (agent, answering) = removal_held().await;
     let Answering {
         serving,
         api,
@@ -1401,11 +1424,11 @@ async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
 
 #[test_log::test(tokio::test)]
 async fn drain_returns_once_serve_has_exited_though_another_has_started_since() {
-    let (agent, answering) = triage_held().await;
+    let (agent, answering) = removal_held().await;
     let restarted = World::new().await;
     restarted.clock.advance(chrono::TimeDelta::hours(1));
     let drain = Watching::start(answering.runtime_dir.path(), &["drain"]);
-    drain.shows("waiting for: 1/triage-1\n").await;
+    drain.shows("drain: begun\n").await;
     let Answering {
         serving,
         api,
@@ -1433,50 +1456,11 @@ async fn drain_returns_once_serve_has_exited_though_another_has_started_since() 
     let (code, shown, stderr) = drain.exits().await;
 
     assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        shown,
-        "drain: begun\nwaiting for: 1/triage-1\nended: 1/triage-1\nserve: exited\n"
+    assert!(
+        shown.starts_with("drain: begun\n") && shown.ends_with("serve: exited\n"),
+        "{shown}"
     );
     restarted.stop().await;
-}
-
-#[test_log::test(tokio::test)]
-async fn a_drain_whose_run_outlasts_its_timeout_becomes_a_stop_at_the_deadline() {
-    let (_agent, answering) = triage_held().await;
-    let work_dir = answering._dir.path().join("work");
-    let Answering {
-        serving,
-        api,
-        clock,
-        runtime_dir,
-        _dir,
-        ..
-    } = answering;
-    let drain = Watching::start(runtime_dir.path(), &["drain", "--timeout", "1h"]);
-    drain.shows("waiting for: 1/triage-1\n").await;
-
-    clock.advance(chrono::TimeDelta::hours(2));
-    let end = within(STOPPING, "serve stops", serving.finished()).await;
-    let runs = lw(
-        runtime_dir.path(),
-        &["--work-dir", work_dir.to_str().unwrap(), "runs"],
-    )
-    .await;
-    within(STOPPING, "the API stops", api.stop()).await;
-    let (code, shown, stderr) = drain.exits().await;
-
-    assert_eq!(end, ServeEnd::Stop);
-    assert!(
-        runs.stdout.starts_with("1/triage-1: cancelled — "),
-        "{}",
-        runs.stdout
-    );
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        shown,
-        "drain: begun\nwaiting for: 1/triage-1\ndrain: became a stop at its deadline\n\
-         ended: 1/triage-1\nserve: exited\n"
-    );
 }
 
 #[test_log::test(tokio::test)]
@@ -1735,126 +1719,4 @@ async fn with_no_setup_command_environment_and_its_rebuild_say_there_is_none() {
         rebuilt.stderr
     );
     answering.stop().await;
-}
-
-/// A world whose work dir is `REPO`'s, with the automation `team/weekly.md`,
-/// whose runs find nothing to do.
-async fn with_team_automation() -> World {
-    let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
-    world
-        .store
-        .commit(
-            "maintainer",
-            "main",
-            &[(
-                ".linewright/automations/team/weekly.md",
-                "---\non:\n  schedule: \"0 6 * * 1\"\n---\nLook.\n",
-            )],
-            "Add an automation",
-        )
-        .await
-        .unwrap();
-    world.harness.on_automation(|_| Ok(nothing_needs_doing()));
-    world
-}
-
-#[test_log::test(tokio::test)]
-async fn automation_run_prints_the_id_of_the_run_it_started_or_what_the_run_waits_for() {
-    let world = with_team_automation().await;
-    let agent = world.harness.hold();
-    let answering = Answering::start(world).await;
-
-    let started = answering.lw(&["automation", "run", "team/weekly.md"]).await;
-    let waiting = answering
-        .lw(&["automation", "run", "team/weekly.md", "--json"])
-        .await;
-    let waiting_as_text = answering.lw(&["automation", "run", "team/weekly.md"]).await;
-
-    assert_eq!(
-        (started.code, started.stdout.as_str()),
-        (Some(0), "team/weekly.md/1\n"),
-        "{}",
-        started.stderr
-    );
-    assert_eq!(waiting.code, Some(0), "{}", waiting.stderr);
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&waiting.stdout).unwrap(),
-        serde_json::json!({
-            "request": "waiting",
-            "waits-for": { "run-in-flight": "team/weekly.md/1" }
-        })
-    );
-    assert_eq!(
-        waiting_as_text.stdout,
-        "waiting for a run of team/weekly.md in flight: team/weekly.md/1\n"
-    );
-    drop(agent);
-    answering.stop().await;
-}
-
-#[test_log::test(tokio::test)]
-async fn automation_run_of_no_automation_exits_1_saying_so() {
-    let answering = Answering::start(with_team_automation().await).await;
-
-    let output = answering.lw(&["automation", "run", "daily.md"]).await;
-
-    assert_eq!(output.code, Some(1));
-    assert_eq!(output.stdout, "");
-    assert!(
-        output.stderr.starts_with("lw: ") && output.stderr.contains("`daily.md`"),
-        "{}",
-        output.stderr
-    );
-    answering.stop().await;
-}
-
-#[test_log::test(tokio::test)]
-async fn automation_run_during_a_drain_exits_1_saying_serve_is_draining() {
-    let world = with_team_automation().await;
-    let agent = world.harness.hold();
-    let answering = Answering::start(world).await;
-    let started = answering.lw(&["automation", "run", "team/weekly.md"]).await;
-    let drain = answering.lw(&["drain", "--no-wait"]).await;
-
-    let output = answering.lw(&["automation", "run", "team/weekly.md"]).await;
-
-    assert_eq!(started.code, Some(0), "{}", started.stderr);
-    assert_eq!(drain.code, Some(0), "{}", drain.stderr);
-    assert_eq!(output.code, Some(1));
-    assert!(
-        output.stderr.contains("`serve` is draining"),
-        "{}",
-        output.stderr
-    );
-    let exited = answering.exits_once_served();
-    drop(agent);
-    assert_eq!(
-        within(STOPPING, "serve exits", exited).await.unwrap(),
-        ServeEnd::Drained
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn automation_run_before_serves_first_poll_exits_1_saying_why() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let serve = crate::fake_serve::FakeServe::over(work_dir.path()).await;
-
-    let output = serve.lw(&["automation", "run", "weekly.md"]).await;
-
-    assert_eq!(output.code, Some(1), "{}", output.stderr);
-    assert_eq!(
-        output.stderr,
-        "lw: `serve` can't run an automation before its first poll has listed the automations\n"
-    );
-    serve.stop().await;
-}
-
-#[test_log::test(tokio::test)]
-async fn automation_run_without_serve_running_exits_3_saying_so() {
-    let runtime_dir = tempfile::tempdir().unwrap();
-
-    let output = lw(runtime_dir.path(), &["automation", "run", "weekly.md"]).await;
-
-    assert_eq!(output.code, Some(3));
-    assert!(output.stderr.contains("not running"), "{}", output.stderr);
 }

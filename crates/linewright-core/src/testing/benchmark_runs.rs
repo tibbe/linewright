@@ -7,9 +7,8 @@ use serde_json::json;
 use crate::benchmarks::{BenchmarkRunId, BenchmarkRunRecord, BenchmarkRuns, Benchmarks};
 use crate::factory::Factory;
 use crate::name::Name;
-use crate::reconcile::WorkKind;
 use crate::task::{self, BenchmarkChoice, Criteria};
-use crate::testing::{REPO, Serving, World, at, runs_in, triaged};
+use crate::testing::{REPO, Serving, World, at, runs_in};
 use crate::trial::Configuration;
 use crate::webhook::Pending;
 
@@ -26,16 +25,16 @@ pub fn passes() -> String {
 /// A world whose factory runs `max_trials` trials and scorers at once,
 /// its work directory `REPO`'s in the directory given with it, holding the
 /// triage benchmark `triage`, 1, of the tasks `export`, 1, and `import`, 2,
-/// captured from the triage of two issues, then closed. Each scorer passes.
+/// captured from the triage runs of two issues that an earlier release
+/// recorded, then closed. Each scorer passes.
 pub async fn with_benchmark(max_trials: usize) -> (World, tempfile::TempDir) {
     let work_dir = tempfile::tempdir().unwrap();
     let repo = work_dir.path().join(REPO);
-    let mut world = World::with(|config| {
+    let world = World::with(|config| {
         config.work_dir.clone_from(&repo);
         config.max_trials = max_trials;
     })
     .await;
-    world.harness.on(WorkKind::Triage, |_| Ok(triaged()));
     world.harness.on_scorer(|_| Ok(passes()));
     let issues = [("export", "Export fails"), ("import", "Import fails")].map(|(task, title)| {
         let issue = world
@@ -43,7 +42,10 @@ pub async fn with_benchmark(max_trials: usize) -> (World, tempfile::TempDir) {
             .open_issue("reporter", title, "It crashes.", &["needs-triage"]);
         (task, issue)
     });
-    world.poll().await;
+    for (_, issue) in issues {
+        let run = format!("{}/triage-1", issue.0);
+        world.run_recorded(&run, &[issue], &["main"]).await;
+    }
     let runs = runs_in(&repo).await;
     let benchmarks = Benchmarks::new(runs.database().clone());
     let mut choice = BenchmarkChoice::New("triage".parse().unwrap());

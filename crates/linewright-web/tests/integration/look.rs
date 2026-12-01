@@ -5,12 +5,11 @@ use super::shell::with_a_run;
 use super::*;
 
 /// A page of each kind of screen in `with_a_run`.
-const PATHS: [&str; 10] = [
+const PATHS: [&str; 9] = [
     "/",
     "/items/1",
     "/runs",
     "/runs/1/triage-1",
-    "/automations",
     "/benchmarks",
     "/benchmarks/1",
     "/tasks/1",
@@ -124,7 +123,7 @@ async fn every_card_is_in_base_200_with_a_light_shadow_and_no_border() {
 async fn item_and_servers_facts_are_rows_each_its_label_at_the_start_and_its_value_at_the_end() {
     let pages = with_a_run().await;
 
-    for (path, facts) in [("/items/1", "#item dl"), ("/server", "#server dl")] {
+    for (path, facts) in [("/server", "#server dl")] {
         let html = pages.page(path).await;
 
         let card = select(&html, facts);
@@ -414,14 +413,7 @@ async fn the_shells_parts_have_their_icons() {
             .into_iter()
             .map(icon_name)
             .collect::<Vec<_>>(),
-        [
-            "view-columns",
-            "command-line",
-            "bolt",
-            "beaker",
-            "server",
-            "users"
-        ]
+        ["view-columns", "command-line", "beaker", "server", "users"]
     );
     assert_eq!(
         select(&html, ".account .menu li > * > svg")
@@ -558,7 +550,7 @@ async fn the_sidebar_is_in_base_200_with_the_specs_spacing_and_daisyuis_menu() {
     let menu = select_in(nav, "ul.menu")[0];
     assert_eq!(spacing(menu, 'p'), Vec::<&str>::new(), "{}", menu.html());
     let icons = select_in(menu, "a > svg");
-    assert_eq!(icons.len(), 6, "{}", menu.html());
+    assert_eq!(icons.len(), 5, "{}", menu.html());
     for icon in icons {
         let icon_sizes: Vec<&str> = icon
             .value()

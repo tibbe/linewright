@@ -6,10 +6,8 @@ use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::apply::hand_back::{FollowUps, HandBack, LogTail, SendBack, Stopped};
 use crate::attachments::Dir;
 use crate::bash_command;
-use crate::briefs::Briefs;
 use crate::clock::Clock;
 use crate::clones::{CloneDir, Clones};
 use crate::domain::Timestamp;
@@ -18,11 +16,9 @@ use crate::git;
 use crate::harness::{
     GhReach, Harness, NextTurn, Purpose, Reporter, SessionError, SessionSpec, Turn,
 };
-use crate::prompts::{self, SentBack};
-use crate::reconcile::Subject;
+use crate::prompts;
 use crate::redaction::Redaction;
 use crate::results::{self, ParseError};
-use crate::run::RunWith;
 use crate::runs::UnexpectedEnd;
 use crate::secrets::Secrets;
 use crate::store::{Identity, Store};
@@ -58,38 +54,81 @@ pub(crate) trait RecordsSessions: Sync {
     /// that starts `now`.
     fn record_dir(&self, purpose: &Purpose, now: Timestamp) -> Result<PathBuf>;
 
-    /// Records the session whose record is in `dir`, run with `settings`
-    /// and `briefs`, and gives what records what the harness reports of it.
-    async fn session(&self, dir: &Path, settings: &SessionSettings, briefs: &Briefs) -> Reporter;
+    /// Records the session whose record is in `dir`, run with `settings`,
+    /// and gives what records what the harness reports of it.
+    async fn session(&self, dir: &Path, settings: &SessionSettings) -> Reporter;
 }
 
 /// What a session works with that is not shared by every session.
 #[derive(Clone, Copy)]
 pub(crate) struct SessionCtx<'a> {
-    pub with: &'a RunWith,
+    pub settings: &'a SessionSettings,
     pub cancel: &'a Cancellation,
     pub records: &'a dyn RecordsSessions,
 }
 
 pub(crate) enum Failure {
-    Infrastructure {
-        error: anyhow::Error,
-        /// What the hand-back adds after the reason.
-        note: String,
-    },
-    HandBack(HandBack),
+    Infrastructure(anyhow::Error),
     /// The session ended unexpectedly.
-    Ended {
-        ended: Ended,
-        /// What the hand-back adds after the reason.
-        note: String,
-    },
-    Apply {
-        error: anyhow::Error,
-        /// What the hand-back adds after the reason.
-        note: String,
-    },
+    Ended(Ended),
     Cancelled,
+}
+
+/// How many of a log's last lines a log tail gives.
+const TAIL_LINES: usize = 40;
+
+/// The end of a log, and what it is the end of. Its text is never empty.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LogTail {
+    of: Logged,
+    text: String,
+}
+
+/// What a log tail is the end of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Logged {
+    Session,
+    Maintenance,
+}
+
+impl LogTail {
+    /// The end of the session's log `text`, unless it holds nothing.
+    pub fn session(text: &str) -> Option<LogTail> {
+        LogTail::new(Logged::Session, text)
+    }
+
+    /// The last lines of the maintenance command's `output`, unless it holds
+    /// nothing.
+    pub fn maintenance(output: &str) -> Option<LogTail> {
+        LogTail::new(Logged::Maintenance, &tail(output))
+    }
+
+    fn new(of: Logged, text: &str) -> Option<LogTail> {
+        let text = text.trim();
+        (!text.is_empty()).then(|| LogTail {
+            of,
+            text: text.to_string(),
+        })
+    }
+
+    pub fn logged(&self) -> Logged {
+        self.of
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+fn tail(text: &str) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(TAIL_LINES)..].join("\n")
+}
+
+/// Whether a session that failed on its infrastructure, having tried again
+/// `retries` times, tries again: once.
+pub fn retries_infrastructure_failure(retries: u32) -> bool {
+    retries < 1
 }
 
 /// How a session ended unexpectedly, and the end of the log that shows it.
@@ -111,136 +150,26 @@ impl Ended {
 
 impl From<Ended> for Failure {
     fn from(ended: Ended) -> Failure {
-        Failure::Ended {
-            ended,
-            note: String::new(),
-        }
+        Failure::Ended(ended)
     }
 }
 
-/// A run's cancellation, which only a run in session takes: a cancelled run
-/// posts nothing more, and one that has begun applying its result applies all
-/// of it, unless none of it was applied and it goes back to its session.
+/// A session's cancellation: a cancelled session ends at once.
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<Cancel>);
-
-#[derive(Default)]
-struct Cancel {
-    /// Fired once the phase is cancelled.
-    token: CancellationToken,
-    phase: Mutex<Phase>,
-}
-
-#[derive(Clone, Copy, Default)]
-enum Phase {
-    #[default]
-    InSession,
-    /// Applying its result; `stop` holds a cancel that came meanwhile.
-    Applying {
-        stop: bool,
-    },
-    Cancelled,
-}
+pub struct Cancellation(CancellationToken);
 
 impl Cancellation {
-    /// Cancels the run unless it is applying its result, and returns whether
-    /// the run is cancelled. A cancel while applying is kept for
-    /// [`Self::back_to_session`].
-    pub(crate) fn cancel(&self) -> bool {
-        let mut phase = self.phase();
-        match *phase {
-            Phase::InSession => {
-                *phase = Phase::Cancelled;
-                self.0.token.cancel();
-                true
-            }
-            Phase::Applying { .. } => {
-                *phase = Phase::Applying { stop: true };
-                false
-            }
-            Phase::Cancelled => true,
-        }
-    }
-
-    /// Begins applying the result, unless the run was cancelled first.
-    pub(crate) fn begin_applying(&self) -> Result<(), Failure> {
-        let mut phase = self.phase();
-        match *phase {
-            Phase::InSession => {
-                *phase = Phase::Applying { stop: false };
-                Ok(())
-            }
-            Phase::Applying { .. } => Ok(()),
-            Phase::Cancelled => Err(Failure::Cancelled),
-        }
-    }
-
-    /// Returns to the session, nothing of the result applied: the run is
-    /// cancelled then if a cancel came while it was applying.
-    pub(crate) fn back_to_session(&self) -> Result<(), Failure> {
-        let mut phase = self.phase();
-        match *phase {
-            Phase::InSession | Phase::Applying { stop: false } => {
-                *phase = Phase::InSession;
-                Ok(())
-            }
-            Phase::Applying { stop: true } | Phase::Cancelled => {
-                *phase = Phase::Cancelled;
-                self.0.token.cancel();
-                Err(Failure::Cancelled)
-            }
-        }
+    pub(crate) fn cancel(&self) {
+        self.0.cancel();
     }
 
     async fn cancelled(&self) {
-        self.0.token.cancelled().await;
-    }
-
-    fn phase(&self) -> std::sync::MutexGuard<'_, Phase> {
-        lock_set_whole(&self.0.phase)
-    }
-}
-
-impl Failure {
-    /// Adds `note` to what the failure's hand-back says. A cancelled run
-    /// posts nothing, so it takes none.
-    pub(crate) fn noted(self, note: &str) -> Failure {
-        match self {
-            Failure::Infrastructure {
-                error,
-                note: before,
-            } => Failure::Infrastructure {
-                error,
-                note: before + note,
-            },
-            Failure::Apply {
-                error,
-                note: before,
-            } => Failure::Apply {
-                error,
-                note: before + note,
-            },
-            Failure::Ended {
-                ended,
-                note: before,
-            } => Failure::Ended {
-                ended,
-                note: before + note,
-            },
-            Failure::HandBack(hand_back) => Failure::HandBack(HandBack {
-                reason: hand_back.reason + note,
-                ..hand_back
-            }),
-            Failure::Cancelled => Failure::Cancelled,
-        }
+        self.0.cancelled().await;
     }
 }
 
 pub(crate) fn infra(error: anyhow::Error) -> Failure {
-    Failure::Infrastructure {
-        error,
-        note: String::new(),
-    }
+    Failure::Infrastructure(error)
 }
 
 /// A clone, removed when dropped.
@@ -251,23 +180,17 @@ pub(crate) struct Workspace {
     clone_dir: CloneDir,
     pub(crate) dir: PathBuf,
     scratch: PathBuf,
-    plugin: PathBuf,
 }
 
 impl Workspace {
     /// A session's clone in `clone_dir`: a copy of the environment with
     /// `branch` checked out in it, or a plain clone of `branch` without an
     /// environment.
-    async fn make(
-        sessions: &Sessions,
-        briefs: &Briefs,
-        clone_dir: CloneDir,
-        branch: &str,
-    ) -> Result<Workspace> {
+    async fn make(sessions: &Sessions, clone_dir: CloneDir, branch: &str) -> Result<Workspace> {
         let Some(lease) = sessions.environment.lease() else {
-            return Workspace::clone_in(sessions, briefs, clone_dir, branch).await;
+            return Workspace::clone_in(sessions, clone_dir, branch).await;
         };
-        Workspace::create(sessions, briefs, clone_dir, async |dir| {
+        Workspace::create(sessions, clone_dir, async |dir| {
             lease.copy_to(dir).await?;
             drop(lease);
             git::configure(dir, &[KEEPS_REFLOGS]).await?;
@@ -281,30 +204,9 @@ impl Workspace {
         .await
     }
 
-    /// A clone of `branch` of its own, for work that needs no session.
-    pub(crate) async fn clone(
-        sessions: &Sessions,
-        briefs: &Briefs,
-        purpose: &Purpose,
-        branch: &str,
-    ) -> Result<Workspace> {
-        Workspace::clone_in(
-            sessions,
-            briefs,
-            Workspace::clone_dir(sessions, purpose).await?,
-            branch,
-        )
-        .await
-    }
-
     /// A plain clone of `branch` in `clone_dir`.
-    async fn clone_in(
-        sessions: &Sessions,
-        briefs: &Briefs,
-        clone_dir: CloneDir,
-        branch: &str,
-    ) -> Result<Workspace> {
-        Workspace::create(sessions, briefs, clone_dir, async |dir| {
+    async fn clone_in(sessions: &Sessions, clone_dir: CloneDir, branch: &str) -> Result<Workspace> {
+        Workspace::create(sessions, clone_dir, async |dir| {
             sessions
                 .store
                 .clone_repo(dir, branch, &[KEEPS_REFLOGS])
@@ -339,11 +241,9 @@ impl Workspace {
 
     /// A new workspace in `clone_dir`, whose repository `fill` makes at the
     /// path it is given, which does not exist yet. The repository is then
-    /// given [`clone_config`], and the workspace a scratch directory and
-    /// the plugin of `briefs`.
+    /// given [`clone_config`], and the workspace a scratch directory.
     async fn create(
         sessions: &Sessions,
-        briefs: &Briefs,
         clone_dir: CloneDir,
         fill: impl AsyncFnOnce(&Path) -> Result<()>,
     ) -> Result<Workspace> {
@@ -354,22 +254,17 @@ impl Workspace {
         tokio::fs::create_dir(&scratch)
             .await
             .context("creating a scratch directory")?;
-        let plugin = clone_dir.path().join("plugin");
-        briefs
-            .write_plugin(&plugin)
-            .context("writing the brief's plugin")?;
         Ok(Workspace {
             leftovers: None,
             clone_dir,
             dir,
             scratch,
-            plugin,
         })
     }
 }
 
-/// A directory that a clone's directory holds beside its repository, its
-/// scratch directory and its brief's plugin.
+/// A directory that a clone's directory holds beside its repository and its
+/// scratch directory.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Beside {
     /// A scorer's copy of the trial it scores.
@@ -406,17 +301,8 @@ impl Drop for Workspace {
     }
 }
 
-pub fn subject_name(subject: Subject) -> String {
-    match subject {
-        Subject::Issue(n) => format!("issue-{}", n.0),
-        Subject::Pull(n) => format!("pull-{}", n.0),
-    }
-}
-
 pub fn purpose_name(purpose: &Purpose) -> String {
     match purpose {
-        Purpose::Work { subject, .. } => subject_name(*subject),
-        Purpose::Automation(name) => format!("automation-{}", name.file_name()),
         Purpose::Scorer => "scorer".into(),
     }
 }
@@ -431,8 +317,6 @@ pub(crate) fn new_record_dir(
     let parent = sessions_dir.join(purpose_name(purpose));
     std::fs::create_dir_all(&parent).context("creating the sessions directory")?;
     let kind = match purpose {
-        Purpose::Work { kind, .. } => kind.name(),
-        Purpose::Automation(_) => "automation",
         Purpose::Scorer => "scorer",
     };
     let base = format!("{}-{kind}", now.format("%Y%m%dT%H%M%SZ"));
@@ -453,106 +337,26 @@ pub(crate) fn new_record_dir(
 
 /// Why a result goes back to its session.
 pub(crate) enum Rejection {
-    /// Sent back with `followup`, counted against `result-retries`; `note`
-    /// is what the hand-back adds once they run out.
-    Retry {
-        followup: String,
-        note: Option<String>,
-    },
-    /// Sent back with `followup` as a new question, the count reset: the
-    /// answer to new feedback is a new result.
-    Resume(String),
-    Fail(Failure),
-}
-
-impl Rejection {
-    /// Sent back with `followup`, the hand-back adding nothing.
-    pub(crate) fn retry(followup: String) -> Rejection {
-        Rejection::Retry {
-            followup,
-            note: None,
-        }
-    }
-}
-
-/// Why a result's first writes refused it.
-pub(crate) enum Refused {
-    /// Before they wrote to the session's work, which is as it left it.
-    Untouched(Rejection),
-    /// As they wrote the work, whose failure says what became of it.
-    Writing(Rejection),
-}
-
-impl From<anyhow::Error> for Refused {
-    fn from(error: anyhow::Error) -> Refused {
-        Refused::Untouched(error.into())
-    }
-}
-
-/// How a conversation ended before its result's first writes were done.
-pub(crate) enum Unbegun {
-    /// In session, or sent back to it: the stage's work is as the session
-    /// left it.
-    InSession(Failure),
-    /// In the result's first writes, whose failure says what became of the
-    /// work.
-    Begun(Failure),
-}
-
-impl Unbegun {
-    /// The failure, noted with what `keep` keeps of the work the session
-    /// left.
-    pub(crate) async fn keeping<'a>(self, keep: impl AsyncFnOnce() -> Stopped<'a>) -> Failure {
-        match self {
-            Unbegun::InSession(failure) => failure.noted(&keep().await.note()),
-            Unbegun::Begun(failure) => failure,
-        }
-    }
-}
-
-impl From<Unbegun> for Failure {
-    fn from(unbegun: Unbegun) -> Failure {
-        match unbegun {
-            Unbegun::InSession(failure) | Unbegun::Begun(failure) => failure,
-        }
-    }
-}
-
-impl From<anyhow::Error> for Rejection {
-    fn from(error: anyhow::Error) -> Rejection {
-        Rejection::Fail(infra(error))
-    }
+    /// Sent back with `followup`, counted against `result-retries`.
+    Retry(String),
 }
 
 /// Sends a result that does not parse back to the session with its `error`.
-pub(crate) fn parse_retry(briefs: &Briefs) -> impl Fn(ParseError) -> Rejection + '_ {
-    |error| {
-        Rejection::retry(prompts::result_error(
-            &briefs.templates,
-            &SentBack::Result(&error),
-        ))
-    }
+pub(crate) fn parse_retry(error: &ParseError) -> Rejection {
+    Rejection::Retry(prompts::result_error(&prompts::parse_reasons(error)))
 }
 
-/// Runs a session until `accept` takes its result, in session, and `begin`
-/// has made the result's first writes, once applying it has begun. A result
-/// either rejects goes back to the session. The session's end is in its
-/// transcript once it returns, however it ends.
-pub(crate) async fn converse<T, U, F, Fut, B, BFut>(
+/// Runs a session until `accept` takes its result. A result it rejects goes
+/// back to the session, at most `result-retries` times. The session's end is
+/// in its transcript once it returns, however it ends.
+pub(crate) async fn converse<T>(
     sessions: &Sessions,
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
     first: NextTurn,
-    accept: F,
-    begin: B,
-) -> Result<(U, Turn), Unbegun>
-where
-    F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<T, Rejection>>,
-    B: Fn(T) -> BFut,
-    BFut: Future<Output = Result<U, Refused>>,
-{
-    let conversed = conversation(sessions, ctx, spec, first, accept, begin).await;
+    accept: impl Fn(&str) -> Result<T, Rejection>,
+) -> Result<(T, Turn), Failure> {
+    let conversed = conversation(sessions, ctx, spec, first, accept).await;
     end(sessions, &spec.record, &spec.report, spec.waits.deadline());
     conversed
 }
@@ -572,76 +376,42 @@ fn end(sessions: &Sessions, record: &Path, report: &Reporter, deadline: &Deadlin
 }
 
 /// [`converse`], up to the session's end.
-async fn conversation<T, U, F, Fut, B, BFut>(
+async fn conversation<T>(
     sessions: &Sessions,
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
     first: NextTurn,
-    accept: F,
-    begin: B,
-) -> Result<(U, Turn), Unbegun>
-where
-    F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<T, Rejection>>,
-    B: Fn(T) -> BFut,
-    BFut: Future<Output = Result<U, Refused>>,
-{
-    let mut follow_ups = FollowUps::default();
-    let in_session = Unbegun::InSession;
-    let mut turn = take_turn(sessions, ctx, spec, first)
-        .await
-        .map_err(in_session)?;
+    accept: impl Fn(&str) -> Result<T, Rejection>,
+) -> Result<(T, Turn), Failure> {
+    let mut sent_back = 0;
+    let mut turn = take_turn(sessions, ctx, spec, first).await?;
     loop {
-        let refused = match accept(turn.message.clone()).await {
+        let followup = match accept(&turn.message) {
             Ok(result) => {
                 let json = results::json_value(&turn.message)
                     .map(|v| serde_json::to_string_pretty(&v).unwrap_or_default())
                     .unwrap_or_else(|| turn.message.clone());
                 record(spec, "result.json", &json);
-                ctx.cancel.begin_applying().map_err(in_session)?;
-                match begin(result).await {
-                    Ok(written) => return Ok((written, turn)),
-                    Err(Refused::Writing(Rejection::Fail(failure))) => {
-                        return Err(Unbegun::Begun(failure));
-                    }
-                    Err(refused) => {
-                        ctx.cancel.back_to_session().map_err(in_session)?;
-                        refused
-                    }
-                }
+                return Ok((result, turn));
             }
-            Err(rejection) => Refused::Untouched(rejection),
+            Err(Rejection::Retry(followup)) => followup,
         };
-        let (rejection, unbegun): (_, fn(Failure) -> Unbegun) = match refused {
-            Refused::Untouched(rejection) => (rejection, Unbegun::InSession),
-            Refused::Writing(rejection) => (rejection, Unbegun::Begun),
-        };
-        let step = match rejection {
-            Rejection::Fail(failure) => return Err(unbegun(failure)),
-            Rejection::Retry { followup, note } => {
-                let session_log = scrub(&turn.message, &spec.dir);
-                match follow_ups.send_back(sessions.result_retries, &followup, &session_log) {
-                    SendBack::Retry => NextTurn::Resume {
-                        session: turn.session.clone(),
-                        prompt: followup,
-                    },
-                    SendBack::Ends(ended) => {
-                        let failure = Failure::from(ended);
-                        return Err(unbegun(failure.noted(note.as_deref().unwrap_or_default())));
-                    }
-                }
+        if sent_back >= sessions.result_retries {
+            let session_log = scrub(&turn.message, &spec.dir);
+            return Err(Ended {
+                end: UnexpectedEnd::NotAccepted {
+                    why: followup.trim_end().to_string(),
+                },
+                log_tail: LogTail::session(&tail(&session_log)),
             }
-            Rejection::Resume(followup) => {
-                follow_ups.resumed();
-                NextTurn::Resume {
-                    session: turn.session.clone(),
-                    prompt: followup,
-                }
-            }
+            .into());
+        }
+        sent_back += 1;
+        let step = NextTurn::Resume {
+            session: turn.session.clone(),
+            prompt: followup,
         };
-        turn = take_turn(sessions, ctx, spec, step)
-            .await
-            .map_err(in_session)?;
+        turn = take_turn(sessions, ctx, spec, step).await?;
     }
 }
 
@@ -682,7 +452,7 @@ async fn take_turn(
                 return Err(infra(anyhow::anyhow!(reason)));
             }
             Err(SessionError::TimedOut { log_tail }) => {
-                return Err(ended(timed_out(&ctx.with.settings), &log_tail));
+                return Err(ended(timed_out(ctx.settings), &log_tail));
             }
             Err(SessionError::Errored {
                 kind,
@@ -716,7 +486,7 @@ async fn take_turn(
         info!(subject, %resets_at, "usage limit reset; resuming the session");
         next = NextTurn::Resume {
             session,
-            prompt: prompts::usage_limit_reset(&ctx.with.briefs.templates),
+            prompt: prompts::usage_limit_reset(),
         };
     }
 }
@@ -809,7 +579,6 @@ pub(crate) struct Opened<'a> {
     report: Reporter,
     dir: PathBuf,
     scratch: PathBuf,
-    plugin: PathBuf,
     gh: GhReach,
     /// Its waits for the usage limit, and when it times out, the making of
     /// its clone and its maintenance command included.
@@ -834,11 +603,8 @@ pub(crate) async fn open_session<'a, T>(
         .records
         .record_dir(&purpose, sessions.clock.now())
         .map_err(infra)?;
-    let settings = &ctx.with.settings;
-    let report = ctx
-        .records
-        .session(&record, settings, &ctx.with.briefs)
-        .await;
+    let settings = ctx.settings;
+    let report = ctx.records.session(&record, settings).await;
     let waits = sessions
         .usage_limit
         .session(tokio::time::Instant::now(), settings.session_timeout.value);
@@ -883,7 +649,7 @@ async fn open_in<'a, T>(
         report,
         waits,
     } = begun;
-    let settings = &ctx.with.settings;
+    let settings = ctx.settings;
     let attachments = Dir::create(&record)
         .context("creating the attachments directory")
         .map_err(infra)?;
@@ -896,7 +662,7 @@ async fn open_in<'a, T>(
     let making = async {
         let clone_dir = Workspace::clone_dir(sessions, &purpose).await?;
         repo = Some(Workspace::repo_in(clone_dir.path()));
-        let ws = Workspace::make(sessions, &ctx.with.briefs, clone_dir, branch).await?;
+        let ws = Workspace::make(sessions, clone_dir, branch).await?;
         let checked_out = check_out(&ws.dir).await?;
         Ok::<_, anyhow::Error>((ws, checked_out))
     };
@@ -955,23 +721,10 @@ async fn open_in<'a, T>(
         report,
         dir: ws.dir.clone(),
         scratch: ws.scratch.clone(),
-        plugin: ws.plugin.clone(),
         gh: sessions.gh.clone(),
         waits,
     };
     Ok((opened, ws, checked_out))
-}
-
-/// Opens the session of `purpose` on the default branch, as the clone
-/// checked it out.
-pub(crate) async fn open_on_default_branch<'a>(
-    sessions: &Sessions,
-    ctx: SessionCtx<'a>,
-    purpose: Purpose,
-) -> Result<(Opened<'a>, Workspace), Failure> {
-    let branch = &sessions.default_branch;
-    let (opened, ws, ()) = open_session(sessions, ctx, purpose, branch, async |_| Ok(())).await?;
-    Ok((opened, ws))
 }
 
 /// Runs the maintenance `command` of the session of `purpose` in `ws`, which
@@ -987,7 +740,7 @@ async fn run_maintenance(
     deadline: &Deadline,
     ws: &mut Workspace,
 ) -> Result<(), Failure> {
-    let settings = &ctx.with.settings;
+    let settings = ctx.settings;
     let redaction = sessions.secrets.redaction();
     let started_at = sessions.clock.now();
     append_event(
@@ -1091,7 +844,6 @@ impl Opened<'_> {
             report,
             dir,
             scratch,
-            plugin,
             gh,
             waits,
         } = self;
@@ -1102,7 +854,6 @@ impl Opened<'_> {
             purpose,
             dir,
             scratch,
-            plugin,
             model: settings.model.value.clone(),
             effort: settings.effort.value,
             environment: settings.environment.clone(),
@@ -1120,72 +871,4 @@ pub(crate) fn lock_set_whole<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test_log::test]
-    fn a_cancel_before_applying_cancels_and_applying_then_fails() {
-        let cancellation = Cancellation::default();
-
-        assert!(cancellation.cancel());
-
-        assert!(matches!(
-            cancellation.begin_applying(),
-            Err(Failure::Cancelled)
-        ));
-        assert!(cancellation.0.token.is_cancelled());
-    }
-
-    #[test_log::test]
-    fn a_cancel_while_applying_does_not_stop_the_run() {
-        let cancellation = Cancellation::default();
-
-        assert!(cancellation.begin_applying().is_ok());
-
-        assert!(!cancellation.cancel());
-        assert!(!cancellation.0.token.is_cancelled());
-        assert!(cancellation.begin_applying().is_ok());
-    }
-
-    #[test_log::test]
-    fn back_in_session_with_no_cancel_meanwhile_the_run_can_be_cancelled_again() {
-        let cancellation = Cancellation::default();
-        cancellation.begin_applying().ok();
-
-        assert!(cancellation.back_to_session().is_ok());
-
-        assert!(cancellation.cancel());
-        assert!(cancellation.0.token.is_cancelled());
-    }
-
-    #[test_log::test]
-    fn back_in_session_after_a_cancel_while_applying_the_run_is_cancelled() {
-        let cancellation = Cancellation::default();
-        cancellation.begin_applying().ok();
-        cancellation.cancel();
-
-        assert!(matches!(
-            cancellation.back_to_session(),
-            Err(Failure::Cancelled)
-        ));
-
-        assert!(cancellation.0.token.is_cancelled());
-        assert!(cancellation.cancel());
-    }
-
-    #[test_log::test]
-    fn applying_again_after_being_cancelled_fails() {
-        let cancellation = Cancellation::default();
-        cancellation.begin_applying().ok();
-        cancellation.cancel();
-        cancellation.back_to_session().ok();
-
-        assert!(matches!(
-            cancellation.begin_applying(),
-            Err(Failure::Cancelled)
-        ));
-    }
 }

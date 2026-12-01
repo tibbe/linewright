@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{FakeClock, REPO, copy_dir, write_files};
-use crate::api::{AutomationsLink, BenchmarkRunsLink, EnvironmentLink, Sources};
+use crate::api::{BenchmarkRunsLink, EnvironmentLink, Sources};
 use crate::clock::Clock;
 use crate::database::Database;
 use crate::domain::{Number, Timestamp};
@@ -699,7 +699,6 @@ pub async fn sources_before_polling(work_dir: RepoWorkDir) -> Sources {
         runs,
         ends: Ends::new(),
         environment: EnvironmentLink::default(),
-        automations: AutomationsLink::default(),
         benchmark_runs: BenchmarkRunsLink::default(),
         exiting: WindingUp::default().exiting(),
     }

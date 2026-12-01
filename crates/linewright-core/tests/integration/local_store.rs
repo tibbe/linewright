@@ -2,7 +2,7 @@ use linewright_core::domain::{
     IssueCloseReason, Mergeability, Number, Pull, Requirement, ReviewState, Scope, Timestamp,
     Windows,
 };
-use linewright_core::store::Store;
+use linewright_core::store::{NewPull, Store};
 use linewright_core::testing::*;
 
 async fn snapshot_pull(world: &World, pr: Number) -> Pull {
@@ -185,13 +185,46 @@ async fn uploads_of_the_same_bytes_keep_one_file() {
     );
 }
 
-/// A world, requiring branches up to date, whose pull request, ready for
-/// review, the default branch has moved past without a conflict.
+/// A world, requiring branches up to date, whose pull request by
+/// Linewright, ready for review, the default branch has moved past without a
+/// conflict.
 async fn moved_past() -> (World, Number) {
-    let mut world = World::with_repository(Repository::requiring_up_to_date(), |_| {}).await;
-    let (_, pr) = world.ticket_in_review().await;
+    let world = World::with_repository(Repository::requiring_up_to_date(), |_| {}).await;
+    let ticket = world
+        .store
+        .open_issue("maintainer", "Gadgets", "Add gadgets.", &[]);
+    let branch = world.issue(ticket).branch();
+    world
+        .store
+        .commit(
+            LINEWRIGHT,
+            &branch,
+            &[("src/gadgets.txt", "gadget\n")],
+            "Add gadgets",
+        )
+        .await
+        .unwrap();
+    let pr = world
+        .store
+        .open_pull(NewPull {
+            head: branch,
+            title: "Add gadgets".into(),
+            body: format!("Closes #{}", ticket.0),
+        })
+        .await
+        .unwrap();
+    world.store.assign(pr).await.unwrap();
     world.store.mark_ready(pr).await.unwrap();
-    world.move_default_branch_on().await;
+    world
+        .store
+        .merge_change(
+            "maintainer",
+            "Other work",
+            "",
+            &[("src/other.txt", "other\n")],
+        )
+        .await
+        .unwrap();
     (world, pr)
 }
 

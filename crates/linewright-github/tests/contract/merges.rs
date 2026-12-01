@@ -5,8 +5,8 @@ use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{
     ClosedKind, MergeMethod, Mergeability, Number, Opening, PullState, Scope, Windows,
 };
+use linewright_core::git;
 use linewright_core::store::{AnyItem, NewIssue, PushMode};
-use linewright_core::{git, tracking};
 
 use crate::check::{contracts, equal};
 use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
@@ -666,8 +666,8 @@ async fn a_spec_change_merged_before_the_windows_is_held_as_who_opened_it_while_
     let issue = sandbox
         .store()
         .create_issue(NewIssue {
-            title: tracking::title(&sandbox.unique(what)),
-            body: tracking::body(pr),
+            title: spec_change_title(&sandbox.unique(what)),
+            body: spec_change_body(pr),
             labels: vec![],
         })
         .await?;
@@ -887,4 +887,14 @@ async fn a_merge_moves_when_the_pull_request_and_then_the_issue_it_closed_were_l
             Ok(())
         })
         .await
+}
+
+/// The title of a spec change's issue, as an earlier release filed it.
+fn spec_change_title(pr_title: &str) -> String {
+    format!("Spec change: {pr_title}")
+}
+
+/// The body of spec change `pr`'s issue, as an earlier release filed it.
+fn spec_change_body(pr: Number) -> String {
+    format!("Opened for the spec change in {pr}.\n")
 }

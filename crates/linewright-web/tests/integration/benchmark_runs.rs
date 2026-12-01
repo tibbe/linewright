@@ -1687,16 +1687,6 @@ async fn the_benchmark_run_pages_stream_sends_the_benchmark_run_as_it_changes() 
     }
 }
 
-/// Linewright's own text of the brief's file `prompts/design.md`, which a
-/// session gets as it is written.
-const DESIGN: &str = include_str!("../../../linewright-core/briefs/prompts/design.md");
-
-/// Linewright's own text of the brief's file `prompts/implement.md`.
-const IMPLEMENT: &str = include_str!("../../../linewright-core/briefs/prompts/implement.md");
-
-/// Linewright's own text of the brief's file `prompts/fix-ci.md`.
-const FIX_CI: &str = include_str!("../../../linewright-core/briefs/prompts/fix-ci.md");
-
 /// A configuration of the New benchmark run dialog but `as-is`, as a reader
 /// meets it: its name, model, effort and session-timeout, and each file of
 /// the brief it gives, with its text and the text it started with.
@@ -1902,23 +1892,14 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     assert_eq!(template.len(), 1);
     let added = Html::parse_fragment(&template[0].inner_html());
     let labels: Vec<String> = select(&added, "label").into_iter().map(text).collect();
-    assert_eq!(
-        labels,
-        [
-            "Name",
-            "model",
-            "effort",
-            "session-timeout",
-            "Files of the brief"
-        ]
-    );
+    assert_eq!(labels, ["Name", "model", "effort", "session-timeout",]);
     assert_eq!(
         making_shown(&added),
         MakingShown {
             values: vec![
                 ("c__N__.name", String::new()),
-                ("c__N__.model", "claude-opus-5-5".into()),
-                ("c__N__.effort", "high".into()),
+                ("c__N__.model", "claude-sonnet-5-5".into()),
+                ("c__N__.effort", "medium".into()),
                 ("c__N__.session-timeout", "6h".into()),
             ],
             refused: vec![],
@@ -1939,27 +1920,6 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
         select(&added, "[name]:not([name='c__N__.name'])[required]").len(),
         0
     );
-    let file_template = select(&html, "template#brief-file-template");
-    let added_file = Html::parse_fragment(&file_template[0].inner_html());
-    assert_eq!(
-        making_shown(&added_file),
-        MakingShown {
-            values: vec![("c__N__.briefs/__PATH__", String::new())],
-            refused: vec![],
-            whole: None,
-        }
-    );
-    let area = select(&added_file, "textarea")[0];
-    assert_eq!(area.attr("required"), None);
-    assert_eq!(
-        select(&added_file, ".validator-hint")[0].attr("id"),
-        Some("new-benchmark-run-c__N__-briefs/__PATH__-hint")
-    );
-    let file_optional: Vec<String> = select(&added_file, ".optional")
-        .into_iter()
-        .map(text)
-        .collect();
-    assert_eq!(file_optional, ["Optional"]);
     for label in select(&added, "label[for]") {
         let field = label.attr("for").unwrap();
         assert_eq!(
@@ -1996,8 +1956,8 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     assert_eq!(
         started,
         [
-            ("c__N__.started-model".into(), "claude-opus-5-5".into()),
-            ("c__N__.started-effort".into(), "high".into()),
+            ("c__N__.started-model".into(), "claude-sonnet-5-5".into()),
+            ("c__N__.started-effort".into(), "medium".into()),
             ("c__N__.started-session-timeout".into(), "6h".into()),
         ]
     );
@@ -2011,23 +1971,18 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
         efforts,
         [
             ("low".to_string(), false),
-            ("medium".to_string(), false),
-            ("high".to_string(), true),
+            ("medium".to_string(), true),
+            ("high".to_string(), false),
             ("xhigh".to_string(), false),
             ("max".to_string(), false),
         ]
     );
-    let files: Vec<&str> = select(&added, "select.brief-file option")
-        .into_iter()
-        .filter_map(|option| option.attr("value"))
-        .collect();
-    assert!(files.contains(&"prompts/implement.md"), "{files:?}");
-    assert_eq!(files[0], "");
+    assert_eq!(select(&added, "select.brief-file").len(), 0);
     let removes: Vec<String> = select(&added, "button").into_iter().map(text).collect();
     assert_eq!(removes, ["Remove"]);
     let texts: std::collections::BTreeMap<String, String> =
         serde_json::from_str(select(&html, "#brief-texts")[0].attr("data-texts").unwrap()).unwrap();
-    assert_eq!(texts["prompts/implement.md"], IMPLEMENT);
+    assert!(texts.is_empty(), "{texts:?}");
     let settings: serde_json::Value = serde_json::from_str(
         select(&html, "#stage-settings")[0]
             .attr("data-settings")
@@ -2036,19 +1991,14 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     .unwrap();
     assert_eq!(
         settings,
-        serde_json::json!({"model": "claude-opus-5-5", "effort": "high", "session-timeout": "6h"})
-    );
-    assert_eq!(
-        texts["plugin/skills/tdd/SKILL.md"],
-        include_str!("../../../linewright-core/briefs/plugin/skills/tdd/SKILL.md")
+        serde_json::json!({"model": "claude-sonnet-5-5", "effort": "medium", "session-timeout": "6h"})
     );
 }
 
-/// The page's stream sends the settings and the texts a run of the stage uses,
-/// from which the dialog starts a configuration and a file.
+/// The page's stream sends the whole pipeline's settings, from which the
+/// dialog starts a configuration, and no file a configuration may give.
 #[test_log::test(tokio::test)]
-async fn the_benchmark_pages_stream_sends_the_stages_settings_and_the_texts_of_the_files_of_the_brief()
- {
+async fn the_benchmark_pages_stream_sends_the_pipelines_settings_and_no_file() {
     let pages = with_benchmarks().await;
     let mut events = stream(&pages, "/events/benchmarks/1").await;
 
@@ -2065,7 +2015,7 @@ async fn the_benchmark_pages_stream_sends_the_stages_settings_and_the_texts_of_t
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(texts["prompts/design.md"], DESIGN);
+    assert!(texts.is_empty(), "{texts:?}");
     let settings = regions(&first)
         .into_iter()
         .find(|(id, _)| id == "stage-settings")
@@ -2079,7 +2029,7 @@ async fn the_benchmark_pages_stream_sends_the_stages_settings_and_the_texts_of_t
     .unwrap();
     assert_eq!(
         settings,
-        serde_json::json!({"model": "claude-opus-5-5", "effort": "high", "session-timeout": "6h"})
+        serde_json::json!({"model": "claude-sonnet-5-5", "effort": "medium", "session-timeout": "6h"})
     );
 }
 
@@ -2130,7 +2080,7 @@ fn named(name: &str) -> ConfigurationShown {
 }
 
 /// A refused launch answers the form as sent, with the reason under the field
-/// it refuses, here a file of the brief.
+/// it refuses, here a file that a configuration may not hold.
 #[test_log::test(tokio::test)]
 async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_field() {
     let pages = with_benchmarks().await;
@@ -2154,7 +2104,8 @@ async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_fie
         shown.refused,
         [(
             "c1.briefs/prompts/implement.md",
-            "prompts/implement.md has an error: it has unknown placeholders: `{{nothing}}`"
+            "prompts/implement.md has an error: not a file a configuration may hold: it holds \
+             `config.yaml`"
                 .to_string()
         )]
     );
@@ -2173,12 +2124,10 @@ async fn a_refused_launch_answers_the_form_as_sent_with_the_reason_under_its_fie
     assert!(!pages.path("benchmark-runs/1").exists());
 }
 
-/// The fields keep every configuration, its settings and its files' texts.
+/// The fields keep every configuration and its settings.
 #[test_log::test(tokio::test)]
-async fn a_refused_launch_keeps_every_configuration_with_its_settings_and_its_files() {
+async fn a_refused_launch_keeps_every_configuration_with_its_settings() {
     let pages = with_benchmarks().await;
-    let design = format!("{DESIGN}\nCut the work finely.\n");
-
     let (status, answer) = post(
         &pages,
         "/benchmarks/1/launch",
@@ -2189,10 +2138,6 @@ async fn a_refused_launch_keeps_every_configuration_with_its_settings_and_its_fi
             ("c1.model", "haiku"),
             ("c1.effort", "high"),
             ("c1.session-timeout", "30m"),
-            ("c1.briefs/prompts/fix-ci.md", FIX_CI),
-            ("c1.started/prompts/fix-ci.md", FIX_CI),
-            ("c1.briefs/prompts/design.md", &design.replace('\n', "\r\n")),
-            ("c1.started/prompts/design.md", DESIGN),
             ("c4.name", "as-is"),
             ("c4.effort", "max"),
         ],
@@ -2208,10 +2153,7 @@ async fn a_refused_launch_keeps_every_configuration_with_its_settings_and_its_fi
                     model: "haiku".into(),
                     effort: "high".into(),
                     session_timeout: "30m".into(),
-                    files: vec![
-                        ("prompts/fix-ci.md".into(), FIX_CI.into(), FIX_CI.into()),
-                        ("prompts/design.md".into(), design, DESIGN.into()),
-                    ],
+                    files: vec![],
                 },
                 ConfigurationShown {
                     effort: "max".into(),
@@ -2275,9 +2217,6 @@ async fn a_launch_from_another_site_is_refused_keeping_the_form_as_sent() {
 #[test_log::test(tokio::test)]
 async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benchmark_run_shows() {
     let pages = with_benchmarks().await;
-    let design = format!("{DESIGN}\nCut the work finely.\n");
-    let implement = IMPLEMENT.replace('\n', "\r\n");
-    let fix_ci = format!("{FIX_CI}\nAs the page started it.\n");
     let mut events = stream(&pages, "/events/benchmarks/1").await;
     events.recv().await.unwrap();
 
@@ -2293,10 +2232,6 @@ async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benc
             ("c1.model", "haiku"),
             ("c1.effort", ""),
             ("c1.session-timeout", "30m"),
-            ("c1.briefs/prompts/design.md", &design.replace('\n', "\r\n")),
-            ("c1.briefs/prompts/implement.md", &implement),
-            ("c1.briefs/prompts/fix-ci.md", &fix_ci),
-            ("c1.started/prompts/fix-ci.md", &fix_ci),
         ],
     )
     .await;
@@ -2336,14 +2271,10 @@ async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benc
         files
     };
     assert_eq!(files("1"), Vec::<String>::new());
-    assert_eq!(files("2"), ["briefs/prompts/design.md", "config.yaml"]);
+    assert_eq!(files("2"), ["config.yaml"]);
     assert_eq!(
         std::fs::read_to_string(kept.join("2/config.yaml")).unwrap(),
         "model: haiku\nsession-timeout: 30m\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(kept.join("2/briefs/prompts/design.md")).unwrap(),
-        design
     );
     assert_eq!(files("3"), ["config.yaml"]);
     let html = pages.page("/benchmark-runs/1").await;
@@ -2380,7 +2311,7 @@ fn settings_started(form: &Html) -> Vec<(String, String)> {
 /// configuration, even once `serve` has read other settings since, and a
 /// refused form keeps what each setting started with.
 #[test_log::test(tokio::test)]
-async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_poll_changes_the_stages()
+async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_poll_changes_the_settings()
  {
     let pages = with_benchmarks().await;
     let html = pages.page("/benchmarks/1").await;
@@ -2390,13 +2321,14 @@ async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_pol
         .into_iter()
         .map(|(name, value)| (name.replace("__N__", "1"), value))
         .collect();
-    pages.publish_with_settings(view(vec![ticket(1, "Ship gh")], vec![]), |_| {
+    pages.publish_with_settings(
+        view(),
         linewright_core::work_settings::Partial {
-            model: Some(model("claude-sonnet-5-5")),
+            model: Some(model("claude-opus-5-5")),
             effort: Some(linewright_core::work_settings::Effort::Low),
             session_timeout: Some(std::time::Duration::from_hours(2)),
-        }
-    });
+        },
+    );
     let sent = |name: &str, timeout: &str| -> Vec<(String, String)> {
         opened
             .iter()
@@ -2430,9 +2362,9 @@ async fn a_setting_left_as_it_started_stays_out_of_the_configuration_after_a_pol
         [
             (
                 "c1.started-model".to_string(),
-                "claude-opus-5-5".to_string()
+                "claude-sonnet-5-5".to_string()
             ),
-            ("c1.started-effort".to_string(), "high".to_string()),
+            ("c1.started-effort".to_string(), "medium".to_string()),
             ("c1.started-session-timeout".to_string(), "6h".to_string()),
         ]
     );

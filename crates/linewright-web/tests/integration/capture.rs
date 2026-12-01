@@ -31,7 +31,7 @@ pub(super) enum Recorded {
 /// recorded of its input what `recorded` says, the default branch's head in
 /// the store among it.
 pub(super) async fn implemented(recorded: Recorded) -> Pages {
-    let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
+    let pages = Pages::of(view()).await.holding("Ship gh");
     keep_benchmark(&pages.path(""), IMPLEMENTS, "implement").await;
     keep_benchmark(&pages.path(""), DESIGNS, "design").await;
     pages

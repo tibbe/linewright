@@ -1027,8 +1027,7 @@ impl LocalStore {
         self.state().last_scope.clone()
     }
 
-    /// How many times every branch was listed
-    /// ([`Store::ticket_branches_pushed`]).
+    /// How many times every branch was listed.
     pub fn branch_listings(&self) -> usize {
         self.state().branch_listings
     }
@@ -1037,6 +1036,7 @@ impl LocalStore {
         self.state().items_read
     }
 
+    /// Fails snapshots and the reads of Linewright's files, saying `reason`.
     pub fn fail_reads(&self, reason: &str) {
         self.state().unreadable = Some(reason.into());
     }
@@ -2428,13 +2428,6 @@ impl Store for LocalStore {
         Ok(snapshot)
     }
 
-    async fn ticket_branches_pushed(&self) -> Result<Vec<TicketBranchName>> {
-        self.readable()?;
-        self.state().branch_listings += 1;
-        let heads = self.heads().await?;
-        Ok(self.pushed_of(&heads))
-    }
-
     async fn issue(&self, number: Number) -> Result<IssueRead> {
         self.read_item()?;
         let (issue, pulls) = {
@@ -2619,6 +2612,7 @@ impl Store for LocalStore {
     }
 
     async fn read_files(&self, branch: &str, paths: &[String]) -> Result<BTreeMap<String, Blob>> {
+        self.readable()?;
         let mut read = BTreeMap::new();
         if paths.is_empty() {
             return Ok(read);
@@ -2646,6 +2640,7 @@ impl Store for LocalStore {
     }
 
     async fn list_files(&self, branch: &str, dir: &str) -> Result<Vec<String>> {
+        self.readable()?;
         if let Some(reason) = self.state().unlistable.get(dir) {
             bail!("{reason}");
         }

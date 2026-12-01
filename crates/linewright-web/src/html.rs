@@ -73,14 +73,6 @@ pub(crate) fn duration(class: Option<&str>, seconds: u64, since: Option<Timestam
     })
 }
 
-/// `content` in a `span` of `class`.
-pub(crate) fn span(class: &str, content: &Html) -> Html {
-    Html(format!(
-        r#"<span class="{}">{content}</span>"#,
-        escape(class)
-    ))
-}
-
 /// `at` as a focusable `<time>`.
 pub(crate) fn time(at: Timestamp) -> Html {
     Html(format!(

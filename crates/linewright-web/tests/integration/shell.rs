@@ -1,7 +1,6 @@
 //! The shell around every screen: its breadcrumbs, its heading, its buttons
 //! and its title.
 
-use linewright_core::domain::Issue;
 use serde_json::json;
 
 use super::benchmark_runs::with_benchmark_run;
@@ -132,12 +131,6 @@ async fn every_screen_shows_its_crumbs_and_its_h1_and_is_titled_by_its_heading()
             "1/triage-1 · Linewright",
         ),
         (
-            "/automations",
-            vec![link("Automations", "/automations"), here("All automations")],
-            "All automations",
-            "Automations · Linewright",
-        ),
-        (
             "/benchmarks",
             vec![benchmarks(), here("All benchmarks")],
             "All benchmarks",
@@ -199,22 +192,12 @@ async fn the_last_crumb_is_the_pages_h1_and_links_nowhere() {
 
 #[test_log::test(tokio::test)]
 async fn the_boards_title_leads_with_its_count_of_cards_in_needs_a_person() {
-    let pages = Pages::of(view(
-        vec![
-            labeled_by_linewright(Issue {
-                labels: vec!["needs-info".into()],
-                ..ticket(1, "Do the thing")
-            }),
-            ticket(2, "Do another thing"),
-        ],
-        vec![],
-    ))
-    .await;
+    let pages = Pages::of(view()).await;
 
     let html = pages.page("/").await;
 
     assert_eq!(crumbs(&html), [link("Board", "/"), here("All items")]);
-    assert_eq!(title(&html), "(1) Board · Linewright");
+    assert_eq!(title(&html), "(0) Board · Linewright");
 }
 
 #[test_log::test(tokio::test)]
@@ -233,11 +216,7 @@ async fn each_screen_of_one_thing_has_a_heading_card_and_no_other_screen_has_one
         ),
         (
             "/runs/1/triage-1",
-            Some(card(
-                "1/triage-1 (it started no session)",
-                &[],
-                Some("Ship gh #1"),
-            )),
+            Some(card("1/triage-1 (it started no session)", &[], Some("#1"))),
         ),
     ] {
         let html = pages.page(path).await;
@@ -369,7 +348,6 @@ async fn every_stream_sends_the_shells_regions_first() {
     for path in [
         "/events/",
         "/events/runs",
-        "/events/automations",
         "/events/benchmarks",
         "/events/benchmarks/1",
         "/events/tasks/1",
@@ -432,27 +410,36 @@ async fn every_page_starts_an_empty_slot_for_what_was_made_under_its_heading_tha
     }
 }
 
+/// The item's stream sends its heading as it opens, and its facts again as
+/// `serve`'s view changes.
 #[test_log::test(tokio::test)]
-async fn an_items_heading_and_title_follow_a_change_of_its_title_through_its_stream() {
-    let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
+async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view_changes() {
+    let pages = Pages::of(view()).await.holding("Ship gh");
     let mut events = stream(&pages, "/events/items/1").await;
-    tokio::time::timeout(Duration::from_secs(5), events.recv())
+    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
         .unwrap();
+    let first = regions(&first);
+    let heading = region_of(&first, "heading");
+    assert_eq!(text(select(heading, "h1.card-title")[0]), "Ship gh #1");
 
-    pages.publish(view(vec![ticket(1, "Ship it")], vec![]));
+    pages.publish(linewright_core::status::View {
+        unusable: vec![linewright_core::repo_files::FileError {
+            path: ".linewright/briefs/x.md".into(),
+            error: "not one of Linewright's files".into(),
+        }],
+        ..view()
+    });
     let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
         .unwrap();
 
     let changed = regions(&changed);
-    let heading = region_of(&changed, "heading");
-    assert_eq!(text(select(heading, "h1.card-title")[0]), "Ship it #1");
     assert_eq!(
-        title(region_of(&changed, "title")),
-        "Ship it #1 · Linewright"
+        text(select(region_of(&changed, "item"), "dd")[0]),
+        "`.linewright/briefs/x.md`: not one of Linewright's files"
     );
 }
 
@@ -563,6 +550,8 @@ async fn an_address_of_no_screen_opens_no_such_thing_in_the_shell() {
 
     for address in [
         "/no-such-address",
+        "/automations",
+        "/events/automations",
         "/benchmark-runs/1/cancel",
         "/navigation",
     ] {

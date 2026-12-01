@@ -13,28 +13,25 @@ use super::{
     COMMITS, OUTCOME, OwnDir, Setting, TASK, Under, Unrun, WRITES, in_own_dir, write_build,
     write_whole_new,
 };
-use crate::apply::hand_back::{self, LogTail};
 use crate::benchmarks::ScoreFigures;
-use crate::briefs::Briefs;
 use crate::clock::{Clock, SystemClock};
 use crate::cost::{RunCost, SessionCost, Usd};
 use crate::domain::Timestamp;
 use crate::factory::FactoryConfig;
 use crate::git;
 use crate::harness::{Harness, NextTurn, Purpose, Reporter};
-use crate::prompts::{self, Repo};
+use crate::prompts::{self, Facts};
 use crate::results::{self, Correctness, Leak, ScorerResult};
-use crate::run::RunWith;
 use crate::runs::{
     Ending, OutcomeName, Ran, Recorded, RunId, SessionEntry, SessionKept, SessionReports, Started,
     State, UnexpectedEnd,
 };
 use crate::session::{
-    self, Beside, Cancellation, Ended, Failure, RecordsSessions, SessionCtx, Sessions, converse,
-    infra, lock_set_whole, open_session, parse_retry,
+    self, Beside, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions,
+    converse, infra, lock_set_whole, open_session, parse_retry, retries_infrastructure_failure,
 };
 use crate::task::Task;
-use crate::work_settings::{RunKind, SessionSettings};
+use crate::work_settings::SessionSettings;
 use crate::{COMMAND, version_and_commit};
 
 mod copy;
@@ -457,8 +454,8 @@ impl RecordsSessions for ScorerRecord {
         Ok(self.dir.clone())
     }
 
-    async fn session(&self, _dir: &Path, settings: &SessionSettings, briefs: &Briefs) -> Reporter {
-        *lock_set_whole(&self.session) = Some(SessionReports::new(Ran::new(settings, briefs)));
+    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Reporter {
+        *lock_set_whole(&self.session) = Some(SessionReports::new(Ran::new(settings)));
         let (reported, ended) = (self.session.clone(), self.session.clone());
         Reporter::new(move |report| {
             if let Some(session) = lock_set_whole(&reported).as_mut() {
@@ -575,11 +572,8 @@ impl std::error::Error for Unscored {}
 impl From<Failure> for Unscored {
     fn from(failure: Failure) -> Unscored {
         match failure {
-            Failure::HandBack(hand_back) => Unscored::Unexpected(anyhow!(hand_back.reason)),
-            Failure::Ended { ended, .. } => Unscored::Ended(ended),
-            Failure::Infrastructure { error, .. } | Failure::Apply { error, .. } => {
-                Unscored::Unexpected(error)
-            }
+            Failure::Ended(ended) => Unscored::Ended(ended),
+            Failure::Infrastructure(error) => Unscored::Unexpected(error),
             Failure::Cancelled => Unscored::Cancelled,
         }
     }
@@ -656,7 +650,6 @@ async fn scorer_in(
     let built = Mutex::new(None);
     let prepared = Setting::prepare(
         task,
-        &RunKind::Scorer,
         config,
         harness.clone(),
         &own.path.join("store"),
@@ -688,6 +681,7 @@ async fn scorer_in(
                     .and_then(|build| LogTail::maintenance(&build.output)),
             });
         }
+        (Err(Unrun::Refused(refused)), _) => return Err(Unscored::Unexpected(refused.into())),
         (Err(Unrun::Failed(e)), built) => {
             if let Some(build) = built {
                 error!(
@@ -711,30 +705,13 @@ async fn scorer_in(
         own.clones(),
         &under.usage_limit,
     );
-    let with = RunWith {
-        briefs: setting.repo.briefs.clone(),
-        settings: config.work.for_run(
-            RunKind::Scorer,
-            &setting.repo.settings,
-            &config.environments,
-        ),
-    };
+    let settings = config
+        .work
+        .for_session(&setting.repo.settings, &config.environments);
     let mut retries = 0;
     let result = loop {
-        match session(
-            task,
-            scoreable,
-            record,
-            config,
-            &sessions,
-            &with,
-            &under.cancel,
-        )
-        .await
-        {
-            Err(Failure::Infrastructure { error, .. })
-                if hand_back::retries_infrastructure_failure(retries) =>
-            {
+        match session(task, scoreable, record, &sessions, &settings, &under.cancel).await {
+            Err(Failure::Infrastructure(error)) if retries_infrastructure_failure(retries) => {
                 retries += 1;
                 let error = config.secrets.redaction().apply(&format!("{error:#}"));
                 warn!(
@@ -743,7 +720,7 @@ async fn scorer_in(
                 );
                 record.restart().map_err(Unscored::Unexpected)?;
             }
-            Err(Failure::Infrastructure { error, .. }) => {
+            Err(Failure::Infrastructure(error)) => {
                 let error = config.secrets.redaction().apply(&format!("{error:#}"));
                 let end = UnexpectedEnd::Infrastructure { error };
                 return Err(Unscored::Ended(Ended::without_log(end)));
@@ -759,19 +736,18 @@ async fn scorer_in(
 }
 
 /// The scorer's session in `sessions`, recorded in `record`, on what the
-/// trial left, cancelled by `cancel`: sent the filled
-/// `briefs/prompts/scorer.md`, until its result is accepted.
+/// trial left, cancelled by `cancel`: sent the filled `prompts/scorer.md`,
+/// until its result is accepted.
 async fn session(
     task: &Task,
     scoreable: &ScoreableTrial,
     record: &ScorerRecord,
-    config: &FactoryConfig,
     sessions: &Sessions,
-    with: &RunWith,
+    settings: &SessionSettings,
     cancel: &Cancellation,
 ) -> Result<ScorerResult, Failure> {
     let ctx = SessionCtx {
-        with,
+        settings,
         cancel,
         records: record,
     };
@@ -786,34 +762,25 @@ async fn session(
         .await
         .context("copying the trial for the scorer")
         .map_err(|error| opened.ended(sessions, infra(error)))?;
-    let settings = &task.properties().settings;
-    let repo = Repo {
-        name: &settings.repo,
-        default_branch: &sessions.default_branch,
-        spec_glob: config.spec_glob.pattern(),
-    };
-    let briefs = &with.briefs;
-    let (mut spec, _attachments) = opened.spec(|_| {
+    let repo = &task.properties().settings;
+    let target = format!("the stage {}", task.stage());
+    let (mut spec, _attachments) = opened.spec(|attachments| {
         prompts::scorer(
-            &briefs.templates,
-            &repo,
-            task.stage().kind(),
-            task.criteria(),
+            &Facts {
+                repo: &repo.repo,
+                default_branch: &sessions.default_branch,
+                merge_method: repo.merge_method,
+                attachments,
+            },
+            &target,
+            task.criteria().as_str(),
             &copy,
         )
     });
-    let (result, _) =
-        converse(
-            sessions,
-            ctx,
-            &mut spec,
-            NextTurn::Start,
-            |message| async move {
-                results::parse::<ScorerResult>(&message).map_err(parse_retry(briefs))
-            },
-            |result| async move { Ok(result) },
-        )
-        .await?;
+    let (result, _) = converse(sessions, ctx, &mut spec, NextTurn::Start, |message| {
+        results::parse_scorer(message).map_err(|error| parse_retry(&error))
+    })
+    .await?;
     Ok(result)
 }
 

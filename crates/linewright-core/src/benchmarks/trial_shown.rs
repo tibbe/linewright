@@ -86,7 +86,9 @@ impl TrialShown<'_> {
             TrialShown::Cancelled => Status::Cancelled,
             TrialShown::Waiting => Status::Paused,
             TrialShown::NoScore(NoScore::Outcome(run)) => run.outcome.status(),
-            TrialShown::NoScore(NoScore::BuildFailed { .. } | NoScore::Scorer { .. })
+            TrialShown::NoScore(
+                NoScore::BuildFailed { .. } | NoScore::Refused { .. } | NoScore::Scorer { .. },
+            )
             | TrialShown::Fail
             | TrialShown::Leak => Status::Failed,
             TrialShown::Pass => Status::Done,

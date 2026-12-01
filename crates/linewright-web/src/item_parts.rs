@@ -83,41 +83,6 @@ impl<'a> ItemNumberLink<'a> {
     }
 }
 
-/// An item on a line of its own: its title, cut to fit, then its number,
-/// `gap-1` apart, as heavy as `weight` says.
-#[derive(Template)]
-#[template(
-    source = r#"<span class="flex min-w-0 items-baseline gap-1">{{ title }} {{ number }}</span>"#,
-    ext = "html"
-)]
-pub(super) struct OneLineItem<'a> {
-    title: ItemTitle<'a>,
-    number: ItemNumberLink<'a>,
-}
-
-impl askama::filters::HtmlSafe for OneLineItem<'_> {}
-
-impl<'a> OneLineItem<'a> {
-    /// Item `number`, titled `title`, in the repo `repo`, its number as
-    /// heavy as `weight` says.
-    pub(super) fn of(
-        number: Number,
-        title: &'a str,
-        repo: &'a str,
-        weight: Weight,
-    ) -> OneLineItem<'a> {
-        let title = ItemTitle {
-            number,
-            title,
-            cut: Cut::ToFit,
-        };
-        OneLineItem {
-            number: ItemNumberLink::after(&title, repo, weight),
-            title,
-        }
-    }
-}
-
 /// An item as one run of text: its title, wrapping, then a space, then its
 /// number, as heavy as `weight` says, in one plain span with no class, so
 /// that the two wrap between words as the text around them does, even in a flex

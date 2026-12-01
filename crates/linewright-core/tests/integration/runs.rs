@@ -3,72 +3,15 @@ use std::collections::BTreeMap;
 use chrono::TimeDelta;
 use linewright_core::domain::Number;
 use linewright_core::layer::Layer;
-use linewright_core::reconcile::{EndedRun, WorkKind};
 use linewright_core::runs::{
     self, Ending, Layers, Listing, NoRuns, Query, Ran, Recorded, RunOf, SessionEntry, SessionKept,
     Started, StartedBy, State,
 };
+use linewright_core::stage::WorkKind;
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
 use linewright_core::work_settings::{Effort, Setting};
 use serde_json::json;
-
-#[test_log::test(tokio::test)]
-async fn a_run_that_starts_no_session_is_recorded_with_none_linked() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let mut world = World::with_repository(Repository::requiring_up_to_date(), |config| {
-        config.work_dir = work_dir.path().join(REPO);
-    })
-    .await;
-    let (_, pr) = world.implement_a_ticket().await;
-    world.approve_behind(pr).await;
-    world.poll().await;
-
-    let recorded = runs_in(&work_dir.path().join(REPO))
-        .await
-        .read()
-        .await
-        .unwrap();
-
-    let sessions = |id: &str| {
-        let run = recorded
-            .iter()
-            .find(|run| run.id.to_string() == id)
-            .unwrap();
-        run.sessions.len()
-    };
-    assert_eq!((sessions("2/update-1"), sessions("1/implement-1")), (0, 1));
-}
-
-async fn hourly_by_schedule_then_by_hand() -> (World, tempfile::TempDir) {
-    let (mut world, work_dir) = world_in_work_dir().await;
-    world.hourly_by_schedule_then_by_hand().await;
-    (world, work_dir)
-}
-
-#[test_log::test(tokio::test)]
-async fn an_automations_run_by_hand_is_marked_as_one_and_a_scheduled_one_is_not() {
-    let (_world, work_dir) = hourly_by_schedule_then_by_hand().await;
-
-    let recorded = runs_in(&work_dir.path().join(REPO))
-        .await
-        .read()
-        .await
-        .unwrap();
-
-    let mut started: Vec<(String, Option<StartedBy>)> = recorded
-        .iter()
-        .map(|run| (run.id.to_string(), run.started().by()))
-        .collect();
-    started.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(
-        started,
-        [
-            ("hourly.md/1".to_string(), Some(StartedBy::Schedule)),
-            ("hourly.md/2".to_string(), Some(StartedBy::Hand)),
-        ]
-    );
-}
 
 fn weekly(n: u32, start: &str) -> Recorded {
     let of = RunOf::Automation {
@@ -714,32 +657,4 @@ async fn runs_whose_records_cannot_be_read_are_none_to_an_answer_that_does_witho
 
     assert!(runs.read().await.is_err());
     assert_eq!(runs.read_or_none().await, []);
-}
-
-#[test_log::test(tokio::test)]
-async fn the_runs_ended_on_a_pull_request_are_those_whose_record_has_an_end_however_it_ended() {
-    let ended = item_run_record(20, "fix-ci", 1, Some("handed-back"), &json!([]));
-    let interrupted = item_run_record(20, "fix-ci", 2, None, &json!([]));
-    let on_an_issue = item_run_record(2, "implement", 1, Some("done"), &json!([]));
-    let (_base, work_dir) = work_dir_keeping(&[&ended, &interrupted, &on_an_issue], &[]).await;
-    let runs = runs_in(&work_dir.resolve()).await;
-
-    let ended_on_pulls: Vec<EndedRun> = runs
-        .read()
-        .await
-        .unwrap()
-        .iter()
-        .filter_map(Recorded::ended_on_pull)
-        .collect();
-
-    assert_eq!(
-        ended_on_pulls,
-        [EndedRun {
-            pr: Number(20),
-            kind: WorkKind::FixCi,
-            ending: Ending::HandedBack,
-            at: at("2026-10-14T12:01:00Z"),
-            answered_until: None,
-        }]
-    );
 }

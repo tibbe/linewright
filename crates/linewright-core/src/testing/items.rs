@@ -1,39 +1,13 @@
-use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
-
-use chrono::TimeDelta;
-
 use super::clock::at;
-use crate::automation::{AutomationFiles, LastScheduledRuns};
-use crate::board::{Card, CardLine};
 use crate::domain::{
     Assignment, ClosedItem, ClosingPull, Issue, IssueCloseReason, IssueClosing, IssueEvent, Login,
-    MergeMethod, Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot,
-    SubIssue, SubIssueState, Timestamp, label,
+    Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot, SubIssue,
+    SubIssueState, label,
 };
-use crate::prompts::{Ticket, TicketRead};
-use crate::reconcile::{Drain, LiveRun, Memory, Policy, Subject, WorkKind};
-use crate::runs::InFlight;
-use crate::spec_glob::SpecGlob;
+use crate::holds::{Drain, Memory};
 use crate::status::{Polls, View};
 use crate::store::AnyItem;
 use crate::usage_limit::UsageLimitHeld;
-
-pub fn policy() -> Policy {
-    Policy {
-        linewright: Login::new("factory"),
-        spec_glob: SpecGlob::default(),
-        spec_lookback: TimeDelta::days(7),
-        done_window: TimeDelta::days(7),
-        max_runs: 4,
-        ci_grace: TimeDelta::minutes(5),
-        ci_timeout: TimeDelta::hours(6),
-        ci_attempts: 2,
-        merge_method: MergeMethod::Merge,
-        auto_merge: false,
-        require_label: None,
-    }
-}
 
 pub fn linewright() -> Login {
     Login::new(super::LINEWRIGHT)
@@ -156,32 +130,6 @@ pub fn unassigning_linewright(when: &str) -> IssueEvent {
     })
 }
 
-pub fn implementing(issue: u64) -> LiveRun {
-    LiveRun {
-        subject: Subject::Issue(Number(issue)),
-        kind: WorkKind::Implement,
-    }
-}
-
-/// The run `id`, started at `started`.
-pub fn in_flight(id: &str, started: &str) -> InFlight {
-    InFlight {
-        id: id.parse().unwrap(),
-        started_at: at(started),
-    }
-}
-
-/// `view` with the runs in flight at `max-runs`, none of them on its items.
-pub fn at_max_runs(view: View) -> View {
-    View {
-        live: (901..)
-            .take(view.policy.max_runs)
-            .map(implementing)
-            .collect(),
-        ..view
-    }
-}
-
 pub fn limited_until(resets_at: &str) -> Memory {
     Memory {
         usage_limit: Some(UsageLimitHeld {
@@ -207,31 +155,15 @@ pub fn snapshot_of(issues: Vec<Issue>) -> Snapshot {
     }
 }
 
-pub fn view(issues: Vec<Issue>, pulls: Vec<Pull>) -> View {
+/// The view `serve` holds after a poll at noon on 2026-10-01, of a
+/// repository whose files Linewright can use, with no hold in force.
+pub fn view() -> View {
     View {
-        snapshot: Arc::new(Snapshot {
-            default_branch: "main".into(),
-            issues,
-            pulls,
-            peoples_pulls: vec![],
-            merged: vec![],
-            ticket_branches: vec![],
-            gone_branches: BTreeSet::new(),
-            closed: vec![],
-            spec_change_issues: vec![],
-            openings: vec![],
-        }),
-        read_at: HashMap::default(),
-        policy: policy(),
         polls: Polls {
             last: at("2026-10-01T12:00:00Z"),
             next: at("2026-10-01T12:01:00Z"),
         },
         memory: Memory::default(),
-        live: vec![],
-        in_flight: vec![],
-        automations: AutomationFiles::default(),
-        last_scheduled_runs: LastScheduledRuns::default(),
         unusable: vec![],
     }
 }
@@ -313,40 +245,5 @@ pub fn merged_pull(number: u64, author: &str, closes: &[u64]) -> MergedPull {
         events: vec![],
         review_requests: vec![],
         reviewers: vec![],
-    }
-}
-
-/// The ticket `read` is, needing no spec diff.
-pub fn ready(read: TicketRead<'_>) -> Ticket<'_> {
-    match read {
-        TicketRead::Ready(ticket) => ticket,
-        TicketRead::WantsSpecDiff(wants) => {
-            panic!(
-                "the ticket wants spec change {}'s diff",
-                wants.spec_change()
-            )
-        }
-    }
-}
-
-/// The ticket `read` is, given the spec diff it wants.
-pub fn with_spec_diff<'a>(read: TicketRead<'a>, spec_diff: &str) -> Ticket<'a> {
-    match read {
-        TicketRead::Ready(_) => panic!("the ticket wants no spec diff"),
-        TicketRead::WantsSpecDiff(wants) => wants.with(spec_diff.into()),
-    }
-}
-
-/// Issue #7's card, whose line is `line` and which entered its column at
-/// `entered`.
-pub fn card(line: Option<CardLine>, entered: Option<Timestamp>) -> Card {
-    Card {
-        number: Number(7),
-        title: "A card".into(),
-        pull_request: false,
-        line,
-        entered,
-        changed: at("2026-10-01T12:00:00Z"),
-        people: BTreeSet::new(),
     }
 }

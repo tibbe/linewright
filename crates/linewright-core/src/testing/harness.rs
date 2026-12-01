@@ -20,7 +20,6 @@ pub const VARIABLES: Variables = Variables {
 use crate::harness::{
     GhReach, Harness, Purpose, Reported, SessionError, SessionSpec, Turn, UsageLimit, Variables,
 };
-use crate::reconcile::WorkKind;
 use crate::session_env::Given;
 use crate::work_settings::Effort;
 
@@ -34,16 +33,12 @@ type Script = Arc<dyn Fn(&Call) -> Result<String, SessionError> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ScriptKey {
-    Work(WorkKind),
-    Automation,
     Scorer,
 }
 
 impl ScriptKey {
     fn of(spec: &SessionSpec) -> ScriptKey {
         match spec.purpose {
-            Purpose::Work { kind, .. } => ScriptKey::Work(kind),
-            Purpose::Automation(_) => ScriptKey::Automation,
             Purpose::Scorer => ScriptKey::Scorer,
         }
     }
@@ -53,8 +48,6 @@ impl ScriptKey {
 pub struct ScriptedHarness {
     scripts: Mutex<HashMap<ScriptKey, Script>>,
     prompts: Mutex<Vec<(ScriptKey, String)>>,
-    /// The update each session's clone was left stopped in as it started.
-    stopped: Mutex<Vec<(ScriptKey, Stopped)>>,
     started: std::sync::atomic::AtomicUsize,
     turn_time: Mutex<std::time::Duration>,
     held: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>,
@@ -96,21 +89,6 @@ impl HeldTurn {
 }
 
 impl ScriptedHarness {
-    pub fn on(
-        &self,
-        kind: WorkKind,
-        script: impl Fn(&Call) -> Result<String, SessionError> + Send + Sync + 'static,
-    ) {
-        self.script(ScriptKey::Work(kind), script);
-    }
-
-    pub fn on_automation(
-        &self,
-        script: impl Fn(&Call) -> Result<String, SessionError> + Send + Sync + 'static,
-    ) {
-        self.script(ScriptKey::Automation, script);
-    }
-
     pub fn on_scorer(
         &self,
         script: impl Fn(&Call) -> Result<String, SessionError> + Send + Sync + 'static,
@@ -158,14 +136,6 @@ impl ScriptedHarness {
         InTurnLimit(lifts)
     }
 
-    pub fn prompts(&self, kind: WorkKind) -> Vec<String> {
-        self.prompts_for(ScriptKey::Work(kind))
-    }
-
-    pub fn automation_prompts(&self) -> Vec<String> {
-        self.prompts_for(ScriptKey::Automation)
-    }
-
     pub fn scorer_prompts(&self) -> Vec<String> {
         self.prompts_for(ScriptKey::Scorer)
     }
@@ -177,18 +147,6 @@ impl ScriptedHarness {
             .iter()
             .filter(|(k, _)| *k == key)
             .map(|(_, p)| p.clone())
-            .collect()
-    }
-
-    /// The update each session of `kind` found its clone stopped in as it
-    /// started, for those that found one.
-    pub fn stopped(&self, kind: WorkKind) -> Vec<Stopped> {
-        self.stopped
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(k, _)| *k == ScriptKey::Work(kind))
-            .map(|(_, stopped)| *stopped)
             .collect()
     }
 
@@ -236,11 +194,6 @@ impl ScriptedHarness {
             }
         }
         let key = ScriptKey::of(spec);
-        if followup.is_none()
-            && let Some(stopped) = stopped_in(&spec.dir)
-        {
-            self.stopped.lock().unwrap().push((key, stopped));
-        }
         self.prompts
             .lock()
             .unwrap()
@@ -331,34 +284,6 @@ impl Harness for ScriptedHarness {
     }
 }
 
-/// An update of a clone that stopped on conflicts for its session to finish.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stopped {
-    Rebase,
-    Merge,
-}
-
-/// The update `dir`'s clone is stopped in, if any.
-fn stopped_in(dir: &Path) -> Option<Stopped> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--path-format=absolute"])
-        .args(["--git-path", "rebase-merge"])
-        .args(["--git-path", "rebase-apply"])
-        .args(["--git-path", "MERGE_HEAD"])
-        .output()
-        .unwrap();
-    let paths = String::from_utf8(output.stdout).unwrap();
-    let exists: Vec<bool> = paths.lines().map(|path| Path::new(path).exists()).collect();
-    match exists[..] {
-        [true, _, _] | [_, true, _] => Some(Stopped::Rebase),
-        [false, false, true] => Some(Stopped::Merge),
-        [false, false, false] => None,
-        _ => panic!("git rev-parse printed {paths:?}"),
-    }
-}
-
 pub fn usage_limit_resets_at() -> Timestamp {
     "2026-10-13T07:50:00Z".parse().unwrap()
 }
@@ -383,22 +308,6 @@ pub fn refused_until(resets_at: Timestamp, call: &Call) -> Result<String, Sessio
         limit: UsageLimit { resets_at },
         session: call.session.to_string(),
     })
-}
-
-pub fn subject_file(call: &Call) -> String {
-    crate::session::purpose_name(&call.spec.purpose)
-}
-
-pub fn rejected(reason: &str) -> String {
-    format!(
-        "To https://github.com/acme/widgets.git\n ! [remote rejected] HEAD -> branch ({reason})\n\
-         error: failed to push some refs to 'https://github.com/acme/widgets.git'"
-    )
-}
-
-/// An automation's answer that it found nothing to do.
-pub fn nothing_needs_doing() -> String {
-    serde_json::json!({"summary": "Nothing needs doing.", "issues": []}).to_string()
 }
 
 /// Asserts that `group`, a process group as `ps -o pgid=` prints it, is not

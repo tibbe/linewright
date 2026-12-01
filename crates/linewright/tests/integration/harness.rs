@@ -5,11 +5,10 @@ use std::time::Duration;
 
 use linewright_claude::ClaudeCode;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
-use linewright_core::domain::{Number, Timestamp};
+use linewright_core::domain::Timestamp;
 use linewright_core::harness::{
     GhReach, Harness, HarnessSettings, Purpose, Reported, Reporter, SessionError, SessionSpec, Turn,
 };
-use linewright_core::reconcile::{Subject, WorkKind};
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{Given, PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::*;
@@ -115,20 +114,16 @@ fn instruction_excludes(args: &[String]) -> globset::GlobSet {
     excludes.build().unwrap()
 }
 
-fn triage_session(dir: &Path) -> SessionSpec {
+fn scorer_session(dir: &Path) -> SessionSpec {
     for sub in ["repo", "tmp"] {
         std::fs::create_dir(dir.join(sub)).unwrap();
     }
     SessionSpec {
-        purpose: Purpose::Work {
-            subject: Subject::Issue(Number(1)),
-            kind: WorkKind::Triage,
-        },
+        purpose: Purpose::Scorer,
         dir: dir.join("repo"),
         scratch: dir.join("tmp"),
         record: dir.to_path_buf(),
         attachments: dir.join("attachments"),
-        plugin: dir.join("plugin"),
         prompt: "Triage #1.".into(),
         model: model("sonnet"),
         effort: Effort::Medium,
@@ -170,7 +165,7 @@ fn init_naming(model: &str) -> Value {
 async fn a_session_reports_the_model_its_init_event_names() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_streaming(dir.path(), &[init_naming("claude-opus-5-5"), done()]);
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.model = model("opus");
     let reports = reports_of(&mut session);
 
@@ -192,7 +187,7 @@ async fn a_session_that_times_out_has_reported_the_model_it_ran() {
             Step::Hang,
         ],
     );
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     let reports = reports_of(&mut session);
 
     let error = timed_out_once_said(harness, session, "Still reading.").await;
@@ -265,7 +260,7 @@ fn recorded_figures() -> Figures {
 /// What a turn on `harness`, of a session recorded in `dir`, reported last
 /// of its spend, once it reported its start first.
 async fn turn_spend(dir: &Path, harness: ClaudeCode) -> TurnSpend {
-    let mut session = triage_session(dir);
+    let mut session = scorer_session(dir);
     let reports = reports_of(&mut session);
     let _ = harness.start(&session).await;
     let reports = reports.lock().unwrap();
@@ -360,7 +355,7 @@ async fn a_turn_that_times_out_after_its_result_reports_the_figures_the_result_g
             Step::Hang,
         ],
     );
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     let reports = reports_of(&mut session);
 
     let error = timed_out_once_said(harness, session, "Still running.").await;
@@ -413,7 +408,7 @@ async fn a_production_session_gets_linewrights_github_token() {
         ..claude_code(&program).0
     });
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(
         std::fs::read_to_string(dir.path().join("tokens.log")).unwrap(),
@@ -462,7 +457,7 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
         SetEnv::default(),
     );
     let harness = harness_done(dir.path());
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.environment = Arc::new(
         session_env
             .split(
@@ -531,7 +526,7 @@ async fn a_session_is_given_the_values_session_env_sets_over_passed_ones_and_bel
         .unwrap(),
     );
     let harness = harness_done(dir.path());
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.environment = Arc::new(
         session_env
             .split(
@@ -572,7 +567,7 @@ async fn a_trials_session_is_given_its_gates_gh_configuration_over_session_envs(
     let dir = tempfile::tempdir().unwrap();
     let gate = Gate::start(&"acme/widgets".parse().unwrap(), Upstream::GitHub).unwrap();
     let harness = harness_done(dir.path());
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.environment = given_etc_gh();
     session.gh = gate.gh();
 
@@ -589,7 +584,7 @@ async fn a_trials_session_is_given_its_gates_gh_configuration_over_session_envs(
 async fn a_session_outside_a_trial_is_given_the_gh_configuration_session_env_sets() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.environment = given_etc_gh();
 
     harness.start(&session).await.unwrap();
@@ -607,7 +602,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
         SetEnv::default(),
     );
     let harness = harness_done(dir.path());
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.effort = Effort::High;
     session.environment = Arc::new(
         session_env
@@ -684,7 +679,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
 async fn every_turn_of_a_session_has_its_scratch_directory_as_its_temporary_directory() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = harness.start(&spec).await.unwrap();
     harness
@@ -700,10 +695,10 @@ async fn every_turn_of_a_session_has_its_scratch_directory_as_its_temporary_dire
 }
 
 #[test_log::test(tokio::test)]
-async fn every_turn_of_a_session_is_given_its_plugin() {
+async fn no_turn_of_a_session_is_given_a_plugin_of_linewrights() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = harness.start(&spec).await.unwrap();
     harness
@@ -711,13 +706,12 @@ async fn every_turn_of_a_session_is_given_its_plugin() {
         .await
         .unwrap();
 
-    let plugin = dir.path().join("plugin");
     assert_eq!(
         turn_args(dir.path())
             .iter()
             .map(|args| flag_value(args, "--plugin-dir"))
             .collect::<Vec<_>>(),
-        [plugin.to_str(), plugin.to_str()]
+        [None, None]
     );
 }
 
@@ -725,7 +719,7 @@ async fn every_turn_of_a_session_is_given_its_plugin() {
 async fn every_turn_reads_only_the_repositorys_configuration_and_keeps_no_memory() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = harness.start(&spec).await.unwrap();
     harness
@@ -750,7 +744,7 @@ async fn every_turn_reads_only_the_repositorys_configuration_and_keeps_no_memory
 
 /// A session whose environment chooses a model and effort of its own.
 fn session_choosing_in_its_environment(dir: &Path) -> SessionSpec {
-    let mut session = triage_session(dir);
+    let mut session = scorer_session(dir);
     session.environment = Arc::new(
         SessionEnv::default()
             .split(
@@ -804,7 +798,7 @@ async fn a_sessions_model_and_effort_win_over_its_environment_and_the_harnesss_s
 #[test_log::test(tokio::test)]
 async fn an_effort_of_max_is_set_but_not_in_the_settings_which_do_not_take_it() {
     let dir = tempfile::tempdir().unwrap();
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.effort = Effort::Max;
 
     harness_done(dir.path()).start(&session).await.unwrap();
@@ -824,7 +818,7 @@ async fn every_turn_leaves_out_what_no_brief_uses() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     let passed = settings(&turn_args(dir.path())[0]);
     assert_eq!(
@@ -870,7 +864,7 @@ async fn every_turn_leaves_out_the_skills_the_harness_ships() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_done(dir.path());
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     let overrides = &settings(&turn_args(dir.path())[0])["skillOverrides"];
     let kept_by_turning_off_bundled_skills =
@@ -901,7 +895,7 @@ async fn agent_instructions_above_the_clone_do_not_reach_a_session() {
         .unwrap();
     let harness = harness_done(dir.path());
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     let excludes = instruction_excludes(&turn_args(dir.path())[0]);
     let parent = dir.path().canonicalize().unwrap();
@@ -933,7 +927,7 @@ async fn a_clone_under_a_claude_directory_keeps_its_own_agent_instructions() {
     std::fs::create_dir_all(&work).unwrap();
     let harness = harness_done(dir.path());
 
-    harness.start(&triage_session(&work)).await.unwrap();
+    harness.start(&scorer_session(&work)).await.unwrap();
 
     let excludes = instruction_excludes(&turn_args(dir.path())[0]);
     let parent = dir.path().canonicalize().unwrap();
@@ -995,7 +989,7 @@ async fn a_session_refused_for_the_usage_limit_ends_saying_when_it_resets() {
     let harness = harness_streaming(dir.path(), &refused_for_the_usage_limit(&rejected()));
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1014,7 +1008,7 @@ async fn a_resumed_turn_refused_for_the_usage_limit_names_the_resumed_session() 
     let harness = harness_streaming(dir.path(), &refused_for_the_usage_limit(&rejected()));
 
     let error = harness
-        .resume(&triage_session(dir.path()), "c0ffee", "Go on.")
+        .resume(&scorer_session(dir.path()), "c0ffee", "Go on.")
         .await
         .unwrap_err();
 
@@ -1033,7 +1027,7 @@ async fn a_refusal_that_does_not_say_when_the_limit_resets_is_an_infrastructure_
     );
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1052,7 +1046,7 @@ async fn a_session_that_ends_without_a_result_says_the_harness_exited() {
     let harness = harness_streaming(dir.path(), &[]);
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1069,7 +1063,7 @@ async fn a_result_with_fields_linewright_does_not_read_finishes_the_turn() {
     result["credential_expires_at"] = json!("2026-12-23T06:24:00.000Z");
     let harness = harness_streaming(dir.path(), &[result]);
 
-    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, "Done.");
 }
@@ -1102,7 +1096,7 @@ async fn a_harness_that_fails_to_start_is_an_infrastructure_failure_naming_why()
     );
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1127,7 +1121,7 @@ async fn a_harness_that_exits_with_an_error_after_its_result_is_an_infrastructur
     );
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1155,7 +1149,7 @@ async fn a_turn_that_retries_an_overloaded_api_and_then_finishes_finishes_the_tu
     events.push(done());
     let harness = harness_streaming(dir.path(), &events);
 
-    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, "Done.");
 }
@@ -1178,7 +1172,7 @@ fn message(uuid: &str, text: &str) -> Value {
 /// A session whose harness has its configuration in `config`, as
 /// `session-env` sets it.
 fn session_configured_in(dir: &Path, config: &Path) -> SessionSpec {
-    let mut session = triage_session(dir);
+    let mut session = scorer_session(dir);
     let set = SetEnv::new(
         [(
             "CLAUDE_CONFIG_DIR".to_string(),
@@ -1293,7 +1287,7 @@ async fn a_session_that_runs_past_its_deadline_times_out_with_what_it_said() {
         dir.path(),
         vec![Step::Stream(vec![saying("Still reading.")]), Step::Hang],
     );
-    let session = triage_session(dir.path());
+    let session = scorer_session(dir.path());
 
     let error = timed_out_once_said(harness, session, "Still reading.").await;
 
@@ -1317,7 +1311,7 @@ async fn a_session_that_finishes_while_warned_of_the_usage_limit_finishes() {
         ],
     );
 
-    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, "Done.");
 }
@@ -1337,7 +1331,7 @@ async fn each_turns_output_is_kept_marked_as_the_brief_or_a_follow_up_started_it
             done(),
         ],
     );
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = harness.start(&spec).await.unwrap();
     harness
@@ -1380,7 +1374,7 @@ async fn each_turn_starts_when_the_harnesss_clock_says() {
         clock: clock.clone(),
         ..harness_streaming(dir.path(), &[done()]).0
     });
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = harness.start(&spec).await.unwrap();
     clock.advance(chrono::TimeDelta::minutes(5));
@@ -1413,7 +1407,7 @@ async fn each_turn_ends_when_the_harnesss_clock_says_the_agents_output_ended() {
         clock: clock.clone(),
         ..harness_streaming(dir.path(), &[saying("Not done.")]).0
     });
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = harness.start(&spec).await;
 
@@ -1440,7 +1434,7 @@ async fn each_line_the_agent_streams_is_in_the_sessions_record_while_it_runs() {
             Step::Stream(vec![done()]),
         ],
     );
-    let spec = triage_session(dir.path());
+    let spec = scorer_session(dir.path());
 
     let turn = tokio::spawn(async move { harness.start(&spec).await });
     until_said(dir.path(), "Looking.").await;
@@ -1479,7 +1473,7 @@ async fn a_secret_a_session_prints_is_kept_and_answered_redacted() {
         })),
     );
 
-    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, "It is [redacted].");
     for file in [linewright_core::transcript::OUTPUT, "stderr.log"] {
@@ -1497,7 +1491,7 @@ async fn a_failed_sessions_log_tail_has_its_secrets_redacted() {
     let harness = harness_printing_a_secret(dir.path(), None);
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1519,7 +1513,7 @@ async fn a_failed_sessions_reason_has_its_secrets_redacted() {
     );
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1539,7 +1533,7 @@ async fn a_secret_that_holds_another_is_redacted_whole() {
     harness.0.redaction = redaction_of(&[("GH_TOKEN", CREDENTIAL), ("GH_PREFIX_TOKEN", "ghp_s3")]);
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1563,7 +1557,7 @@ async fn a_session_runs_in_a_process_group_of_its_own() {
         ],
     );
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_in_a_process_group_of_its_own(&std::fs::read_to_string(&group).unwrap());
 }
@@ -1599,7 +1593,7 @@ async fn what_a_session_started_has_ended_once_it_ends_with_a_result() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_leaving_a_process(dir.path(), vec![Step::Stream(vec![done()])]);
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert!(has_ended(left_process(dir.path())));
 }
@@ -1611,7 +1605,7 @@ async fn what_a_session_started_has_ended_once_it_crashes() {
     let harness = harness_leaving_a_process(dir.path(), vec![Step::Exit(3)]);
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1623,7 +1617,7 @@ async fn what_a_session_started_has_ended_once_it_crashes() {
 async fn what_a_session_started_has_ended_once_it_times_out() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_leaving_a_process(dir.path(), vec![Step::Hang]);
-    let session = triage_session(dir.path());
+    let session = scorer_session(dir.path());
 
     let error = timed_out_once_said(harness, session, "Started.").await;
 
@@ -1636,7 +1630,7 @@ async fn what_a_session_started_has_ended_once_it_times_out() {
 async fn what_a_session_started_ends_once_its_turn_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_leaving_a_process(dir.path(), vec![Step::Hang]);
-    let session = triage_session(dir.path());
+    let session = scorer_session(dir.path());
 
     let turn = tokio::spawn(async move { harness.start(&session).await });
     until_said(dir.path(), "Started.").await;
@@ -1653,7 +1647,7 @@ async fn a_harness_that_cannot_be_started_is_an_infrastructure_failure() {
     let harness = claude_code(&program);
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1680,7 +1674,7 @@ async fn a_process_a_session_left_holding_its_output_does_not_hold_the_turn() {
         vec![Step::LeaveHoldingOutput, Step::Stream(vec![done()])],
     );
 
-    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, "Done.");
 }
@@ -1718,7 +1712,7 @@ fn started_held(
 ) {
     let waits = UsageLimitWaits::default();
     let held = waits.held();
-    let mut session = triage_session(dir);
+    let mut session = scorer_session(dir);
     session.waits = waits.session(tokio::time::Instant::now(), Duration::from_hours(1));
     let turn = tokio::spawn(async move { harness.start(&session).await });
     (held, turn)
@@ -1763,7 +1757,7 @@ async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on
         ],
     );
 
-    let turn = harness.start(&triage_session(dir.path())).await.unwrap();
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, "Done.");
     assert_eq!(turn_args(dir.path()).len(), 1);
@@ -1823,7 +1817,7 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
             Step::Stream(vec![done()]),
         ],
     );
-    let mut session = triage_session(dir.path());
+    let mut session = scorer_session(dir.path());
     session.waits =
         UsageLimitWaits::default().session(tokio::time::Instant::now(), Duration::from_secs(2));
 
@@ -1852,7 +1846,7 @@ async fn a_wait_in_its_turn_comes_before_the_thought_that_waited() {
         ],
     );
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     let session = transcript_of(dir.path());
     let thought = session.turns[0]
@@ -1919,7 +1913,7 @@ async fn a_turn_that_carried_on_from_the_usage_limit_and_then_failed_is_not_refu
     );
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -1958,7 +1952,7 @@ async fn a_wait_in_its_turn_takes_the_reset_time_the_harness_stated_last() {
         ],
     );
 
-    harness.start(&triage_session(dir.path())).await.unwrap();
+    harness.start(&scorer_session(dir.path())).await.unwrap();
 
     let waits = transcript_of(dir.path()).waits;
     let untils: Vec<Option<Timestamp>> = waits.iter().map(|wait| wait.until).collect();
@@ -1973,7 +1967,7 @@ async fn a_turn_the_harness_ends_after_waiting_in_it_is_refused_for_the_usage_li
     let harness = harness_streaming(dir.path(), &events);
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 
@@ -2006,7 +2000,7 @@ async fn a_turn_that_went_on_past_a_refusal_and_then_failed_is_not_refused() {
     );
 
     let error = harness
-        .start(&triage_session(dir.path()))
+        .start(&scorer_session(dir.path()))
         .await
         .unwrap_err();
 

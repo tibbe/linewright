@@ -9,17 +9,15 @@ use clap::{CommandFactory as _, FromArgMatches as _};
 use tracing::{error, info};
 
 use crate::api::{self, EventId, RequestError, Resume, Unanswered};
-use crate::automation::AutomationName;
 use crate::benchmarks::{
     self, Benchmark, BenchmarkAnswer, BenchmarkId, BenchmarkRunAnswer, BenchmarkRunId,
     BenchmarkRunRecord, BenchmarkRunState, BenchmarkRuns, Benchmarks, BenchmarksAnswer,
     ConfigurationId, Repetitions, Shown, TaskId,
 };
-use crate::by_hand::HandTaken;
 use crate::clock::{Clock, SystemClock};
 use crate::config::{
-    AutomationCommand, BenchmarkCommand, BenchmarkRunCommand, Cli, Command, Config,
-    EnvironmentCommand, Invocation, LogFormat, ResolveError, Settings, Since,
+    BenchmarkCommand, BenchmarkRunCommand, Cli, Command, Config, EnvironmentCommand, Invocation,
+    LogFormat, ResolveError, Settings, Since,
 };
 use crate::database::Database;
 use crate::domain::{Number, Repo, Timestamp};
@@ -34,7 +32,7 @@ use crate::logs::{self, FollowQuery, Following, Which};
 use crate::name::Name;
 use crate::repo_files::RepoLayer;
 use crate::runs::{self, Query, RepoWorkDir, RunId, Runs};
-use crate::serving::{self, Starting, UiRouter, briefs};
+use crate::serving::{self, Starting, UiRouter};
 use crate::store::Store;
 use crate::store::{SESSION_TOKEN_VARIABLE, TOKEN_VARIABLES};
 use crate::task::{CRITERIA_REQUIRED, Criteria, TaskStage};
@@ -330,8 +328,8 @@ async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: b
         let of_same_serve =
             answered.filter(|status| status.linewright.serving_since == taken.serving_since);
         match of_same_serve {
-            Some(status) => {
-                say(&waiting.seen(&status.run_ids()));
+            Some(_status) => {
+                say(&waiting.seen(&[]));
                 if let Some(waits) = exiting(&dir, &repo, taken.serving_since).await {
                     say(&waiting.seen_exiting(&waits));
                 }
@@ -425,7 +423,7 @@ async fn setup_command_before_any_poll(lw: Lw<'_>, config: &Config) -> Result<bo
         .await
         .context("reading the repository's settings")?
         .default_branch;
-    let repo = RepoLayer::read(&*github, &branch, &briefs(config)?)
+    let repo = RepoLayer::read(&*github, &branch)
         .await
         .context("reading Linewright's files in the repository")?;
     Ok(config.work.setup(&repo.settings).is_some())
@@ -906,7 +904,7 @@ async fn work(
         Command::Explain { number, json } => {
             let resource = format!("/api/items/{number}");
             let what = "an explanation";
-            ask(&config, &resource, what, json, explain::render_answer).await
+            ask(&config, &resource, what, json, explain::render).await
         }
         Command::Runs {
             item,
@@ -1013,35 +1011,7 @@ async fn work(
         Command::BenchmarkRun {
             command: BenchmarkRunCommand::Cancel { id, json },
         } => cancel_benchmark_run(&config, id, json).await,
-        Command::Automation {
-            command: AutomationCommand::Run { name, json },
-        } => run_by_hand(&config, &name, json).await,
     })
-}
-
-/// Asks `serve` to run the automation `name`, and says the run's ID or
-/// what the run waits for.
-async fn run_by_hand(config: &Config, name: &AutomationName, json: bool) -> u8 {
-    let repo = match config.required_repo() {
-        Ok(repo) => repo,
-        Err(e) => return print_answer(Err(failed(&e))),
-    };
-    let name = name.to_string();
-    let encoded = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC);
-    let resource = format!("/api/automations/{encoded}/run");
-    let body = match api::post_answer(&socket_dir(), &repo, &resource).await {
-        Ok(body) => body,
-        Err(e) => return print_answer(Err(refused(&e))),
-    };
-    print_answer(
-        read_as::<HandTaken>(&body, "a request by hand taken").map(|taken| {
-            if json {
-                format!("{}\n", String::from_utf8_lossy(&body))
-            } else {
-                taken.render()
-            }
-        }),
-    )
 }
 
 /// Writes run `id` into `dir`, with or without `serve`.

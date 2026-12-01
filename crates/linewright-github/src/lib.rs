@@ -1363,48 +1363,6 @@ impl GitHub {
         Ok(read)
     }
 
-    /// Each branch of the repository Linewright pushed for a ticket, with
-    /// whether a pull request is open from it, found by listing every
-    /// branch.
-    async fn pushed_refs(&self) -> Result<Vec<(TicketBranchName, bool)>> {
-        #[derive(Deserialize)]
-        struct Refs {
-            refs: Page<GqlRef>,
-        }
-        let query = format!(
-            "query($owner: String!, $name: String!, $cursor: String) {{
-              repository(owner: $owner, name: $name) {{
-                refs(refPrefix: \"refs/heads/\", first: {REFS_A_REQUEST}, after: $cursor) {{
-                  pageInfo {{ hasNextPage endCursor }}
-                  nodes {{ ...{} }}
-                }}
-              }}
-            }}
-            {}",
-            REF_FIELDS.name, REF_FIELDS.text
-        );
-        let mut pushed = vec![];
-        let mut cursor = Value::Null;
-        loop {
-            let data: RepoData<Refs> = self
-                .graphql(
-                    &query,
-                    json!({"owner": self.owner, "name": self.name, "cursor": cursor}),
-                )
-                .await?;
-            let page = data.repository.refs;
-            pushed.extend(
-                page.nodes
-                    .iter()
-                    .filter_map(|branch| branch.pushed(&self.viewer.login)),
-            );
-            if !page.page_info.has_next_page {
-                return Ok(pushed);
-            }
-            cursor = json!(page.page_info.end_cursor);
-        }
-    }
-
     async fn all_files(&self, pr: u64) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct File {
@@ -4369,15 +4327,6 @@ impl Store for GitHub {
             None
         };
         Ok(PeoplesPullRead { closes, pull })
-    }
-
-    async fn ticket_branches_pushed(&self) -> Result<Vec<TicketBranchName>> {
-        Ok(self
-            .pushed_refs()
-            .await?
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect())
     }
 
     async fn issue(&self, number: Number) -> Result<IssueRead> {
