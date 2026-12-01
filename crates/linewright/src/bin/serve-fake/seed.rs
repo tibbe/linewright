@@ -228,6 +228,96 @@ pub async fn seed(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
+/// The tracking issue the seed cuts into two sub-issues, and those
+/// sub-issues, the issue handed back to a person and the issue in review with
+/// Linewright's pull request: issues #4 to #9 as [`seed`] opens them.
+const PHONE: Number = Number(4);
+const STACK: Number = Number(5);
+const SHORTEN: Number = Number(6);
+const TAKEN_BACK: Number = Number(7);
+const IN_REVIEW: Number = Number(8);
+const IN_REVIEW_PULL: Number = Number(9);
+
+/// Records in the database of `work_dir` the runs that put the seed's issues
+/// on the board, the morning the clock starts: a run on #4 that filed its
+/// sub-issues #5 and #6; a run on #5 that failed; one on #6, which then
+/// closed; one on #7, which a person then took back; and one on #8 that
+/// opened #9. A work directory that holds a run on #4 already is left as it
+/// is.
+///
+/// # Errors
+///
+/// When the database or the store cannot be written.
+pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
+    use linewright_core::runs::{Begin, Output, Position, StartedBy};
+    let runs = Runs::new(Database::open(work_dir).await?);
+    let on_phone = linewright_core::runs::Query {
+        item: Some(PHONE),
+        ..linewright_core::runs::Query::default()
+    };
+    if !runs.list(&on_phone).await?.0.is_empty() {
+        return Ok(());
+    }
+    let files = runs
+        .keep_files(&BTreeMap::from([(
+            ".linewright/pipeline.yaml".to_string(),
+            PIPELINE.to_string(),
+        )]))
+        .await?;
+    let at = |time: &str| -> Result<Timestamp> { Ok(format!("2026-03-02T{time}:00Z").parse()?) };
+    let position = |stage: &str| Position {
+        stage: stage.into(),
+        round: NonZeroU32::MIN,
+        waiting: false,
+    };
+    for (item, pull, stage, start, end, outputs, failed) in [
+        (
+            PHONE,
+            None,
+            "split",
+            "08:00",
+            "08:10",
+            vec![Output::Issue(STACK.0), Output::Issue(SHORTEN.0)],
+            false,
+        ),
+        (STACK, None, "sketch", "08:12", "08:42", vec![], true),
+        (SHORTEN, None, "sketch", "08:12", "08:20", vec![], false),
+        (TAKEN_BACK, None, "sketch", "08:15", "08:25", vec![], false),
+        (
+            IN_REVIEW,
+            Some(IN_REVIEW_PULL),
+            "sketch",
+            "08:30",
+            "08:50",
+            vec![],
+            false,
+        ),
+    ] {
+        let id = runs
+            .begin(&Begin {
+                started_by: StartedBy {
+                    event: json!({"event": "workitem.labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
+                    entry: NonZeroU32::MIN,
+                },
+                item: Some(item),
+                pull,
+                branch: Some(format!("linewright/{}", item.0)),
+                files,
+                at: at(start)?,
+            })
+            .await?;
+        let visit = runs.at(id, &position(stage), at(start)?).await?;
+        if failed {
+            runs.fail(id, &"it timed out after 30m", at(end)?).await?;
+            continue;
+        }
+        runs.stage_ended(id, visit, stage, &outputs, None, at(end)?)
+            .await?;
+        runs.done(id, at(end)?).await?;
+    }
+    store.close_issue_as_completed(SHORTEN)
+}
+
 /// The issue whose runs the seed's benchmark holds tasks of: the one closed as
 /// done.
 const TASKS_ISSUE: Number = Number(3);
