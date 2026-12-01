@@ -25,8 +25,8 @@ use linewright_core::runs::{Ending, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
 use linewright_core::store::local::{LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
-use linewright_core::trial::Configuration;
 use linewright_core::trial::scorer::Unscored;
+use linewright_core::trial::{Configuration, StageSpent};
 use serde_json::{Value, json};
 
 pub const REPO: &str = "acme/widgets";
@@ -446,9 +446,112 @@ pub async fn benchmarks(store: &LocalStore, work_dir: &Path) -> Result<()> {
     let empty = Name::parse(EMPTY_BENCHMARK)?;
     let triage = Target::Stage("triage".parse().map_err(anyhow::Error::msg)?);
     benchmarks.make(&empty, &triage).await?;
+    let flow = benchmarks
+        .make(&Name::parse(FLOW)?, &Target::Pipeline)
+        .await?
+        .id;
+    for task in &BOARD_TASKS {
+        let capturable = task::capturable(
+            &runs,
+            &benchmarks,
+            &run_of(task)?,
+            &Name::parse(task.name)?,
+            &BenchmarkChoice::Existing(flow),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(e.why()))?;
+        let criteria = Criteria::parse(task.criteria).context("the seed's criteria are blank")?;
+        task::capture(store, capturable, &criteria, &benchmarks)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.why()))?;
+    }
     let benchmark_runs = BenchmarkRuns::new(runs.database().clone());
     benchmark_run(&benchmark_runs, board).await?;
-    cancelled_benchmark_run(&benchmark_runs, board).await
+    cancelled_benchmark_run(&benchmark_runs, board).await?;
+    flow_benchmark_run(&benchmark_runs, flow).await
+}
+
+/// A benchmark of the whole pipeline, of the same runs as [`BOARD`].
+const FLOW: &str = "flow";
+
+/// What each trial of the seed's benchmark run of [`FLOW`] cost at each
+/// stage, in start order: by task, then configuration. A `None` is a stage
+/// without a cost.
+const FLOW_TRIALS: [[(&str, Option<f64>); 2]; 4] = [
+    [("sketch", Some(0.12)), ("split", Some(0.31))],
+    [("sketch", Some(0.08)), ("split", Some(0.22))],
+    [("sketch", Some(0.16)), ("split", None)],
+    [("sketch", Some(0.1)), ("split", Some(0.18))],
+];
+
+/// Launches on `flow`, a benchmark of the whole pipeline, a benchmark run
+/// the day before the clock starts, after the others, under `as-is` and
+/// `terse`, once, and scores each of its trials, each having gone through
+/// both stages as [`FLOW_TRIALS`] says.
+async fn flow_benchmark_run(benchmark_runs: &BenchmarkRuns, flow: BenchmarkId) -> Result<()> {
+    let terse = Configuration::parse(BTreeMap::from([(
+        "config.yaml".to_string(),
+        b"effort: low\n".to_vec(),
+    )]))
+    .map_err(|errors| anyhow::anyhow!("the seed's configuration: {errors:?}"))?;
+    let launched_at: Timestamp = "2026-03-01T20:00:00Z".parse()?;
+    let launched = benchmark_runs
+        .launch(
+            flow,
+            vec![(Name::parse("terse")?, terse)],
+            None,
+            NonZeroU32::MIN,
+            launched_at,
+        )
+        .await?;
+    let record = benchmark_runs
+        .show(launched.id)
+        .await?
+        .context("the seed's benchmark run of the whole pipeline is kept")?;
+    let at = launched_at + chrono::TimeDelta::minutes(30);
+    for (key, stages) in record.trials.keys().zip(&FLOW_TRIALS) {
+        let trial = TrialRef {
+            benchmark_run: launched.id,
+            key: *key,
+        };
+        let stages = stages
+            .iter()
+            .map(|(stage, money)| {
+                Ok(StageSpent {
+                    stage: (*stage).to_string(),
+                    money: money.map(usd).transpose()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let money = stages
+            .iter()
+            .map(|stage| stage.money.map(f64::from))
+            .sum::<Option<f64>>()
+            .map(usd)
+            .transpose()?;
+        for change in [
+            TrialChange::RunStarts,
+            TrialChange::RunEnds(TrialFigures {
+                outcome: OutcomeName::Ended(Ending::Done),
+                money,
+                time: Duration::from_secs(120),
+                stages,
+            }),
+            TrialChange::ScorerStarts,
+            TrialChange::Scored(ScoreFigures {
+                correctness: if key.configuration == 0 {
+                    Verdict::Pass
+                } else {
+                    Verdict::Fail
+                },
+                leak: false,
+                scorer_money: Some(usd(0.03)?),
+            }),
+        ] {
+            benchmark_runs.step(&trial, change, at).await?;
+        }
+    }
+    Ok(())
 }
 
 /// How each trial of the seed's benchmark run ended, in start order: by
