@@ -1,5 +1,7 @@
 #[cfg(feature = "test-utils")]
 pub mod attempts_read;
+pub mod changes;
+pub mod events;
 pub mod filters;
 #[cfg(feature = "test-utils")]
 pub mod fixtures;
