@@ -30,6 +30,7 @@ dirs = { workspace = true }
 form_urlencoded = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }
+globset = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 http-body-util = { workspace = true }

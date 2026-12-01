@@ -75,6 +75,24 @@ pub enum Conclusion {
 }
 
 impl Conclusion {
+    pub const ALL: [Conclusion; 9] = [
+        Conclusion::Success,
+        Conclusion::Failure,
+        Conclusion::Cancelled,
+        Conclusion::Skipped,
+        Conclusion::TimedOut,
+        Conclusion::ActionRequired,
+        Conclusion::Neutral,
+        Conclusion::Stale,
+        Conclusion::StartupFailure,
+    ];
+
+    /// The conclusion spelt `wire` on GitHub's wire, or `None` where it is
+    /// none of [`Conclusion::ALL`].
+    pub fn from_wire(wire: &str) -> Option<Conclusion> {
+        Conclusion::ALL.into_iter().find(|c| c.wire() == wire)
+    }
+
     /// Its spelling on GitHub's wire, such as `timed_out`.
     pub fn wire(self) -> &'static str {
         match self {
@@ -127,4 +145,33 @@ pub struct CompletedAttempt {
     /// The attempt's page on GitHub,
     /// `https://github.com/OWNER/REPO/actions/runs/ID/attempts/N`.
     pub link: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test_log::test]
+    fn the_conclusions_are_those_that_github_gives() {
+        let wire: Vec<&str> = Conclusion::ALL.iter().map(|c| c.wire()).collect();
+        assert_eq!(
+            wire,
+            [
+                "success",
+                "failure",
+                "cancelled",
+                "skipped",
+                "timed_out",
+                "action_required",
+                "neutral",
+                "stale",
+                "startup_failure"
+            ]
+        );
+        assert_eq!(
+            Conclusion::from_wire("timed_out"),
+            Some(Conclusion::TimedOut)
+        );
+        assert_eq!(Conclusion::from_wire("timed-out"), None);
+    }
 }
