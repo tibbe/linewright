@@ -13,29 +13,10 @@ use linewright_core::domain::{
 };
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::runs::{Output, Recorded, RunId, StageVisit, State};
-use linewright_core::testing::{at, linewright, work};
+use linewright_core::testing::{at, issue_seen as issue, linewright, work};
 use rstest::rstest;
 
 const NOW: &str = "2026-10-01T12:00:00Z";
-
-/// Open issue #`n`, "Issue N", opened by alice at 09:00 on 2026-10-01.
-fn issue(n: u64) -> IssueSeen {
-    IssueSeen {
-        number: Number(n),
-        title: format!("Issue {n}"),
-        author: Login::new("alice"),
-        created_at: at("2026-10-01T09:00:00Z"),
-        updated_at: at("2026-10-01T09:00:00Z"),
-        labels: vec![],
-        assignees: vec![],
-        ready_for_human_since: None,
-        open_blockers: vec![],
-        parent: None,
-        sub_issues: vec![],
-        closed_by: vec![],
-        closed: None,
-    }
-}
 
 /// Linewright's open pull request #`n`, ready for review, closing `closes`,
 /// with nothing that stops it merging.

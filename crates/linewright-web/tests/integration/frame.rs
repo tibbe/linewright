@@ -586,7 +586,7 @@ async fn the_server_page_shows_the_facts_about_linewright_each_under_its_label()
                 "Polls",
                 "last 2026-10-01 12:00:00 UTC, next 2026-10-01 12:01:00 UTC"
             ),
-            ("Runs in flight", "0 of 4"),
+            ("Working runs", "0 of 4"),
             ("Last webhook delivery accepted", "2026-10-01 12:00:02 UTC"),
             ("Webhook deliveries refused", "0"),
         ],

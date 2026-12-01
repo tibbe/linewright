@@ -680,7 +680,7 @@ mod tests {
             unusable_files: vec![],
             drain: None,
             environment: Some(environment),
-            runs_in_flight: 0,
+            working_runs: 0,
             max_runs: 4,
             trials_in_flight: None,
             webhooks: None,

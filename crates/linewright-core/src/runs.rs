@@ -1065,6 +1065,11 @@ impl Runs {
         rows::as_it_goes_on(self.db.pool(), self.work_dir(), run).await
     }
 
+    /// How many runs are in flight and not at a wait.
+    pub async fn working(&self) -> Result<usize> {
+        rows::working(self.db.pool()).await
+    }
+
     /// The runs in flight, by ID.
     pub async fn in_flight(&self) -> Result<Vec<InFlight>> {
         rows::in_flight(self.db.pool(), self.work_dir()).await
@@ -1456,6 +1461,11 @@ pub(crate) fn left_out_phrase(left_out: usize, how: &str) -> Phrase {
 pub fn earlier_runs(left_out: usize) -> String {
     let runs = if left_out == 1 { "run" } else { "runs" };
     format!("{left_out} earlier {runs}")
+}
+
+/// `runs` newest first: by when they started, then by ID.
+pub fn newest_first(runs: &mut [&Recorded]) {
+    runs.sort_by_key(|run| std::cmp::Reverse((run.started_at, run.id)));
 }
 
 /// A run's line: "ID: OUTCOME — WHERE, started TIME, ran DURATION", its

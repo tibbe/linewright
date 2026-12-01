@@ -71,11 +71,12 @@ pub async fn overview(_: &Permit<Read>, sources: &Sources) -> Overview {
         .map_or((None, Vec::new()), |environment| {
             (Some(environment.shown), environment.builds)
         });
-    let status = api::status_of(sources, view.as_ref(), environment);
+    let working_runs = sources.runs.working().await.unwrap_or_else(|e| {
+        tracing::warn!(error = format!("{e:#}"), "counting the working runs failed");
+        0
+    });
+    let linewright = api::linewright_of(sources, view.as_ref(), environment, working_runs);
     Overview {
-        server: ServerScreen {
-            linewright: status.linewright,
-            builds,
-        },
+        server: ServerScreen { linewright, builds },
     }
 }
