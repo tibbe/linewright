@@ -42,6 +42,66 @@ const BRISK_MILLIS: u64 = 1000;
 /// The repository's settings: a setup command.
 const SETTINGS: &str = "setup:\n  command: echo ready\n";
 
+/// The repository's pipeline: an issue labeled `ready-for-agent` is
+/// sketched, which comments, then split, which files its pieces as issues,
+/// each stage by a worker of its own, whose sessions the fake agent tells
+/// apart by `FAKE_CLAUDE_STAGE`.
+const PIPELINE: &str = "\
+workers:
+  sketcher:
+    session-env: { FAKE_CLAUDE_STAGE: sketch }
+  splitter:
+    session-env: { FAKE_CLAUDE_STAGE: split }
+on:
+  - event: workitem.labeled
+    labels: [ready-for-agent]
+    then: sketch
+stages:
+  sketch:
+    worker: sketcher
+    prompt: prompts/sketch.md
+    result: results/sketch.schema.json
+    next:
+      sketched:
+        do:
+          - comment
+        then: split
+  split:
+    worker: splitter
+    prompt: prompts/split.md
+    result: results/split.schema.json
+    next:
+      split:
+        do:
+          - workitem.create
+";
+
+const SKETCH_PROMPT: &str = "Sketch how to build the issue.\n\n{{facts}}\n\n{{item}}\n";
+
+const SPLIT_PROMPT: &str = "Split the sketch into issues.\n\n{{item}}\n";
+
+const SKETCH_SCHEMA: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "outcome": { "const": "sketched" },
+    "comment": { "description": "The sketch." }
+  },
+  "required": ["outcome", "comment"]
+}
+"#;
+
+const SPLIT_SCHEMA: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "outcome": { "const": "split" },
+    "issues": { "description": "The pieces." }
+  },
+  "required": ["outcome", "issues"]
+}
+"#;
+
 /// When the clock starts, so that the pages show the same times on every
 /// run.
 pub fn started_at() -> Timestamp {
@@ -94,6 +154,11 @@ pub async fn seed(store: &LocalStore) -> Result<()> {
             &[
                 ("README.md", "# Widgets\n"),
                 (".linewright/config.yaml", SETTINGS),
+                (".linewright/pipeline.yaml", PIPELINE),
+                (".linewright/prompts/sketch.md", SKETCH_PROMPT),
+                (".linewright/prompts/split.md", SPLIT_PROMPT),
+                (".linewright/results/sketch.schema.json", SKETCH_SCHEMA),
+                (".linewright/results/split.schema.json", SPLIT_SCHEMA),
             ],
             "Start",
         )
@@ -1011,12 +1076,77 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// What the fake agent does: score a trial.
+/// The fake agent's steps: those of each stage of the seed's pipeline, by
+/// its worker's `FAKE_CLAUDE_STAGE`, and a scorer's in every other
+/// session.
 pub fn scenario() -> Scenario {
     Scenario {
-        stages: BTreeMap::from([("scorer".into(), scoring())]),
+        turn: scoring(),
+        stages: BTreeMap::from([
+            ("sketch".into(), sketching()),
+            ("split".into(), splitting()),
+        ]),
         ..Scenario::default()
     }
+}
+
+fn sketching() -> Vec<Step> {
+    let mut steps = session(
+        BRISK_MILLIS,
+        vec![
+            said("I'll read how a session's heading is drawn."),
+            called("s1", "Read", &json!({"file_path": "src/heading.rs"})),
+            returned("s1", "fn heading() {}"),
+        ],
+    );
+    steps.push(finished(&json!({
+        "outcome": "sketched",
+        "comment": "Add the session's duration to its heading, beside when it started.",
+    })));
+    steps
+}
+
+fn splitting() -> Vec<Step> {
+    let mut steps = session(
+        BRISK_MILLIS,
+        vec![said("Two pieces: the figure, then its place.")],
+    );
+    steps.push(finished(&json!({
+        "outcome": "split",
+        "issues": [
+            {"id": "figure", "title": "Work out a session's duration", "body": "From its start to its end."},
+            {"id": "place", "title": "Show the duration in the heading", "body": "Beside the start.", "blocked_by": ["figure"]},
+        ],
+    })));
+    steps
+}
+
+/// Has Linewright have first seen the repository before the seed made its
+/// items, so that the labels they were opened with are events, and the
+/// pipeline's runs start on them; unless the work directory says it saw the
+/// repository already.
+///
+/// # Errors
+///
+/// When the database cannot be opened or written.
+pub async fn seen_before(work_dir: &Path) -> Result<()> {
+    use linewright_core::store::changes::Cursor;
+    use linewright_core::store::events::{Observed, Sight};
+    use linewright_core::store::observed::ObservedRecord;
+    let before = started_at() - chrono::TimeDelta::hours(1);
+    let seen = Observed {
+        sight: Some(Sight {
+            first_sight: before,
+            cursor: Cursor(before),
+        }),
+        ..Observed::default()
+    };
+    let record = ObservedRecord::new(Database::open(work_dir).await?);
+    let kept = record.load().await?;
+    if kept.sight.is_some() {
+        return Ok(());
+    }
+    record.keep(&kept, &seen).await
 }
 
 fn scoring() -> Vec<Step> {
