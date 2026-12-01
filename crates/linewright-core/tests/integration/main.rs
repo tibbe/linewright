@@ -28,6 +28,7 @@ mod journal;
 mod local_store;
 mod logs;
 mod maintenance;
+mod operations;
 mod party;
 mod phrase;
 mod polling;

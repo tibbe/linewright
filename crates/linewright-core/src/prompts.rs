@@ -3,92 +3,40 @@
 
 use std::path::Path;
 
+use crate::attachments::{BadReference, Refusal};
 use crate::domain::{self, MergeMethod};
 use crate::results::{Mismatch, ParseError};
+use crate::store::operations::Reason;
 use crate::trial::scorer::TrialCopy;
 
 /// Each file of Linewright's own prompts, by its path under `prompts/`.
 pub const FILES: &[(&str, &str)] = &[
     ("follow-ups/result-error.md", RESULT_ERROR),
     ("follow-ups/usage-limit-reset.md", USAGE_LIMIT_RESET),
-    (
-        "parts/attachment-invalid-url.md",
-        include_str!("../prompts/parts/attachment-invalid-url.md"),
-    ),
-    (
-        "parts/attachment-kind.md",
-        include_str!("../prompts/parts/attachment-kind.md"),
-    ),
-    (
-        "parts/attachment-not-a-file.md",
-        include_str!("../prompts/parts/attachment-not-a-file.md"),
-    ),
-    (
-        "parts/attachment-outside.md",
-        include_str!("../prompts/parts/attachment-outside.md"),
-    ),
-    (
-        "parts/attachment-refused.md",
-        include_str!("../prompts/parts/attachment-refused.md"),
-    ),
-    (
-        "parts/attachment-secret.md",
-        include_str!("../prompts/parts/attachment-secret.md"),
-    ),
+    ("parts/attachment-invalid-url.md", ATTACHMENT_INVALID_URL),
+    ("parts/attachment-kind.md", ATTACHMENT_KIND),
+    ("parts/attachment-not-a-file.md", ATTACHMENT_NOT_A_FILE),
+    ("parts/attachment-outside.md", ATTACHMENT_OUTSIDE),
+    ("parts/attachment-refused.md", ATTACHMENT_REFUSED),
+    ("parts/attachment-secret.md", ATTACHMENT_SECRET),
     ("parts/attachments.md", ATTACHMENTS),
-    (
-        "parts/blocking-cycle.md",
-        include_str!("../prompts/parts/blocking-cycle.md"),
-    ),
-    (
-        "parts/duplicate-id.md",
-        include_str!("../prompts/parts/duplicate-id.md"),
-    ),
+    ("parts/blocking-cycle.md", BLOCKING_CYCLE),
+    ("parts/duplicate-id.md", DUPLICATE_ID),
     ("parts/facts.md", FACTS),
-    (
-        "parts/held-credential.md",
-        include_str!("../prompts/parts/held-credential.md"),
-    ),
+    ("parts/held-credential.md", HELD_CREDENTIAL),
     ("parts/no-json-object.md", NO_JSON_OBJECT),
     ("parts/no-outcome.md", NO_OUTCOME),
-    (
-        "parts/no-types.md",
-        include_str!("../prompts/parts/no-types.md"),
-    ),
-    (
-        "parts/parent-not-an-issue.md",
-        include_str!("../prompts/parts/parent-not-an-issue.md"),
-    ),
-    (
-        "parts/pushed-over.md",
-        include_str!("../prompts/parts/pushed-over.md"),
-    ),
-    (
-        "parts/pushed-secret-found.md",
-        include_str!("../prompts/parts/pushed-secret-found.md"),
-    ),
-    (
-        "parts/pushed-secret.md",
-        include_str!("../prompts/parts/pushed-secret.md"),
-    ),
+    ("parts/no-types.md", NO_TYPES),
+    ("parts/parent-not-an-issue.md", PARENT_NOT_AN_ISSUE),
+    ("parts/pushed-over.md", PUSHED_OVER),
+    ("parts/pushed-secret-found.md", PUSHED_SECRET_FOUND),
+    ("parts/pushed-secret.md", PUSHED_SECRET),
     ("parts/trial-output.md", TRIAL_OUTPUT),
-    (
-        "parts/unknown-blocker.md",
-        include_str!("../prompts/parts/unknown-blocker.md"),
-    ),
+    ("parts/unknown-blocker.md", UNKNOWN_BLOCKER),
     ("parts/unknown-outcome.md", UNKNOWN_OUTCOME),
-    (
-        "parts/unknown-parent.md",
-        include_str!("../prompts/parts/unknown-parent.md"),
-    ),
-    (
-        "parts/unknown-thread.md",
-        include_str!("../prompts/parts/unknown-thread.md"),
-    ),
-    (
-        "parts/unknown-type.md",
-        include_str!("../prompts/parts/unknown-type.md"),
-    ),
+    ("parts/unknown-parent.md", UNKNOWN_PARENT),
+    ("parts/unknown-thread.md", UNKNOWN_THREAD),
+    ("parts/unknown-type.md", UNKNOWN_TYPE),
     ("scorer.md", SCORER),
     ("scorer.schema.json", SCORER_SCHEMA),
 ];
@@ -101,6 +49,24 @@ const NO_JSON_OBJECT: &str = include_str!("../prompts/parts/no-json-object.md");
 const NO_OUTCOME: &str = include_str!("../prompts/parts/no-outcome.md");
 const TRIAL_OUTPUT: &str = include_str!("../prompts/parts/trial-output.md");
 const UNKNOWN_OUTCOME: &str = include_str!("../prompts/parts/unknown-outcome.md");
+const ATTACHMENT_INVALID_URL: &str = include_str!("../prompts/parts/attachment-invalid-url.md");
+const ATTACHMENT_KIND: &str = include_str!("../prompts/parts/attachment-kind.md");
+const ATTACHMENT_NOT_A_FILE: &str = include_str!("../prompts/parts/attachment-not-a-file.md");
+const ATTACHMENT_OUTSIDE: &str = include_str!("../prompts/parts/attachment-outside.md");
+const ATTACHMENT_REFUSED: &str = include_str!("../prompts/parts/attachment-refused.md");
+const ATTACHMENT_SECRET: &str = include_str!("../prompts/parts/attachment-secret.md");
+const BLOCKING_CYCLE: &str = include_str!("../prompts/parts/blocking-cycle.md");
+const DUPLICATE_ID: &str = include_str!("../prompts/parts/duplicate-id.md");
+const HELD_CREDENTIAL: &str = include_str!("../prompts/parts/held-credential.md");
+const NO_TYPES: &str = include_str!("../prompts/parts/no-types.md");
+const PARENT_NOT_AN_ISSUE: &str = include_str!("../prompts/parts/parent-not-an-issue.md");
+const PUSHED_OVER: &str = include_str!("../prompts/parts/pushed-over.md");
+const PUSHED_SECRET: &str = include_str!("../prompts/parts/pushed-secret.md");
+const PUSHED_SECRET_FOUND: &str = include_str!("../prompts/parts/pushed-secret-found.md");
+const UNKNOWN_BLOCKER: &str = include_str!("../prompts/parts/unknown-blocker.md");
+const UNKNOWN_PARENT: &str = include_str!("../prompts/parts/unknown-parent.md");
+const UNKNOWN_THREAD: &str = include_str!("../prompts/parts/unknown-thread.md");
+const UNKNOWN_TYPE: &str = include_str!("../prompts/parts/unknown-type.md");
 const SCORER: &str = include_str!("../prompts/scorer.md");
 
 /// The scorer's result schema.
@@ -215,6 +181,90 @@ pub fn result_error(reasons: &[String]) -> String {
 /// `prompts/follow-ups/usage-limit-reset.md`.
 pub fn usage_limit_reset() -> String {
     USAGE_LIMIT_RESET.to_string()
+}
+
+/// `values` each in backticks, joined by ", ".
+fn coded<S: AsRef<str>>(values: &[S]) -> String {
+    values
+        .iter()
+        .map(|value| format!("`{}`", value.as_ref()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `reason`, in the words of its part.
+pub fn reason(reason: &Reason) -> String {
+    match reason {
+        Reason::DuplicateId { id } => part(DUPLICATE_ID, &[("id", id)]),
+        Reason::ParentNotAnIssue { id } => part(PARENT_NOT_AN_ISSUE, &[("id", id)]),
+        Reason::UnknownParent { id } => part(UNKNOWN_PARENT, &[("id", id)]),
+        Reason::UnknownBlocker { id } => part(UNKNOWN_BLOCKER, &[("id", id)]),
+        Reason::BlockingCycle { ids } => part(BLOCKING_CYCLE, &[("ids", &coded(ids))]),
+        Reason::UnknownType { issue_type, types } => part(
+            UNKNOWN_TYPE,
+            &[("type", issue_type), ("types", &coded(types))],
+        ),
+        Reason::NoTypes { issue_type } => part(NO_TYPES, &[("type", issue_type)]),
+        Reason::UnknownThread { thread } => part(UNKNOWN_THREAD, &[("thread", thread)]),
+        Reason::HeldCredential(held) => part(
+            HELD_CREDENTIAL,
+            &[
+                ("commit", &held.commit),
+                ("variable", &held.variable),
+                ("file", &held.file),
+            ],
+        ),
+        Reason::PushedOver { commits } => part(PUSHED_OVER, &[("commits", &coded(commits))]),
+        Reason::PushedSecret(secrets) => {
+            let found: Vec<String> = secrets
+                .iter()
+                .map(|secret| {
+                    part(
+                        PUSHED_SECRET_FOUND,
+                        &[
+                            ("kind", &secret.kind),
+                            ("commit", &secret.commit),
+                            ("path", &secret.path),
+                        ],
+                    )
+                })
+                .collect();
+            part(PUSHED_SECRET, &[("secrets", &found.join("; "))])
+        }
+        Reason::Attachment(refusal) => attachment(refusal),
+        Reason::AttachmentRefused { file, reason } => {
+            part(ATTACHMENT_REFUSED, &[("file", file), ("reason", reason)])
+        }
+    }
+}
+
+/// The reason for `refusal` of a reference to an attachment.
+fn attachment(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::Reference(BadReference::InvalidUrl { reference }) => {
+            part(ATTACHMENT_INVALID_URL, &[("file", reference)])
+        }
+        Refusal::Reference(BadReference::Outside { reference }) => {
+            part(ATTACHMENT_OUTSIDE, &[("file", reference)])
+        }
+        Refusal::Reference(BadReference::NotAFile { reference }) => {
+            part(ATTACHMENT_NOT_A_FILE, &[("file", reference)])
+        }
+        Refusal::Reference(BadReference::Kind { reference }) => part(
+            ATTACHMENT_KIND,
+            &[
+                ("file", reference),
+                ("kinds", &extensions(crate::attachments::attachable())),
+            ],
+        ),
+        Refusal::Secret {
+            variable,
+            reference,
+        } => part(
+            ATTACHMENT_SECRET,
+            &[("file", reference), ("variable", variable)],
+        ),
+    }
 }
 
 /// The reasons a result cannot be used, for `error`: a part for a missing
