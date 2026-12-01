@@ -92,6 +92,8 @@ pub struct Repository {
     pub unreadable_by: Vec<&'static str>,
     /// The labels the repository has before Linewright starts.
     pub labels: Vec<label::Label>,
+    /// The pipeline file on its default branch, if it has one.
+    pub pipeline: Option<&'static str>,
 }
 
 impl Repository {
@@ -119,9 +121,13 @@ impl Default for Repository {
             allowed_merge_methods: MergeMethods::all(),
             unreadable_by: vec![],
             labels: vec![],
+            pipeline: Some(IDLE_PIPELINE),
         }
     }
 }
+
+/// A pipeline file that Linewright can use, which starts no run.
+pub const IDLE_PIPELINE: &str = "workers: {}\non: []\nstages: {}\n";
 
 /// An empty local store at `root` of `REPO`, with `repository`'s settings.
 pub async fn local_store(
@@ -157,6 +163,10 @@ pub async fn config(work_dir: &Path) -> FactoryConfig {
 
 fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
     FactoryConfig {
+        max_runs: 4,
+        require_label: None,
+        operator_env: crate::session_env::SessionEnv::default(),
+        linewright_env: crate::run::LinewrightEnv::default(),
         max_trials: 1,
         result_retries: 1,
         bash: bash(),
@@ -217,17 +227,18 @@ impl World {
         let clock = Arc::new(FakeClock::new());
         let store =
             Arc::new(local_store(&dir.path().join("store"), &repository, clock.clone()).await);
+        let mut files = vec![
+            ("README.md", "# Widgets\n"),
+            ("docs/spec.md", "# Spec\n\nWidgets exist.\n"),
+            ("src/widgets.txt", "widget\n"),
+        ];
+        files.extend(
+            repository
+                .pipeline
+                .map(|pipeline| (".linewright/pipeline.yaml", pipeline)),
+        );
         store
-            .commit(
-                "maintainer",
-                "main",
-                &[
-                    ("README.md", "# Widgets\n"),
-                    ("docs/spec.md", "# Spec\n\nWidgets exist.\n"),
-                    ("src/widgets.txt", "widget\n"),
-                ],
-                "Start",
-            )
+            .commit("maintainer", "main", &files, "Start")
             .await
             .unwrap();
         for token in repository.unreadable_by {

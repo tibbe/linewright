@@ -88,6 +88,9 @@ impl Files {
 #[derive(Clone)]
 pub struct Contract {
     outcomes: BTreeSet<Outcome>,
+    /// The outcomes in the order of the schema's shapes, each with the
+    /// index in `oneOf` of its shape, `None` for the root.
+    shapes: Vec<(Outcome, Option<usize>)>,
     validator: Arc<Validator>,
     harness_schema: Arc<Value>,
 }
@@ -96,6 +99,13 @@ impl Contract {
     /// The outcomes that its schema allows.
     pub fn outcomes(&self) -> &BTreeSet<Outcome> {
         &self.outcomes
+    }
+
+    /// The outcomes in the order of the schema's shapes, each with the
+    /// index in the schema's `oneOf` of its shape: `None` for a schema of
+    /// one shape, at its root.
+    pub fn shapes(&self) -> &[(Outcome, Option<usize>)] {
+        &self.shapes
     }
 
     /// The validator of the stage's schema with the definition of each key
@@ -299,6 +309,11 @@ fn contract(
             .outcomes()
             .into_iter()
             .map(|outcome| Outcome(outcome.to_string()))
+            .collect(),
+        shapes: schema
+            .shape_of_outcomes()
+            .into_iter()
+            .map(|(outcome, index)| (Outcome(outcome.to_string()), index))
             .collect(),
         validator: Arc::new(validator),
         harness_schema: Arc::new(harness_schema),

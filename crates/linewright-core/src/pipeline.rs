@@ -106,6 +106,61 @@ impl Pipeline {
         &self.on
     }
 
+    /// The labels that the file names: those that its actions add or remove,
+    /// and those of its entries' `labels` filters, each once, in order.
+    pub fn labels(&self) -> Vec<String> {
+        let mut labels: Vec<String> = Vec::new();
+        let mut name = |label: &String| {
+            if !labels.contains(label) {
+                labels.push(label.clone());
+            }
+        };
+        let mut follows: Vec<&Follow> = Vec::new();
+        for entry in &self.on {
+            if let Starter::Events(filters) = &entry.starter {
+                for filter in filters.iter() {
+                    if let EventFilter::WorkitemLabeled {
+                        labels: Some(given),
+                    }
+                    | EventFilter::WorkitemAssigned {
+                        labels: Some(given),
+                    }
+                    | EventFilter::WorkitemCommented {
+                        labels: Some(given),
+                    } = filter
+                    {
+                        given.iter().for_each(&mut name);
+                    }
+                }
+            }
+            follows.push(&entry.follow);
+        }
+        for (_, stage) in self.stages.iter() {
+            match stage {
+                Stage::Agent(agent) => follows.extend(agent.next.iter().map(|(_, f)| f)),
+                Stage::Wait(wait) => follows.extend(wait.next.iter().map(|(_, f)| f)),
+                Stage::Loop(stage) => {
+                    for (_, inner) in stage.stages.iter() {
+                        match inner {
+                            Inner::Agent(agent) => {
+                                follows.extend(agent.next.iter().map(|(_, f)| f));
+                            }
+                            Inner::Wait(wait) => follows.extend(wait.next.iter().map(|(_, f)| f)),
+                        }
+                    }
+                }
+            }
+        }
+        for follow in follows {
+            for action in &follow.actions {
+                if let Action::LabelAdd(given) | Action::LabelRemove(given) = action {
+                    given.iter().for_each(&mut name);
+                }
+            }
+        }
+        labels
+    }
+
     /// The stages outside a loop, in the file's order.
     pub fn stages(&self) -> &Stages<Stage> {
         &self.stages

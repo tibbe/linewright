@@ -152,6 +152,15 @@ impl SessionSpend {
         }
     }
 
+    /// A session that goes on from what its earlier turns spent, `so_far`,
+    /// `None` where one of them gave no figures.
+    pub fn resumed(so_far: Option<Figures>) -> SessionSpend {
+        SessionSpend {
+            so_far,
+            in_flight: false,
+        }
+    }
+
     pub fn turn_started(&mut self) {
         self.in_flight = true;
     }

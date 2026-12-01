@@ -52,6 +52,12 @@ pub struct RunState {
 }
 
 impl RunState {
+    /// What the run holds: its item and its pull request, each once.
+    pub fn held(&self) -> impl Iterator<Item = Number> + use<> {
+        let pull = self.pull.filter(|pull| Some(*pull) != self.item);
+        self.item.into_iter().chain(pull)
+    }
+
     /// Whether the run is in flight at a wait.
     pub fn waiting(&self) -> bool {
         matches!(self.at, At::Waiting { .. })

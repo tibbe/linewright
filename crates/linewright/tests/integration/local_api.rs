@@ -964,7 +964,7 @@ async fn the_api_streams_a_transcript_as_events_that_a_reader_resumes_by_event_i
 
 #[test_log::test(tokio::test)]
 async fn logs_reads_the_records_when_serve_hangs_up_unanswered_as_it_stops() {
-    let (agent, answering, runtime_dir) = triage_under_way().await;
+    let (agent, answering, runtime_dir) = Box::pin(triage_under_way()).await;
     let served = answering.lw(&["logs", "1"]).await.stdout;
     let stopped = stops_as_asked(
         runtime_dir.path(),
@@ -988,7 +988,7 @@ async fn logs_reads_the_records_when_serve_hangs_up_unanswered_as_it_stops() {
 
 #[test_log::test(tokio::test)]
 async fn logs_follow_carries_on_from_the_records_when_serve_hangs_up_unanswered_as_it_stops() {
-    let (agent, answering, runtime_dir) = triage_under_way().await;
+    let (agent, answering, runtime_dir) = Box::pin(triage_under_way()).await;
     let the_request_to_follow = 2;
     let stopped = stops_as_asked(
         runtime_dir.path(),
@@ -1007,7 +1007,7 @@ async fn logs_follow_carries_on_from_the_records_when_serve_hangs_up_unanswered_
 
 #[test_log::test(tokio::test)]
 async fn logs_follow_carries_on_from_the_records_when_serve_hangs_up_part_way_as_it_stops() {
-    let (agent, answering, runtime_dir) = triage_under_way().await;
+    let (agent, answering, runtime_dir) = Box::pin(triage_under_way()).await;
     let stopping = CancellationToken::new();
     let stopped = stops_as_asked(
         runtime_dir.path(),

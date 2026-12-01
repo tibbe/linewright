@@ -1,0 +1,430 @@
+//! The repository's pipeline, run: an event that an entry of `on` fits
+//! starts a run, which goes through its agent stages and their actions to
+//! its end.
+
+use std::path::Path;
+use std::process::Command;
+
+use chrono::TimeDelta;
+use linewright_core::database::Database;
+use linewright_core::domain::{Login, Number};
+use linewright_core::harness::{Purpose, SessionError, SessionRef};
+use linewright_core::runs::{Outcome, Output, RunId, Runs};
+use linewright_core::testing::*;
+use serde_json::json;
+
+/// A pipeline of one worker, `builder`, whose `design` stage comments and
+/// files issues and leads to `implement`, which pushes and opens a pull
+/// request. An issue labeled `ready-for-agent` starts it.
+const PIPELINE: &str = "\
+workers:
+  builder: {}
+on:
+  - event: workitem.labeled
+    labels: [ready-for-agent]
+    then: design
+stages:
+  design:
+    worker: builder
+    prompt: prompts/design.md
+    result: results/design.schema.json
+    next:
+      designed:
+        do:
+          - comment
+          - workitem.create
+        then: implement
+  implement:
+    worker: builder
+    prompt: prompts/implement.md
+    result: results/implement.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.create: { draft: true }
+";
+
+const DESIGN_SCHEMA: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "outcome": { "const": "designed" },
+    "comment": { "description": "The design." },
+    "issues": { "description": "The tickets, if the work is cut." }
+  },
+  "required": ["outcome", "comment"]
+}
+"#;
+
+const IMPLEMENT_SCHEMA: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "outcome": { "const": "done" },
+    "pull_request": { "description": "The pull request to open." }
+  },
+  "required": ["outcome", "pull_request"]
+}
+"#;
+
+const DESIGN_PROMPT: &str = "Design the item.\n\n{{facts}}\n\n{{item}}\n\n{{event}}\n";
+const IMPLEMENT_PROMPT: &str = "Build what you designed.\n\n{{item}}\n";
+
+/// Commits the pipeline's files to `main`, with `pipeline` as its file.
+async fn commit_pipeline(world: &World, pipeline: &str) {
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/pipeline.yaml", pipeline),
+                (".linewright/prompts/design.md", DESIGN_PROMPT),
+                (".linewright/prompts/implement.md", IMPLEMENT_PROMPT),
+                (".linewright/results/design.schema.json", DESIGN_SCHEMA),
+                (
+                    ".linewright/results/implement.schema.json",
+                    IMPLEMENT_SCHEMA,
+                ),
+            ],
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+}
+
+/// A world whose repository holds the pipeline, seen once.
+async fn with_the_pipeline() -> World {
+    let mut world = World::new().await;
+    commit_pipeline(&world, PIPELINE).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+}
+
+/// Opens an issue that asks for the pipeline's work.
+fn ask_for_work(world: &World) -> Number {
+    world.store.open_issue(
+        "alice",
+        "Export the report",
+        "It fails.",
+        &["ready-for-agent"],
+    )
+}
+
+fn designed() -> serde_json::Value {
+    json!({
+        "outcome": "designed",
+        "comment": "Stream the report.",
+        "issues": [
+            { "id": "stream", "title": "Stream the report", "body": "Write it as it goes." },
+            { "id": "export", "title": "Export it", "body": "Then export.", "blocked_by": ["stream"] }
+        ]
+    })
+}
+
+/// Commits a change in the session's clone at `dir`.
+fn commit_in(dir: &Path) {
+    std::fs::write(dir.join("src/report.txt"), "streamed\n").unwrap();
+    for args in [
+        &["add", "-A"][..],
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "Stream the report",
+        ],
+    ] {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+}
+
+/// Has the stages design and build as asked.
+fn scripted_to_build(world: &World) {
+    world.harness.on_stage("design", |_| Ok(designed().into()));
+    world.harness.on_stage("implement", |call| {
+        commit_in(&call.spec.dir);
+        Ok(json!({
+            "outcome": "done",
+            "pull_request": { "title": "Stream the report", "body": "It streams." }
+        })
+        .into())
+    });
+}
+
+async fn runs_of(world: &World) -> Runs {
+    Runs::new(Database::open(&world.work_dir).await.unwrap())
+}
+
+fn run(n: u64) -> RunId {
+    RunId::new(n).unwrap()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull_request() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let issue = ask_for_work(&world);
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns.iter().map(|t| t.purpose.clone()).collect::<Vec<_>>(),
+        [
+            Purpose::Stage("design".into()),
+            Purpose::Stage("implement".into())
+        ]
+    );
+    assert_eq!(turns[0].from, None, "the first stage starts the session");
+    let Some(SessionRef::Id(_)) = &turns[1].from else {
+        panic!("the second stage resumes the session: {:?}", turns[1].from);
+    };
+    assert!(
+        turns[0].prompt.starts_with("Design the item."),
+        "{}",
+        turns[0].prompt
+    );
+    assert!(
+        turns[0].prompt.contains("\"event\": \"workitem.labeled\""),
+        "{}",
+        turns[0].prompt
+    );
+    assert!(
+        turns[0].prompt.contains("\"title\": \"Export the report\""),
+        "{}",
+        turns[0].prompt
+    );
+    assert!(
+        turns[1].prompt.contains("Stream the report."),
+        "the later stage reads the item as it is then, with the design's comment: {}",
+        turns[1].prompt
+    );
+    assert_eq!(
+        turns[0].result_schema["required"],
+        json!(["outcome", "comment"]),
+        "the stage's schema goes to the harness"
+    );
+
+    let runs = runs_of(&world).await;
+    let recorded = runs.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    let stages: Vec<(&str, Option<&str>)> = recorded
+        .stages
+        .iter()
+        .map(|s| (s.stage.as_str(), s.outcome.as_deref()))
+        .collect();
+    assert_eq!(
+        stages,
+        [("design", Some("designed")), ("implement", Some("done"))]
+    );
+    let [pull] = world.store.pulls()[..] else {
+        panic!("one pull request: {:?}", world.store.pulls());
+    };
+    let filed: Vec<Output> = recorded.stages[0].outputs.clone();
+    assert_eq!(filed.len(), 2, "{filed:?}");
+    assert_eq!(recorded.stages[1].outputs, [Output::PullRequest(pull.0)]);
+    let sessions = &recorded.sessions;
+    assert_eq!(
+        sessions.len(),
+        1,
+        "one session for the worker: {sessions:?}"
+    );
+    assert_eq!(sessions[0].worker.as_deref(), Some("builder"));
+
+    let journal: Vec<String> = runs
+        .actions(run(1))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|action| action.intent["write"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        journal,
+        ["comment", "file-issue", "file-issue", "push", "open-pull"],
+        "the actions in the order of `do`, each write once"
+    );
+
+    let issue_now = world.issue(issue);
+    assert_eq!(last_comment(&issue_now), "Stream the report.");
+    assert!(
+        !issue_now.assignees.contains(&Login::new(LINEWRIGHT)),
+        "Linewright lets go of the item once the run ends"
+    );
+    let read = world.store.pull_read(pull).await;
+    assert_eq!(read.head_ref, "linewright/1-export-the-report");
+    assert!(read.body.contains("It streams."), "{}", read.body);
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn an_event_on_an_item_that_a_working_run_holds_waits_and_starts_its_run_when_that_one_ends()
+{
+    let mut world = with_the_pipeline().await;
+    let (mut gate, post) = gate();
+    let post = std::sync::Arc::new(post);
+    let first_design = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    world.harness.on_stage("design", move |_| {
+        if first_design.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            post.wait();
+        }
+        Ok(designed().into())
+    });
+    world.harness.on_stage("implement", |call| {
+        commit_in(&call.spec.dir);
+        Ok(json!({
+            "outcome": "done",
+            "pull_request": { "title": "Stream the report", "body": "It streams." }
+        })
+        .into())
+    });
+    let issue = ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.unlabel_as(issue, "ready-for-agent").unwrap();
+    world
+        .store
+        .label_as("alice", issue, "ready-for-agent")
+        .unwrap();
+
+    world.factory.cycle().await.unwrap();
+
+    let runs = runs_of(&world).await;
+    assert!(
+        runs.get(run(2)).await.unwrap().is_none(),
+        "the event waits while the first run works"
+    );
+
+    gate.release();
+    world.factory.settle().await;
+
+    let first = runs.get(run(1)).await.unwrap().unwrap();
+    let second = runs.get(run(2)).await.unwrap().unwrap();
+    assert_eq!(first.outcome(), Outcome::Done);
+    assert_eq!(second.outcome(), Outcome::Done);
+    assert_eq!(second.item, Some(issue));
+    assert!(
+        second.started_at >= first.state.ended_at().unwrap(),
+        "the second run starts once the first ends"
+    );
+    assert_eq!(
+        second.branch.as_deref(),
+        Some("linewright/1-export-the-report"),
+        "a later run on the issue goes on from its branch"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_item() {
+    let mut world = with_the_pipeline().await;
+    world
+        .harness
+        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    let issue = ask_for_work(&world);
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(turns.len(), 2, "the result goes back once: {turns:?}");
+    assert_eq!(
+        turns[1].prompt,
+        "Your final message could not be used: \"comment\" is a required property\n\nAnswer again with only the result JSON object.\n"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Failed);
+    let reason = "its result was not accepted: \"comment\" is a required property";
+    assert_eq!(recorded.state.reason(), Some(reason));
+    let issue_now = world.issue(issue);
+    assert_eq!(
+        last_comment(&issue_now),
+        format!("The run failed: {reason}.")
+    );
+    assert!(
+        labels(&issue_now).contains(&"ready-for-human"),
+        "{:?}",
+        labels(&issue_now)
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_that_times_out_fails_the_run_with_the_timeouts_comment_and_the_logs_tail() {
+    let mut world = with_the_pipeline().await;
+    world.harness.on_stage("design", |_| {
+        Err(SessionError::TimedOut {
+            log_tail: "running the tests\nstill running".into(),
+        })
+    });
+    let issue = ask_for_work(&world);
+
+    world.poll().await;
+
+    assert_eq!(
+        last_comment(&world.issue(issue)),
+        "The run failed: it timed out after 30m. The work may need cutting smaller, or \
+         `session-timeout` may need to be longer.\n\nThe end of the session's log:\n\n```\n\
+         running the tests\nstill running\n```"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Failed);
+}
+
+#[test_log::test(tokio::test)]
+async fn files_with_a_problem_leave_runs_on_the_last_good_files_and_status_names_the_problem() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    commit_pipeline(&world, &format!("{PIPELINE}    extra: true\n")).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(
+        recorded.outcome(),
+        Outcome::Done,
+        "the last good files ran it"
+    );
+    let view = view_served(world).await;
+    let unusable: Vec<String> = view
+        .unusable
+        .iter()
+        .map(|file| format!("{}: {}", file.path, file.error))
+        .collect();
+    assert_eq!(
+        unusable,
+        [
+            ".linewright/pipeline.yaml: the stage `implement` has the key `extra`: an agent \
+          stage's keys are `worker`, `prompt`, `result` and `next`"
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_repository_that_never_had_files_that_linewright_can_use_starts_no_run() {
+    let mut world = World::with_repository(
+        Repository {
+            pipeline: None,
+            ..Repository::default()
+        },
+        |_| {},
+    )
+    .await;
+    scripted_to_build(&world);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    assert_eq!(world.harness.turns(), []);
+    assert_eq!(runs_of(&world).await.read().await.unwrap(), []);
+}

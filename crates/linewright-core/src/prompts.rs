@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::attachments::{BadReference, Refusal};
 use crate::domain::{self, MergeMethod};
 use crate::results::{Mismatch, ParseError};
+use crate::store::json::{self, EventJson, ItemJson};
 use crate::store::operations::Reason;
 use crate::trial::scorer::TrialCopy;
 
@@ -168,6 +169,19 @@ pub fn scorer(facts: &Facts, target: &str, criteria: &str, trial: &TrialCopy) ->
             ("target", target),
             ("criteria", criteria.trim_end()),
             ("trial", trial.trim_end()),
+        ],
+    )
+}
+
+/// A repository's prompt `text`, with `{{facts}}` filled from `facts`, and
+/// `{{item}}` and `{{event}}` with `item` and `event` as their JSON.
+pub fn stage(text: &str, facts: &Facts, item: &ItemJson, event: &EventJson) -> String {
+    fill(
+        text,
+        &[
+            ("facts", self::facts(facts).trim_end()),
+            ("item", &json::render(item)),
+            ("event", &json::render(event)),
         ],
     )
 }
