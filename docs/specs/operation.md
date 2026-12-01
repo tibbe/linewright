@@ -46,7 +46,9 @@ The command is `lw`.
 | `runs [N]`            | list the runs (see [`lw runs`](runs.md#lw-runs))                         |
 | `logs N`              | show a run's transcript (see [`lw logs`](runs.md#lw-logs))               |
 | `export ID DIR`       | write run ID as plain files (see [`lw export`](runs.md#lw-export))       |
-| `automation run NAME` | ask `serve` to run one automation now (see [Automations](automations.md)) |
+| `resume ID`           | resume the failed run ID (see [A failed run](runs.md#a-failed-run))      |
+| `discard ID`          | discard the failed run ID (see [A failed run](runs.md#a-failed-run))     |
+| `validate [DIR]`      | check a pipeline without running it (see [Checking a pipeline](pipeline.md#checking-a-pipeline)) |
 | `capture ID`          | capture run ID as a task in a benchmark (see [Benchmarks](benchmarks.md))    |
 | `benchmarks`, `benchmark`, `benchmark-run` | work with benchmarks and benchmark runs (see [Benchmarks](benchmarks.md#benchmarks-and-benchmark-runs-on-the-command-line)) |
 
@@ -93,10 +95,9 @@ a running Linewright is doing and why, as `serve` itself sees it.
 order:
 
 1. Linewright itself: the facts in the table below.
-2. Each run in flight: its run ID, item, stage and how long it has run.
-3. Each other open managed item: where it stands and, in one line, what
-   Linewright is waiting for on it.
-4. The automations, as [Automations](automations.md) describes.
+2. Each run in flight: its run ID, item and stage, whether it is working or
+   waiting, and how long it has run.
+3. Each item that needs a person, and why, in one line ([Board](board.md)).
 
 | Fact about Linewright                          | Shown                  |
 | ---------------------------------------------- | ---------------------- |
@@ -107,10 +108,37 @@ order:
 | a file of the repository's Linewright cannot use, and its error ([Linewright's files](repository.md#linewrights-files)) | while there is one |
 | the drain, since when, and its deadline if set | while one is under way |
 | the environment: the commit it was built from and when, a build in progress and since when, and the latest build if it failed, with when ([Environment](sessions.md#environment)) | with a setup command |
-| the runs in flight out of `max-runs`           | always                 |
+| the working runs out of `max-runs`             | always                 |
 | the trials and scorers of benchmark runs in flight out of `max-trials` | while there are any |
 | the time of the last webhook delivery accepted | with webhooks on       |
 | the webhook deliveries refused since `serve` started | with webhooks on |
+
+Each fact has its text in `status`, one line, and its label and value on
+[Server](#server). TIME is a time as [Output](#output) writes it, and
+DURATION a duration. A line of `status` that shows a problem is red on a
+terminal, and one that shows a hold is yellow.
+
+| Fact | In `status` | On Server: label, then value |
+| --- | --- | --- |
+| since when `serve` has run | "serving since: TIME" | "Started", TIME |
+| the last poll and the next | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" | "Polls", "last TIME, next TIME", with "none yet" for "last TIME" and "due now" for "next TIME" where there is none |
+| the polls failed | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more | "Failed polls", "1, TIME: ERROR" for one, "N, the first TIME, the last TIME: ERROR" for more |
+| the usage limit | "usage limit: in force until TIME", or "usage limit: in force" with no reset time known | "Usage limit", "in force until TIME", or "in force" |
+| a file that Linewright cannot use | "repository file Linewright cannot use: FILE: PROBLEM" | "Repository file", "FILE: PROBLEM", FILE in code font ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)) |
+| the drain | "drain: under way since TIME", then "; deadline TIME" if set | "Drain", "started TIME", then ", deadline TIME" if set |
+| the environment | "environment: built from COMMIT TIME", or "environment: none yet", then "environment build: in progress since TIME" and "environment build: the latest failed TIME" while they hold | "Environment", a line "built from COMMIT TIME" or "none yet", then "building since TIME" and "the latest build failed TIME" while they hold, then the builds as [`lw environment`](sessions.md#lw-environment) shows them |
+| the working runs | "working runs: N of M" | "Working runs", "N of M" |
+| the trials and scorers in flight | "trials and scorers of benchmark runs in flight: N of M" | "Trials and scorers of benchmark runs in flight", "N of M" |
+| the last webhook delivery accepted | "last webhook delivery accepted: TIME", or "last webhook delivery accepted: none yet" | "Last webhook delivery accepted", TIME, or "none yet" |
+| the webhook deliveries refused | "webhook deliveries refused: N" | "Webhook deliveries refused", N |
+
+COMMIT is the first 12 characters of the commit's ID, in code font.
+
+The lines after the facts are one for each run in flight, as
+[`lw runs`](runs.md#lw-runs) writes a run, and one for each item that needs a
+person: "#N: needs a person, its last run failed — TITLE" for an item whose
+last run failed, and "#N: needs a person, it has the label `ready-for-human` —
+TITLE" for any other. The three parts are apart by an empty line.
 
 ## Output
 
@@ -118,6 +146,8 @@ The commands print text whether or not their output is a terminal: one fact
 per line as `label: value`, items as `#N`, runs by run ID, and colour only on
 a terminal.
 
+- **Times and durations.** A time is written as "2026-10-14 12:00:00 UTC".
+  A duration is written as under [Times](design_system.md#times).
 - **Cut lists.** A list cut to a limit ends with a line saying how many
   entries it left out and how to show them.
 - **`--json`.** It prints the same answer as JSON; `logs --json` prints one
@@ -142,8 +172,8 @@ once.
 
 | State    | Event                                    | Next     | Effect                                                                              |
 | -------- | ---------------------------------------- | -------- | ----------------------------------------------------------------------------------- |
-| serving  | SIGTERM, SIGINT (Ctrl-C) or `drain`      | draining | holds runs and claims as under [Holds](runs.md#holds); exits once no run is in flight |
-| serving  | SIGQUIT                                  | stopping | cancels the runs in flight once the action in progress is done ([Runs](runs.md)); exits once they end |
+| serving  | SIGTERM, SIGINT (Ctrl-C) or `drain`      | draining | holds runs as under [Holds](runs.md#holds); exits once no run is working |
+| serving  | SIGQUIT                                  | stopping | ends the session of each working run, once the action in progress is done; the runs stay in flight and go on at the next start ([Ending](runs.md#ending)); exits once the sessions have ended |
 | draining | `drain`                                  | draining | nothing more                                                                        |
 | draining | SIGTERM, SIGINT, SIGQUIT or the deadline | stopping | as from serving                                                                     |
 | stopping | `drain`                                  | stopping | nothing more                                                                        |
@@ -151,13 +181,13 @@ once.
 
 - **Logging a signal.** `serve` logs the way a signal takes and that the
   next signal takes the next one.
-- **Exiting.** Once its runs have ended, Linewright waits however long for
-  what is left before it exits, such as the removal of their clones
-  ([Stages](runs.md#stages)).
+- **Exiting.** Once no run is working, Linewright waits however long for
+  what is left before it exits, such as the removal of a clone
+  ([Where a run works](runs.md#where-a-run-works)).
 - **Logging the waits.** Linewright logs each thing it waits for before it
   exits as the wait begins, and how long it took as it ends.
 - **Draining.** All else `serve` does goes on until it exits, polls and
-  deliveries included, and it waits for every run in flight however long,
+  deliveries included, and it waits for every working run however long,
   one waiting out the usage limit included.
 - **Exit status.** 0 after a drain or a stop; 128 plus the signal's number
   after an exit at once.
@@ -174,12 +204,15 @@ once.
 
 ## Configuration
 
-Every setting is a key in the operator's YAML config file (`--config`, default
-`linewright.yaml` in the working directory); some are also keys in the
+Every setting is a key in the operator's config file, in YAML 1.2 (`--config`,
+default `linewright.yaml` in the working directory); some are also keys in the
 repository's file ([The repository's file](#the-repositorys-file)). Each place a
 setting is set is a layer, highest first: flag, environment variable, the
 repository's file, the operator's file, default. In a trial, a configuration
-overrides them all ([Configurations](benchmarks.md#configurations)).
+overrides them all ([Configurations](benchmarks.md#configurations)). For
+`session-env` and `session-pass-env`, the repository's file is no layer: the
+repository's value is a setting apart from the operator's
+([Session settings](#session-settings)).
 
 | setting                                      | default                                     |
 | -------------------------------------------- | ------------------------------------------- |
@@ -193,17 +226,14 @@ overrides them all ([Configurations](benchmarks.md#configurations)).
 | `github-client-id`                           | none: no sign-in with GitHub                |
 | `github-signup-orgs` (organizations, `org/team` for a team) | none: no identity meets the rule |
 | `manager` (`google:EMAIL`, `github:LOGIN`)   | none                                        |
-| `spec-glob`                                  | `docs/**/*.md`                              |
-| `spec-lookback`                              | 7d                                          |
 | `done-window`                                | 7d                                          |
 | `max-runs`                                   | 4                                           |
 | `max-trials`                                | 1                                           |
 | `work-dir`                                   | `linewright/` under the user's data directory |
 | `model`                                      | required, for `serve`                       |
 | `effort` (`low`, `medium`, `high`, `xhigh`, `max`) | medium                                |
-| `briefs` (the operator's layer, [Briefs](#briefs)) | none |
-| `session-env` (variables' values)            | none                                        |
-| `session-pass-env` (variable names)          | none                                        |
+| `session-env` (variables' values, set in every session) | none                             |
+| `session-pass-env` (the names of the variables that a session may be given) | none         |
 | `secrets` (variable names)                   | none                                        |
 | `session-timeout`                            | 6h                                          |
 | `setup.command` ([Environment](sessions.md#environment)) | none                            |
@@ -211,11 +241,9 @@ overrides them all ([Configurations](benchmarks.md#configurations)).
 | `setup.timeout`                              | 60m                                         |
 | `maintenance` (a command, [Maintenance](runs.md#maintenance)) | none                       |
 | `result-retries`                             | 1                                           |
-| `ci-grace`                                   | 5m                                          |
-| `ci-timeout`                                 | 6h                                          |
-| `ci-attempts`                                | 2                                           |
+| `scorer` (the session settings of a scorer, [Session settings](#session-settings)) | none: the whole pipeline's |
+| `ci-grace` ([What a run can wait for](store.md#what-a-run-can-wait-for)) | 2m |
 | `merge-method` (`merge`, `squash`, `rebase`) | from the repository's settings              |
-| `auto-merge`                                 | off                                         |
 | `require-label`                              | none: every issue and pull request          |
 | `log-format` (`text`, `json`)                | `text` on a terminal, `json` otherwise      |
 
@@ -233,11 +261,10 @@ overrides them all ([Configurations](benchmarks.md#configurations)).
   mapping under the part before the dot, such as `setup.command`, which is
   `command` under `setup`. Its flag and environment variable name it with the
   dot as a `-`: `--setup-command` and `LINEWRIGHT_SETUP_COMMAND`.
-- **A stage's mapping.** Its entries are settings, so it is a key only.
 - **No value.** A key with no value, such as `setup:` with nothing under it,
   sets nothing, and so does a config file that holds nothing but comments.
 - **A wrong value.** A setting whose value is not one it takes, such as an
-  `effort` outside its levels or an unknown key in a stage's mapping, is an
+  `effort` outside its levels, is an
   error: at startup in the operator's layers
   ([Startup](repository.md#startup)), and a file with an error in the
   repository's ([Linewright's files](repository.md#linewrights-files)).
@@ -275,57 +302,75 @@ overrides them all ([Configurations](benchmarks.md#configurations)).
   (`2026-10-14`), and a duration as the settings' defaults write one, such as
   `90s`, `30m`, `6h` or `7d`.
 
-## Stage settings
+## Session settings
 
-A stage's sessions take the session settings, `model`, `effort`,
-`session-timeout`, `session-env` and `session-pass-env`, from the
-whole pipeline and from the stage's own mappings, which are layers above every
-whole-pipeline layer ([Configuration](#configuration)).
+The session settings are `model`, `effort`, `session-timeout`, `session-env`
+and `session-pass-env`. A session takes them from its worker
+([Workers](pipeline.md#workers)).
 
-- **The mappings.** In a config file, a stage's settings are the mapping at
-  `stages.NAME`, such as `stages.implement`, with the session settings as its
-  keys. NAME is the stage's name under [Runs](runs.md).
-- **The scorer.** The session of the scorer takes its settings as the sessions
-  of a stage do, from `stages.scorer` ([Scoring](benchmarks.md#scoring)).
+- **A setting that the worker leaves out** is the whole pipeline's: the value
+  that the layers give ([Configuration](#configuration)).
+- **A worker's own value** takes the place of what the layers give. In a
+  trial, the configuration's value takes the place of both
+  ([Configurations](benchmarks.md#configurations)).
+- **The repository's variables.** For `session-env` and `session-pass-env`,
+  the repository's value is the one that the worker, the configuration or
+  `config.yaml` gives, as above. The operator's value, from its layers, is a
+  setting apart:
+  - **Passed.** The operator's `session-pass-env` names the variables of
+    Linewright's environment that a session may be given. The repository's
+    names those that the session is given. Where the repository's names
+    none, the session is given none of them.
+  - **Set.** The operator's `session-env` sets its values in every session.
+    The repository's sets values for other names.
+  - **A name that the operator's does not allow.** A name in the
+    repository's `session-pass-env` that the operator's does not cover, or a
+    name in the repository's `session-env` that the operator's sets, is a
+    wrong value ([Configuration](#configuration)). A name covers itself, and
+    a pattern covers each name and each pattern that starts with its prefix
+    ([Environment variables](sessions.md#environment-variables)).
+- **The scorer.** The session of a scorer is of no worker. It takes the
+  session settings from the mapping at `scorer` in the operator's config
+  file, which has the session settings as its keys, and what that mapping
+  leaves out from the whole pipeline ([Scoring](benchmarks.md#scoring)). The
+  mapping is the operator's: its `session-pass-env` names variables of
+  Linewright's environment as the operator's own does. `scorer` is set only
+  in the operator's config file. A `scorer` that is not a mapping is a wrong
+  value ([Configuration](#configuration)): "`scorer` is VALUE, not a mapping
+  of session settings". A key of it that is not a session setting is one too:
+  "`scorer` has an unknown setting `KEY`: it holds LIST", where LIST is the
+  session settings, each in backticks, joined by ", ".
 
 ## The repository's file
 
 The repository configures the work its agents do in `.linewright/config.yaml`
 on its default branch, the same YAML as the operator's file.
 
-- **Its keys.** The session settings ([Stage settings](#stage-settings))
-  except `session-env` and `session-pass-env`, for the whole pipeline and in
-  a stage's mapping, and the `setup` settings and `maintenance`, for the
-  whole pipeline. Any other key is an error: the rest of the settings are the
-  operator's.
+- **Its keys.** The session settings ([Session settings](#session-settings)),
+  the `setup` settings and `maintenance`, each for the whole pipeline. Any
+  other key is an error: the rest of the settings are the operator's.
+- **Its problems.** A problem in `config.yaml` is a problem of a pipeline's
+  files ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)).
+  Its text is one of these:
+
+  | The file | The problem |
+  | --- | --- |
+  | has a key that is a setting of the operator's | "the setting `KEY` is the operator's: the repository's file holds LIST", where LIST is each key that it takes, as a list, with the session settings first, then `maintenance` and `setup` |
+  | has any other key | "the repository's file has an unknown setting `KEY`: the repository's file holds LIST" |
+  | has `setup` that is not a mapping | "the setting `setup` is VALUE, not a mapping: `setup` is a mapping holding LIST; the command each session starts with is `maintenance`", where LIST is the keys of `setup` |
+  | has a key in `setup` that it does not take | "`setup` has an unknown setting `KEY`: it holds LIST" |
+  | has a setting whose value is not one it takes | "the setting `KEY` is VALUE, not WHAT", where WHAT is "a string, number or boolean", "a mapping of variables' values such as `RUST_LOG: info`", or for a list, what its entries are |
+  | has an entry in a list that is not one it takes | "the setting `KEY` holds ENTRY, not WHAT" |
+  | has a `session-env` entry that is not a string | "the setting `session-env` sets `NAME` to VALUE, not a string" |
+  | has `session-env` that is a list | as for a value that is not a mapping, then "; `session-pass-env` names variables to pass" |
+  | has a `session-pass-env` name that the operator's does not cover | "the setting `session-pass-env` names `NAME`, which the operator's `session-pass-env` does not cover" |
+  | has a `session-env` name that the operator's sets | "the setting `session-env` sets `NAME`, which the operator's `session-env` sets" |
+  | has a duration that is not one | "the setting `KEY` is \"TEXT\": ERROR", where ERROR is the parser's |
+  | has an `effort` that is not a level | "the setting `effort` is \"TEXT\": it is `low`, `medium`, `high`, `xhigh` or `max`" |
+  | has an empty `model` | "the setting `model` is empty: it names a model" |
 - **When it is read, and a file with an error.** As for every file of
   Linewright's in the repository
   ([Linewright's files](repository.md#linewrights-files)).
-
-## Briefs
-
-A session's brief comes in three layers, each a directory laid out as
-Linewright's own `briefs/`: the repository's `.linewright/briefs/`, the
-operator's `briefs` directory and Linewright's own. Each file is taken from the
-first layer that has it. In a trial, a configuration overrides the three
-([Configurations](benchmarks.md#configurations)).
-
-- **What a layer may hold.** A layer may hold any file of Linewright's own
-  briefs, but for the result schemas in `results/`
-  ([Contract](runs.md#contract)): the prompts in `prompts/`, the wording that
-  Linewright fills into them in `parts/` and `outputs/`, and the plugin with
-  its skills in `plugin/`.
-- **Placeholders.** A file's placeholders are fixed: Linewright refuses a file
-  that lacks one or holds one that it doesn't know.
-- **The result contract.** The result's schema decides which result
-  Linewright accepts, whatever a layer's wording of the result contract says.
-- **A file that Linewright cannot use.** A file that a layer may not hold, or
-  that Linewright refuses, hidden files aside, is an error: at startup in the
-  operator's layer ([Startup](repository.md#startup)), and a file with an
-  error in the repository's
-  ([Linewright's files](repository.md#linewrights-files)).
-- **Logged at startup.** Linewright logs which files the operator's layer
-  provides.
 
 ## Secrets
 
@@ -430,17 +475,16 @@ while `public-url` is set. People reach the UI at `public-url`.
 
 ## Out of scope
 
-- Acting from the UI on `serve` or on the work, but for capturing a run and
-  for benchmarks and benchmark runs.
+- Acting from the UI on `serve` or on the work, but for resuming or
+  discarding a failed run, capturing a run, and for benchmarks and benchmark
+  runs.
 - Caps on what the repository's file may set, such as the models it may
   choose.
-- The repository's file naming the variables a stage's sessions get, even
-  from those the operator's `session-pass-env` names.
 - A layer taking away what a lower one sets, such as a variable it passes.
 - A value built from other variables, such as a `PATH` with a directory
   added.
-- The settings the pipeline reads between runs, such as `auto-merge` or
-  `max-runs`, in the repository's file, other than the `setup` settings.
+- The settings that hold for every run, such as `max-runs`, in the
+  repository's file, other than the `setup` settings.
 - How Linewright is released (`docs/releasing.md`).
 - Calling off a drain; the restart it ends in takes the work up again.
 - A setting that bounds every drain; the bound is each request's.

@@ -14,8 +14,8 @@ install the project's private packages.
 2. As an operator, I want to choose what of my environment variables sessions
    get, so that they have the project's tools and credentials, and Linewright's
    own only where I let them.
-3. As an operator, I want each session to start from a clean world, so that
-   its work doesn't depend on what an earlier session or my own setup left
+3. As an operator, I want each run to start from a clean world, so that
+   its work doesn't depend on what an earlier run or my own setup left
    behind.
 4. As an operator, I want sessions running at once kept from each other, so
    that work in parallel doesn't interfere.
@@ -30,9 +30,8 @@ costs its work nothing.
 
 - **Its capabilities.** A shell, the web and GitHub, which its agent is
   trusted to use for its work.
-- **A session's skills and tools.** A session or sub-agent has Linewright's
-  skills in its brief ([Briefs](operation.md#briefs)) and the repository's own
-  skills, and only the tools its
+- **A session's skills and tools.** A session or sub-agent has only the
+  skills that the harness reads from the repository, and only the tools its
   work needs.
 - **Not prevented.** An agent writing to GitHub outside its result is not
   prevented.
@@ -52,11 +51,14 @@ costs its work nothing.
 
 ## Environment variables
 
-A session's environment variables hold only the variables the operator lets
-through and those Linewright sets.
+A session's environment variables hold only the variables that the session
+settings let through ([Session settings](operation.md#session-settings)) and
+those Linewright sets.
 
-- **Passed.** The variables this table or `session-pass-env` names.
-- **Set by the operator.** The values `session-env` sets.
+- **Passed.** The variables this table names, and those that the session
+  settings give the session ([Session settings](operation.md#session-settings)).
+- **Set.** The values that the operator's and the repository's `session-env`
+  set ([Session settings](operation.md#session-settings)).
 - **Set by Linewright.** Linewright sets these:
   - `GH_TOKEN` and `GITHUB_TOKEN`: the session's GitHub token;
   - `TMPDIR`: the session's own temporary directory;
@@ -85,13 +87,14 @@ through and those Linewright sets.
   same name the table or `session-pass-env` passes, and a value `session-env`
   sets replaces a passed one.
 - **Linewright's own.** `session-env` setting a variable Linewright may set
-  itself is an error at startup, but for `GH_CONFIG_DIR`: in a session of a
-  trial or of a scorer, Linewright's value replaces it.
+  itself is a wrong value ([Configuration](operation.md#configuration)), but
+  for `GH_CONFIG_DIR`: in a session of a trial or of a scorer, Linewright's
+  value replaces it.
 - **Set values.** `session-env`'s values are strings, taken as written, such
   as a `$`, which refers to no variable, or an empty string, which sets the
   variable empty.
 - **What environment variables can't hold.** A name or value `session-env` sets
-  that environment variables can't hold is an error at startup, such as an empty
+  that environment variables can't hold is a wrong value, such as an empty
   name, an `=` in a name or a NUL byte in either.
 - **Credentials passed.** The credentials the table passes are those its
   variables hold, where each variable's format puts them:
@@ -103,17 +106,16 @@ through and those Linewright sets.
   | those the harness reads request headers from | each header's value, both whole and, when it opens with a scheme, without it, as in `Authorization: Bearer …` |
 - **Never passed.** `session-pass-env` never passes Linewright's GitHub
   tokens, the webhook secret or the identity providers' client secrets: a
-  pattern skips them, and naming one is an error at startup.
+  pattern skips them, and naming one is a wrong value.
 - **Logged at startup.** At startup Linewright logs the names, never the
   values, of the variables in its environment that sessions are not given,
-  and, for the whole pipeline and for each stage, the names `session-env`
-  sets, a stage's own apart from those it takes from the whole pipeline's.
+  and the names that `session-env` sets for the whole pipeline.
 
 ## Environment
 
-With a setup command, every session's clone starts from the environment: the
+With a setup command, every run's clone starts from the environment: the
 repository made ready for agents' work once, by the setup command, rather than
-in each session, much as a container starts from its image.
+in each run, much as a container starts from its image.
 
 - **The setup command.** `setup.command`
   ([Configuration](operation.md#configuration)), run by `bash` in the root of
@@ -121,14 +123,14 @@ in each session, much as a container starts from its image.
   input, with the whole pipeline's environment variables
   ([Environment variables](#environment-variables)) and a temporary directory
   of its own as `TMPDIR`.
-- **No setup command.** Without one, a session's clone is a plain clone of
-  its branch. An environment built earlier is kept, unused, until a setup
+- **No setup command.** Without one, a run's clone is a plain clone of its
+  branch. An environment built earlier is kept, unused, until a setup
   command is set again.
 - **A build.** Running the setup command is a build of the environment. A
   build succeeds when the command exits with status 0 within
   `setup.timeout`, and fails otherwise. A build is not a run. Processes it
   leaves running end when it ends; only its files are kept.
-- **A session's clone.** A copy of the environment with the session's branch
+- **A run's clone.** A copy of the environment with the run's branch
   checked out in it, sharing the environment's disk space where the filesystem
   allows.
 
@@ -157,7 +159,7 @@ old, or on request, and a build replaces it only by succeeding.
 | building   | `serve` exits                | none       | the build is abandoned                                                                       |
 | rebuilding | `serve` exits                | ready      | the build is abandoned                                                                       |
 
-- **A replaced environment.** A session that has already copied the
+- **A replaced environment.** A run that has already copied the
   environment keeps its copy, and the replaced environment is removed once no
   copy from it is in progress.
 - **Kept.** The environment, the commit and time it was built from and the
@@ -167,14 +169,20 @@ old, or on request, and a build replaces it only by succeeding.
   came while `serve` was down builds once it starts.
 - **`lw environment rebuild`.** It asks `serve` to build, and returns once the
   build ends; `--no-wait` returns once `serve` has taken the request. A
-  request while no build may start, as under a drain or a `config.yaml`
-  Linewright cannot use
-  ([Linewright's files](repository.md#linewrights-files)), is refused, saying
+  request while no build may start, as under a drain, is refused, saying
   why, and is not kept for later. Its output and exit statuses are the
   monitoring commands' ([Output](operation.md#output)): it succeeds when what
   it asked for was done, a build that succeeded or, with `--no-wait`, a
   request `serve` took, and fails otherwise, such as when the build failed or
   there is no setup command.
+- **What `lw environment rebuild` refuses.** It prints the message of the first
+  row that fits, and fails:
+
+  | The request comes | Message |
+  | --- | --- |
+  | where there is no setup command, also where the repository has no files that Linewright can use ([Linewright's files](repository.md#linewrights-files)) | "there is no setup command: set `setup.command` to build the environment" |
+  | while `serve` drains or stops | "`serve` is draining, and a drain starts no build" |
+  | while `serve` is exiting | "`serve` takes no rebuild: it is exiting" |
 
 ### `lw environment`
 
@@ -190,13 +198,21 @@ failed.
   ends when the build ends.
 - **`--json`.** Each build is an object as the maintenance command's is in
   `logs --json`, with the commit it built from.
-- **No setup command.** `environment` says there is none.
+- **A build's lines.** A build starts with "build N: started TIME", then ", from
+  `COMMIT`" where it has a commit. The command's line comes next, "setup:
+  COMMAND → ACCOUNT", and the build's output under it, each line indented by two
+  spaces. ACCOUNT is the command's exit status and how long it ran, as for the
+  maintenance command in a transcript ([Transcripts](runs.md#transcripts)), or
+  "running" while the build runs. Where the build failed, it
+  is red on a terminal.
+- **No setup command.** `environment` says "environment: there is no setup
+  command".
 
 ## Isolation
 
 Linewright keeps sessions running at once from disturbing each other, and a
-session from depending on what an earlier session left behind or on the
-host's user-level setup. Isolation is best effort, of what sessions can
+run from depending on what an earlier run left behind or on the host's
+user-level setup. Isolation is best effort, of what sessions can
 observe of each other, not of where they run: sessions share the host and its
 user, so what a session reaches outside its clone is not isolated.
 

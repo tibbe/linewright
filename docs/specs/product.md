@@ -28,39 +28,38 @@ sessions than one person drives by hand. Driving them costs too: each step
 between a spec change and a PR is a session I start, wait for and relay, so
 work waits for me to be at a keyboard. Customer issues wait the same way:
 someone has to read, classify, verify and brief before an agent can start.
+And the steps that suit my project are not the steps that suit another, and
+they change as I learn what works.
 
 ## Solution
 
-A server that polls GitHub, and optionally receives its webhooks, and drives a
-pipeline of agent sessions from a merged spec change or an issue to a pull
-request that is reviewed, green and ready for a person.
+A server that polls GitHub, and optionally receives its webhooks, and runs the
+pipeline of agent sessions that the repository defines.
 
-- **Spec in, PR out.** A merged spec change or a labeled issue starts the
-  pipeline and a pull request ends it. Between the two the factory runs on
-  its own; when it cannot continue, it hands the item back with a comment
-  that says why.
-- **The spec is how the maintainer steers.** Agents build from the spec,
-  and a spec that needs changing becomes an issue for the maintainer.
-- **Reviewed before a person sees it.** Agent review, the repository's own
-  checks and CI all pass before a PR is marked ready.
-- **The work shows in GitHub.** The state of the work lives in GitHub, kept
-  as a person would keep it, so that people work in the repository together
-  with the factory.
-- **Labels say what an issue needs; assignees say who is working on it.**
-  Linewright joins in as a teammate would: it claims an issue that needs
-  what it can do, works an item only while it is assigned, and lets go when
-  the item needs something it cannot do.
-- **Each stage is a fresh agent session with a brief**, and work is cut so
-  that every session stays in its smart zone, the part of its context window
-  where it still works at full quality.
+- **Specs and issues in, pull requests out.** Something that happens in the
+  repository, such as a merged spec change, a label on an issue or a time of
+  a schedule, starts a run of the pipeline. From there the factory runs on
+  its own, and when a run fails, Linewright says why on the item.
+- **The repository defines its pipeline.** The stages that work goes
+  through, what follows each of them and what starts work are one file in
+  the repository ([Pipeline](pipeline.md)). Linewright comes with a pipeline
+  to start from, which takes work from a merged spec change or an issue to a
+  pull request that is reviewed, green and ready for a person.
+- **Agents judge, the pipeline decides, Linewright writes.** An agent says
+  what it concluded, in a result of a known shape, and the pipeline says
+  what follows. Linewright makes the writes that a result asks for, from a
+  fixed set of operations ([Store](store.md)).
+- **People work with it in GitHub.** Work starts from what people already do
+  there, and stops when they close an item or unassign Linewright. An item
+  that Linewright works on is assigned to it.
+- **Linewright keeps the record.** Where each run is, what it did and why it
+  failed is in Linewright's own record. A run that failed can be resumed
+  ([Runs](runs.md)).
 - **Unattended.** Agents run without permission prompts, directly on a host
   or in a container, as the operator chooses.
-- **Automations beside the pipeline.** Automations in the repository run agents
-  on a trigger with instructions the maintainer writes, and may hand work to
-  the pipeline.
-- **Tuned against real work.** A run of a stage can be captured as a task
-  holding what it was given, so that the stage is run on it again with its
-  briefs or settings changed.
+- **Tuned against real work.** A run, or one stage of it, can be captured as
+  a task holding what it was given, and run again with the pipeline, a
+  prompt or a setting changed ([Benchmarks](benchmarks.md)).
 - **Names are for people.** A person names what they make in Linewright, such
   as a benchmark, in words of their own. Linewright knows each such thing by
   an ID that it gives it, so that a name can be any words and can change.
@@ -72,7 +71,7 @@ request that is reviewed, green and ready for a person.
 A maintainer merges a pull request that adds invoices to the spec. Linewright
 implements the change, has agents review the work and delivers it as pull
 requests ready for review. The maintainer reviews them as they would a
-person's, by commenting, and merges them, or lets Linewright merge them.
+person's, by commenting, and merges them, or has the pipeline merge them.
 
 A reporter files an issue saying that exporting a report fails. An agent
 triages it: it reproduces the failure and readies the issue for an agent to
@@ -80,36 +79,31 @@ fix, asks the reporter for what is missing, or hands it to the maintainer
 with a recommendation. Linewright fixes a readied issue the way it builds a
 spec change.
 
-The pipeline, end to end:
+That pipeline, end to end:
 
 ```mermaid
 flowchart LR
-    spec[Spec PR merged] -- Linewright opens its issue --> ready
-    issue[Issue labeled needs-triage] --> triage[Triage]
-    automation[Automation] -.-> ready
-    triage --> ready[Issue labeled ready-for-agent]
-    ready --> design[Design]
-    design -- fits one session --> impl[Implement, review, commit]
-    design -- needs cutting --> tickets[Tickets] --> impl
-    impl --> draft[Draft PR, CI green]
-    draft --> review[Ready for review]
-    review -- person comments --> impl
-    review -- person merges --> done[Issue closed]
-    draft -- auto-merge --> done
+    merged[A spec change is merged] --> spec[design-spec-change]
+    spec -- cut --> issues
+    triaged[An issue is labeled needs-triage] --> triage
+    triage --> design
+    ready[An issue is labeled ready-for-agent] --> design
+    design -- built as one piece --> implement
+    design -- cut --> issues[Issues filed] --> implement
+    implement --> checks{checks}
+    checks -- failed --> fix-ci --> checks
+    checks -- passed --> pr[Pull request ready for review]
+    pr -- feedback --> rework --> checks
 ```
 
 ## Areas
 
 | Area | What it covers |
 |---|---|
-| [Repository](repository.md) | What Linewright needs from the repository, and how people and Linewright work together through it. |
-| [Sources of work](sources_of_work.md) | What starts work. |
+| [Repository](repository.md) | What Linewright needs from the repository, and how people start and stop its work there. |
+| [Pipeline](pipeline.md) | The stages that a repository's work goes through, and what follows each. |
+| [Store](store.md) | What a pipeline can see and do where the work lives. |
 | [Webhooks](webhooks.md) | GitHub telling Linewright about changes as they happen. |
-| [Triage](triage.md) | Deciding what happens to a new issue. |
-| [Automations](automations.md) | Running agents on a trigger with the maintainer's instructions. |
-| [Design](design.md) | Choosing the structure of the code before it is built, and cutting the work into tickets. |
-| [Implementation](implementation.md) | Turning tickets into reviewed, committed branches. |
-| [Pull requests](pull_requests.md) | Taking the work from a pull request to a merge. |
 | [Board](board.md) | Seeing where each piece of work stands, and why. |
 | [Runs](runs.md) | What holds for every run, and what each run did. |
 | [Sessions](sessions.md) | What an agent session is given, and what it is kept from. |
@@ -121,5 +115,7 @@ flowchart LR
 
 Direction, not the first version:
 
-- Forges other than GitHub.
+- Stores other than GitHub.
+- A conversation with an agent that drives the work. Work comes in as specs
+  and issues.
 - Accepting a file or setting under a name an earlier release used.

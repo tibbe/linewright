@@ -3,47 +3,51 @@
 Work on a repository is spread over many issues and pull requests, and each
 waits on something different: an agent, a check, a person. A maintainer needs
 to see where each piece of work stands, and which of it waits for them,
-without opening each item on GitHub. The board shows all the work Linewright
-manages on one screen, as cards in the columns of their states, and the Item
-screen and `lw explain` say where one item stands and why.
+without opening each item on GitHub. The board shows the items that
+Linewright works on, on one screen, as cards in the columns of their statuses.
+The Item screen and `lw explain` say where one item stands and why.
 
 For example, the operator wonders why #42 has not moved in an hour.
-`lw explain 42` shows a rework run on it that has gone for 50 minutes,
+`lw explain 42` shows a run on it that has been at its `rework` stage for 50
+minutes,
 and `lw logs 42 --follow` shows the agent waiting on a test that hangs.
 
 ## User Stories
 
-1. As a maintainer, I want to see all the work Linewright manages on one
-   screen, with what needs a person apart from the rest, so that I know where
-   to act.
+1. As a maintainer, I want to see all of Linewright's work on one screen,
+   with what needs a person apart from the rest, so that I know where to
+   act.
 2. As a maintainer, I want to narrow the board to the work I am party to, so
    that I find mine quickly.
-3. As a maintainer, I want to see where my spec change or issue stands and
+3. As a maintainer, I want to see where my issue or pull request stands and
    what it waits for, as soon as it changes, so that I do not wait on GitHub
    for news.
 4. As an operator, I want to ask why an issue or pull request is not moving,
    including why Linewright is not working on it at all, so that I can unblock
    it.
 
-## States
+## Statuses
 
-An item's state ([State](repository.md#state)) is shown in these words.
+An item of Linewright's work has at most one status: the first row of this
+table that fits the item.
 
-| State             | Shown as               |
-| ----------------- | ---------------------- |
-| `needs-triage`    | Waiting for triage     |
-| being triaged     | Being triaged          |
-| `needs-info`      | Waiting for an answer  |
-| `ready-for-human` | Waiting for a decision |
-| `ready-for-agent` | Waiting for Linewright |
-| being designed    | Being designed         |
-| being implemented | Being implemented      |
-| in review         | In review              |
-| tracking          | Tracking               |
-| done              | Done                   |
-| open              | Open                   |
-| merged            | Merged                 |
-| closed            | Closed                 |
+| Status         | When                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------ |
+| Done           | The item is closed or merged.                                                        |
+| Working        | A run is working on the item.                                                        |
+| Needs a person | The item has the `ready-for-human` label, or its last run failed.                    |
+| In review      | The item is an open pull request, an open pull request closes it, or its run waits.  |
+| Ready          | An event waits to start a run on the item.                                           |
+
+- **Linewright's work.** An item is Linewright's work if a run has held it,
+  if a run filed it, or if an event waits to start a run on it
+  ([One run at a time](runs.md#one-run-at-a-time)). No other item has a
+  status.
+- **No status.** An item that fits no row has no status and no card.
+- **An event that waits.** An event waits to start a run while an open issue
+  blocks the item ([What starts a run](pipeline.md#what-starts-a-run)),
+  while a hold applies ([Holds](runs.md#holds)), and while the run is queued
+  ([Limits](runs.md#limits)).
 
 ## `lw explain`
 
@@ -51,62 +55,88 @@ An item's state ([State](repository.md#state)) is shown in these words.
 `runs` and `logs` for the detail.
 
 - **What it shows.** For issue or pull request #N:
-  - its parents and its children in the pipeline, such as the issues a pull
-    request closes, or the pull requests that close a ticket;
-  - its state ([States](#states)), whether it is stalled,
-    and when `serve` last read it;
+  - the items that it relates to: its parent issue and its sub-issues, the
+    issues that a pull request closes, and the pull requests that close an
+    issue;
+  - its status ([Statuses](#statuses)), and when `serve` last read it;
   - each thing Linewright waits for before it acts on #N next, naming what
     ends the wait, such as "the usage limit, until 14:30 UTC", "the drain,
     until `serve` restarts" or "the environment, until it is built"
     ([Holds](runs.md#holds));
-  - its run in flight;
+  - its run in flight, with the stage that it is at;
+  - a failed run on it that can be resumed
+    ([A failed run](runs.md#a-failed-run));
   - its latest three past runs, as `runs N` lists them.
-- **An item Linewright leaves.** For an item that is not managed,
-  `serve` reads #N from GitHub and `explain` gives its state as for a managed
-  item, where it has one, and says why Linewright leaves it, naming the fact
-  or setting that keeps it out.
-- **State in JSON.** An item's state is its name under
-  [State](repository.md#state), in kebab-case, such as `being-implemented`,
-  and null for an item with no state.
+- **An item without a status.** `serve` reads #N from GitHub. `explain` says
+  that the item has no status. For an item that lacks the required label
+  ([Labels](repository.md#labels)), it also says that no run starts on the
+  item without that label.
+- **Its lines.** `explain` writes a line for each part below that #N has, in
+  this order, as "LABEL: VALUE":
+
+  | LABEL | VALUE |
+  | --- | --- |
+  | "#N", in bold on a terminal | #N's title |
+  | "status" | the status's name, then " — " and the line of its card where the card has one, such as "Working — implement · 12m". For an item without a status, "none: Linewright leaves it alone", or, for one that lacks the required label, "none: Linewright leaves it alone, and no run starts on it without the label `LABEL`" |
+  | "last read" | the time when `serve` last read #N |
+  | "waiting for" | a thing that Linewright waits for, one line for each, as the table below says |
+  | "repository file Linewright cannot use" | a file and its error, as "FILE: PROBLEM", FILE in code font, one line for each ([Linewright's files](repository.md#linewrights-files)) |
+  | "parent issue" | the parent issue, as "#N" |
+  | "sub-issues" | the sub-issues, as "#A, #B", then " (N of M closed)" |
+  | "pull requests" | the pull requests that close #N, as "#A, #B" |
+  | "closes" | the issues that #N closes, as "#A, #B" |
+  | "filed by" | "run ID" |
+  | "run in flight" | the run, as `lw runs` writes it ([`lw runs`](runs.md#lw-runs)) |
+  | "failed run" | "ID, which `lw resume ID` resumes" |
+  | "past run" | a past run, as `lw runs` writes it, one line for each, then the line "left out: N earlier runs; show them with lw runs N" where it cut the list |
+
+  A time is as [Output](operation.md#output) writes it.
+- **What it waits for.** A line of "waiting for" is the first row of this table
+  that fits the thing, where TIME is a time as above:
+
+  | The thing | The line |
+  | --- | --- |
+  | a run that holds #N | "run ID, until it ends or comes to a wait" |
+  | one open issue that blocks it | "#A, until it is closed" |
+  | more than one | "#A and #B, until they are closed", or "#A, #B and #C, until they are closed" |
+  | the drain | "the drain, until `serve` restarts" |
+  | the usage limit, with a reset time | "the usage limit, until TIME" |
+  | the usage limit, with no reset time | "the usage limit, until no session waits for it" |
+  | the environment | "the environment, until it is built" |
+  | the files | "the repository's files, until the default branch has files that Linewright can use" |
+  | a place among the working runs | "a place among the working runs, until fewer than `max-runs` runs work" |
+- **Status in JSON.** An item's status is its name in kebab-case, such as
+  `needs-a-person`, and null for an item without one.
 
 ## Screens
 
 | Screen | Reached from                                                    | Purpose                                                                             |
 | ------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Board  | the navigation ([Shell](shell.md)), and opening the UI | see where every managed item stands, and which need a person                        |
+| Board  | the navigation ([Shell](shell.md)), and opening the UI | see where each item stands, and which need a person                        |
 | Item   | an item's title on Board, Item, Runs, Run or Task | see where one item stands, what it waits for, the items it relates to and its runs |
 
 ### Board
 
 - **Address.** `/`.
-- **Layout.** The filters, then the board. The board is six columns side by
+- **Layout.** The filters, then the board. The board is five columns side by
   side. Lanes cross them, one under another, a lane per piece of work. Each card
-  is in its lane and in the column of its item's state
-  ([State](repository.md#state)). As the reader scrolls, the column heads stay
+  is in its lane and in the column of its item's status
+  ([Statuses](#statuses)). As the reader scrolls, the column heads stay
   at the top, with the head of the lane they are in under them.
 - **Filters.** [Filters](components.md#filters) that hold one filter, Person
   ([Filtering by person](#filtering-by-person)).
-- **Columns.** The columns below, in this order. The columns share the
-  board's width, each at least 200px, and all six fit beside the navigation
-  rail from 1440px wide.
+- **Columns.** One column for each status ([Statuses](#statuses)), with the
+  status's name, in this order: Needs a person, Ready, Working, In review,
+  Done. The columns share the board's width, each at least 200px, and all
+  five fit beside the navigation rail from 1440px wide.
 - **The column heads** are a row in `bg-base-100`, `h-8` tall, that holds each
   column's name, in `font-semibold`.
 - **No cap.** A column is never cut.
 - **Needing a person.** The screen's title carries the count of cards in Needs a
   person on the whole board, however it is filtered.
-
-| Column         | An issue's states                                | A pull request's states |
-| -------------- | ------------------------------------------------ | ----------------------- |
-| Triage         | `needs-triage`                                   |                         |
-| Needs a person | `needs-info`, `ready-for-human`                  |                         |
-| Ready          | `ready-for-agent`                                |                         |
-| Working        | being triaged, being designed, being implemented |                         |
-| In review      | in review                                        | open                    |
-| Done           | done                                             | merged, closed          |
-
-- **What has a card.** Each managed item
-  ([Managed items](repository.md#managed-items)). A tracking issue has no
-  card.
+- **What has a card.** Each item that has a status ([Statuses](#statuses)).
+  An issue whose sub-issues have cards has no card of its own: it is the
+  head of their lane ([Lanes](#lanes)).
 - **One card per piece of work.** The card is the issue. A pull request, and
   a run on it, show on the card of each issue that it closes and that has a
   card. A pull request that closes no issue with a card has its own card.
@@ -114,10 +144,10 @@ An item's state ([State](repository.md#state)) is shown in these words.
 
 #### Lanes
 
-- **A lane.** Where the work was cut into tickets, the lane's head shows the
-  tracking issue's title and number, and how many of its tickets are closed of
-  the total. Its cards are its managed tickets. Otherwise, the head shows the
-  item's title and number, and the item is its one card.
+- **A lane.** Where an issue has sub-issues with cards, the lane's head shows
+  the issue's title and number, then "— N/M sub-issues closed", where N of its M
+  sub-issues are closed. Its cards are those sub-issues. Otherwise, the head
+  shows the item's title and number, and the item is its one card.
 - **Its look.** A lane stands apart from the screen around it, and each of
   its cards stands apart from the lane. A lane is in the colour and shadow of a
   [card](components.md#card), with `px-2` at its sides and `pb-2` at its foot.
@@ -132,9 +162,9 @@ An item's state ([State](repository.md#state)) is shown in these words.
     `link`, `link-hover`, to the item on GitHub.
   - The rest of the head.
 - **Finished lanes.** A lane is finished once its cards are all in Done and,
-  where it has a tracking issue, that issue is done. It shows as its head
-  alone, with when it finished: when the last of its cards entered Done or
-  its tracking issue became done. It opens on click. The finished
+  where its head is an issue with sub-issues, that issue is closed. It shows
+  as its head alone, with when it finished: when the last of its cards
+  entered Done or its head's issue was closed. It opens on click. The finished
   lanes sit together under one fold that says how many there are, opens
   on click and shows only while there is one. The finished lanes are under a
   daisyUI `divider`. Their fold, and each finished lane, is a daisyUI
@@ -180,71 +210,57 @@ add is its title and number alone.
 - **Done.** A card in Done is quieter than the rest, at `opacity-60`.
 - **How it ended.** An item in Done shows as done where it merged or a merged
   pull request closed it, and as cancelled where it closed otherwise.
-- **When.** In Triage, Needs a person, Ready and Done, the line ends with
+- **When.** In Needs a person, Ready and Done, the line ends with
   when the item entered its column, or when it was created where that is not
   known.
 
-| Column         | The line                                                                                                                                                                                                                                                               | When                                                                                                                                                    | Card status |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
-| Triage         | as in Ready                                                                                                                                                                                                                                                            | as in Ready                                                                                                                                             | as in Ready |
-| Needs a person | "stalled"                                                                                                                                                                                                                                                              | it holds `linewright:stalled`                                                                                                                           | failed |
-|                | "asked alice", "asked alice and bob", "asked alice, bob and carol": the issue's assignees, in GitHub's order; "people asked" with none                                                                                                                                 | it holds `needs-info`                                                                                                                                   | waiting for a person |
-|                | "handed back"                                                                                                                                                                                                                                                          | Linewright's last act on it was letting go of it: a run handed it back, or its pull request closed unmerged                                             | waiting for a person |
-|                | "decision needed"                                                                                                                                                                                                                                                      | otherwise                                                                                                                                               | waiting for a person |
-| Ready          | "blocked by #12"                                                                                                                                                                                                                                                       | an open issue blocks it                                                                                                                                 |  |
-|                | "assigned to alice"                                                                                                                                                                                                                                                    | someone other than Linewright is assigned to it                                                                                                         |  |
-|                | "unassigned"                                                                                                                                                                                                                                                           | Linewright was unassigned from it                                                                                                                       |  |
-|                | "not marked for Linewright"                                                                                                                                                                                                                                            | it is not marked for Linewright                                                                                                                         |  |
-|                | "paused until" what ends the hold ([Holds](runs.md#holds)), naming a file: "paused until the environment is built", "paused until the default branch fixes `.linewright/config.yaml`"                                                                                  | it would start, but for a hold                                                                                                                          | paused or queued |
-|                | "queued"                                                                                                                                                                                                                                                               | it would start, but the runs in flight are at `max-runs`                                                                                                | paused or queued |
-|                | nothing but the time                                                                                                                                                                                                                                                   | otherwise: the next poll acts on it                                                                                                                     |  |
-| Working        | its stage and how long it has run, "implementation · 12m"                                                                                                                                                                                                              | a run is in flight                                                                                                                                      | in flight |
-|                | "blocked by #12"                                                                                                                                                                                                                                                       | an open issue blocks it                                                                                                                                 |  |
-|                | "paused until" what ends the hold, or "queued"                                                                                                                                                                                                                         | no run is in flight, as in Ready                                                                                                                        | paused or queued |
-| In review      | its pull request, where the card is not the pull request itself, then what stops it merging, the first of the table below that holds | always; a pull request opened by someone else is "#42 by alice" | that of what stops it merging |
-| Done           | "closed in #42", the pull request whose merge made it done                                                                                                                                                                                                             | an issue a merged pull request made done                                                                                                                |  |
-|                | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known                                                                                                                                     | an issue closed otherwise                                                                                                                               |  |
-|                | "merged"                                                                                                                                                                                                                                                               | a pull request merged                                                                                                                                   |  |
-|                | "closed without merging"                                                                                                                                                                                                                                               | a pull request closed unmerged                                                                                                                          |  |
+| Column | The line | When | Card status |
+| --- | --- | --- | --- |
+| Needs a person | "run failed" | its last run failed | failed |
+| | "assigned to alice", "assigned to alice and bob", "assigned to alice, bob and carol": its assignees other than Linewright, in GitHub's order | it has such assignees | waiting for a person |
+| | nothing but the time | otherwise | waiting for a person |
+| Ready | "blocked by #12" | an open issue blocks it | |
+| | "paused until" what ends the hold ([Holds](runs.md#holds)), such as "paused until the environment is built" | its run would start, but for a hold | paused or queued |
+| | "queued" | its run would start, but the working runs are at `max-runs` | paused or queued |
+| | nothing but the time | otherwise | |
+| Working | the stage that its run is at and for how long, such as "implement · 12m" | always | in flight |
+| In review | its pull request, where the card is not the pull request itself, then what stops it merging, the first of the table below that holds | always; a pull request opened by someone else is "#42 by alice" | that of what stops it merging |
+| Done | "closed in #42", the pull request whose merge made it done | an issue a merged pull request made done | |
+| | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known | an issue closed otherwise | |
+| | "merged" | a pull request merged | |
+| | "closed without merging" | a pull request closed unmerged | |
 
 What stops a pull request merging, in the order the line picks from:
 
-| What stops it merging                                     | When                                       | Card status |
-| --------------------------------------------------------- | ------------------------------------------ | --- |
-| "stalled"                                                 | it holds `linewright:stalled`              | failed |
-| "handed back"                                             | Linewright opened it, is not assigned to it, and its last act on it was letting go of it | waiting for a person |
-| "unassigned"                                              | Linewright opened it and is not assigned to it otherwise | |
-| its stage and how long it has run, as in Working          | a run is in flight on it                   | in flight |
-| "paused until" what ends the hold, or "queued", as in Ready | Linewright would start a run on it, as in Ready | paused or queued |
-| "checks failed"                                           | a check failed                             | failed |
-| "checks running"                                          | a check has not finished                   | in flight |
-| "conflicts"                                               | it cannot merge cleanly                    | failed |
-| "behind main", naming the default branch                  | it is behind the default branch            |  |
-| "draft"                                                   | it is a draft                              |  |
-| "changes requested"                                       | GitHub's review decision is that changes are requested | waiting for a person |
-| "review required"                                         | GitHub requires a review before it merges, such as a code owner's, that it has not had | waiting for a person |
-| "approved"                                                | GitHub's review decision is approved    |  |
-| nothing                                                   | otherwise                                  |  |
+| What stops it merging | When | Card status |
+| --- | --- | --- |
+| "paused until" what ends the hold, or "queued", as in Ready | a run would start on it, as in Ready | paused or queued |
+| "checks failed" | a check failed | failed |
+| "checks running" | a check has not finished | in flight |
+| "conflicts" | it cannot merge cleanly | failed |
+| "behind main", naming the default branch | it is behind the default branch | |
+| "draft" | it is a draft | |
+| "changes requested" | GitHub's review decision is that changes are requested | waiting for a person |
+| "review required" | GitHub requires a review before it merges, such as a code owner's, that it has not had | waiting for a person |
+| "approved" | GitHub's review decision is approved | |
+| nothing | otherwise | |
 
 #### Filtering by person
 
 The board has one filter ([Filters](components.md#filters)), Person: it
 narrows the board to the cards that match a person. A card matches whoever
-is party to its item, to a pull request on it or, for a ticket, to its
-tracking issue: a person who opened it, is assigned to it or reviews it.
+is party to its item, to a pull request on it or, for a sub-issue, to its
+parent issue: a person who opened it, is assigned to it or reviews it.
 
-- **Opening.** Linewright opens some items for another item, such as a spec
-  gap for the item whose work found it, or a spec change's issue for the spec
-  change. Such an item counts as opened by the person who opened that other
-  item, or the spec change's author. Linewright follows this back until it
-  reaches an account other than its own. An item that Linewright opened for
-  no other item, such as an issue that an automation files, stays
-  Linewright's.
+- **Opening.** An issue that a run filed counts as opened by the person who
+  opened that run's item. Linewright follows this back until it reaches an
+  account other than its own. An issue that a run without an item filed
+  stays Linewright's.
 - **Linewright.** Linewright is party to nothing.
 - **Reviewing.** A person reviews a pull request while a review is
   requested of them by name, and once they have reviewed it.
 - **Lanes.** A lane shows while any of its cards matches.
-- **Lane heads.** A lane's head, with its tickets closed of total, is the
+- **Lane heads.** A lane's head, with its sub-issues closed of total, is the
   whole lane's.
 - **The people.** Person is a list of logins: each person some card on the
   whole board matches, however it is filtered, and whoever is chosen. It
@@ -271,7 +287,8 @@ tracking issue: a person who opened it, is assigned to it or reviews it.
     out and links to Runs narrowed to #N.
 - **Its card.** On this screen, an item without a card of its own, such as a
   pull request on the card of the issue that it closes, has the card it
-  would have on its own. A tracking issue's card is its lane head.
+  would have on its own. The card of an issue that heads a lane is its lane
+  head.
 - **Related items.** An item that a fact lists is one line. The items that one
   fact lists are `gap-4` apart. The line holds, `gap-1` apart:
   - Icon: the item's icon ([Icons](design_system.md#icons)), `size-[1em]`.
@@ -279,23 +296,28 @@ tracking issue: a person who opened it, is assigned to it or reviews it.
     ([Cards](#cards)), `size-[1em]`, in that status's colour. An item whose
     card shows no card status has no status icon.
   - Item: an [item name](components.md#item-name).
-  - For a tracking issue, the rest of its lane head ([Lanes](#lanes)).
-- **Items in Waiting for and in what keeps #N out.** An item named in Waiting
-  for, or in what keeps #N out under State, is an
+  - For an issue that heads a lane, the rest of its lane head
+    ([Lanes](#lanes)).
+- **Items in Waiting for.** An item named in Waiting for is an
   [item name in text](components.md#item-name-in-text), which wraps with the
   rest of its sentence.
 
-| Fact           | Holds                                                                                                                                  | Shown                          |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| State          | #N's state ([States](#states)), then its card's line where it says more, as a [status text](components.md#status-text) of its card status ([Cards](#cards)), such as "Being implemented · implementation · 12m"; for a tracking issue, its state, then, once its lane is finished, when it finished, such as "Done · finished 2 days ago"; for an item that is not managed, its state where it has one, then "Left alone" and what keeps it out ([Managed items](repository.md#managed-items)), such as "not marked for Linewright" | always                         |
-| Waiting for    | each thing Linewright waits for before it acts on #N next, one per line, naming what ends it ([Holds](runs.md#holds)), such as "the usage limit, until 14:30" | while it waits for any         |
-| Tracking issue | a ticket's tracking issue                                                                                                              | while there is one             |
-| Tickets        | a tracking issue's tickets, with how many are closed of the total, such as "3 of 5 closed"                                             | while it has any               |
-| Spec change    | the spec change a spec change's issue was opened for ([Spec changes](sources_of_work.md#spec-changes))                                  | while there is one             |
-| Pull requests  | the open or merged pull requests that close #N                                                                                         | while there are any            |
-| Closes         | the issues a pull request closes                                                                                                       | while there are any            |
+| Fact | Holds | Shown |
+| --- | --- | --- |
+| Status | #N's status ([Statuses](#statuses)), then its card's line where it says more, as a [status text](components.md#status-text) of its card status ([Cards](#cards)), such as "Working · implement · 12m" | for an item with a status that heads no lane |
+| | its status, or, without one, "Left alone", then "· no required label" where it lacks the required label, then, once its lane is finished, when it finished, such as "Done · finished 2 days ago" | for an issue that heads a lane |
+| | "Left alone · no required label" | for any other item without a status that lacks the required label ([Labels](repository.md#labels)) |
+| | "Left alone" | for any other item without a status |
+| Waiting for | each thing Linewright waits for before it acts on #N next, one per line, naming what ends it ([Holds](runs.md#holds)), such as "the usage limit, until 14:30" | while it waits for any |
+| Parent issue | the issue that #N is a sub-issue of | while there is one |
+| Sub-issues | #N's sub-issues, with how many are closed of the total, such as "3 of 5 closed" | while it has any |
+| Filed by | the run that filed #N: "Run" and its run ID, such as "Run 1234", a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) | while a run filed it |
+| Pull requests | the open or merged pull requests that close #N | while there are any |
+| Closes | the issues a pull request closes | while there are any |
 
 ## Out of scope
 
 - A layout of the board for narrow screens.
+- A home screen of the items that wait for a person, in the manner of an
+  inbox.
 - A status of a lane's own: its cards carry theirs.
