@@ -174,10 +174,15 @@ pub fn router(sources: Sources, ui: &Ui, stopping: CancellationToken) -> Router 
         .route("/events/server", get(server_page::server_events))
         .route(NOT_FOUND_EVENTS, get(no_such_screen_events))
         .route(
-            "/runs/{*id}",
-            get(run_page::run_page).post(capture::capture),
+            "/runs/{id}/resume",
+            get(no_such_screen).post(run_page::resume),
         )
-        .route("/events/runs/{*id}", get(run_page::run_events))
+        .route(
+            "/runs/{id}/discard",
+            get(no_such_screen).post(run_page::discard),
+        )
+        .route("/runs/{id}", get(run_page::run_page).post(capture::capture))
+        .route("/events/runs/{id}", get(run_page::run_events))
         .route(
             Navigation::PATH,
             get(no_such_screen).post(shell::remember_navigation),
@@ -513,7 +518,7 @@ fn samples() -> tokio::time::Interval {
 
 /// The path of run `id`'s page, each character of `id` that a path
 /// segment cannot hold as it is percent-encoded, so that the router's
-/// `{*id}` decodes it back to `id`.
+/// `{id}` decodes it back to `id`.
 fn run_path(id: impl std::fmt::Display) -> String {
     format!(
         "/runs/{}",

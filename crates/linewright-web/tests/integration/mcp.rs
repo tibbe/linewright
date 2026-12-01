@@ -317,8 +317,10 @@ const VIEWERS: [&str; 13] = [
 ];
 
 /// The tools a contributor is listed besides a viewer's.
-const CONTRIBUTORS: [&str; 8] = [
+const CONTRIBUTORS: [&str; 10] = [
     "add_task",
+    "resume_run",
+    "discard_run",
     "create_benchmark",
     "edit_benchmark",
     "edit_task",
@@ -389,6 +391,15 @@ async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
     assert_eq!(people["annotations"]["readOnlyHint"], true);
     assert_eq!(arguments(&people), ["after", "limit"]);
     assert_eq!(people["outputSchema"]["type"], "object");
+    for (name, title) in [
+        ("resume_run", "Resume a failed run"),
+        ("discard_run", "Discard a failed run"),
+    ] {
+        let failed_run = tool(name);
+        assert_eq!(failed_run["title"], title);
+        assert_ne!(failed_run["annotations"]["readOnlyHint"], true);
+        assert_eq!(arguments(&failed_run), ["run_id"]);
+    }
     let capture = tool("add_task");
     assert_eq!(capture["title"], "Capture a run as a task");
     assert_ne!(capture["annotations"]["readOnlyHint"], true);

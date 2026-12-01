@@ -7,6 +7,8 @@
 <button class="btn btn-sm btn-primary" type="button" command="show-modal" commandfor="{{ dialog }}">New</button>
 {%- when crate::buttons::ScreenButton::Act { verb, dialog, .. } %}
 <button class="btn btn-sm" type="button" command="show-modal" commandfor="{{ dialog }}">{{ verb.labelled() }}</button>
+{%- when crate::buttons::ScreenButton::Post { verb, path, .. } %}
+<form class="contents" method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#made" hx-swap="innerHTML"><button class="btn btn-sm" type="submit">{{ verb.labelled() }}</button></form>
 {%- endmatch %}
 {%- endif %}
 {%- endfor %}

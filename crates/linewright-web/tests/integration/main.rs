@@ -322,6 +322,35 @@ impl Pages {
         }
     }
 
+    /// The pages' router, asked from the manager's browser, over a `serve`
+    /// that answers each request to resume or discard a failed run as
+    /// `answer` says.
+    fn with_serve_answering(
+        &self,
+        answer: impl Fn(
+            linewright_core::runs::RunId,
+            linewright_core::api::FailedRunAct,
+        ) -> Result<(), linewright_core::factory::NotDone>
+        + Send
+        + 'static,
+    ) -> Asked {
+        let (publish, links) = linewright_core::api::Publish::new();
+        tokio::spawn(async move {
+            let mut asked = publish.failed_runs.asked.lock().await;
+            while let Some(request) = asked.recv().await {
+                let _ = request.reply.send(answer(request.run, request.act));
+            }
+        });
+        let sources = Sources {
+            failed_runs: links.failed_runs,
+            ..self.sources.clone()
+        };
+        Asked {
+            router: linewright_web::router(sources, &ui(), self.stopping.clone()),
+            cookie: self.cookie.clone(),
+        }
+    }
+
     /// Keeps the run `record`, in the form of a run's record file, as its
     /// run would have kept it.
     async fn record(&self, record: &serde_json::Value) {

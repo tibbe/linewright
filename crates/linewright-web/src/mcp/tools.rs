@@ -4,6 +4,7 @@
 mod authorizations;
 mod benchmark_screens;
 mod benchmarks;
+mod failed_runs;
 mod people;
 mod work;
 
@@ -230,6 +231,8 @@ registry!(
     authorizations::ListAuthorizations,
     authorizations::EndAuthorization,
     benchmarks::AddTask,
+    failed_runs::ResumeRun,
+    failed_runs::DiscardRun,
     benchmarks::CreateBenchmark,
     benchmarks::EditBenchmark,
     benchmarks::EditTask,
