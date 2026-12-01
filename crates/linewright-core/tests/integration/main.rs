@@ -31,6 +31,7 @@ mod maintenance;
 mod operations;
 mod party;
 mod phrase;
+mod pipeline_runs;
 mod polling;
 mod redaction;
 mod repository_files;

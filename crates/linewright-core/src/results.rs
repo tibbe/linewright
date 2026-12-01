@@ -141,8 +141,9 @@ fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Erro
 struct Schema {
     value: Arc<Value>,
     validator: Validator,
-    /// The `outcome` of each of the top-level `oneOf`'s shapes, in order.
-    outcomes: Vec<String>,
+    /// The `outcome` of each of the top-level `oneOf`'s shapes, in order,
+    /// with the shape's index.
+    shapes: Vec<(String, Option<usize>)>,
 }
 
 static SCHEMA: LazyLock<Schema> =
@@ -154,23 +155,24 @@ fn compile(text: &str) -> Result<Schema, String> {
         .offline()
         .build(&value)
         .map_err(|e| e.to_string())?;
-    let outcomes = value
+    let shapes = value
         .get("oneOf")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|shape| {
+        .enumerate()
+        .map(|(index, shape)| {
             shape
                 .pointer("/properties/outcome/const")
                 .and_then(Value::as_str)
-                .map(str::to_string)
+                .map(|outcome| (outcome.to_string(), Some(index)))
                 .ok_or_else(|| "a `oneOf` shape has no `outcome` const".to_string())
         })
         .collect::<Result<_, _>>()?;
     Ok(Schema {
         value: Arc::new(value),
         validator,
-        outcomes,
+        shapes,
     })
 }
 
@@ -220,23 +222,30 @@ pub enum Mismatch {
     Whole { error: String },
 }
 
-/// How `value` does not match `schema`, or `None` when it does. Where the
-/// result names one of its outcomes, only that outcome's shape's mismatches
-/// are given; where it names none that the schema allows, only that.
-fn mismatches(schema: &Schema, value: &Value) -> Option<Mismatches> {
+/// The outcomes of a schema in the order of its shapes, each with the index
+/// in its top-level `oneOf` of its shape, `None` for the root.
+type Shapes<'a> = &'a [(String, Option<usize>)];
+
+/// How `value` does not match the schema of `validator`, whose outcomes and
+/// shapes are `shapes`, or `None` when it does. Where the result names one of
+/// its outcomes, only that outcome's shape's mismatches are given; where it
+/// names none that the schema allows, only that.
+fn mismatches(validator: &Validator, shapes: Shapes<'_>, value: &Value) -> Option<Mismatches> {
+    let outcomes = || -> Vec<String> { shapes.iter().map(|(o, _)| o.clone()).collect() };
     let outcome = value.get("outcome");
-    let named = schema
-        .outcomes
+    let named = shapes
         .iter()
-        .position(|o| outcome.and_then(Value::as_str) == Some(o));
+        .find(|(o, _)| outcome.and_then(Value::as_str) == Some(o.as_str()))
+        .map(|(_, shape)| *shape);
     let found: Vec<Mismatch> = match (outcome, named) {
-        (_, Some(shape)) => schema
-            .validator
+        (_, Some(shape)) => validator
             .iter_errors(value)
             .flat_map(|error| {
-                let (ValidationErrorKind::OneOfNotValid { context }, true) =
-                    (error.kind(), error.instance_path().as_str().is_empty())
-                else {
+                let (ValidationErrorKind::OneOfNotValid { context }, true, Some(shape)) = (
+                    error.kind(),
+                    error.instance_path().as_str().is_empty(),
+                    shape,
+                ) else {
                     return vec![mismatch(&error)];
                 };
                 context
@@ -251,18 +260,54 @@ fn mismatches(schema: &Schema, value: &Value) -> Option<Mismatches> {
             error: "the result is not a JSON object".into(),
         }],
         (None, None) => vec![Mismatch::NoOutcome {
-            outcomes: schema.outcomes.clone(),
+            outcomes: outcomes(),
         }],
         (Some(outcome), None) => vec![Mismatch::UnknownOutcome {
             outcome: outcome
                 .as_str()
                 .map_or_else(|| outcome.to_string(), str::to_string),
-            outcomes: schema.outcomes.clone(),
+            outcomes: outcomes(),
         }],
     };
     let mut found = found.into_iter();
     let first = found.next()?;
     Some(Mismatches::new(first, found.collect()))
+}
+
+/// The outcome of the structured `result` that a stage's turn ended with,
+/// checked against the stage's `contract`, or why it is none.
+///
+/// # Errors
+///
+/// [`ParseError::NoResult`] where the turn gave none, and the ways the
+/// result does not match the contract's schema otherwise.
+pub fn check_stage(
+    contract: &crate::pipeline::Contract,
+    result: Option<&Value>,
+) -> Result<crate::pipeline::Outcome, ParseError> {
+    let value = result.ok_or(ParseError::NoResult)?;
+    let shapes: Vec<(String, Option<usize>)> = contract
+        .shapes()
+        .iter()
+        .map(|(outcome, shape)| (outcome.as_str().to_string(), *shape))
+        .collect();
+    if let Some(mismatches) = mismatches(contract.validator(), &shapes, value) {
+        return Err(ParseError::Schema(mismatches));
+    }
+    let named = value.get("outcome").and_then(Value::as_str);
+    contract
+        .shapes()
+        .iter()
+        .find(|(outcome, _)| Some(outcome.as_str()) == named)
+        .map(|(outcome, _)| outcome.clone())
+        .ok_or_else(|| {
+            ParseError::Schema(Mismatches::new(
+                Mismatch::NoOutcome {
+                    outcomes: shapes.into_iter().map(|(outcome, _)| outcome).collect(),
+                },
+                vec![],
+            ))
+        })
 }
 
 fn mismatch(error: &ValidationError<'_>) -> Mismatch {
@@ -283,7 +328,7 @@ fn mismatch(error: &ValidationError<'_>) -> Mismatch {
 /// why it is none.
 pub fn parse_scorer(result: Option<&Value>) -> Result<ScorerResult, ParseError> {
     let value = result.ok_or(ParseError::NoResult)?;
-    if let Some(mismatches) = mismatches(&SCHEMA, value) {
+    if let Some(mismatches) = mismatches(&SCHEMA.validator, &SCHEMA.shapes, value) {
         return Err(ParseError::Schema(mismatches));
     }
     serde_json::from_value(value.clone()).map_err(|e| {

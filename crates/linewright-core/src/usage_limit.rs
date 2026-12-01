@@ -190,6 +190,16 @@ impl Drop for Waiting {
     }
 }
 
+/// A pause of a [`Deadline`], which ends when dropped.
+#[derive(Debug)]
+pub struct Paused(Deadline);
+
+impl Drop for Paused {
+    fn drop(&mut self) {
+        self.0.resume(Instant::now());
+    }
+}
+
 /// When a session times out: its session timeout counts from its start,
 /// less its waits for the usage limit. Its clones share it.
 #[derive(Clone, Debug)]
@@ -263,6 +273,14 @@ impl Deadline {
     /// What the session timeout has counted by `now`.
     pub fn counted(&self, now: Instant) -> Duration {
         self.0.borrow().counted(now)
+    }
+
+    /// Pauses it from now until the returned guard is dropped, as for
+    /// time that the session does not work, such as while Linewright writes
+    /// what its result asks for.
+    pub fn paused(&self) -> Paused {
+        self.pause(Instant::now());
+        Paused(self.clone())
     }
 
     fn pause(&self, now: Instant) {

@@ -261,6 +261,16 @@ pub(super) async fn action_begun(
     Ok(())
 }
 
+pub(super) async fn forget_actions(pool: &SqlitePool, run: RunId, visit: Visit) -> Result<()> {
+    sqlx::query("DELETE FROM run_actions WHERE run = ? AND visit = ?")
+        .bind(run.row()?)
+        .bind(i64::from(visit.get()))
+        .execute(pool)
+        .await
+        .with_context(|| format!("forgetting the actions of a stage of the run {run}"))?;
+    Ok(())
+}
+
 pub(super) async fn action_done(
     pool: &SqlitePool,
     key: &ActionKey,

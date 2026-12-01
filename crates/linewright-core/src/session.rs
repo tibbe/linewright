@@ -1,6 +1,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -121,7 +122,7 @@ impl LogTail {
     }
 }
 
-fn tail(text: &str) -> String {
+pub(crate) fn tail(text: &str) -> String {
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(TAIL_LINES)..].join("\n")
 }
@@ -294,6 +295,14 @@ fn clone_config(sessions: &Sessions) -> [(&str, &str); 3] {
     ]
 }
 
+impl Workspace {
+    /// Keeps the clone once dropped, ending only what its maintenance
+    /// command left running.
+    pub(crate) fn keep(mut self) {
+        self.clone_dir.keep();
+    }
+}
+
 impl Drop for Workspace {
     fn drop(&mut self) {
         if let Some(leftovers) = self.leftovers.take() {
@@ -365,7 +374,7 @@ pub(crate) async fn converse<T>(
 /// Ends the session whose record is `record` now: writes its end there, or
 /// else logs that it is not written, as the session has ended either way,
 /// and reports to `report` the time its `deadline` counted.
-fn end(sessions: &Sessions, record: &Path, report: &Reporter, deadline: &Deadline) {
+pub(crate) fn end(sessions: &Sessions, record: &Path, report: &Reporter, deadline: &Deadline) {
     if let Err(unrecorded) = append_event(record, &transcript::session_ended(sessions.clock.now()))
     {
         warn!(
@@ -419,11 +428,11 @@ async fn conversation<T>(
     }
 }
 
-fn record(spec: &SessionSpec, name: &str, text: &str) {
+pub(crate) fn record(spec: &SessionSpec, name: &str, text: &str) {
     let _ = std::fs::write(spec.record.join(name), text);
 }
 
-async fn take_turn(
+pub(crate) async fn take_turn(
     sessions: &Sessions,
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
@@ -570,7 +579,7 @@ fn append_event(record: &Path, line: &str) -> Result<()> {
     writeln!(transcript, "{line}").context("writing to the session's transcript")
 }
 
-fn scrub(text: &str, dir: &Path) -> String {
+pub(crate) fn scrub(text: &str, dir: &Path) -> String {
     text.replace(&dir.to_string_lossy().into_owned(), ".")
 }
 
@@ -633,6 +642,7 @@ pub(crate) async fn open_session<'a, T>(
 
 /// A session recorded, with its deadline set, whose clone is still to be
 /// made.
+#[derive(Clone)]
 struct Begun {
     record: PathBuf,
     report: Reporter,
@@ -648,23 +658,115 @@ async fn open_in<'a, T>(
     check_out: impl AsyncFnOnce(&Path) -> Result<T>,
     begun: Begun,
 ) -> Result<(Opened<'a>, Workspace, T), Failure> {
-    let Begun {
-        record,
-        report,
-        waits,
-    } = begun;
-    let settings = ctx.settings;
-    let attachments = Dir::create(&record)
+    let attachments = Dir::create(&begun.record)
         .context("creating the attachments directory")
         .map_err(infra)?;
+    let (mut ws, checked_out) =
+        make_clone(sessions, ctx, &purpose, branch, check_out, &begun).await?;
+    maintain(sessions, ctx, &purpose, &begun, &mut ws).await?;
+    let opened = Opened::new(sessions, ctx.settings, purpose, begun, attachments, &ws);
+    Ok((opened, ws, checked_out))
+}
+
+/// Opens a session of a run's agent stage, of `purpose`: in `record`, the
+/// record of the worker's session that it goes on in, or in a new record
+/// where it is `None`; in the run's `clone`, made of `branch`, on the new
+/// branch `new_branch` made from it where one is given, then the
+/// maintenance command run in it, where the run has none yet. The session's
+/// timeout counts from `counted`, what it counted in the worker's earlier
+/// stages. Making the clone and the maintenance command count against it,
+/// and are entries in the session's transcript; the session's end is written
+/// there too when it fails before its agent starts.
+pub(crate) async fn open_in_run<'a>(
+    sessions: &Sessions,
+    ctx: SessionCtx<'a>,
+    purpose: Purpose,
+    record: Option<PathBuf>,
+    clone: &mut Option<Workspace>,
+    (branch, new_branch): (&str, Option<&str>),
+    counted: Duration,
+) -> Result<Opened<'a>, Failure> {
+    let record = match record {
+        Some(record) => record,
+        None => ctx
+            .records
+            .record_dir(&purpose, sessions.clock.now())
+            .map_err(infra)?,
+    };
+    let settings = ctx.settings;
+    let report = ctx.records.session(&record, settings).await;
+    let waits = sessions.usage_limit.session(
+        tokio::time::Instant::now(),
+        settings.session_timeout.value.saturating_sub(counted),
+    );
+    let begun = Begun {
+        record: record.clone(),
+        report: report.clone(),
+        waits: waits.clone(),
+    };
+    let opened = async {
+        let attachments = Dir::create(&begun.record)
+            .context("creating the attachments directory")
+            .map_err(infra)?;
+        let ws = match clone {
+            Some(ws) => ws,
+            None => {
+                let (mut ws, ()) = make_clone(
+                    sessions,
+                    ctx,
+                    &purpose,
+                    branch,
+                    async |dir: &Path| {
+                        if let Some(new_branch) = new_branch {
+                            git::git(dir, &["checkout", "--quiet", "-b", new_branch]).await?;
+                        }
+                        Ok(())
+                    },
+                    &begun,
+                )
+                .await?;
+                let maintained = maintain(sessions, ctx, &purpose, &begun, &mut ws).await;
+                let ws = clone.insert(ws);
+                maintained?;
+                ws
+            }
+        };
+        Ok(Opened::new(
+            sessions,
+            settings,
+            purpose,
+            begun.clone(),
+            attachments,
+            ws,
+        ))
+    }
+    .await;
+    if opened.is_err() {
+        end(sessions, &record, &report, waits.deadline());
+    }
+    opened
+}
+
+/// Makes a clone of `branch` for the session of `purpose` that is [`Begun`],
+/// and runs `check_out` on it, until the session's deadline: an entry in the
+/// session's transcript, its start and end written there either way.
+async fn make_clone<T>(
+    sessions: &Sessions,
+    ctx: SessionCtx<'_>,
+    purpose: &Purpose,
+    branch: &str,
+    check_out: impl AsyncFnOnce(&Path) -> Result<T>,
+    begun: &Begun,
+) -> Result<(Workspace, T), Failure> {
+    let Begun { record, waits, .. } = begun;
     let started_at = sessions.clock.now();
     let started = tokio::time::Instant::now();
-    append_event(&record, &transcript::clone_started(started_at))
+    append_event(record, &transcript::clone_started(started_at))
         .context("writing the clone's start")
         .map_err(infra)?;
     let mut repo = None;
     let making = async {
-        let clone_dir = Workspace::clone_dir(sessions, &purpose).await?;
+        let clone_dir = Workspace::clone_dir(sessions, purpose).await?;
         repo = Some(Workspace::repo_in(clone_dir.path()));
         let ws = Workspace::make(sessions, clone_dir, branch).await?;
         let checked_out = check_out(&ws.dir).await?;
@@ -682,7 +784,7 @@ async fn open_in<'a, T>(
         .err()
         .map(|unmade| unmade.shown(sessions.secrets.redaction(), repo.as_deref()));
     let ended = append_event(
-        &record,
+        record,
         &transcript::clone_ended(
             ended_after(started_at, duration),
             duration.as_secs_f64(),
@@ -690,10 +792,10 @@ async fn open_in<'a, T>(
         ),
     )
     .context("writing the clone's end");
-    let (mut ws, checked_out) = match made {
+    match made {
         Ok(made) => {
             ended.map_err(infra)?;
-            made
+            Ok(made)
         }
         Err(unmade) => {
             if let Err(unrecorded) = ended {
@@ -702,33 +804,33 @@ async fn open_in<'a, T>(
                     "the clone's end is not recorded"
                 );
             }
-            return Err(unmade.failure(settings));
+            Err(unmade.failure(ctx.settings))
         }
-    };
-    if let Maintenance::Command(command) = &settings.maintenance.value {
+    }
+}
+
+/// Runs the maintenance command, if any, of the session of `purpose` that is
+/// [`Begun`], in `ws`, which was just made.
+async fn maintain(
+    sessions: &Sessions,
+    ctx: SessionCtx<'_>,
+    purpose: &Purpose,
+    begun: &Begun,
+    ws: &mut Workspace,
+) -> Result<(), Failure> {
+    if let Maintenance::Command(command) = &ctx.settings.maintenance.value {
         run_maintenance(
             sessions,
             ctx,
-            &purpose,
+            purpose,
             command,
-            &record,
-            waits.deadline(),
-            &mut ws,
+            &begun.record,
+            begun.waits.deadline(),
+            ws,
         )
         .await?;
     }
-    let opened = Opened {
-        settings,
-        purpose,
-        record,
-        attachments,
-        report,
-        dir: ws.dir.clone(),
-        scratch: ws.scratch.clone(),
-        gh: sessions.gh.clone(),
-        waits,
-    };
-    Ok((opened, ws, checked_out))
+    Ok(())
 }
 
 /// Runs the maintenance `command` of the session of `purpose` in `ws`, which
@@ -824,7 +926,30 @@ pub fn after_maintenance(status: MaintenanceStatus) -> AfterMaintenance {
     }
 }
 
-impl Opened<'_> {
+impl<'a> Opened<'a> {
+    /// The session that is [`Begun`], with its `attachments` directory, in
+    /// `ws`.
+    fn new(
+        sessions: &Sessions,
+        settings: &'a SessionSettings,
+        purpose: Purpose,
+        begun: Begun,
+        attachments: Dir,
+        ws: &Workspace,
+    ) -> Opened<'a> {
+        Opened {
+            settings,
+            purpose,
+            record: begun.record,
+            attachments,
+            report: begun.report,
+            dir: ws.dir.clone(),
+            scratch: ws.scratch.clone(),
+            gh: sessions.gh.clone(),
+            waits: begun.waits,
+        }
+    }
+
     /// `failure`, with the session's end written to its transcript: the
     /// session ends before its agent starts.
     pub(crate) fn ended(&self, sessions: &Sessions, failure: Failure) -> Failure {
@@ -845,6 +970,16 @@ impl Opened<'_> {
         result_schema: Arc<Value>,
         prompt: impl FnOnce(&Path) -> String,
     ) -> (SessionSpec, Dir) {
+        self.spec_of(uuid::Uuid::new_v4().to_string(), result_schema, prompt)
+    }
+
+    /// As [`Opened::spec`], of the session of ID `session`.
+    pub(crate) fn spec_of(
+        self,
+        session: String,
+        result_schema: Arc<Value>,
+        prompt: impl FnOnce(&Path) -> String,
+    ) -> (SessionSpec, Dir) {
         let Opened {
             settings,
             purpose,
@@ -857,7 +992,7 @@ impl Opened<'_> {
             waits,
         } = self;
         let spec = SessionSpec {
-            session: uuid::Uuid::new_v4().to_string(),
+            session,
             result_schema,
             record,
             attachments: attachments.path().to_path_buf(),

@@ -673,6 +673,17 @@ impl SessionReports {
         }
     }
 
+    /// A session that goes on with `ran` from what it cost so far, `cost`.
+    pub(crate) fn resumed(ran: Ran, cost: Option<SessionCost>) -> SessionReports {
+        SessionReports {
+            ran,
+            spend: cost.as_ref().map_or_else(SessionSpend::new, |cost| {
+                SessionSpend::resumed(cost.spend.clone())
+            }),
+            time: cost.and_then(|cost| cost.time),
+        }
+    }
+
     pub(crate) fn reported(&mut self, reported: Reported) {
         match reported {
             Reported::Model(model) => self.ran.reported_model = Some(model),
@@ -910,6 +921,13 @@ impl Runs {
         at: Timestamp,
     ) -> Result<()> {
         rows::action_done(self.db.pool(), key, written, at).await
+    }
+
+    /// Forgets the journal of the actions after the outcome of `visit` of
+    /// run `run`, whose result went back to its session: those of the
+    /// result that replaces it are journalled from the first.
+    pub async fn forget_actions(&self, run: RunId, visit: Visit) -> Result<()> {
+        rows::forget_actions(self.db.pool(), run, visit).await
     }
 
     /// The journal of run `run`'s actions, in the order of their keys.

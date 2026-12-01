@@ -42,10 +42,10 @@ async fn a_config_with_a_key_of_the_operators_cannot_be_used_and_says_why() {
     assert!(file.error.contains("operator's"), "{}", file.error);
 }
 
-/// A file under `.linewright/briefs/` or `.linewright/automations/` is not
-/// one of Linewright's files.
+/// A file under `.linewright/` that the pipeline does not name, such as an
+/// earlier release's brief or automation, is a problem of the files.
 #[test_log::test(tokio::test)]
-async fn a_brief_or_an_automation_file_is_no_file_of_linewrights() {
+async fn a_file_that_the_pipeline_does_not_name_is_a_problem_but_a_hidden_one_is_not() {
     let world = World::new().await;
     commit_on(
         &world,
@@ -60,18 +60,39 @@ async fn a_brief_or_an_automation_file_is_no_file_of_linewrights() {
 
     let unusable = unusable(world).await;
 
+    let named = "is no file that Linewright uses: the pipeline does not name it";
     assert_eq!(
         unusable,
         [
             FileError {
                 path: ".linewright/automations/hourly.md".into(),
-                error: "not one of Linewright's files".into(),
+                error: named.into(),
             },
             FileError {
                 path: ".linewright/briefs/prompts/triage.md".into(),
-                error: "not one of Linewright's files".into(),
+                error: named.into(),
             },
         ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_repository_without_a_pipeline_file_names_it() {
+    let world = World::with_repository(
+        Repository {
+            pipeline: None,
+            ..Repository::default()
+        },
+        |_| {},
+    )
+    .await;
+
+    assert_eq!(
+        unusable(world).await,
+        [FileError {
+            path: ".linewright/pipeline.yaml".into(),
+            error: "the file is not there".into(),
+        }]
     );
 }
 

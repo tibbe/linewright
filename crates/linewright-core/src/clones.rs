@@ -81,6 +81,7 @@ impl Clones {
             lock: Some(lock),
             before_removal: None,
             winding_up: self.winding_up.clone(),
+            kept: false,
         })
     }
 
@@ -267,6 +268,8 @@ pub struct CloneDir {
     /// removed.
     before_removal: Option<Box<dyn FnOnce() + Send + Sync>>,
     winding_up: WindingUp,
+    /// Whether it is kept once dropped, its lock let go.
+    kept: bool,
 }
 
 impl CloneDir {
@@ -281,6 +284,13 @@ impl CloneDir {
             .expect("made in `clones`")
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// Keeps the directory once dropped, after what [`CloneDir::then_remove`]
+    /// gave has run, and lets its lock go, so that a later sweep may remove
+    /// it.
+    pub fn keep(&mut self) {
+        self.kept = true;
     }
 
     /// Has `before_removal` run, off the runtime's threads, before the
@@ -298,6 +308,13 @@ impl CloneDir {
 
 impl Drop for CloneDir {
     fn drop(&mut self) {
+        if self.kept {
+            if let Some(before_removal) = self.before_removal.take() {
+                self.winding_up
+                    .spawn_blocking(Remaining::Clone { name: self.name() }, before_removal);
+            }
+            return;
+        }
         let name = self.name();
         let path = self.path.clone();
         let lock = self.lock.take();

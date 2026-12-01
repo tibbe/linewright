@@ -22,6 +22,7 @@ use crate::ending::{Ends, Event, Signals, Step};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
 use crate::harness::{HarnessSettings, Variables};
 use crate::listening::Listening;
+use crate::run::LinewrightEnv;
 use crate::runs::Runs;
 use crate::secrets::Secrets;
 use crate::session_env::variables_set_for_sessions;
@@ -239,6 +240,7 @@ pub struct Starting {
     sessions: SessionCredentials,
     environments: Environments,
     trial_environments: Environments,
+    linewright_env: LinewrightEnv,
 }
 
 impl Starting {
@@ -264,6 +266,10 @@ impl Starting {
         let sessions = SessionCredentials::new(token()?, &config.secrets, harness)?;
         let environments = environments(config, harness);
         let trial_environments = split_environments(config, harness, true).environments;
+        let linewright_env = LinewrightEnv {
+            variables: Arc::new(std::env::vars_os().collect()),
+            set_by_linewright: variables_set_for_sessions(harness, false),
+        };
         Ok(Starting {
             program: program.into(),
             commit,
@@ -272,6 +278,7 @@ impl Starting {
             sessions,
             environments,
             trial_environments,
+            linewright_env,
         })
     }
 
@@ -299,6 +306,10 @@ impl Starting {
         winding_up: WindingUp,
     ) -> FactoryConfig {
         FactoryConfig {
+            max_runs: config.max_runs,
+            require_label: config.require_label.clone(),
+            operator_env: config.session_env.clone(),
+            linewright_env: self.linewright_env,
             max_trials: config.max_trials,
             result_retries: config.result_retries,
             bash: self.bash,

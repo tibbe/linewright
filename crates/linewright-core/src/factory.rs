@@ -1,8 +1,8 @@
 //! `serve`'s work: it polls, reading what changed in the store as events,
-//! builds the environment and runs the benchmark runs. It starts no run of
-//! the pipeline, and writes nothing to the repository.
+//! runs the repository's pipeline on them, builds the environment and runs
+//! the benchmark runs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,25 +18,46 @@ use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
 use crate::database::Database;
-use crate::domain::{Login, MergeMethod, Timestamp};
+use crate::domain::{IssueRead, Item, ItemKind, Login, MergeMethod, Number, Timestamp, label};
 use crate::ending::Ends;
+use crate::engine::{self, After, At, Dispatching, Hold, LastTimes, RunState, Start};
 use crate::environment::{self, Environment, SetupRead};
+use crate::harness::GhReach;
 use crate::harness::Harness;
 use crate::holds::{Drain, InForce, Memory};
+use crate::pipeline::{self, Files, FilesRead, Pipeline, Problem, Starter};
 use crate::repo_files::{self, RepoLayer};
+use crate::run::{self, Driven, Drove, LinewrightEnv, Shell};
+use crate::runs::{Begin, Query, RunId, Runs, StartedBy};
 use crate::secrets::Secrets;
+use crate::session::Sessions;
+use crate::session_env::SessionEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
+use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
 use crate::store::events::{self, ATTEMPTS_KEPT, Answered, Event, Observed, Observing, Read};
+use crate::store::filters::EventName;
+use crate::store::filters::Facts;
+use crate::store::json::{IssueState, PullState};
 use crate::store::observed::ObservedRecord;
 use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
 use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
 use crate::webhook::{Pending, Subject};
 use crate::winding_up::WindingUp;
 use crate::work_settings::{Environments, SessionWork};
+use tokio::task::JoinSet;
 
 #[derive(Clone, Debug)]
 pub struct FactoryConfig {
+    /// The ceiling on working runs.
+    pub max_runs: usize,
+    /// The label that an item needs for an event to start a run on it.
+    pub require_label: Option<String>,
+    /// The operator's `session-env` and `session-pass-env`.
+    pub operator_env: SessionEnv,
+    /// Linewright's environment, of which a run's sessions are given what
+    /// their settings let through.
+    pub linewright_env: LinewrightEnv,
     /// The ceiling on trials and scorers of benchmark runs in flight.
     pub max_trials: usize,
     pub result_retries: u32,
@@ -109,7 +130,8 @@ impl std::fmt::Debug for SessionToken {
 /// Why [`Factory::serve`] returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServeEnd {
-    /// A drain began and no trial or scorer is in flight any more.
+    /// A drain began and no run works, nor any trial or scorer is in flight,
+    /// any more.
     Drained,
     /// The trials and scorers in flight, if any, are left for
     /// [`Factory::stop`] to cancel.
@@ -139,6 +161,41 @@ pub struct Factory {
     winding_up: WindingUp,
     environment: Environment,
     kept: Option<Kept>,
+    pipeline: Pipelines,
+}
+
+/// The pipeline's side of the factory: the files, the events, and the runs
+/// in flight.
+struct Pipelines {
+    shell: Arc<Shell>,
+    runs: Runs,
+    max_runs: usize,
+    require_label: Option<String>,
+    /// The last files that Linewright could use, `None` while it never could.
+    files: Option<Arc<Files>>,
+    /// The problems of the files as last read.
+    problems: Vec<Problem>,
+    /// The events new since the last dispatch.
+    new: Vec<engine::Event>,
+    /// The events that wait.
+    waiting: Vec<engine::Event>,
+    /// What the store showed of each item as last read.
+    items: engine::Observed,
+    /// What a run's start reads of each item as last read: an issue's title
+    /// and a pull request's branch.
+    starts: BTreeMap<Number, StartFacts>,
+    schedules: LastTimes,
+    /// The runs in flight.
+    in_flight: BTreeMap<RunId, RunState>,
+    /// The drives of the working runs.
+    running: JoinSet<Drove>,
+}
+
+/// What a run's start reads of its item.
+#[derive(Clone, Debug)]
+enum StartFacts {
+    Issue { title: String },
+    Pull { head: String },
 }
 
 /// What the last poll that succeeded read.
@@ -190,7 +247,7 @@ impl Factory {
             environment::dir(config.database.work_dir()),
             environment::Builder {
                 store: store.clone(),
-                harness,
+                harness: harness.clone(),
                 bash: config.bash.clone(),
                 clock: clock.clone(),
                 redaction: config.secrets.redaction().clone(),
@@ -201,9 +258,49 @@ impl Factory {
             },
         )
         .await?;
-        Clones::new(&config.work_dir, config.winding_up.clone()).sweep();
+        let clones = Clones::new(&config.work_dir, config.winding_up.clone());
+        clones.sweep();
         let observed_record = ObservedRecord::new(config.database.clone());
         let observed = observed_record.load().await?;
+        let runs = Runs::new(config.database.clone());
+        let shell = Shell {
+            sessions: Sessions {
+                store: store.clone(),
+                harness: harness.clone(),
+                bash: config.bash.clone(),
+                clock: clock.clone(),
+                identity: identity.clone(),
+                default_branch: settings.default_branch.clone(),
+                secrets: config.secrets.clone(),
+                clones,
+                environment: environment.source(),
+                gh: GhReach::Direct,
+                result_retries: config.result_retries,
+                usage_limit: usage_limit.clone(),
+            },
+            runs: runs.clone(),
+            work: config.work.clone(),
+            operator_env: config.operator_env.clone(),
+            linewright_env: config.linewright_env.clone(),
+            repo: settings.clone(),
+            required_label: config.require_label.clone(),
+            sessions_dir: config.work_dir.join(crate::runs::SESSIONS),
+        };
+        let pipeline = Pipelines {
+            shell: Arc::new(shell),
+            runs,
+            max_runs: config.max_runs,
+            require_label: config.require_label.clone(),
+            files: None,
+            problems: vec![],
+            new: vec![],
+            waiting: vec![],
+            items: engine::Observed::new(),
+            starts: BTreeMap::new(),
+            schedules: LastTimes::new(),
+            in_flight: BTreeMap::new(),
+            running: JoinSet::new(),
+        };
         Ok(Factory {
             store,
             clock,
@@ -221,6 +318,7 @@ impl Factory {
             winding_up: config.winding_up,
             environment,
             kept: None,
+            pipeline,
         })
     }
 
@@ -253,17 +351,20 @@ impl Factory {
     }
 
     /// Polls as started at `now`: reads Linewright's files in the
-    /// repository, gives the environment their `setup` table, and reads what
-    /// changed in the store since the last read.
+    /// repository, gives the environment their `setup` table, reads what
+    /// changed in the store since the last read, and starts the runs that its
+    /// events start.
     async fn poll(&mut self, now: Timestamp) -> Result<()> {
         self.read_files(now).await?;
-        self.read_changes().await
+        self.read_changes().await?;
+        self.dispatch().await
     }
 
     /// Reads Linewright's files in the repository, as read at `now`, and
     /// gives the environment their `setup` table.
     async fn read_files(&mut self, now: Timestamp) -> Result<()> {
-        let repo = self.read_repo_files().await?;
+        let (repo, read) = self.read_repo_files().await?;
+        self.check_files(&read);
         self.poll_environment(&repo).await;
         self.kept = Some(Kept {
             taken_at: now,
@@ -329,6 +430,9 @@ impl Factory {
     /// Derives the events that `read` shows, keeps what Linewright saw with
     /// it, and keeps the events.
     async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
+        for item in &read.items {
+            self.pipeline.saw(item);
+        }
         let (observed, events) = events::observe(
             &self.observed,
             read,
@@ -350,8 +454,40 @@ impl Factory {
                 "event"
             );
         }
+        self.pipeline
+            .new
+            .extend(events.iter().map(|event| engine::Event {
+                json: event.json.clone(),
+                item: event.item.map(Item::number),
+                schedule: None,
+                at: event.at,
+            }));
         self.events.extend(events);
         Ok(())
+    }
+
+    /// The holds in force over the runs.
+    fn holds(&self) -> Vec<Hold> {
+        let mut holds = Vec::new();
+        if self.memory.drain.is_some() {
+            holds.push(Hold::Drain);
+        }
+        if let Some(UsageLimitHeld { resets_at }) = self.memory.usage_limit {
+            holds.push(Hold::UsageLimit { resets_at });
+        }
+        if self.memory.awaits_environment {
+            holds.push(Hold::Environment);
+        }
+        holds
+    }
+
+    /// Hands the events that are new or wait to the engine, and starts and
+    /// cancels the runs that it says. While Linewright never had files that
+    /// it could use, every event waits.
+    async fn dispatch(&mut self) -> Result<()> {
+        let holds = self.holds();
+        let now = self.clock.now();
+        self.pipeline.dispatch(&holds, now).await
     }
 
     /// The events seen since `serve` started, in the order in which they
@@ -362,7 +498,8 @@ impl Factory {
 
     /// Reads Linewright's files again, and what `subjects`, those of webhook
     /// deliveries, name: each item named, and the workflow runs; and for a
-    /// commit or a push, what changed, which holds Linewright's pull requests.
+    /// commit or a push, what changed, which holds Linewright's pull requests;
+    /// then starts the runs that their events start.
     /// Once a poll has succeeded, and otherwise polls.
     pub async fn refresh(&mut self, subjects: BTreeSet<Subject>) -> Result<()> {
         let Some(kept) = self.kept.clone() else {
@@ -370,7 +507,8 @@ impl Factory {
         };
         self.environment.take_ended().await;
         self.read_files(kept.taken_at).await?;
-        self.read_delivered(subjects).await
+        self.read_delivered(subjects).await?;
+        self.dispatch().await
     }
 
     /// `error` as it may be shown: its chain, with the secrets redacted.
@@ -422,8 +560,11 @@ impl Factory {
             publish.environment.tally(self.environment.tally());
             publish.benchmark_runs.shown(self.benchmark_runs.shown());
             loop {
-                if self.memory.drained(self.benchmark_runs.in_flight()) {
-                    info!("drained: no trial or scorer is in flight");
+                if self
+                    .memory
+                    .drained(self.benchmark_runs.in_flight() + self.pipeline.working())
+                {
+                    info!("drained: no run works, and no trial or scorer is in flight");
                     self.environment.exit().await;
                     return ServeEnd::Drained;
                 }
@@ -440,6 +581,9 @@ impl Factory {
                     () = cadence.due() => break,
                     Some(ended) = self.benchmark_runs.join_next(), if self.benchmark_runs.in_flight() > 0 => {
                         self.benchmark_runs.finished(ended).await;
+                    }
+                    Some(drove) = self.pipeline.running.join_next(), if self.pipeline.working() > 0 => {
+                        self.run_ended(drove).await;
                     }
                     () = publish.benchmark_runs.changed() => {}
                     Ok(()) = self.usage_limit.changed() => {
@@ -496,7 +640,12 @@ impl Factory {
                     next: next_poll,
                 },
                 memory: self.memory.clone(),
-                unusable: kept.repo.unusable.clone(),
+                unusable: self
+                    .pipeline
+                    .problems
+                    .iter()
+                    .map(repo_files::unusable)
+                    .collect(),
             },
             self.store.clone(),
             self.secrets.redaction().clone(),
@@ -525,31 +674,78 @@ impl Factory {
         self.environment.poll(read, self.clock.now()).await;
     }
 
-    /// Linewright's files on the default branch as they are now, each that
-    /// cannot be used logged.
-    async fn read_repo_files(&self) -> Result<Arc<RepoLayer>> {
-        let repo = RepoLayer::read(self.store.as_ref(), &self.settings.default_branch)
-            .await
-            .context("reading Linewright's files in the repository")?;
-        for file in &repo.unusable {
-            warn!(
-                path = file.path,
-                error = file.error,
-                "a file of the repository's cannot be used"
-            );
+    /// Linewright's files on the default branch as they are now.
+    async fn read_repo_files(&self) -> Result<(Arc<RepoLayer>, FilesRead)> {
+        let (repo, read) =
+            RepoLayer::read_with_files(self.store.as_ref(), &self.settings.default_branch)
+                .await
+                .context("reading Linewright's files in the repository")?;
+        Ok((Arc::new(repo), read))
+    }
+
+    /// Checks `read`, Linewright's files, as one whole: where they have no
+    /// problem, runs start from them from now on; where they have one,
+    /// from the last that Linewright could use. Each problem that is new is
+    /// logged.
+    fn check_files(&mut self, read: &FilesRead) {
+        let pipeline = &mut self.pipeline;
+        if pipeline
+            .files
+            .as_ref()
+            .is_some_and(|files| files.read() == read)
+        {
+            pipeline.problems.clear();
+            return;
         }
-        Ok(Arc::new(repo))
+        match pipeline::check(read, Some(&pipeline.shell.operator_env)) {
+            Ok(files) => {
+                if pipeline.files.is_none() || !pipeline.problems.is_empty() {
+                    info!("runs start from the repository's files as they are now");
+                }
+                pipeline.files = Some(Arc::new(files));
+                pipeline.problems.clear();
+            }
+            Err(problems) => {
+                for problem in &problems {
+                    if !pipeline.problems.contains(problem) {
+                        warn!(
+                            problem = %repo_files::unusable(problem).path,
+                            error = problem.text,
+                            "a file of the repository's cannot be used"
+                        );
+                    }
+                }
+                pipeline.problems = problems;
+            }
+        }
     }
 
     pub fn is_idle(&self) -> bool {
-        self.benchmark_runs.in_flight() == 0
+        self.benchmark_runs.in_flight() == 0 && self.pipeline.working() == 0
     }
 
-    /// Waits until no trial or scorer is in flight and no build is in
-    /// progress.
+    /// Takes in the end of a run's drive, and hands the events that waited
+    /// for it to the engine.
+    async fn run_ended(&mut self, drove: Result<Drove, tokio::task::JoinError>) {
+        match drove {
+            Ok(drove) => self.pipeline.finished(drove),
+            Err(error) => error!(error = %error, "a run's drive ended unexpectedly"),
+        }
+        if let Err(error) = self.dispatch().await {
+            error!(
+                error = self.redacted(&error),
+                "starting the runs that waited failed; the next poll catches up"
+            );
+        }
+    }
+
+    /// Waits until no run works, no trial or scorer is in flight and no
+    /// build is in progress.
     pub async fn settle(&mut self) {
         loop {
-            if !self.is_idle() {
+            if let Some(drove) = self.pipeline.running.join_next().await {
+                self.run_ended(drove).await;
+            } else if self.benchmark_runs.in_flight() > 0 {
                 self.benchmark_runs.next_finished().await;
             } else if self.environment.is_building() {
                 self.environment.settle().await;
@@ -560,6 +756,8 @@ impl Factory {
     }
 
     pub async fn stop(mut self) {
+        self.pipeline.running.abort_all();
+        while self.pipeline.running.join_next().await.is_some() {}
         self.environment.exit().await;
         self.benchmark_runs.cancel_all();
         self.settle().await;
@@ -578,6 +776,274 @@ impl Factory {
                 "usage limit in force; no session starts while a session waits for it"
             ),
             None => info!("no session waits for the usage limit; sessions start again"),
+        }
+    }
+}
+
+impl Pipelines {
+    /// Takes in what the store shows of `item` now.
+    fn saw(&mut self, item: &ItemRead) {
+        let (observed, start) = match item {
+            ItemRead::Issue(issue) => (
+                engine::ItemObserved {
+                    kind: ItemKind::Issue,
+                    open: issue.json.state == IssueState::Open,
+                    labels: issue.json.labels.clone(),
+                    open_blockers: vec![],
+                    changed: vec![],
+                },
+                StartFacts::Issue {
+                    title: issue.json.title.clone(),
+                },
+            ),
+            ItemRead::Pull(pull) => (
+                engine::ItemObserved {
+                    kind: ItemKind::PullRequest,
+                    open: pull.json.state == PullState::Open,
+                    labels: vec![],
+                    open_blockers: vec![],
+                    changed: pull
+                        .merged
+                        .as_ref()
+                        .map(|merged| merged.paths.clone())
+                        .unwrap_or_default(),
+                },
+                StartFacts::Pull {
+                    head: pull.json.head.clone(),
+                },
+            ),
+        };
+        self.items.insert(item.number(), observed);
+        self.starts.insert(item.number(), start);
+    }
+
+    /// Whether `event` fits the event and filters of an entry of
+    /// `pipeline`'s `on`, as its item was last read.
+    fn fits_an_entry(&self, pipeline: &Pipeline, event: &engine::Event) -> bool {
+        let item = event.item.and_then(|n| self.items.get(&n));
+        let facts = item.map_or_else(Facts::default, |item| Facts {
+            labels: &item.labels,
+            changed: &item.changed,
+        });
+        pipeline.on().iter().any(|entry| match entry.starter() {
+            Starter::Events(filters) => filters.iter().any(|f| f.fits(&event.json, facts)),
+            Starter::Schedule(_) => false,
+        })
+    }
+
+    /// How many runs work.
+    fn working(&self) -> usize {
+        self.running.len()
+    }
+
+    /// Reads what a run's start reads beyond what changed of each open item
+    /// that an event is about: the open issues that block an issue, and a
+    /// pull request's labels.
+    async fn read_start_facts(
+        &mut self,
+        pipeline: &Pipeline,
+        events: &[engine::Event],
+    ) -> Result<()> {
+        let store = self.shell.sessions.store.clone();
+        let open: BTreeSet<Number> = events
+            .iter()
+            .filter(|event| self.fits_an_entry(pipeline, event))
+            .filter_map(|event| event.item)
+            .filter(|n| self.items.get(n).is_some_and(|item| item.open))
+            .collect();
+        for n in open {
+            if self
+                .items
+                .get(&n)
+                .is_some_and(|item| item.kind == ItemKind::PullRequest)
+            {
+                let labels = store
+                    .pull(n)
+                    .await
+                    .with_context(|| format!("reading the labels of {n}"))?
+                    .labels;
+                if let Some(item) = self.items.get_mut(&n) {
+                    item.labels = labels;
+                }
+                continue;
+            }
+            let blockers = match store
+                .issue(n)
+                .await
+                .with_context(|| format!("reading what blocks {n}"))?
+            {
+                IssueRead::Held { issue, .. } => issue.open_blockers(),
+                IssueRead::LeftOut { .. } | IssueRead::Closed(_) | IssueRead::Gone => vec![],
+            };
+            if let Some(item) = self.items.get_mut(&n) {
+                item.open_blockers = blockers;
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands the events that are new or wait to the engine under `holds` at
+    /// `now`, and does what it decides.
+    async fn dispatch(&mut self, holds: &[Hold], now: Timestamp) -> Result<()> {
+        let Some(files) = self.files.clone() else {
+            self.waiting.append(&mut self.new);
+            return Ok(());
+        };
+        let mut all = self.waiting.clone();
+        all.extend(self.new.iter().cloned());
+        self.read_start_facts(files.pipeline(), &all).await?;
+        for recorded in self.runs.in_flight().await? {
+            if let Some(run) = self.in_flight.get_mut(&recorded.id) {
+                run.pull = run.pull.or(recorded.pull);
+            }
+        }
+        let new = std::mem::take(&mut self.new);
+        let runs: Vec<RunState> = self.in_flight.values().cloned().collect();
+        let dispatched = engine::dispatch(&Dispatching {
+            pipeline: files.pipeline(),
+            new: &new,
+            waiting: &self.waiting,
+            runs: &runs,
+            ready: &[],
+            observed: &self.items,
+            holds,
+            require_label: self.require_label.as_deref(),
+            max_runs: self.max_runs,
+            schedules: &self.schedules,
+            now,
+        });
+        self.schedules.extend(dispatched.schedules);
+        self.waiting = dispatched.wait.into_iter().map(|w| w.event).collect();
+        for id in dispatched.cancel {
+            if let Some(run) = self.in_flight.remove(&id) {
+                self.runs.cancel(id, now).await?;
+                for held in run.held() {
+                    if let Err(error) = self.shell.sessions.store.unassign(held).await {
+                        warn!(run = %id, error = format!("{error:#}"), "unassigning");
+                    }
+                }
+                info!(run = %id, "the waiting run is cancelled for a run on its item");
+            }
+        }
+        let mut starts = dispatched.start.into_iter();
+        while let Some(start) = starts.next() {
+            let event = start.event.clone();
+            if let Err(error) = self.start(&files, start, now).await {
+                self.waiting.push(event);
+                self.waiting.extend(starts.map(|later| later.event));
+                self.waiting.sort_by_key(|waits| waits.at);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Records the run `start`, from `files`, takes its item and starts its
+    /// drive.
+    async fn start(&mut self, files: &Arc<Files>, start: Start, now: Timestamp) -> Result<()> {
+        let kept: crate::runs::Files = files
+            .read()
+            .paths()
+            .map(|path| {
+                let text = String::from_utf8_lossy(files.read().get(path).unwrap_or_default());
+                (path.to_string(), text.into_owned())
+            })
+            .collect();
+        let files_id = self.runs.keep_files(&kept).await?;
+        let branch = self.branch_for(&start).await?;
+        let id = self
+            .runs
+            .begin(&Begin {
+                started_by: StartedBy {
+                    event: serde_json::to_value(&start.event.json)
+                        .context("writing an event as JSON")?,
+                    entry: start.entry,
+                },
+                item: start.item,
+                pull: start.pull,
+                branch: branch.clone(),
+                files: files_id,
+                at: now,
+            })
+            .await?;
+        info!(
+            run = %id,
+            item = start.item.map(|n| n.to_string()),
+            event = EventName::of(&start.event.json).map_or("schedule", EventName::name),
+            "a run starts"
+        );
+        let store = &self.shell.sessions.store;
+        if let Some(item) = start.item {
+            if let Err(error) = store.assign(item).await {
+                warn!(run = %id, error = format!("{error:#}"), "assigning Linewright");
+            }
+            if let Err(error) = store.remove_label(item, label::READY_FOR_HUMAN).await {
+                warn!(run = %id, error = format!("{error:#}"), "removing `ready-for-human`");
+            }
+        }
+        let state = RunState {
+            id,
+            entry: start.entry,
+            item: start.item,
+            pull: start.pull,
+            at: At::Acting(After::Entry),
+            failed: false,
+        };
+        self.in_flight.insert(id, state.clone());
+        self.running.spawn(run::drive(
+            self.shell.clone(),
+            run::Begun {
+                state,
+                files: files.clone(),
+                event: start.event.json,
+                branch,
+            },
+        ));
+        Ok(())
+    }
+
+    /// The branch that the run `start` works on: its pull request's, or for
+    /// an issue the one an earlier run on it made, or else a new one named
+    /// for it; `None` for the default branch.
+    async fn branch_for(&self, start: &Start) -> Result<Option<String>> {
+        if let Some(pull) = start.pull {
+            let open = self.items.get(&pull).is_some_and(|item| item.open);
+            return Ok(match self.starts.get(&pull) {
+                Some(StartFacts::Pull { head }) if open => Some(head.clone()),
+                Some(StartFacts::Pull { .. } | StartFacts::Issue { .. }) | None => None,
+            });
+        }
+        let Some(issue) = start.item else {
+            return Ok(None);
+        };
+        let (earlier, _) = self
+            .runs
+            .list(&Query {
+                item: Some(issue),
+                ..Query::default()
+            })
+            .await?;
+        if let Some(branch) = earlier.into_iter().find_map(|run| run.branch) {
+            return Ok(Some(branch));
+        }
+        let title = match self.starts.get(&issue) {
+            Some(StartFacts::Issue { title }) => title.as_str(),
+            _ => "",
+        };
+        Ok(Some(run::branch_name(issue, title)))
+    }
+
+    /// Takes in the end of a run's drive. A run whose drive stopped on an
+    /// error stays in flight, holding what it held.
+    fn finished(&mut self, drove: Drove) {
+        let id = drove.state.id;
+        match drove.driven {
+            Ok(Driven::Waiting) | Err(_) => {
+                self.in_flight.insert(id, drove.state);
+            }
+            Ok(Driven::Done | Driven::Failed) => {
+                self.in_flight.remove(&id);
+            }
         }
     }
 }

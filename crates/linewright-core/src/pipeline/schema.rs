@@ -121,6 +121,15 @@ impl Schema {
 }
 
 impl Checked {
+    /// Each outcome that it allows, in the order of its shapes, with the
+    /// index in `oneOf` of its shape: `None` for the root.
+    pub(super) fn shape_of_outcomes(&self) -> Vec<(&str, Option<usize>)> {
+        self.shapes
+            .iter()
+            .flat_map(|shape| shape.outcomes.iter().map(|o| (o.as_str(), shape.index)))
+            .collect()
+    }
+
     /// The outcomes that it allows, in the order of its shapes.
     pub(super) fn outcomes(&self) -> Vec<&str> {
         self.shapes
