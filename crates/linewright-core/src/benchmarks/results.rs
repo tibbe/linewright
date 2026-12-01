@@ -397,6 +397,7 @@ mod tests {
             outcome: OutcomeName::Ended(Ending::Done),
             money: money.map(|money| Usd::new(money).unwrap()),
             time: Duration::from_secs(seconds),
+            stages: vec![],
         }
     }
 
@@ -733,6 +734,7 @@ mod tests {
                 outcome: OutcomeName::Ended(Ending::Cancelled),
                 money: money.and_then(Usd::new),
                 time: Duration::from_secs(40),
+                stages: vec![],
             })))
         };
         let record = benchmark_run(

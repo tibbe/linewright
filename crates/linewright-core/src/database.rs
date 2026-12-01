@@ -108,7 +108,13 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OBSERVED_TABLES),
     Migration::Sql(RESTARTS),
     Migration::Sql(BENCHMARK_TARGETS),
+    Migration::Sql(STAGE_COSTS),
 ];
+
+/// What each agent stage of a trial's run cost: a JSON list of objects of
+/// `stage` and `money`, in its pipeline file's order, NULL where the trial
+/// has no run or its run went through no agent stage.
+const STAGE_COSTS: &str = "ALTER TABLE trials ADD COLUMN stages TEXT;";
 
 /// Benchmarks of a stage by its name or of the whole pipeline, the input
 /// that runs record as each agent stage starts, and trials whose run came

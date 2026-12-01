@@ -3,11 +3,13 @@
 //! files in place, what Linewright refuses, and what the trial keeps in its
 //! output.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::TimeDelta;
 use linewright_core::benchmarks::Benchmarks;
+use linewright_core::cost::{Figures, Spend, TurnSpend, Usd};
 use linewright_core::database::Database;
 use linewright_core::harness::{Purpose, SessionRef, SessionSpec};
 use linewright_core::name::Name;
@@ -340,6 +342,13 @@ async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_a_wait_and_is_
     let harness = Arc::new(ScriptedHarness::default());
     scripted_to_build(&harness);
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
+    harness.reports_spend(TurnSpend::OfTurn(Figures(BTreeMap::from([(
+        "opus".to_string(),
+        Spend {
+            tokens: None,
+            usd: Usd::new(0.25),
+        },
+    )]))));
     let under = tempfile::tempdir().unwrap();
 
     let ran = ran_trial_with(&task, under.path(), &pipeline, None, harness.clone()).await;
@@ -373,6 +382,16 @@ async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_a_wait_and_is_
             ("checks".to_owned(), None),
         ]
     );
+    let cost: Value = serde_json::from_str(&ran.read("cost.json")).unwrap();
+    assert_eq!(
+        cost["stages"],
+        json!([
+            { "stage": "design", "all": { "usd": 0.25 } },
+            { "stage": "implement", "all": { "usd": 0.25 } },
+        ]),
+        "each agent stage's cost, in the pipeline file's order: {cost}"
+    );
+    assert_eq!(cost["run"]["all"]["usd"], json!(0.5), "{cost}");
     let writes = std::fs::read_dir(ran.out.join("writes"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

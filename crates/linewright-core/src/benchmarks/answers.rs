@@ -611,6 +611,7 @@ mod tests {
             outcome: OutcomeName::Ended(ending),
             money: money.map(|money| Usd::new(money).unwrap()),
             time: Duration::from_secs(seconds),
+            stages: vec![],
         }
     }
 

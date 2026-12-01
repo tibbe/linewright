@@ -102,6 +102,12 @@ impl Spend {
         usd: Some(Usd::ZERO),
     };
 
+    /// Not known.
+    pub const UNKNOWN: Spend = Spend {
+        tokens: None,
+        usd: None,
+    };
+
     /// The sum of the two, each figure absent where either's is.
     #[must_use]
     pub fn plus(self, other: Spend) -> Spend {
@@ -135,6 +141,13 @@ impl Spend {
 pub struct Figures(pub BTreeMap<String, Spend>);
 
 impl Figures {
+    /// What all the models spent: absent where a model's figure is.
+    pub fn all(&self) -> Spend {
+        self.0
+            .values()
+            .fold(Spend::ZERO, |all, &spend| all.plus(spend))
+    }
+
     /// The sum of the two, model by model.
     #[must_use]
     fn plus(mut self, other: &Figures) -> Figures {
@@ -367,10 +380,7 @@ impl RunCost {
                 .zip(session.spend.as_ref())
                 .map(|(run, figures)| RunSpend {
                     models: run.models.plus(figures),
-                    all: figures
-                        .0
-                        .values()
-                        .fold(run.all, |all, &spend| all.plus(spend)),
+                    all: run.all.plus(figures.all()),
                 });
         }
         cost

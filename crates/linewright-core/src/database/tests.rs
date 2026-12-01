@@ -581,6 +581,7 @@ async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_
         outcome: serde_json::from_value::<OutcomeName>(serde_json::json!(outcome)).unwrap(),
         money: money.map(|money| Usd::new(money).unwrap()),
         time: Duration::from_secs(seconds),
+        stages: vec![],
     };
     assert_eq!(
         record.trials.values().cloned().collect::<Vec<_>>(),

@@ -300,6 +300,7 @@ impl BenchmarkRunsRunner {
                 outcome: OutcomeName::Ended(Ending::Failed),
                 money: None,
                 time: std::time::Duration::ZERO,
+                stages: vec![],
             }),
             (false, None, Step::Scorer(_)) => {
                 scorer_makes_none(Unscored::Unexpected(anyhow!("the scorer panicked")))
@@ -427,6 +428,7 @@ impl StepContext {
             spent.unwrap_or(Spent {
                 time: started.elapsed(),
                 money: None,
+                stages: vec![],
             }),
         )
     }
@@ -572,6 +574,7 @@ fn ran(ended: &Result<Ending, Unrun>, spent: Spent) -> TrialChange {
         outcome: OutcomeName::Ended(outcome),
         money: spent.money,
         time: spent.time,
+        stages: spent.stages,
     })
 }
 
@@ -603,6 +606,7 @@ mod tests {
 
     const SPENT: Spent = Spent {
         time: Duration::from_secs(9),
+        stages: vec![],
         money: None,
     };
 
@@ -626,6 +630,7 @@ mod tests {
                     outcome: OutcomeName::Ended(Ending::Failed),
                     money: None,
                     time: Duration::from_secs(9),
+                    stages: vec![],
                 }),
             ]
         );
@@ -644,6 +649,7 @@ mod tests {
                 outcome: OutcomeName::Ended(Ending::HandedBack),
                 money: Usd::new(0.5),
                 time: Duration::from_secs(9),
+                stages: vec![],
             })
         );
     }

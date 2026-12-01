@@ -43,6 +43,7 @@ fn done() -> TrialFigures {
         outcome: OutcomeName::Ended(Ending::Done),
         money: None,
         time: Duration::from_secs(60),
+        stages: vec![],
     }
 }
 
