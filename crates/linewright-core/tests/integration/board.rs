@@ -1414,3 +1414,26 @@ fn the_board_reads_what_it_lacks_what_changed_and_the_open_pull_requests() {
         [7, 42].map(Number)
     );
 }
+
+#[test_log::test]
+fn of_what_serve_last_read_and_the_item_just_read_the_newer_is_taken_and_the_read_on_a_tie() {
+    let read = ItemSeen::Issue(issue(42));
+    let later = ItemSeen::Issue(IssueSeen {
+        updated_at: at("2026-10-01T11:00:00Z"),
+        title: "Renamed".into(),
+        ..issue(42)
+    });
+    let same = ItemSeen::Issue(IssueSeen {
+        title: "Served".into(),
+        ..issue(42)
+    });
+
+    assert_eq!(
+        [
+            ItemSeen::newer(Some(&later), &read).title(),
+            ItemSeen::newer(Some(&same), &read).title(),
+            ItemSeen::newer(None, &read).title(),
+        ],
+        ["Renamed", "Issue 42", "Issue 42"]
+    );
+}

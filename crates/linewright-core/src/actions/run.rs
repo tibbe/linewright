@@ -297,7 +297,7 @@ pub async fn run_outline(
         heading: RunHeading::of(&recorded, now),
         stages: StageScreen::all_of(&recorded, now),
         held_by,
-        goes_on_from: recorded.started_by.is_some() && recorded.files.is_some(),
+        goes_on_from: recorded.goes_on_from(),
     }))
 }
 

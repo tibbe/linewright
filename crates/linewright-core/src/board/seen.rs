@@ -82,6 +82,15 @@ pub struct PullSeen {
 }
 
 impl ItemSeen {
+    /// The newer of `served`, what `serve` last read of an item, and `read`,
+    /// the item as just read: `read` unless `served` was updated later.
+    pub fn newer<'a>(served: Option<&'a ItemSeen>, read: &'a ItemSeen) -> &'a ItemSeen {
+        match served {
+            Some(served) if served.updated_at() > read.updated_at() => served,
+            Some(_) | None => read,
+        }
+    }
+
     /// `read` as the board keeps it.
     pub fn of(read: &AnyItem) -> ItemSeen {
         match read {

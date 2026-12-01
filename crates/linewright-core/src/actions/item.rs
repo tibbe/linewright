@@ -185,10 +185,7 @@ pub async fn item_facts(_: &Permit<Read>, sources: &Sources, read: &ItemRead) ->
         return ItemFactsScreen::of(&read.seen, read.at, &ItemFacts::alone(), vec![]);
     };
     let runs = sources.runs.read_or_none().await;
-    let seen = match view.work.items.get(&read.seen.number()) {
-        Some(served) if served.updated_at() > read.seen.updated_at() => served,
-        Some(_) | None => &read.seen,
-    };
+    let seen = ItemSeen::newer(view.work.items.get(&read.seen.number()), &read.seen);
     let facts = board::item_facts(&view.work, &runs, seen, sources.clock.now());
     ItemFactsScreen::of(seen, read.at, &facts, view.unusable)
 }

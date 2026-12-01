@@ -1157,12 +1157,16 @@ pub(crate) async fn item_answer(
     let served = served.ok_or(Unexplained::NotPolledYet)?;
     let recorded = sources.runs.read().await.map_err(Unexplained::Failed)?;
     match served.store.any_item(number).await {
-        Ok(Some(read)) => Ok(explain::explain(
-            &served.view,
-            &recorded,
-            &read,
-            sources.clock.now(),
-        )),
+        Ok(Some(read)) => {
+            let read = crate::board::ItemSeen::of(&read);
+            let seen = crate::board::ItemSeen::newer(served.view.work.items.get(&number), &read);
+            Ok(explain::explain(
+                &served.view,
+                &recorded,
+                seen,
+                sources.clock.now(),
+            ))
+        }
         Ok(None) => Err(Unexplained::NoSuchItem(number)),
         Err(e) => Err(Unexplained::Unread(e.context(format!("reading {number}")))),
     }

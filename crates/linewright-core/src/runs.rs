@@ -1222,6 +1222,29 @@ impl Recorded {
         self.stages.last().map(|visit| visit.stage.as_str())
     }
 
+    /// Whether its record keeps what it goes on from: what started it and
+    /// its files.
+    pub fn goes_on_from(&self) -> bool {
+        self.started_by.is_some() && self.files.is_some()
+    }
+
+    /// Whether a person can resume it, among `all` the runs: it failed, was
+    /// not discarded, keeps what it goes on from, and no run in flight holds
+    /// what it held.
+    pub fn resumable(&self, all: &[Recorded]) -> bool {
+        let held: Vec<Number> = [self.item, self.pull].into_iter().flatten().collect();
+        matches!(
+            self.state,
+            State::Failed {
+                discarded: false,
+                ..
+            }
+        ) && self.goes_on_from()
+            && !all
+                .iter()
+                .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.held(n)))
+    }
+
     /// Whether it went through `stage`.
     pub fn went_through(&self, stage: &str) -> bool {
         self.stages.iter().any(|visit| visit.stage == stage)
