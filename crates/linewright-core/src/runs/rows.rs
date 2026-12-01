@@ -16,13 +16,14 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    ActionKey, Begin, Files, FilesId, InFlight, Journalled, NotFailed, Outcome, Output, Position,
-    Query, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy, State, Visit,
-    WaitingEvent, WaitingEventId, WorkerSession,
+    ActionKey, Begin, Beside, Files, FilesId, InFlight, Journalled, NotFailed, Outcome, Output,
+    Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy, State,
+    Visit, WaitingEvent, WaitingEventId, WorkerSession,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
+use crate::git::CommitId;
 use crate::input::Input;
 
 /// How a transaction that reads and then writes begins: holding the write
@@ -164,7 +165,7 @@ pub(super) async fn stage_ended(
     let recording = || format!("recording the end of a stage of the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
     let updated = sqlx::query(
-        "UPDATE run_stages SET outcome = ?, ended_at = ?, cost = ?
+        "UPDATE run_stages SET outcome = ?, ended_at = ?, cost = COALESCE(?, cost)
             WHERE run = ? AND visit = ? AND outcome IS NULL",
     )
     .bind(outcome)
@@ -262,13 +263,79 @@ pub(super) async fn action_begun(
 }
 
 pub(super) async fn forget_actions(pool: &SqlitePool, run: RunId, visit: Visit) -> Result<()> {
+    let forgetting = || format!("forgetting the actions of a stage of the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(forgetting)?;
     sqlx::query("DELETE FROM run_actions WHERE run = ? AND visit = ?")
         .bind(run.row()?)
         .bind(i64::from(visit.get()))
+        .execute(&mut *tx)
+        .await
+        .with_context(forgetting)?;
+    sqlx::query("UPDATE run_stages SET result = NULL WHERE run = ? AND visit = ?")
+        .bind(run.row()?)
+        .bind(i64::from(visit.get()))
+        .execute(&mut *tx)
+        .await
+        .with_context(forgetting)?;
+    tx.commit().await.with_context(forgetting)
+}
+
+pub(super) async fn accepted(
+    pool: &SqlitePool,
+    run: RunId,
+    visit: Visit,
+    result: &serde_json::Value,
+    cost: Option<&Figures>,
+) -> Result<()> {
+    let updated = sqlx::query(
+        "UPDATE run_stages SET result = ?, cost = ?
+            WHERE run = ? AND visit = ? AND outcome IS NULL",
+    )
+    .bind(json(result)?)
+    .bind(cost.map(json).transpose()?)
+    .bind(run.row()?)
+    .bind(i64::from(visit.get()))
+    .execute(pool)
+    .await
+    .with_context(|| format!("recording the result of a stage of the run {run}"))?;
+    if updated.rows_affected() != 1 {
+        anyhow::bail!(
+            "the run {run} has no stage {} that has not ended",
+            visit.get()
+        );
+    }
+    Ok(())
+}
+
+pub(super) async fn keep_clone(pool: &SqlitePool, run: RunId, clone: Option<&str>) -> Result<()> {
+    sqlx::query("UPDATE runs SET clone = ? WHERE id = ?")
+        .bind(clone)
+        .bind(run.row()?)
         .execute(pool)
         .await
-        .with_context(|| format!("forgetting the actions of a stage of the run {run}"))?;
+        .with_context(|| format!("recording the clone of the run {run}"))?;
     Ok(())
+}
+
+pub(super) async fn took(pool: &SqlitePool, run: RunId, head: &CommitId) -> Result<()> {
+    sqlx::query("UPDATE runs SET taken = ? WHERE id = ?")
+        .bind(head.as_str())
+        .bind(run.row()?)
+        .execute(pool)
+        .await
+        .with_context(|| format!("recording the head that the run {run} took"))?;
+    Ok(())
+}
+
+pub(super) async fn clones(pool: &SqlitePool) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT clone FROM runs WHERE clone IS NOT NULL
+            AND (outcome IN ('working', 'waiting') OR (outcome = 'failed' AND discarded = 0))
+            ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .context("reading the clones of the runs")
 }
 
 pub(super) async fn action_done(
@@ -511,7 +578,34 @@ pub(super) async fn in_flight(pool: &SqlitePool, work_dir: &Path) -> Result<Vec<
     .with_context(reading)?;
     let mut runs = Vec::with_capacity(rows.len());
     for row in &rows {
-        runs.push(InFlight::of(recorded(&mut tx, work_dir, row).await?)?);
+        let run = recorded(&mut tx, work_dir, row).await?;
+        let (clone, taken): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT clone, taken FROM runs WHERE id = ?")
+                .bind(run.id.row()?)
+                .fetch_one(&mut *tx)
+                .await
+                .with_context(reading)?;
+        let result: Option<String> = sqlx::query_scalar(
+            "SELECT result FROM run_stages WHERE run = ? ORDER BY visit DESC LIMIT 1",
+        )
+        .bind(run.id.row()?)
+        .fetch_optional(&mut *tx)
+        .await
+        .with_context(reading)?
+        .flatten();
+        let result = result
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .context("reading the result of a stage")?;
+        let run = InFlight::of(
+            run,
+            Beside {
+                result,
+                clone,
+                taken: taken.as_deref().map(CommitId::from),
+            },
+        )?;
+        runs.push(run);
     }
     Ok(runs)
 }

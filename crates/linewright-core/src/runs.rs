@@ -20,6 +20,7 @@ use tracing::warn;
 use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
 use crate::domain::{Number, Repo, Timestamp};
+use crate::git::CommitId;
 use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
@@ -457,11 +458,29 @@ pub struct InFlight {
     /// Its stage, the time it came to it, and the stage's visit; `None`
     /// before its first.
     pub at: Option<(Visit, Position, Timestamp)>,
+    /// The outcome of its stage, once the stage has ended: its actions are
+    /// done.
+    pub stage_outcome: Option<String>,
+    /// The result of its stage, once accepted: the actions of its outcome
+    /// read it.
+    pub result: Option<serde_json::Value>,
+    /// Its clone, by its name under `clones`.
+    pub clone: Option<String>,
+    /// The head of its branch in the store when it last took or pushed it.
+    pub taken: Option<CommitId>,
+}
+
+/// What the record keeps of a run in flight beside its row and its stages.
+struct Beside {
+    result: Option<serde_json::Value>,
+    clone: Option<String>,
+    taken: Option<CommitId>,
 }
 
 impl InFlight {
-    /// `run`, which is in flight, as the runs in flight give it.
-    fn of(run: Recorded) -> Result<InFlight> {
+    /// `run`, which is in flight, with what the record keeps `beside` it,
+    /// as the runs in flight give it.
+    fn of(run: Recorded, beside: Beside) -> Result<InFlight> {
         let visits = u32::try_from(run.stages.len()).context("a run came to too many stages")?;
         let at = match (run.stages.last(), Visit::new(visits)) {
             (Some(last), Some(visit)) => Some((
@@ -482,7 +501,11 @@ impl InFlight {
             pull: run.pull,
             branch: run.branch,
             files: run.files,
+            stage_outcome: run.stages.last().and_then(|last| last.outcome.clone()),
             at,
+            result: beside.result,
+            clone: beside.clone,
+            taken: beside.taken,
         })
     }
 }
@@ -884,7 +907,8 @@ impl Runs {
     }
 
     /// Records that the stage of `visit` ended at `at` with `outcome`, the
-    /// actions of which made `outputs`, its turns having cost `cost`.
+    /// actions of which made `outputs`, its turns having cost `cost`, or
+    /// what [`Runs::accepted`] recorded where `cost` is `None`.
     pub async fn stage_ended(
         &self,
         run: RunId,
@@ -924,10 +948,40 @@ impl Runs {
     }
 
     /// Forgets the journal of the actions after the outcome of `visit` of
-    /// run `run`, whose result went back to its session: those of the
-    /// result that replaces it are journalled from the first.
+    /// run `run`, and its accepted result, which went back to its session:
+    /// those of the result that replaces it are journalled from the first.
     pub async fn forget_actions(&self, run: RunId, visit: Visit) -> Result<()> {
         rows::forget_actions(self.db.pool(), run, visit).await
+    }
+
+    /// Records that the stage of `visit` ended with `result`, accepted, its
+    /// turns having cost `cost`, before the actions of its outcome.
+    pub async fn accepted(
+        &self,
+        run: RunId,
+        visit: Visit,
+        result: &serde_json::Value,
+        cost: Option<&Figures>,
+    ) -> Result<()> {
+        rows::accepted(self.db.pool(), run, visit, result, cost).await
+    }
+
+    /// Records `clone`, by its name under `clones`, as run `run`'s clone, or
+    /// that it has none.
+    pub async fn keep_clone(&self, run: RunId, clone: Option<&str>) -> Result<()> {
+        rows::keep_clone(self.db.pool(), run, clone).await
+    }
+
+    /// Records `head` as the head of run `run`'s branch in the store when it
+    /// last took or pushed it.
+    pub async fn took(&self, run: RunId, head: &CommitId) -> Result<()> {
+        rows::took(self.db.pool(), run, head).await
+    }
+
+    /// The clones that runs keep, by their names under `clones`: those of
+    /// the runs in flight and of the failed runs not discarded.
+    pub async fn clones(&self) -> Result<Vec<String>> {
+        rows::clones(self.db.pool()).await
     }
 
     /// The journal of run `run`'s actions, in the order of their keys.
@@ -1541,6 +1595,87 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
+    async fn a_stages_accepted_result_is_kept_until_it_goes_back_with_its_actions() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
+        let design = runs
+            .at(
+                run,
+                &position("design", 1, false),
+                at("2026-10-14T12:00:01Z"),
+            )
+            .await
+            .unwrap();
+        let result = serde_json::json!({"outcome": "designed", "comment": "Stream it."});
+        let key = ActionKey {
+            run,
+            visit: Some(design),
+            action: 0,
+            entry: 0,
+        };
+
+        runs.accepted(run, design, &result, Some(&figures()))
+            .await
+            .unwrap();
+        runs.action_begun(
+            &key,
+            &serde_json::json!({"write": "comment"}),
+            at("2026-10-14T12:01:00Z"),
+        )
+        .await
+        .unwrap();
+
+        let [in_flight] = &runs.in_flight().await.unwrap()[..] else {
+            panic!("one run in flight");
+        };
+        assert_eq!(in_flight.result, Some(result));
+        runs.forget_actions(run, design).await.unwrap();
+        assert_eq!(runs.in_flight().await.unwrap()[0].result, None);
+        assert_eq!(runs.actions(run).await.unwrap(), []);
+        runs.stage_ended(
+            run,
+            design,
+            "designed",
+            &[],
+            None,
+            at("2026-10-14T12:02:00Z"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            runs.get(run).await.unwrap().unwrap().stages[0].cost,
+            Some(figures()),
+            "the cost recorded with the result stays"
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn the_clones_kept_are_those_of_runs_in_flight_and_of_failed_runs_not_discarded() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let mut ids = Vec::new();
+        for (n, name) in ["working", "failed", "discarded", "done", "cancelled"]
+            .into_iter()
+            .enumerate()
+        {
+            let run = begun(&runs, Some(40 + n as u64), "2026-10-14T12:00:00Z").await;
+            runs.keep_clone(run, Some(name)).await.unwrap();
+            ids.push(run);
+        }
+        let ended = at("2026-10-14T13:00:00Z");
+        runs.fail(ids[1], &"it failed", ended).await.unwrap();
+        runs.fail(ids[2], &"it failed", ended).await.unwrap();
+        runs.discard(ids[2]).await.unwrap().unwrap();
+        runs.done(ids[3], ended).await.unwrap();
+        runs.cancel(ids[4], ended).await.unwrap();
+        let without = begun(&runs, Some(50), "2026-10-14T12:00:00Z").await;
+        runs.keep_clone(without, None).await.unwrap();
+
+        assert_eq!(runs.clones().await.unwrap(), ["working", "failed"]);
+    }
+
+    #[test_log::test(tokio::test)]
     async fn the_record_keeps_each_part_of_a_run_across_a_reopen() {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
@@ -1630,6 +1765,10 @@ mod tests {
             .await
             .unwrap();
         runs.hold_pull(run, Number(50)).await.unwrap();
+        runs.keep_clone(run, Some("stage-design-AbC123"))
+            .await
+            .unwrap();
+        runs.took(run, &CommitId::from("0123abcd")).await.unwrap();
         let session = WorkerSession {
             worker: "designer".to_owned(),
             harness: "0b0e0f3c".to_owned(),
@@ -1764,6 +1903,10 @@ mod tests {
                     position("checks", 2, true),
                     at("2026-10-14T12:20:00Z")
                 )),
+                stage_outcome: None,
+                result: None,
+                clone: Some("stage-design-AbC123".to_owned()),
+                taken: Some(CommitId::from("0123abcd")),
             }]
         );
         let events: Vec<_> = reopened

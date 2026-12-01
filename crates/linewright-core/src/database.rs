@@ -106,7 +106,15 @@ static MIGRATIONS: &[Migration] = &[
     numbered_runs::IDS_BEFORE,
     numbered_runs::DROP_IDS_BEFORE,
     Migration::Sql(OBSERVED_TABLES),
+    Migration::Sql(RESTARTS),
 ];
+
+/// What a restart goes on from: each run's clone, by its name under
+/// `clones`, and the head of its branch that it last took or pushed; and the
+/// result of a stage, kept once accepted, which its actions read.
+const RESTARTS: &str = "ALTER TABLE runs ADD COLUMN clone TEXT;
+    ALTER TABLE runs ADD COLUMN taken TEXT;
+    ALTER TABLE run_stages ADD COLUMN result TEXT;";
 
 /// What Linewright last saw of the store: when it first saw it and where its
 /// next read starts, in one row, and what it saw of each item and the

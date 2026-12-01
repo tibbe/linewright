@@ -1486,7 +1486,7 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
 
 /// The schema before the migration that drops the automations' records,
 /// the pull records and the pushed branches.
-static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 5).0;
+static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 6).0;
 
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and_drops_their_bookkeeping()
@@ -1548,7 +1548,7 @@ async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and
 }
 
 /// The schema of the release before runs were numbered.
-static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 4).0;
+static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 5).0;
 
 fn write_json(path: &Path, value: &serde_json::Value) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
