@@ -1,5 +1,6 @@
 //! A page's facts about one thing.
 
+use linewright_core::domain::{ItemKind, Number};
 use linewright_core::phrase::Status;
 
 use super::html::Html;
@@ -19,8 +20,29 @@ pub(super) enum Piece<Words = Html> {
         status: Status,
         words: Words,
     },
+    /// The items a fact lists, the whole of its line.
+    Items(Vec<RelatedItem>),
     /// Markup of its own, such as a build of the environment's.
     Markup(Html),
+}
+
+/// An item a fact lists, in the repo `repo`.
+pub(super) enum RelatedItem {
+    /// An item that Linewright has read, on one line: the icon of an issue
+    /// or a pull request, then its card status's icon, if its card shows
+    /// one, in the status's colour, then its title, cut to fit its line,
+    /// and its number. An issue that heads a lane has a `rest`, the rest of its
+    /// lane's head after them, where the head has more.
+    Read {
+        kind: ItemKind,
+        status: Option<Status>,
+        number: Number,
+        title: String,
+        repo: String,
+        rest: Option<Html>,
+    },
+    /// An item that Linewright has not read, named by its number alone.
+    Unread { number: Number, repo: String },
 }
 
 impl<Words> Fact<Words> {
@@ -39,6 +61,7 @@ impl<Words> Fact<Words> {
                                 status,
                                 words: draw(words),
                             },
+                            Piece::Items(items) => Piece::Items(items),
                             Piece::Markup(markup) => Piece::Markup(markup),
                         })
                         .collect()

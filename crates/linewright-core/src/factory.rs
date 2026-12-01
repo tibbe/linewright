@@ -15,6 +15,7 @@ use crate::api::{Publish, Served};
 use crate::benchmark_runs::plan::Gate;
 use crate::benchmark_runs::runner::BenchmarkRunsRunner;
 use crate::benchmarks::BenchmarkRuns;
+use crate::board::{self, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
@@ -57,6 +58,8 @@ use tokio::task::JoinSet;
 pub struct FactoryConfig {
     /// The ceiling on working runs.
     pub max_runs: usize,
+    /// How long a finished lane stays on the board.
+    pub done_window: chrono::TimeDelta,
     /// The label that an item needs for an event to start a run on it.
     pub require_label: Option<String>,
     /// The operator's `session-env` and `session-pass-env`.
@@ -168,6 +171,11 @@ pub struct Factory {
     environment: Environment,
     kept: Option<Kept>,
     pipeline: Pipelines,
+    /// What Linewright last read of each item of its work, for the board.
+    board_items: BTreeMap<Number, ItemSeen>,
+    /// The items that changed in the store since the board last read them.
+    changed: BTreeSet<Number>,
+    done_window: chrono::TimeDelta,
 }
 
 /// The pipeline's side of the factory: the files, the events, and the runs
@@ -183,8 +191,8 @@ struct Pipelines {
     problems: Vec<Problem>,
     /// The events new since the last dispatch.
     new: Vec<engine::Event>,
-    /// The events that wait.
-    waiting: Vec<engine::Event>,
+    /// The events that wait, and why.
+    waiting: Vec<engine::Waits>,
     /// What the store showed of each item as last read.
     items: engine::Observed,
     /// What a run's start reads of each item as last read: an issue's title
@@ -344,6 +352,9 @@ impl Factory {
             environment,
             kept: None,
             pipeline,
+            board_items: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            done_window: config.done_window,
         })
     }
 
@@ -382,7 +393,8 @@ impl Factory {
     async fn poll(&mut self, now: Timestamp) -> Result<()> {
         self.read_files(now).await?;
         self.read_changes().await?;
-        self.dispatch().await
+        self.dispatch().await?;
+        self.read_board_items().await
     }
 
     /// Reads Linewright's files in the repository, as read at `now`, and
@@ -457,6 +469,7 @@ impl Factory {
     async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
         for item in &read.items {
             self.pipeline.saw(item);
+            self.changed.insert(item.number());
         }
         self.pipeline
             .cancel_stopped(&read.items, &self.linewright, self.clock.now())
@@ -506,6 +519,9 @@ impl Factory {
         if self.memory.awaits_environment {
             holds.push(Hold::Environment);
         }
+        if self.pipeline.files.is_none() {
+            holds.push(Hold::Files);
+        }
         holds
     }
 
@@ -516,6 +532,53 @@ impl Factory {
         let holds = self.holds();
         let now = self.clock.now();
         self.pipeline.dispatch(&holds, now).await
+    }
+
+    /// Reads again what the board shows of the items of Linewright's work,
+    /// of the parent issues and of the pull requests that close them, as
+    /// [`board::to_read`] and [`board::read_with`] choose. An item that does
+    /// not read is logged and kept as last read, to be read again at the next
+    /// poll.
+    async fn read_board_items(&mut self) -> Result<()> {
+        let recorded = self.pipeline.runs.read().await?;
+        let work = board::work_items(&recorded, &self.waiting());
+        let mut to_read = board::to_read(&work, &self.board_items, &self.changed);
+        let mut read: BTreeSet<Number> = BTreeSet::new();
+        while let Some(n) = to_read.pop() {
+            if !read.insert(n) {
+                continue;
+            }
+            match self.store.any_item(n).await {
+                Ok(None) => {
+                    self.board_items.remove(&n);
+                    self.changed.remove(&n);
+                }
+                Ok(Some(item)) => {
+                    let item = ItemSeen::of(&item);
+                    to_read.extend(board::read_with(&item));
+                    self.board_items.insert(n, item);
+                    self.changed.remove(&n);
+                }
+                Err(error) => {
+                    warn!(item = %n, error = format!("{error:#}"), "reading an item for the board");
+                    self.changed.insert(n);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The events that wait, and why.
+    fn waiting(&self) -> Vec<Waiting> {
+        self.pipeline
+            .waiting
+            .iter()
+            .map(|waits| Waiting {
+                item: waits.event.item,
+                at: waits.event.at,
+                why: waits.why.clone(),
+            })
+            .collect()
     }
 
     /// The events seen since `serve` started, in the order in which they
@@ -536,7 +599,8 @@ impl Factory {
         self.environment.take_ended().await;
         self.read_files(kept.taken_at).await?;
         self.read_delivered(subjects).await?;
-        self.dispatch().await
+        self.dispatch().await?;
+        self.read_board_items().await
     }
 
     /// `error` as it may be shown: its chain, with the secrets redacted.
@@ -674,6 +738,15 @@ impl Factory {
                     .iter()
                     .map(repo_files::unusable)
                     .collect(),
+                work: Work {
+                    items: self.board_items.clone(),
+                    waiting: self.waiting(),
+                    holds: self.holds(),
+                    linewright: self.linewright.clone(),
+                    default_branch: self.settings.default_branch.clone(),
+                    require_label: self.pipeline.require_label.clone(),
+                    done_window: self.done_window,
+                },
             },
             self.store.clone(),
             self.secrets.redaction().clone(),
@@ -760,6 +833,12 @@ impl Factory {
             error!(
                 error = self.redacted(&error),
                 "starting the runs that waited failed; the next poll catches up"
+            );
+        }
+        if let Err(error) = self.read_board_items().await {
+            error!(
+                error = self.redacted(&error),
+                "reading the board's items failed; the next poll catches up"
             );
         }
     }
@@ -921,10 +1000,15 @@ impl Pipelines {
             }
         }
         let Some(files) = self.files.clone() else {
-            self.waiting.append(&mut self.new);
+            self.waiting
+                .extend(self.new.drain(..).map(|event| engine::Waits {
+                    event,
+                    why: engine::Why::Hold(Hold::Files),
+                }));
             return Ok(());
         };
-        let mut all = self.waiting.clone();
+        let waiting: Vec<engine::Event> = self.waiting.iter().map(|w| w.event.clone()).collect();
+        let mut all = waiting.clone();
         all.extend(self.new.iter().cloned());
         self.read_start_facts(files.pipeline(), &all).await?;
         for recorded in self.runs.in_flight().await? {
@@ -937,7 +1021,7 @@ impl Pipelines {
         let dispatched = engine::dispatch(&Dispatching {
             pipeline: files.pipeline(),
             new: &new,
-            waiting: &self.waiting,
+            waiting: &waiting,
             runs: &runs,
             ready: &[],
             observed: &self.items,
@@ -948,7 +1032,7 @@ impl Pipelines {
             now,
         });
         self.schedules.extend(dispatched.schedules);
-        self.waiting = dispatched.wait.into_iter().map(|w| w.event).collect();
+        self.waiting = dispatched.wait;
         for id in dispatched.cancel {
             if self.cancel_undriven(id, now).await? {
                 info!(run = %id, "the waiting run is cancelled for a run on its item");
@@ -958,9 +1042,13 @@ impl Pipelines {
         while let Some(start) = starts.next() {
             let event = start.event.clone();
             if let Err(error) = self.start(&files, start, now).await {
-                self.waiting.push(event);
-                self.waiting.extend(starts.map(|later| later.event));
-                self.waiting.sort_by_key(|waits| waits.at);
+                let queued = |waits| engine::Waits {
+                    event: waits,
+                    why: engine::Why::Queued,
+                };
+                self.waiting.push(queued(event));
+                self.waiting.extend(starts.map(|later| queued(later.event)));
+                self.waiting.sort_by_key(|waits| waits.event.at);
                 return Err(error);
             }
         }

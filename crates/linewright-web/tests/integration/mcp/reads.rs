@@ -16,6 +16,7 @@ async fn get_board_returns_the_board_its_screen_shows() {
             "needing_a_person": 0,
             "people": [],
             "columns": ["needs-a-person", "ready", "working", "in-review", "done"],
+            "lanes": [],
         })
     );
 }
@@ -55,6 +56,7 @@ async fn get_item_returns_the_item_its_screen_shows() {
             "number": 1,
             "title": "Do the thing",
             "pull_request": false,
+            "status": { "form": "left-alone", "no_required_label": false },
             "runs": [],
             "left_out": 0,
         })

@@ -1,5 +1,5 @@
-//! The board: the items of Linewright's work as cards, in a column per
-//! status. It has no cards yet.
+//! The board: the items of Linewright's work as cards, in a lane per piece
+//! of work and a column per status.
 
 use askama::Template;
 use askama_web::WebTemplate;
@@ -7,11 +7,15 @@ use axum::extract::Query;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use linewright_core::actions::{self, BoardScreen};
+use linewright_core::actions::{self, BoardScreen, CardScreen, LaneScreen};
 use linewright_core::board::Column;
-use linewright_core::domain::Login;
+use linewright_core::domain::{ItemKind, Login, Number};
+use linewright_core::phrase::Status;
 
 use super::caller::Reader;
+use super::cards::{self, lane_head, line_html};
+use super::html::Html;
+use super::item_parts::{OneLineItem, Weight};
 use super::shell::{self, Area, Frame, Navigation, Place};
 use super::{Page, events, render, with_filters};
 
@@ -30,16 +34,121 @@ impl FilterQuery {
     }
 }
 
-/// The board, ready for the page: its columns' names, left to right.
+/// The board, ready for the page.
 struct BoardShown {
-    columns: Vec<&'static str>,
+    columns: [&'static str; Column::ALL.len()],
+    /// The lanes not finished, in the board's order.
+    unfinished: Vec<LaneShown>,
+    /// The finished lanes, latest finished first, each folded.
+    finished: Vec<LaneShown>,
+}
+
+struct LaneShown {
+    /// The id of its fold, stable through updates.
+    id: String,
+    /// The issue and its sub-issues closed of total, or the item; and when
+    /// it finished, if it did.
+    head: Html,
+    cells: Vec<CellShown>,
+}
+
+struct CellShown {
+    column: &'static str,
+    cards: Vec<CardShown>,
+}
+
+/// A card.
+struct CardShown {
+    number: Number,
+    title: String,
+    /// The repo its item is in.
+    repo: String,
+    kind: ItemKind,
+    /// The status its card status shows as, if it has one.
+    status: Option<Status>,
+    /// The status its line's icon shows: its card status's, or in Done,
+    /// done or cancelled.
+    icon: Option<Status>,
+    line: Option<Html>,
+    /// Whether it is in Done, which is quieter than the rest.
+    quiet: bool,
 }
 
 impl BoardShown {
-    fn of(board: &BoardScreen) -> BoardShown {
+    fn of(board: &BoardScreen, repo: &str) -> BoardShown {
+        let (finished, unfinished): (Vec<&LaneScreen>, Vec<&LaneScreen>) = board
+            .lanes
+            .iter()
+            .partition(|lane| lane.head.finished.is_some());
+        let shown = |lanes: Vec<&LaneScreen>| {
+            lanes
+                .into_iter()
+                .map(|lane| LaneShown::of(lane, repo))
+                .collect()
+        };
         BoardShown {
-            columns: board.columns.iter().copied().map(Column::name).collect(),
+            columns: Column::ALL.map(Column::name),
+            unfinished: shown(unfinished),
+            finished: shown(finished),
         }
+    }
+
+    /// The finished fold's summary: how many finished lanes there are.
+    fn finished_count(&self) -> String {
+        counted(self.finished.len(), "finished lane")
+    }
+}
+
+impl LaneShown {
+    fn of(lane: &LaneScreen, repo: &str) -> LaneShown {
+        LaneShown {
+            id: format!("lane-{}", lane.head.number.0),
+            head: lane_head(&lane.head, repo),
+            cells: Column::ALL
+                .into_iter()
+                .map(|column| CellShown {
+                    column: column.name(),
+                    cards: lane
+                        .cards
+                        .iter()
+                        .filter(|card| card.column == column)
+                        .map(|card| CardShown::of(card, repo))
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// `n` and `thing`, plural but for one.
+fn counted(n: usize, thing: &str) -> String {
+    match n {
+        1 => format!("1 {thing}"),
+        _ => format!("{n} {thing}s"),
+    }
+}
+
+impl CardShown {
+    fn of(card: &CardScreen, repo: &str) -> CardShown {
+        CardShown {
+            number: card.number,
+            title: card.title.clone(),
+            repo: repo.to_owned(),
+            kind: ItemKind::of(card.pull_request),
+            status: card.status.map(cards::status),
+            icon: card
+                .status
+                .map(cards::status)
+                .or(card.done.map(cards::ended)),
+            line: card.line.as_ref().map(|line| line_html(line, repo)),
+            quiet: card.column == Column::Done,
+        }
+    }
+
+    /// Its title, cut to fit its `card-title`, then its number in
+    /// `font-normal`.
+    fn name(&self) -> OneLineItem<'_> {
+        OneLineItem::of(self.number, &self.title, &self.repo, Weight::Normal)
     }
 }
 
@@ -101,12 +210,12 @@ pub(super) async fn board_page(
     navigation: Navigation,
 ) -> Response {
     let person = filters.person();
-    let board = actions::get_board(&permit, &sources, person.as_ref());
+    let board = actions::get_board(&permit, &sources, person.as_ref()).await;
     let person_options = person_options(&board.people, person.as_ref());
     BoardPage {
         page: page(person.as_ref(), board.needing_a_person, navigation),
         frame: Frame::of(&permit, &sources).await,
-        board: BoardShown::of(&board),
+        board: BoardShown::of(&board, &sources.work_dir.repo),
         people: board.people,
         person_options,
     }
@@ -127,7 +236,7 @@ pub(super) async fn board_events(
         let person = person.clone();
         async move {
             let frame = Frame::of(&permit, &sources).await;
-            let board = actions::get_board(&permit, &sources, person.as_ref());
+            let board = actions::get_board(&permit, &sources, person.as_ref()).await;
             let mut regions = shell::regions(
                 &frame,
                 &page(person.as_ref(), board.needing_a_person, navigation),
@@ -135,7 +244,7 @@ pub(super) async fn board_events(
             regions.push((
                 "board",
                 render(&BoardRegion {
-                    board: &BoardShown::of(&board),
+                    board: &BoardShown::of(&board, &sources.work_dir.repo),
                 }),
             ));
             regions.push((

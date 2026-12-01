@@ -1370,3 +1370,80 @@ fn assert_title_then_number_gap_1_apart(holder: ElementRef) {
         "{shown}"
     );
 }
+
+/// Pages over Linewright's work at noon on 2026-10-01: #1 "Invoices", the
+/// maintainer's, which a run designed and cut into its sub-issues #2 "Bill
+/// a customer", which a run implements, and #3 "Send an invoice", whose run
+/// failed; and #4 "Export fails", alice's, closed as completed after its
+/// run. With `require_label`, Linewright requires it.
+async fn with_work(require_label: Option<&str>) -> Pages {
+    use linewright_core::runs::{Output, Position};
+    let pages = Pages::of(view()).await;
+    let store = &pages.store;
+    let invoices = store.open_issue("maintainer", "Invoices", "", &[]);
+    let bill = store.open_issue(LINEWRIGHT, "Bill a customer", "", &[]);
+    let send = store.open_issue(LINEWRIGHT, "Send an invoice", "", &[]);
+    let export = store.open_issue("alice", "Export fails", "", &[]);
+    store.add_sub_issue_as(LINEWRIGHT, invoices, bill).unwrap();
+    store.add_sub_issue_as(LINEWRIGHT, invoices, send).unwrap();
+    store.close_issue_as_completed(export).unwrap();
+    let runs = &pages.sources.runs;
+    let now = pages.clock.now();
+    let start = "2026-10-01T11:00:00Z";
+    let position = |stage: &str| Position {
+        stage: stage.into(),
+        round: std::num::NonZeroU32::MIN,
+        waiting: false,
+    };
+    let design = linewright_core::testing::runs::begun(runs, Some(1), start).await;
+    let visit = runs
+        .at(design, &position("design"), at(start))
+        .await
+        .unwrap();
+    runs.stage_ended(
+        design,
+        visit,
+        "cut",
+        &[Output::Issue(2), Output::Issue(3)],
+        None,
+        at("2026-10-01T11:10:00Z"),
+    )
+    .await
+    .unwrap();
+    runs.done(design, at("2026-10-01T11:10:00Z")).await.unwrap();
+    let implement = linewright_core::testing::runs::begun(runs, Some(2), start).await;
+    runs.at(
+        implement,
+        &position("implement"),
+        at("2026-10-01T11:48:00Z"),
+    )
+    .await
+    .unwrap();
+    let failing = linewright_core::testing::runs::begun(runs, Some(3), start).await;
+    runs.fail(
+        failing,
+        &"it timed out after 30m",
+        at("2026-10-01T11:30:00Z"),
+    )
+    .await
+    .unwrap();
+    let exporting = linewright_core::testing::runs::begun(runs, Some(4), start).await;
+    runs.done(exporting, now).await.unwrap();
+    let mut items = std::collections::BTreeMap::new();
+    for number in [invoices, bill, send, export] {
+        let read = linewright_core::store::Store::any_item(&**store, number)
+            .await
+            .unwrap()
+            .unwrap();
+        items.insert(number, linewright_core::board::ItemSeen::of(&read));
+    }
+    pages.publish(linewright_core::status::View {
+        work: linewright_core::board::Work {
+            items,
+            require_label: require_label.map(str::to_string),
+            ..work()
+        },
+        ..view()
+    });
+    pages
+}

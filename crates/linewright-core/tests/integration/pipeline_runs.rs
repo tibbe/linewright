@@ -744,3 +744,35 @@ async fn at_start_a_failed_runs_clone_is_kept_and_a_clone_of_no_run_is_removed()
 
     assert_eq!(clone_dirs(&world), kept);
 }
+
+/// A poll reads what the board shows of the items of Linewright's work: the
+/// run's issue, the issues that it filed and its pull request.
+#[test_log::test(tokio::test)]
+async fn a_poll_reads_the_items_of_linewrights_work_for_the_board() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let issue = ask_for_work(&world);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.poll().await;
+
+    let [pull] = world.store.pulls()[..] else {
+        panic!("one pull request: {:?}", world.store.pulls());
+    };
+    let recorded = runs_of(&world).await.read().await.unwrap();
+    let view = view_served(world).await;
+    let read: Vec<Number> = view.work.items.keys().copied().collect();
+    assert_eq!(read, [issue, Number(2), Number(3), pull]);
+    let board = linewright_core::board::board(&view.work, &recorded, view.polls.last);
+    let cards: Vec<(Number, linewright_core::board::Column)> = board
+        .lanes
+        .iter()
+        .flat_map(|lane| {
+            linewright_core::board::Column::ALL
+                .into_iter()
+                .flat_map(move |column| lane.cards(column).iter().map(move |c| (c.number, column)))
+        })
+        .collect();
+    assert_eq!(cards, [(pull, linewright_core::board::Column::InReview)]);
+}

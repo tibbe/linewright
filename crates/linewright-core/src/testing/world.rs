@@ -164,6 +164,7 @@ pub async fn config(work_dir: &Path) -> FactoryConfig {
 fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
     FactoryConfig {
         max_runs: 4,
+        done_window: chrono::TimeDelta::days(7),
         require_label: None,
         operator_env: crate::session_env::SessionEnv::default(),
         linewright_env: crate::run::LinewrightEnv::default(),

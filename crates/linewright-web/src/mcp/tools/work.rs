@@ -33,17 +33,13 @@ impl Tool for GetBoard {
     type Level = Read;
     type Output = BoardScreen;
 
-    fn run(
+    async fn run(
         self,
         permit: &Permit<Read>,
         context: &Context<'_>,
-    ) -> impl Future<Output = Result<BoardScreen, String>> {
+    ) -> Result<BoardScreen, String> {
         let person = self.person.as_deref().and_then(actions::chosen_person);
-        std::future::ready(Ok(actions::get_board(
-            permit,
-            context.sources,
-            person.as_ref(),
-        )))
+        Ok(actions::get_board(permit, context.sources, person.as_ref()).await)
     }
 }
 

@@ -91,6 +91,14 @@ fn iso(at: Timestamp) -> String {
     at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// `content` in a `span` of `class`.
+pub(crate) fn span(class: &str, content: &Html) -> Html {
+    Html(format!(
+        r#"<span class="{}">{content}</span>"#,
+        escape(class)
+    ))
+}
+
 pub(crate) fn escape(text: &str) -> Html {
     Html(linewright_core::html::escaped(text))
 }

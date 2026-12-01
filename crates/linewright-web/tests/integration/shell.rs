@@ -442,7 +442,7 @@ async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view
 
     let changed = regions(&changed);
     assert_eq!(
-        text(select(region_of(&changed, "item"), "dd")[0]),
+        text(select(region_of(&changed, "item"), "dd")[1]),
         "`.linewright/briefs/x.md`: not one of Linewright's files"
     );
 }

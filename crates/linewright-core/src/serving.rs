@@ -309,6 +309,7 @@ impl Starting {
     ) -> FactoryConfig {
         FactoryConfig {
             max_runs: config.max_runs,
+            done_window: config.done_window,
             require_label: config.require_label.clone(),
             operator_env: config.session_env.clone(),
             linewright_env: self.linewright_env,
