@@ -78,11 +78,12 @@ async fn the_server_page_follows_a_build_shows_those_that_ended_and_asks_for_att
     );
     let failed_held = holds(&failed);
     assert!(
-        failed_held.len() == 1
-            && failed_held[0]
+        failed_held.len() == 2
+            && failed_held[0] == ("environment: none yet".into(), "/server".into())
+            && failed_held[1]
                 .0
                 .starts_with("environment: the latest build failed ")
-            && failed_held[0].1 == "/server",
+            && failed_held[1].1 == "/server",
         "{failed_held:?}"
     );
     let environment = server_facts(&failed)

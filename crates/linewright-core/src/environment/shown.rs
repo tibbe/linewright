@@ -72,14 +72,14 @@ impl EnvironmentShown {
         }
     }
 
-    /// Why it asks for attention, if it does: with no environment yet, or
-    /// after a failed latest build.
-    pub fn attention(&self) -> Option<Attention> {
-        match (self.latest_failed, &self.built, self.building_since) {
-            (Some(at), _, _) => Some(Attention::LatestFailed(at)),
-            (None, Some(_), _) => None,
-            (None, None, Some(since)) => Some(Attention::FirstBuilding(since)),
-            (None, None, None) => Some(Attention::NoneYet),
+    /// Why it asks for attention as one that is missing, if it does: with
+    /// no environment yet, while its first build is in progress or
+    /// otherwise.
+    pub fn missing(&self) -> Option<Attention> {
+        match (&self.built, self.building_since) {
+            (Some(_), _) => None,
+            (None, Some(since)) => Some(Attention::FirstBuilding(since)),
+            (None, None) => Some(Attention::NoneYet),
         }
     }
 }
@@ -565,8 +565,8 @@ mod tests {
 
         assert_eq!(numbers(&shown), ["2"]);
         assert_eq!(
-            shown.shown.attention(),
-            Some(Attention::LatestFailed(at("2026-10-01T12:03:00Z")))
+            (shown.shown.missing(), shown.shown.latest_failed),
+            (None, Some(at("2026-10-01T12:03:00Z")))
         );
     }
 
@@ -579,7 +579,7 @@ mod tests {
         );
 
         assert_eq!(numbers(&shown), Vec::<String>::new());
-        assert_eq!(shown.shown.attention(), Some(Attention::NoneYet));
+        assert_eq!(shown.shown.missing(), Some(Attention::NoneYet));
     }
 
     #[test_log::test]
@@ -599,9 +599,9 @@ mod tests {
         );
 
         assert_eq!(
-            first.shown.attention(),
+            first.shown.missing(),
             Some(Attention::FirstBuilding(at("2026-10-01T12:01:00Z")))
         );
-        assert_eq!(rebuilding.shown.attention(), None);
+        assert_eq!(rebuilding.shown.missing(), None);
     }
 }

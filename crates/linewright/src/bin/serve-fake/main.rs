@@ -13,7 +13,10 @@
 //! that the seed's manager is only the last manager. With
 //! `SERVE_FAKE_UNUSABLE_CONFIG` set, the default branch's
 //! `.linewright/config.yaml` does not parse, so that the seed's items wait on
-//! its hold.
+//! its hold. With `SERVE_FAKE_TWO_NOTICES` set, the default branch's
+//! `config.yaml` has a setup command that runs until `setup.timeout`, in place
+//! of the seed's, and its pipeline file has a problem, so that the notices of
+//! the environment and of the file show together.
 //!
 //! The seed's pipeline runs on its issue labeled `ready-for-agent` as
 //! `serve-fake` starts, through its two stages to its end.
@@ -94,6 +97,9 @@ async fn serve() -> Result<()> {
     if std::env::var_os(UNUSABLE_CONFIG).is_some() {
         seed::break_settings(&store).await?;
     }
+    if std::env::var_os(TWO_NOTICES).is_some() {
+        seed::two_notices(&store).await?;
+    }
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
     }
@@ -171,6 +177,10 @@ const UNNAMED: &str = "SERVE_FAKE_UNNAMED";
 /// The variable that, set, leaves a `.linewright/config.yaml` that does not
 /// parse on the default branch.
 const UNUSABLE_CONFIG: &str = "SERVE_FAKE_UNUSABLE_CONFIG";
+
+/// The variable that, set, has the environment build until `setup.timeout`
+/// and the pipeline file hold a problem.
+const TWO_NOTICES: &str = "SERVE_FAKE_TWO_NOTICES";
 
 /// Serving the seed's repository from `dir` on `ui_port`, at the public URL
 /// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, and the
