@@ -3,7 +3,7 @@ use serde_json::json;
 use super::*;
 
 /// The run page of #1's implement run.
-const RUN_PAGE: &str = "/runs/1/implement-1";
+const RUN_PAGE: &str = "/runs/1";
 
 /// Criteria a capture is given.
 const CRITERIA: &str = "A good result ships gh.\n";
@@ -38,9 +38,9 @@ pub(super) async fn implemented(recorded: Recorded) -> Pages {
         .record(&json!({
             "item": 1,
             "stage": "implement",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-13T10:09:00Z",
-            "end": {"at": "2026-10-13T10:13:00Z", "ending": "done"},
+            "ended_at": "2026-10-13T10:13:00Z", "outcome": "done",
             "sessions": [],
         }))
         .await;
@@ -75,7 +75,7 @@ async fn record_input(pages: &Pages, head: &str, properties: Option<serde_json::
     if let Some(properties) = properties {
         input["properties"] = properties;
     }
-    pages.input("1/implement-1", &input).await;
+    pages.input("1", &input).await;
 }
 
 /// The capture form on `html`, if it shows one.
@@ -287,7 +287,7 @@ async fn a_run_whose_record_lacks_the_properties_offers_no_capture_and_refuses_o
     assert_eq!(status, 422);
     assert_eq!(
         placed(&answer),
-        above_buttons("The record of run 1/implement-1 lacks properties.")
+        above_buttons("The record of run 1 lacks properties.")
     );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
@@ -383,7 +383,7 @@ async fn a_capture_closes_the_dialog_and_says_under_the_heading_what_it_made_lin
     assert_eq!(
         messages,
         [(
-            "Captured run 1/implement-1 as the task gadgets in the benchmark implements.".into(),
+            "Captured run 1 as the task gadgets in the benchmark implements.".into(),
             Some("/benchmarks/1/tasks".into())
         )]
     );
@@ -433,7 +433,7 @@ async fn a_name_is_kept_clean() {
         .collect();
     assert_eq!(
         said,
-        ["Captured run 1/implement-1 as the task Gadgets and more in the benchmark implements."]
+        ["Captured run 1 as the task Gadgets and more in the benchmark implements."]
     );
 }
 
@@ -557,7 +557,7 @@ async fn a_capture_into_a_new_benchmark_makes_it_says_so_and_offers_it_next_time
     assert_eq!(
         messages,
         [(
-            "Captured run 1/implement-1 as the task gadgets in the new benchmark fresh.".into(),
+            "Captured run 1 as the task gadgets in the new benchmark fresh.".into(),
             Some("/benchmarks/3/tasks".into())
         )]
     );
@@ -607,7 +607,7 @@ async fn a_refused_capture_answers_the_form_as_sent_with_the_reason_and_leaves_t
             "",
             "gadgets",
             "Ships.\n",
-            Some("Run 1/implement-1 recorded no input.")
+            Some("Run 1 recorded no input.")
         )
     );
     assert_eq!(placed(&form).0, []);
@@ -624,7 +624,7 @@ async fn a_capture_into_a_benchmark_of_another_stage_is_refused_and_writes_nothi
     assert_eq!(status, 422);
     assert_eq!(
         placed(&answer),
-        above_buttons("Run 1/implement-1 is of implement, and designs holds tasks of design.")
+        above_buttons("Run 1 is of implement, and designs holds tasks of design.")
     );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
@@ -649,7 +649,7 @@ async fn a_run_that_does_not_exist_is_refused_and_says_so() {
 
     let (status, answer) = post(
         &pages,
-        "/runs/1/implement-9",
+        "/runs/9",
         &[SAME_ORIGIN],
         &[
             ("benchmark", IMPLEMENTS_ID),
@@ -660,7 +660,7 @@ async fn a_run_that_does_not_exist_is_refused_and_says_so() {
     .await;
 
     assert_eq!(status, 404);
-    assert_eq!(placed(&answer), above_buttons("No such run 1/implement-9."));
+    assert_eq!(placed(&answer), above_buttons("No such run 9."));
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 
@@ -673,7 +673,7 @@ async fn with_no_benchmark_offered_new_benchmark_is_chosen_and_its_name_enabled(
 
     let (_, answer) = post(
         &pages,
-        "/runs/1/rework-1",
+        "/runs/2",
         &[SAME_ORIGIN],
         &fields(Chosen::Benchmark(IMPLEMENTS_ID), "gadgets", CRITERIA),
     )
@@ -699,16 +699,16 @@ async fn a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
         .record(&json!({
             "item": 1,
             "stage": "rework",
-            "n": 1,
+            "id": 2,
             "started_at": "2026-10-13T10:20:00Z",
-            "end": {"at": "2026-10-13T10:23:00Z", "ending": "done"},
+            "ended_at": "2026-10-13T10:23:00Z", "outcome": "done",
             "sessions": [],
         }))
         .await;
 
     let (status, answer) = post(
         &pages,
-        "/runs/1/rework-1",
+        "/runs/2",
         &[SAME_ORIGIN],
         &fields(Chosen::Benchmark(IMPLEMENTS_ID), "gadgets", CRITERIA),
     )
@@ -717,7 +717,7 @@ async fn a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
     assert_eq!(status, 422);
     let (refused, whole) = placed(&answer);
     assert_eq!(refused, []);
-    assert!(whole.is_some_and(|whole| whole.contains("1/rework-1")));
+    assert!(whole.is_some_and(|whole| whole.contains("the run 2 is a rework run")));
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 

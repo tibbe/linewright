@@ -7,78 +7,74 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Ending, Ran, Recorded, RunId, RunOf, SessionEntry, SessionKept, Started, StartedBy, State,
-    cost_of, entries, is_locked,
+    Outcome, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy, State, cost_of,
 };
 use crate::cost::{RunCost, SessionCost};
 use crate::domain::{Number, Timestamp};
 use crate::records;
 
+/// A run's record, as its file holds it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Record {
-    #[serde(flatten)]
-    pub(super) of: RunOf,
-    pub(super) n: u32,
-    /// Of an automation's run; absent from those recorded before it was.
+    id: RunId,
+    started_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) started_by: Option<StartedBy>,
-    pub(super) started_at: Timestamp,
-    pub(super) end: Option<End>,
-    pub(super) sessions: Vec<RecordedSession>,
+    started_by: Option<StartedBy>,
+    item: Option<Number>,
+    pull: Option<Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) answered_until: Option<Timestamp>,
+    branch: Option<String>,
+    outcome: Outcome,
+    discarded: bool,
+    ended_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    stages: Vec<StageVisit>,
+    sessions: Vec<RecordedSession>,
 }
 
 impl Record {
-    pub(super) fn id(&self) -> RunId {
-        RunId {
-            of: self.of.clone(),
-            n: self.n,
-        }
-    }
-
-    /// The run this record keeps, each session's directory under `dir`: in
-    /// flight when it has no end and `in_flight`, and interrupted when it
-    /// has none and not.
-    fn recorded(self, dir: &Path, in_flight: bool) -> Result<Recorded> {
-        let state = match self.end {
-            Some(End { at, ending }) => State::Ended { at, ending },
-            None if in_flight => State::InFlight,
-            None => State::Interrupted,
-        };
-        let sessions = self
-            .sessions
-            .iter()
-            .map(|session| session.entry(dir))
-            .collect();
-        Ok(Recorded::new(
-            Started::new(self.id(), self.started_by).map_err(anyhow::Error::msg)?,
-            self.started_at,
+    /// The run this record keeps, each session's directory under `dir`.
+    fn recorded(self, dir: &Path) -> Result<Recorded> {
+        let state = State::of_parts(self.outcome, self.ended_at, self.reason, self.discarded)?;
+        Ok(Recorded {
+            id: self.id,
+            started_at: self.started_at,
+            started_by: self.started_by,
+            item: self.item,
+            pull: self.pull,
+            branch: self.branch,
+            files: None,
             state,
-            sessions,
-            self.answered_until,
-        ))
+            stages: self.stages,
+            sessions: self
+                .sessions
+                .iter()
+                .map(|session| session.entry(dir))
+                .collect(),
+        })
     }
 
     /// The record of `recorded`, each session's directory relative to `dir`
     /// where it is under it.
-    pub(super) fn of(recorded: &Recorded, dir: &Path) -> Record {
-        let Started { id, by } = recorded.started();
+    fn of(recorded: &Recorded, dir: &Path) -> Record {
         Record {
-            of: id.of,
-            n: id.n,
-            started_by: by,
+            id: recorded.id,
             started_at: recorded.started_at,
-            end: match recorded.state {
-                State::Ended { at, ending } => Some(End { at, ending }),
-                State::InFlight | State::Interrupted => None,
-            },
+            started_by: recorded.started_by.clone(),
+            item: recorded.item,
+            pull: recorded.pull,
+            branch: recorded.branch.clone(),
+            outcome: recorded.outcome(),
+            discarded: recorded.state.discarded(),
+            ended_at: recorded.state.ended_at(),
+            reason: recorded.state.reason().map(str::to_owned),
+            stages: recorded.stages.clone(),
             sessions: recorded
                 .sessions
                 .iter()
                 .map(|session| RecordedSession::of(session, dir))
                 .collect(),
-            answered_until: recorded.answered_until,
         }
     }
 }
@@ -87,9 +83,12 @@ impl Record {
 /// directory of [`RunFiles`] that the record is under.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
-pub(super) enum RecordedSession {
+enum RecordedSession {
     Ran {
         dir: PathBuf,
+        /// Absent from the sessions of runs an earlier release kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker: Option<String>,
         #[serde(flatten)]
         ran: Ran,
         /// Absent from those recorded before costs were kept.
@@ -102,12 +101,17 @@ pub(super) enum RecordedSession {
 
 impl RecordedSession {
     /// `session`, its directory relative to `dir` where it is under it.
-    pub(super) fn of(session: &SessionEntry, dir: &Path) -> RecordedSession {
-        let SessionEntry { dir: session, kept } = session;
+    fn of(session: &SessionEntry, dir: &Path) -> RecordedSession {
+        let SessionEntry {
+            dir: session,
+            worker,
+            kept,
+        } = session;
         let session = session.strip_prefix(dir).unwrap_or(session).to_path_buf();
         match kept {
             Some(SessionKept { ran, cost }) => RecordedSession::Ran {
                 dir: session,
+                worker: worker.clone(),
                 ran: ran.clone(),
                 cost: cost.clone(),
             },
@@ -116,14 +120,16 @@ impl RecordedSession {
     }
 
     /// The session, its directory under `dir`.
-    pub(super) fn entry(&self, dir: &Path) -> SessionEntry {
+    fn entry(&self, dir: &Path) -> SessionEntry {
         match self {
             RecordedSession::Ran {
                 dir: session,
+                worker,
                 ran,
                 cost,
             } => SessionEntry {
                 dir: dir.join(session),
+                worker: worker.clone(),
                 kept: Some(SessionKept {
                     ran: ran.clone(),
                     cost: cost.clone(),
@@ -134,15 +140,8 @@ impl RecordedSession {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub(super) struct End {
-    pub(super) at: Timestamp,
-    pub(super) ending: Ending,
-}
-
 /// The file form of runs under a directory: each run's record at
-/// `runs/items/N/<stage>-<n>.json`, or `runs/automations/NAME/<n>.json`,
-/// and its sessions' directories under `sessions/`.
+/// `runs/ID.json`, and its sessions' directories under `sessions/`.
 #[derive(Clone, Debug)]
 pub struct RunFiles {
     dir: PathBuf,
@@ -159,75 +158,53 @@ impl RunFiles {
         self.dir.join("runs")
     }
 
-    fn item_dir(&self, item: Number) -> PathBuf {
-        self.runs_dir().join("items").join(item.0.to_string())
-    }
-
-    fn dir_of(&self, of: &RunOf) -> PathBuf {
-        match of {
-            RunOf::Work { item, .. } => self.item_dir(*item),
-            RunOf::Automation { automation } => self
-                .runs_dir()
-                .join(AUTOMATIONS)
-                .join(automation.file_name()),
-        }
-    }
-
     /// Writes `recorded` here, each session's directory kept relative to
-    /// this directory where it is under it. A run with no end is written
-    /// with none.
+    /// this directory where it is under it.
+    ///
+    /// # Errors
+    ///
+    /// When the record cannot be written.
     pub fn write(&self, recorded: &Recorded) -> Result<()> {
-        let path = self.record_path(&recorded.id);
+        let path = self.record_path(recorded.id);
         records::save(&path, &Record::of(recorded, &self.dir), "a run's record")
     }
 
-    /// Run `id`, kept here, or `None` when it has no record here. A run
-    /// with no end reads as in flight if its lock was held as its record was
-    /// read, and as interrupted if not: a run writes its end before it lets
-    /// go of its lock.
+    /// Run `id`, kept here, or `None` when it has no record here.
     ///
     /// # Errors
     ///
     /// When its record cannot be read.
-    pub fn read(&self, id: &RunId) -> Result<Option<Recorded>> {
-        self.read_at(&self.record_path(id))
+    pub fn read(&self, id: RunId) -> Result<Option<Recorded>> {
+        let path = self.record_path(id);
+        read_record(&path)?
+            .map(|record| record.recorded(&self.dir))
+            .transpose()
+            .with_context(|| format!("reading {}", path.display()))
     }
 
-    /// The runs of `item` kept here, as [`RunFiles::read`] reads each.
+    /// Every run kept here.
     ///
     /// # Errors
     ///
     /// When the runs' directory or a record cannot be read.
-    pub(crate) fn read_of_item(&self, item: Number) -> Result<Vec<Recorded>> {
-        let records = entries(&self.item_dir(item))?.into_iter().filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        });
+    pub(crate) fn read_all(&self) -> Result<Vec<Recorded>> {
+        let records = super::entries(&self.runs_dir())?
+            .into_iter()
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            });
         let mut recorded = vec![];
         for path in records {
-            recorded.extend(self.read_at(&path)?);
+            if let Some(record) = read_record(&path)? {
+                recorded.push(
+                    record
+                        .recorded(&self.dir)
+                        .with_context(|| format!("reading {}", path.display()))?,
+                );
+            }
         }
         Ok(recorded)
-    }
-
-    /// The run whose record is at `path`, as [`RunFiles::read`] reads it.
-    /// It never holds the run's lock while the run takes it.
-    fn read_at(&self, path: &Path) -> Result<Option<Recorded>> {
-        if !path
-            .try_exists()
-            .with_context(|| format!("reading {}", path.display()))?
-        {
-            return Ok(None);
-        }
-        let lock = path.with_extension("lock");
-        let held_before = is_locked(&lock);
-        let Some(record) = read_record(path)? else {
-            return Ok(None);
-        };
-        record
-            .recorded(&self.dir, held_before || is_locked(&lock))
-            .map(Some)
-            .with_context(|| format!("reading {}", path.display()))
     }
 
     /// What run `id`, kept here, cost, as [`Recorded::cost`] gives it.
@@ -235,27 +212,21 @@ impl RunFiles {
     /// # Errors
     ///
     /// When its record cannot be read.
-    pub fn cost(&self, id: &RunId) -> Result<RunCost> {
+    pub fn cost(&self, id: RunId) -> Result<RunCost> {
         let path = self.record_path(id);
-        let text = std::fs::read_to_string(&path)
+        let record = read_record(&path)?
+            .with_context(|| format!("reading {}: there is none", path.display()))?;
+        let recorded = record
+            .recorded(&self.dir)
             .with_context(|| format!("reading {}", path.display()))?;
-        let record: Record =
-            serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
-        let sessions: Vec<SessionEntry> = record
-            .sessions
-            .iter()
-            .map(|session| session.entry(&self.dir))
-            .collect();
-        Ok(cost_of(&sessions))
+        Ok(cost_of(&recorded.sessions))
     }
 
     /// Where the record of run `id` is kept here.
-    pub(super) fn record_path(&self, id: &RunId) -> PathBuf {
-        self.dir_of(&id.of).join(record_file(id))
+    fn record_path(&self, id: RunId) -> PathBuf {
+        self.runs_dir().join(format!("{id}.json"))
     }
 }
-
-const AUTOMATIONS: &str = "automations";
 
 /// The record at `path`, or `None` when there is none.
 fn read_record(path: &Path) -> Result<Option<Record>> {
@@ -267,15 +238,4 @@ fn read_record(path: &Path) -> Result<Option<Record>> {
     serde_json::from_str(&text)
         .map(Some)
         .with_context(|| format!("reading {}", path.display()))
-}
-
-fn record_file(id: &RunId) -> String {
-    format!("{}{}.json", file_prefix(&id.of), id.n)
-}
-
-fn file_prefix(of: &RunOf) -> String {
-    match of {
-        RunOf::Work { stage, .. } => format!("{}-", stage.name()),
-        RunOf::Automation { .. } => String::new(),
-    }
 }

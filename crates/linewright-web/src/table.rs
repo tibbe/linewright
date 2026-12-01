@@ -83,7 +83,7 @@ pub(super) enum Part {
 pub(super) struct View {
     pub(super) href: String,
     /// The row's name, which a screen reader reads after "View", such as
-    /// "run 148/implement-1".
+    /// "run 1234".
     pub(super) name: String,
 }
 

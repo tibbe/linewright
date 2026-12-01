@@ -21,7 +21,7 @@ async fn an_exported_run_is_read_by_the_scorers_copy_as_a_trials_output() {
     let work = world.dir.path().join("work");
     let under = tempfile::tempdir().unwrap();
     let out = under.path().join("out");
-    let id = format!("{}/triage-1", issue.0);
+    let id = "1";
 
     export::run(Some(&runs_in(&work).await), &id.parse().unwrap(), &out)
         .await
@@ -31,8 +31,9 @@ async fn an_exported_run_is_read_by_the_scorers_copy_as_a_trials_output() {
         std::fs::read_to_string(out.join("outcome")).unwrap(),
         "done\n"
     );
-    let record = read_json(&out.join(format!("runs/items/{}/triage-1.json", issue.0)));
-    assert_eq!(record["end"]["ending"], "done");
+    let record = read_json(&out.join("runs/1.json"));
+    assert_eq!(record["outcome"], "done");
+    assert_eq!(record["item"], issue.0);
     let [session] = record["sessions"].as_array().unwrap().as_slice() else {
         panic!("one session: {record:#}");
     };

@@ -1640,7 +1640,7 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap_or_else(|e| panic!("keeping the benchmark: {e}"));
-        for (id, task, run) in [(1, "columns", "3/design-1"), (2, "lanes", "4/design-1")] {
+        for (id, task, run) in [(1, "columns", "3"), (2, "lanes", "4")] {
             std::fs::create_dir_all(work_dir.join(task::TASKS).join(id.to_string()))
                 .unwrap_or_else(|e| panic!("making the task: {e}"));
             sqlx::query(

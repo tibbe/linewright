@@ -13,9 +13,10 @@ async fn triaged(world: &World, item: u64, n: u32, started_at: &str, sessions: s
         &json!({
             "item": item,
             "stage": "triage",
-            "n": n,
+            "id": n,
             "started_at": started_at,
-            "end": {"at": ended_at, "ending": "done"},
+            "ended_at": ended_at,
+            "outcome": "done",
             "sessions": sessions,
         }),
     )
@@ -33,7 +34,7 @@ async fn an_earlier_triage_run_is_listed_under_its_run_id_with_its_outcome() {
     let lines: Vec<&str> = output.stdout.lines().collect();
     assert_eq!(lines.len(), 1, "{}", output.stdout);
     assert!(
-        lines[0].starts_with("1/triage-1: done — #1 triage, started 2026-10-01 12:00:"),
+        lines[0].starts_with("1: done — #1 triage, started 2026-10-01 12:00:"),
         "{}",
         output.stdout
     );
@@ -92,7 +93,8 @@ async fn runs_json_prints_the_answer_as_json() {
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     let answer: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
-    assert_eq!(answer["runs"][0]["id"], "1/triage-1");
+    assert_eq!(answer["runs"][0]["id"], 1);
+    assert_eq!(answer["runs"][0]["stages"][0]["stage"], "triage");
 }
 
 #[test_log::test(tokio::test)]
@@ -118,28 +120,26 @@ async fn the_filters_narrow_the_list_from_the_command_line() {
     .await;
     let later = lw_in(dir, &["runs", "--since", "2026-10-02T00:00:00Z"]).await;
     let other_stage = lw_in(dir, &["runs", "--stage", "fix-ci"]).await;
-    let no_stage = lw_in(dir, &["runs", "--stage", "review"]).await;
 
     let runs: Vec<&str> = limited
         .stdout
         .lines()
         .filter_map(|line| line.split_once(':').map(|(run, _)| run))
-        .filter(|run| run.contains('/'))
+        .filter(|run| run.parse::<u64>().is_ok())
         .collect();
-    assert_eq!(runs, ["1/triage-2"], "{}{}", limited.stdout, limited.stderr);
+    assert_eq!(runs, ["2"], "{}{}", limited.stdout, limited.stderr);
     assert_eq!((later.code, later.stdout.as_str()), (Some(0), ""));
     assert_eq!(
         (other_stage.code, other_stage.stdout.as_str()),
         (Some(0), "")
     );
-    assert_eq!(no_stage.code, Some(2), "{}", no_stage.stderr);
 }
 
 #[test_log::test(tokio::test)]
 async fn lw_runs_where_there_is_no_database_lists_none_and_makes_none() {
     let (base, _work_dir) = work_dir_holding(&[(
         "runs/items/1/triage-1.json",
-        &item_run_record(1, "triage", 1, Some("done"), &json!([])),
+        &item_run_record(1, 1, "triage", Some("done"), &json!([])),
     )]);
 
     let output = lw_in(base.path(), &["runs"]).await;
@@ -173,5 +173,46 @@ async fn lw_runs_on_a_database_a_newer_release_made_exits_1_naming_that_release(
         ),
         "{}",
         output.stderr
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_command_refuses_a_run_id_that_is_not_a_number() {
+    let (_world, work_dir) = world_in_work_dir().await;
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("export");
+    let dir = dir.to_str().unwrap();
+
+    for (args, value) in [
+        (&["logs", "--run", "43/implement-1"][..], "43/implement-1"),
+        (&["export", "abc", dir], "abc"),
+        (&["capture", "0", "--benchmark", "1", "--name", "zero"], "0"),
+    ] {
+        let output = lw_in(work_dir.path(), args).await;
+
+        assert_eq!(output.code, Some(2), "{args:?}: {}", output.stderr);
+        assert!(
+            output
+                .stderr
+                .contains(&format!("\"{value}\" is not a run ID")),
+            "{args:?}: {}",
+            output.stderr
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn runs_help_says_what_stage_keeps() {
+    let (_world, work_dir) = world_in_work_dir().await;
+
+    let output = lw_in(work_dir.path(), &["runs", "--help"]).await;
+
+    assert_eq!(output.code, Some(0), "{}", output.stderr);
+    assert!(
+        output
+            .stdout
+            .contains("Only the runs that went through this stage"),
+        "{}",
+        output.stdout
     );
 }

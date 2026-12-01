@@ -5,7 +5,7 @@ use askama::Template;
 use linewright_core::actions::ItemRuns;
 use linewright_core::domain::Number;
 use linewright_core::phrase::Status;
-use linewright_core::runs::{self, Listing, Run, RunOf};
+use linewright_core::runs::{self, Listing, Run};
 
 use super::html::{self, Html};
 use super::names::Naming;
@@ -38,11 +38,10 @@ pub(super) struct RunRow {
     pub(super) word: &'static str,
     pub(super) id: Html,
     pub(super) view: View,
-    /// `None` for an automation's run, which has no stage.
-    pub(super) stage: Option<&'static str>,
+    /// `None` for a run that came to no stage.
+    pub(super) stage: Option<String>,
     pub(super) started: Html,
-    pub(super) by_hand: bool,
-    /// `None` for an interrupted run, which ran for no known time.
+    /// `None` for a run that ended at no known time.
     pub(super) duration: Option<Html>,
 }
 
@@ -86,23 +85,23 @@ impl RunsColumn {
     }
 }
 
-/// What a run is of, as the Item column names it.
+/// A run's item, as the Item column names it.
 pub(super) enum ItemCell {
     /// An item that Linewright has not read, named by its number alone.
     Unread { number: Number, repo: String },
-    /// The name of the automation an earlier release ran.
-    Automation(String),
+    /// A run without an item, whose cell is empty.
+    NoItem,
 }
 
 impl ItemCell {
-    /// What the run of `of` is of, its item as `naming` names it.
-    pub(super) fn of(of: &RunOf, naming: &Naming) -> ItemCell {
-        match of {
-            RunOf::Work { item, .. } => ItemCell::Unread {
-                number: *item,
+    /// The item of `run`, as `naming` names it.
+    pub(super) fn of(run: &Run, naming: &Naming) -> ItemCell {
+        match run.item {
+            Some(number) => ItemCell::Unread {
+                number,
                 repo: naming.repo().to_owned(),
             },
-            RunOf::Automation { automation } => ItemCell::Automation(automation.to_string()),
+            None => ItemCell::NoItem,
         }
     }
 }
@@ -137,7 +136,7 @@ impl RunsShown {
         let rows = Rows::WithItems(TableRows::of(
             listing.runs[pages.range()]
                 .iter()
-                .map(|run| (ItemCell::of(&run.id.of, naming), RunRow::of(run, naming)))
+                .map(|run| (ItemCell::of(run, naming), RunRow::of(run, naming)))
                 .collect(),
             "runs",
         ));
@@ -175,18 +174,14 @@ impl RunRow {
     fn of(run: &Run, naming: &Naming) -> RunRow {
         RunRow {
             status: run.outcome.status(),
-            word: run.outcome.word(),
+            word: run.outcome.name(),
             id: html::escape(&run.id.to_string()),
             view: View {
-                href: run_path(&run.id),
+                href: run_path(run.id),
                 name: format!("run {}", run.id),
             },
-            stage: match run.id.of {
-                RunOf::Work { stage, .. } => Some(stage.name()),
-                RunOf::Automation { .. } => None,
-            },
+            stage: run.stage.clone(),
             started: html::time(run.started_at),
-            by_hand: run.started().by_hand(),
             duration: runs::duration(run).map(|duration| html::phrase(&duration, naming)),
         }
     }

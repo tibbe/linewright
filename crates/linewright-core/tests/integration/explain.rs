@@ -4,21 +4,38 @@
 use linewright_core::domain::Number;
 use linewright_core::explain::{Explanation, explain, render};
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{Ending, Recorded, Started, State};
+use linewright_core::runs::{Outcome, Recorded, RunId, StageVisit, State};
 use linewright_core::status::View;
 use linewright_core::store::AnyItem;
 use linewright_core::testing::{NOW, at, open_pull, ticket, view};
 
-fn recorded(id: &str, started: &str, state: State) -> Recorded {
-    let id = Started::new(id.parse().unwrap(), None).unwrap();
-    Recorded::new(id, at(started), state, vec![], None)
-}
-
-fn ended(at_: &str, ending: Ending) -> State {
-    State::Ended {
-        at: at(at_),
-        ending,
-    }
+/// The run `id` on `item` at `stage`, started at `started` and ended with
+/// `outcome`, done or failed, a minute later.
+fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) -> Recorded {
+    let ended_at = at(started) + chrono::TimeDelta::minutes(1);
+    let state = match outcome {
+        Outcome::Failed => State::Failed {
+            at: ended_at,
+            reason: "it failed".to_owned(),
+            discarded: false,
+        },
+        Outcome::Done | Outcome::Cancelled | Outcome::Working | Outcome::Waiting => {
+            State::Done { at: ended_at }
+        }
+    };
+    let mut run = Recorded::new(RunId::new(id).unwrap(), at(started), state);
+    run.item = Some(Number(item));
+    run.stages = vec![StageVisit {
+        stage: stage.to_owned(),
+        round: std::num::NonZeroU32::MIN,
+        wait: false,
+        outcome: None,
+        outputs: vec![],
+        started_at: run.started_at,
+        ended_at: Some(ended_at),
+        cost: None,
+    }];
+    run
 }
 
 fn issue_42() -> AnyItem {
@@ -30,16 +47,20 @@ fn runs_of_42() -> Vec<Recorded> {
     let mut runs: Vec<Recorded> = (1..=5)
         .map(|n| {
             recorded(
-                &format!("42/implement-{n}"),
+                n,
+                42,
+                "implement",
                 &format!("2026-10-01T{:02}:00:00Z", 6 + n),
-                ended(&format!("2026-10-01T{:02}:01:00Z", 6 + n), Ending::Failed),
+                Outcome::Failed,
             )
         })
         .collect();
     runs.push(recorded(
-        "7/triage-1",
+        6,
+        7,
+        "triage",
         "2026-10-01T11:00:00Z",
-        ended("2026-10-01T11:01:00Z", Ending::Done),
+        Outcome::Done,
     ));
     runs
 }
@@ -58,9 +79,9 @@ fn explain_shows_the_title_when_serve_read_it_and_the_latest_three_runs() {
         [
             "#42: Add invoices",
             "last read: 2026-10-01 12:00:30 UTC",
-            "past run: 42/implement-5: failed — #42 implement, started 2026-10-01 11:00:00 UTC, ran 1m",
-            "past run: 42/implement-4: failed — #42 implement, started 2026-10-01 10:00:00 UTC, ran 1m",
-            "past run: 42/implement-3: failed — #42 implement, started 2026-10-01 09:00:00 UTC, ran 1m",
+            "past run: 5: failed — #42 implement, started 2026-10-01 11:00:00 UTC, ran 1m",
+            "past run: 4: failed — #42 implement, started 2026-10-01 10:00:00 UTC, ran 1m",
+            "past run: 3: failed — #42 implement, started 2026-10-01 09:00:00 UTC, ran 1m",
             "left out: 2 earlier runs; show them with lw runs 42",
         ]
     );
@@ -90,11 +111,9 @@ fn explain_shows_each_file_of_the_repositorys_linewright_cannot_use() {
 #[test_log::test]
 fn a_pull_request_is_explained_as_one_with_its_own_runs() {
     let read = AnyItem::Pull(Box::new(open_pull(43, "factory", &[42], &[])));
-    let runs = vec![recorded(
-        "43/rework-1",
-        "2026-10-01T11:00:00Z",
-        ended("2026-10-01T11:01:00Z", Ending::Done),
-    )];
+    let mut run = recorded(1, 43, "rework", "2026-10-01T11:00:00Z", Outcome::Done);
+    run.pull = Some(Number(43));
+    let runs = vec![run];
 
     let explanation = explain(&view(), &runs, &read, at(NOW));
 
@@ -102,7 +121,7 @@ fn a_pull_request_is_explained_as_one_with_its_own_runs() {
     assert_eq!(explanation.number, Number(43));
     assert_eq!(
         render(&explanation, false).lines().last(),
-        Some("past run: 43/rework-1: done — #43 rework, started 2026-10-01 11:00:00 UTC, ran 1m")
+        Some("past run: 1: done — #43 rework, started 2026-10-01 11:00:00 UTC, ran 1m")
     );
 }
 
@@ -118,7 +137,7 @@ fn the_json_names_the_latest_three_runs_and_how_many_it_left_out_and_reads_back(
         .iter()
         .map(|run| &run["id"])
         .collect();
-    assert_eq!(ids, ["42/implement-5", "42/implement-4", "42/implement-3"]);
+    assert_eq!(ids, [5, 4, 3]);
     assert_eq!(json["past_runs_left_out"], 2);
     assert_eq!(json["runs_of"], 42);
     assert_eq!(json["title"], "Add invoices");

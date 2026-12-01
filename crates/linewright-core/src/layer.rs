@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 pub enum Layer {
     /// A trial's configuration.
     Configuration,
+    /// The pipeline's worker.
+    Worker,
     /// The repository's files.
     Repository,
     /// The operator's flags, environment variables and config file.
@@ -36,6 +38,7 @@ impl Layer {
     pub fn whose(self) -> &'static str {
         match self {
             Layer::Configuration => "the configuration's",
+            Layer::Worker => "the worker's",
             Layer::Repository => "the repository's",
             Layer::Operator => "the operator's",
             Layer::Linewright => "Linewright's own",

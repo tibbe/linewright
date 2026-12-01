@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::programs::*;
 
 /// A work directory for `lw_in`, whose repository's work directory keeps
-/// the run 1/triage-1, ended done, with one session holding a brief.
+/// the run 1, ended done, with one session holding a brief.
 async fn triaged_in_work_dir() -> tempfile::TempDir {
     let base = tempfile::tempdir().unwrap();
     let work = base.path().join(REPO);
@@ -20,8 +20,8 @@ async fn triaged_in_work_dir() -> tempfile::TempDir {
         &work,
         &serde_json::from_str(&item_run_record(
             1,
-            "triage",
             1,
+            "triage",
             Some("done"),
             &json!(["sessions/1/triage-1"]),
         ))
@@ -41,22 +41,15 @@ async fn lw_export_writes_the_run_without_serve_and_says_where() {
     let out = tempfile::tempdir().unwrap();
     let dir = out.path().join("triage");
 
-    let ran = lw_in(
-        work_dir.path(),
-        &["export", "1/triage-1", dir.to_str().unwrap()],
-    )
-    .await;
+    let ran = lw_in(work_dir.path(), &["export", "1", dir.to_str().unwrap()]).await;
 
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
-    assert_eq!(
-        ran.stdout,
-        format!("Exported 1/triage-1 into {}\n", dir.display())
-    );
+    assert_eq!(ran.stdout, format!("Exported 1 into {}\n", dir.display()));
     assert_eq!(
         files_under(&dir),
         BTreeSet::from([
             PathBuf::from("outcome"),
-            PathBuf::from("runs/items/1/triage-1.json"),
+            PathBuf::from("runs/1.json"),
             PathBuf::from("sessions/1/triage-1/brief.md"),
         ])
     );
@@ -70,7 +63,7 @@ async fn lw_export_refuses_a_directory_that_holds_anything() {
 
     let ran = lw_in(
         work_dir.path(),
-        &["export", "1/triage-1", dir.path().to_str().unwrap()],
+        &["export", "1", dir.path().to_str().unwrap()],
     )
     .await;
 
@@ -93,14 +86,10 @@ async fn lw_export_of_an_unknown_run_exits_4_with_or_without_a_database() {
     let dir = out.path().join("export");
 
     for work_dir in [kept.path(), empty.path()] {
-        let ran = lw_in(work_dir, &["export", "1/rework-1", dir.to_str().unwrap()]).await;
+        let ran = lw_in(work_dir, &["export", "9", dir.to_str().unwrap()]).await;
 
         assert_eq!(ran.code, Some(4), "{}", ran.stderr);
-        assert!(
-            ran.stderr.contains("there is no run 1/rework-1"),
-            "{}",
-            ran.stderr
-        );
+        assert!(ran.stderr.contains("there is no run 9"), "{}", ran.stderr);
     }
 }
 
@@ -108,7 +97,7 @@ async fn lw_export_of_an_unknown_run_exits_4_with_or_without_a_database() {
 async fn lw_export_without_a_directory_exits_2() {
     let work_dir = tempfile::tempdir().unwrap();
 
-    let ran = lw_in(work_dir.path(), &["export", "1/triage-1"]).await;
+    let ran = lw_in(work_dir.path(), &["export", "1"]).await;
 
     assert_eq!(ran.code, Some(2), "{}", ran.stderr);
 }

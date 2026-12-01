@@ -83,31 +83,41 @@ async fn list_runs_lists_the_runs_newest_first_narrowed_and_100_or_limit_at_a_ti
         )
         .await;
     let past_one_left_out = mcp
-        .shown("list_runs", json!({ "item": 1, "after": "2/triage-1" }))
+        .shown("list_runs", json!({ "item": 1, "after": "2" }))
         .await;
 
+    let [run] = first["runs"].as_array().unwrap().as_slice() else {
+        panic!("one run: {first}");
+    };
     assert_eq!(
-        first,
-        json!({
-            "runs": [{
-                "id": "2/triage-1",
-                "item": 2,
-                "stage": "triage",
-                "started_at": "2026-10-01T12:05:00Z",
-                "duration_seconds": 150,
-                "outcome": "done",
-            }],
-            "left_out": 1,
-            "after": "2/triage-1",
-        })
+        (
+            &run["id"],
+            &run["item"],
+            &run["stage"],
+            &run["started_at"],
+            &run["duration_seconds"],
+            &run["outcome"]
+        ),
+        (
+            &json!(2),
+            &json!(2),
+            &json!("triage"),
+            &json!("2026-10-01T12:05:00Z"),
+            &json!(150),
+            &json!("done")
+        )
     );
-    assert_eq!(next["runs"][0]["id"], "1/triage-1");
+    assert_eq!(
+        (&first["left_out"], &first["after"]),
+        (&json!(1), &json!("2"))
+    );
+    assert_eq!(next["runs"][0]["id"], 1);
     assert_eq!(
         (&next["left_out"], &next["after"]),
         (&Value::Null, &Value::Null)
     );
     assert_eq!(narrowed["runs"].as_array().unwrap().len(), 1);
-    assert_eq!(narrowed["runs"][0]["id"], "1/triage-1");
+    assert_eq!(narrowed["runs"][0]["id"], 1);
     assert_eq!(past_one_left_out, narrowed);
     assert_eq!(
         refusal(&mcp.call("list_runs", json!({ "since": "lately" })).await),
@@ -144,26 +154,21 @@ async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_bef
     let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
     let mcp = Mcp::new(&pages, &token);
 
-    let all = mcp
-        .shown("get_run", json!({ "run_id": "1/implement-1" }))
-        .await;
+    let all = mcp.shown("get_run", json!({ "run_id": "1" })).await;
     let latest = mcp
-        .shown("get_run", json!({ "run_id": "1/implement-1", "limit": 2 }))
+        .shown("get_run", json!({ "run_id": "1", "limit": 2 }))
         .await;
     let before = mcp
         .shown(
             "get_run",
-            json!({ "run_id": "1/implement-1", "limit": 2, "before": latest["before"] }),
+            json!({ "run_id": "1", "limit": 2, "before": latest["before"] }),
         )
         .await;
     let verbose = mcp
-        .shown(
-            "get_run",
-            json!({ "run_id": "1/implement-1", "verbose": true }),
-        )
+        .shown("get_run", json!({ "run_id": "1", "verbose": true }))
         .await;
 
-    assert_eq!(all["id"], "1/implement-1");
+    assert_eq!(all["id"], 1);
     assert_eq!(all["item"], 1);
     assert_eq!(all["stage"], "implement");
     assert_eq!(all["outcome"], "done");
@@ -212,11 +217,15 @@ async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_bef
         ]
     );
     assert_eq!(
+        refusal(&mcp.call("get_run", json!({ "run_id": "9" })).await),
+        "No such run 9"
+    );
+    assert_eq!(
         refusal(
-            &mcp.call("get_run", json!({ "run_id": "9/implement-1" }))
+            &mcp.call("get_run", json!({ "run_id": "43/implement-1" }))
                 .await
         ),
-        "No such run 9/implement-1"
+        "\"43/implement-1\" is not a run ID"
     );
 }
 
@@ -242,20 +251,15 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     let server = mcp.shown("get_server", json!({})).await;
     let item = mcp.shown("get_item", json!({ "number": 1 })).await;
     let runs = mcp.shown("list_runs", json!({ "item": 1 })).await;
-    let run = mcp
-        .shown("get_run", json!({ "run_id": "1/implement-1" }))
-        .await;
+    let run = mcp.shown("get_run", json!({ "run_id": "1" })).await;
     let verbose = mcp
-        .shown(
-            "get_run",
-            json!({ "run_id": "1/implement-1", "verbose": true }),
-        )
+        .shown("get_run", json!({ "run_id": "1", "verbose": true }))
         .await;
     let status = answered(&pages, "/status").await;
     let mut explained = answered(&pages, "/items/1").await;
     let listed = answered(&pages, "/runs?item=1").await;
     let transcript: linewright_core::transcript::Transcript =
-        serde_json::from_value(answered(&pages, "/logs?run=1/implement-1").await).unwrap();
+        serde_json::from_value(answered(&pages, "/logs?run=1").await).unwrap();
 
     assert_eq!(server["linewright"], status["linewright"]);
     explained.as_object_mut().unwrap().remove("last_read");
@@ -272,10 +276,12 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     assert_eq!(
         shared(&heading, listed_run),
         [
+            "discarded",
             "duration_seconds",
             "id",
             "item",
             "outcome",
+            "pull",
             "stage",
             "started_at"
         ]

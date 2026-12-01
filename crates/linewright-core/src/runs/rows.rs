@@ -1,168 +1,685 @@
 //! The rows that keep the work directory's runs in its database: a run in
-//! `runs`, each of its sessions in `sessions`, and its input in
-//! `run_inputs`.
+//! `runs`, the stages it came to in `run_stages` with what their actions
+//! made in `run_outputs`, the journal of its actions in `run_actions`, its
+//! sessions in `sessions`, the files it started from in `run_files` and its
+//! input in `run_inputs`; beside them, the events that wait in
+//! `waiting_events` and each schedule's last time in `schedules`.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row as _, SqliteExecutor, SqlitePool};
+use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
-use super::{Ran, Recorded, RunId, RunOf, SessionEntry, SessionKept, Started, StartedBy, State};
-use crate::cost::SessionCost;
-use crate::database::parse_time;
-use crate::domain::Number;
+use super::{
+    ActionKey, Begin, Files, FilesId, InFlight, Journalled, NotFailed, Outcome, Output, Position,
+    Query, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy, State, Visit,
+    WaitingEvent, WaitingEventId, WorkerSession,
+};
+use crate::cost::{Figures, SessionCost};
+use crate::database::{parse_time, time_text};
+use crate::domain::{Number, Timestamp};
 use crate::input::Input;
-use crate::workflow_run::AttemptId;
 
-/// What a run is of, as the columns of `runs` hold it.
-struct OfColumns {
-    kind: &'static str,
-    item: Option<i64>,
-    stage: Option<&'static str>,
-    automation: Option<String>,
+/// How a transaction that reads and then writes begins: holding the write
+/// lock from its start, so that another's write between its read and its
+/// write waits rather than failing it.
+const WRITING: &str = "BEGIN IMMEDIATE";
+
+fn number_row(number: Number) -> Result<i64> {
+    i64::try_from(number.0).with_context(|| format!("{number} is beyond what the database keeps"))
 }
 
-const ITEM: &str = "item";
-const AUTOMATION: &str = "automation";
+fn number_of(row: Option<i64>) -> Result<Option<Number>> {
+    row.map(|n| u64::try_from(n).map(Number))
+        .transpose()
+        .context("an item's number is below 1")
+}
 
-/// Picks the runs of what [`OfColumns`] binds, in its order.
-const WHERE_OF: &str = "kind = ? AND item IS ? AND stage IS ? AND automation IS ?";
+fn json<T: serde::Serialize + ?Sized>(value: &T) -> Result<String> {
+    serde_json::to_string(value).context("writing JSON for the database")
+}
 
-impl OfColumns {
-    fn of(of: &RunOf) -> Result<OfColumns> {
-        Ok(match of {
-            RunOf::Work { item, stage } => OfColumns {
-                kind: ITEM,
-                item: Some(
-                    i64::try_from(item.0)
-                        .with_context(|| format!("{item} is beyond what the database keeps"))?,
-                ),
-                stage: Some(stage.name()),
-                automation: None,
+pub(super) async fn keep_files(pool: &SqlitePool, files: &Files) -> Result<FilesId> {
+    let text = json(files)?;
+    let hash = hex::encode(Sha256::digest(text.as_bytes()));
+    let mut tx = pool
+        .begin_with(WRITING)
+        .await
+        .context("keeping a run's files")?;
+    sqlx::query("INSERT INTO run_files (hash, files) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING")
+        .bind(&hash)
+        .bind(&text)
+        .execute(&mut *tx)
+        .await
+        .context("keeping a run's files")?;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM run_files WHERE hash = ?")
+        .bind(&hash)
+        .fetch_one(&mut *tx)
+        .await
+        .context("keeping a run's files")?;
+    tx.commit().await.context("keeping a run's files")?;
+    Ok(FilesId(id))
+}
+
+pub(super) async fn files(pool: &SqlitePool, id: FilesId) -> Result<Option<Files>> {
+    let text: Option<String> = sqlx::query_scalar("SELECT files FROM run_files WHERE id = ?")
+        .bind(id.0)
+        .fetch_optional(pool)
+        .await
+        .context("reading a run's files")?;
+    text.map(|text| serde_json::from_str(&text))
+        .transpose()
+        .context("reading a run's files")
+}
+
+pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO runs (started_at, event, entry, item, pull, branch, files, outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'working')
+            RETURNING id",
+    )
+    .bind(time_text(begin.at))
+    .bind(json(&begin.started_by.event)?)
+    .bind(i64::from(begin.started_by.entry.get()))
+    .bind(begin.item.map(number_row).transpose()?)
+    .bind(begin.pull.map(number_row).transpose()?)
+    .bind(&begin.branch)
+    .bind(begin.files.0)
+    .fetch_one(pool)
+    .await
+    .context("recording a run that begins")?;
+    RunId::of_row(id)
+}
+
+/// Fails unless run `run` is in flight, as the writes that move it on need.
+async fn in_flight_or_fail(conn: impl SqliteExecutor<'_>, run: RunId) -> Result<()> {
+    let outcome: Option<String> = sqlx::query_scalar("SELECT outcome FROM runs WHERE id = ?")
+        .bind(run.row()?)
+        .fetch_optional(conn)
+        .await?;
+    match outcome.as_deref().map(Outcome::parse).transpose()? {
+        Some(outcome) if outcome.in_flight() => Ok(()),
+        Some(outcome) => anyhow::bail!("the run {run} is not in flight: it is {outcome}"),
+        None => anyhow::bail!("there is no run {run}"),
+    }
+}
+
+pub(super) async fn at(
+    pool: &SqlitePool,
+    run: RunId,
+    position: &Position,
+    at: Timestamp,
+) -> Result<Visit> {
+    let recording = || format!("recording the stage of the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
+    in_flight_or_fail(&mut *tx, run)
+        .await
+        .with_context(recording)?;
+    let visit: i64 = sqlx::query_scalar(
+        "INSERT INTO run_stages (run, visit, stage, round, wait, started_at)
+            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5
+            FROM run_stages WHERE run = ?1
+            RETURNING visit",
+    )
+    .bind(run.row()?)
+    .bind(&position.stage)
+    .bind(i64::from(position.round.get()))
+    .bind(position.waiting)
+    .bind(time_text(at))
+    .fetch_one(&mut *tx)
+    .await
+    .with_context(recording)?;
+    let outcome = if position.waiting {
+        Outcome::Waiting
+    } else {
+        Outcome::Working
+    };
+    sqlx::query("UPDATE runs SET outcome = ? WHERE id = ?")
+        .bind(outcome.name())
+        .bind(run.row()?)
+        .execute(&mut *tx)
+        .await
+        .with_context(recording)?;
+    tx.commit().await.with_context(recording)?;
+    u32::try_from(visit)
+        .ok()
+        .and_then(Visit::new)
+        .with_context(|| format!("{visit} is no stage's visit"))
+}
+
+pub(super) async fn stage_ended(
+    pool: &SqlitePool,
+    run: RunId,
+    visit: Visit,
+    outcome: &str,
+    outputs: &[Output],
+    cost: Option<&Figures>,
+    at: Timestamp,
+) -> Result<()> {
+    let recording = || format!("recording the end of a stage of the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
+    let updated = sqlx::query(
+        "UPDATE run_stages SET outcome = ?, ended_at = ?, cost = ?
+            WHERE run = ? AND visit = ? AND outcome IS NULL",
+    )
+    .bind(outcome)
+    .bind(time_text(at))
+    .bind(cost.map(json).transpose()?)
+    .bind(run.row()?)
+    .bind(i64::from(visit.get()))
+    .execute(&mut *tx)
+    .await
+    .with_context(recording)?;
+    if updated.rows_affected() != 1 {
+        anyhow::bail!(
+            "the run {run} has no stage {} that has not ended",
+            visit.get()
+        );
+    }
+    for (seq, output) in outputs.iter().enumerate() {
+        let (kind, number) = output_columns(*output);
+        sqlx::query(
+            "INSERT INTO run_outputs (run, visit, seq, kind, number) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(run.row()?)
+        .bind(i64::from(visit.get()))
+        .bind(i64::try_from(seq)?)
+        .bind(kind)
+        .bind(number_row(number)?)
+        .execute(&mut *tx)
+        .await
+        .with_context(recording)?;
+    }
+    tx.commit().await.with_context(recording)
+}
+
+const ISSUE: &str = "issue";
+const PULL_REQUEST: &str = "pull-request";
+
+/// `output` as the columns `kind` and `number` of `run_outputs` keep it.
+fn output_columns(output: Output) -> (&'static str, Number) {
+    match output {
+        Output::Issue(n) => (ISSUE, Number(n)),
+        Output::PullRequest(n) => (PULL_REQUEST, Number(n)),
+    }
+}
+
+/// The output that the columns `kind` and `number` of `run_outputs` keep.
+fn output_of_columns(kind: &str, number: u64) -> Result<Output> {
+    match kind {
+        ISSUE => Ok(Output::Issue(number)),
+        PULL_REQUEST => Ok(Output::PullRequest(number)),
+        other => anyhow::bail!("{other:?} is not what a stage makes"),
+    }
+}
+
+pub(super) async fn hold_pull(pool: &SqlitePool, run: RunId, pull: Number) -> Result<()> {
+    sqlx::query("UPDATE runs SET pull = ? WHERE id = ?")
+        .bind(number_row(pull)?)
+        .bind(run.row()?)
+        .execute(pool)
+        .await
+        .with_context(|| format!("recording the pull request of the run {run}"))?;
+    Ok(())
+}
+
+/// The columns of `run_actions` that make `key`, in its order.
+fn key_columns(key: &ActionKey) -> Result<[i64; 4]> {
+    Ok([
+        key.run.row()?,
+        key.visit.map_or(0, |visit| i64::from(visit.get())),
+        i64::from(key.action),
+        i64::from(key.entry),
+    ])
+}
+
+pub(super) async fn action_begun(
+    pool: &SqlitePool,
+    key: &ActionKey,
+    intent: &serde_json::Value,
+    at: Timestamp,
+) -> Result<()> {
+    let [run, visit, action, entry] = key_columns(key)?;
+    sqlx::query(
+        "INSERT INTO run_actions (run, visit, action, entry, intent, begun_at)
+            VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(run)
+    .bind(visit)
+    .bind(action)
+    .bind(entry)
+    .bind(json(intent)?)
+    .bind(time_text(at))
+    .execute(pool)
+    .await
+    .with_context(|| format!("recording an action of the run {} that begins", key.run))?;
+    Ok(())
+}
+
+pub(super) async fn action_done(
+    pool: &SqlitePool,
+    key: &ActionKey,
+    written: &serde_json::Value,
+    at: Timestamp,
+) -> Result<()> {
+    let [run, visit, action, entry] = key_columns(key)?;
+    let updated = sqlx::query(
+        "UPDATE run_actions SET written = ?, done_at = ?
+            WHERE run = ? AND visit = ? AND action = ? AND entry = ? AND done_at IS NULL",
+    )
+    .bind(json(written)?)
+    .bind(time_text(at))
+    .bind(run)
+    .bind(visit)
+    .bind(action)
+    .bind(entry)
+    .execute(pool)
+    .await
+    .with_context(|| format!("recording an action of the run {} done", key.run))?;
+    if updated.rows_affected() != 1 {
+        anyhow::bail!("the run {} has no such action begun and not done", key.run);
+    }
+    Ok(())
+}
+
+pub(super) async fn actions(pool: &SqlitePool, run: RunId) -> Result<Vec<Journalled>> {
+    sqlx::query(
+        "SELECT visit, action, entry, intent, begun_at, written, done_at FROM run_actions
+            WHERE run = ? ORDER BY visit, action, entry",
+    )
+    .bind(run.row()?)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("reading the actions of the run {run}"))?
+    .iter()
+    .map(|row| {
+        let visit = u32::try_from(row.try_get::<i64, _>("visit")?)?;
+        let written = match (
+            row.try_get::<Option<&str>, _>("written")?,
+            row.try_get::<Option<&str>, _>("done_at")?,
+        ) {
+            (Some(written), Some(at)) => Some((serde_json::from_str(written)?, parse_time(at)?)),
+            _ => None,
+        };
+        Ok(Journalled {
+            key: ActionKey {
+                run,
+                visit: Visit::new(visit),
+                action: u32::try_from(row.try_get::<i64, _>("action")?)?,
+                entry: u32::try_from(row.try_get::<i64, _>("entry")?)?,
             },
-            RunOf::Automation { automation } => OfColumns {
-                kind: AUTOMATION,
-                item: None,
-                stage: None,
-                automation: Some(automation.to_string()),
-            },
+            intent: serde_json::from_str(row.try_get("intent")?)?,
+            begun_at: parse_time(row.try_get("begun_at")?)?,
+            written,
         })
-    }
-
-    /// What the run of `row` is of.
-    fn read(row: &SqliteRow) -> Result<RunOf> {
-        match row.try_get::<&str, _>("kind")? {
-            ITEM => Ok(RunOf::Work {
-                item: Number(u64::try_from(row.try_get::<i64, _>("item")?)?),
-                stage: row
-                    .try_get::<&str, _>("stage")?
-                    .parse()
-                    .map_err(anyhow::Error::msg)?,
-            }),
-            AUTOMATION => Ok(RunOf::Automation {
-                automation: row
-                    .try_get::<&str, _>("automation")?
-                    .parse()
-                    .map_err(anyhow::Error::msg)?,
-            }),
-            other => anyhow::bail!("{other:?} is not what a run is of"),
-        }
-    }
+    })
+    .collect()
 }
 
-/// How an automation's run started, as the columns of `runs` hold it.
-struct StartedByColumns;
-
-const WORKFLOW_RUN: &str = "workflow-run";
-
-impl StartedByColumns {
-    /// How the run of `row` started.
-    fn read(row: &SqliteRow) -> Result<Option<StartedBy>> {
-        Ok(match row.try_get::<Option<&str>, _>("started_by")? {
-            None => None,
-            Some(WORKFLOW_RUN) => Some(StartedBy::WorkflowRun(AttemptId::of_columns(
-                row.try_get("workflow_run")?,
-                row.try_get("run_attempt")?,
-            )?)),
-            Some(by) => Some(parse_enum(by)?),
-        })
-    }
+/// `path` as the database keeps it: relative to `work_dir` where it is
+/// under it.
+fn relative(work_dir: &Path, path: &Path) -> Result<String> {
+    let path = path.strip_prefix(work_dir).unwrap_or(path);
+    path.to_str()
+        .map(str::to_owned)
+        .with_context(|| format!("{} is not UTF-8", path.display()))
 }
 
-/// A run's row, with what it is of.
-const SELECT_RUNS: &str = "SELECT id, kind, item, stage, automation, n, started_by, workflow_run, \
-    run_attempt, started_at, ended_at, ending, answered_until FROM runs";
-
-/// Every run kept, each with no end in flight when `in_flight` says so of
-/// it, and interrupted otherwise. Session directories are under `work_dir`.
-pub(super) async fn read_all(
+pub(super) async fn keep_session(
     pool: &SqlitePool,
     work_dir: &Path,
-    in_flight: impl Fn(&RunId) -> bool,
-) -> Result<Vec<Recorded>> {
-    let runs = sqlx::query(SELECT_RUNS)
-        .fetch_all(pool)
+    run: RunId,
+    session: &WorkerSession,
+) -> Result<()> {
+    let keeping = || format!("keeping the session of {} in the run {run}", session.worker);
+    let mut tx = pool.begin_with(WRITING).await.with_context(keeping)?;
+    let existing: Option<i64> =
+        sqlx::query_scalar("SELECT seq FROM sessions WHERE run = ? AND worker = ?")
+            .bind(run.row()?)
+            .bind(&session.worker)
+            .fetch_optional(&mut *tx)
+            .await
+            .with_context(keeping)?;
+    let seq = match existing {
+        Some(seq) => seq,
+        None => sqlx::query_scalar("SELECT COALESCE(MAX(seq) + 1, 0) FROM sessions WHERE run = ?")
+            .bind(run.row()?)
+            .fetch_one(&mut *tx)
+            .await
+            .with_context(keeping)?,
+    };
+    sqlx::query(
+        "INSERT OR REPLACE INTO sessions (run, seq, dir, ran, cost, worker, harness, counted)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(run.row()?)
+    .bind(seq)
+    .bind(relative(work_dir, &session.record)?)
+    .bind(json(&session.ran)?)
+    .bind(session.cost.as_ref().map(json).transpose()?)
+    .bind(&session.worker)
+    .bind(&session.harness)
+    .bind(session.counted.as_secs_f64())
+    .execute(&mut *tx)
+    .await
+    .with_context(keeping)?;
+    tx.commit().await.with_context(keeping)
+}
+
+pub(super) async fn session(
+    pool: &SqlitePool,
+    work_dir: &Path,
+    run: RunId,
+    worker: &str,
+) -> Result<Option<WorkerSession>> {
+    let Some(row) = sqlx::query(
+        "SELECT dir, ran, cost, worker, harness, counted FROM sessions
+            WHERE run = ? AND worker = ?",
+    )
+    .bind(run.row()?)
+    .bind(worker)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("reading the session of {worker} in the run {run}"))?
+    else {
+        return Ok(None);
+    };
+    let entry = session_entry(&row, work_dir)?;
+    let kept = entry
+        .kept
+        .with_context(|| format!("the session of {worker} in the run {run} keeps no settings"))?;
+    Ok(Some(WorkerSession {
+        worker: worker.to_owned(),
+        harness: row
+            .try_get::<Option<String>, _>("harness")?
+            .with_context(|| format!("the session of {worker} in the run {run} has no ID"))?,
+        record: entry.dir,
+        counted: Duration::try_from_secs_f64(
+            row.try_get::<Option<f64>, _>("counted")?.unwrap_or(0.0),
+        )?,
+        ran: kept.ran,
+        cost: kept.cost,
+    }))
+}
+
+pub(super) async fn end(
+    pool: &SqlitePool,
+    run: RunId,
+    outcome: Outcome,
+    reason: Option<&str>,
+    at: Timestamp,
+) -> Result<()> {
+    let recording = || format!("recording that the run {run} ended {outcome}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
+    in_flight_or_fail(&mut *tx, run)
         .await
-        .context("reading the runs")?;
-    let mut sessions: BTreeMap<i64, Vec<SessionEntry>> = BTreeMap::new();
-    for row in sqlx::query("SELECT run, dir, ran, cost FROM sessions ORDER BY run, seq")
-        .fetch_all(pool)
+        .with_context(recording)?;
+    sqlx::query("UPDATE runs SET outcome = ?, reason = ?, ended_at = ? WHERE id = ?")
+        .bind(outcome.name())
+        .bind(reason)
+        .bind(time_text(at))
+        .bind(run.row()?)
+        .execute(&mut *tx)
         .await
-        .context("reading the runs' sessions")?
-    {
-        sessions
-            .entry(row.try_get("run")?)
-            .or_default()
-            .push(session(&row, work_dir)?);
+        .with_context(recording)?;
+    sqlx::query("UPDATE run_stages SET ended_at = ? WHERE run = ? AND ended_at IS NULL")
+        .bind(time_text(at))
+        .bind(run.row()?)
+        .execute(&mut *tx)
+        .await
+        .with_context(recording)?;
+    tx.commit().await.with_context(recording)
+}
+
+/// Whether run `run` is failed and not discarded, as resuming and
+/// discarding need.
+async fn failed(conn: impl SqliteExecutor<'_>, run: RunId) -> Result<Result<(), NotFailed>> {
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT outcome, discarded FROM runs WHERE id = ?")
+            .bind(run.row()?)
+            .fetch_optional(conn)
+            .await?;
+    Ok(match row {
+        None => Err(NotFailed::NoSuchRun),
+        Some((_, true)) => Err(NotFailed::Discarded),
+        Some((outcome, false)) if Outcome::parse(&outcome)? != Outcome::Failed => {
+            Err(NotFailed::NotFailed)
+        }
+        Some(_) => Ok(()),
+    })
+}
+
+pub(super) async fn resume(pool: &SqlitePool, run: RunId) -> Result<Result<(), NotFailed>> {
+    let resuming = || format!("resuming the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(resuming)?;
+    if let Err(not) = failed(&mut *tx, run).await.with_context(resuming)? {
+        return Ok(Err(not));
     }
-    runs.iter()
+    sqlx::query(
+        "UPDATE runs SET reason = NULL, ended_at = NULL,
+            outcome = CASE WHEN COALESCE((SELECT wait FROM run_stages
+                WHERE run_stages.run = runs.id ORDER BY visit DESC LIMIT 1), 0)
+                THEN 'waiting' ELSE 'working' END
+            WHERE id = ?",
+    )
+    .bind(run.row()?)
+    .execute(&mut *tx)
+    .await
+    .with_context(resuming)?;
+    tx.commit().await.with_context(resuming)?;
+    Ok(Ok(()))
+}
+
+pub(super) async fn discard(pool: &SqlitePool, run: RunId) -> Result<Result<(), NotFailed>> {
+    let discarding = || format!("discarding the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(discarding)?;
+    if let Err(not) = failed(&mut *tx, run).await.with_context(discarding)? {
+        return Ok(Err(not));
+    }
+    sqlx::query("UPDATE runs SET discarded = 1 WHERE id = ?")
+        .bind(run.row()?)
+        .execute(&mut *tx)
+        .await
+        .with_context(discarding)?;
+    tx.commit().await.with_context(discarding)?;
+    Ok(Ok(()))
+}
+
+pub(super) async fn in_flight(pool: &SqlitePool, work_dir: &Path) -> Result<Vec<InFlight>> {
+    let reading = || "reading the runs in flight".to_owned();
+    let mut tx = pool.begin().await.with_context(reading)?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{SELECT_RUNS} WHERE outcome IN ('working', 'waiting') ORDER BY id"
+    )))
+    .fetch_all(&mut *tx)
+    .await
+    .with_context(reading)?;
+    let mut runs = Vec::with_capacity(rows.len());
+    for row in &rows {
+        runs.push(InFlight::of(recorded(&mut tx, work_dir, row).await?)?);
+    }
+    Ok(runs)
+}
+
+fn round(row: &SqliteRow) -> Result<NonZeroU32> {
+    NonZeroU32::new(u32::try_from(row.try_get::<i64, _>("round")?)?).context("a round is 0")
+}
+
+fn started_by(row: &SqliteRow) -> Result<Option<StartedBy>> {
+    let event = row.try_get::<Option<&str>, _>("event")?;
+    let entry = row.try_get::<Option<i64>, _>("entry")?;
+    Ok(match (event, entry) {
+        (Some(event), Some(entry)) => Some(StartedBy {
+            event: serde_json::from_str(event).context("reading what started a run")?,
+            entry: NonZeroU32::new(u32::try_from(entry)?).context("an entry of `on` is 0")?,
+        }),
+        _ => None,
+    })
+}
+
+pub(super) async fn wait_event(
+    pool: &SqlitePool,
+    item: Option<Number>,
+    at: Timestamp,
+    event: &serde_json::Value,
+) -> Result<WaitingEventId> {
+    sqlx::query_scalar("INSERT INTO waiting_events (item, at, event) VALUES (?, ?, ?) RETURNING id")
+        .bind(item.map(number_row).transpose()?)
+        .bind(time_text(at))
+        .bind(json(event)?)
+        .fetch_one(pool)
+        .await
+        .map(WaitingEventId)
+        .context("keeping an event that waits")
+}
+
+pub(super) async fn waiting_events(pool: &SqlitePool) -> Result<Vec<WaitingEvent>> {
+    sqlx::query("SELECT id, item, at, event FROM waiting_events ORDER BY at, id")
+        .fetch_all(pool)
+        .await
+        .context("reading the events that wait")?
+        .iter()
         .map(|row| {
-            let sessions = sessions.remove(&row.try_get("id")?).unwrap_or_default();
-            recorded(row, sessions, &in_flight)
+            Ok(WaitingEvent {
+                id: WaitingEventId(row.try_get("id")?),
+                item: number_of(row.try_get("item")?)?,
+                at: parse_time(row.try_get("at")?)?,
+                event: serde_json::from_str(row.try_get("event")?)?,
+            })
         })
         .collect()
 }
 
-/// Run `id`, as [`read_all`] gives it, `None` if it is not kept: its row
-/// and its sessions read in one transaction, so that the two agree.
-pub(super) async fn read_one(
+pub(super) async fn event_handled(pool: &SqlitePool, id: WaitingEventId) -> Result<()> {
+    sqlx::query("DELETE FROM waiting_events WHERE id = ?")
+        .bind(id.0)
+        .execute(pool)
+        .await
+        .context("forgetting an event that waited")?;
+    Ok(())
+}
+
+pub(super) async fn schedule_ran(pool: &SqlitePool, schedule: &str, at: Timestamp) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO schedules (schedule, last) VALUES (?, ?)
+            ON CONFLICT (schedule) DO UPDATE SET last = excluded.last",
+    )
+    .bind(schedule)
+    .bind(time_text(at))
+    .execute(pool)
+    .await
+    .context("recording a schedule's last time")?;
+    Ok(())
+}
+
+pub(super) async fn schedules(pool: &SqlitePool) -> Result<BTreeMap<String, Timestamp>> {
+    sqlx::query_as::<_, (String, String)>("SELECT schedule, last FROM schedules")
+        .fetch_all(pool)
+        .await
+        .context("reading the schedules' last times")?
+        .into_iter()
+        .map(|(schedule, last)| Ok((schedule, parse_time(&last)?)))
+        .collect()
+}
+
+pub(super) async fn stages(pool: &SqlitePool) -> Result<Vec<String>> {
+    sqlx::query_scalar("SELECT DISTINCT stage FROM run_stages ORDER BY stage")
+        .fetch_all(pool)
+        .await
+        .context("reading the stages that runs went through")
+}
+
+/// A run's row.
+const SELECT_RUNS: &str = "SELECT id, started_at, event, entry, item, pull, branch, files, \
+    outcome, discarded, ended_at, reason FROM runs";
+
+/// Adds to `query` the conditions of `wanted`, after a `WHERE`.
+fn narrow(query: &mut QueryBuilder<Sqlite>, wanted: &Query) -> Result<()> {
+    query.push(" WHERE 1");
+    if let Some(item) = wanted.item {
+        let item = number_row(item)?;
+        query.push(" AND (item = ");
+        query.push_bind(item);
+        query.push(" OR pull = ");
+        query.push_bind(item);
+        query.push(")");
+    }
+    if let Some(stage) = &wanted.stage {
+        query.push(
+            " AND EXISTS (SELECT 1 FROM run_stages WHERE run_stages.run = runs.id AND stage = ",
+        );
+        query.push_bind(stage.clone());
+        query.push(")");
+    }
+    if let Some(since) = wanted.since {
+        query.push(" AND started_at >= ");
+        query.push_bind(time_text(since));
+    }
+    Ok(())
+}
+
+pub(super) async fn list(
     pool: &SqlitePool,
     work_dir: &Path,
-    id: &RunId,
-    in_flight: impl Fn(&RunId) -> bool,
-) -> Result<Option<Recorded>> {
-    let mut tx = pool
-        .begin()
+    wanted: &Query,
+) -> Result<(Vec<Recorded>, usize)> {
+    let reading = || "reading the runs".to_owned();
+    let mut tx = pool.begin().await.with_context(reading)?;
+    let mut counting = QueryBuilder::new("SELECT count(*) FROM runs");
+    narrow(&mut counting, wanted)?;
+    let all: i64 = counting
+        .build_query_scalar()
+        .fetch_one(&mut *tx)
         .await
-        .with_context(|| format!("reading the run {id}"))?;
-    let Some(row) = run_row(&mut *tx, id)
-        .await
-        .with_context(|| format!("reading the run {id}"))?
-    else {
-        return Ok(None);
-    };
-    let sessions = sqlx::query("SELECT dir, ran, cost FROM sessions WHERE run = ? ORDER BY seq")
-        .bind(row.try_get::<i64, _>("id")?)
+        .with_context(reading)?;
+    let mut selecting = QueryBuilder::new(SELECT_RUNS);
+    narrow(&mut selecting, wanted)?;
+    selecting.push(" ORDER BY started_at DESC, id DESC");
+    if let Some(limit) = wanted.limit {
+        selecting.push(" LIMIT ");
+        selecting.push_bind(i64::try_from(limit).unwrap_or(i64::MAX));
+    }
+    let rows = selecting
+        .build()
         .fetch_all(&mut *tx)
         .await
-        .with_context(|| format!("reading the sessions of {id}"))?
-        .iter()
-        .map(|row| session(row, work_dir))
-        .collect::<Result<_>>()?;
-    recorded(&row, sessions, &in_flight).map(Some)
+        .with_context(reading)?;
+    let mut runs = Vec::with_capacity(rows.len());
+    for row in &rows {
+        runs.push(recorded(&mut tx, work_dir, row).await?);
+    }
+    let left_out = usize::try_from(all)?.saturating_sub(runs.len());
+    Ok((runs, left_out))
+}
+
+pub(super) async fn get(pool: &SqlitePool, work_dir: &Path, id: RunId) -> Result<Option<Recorded>> {
+    let reading = || format!("reading the run {id}");
+    let mut tx = pool.begin().await.with_context(reading)?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT_RUNS} WHERE id = ?")))
+        .bind(id.row()?)
+        .fetch_optional(&mut *tx)
+        .await
+        .with_context(reading)?;
+    match row {
+        Some(row) => Ok(Some(
+            recorded(&mut tx, work_dir, &row)
+                .await
+                .with_context(reading)?,
+        )),
+        None => Ok(None),
+    }
 }
 
 /// The input run `id` recorded, `None` when it recorded none or is not
 /// kept.
-pub(super) async fn read_input(pool: &SqlitePool, id: &RunId) -> Result<Option<Input>> {
-    let Some(row) = run_row(pool, id).await? else {
-        return Ok(None);
-    };
+pub(super) async fn read_input(pool: &SqlitePool, id: RunId) -> Result<Option<Input>> {
     let input: Option<String> = sqlx::query_scalar("SELECT input FROM run_inputs WHERE run = ?")
-        .bind(row.try_get::<i64, _>("id")?)
+        .bind(id.row()?)
         .fetch_optional(pool)
         .await
         .with_context(|| format!("reading the input of {id}"))?;
@@ -172,52 +689,89 @@ pub(super) async fn read_input(pool: &SqlitePool, id: &RunId) -> Result<Option<I
         .with_context(|| format!("reading the input of {id}"))
 }
 
-async fn run_row(conn: impl SqliteExecutor<'_>, id: &RunId) -> Result<Option<SqliteRow>> {
-    let of = OfColumns::of(&id.of)?;
-    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{SELECT_RUNS} WHERE {WHERE_OF} AND n = ?"
-    )))
-    .bind(of.kind)
-    .bind(of.item)
-    .bind(of.stage)
-    .bind(of.automation)
-    .bind(i64::from(id.n))
-    .fetch_optional(conn)
-    .await?)
-}
-
-fn recorded(
+/// The run of `row`, with its stages and sessions, read on `conn`.
+async fn recorded(
+    conn: &mut sqlx::SqliteConnection,
+    work_dir: &Path,
     row: &SqliteRow,
-    sessions: Vec<SessionEntry>,
-    in_flight: impl Fn(&RunId) -> bool,
 ) -> Result<Recorded> {
-    let id = RunId {
-        of: OfColumns::read(row)?,
-        n: u32::try_from(row.try_get::<i64, _>("n")?)?,
-    };
-    let started_by = StartedByColumns::read(row)?;
-    let ended_at = row.try_get::<Option<&str>, _>("ended_at")?;
-    let ending = row.try_get::<Option<&str>, _>("ending")?;
-    let state = match (ended_at, ending) {
-        (Some(at), Some(ending)) => State::Ended {
-            at: parse_time(at)?,
-            ending: parse_enum(ending)?,
-        },
-        _ if in_flight(&id) => State::InFlight,
-        _ => State::Interrupted,
-    };
-    Ok(Recorded::new(
-        Started::new(id, started_by).map_err(anyhow::Error::msg)?,
-        parse_time(row.try_get("started_at")?)?,
-        state,
+    let id = RunId::of_row(row.try_get("id")?)?;
+    let mut outputs: BTreeMap<i64, Vec<Output>> = BTreeMap::new();
+    for output in
+        sqlx::query("SELECT visit, kind, number FROM run_outputs WHERE run = ? ORDER BY visit, seq")
+            .bind(id.row()?)
+            .fetch_all(&mut *conn)
+            .await?
+    {
+        let made = output_of_columns(
+            output.try_get("kind")?,
+            u64::try_from(output.try_get::<i64, _>("number")?)?,
+        )?;
+        outputs
+            .entry(output.try_get("visit")?)
+            .or_default()
+            .push(made);
+    }
+    let stages = sqlx::query(
+        "SELECT visit, stage, round, wait, outcome, started_at, ended_at, cost FROM run_stages
+            WHERE run = ? ORDER BY visit",
+    )
+    .bind(id.row()?)
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|stage| {
+        Ok(StageVisit {
+            stage: stage.try_get("stage")?,
+            round: round(stage)?,
+            wait: stage.try_get("wait")?,
+            outcome: stage.try_get("outcome")?,
+            outputs: outputs
+                .remove(&stage.try_get::<i64, _>("visit")?)
+                .unwrap_or_default(),
+            started_at: parse_time(stage.try_get("started_at")?)?,
+            ended_at: stage
+                .try_get::<Option<&str>, _>("ended_at")?
+                .map(parse_time)
+                .transpose()?,
+            cost: stage
+                .try_get::<Option<&str>, _>("cost")?
+                .map(serde_json::from_str)
+                .transpose()?,
+        })
+    })
+    .collect::<Result<Vec<_>>>()?;
+    let sessions =
+        sqlx::query("SELECT dir, ran, cost, worker FROM sessions WHERE run = ? ORDER BY seq")
+            .bind(id.row()?)
+            .fetch_all(&mut *conn)
+            .await?
+            .iter()
+            .map(|session| session_entry(session, work_dir))
+            .collect::<Result<Vec<_>>>()?;
+    Ok(Recorded {
+        id,
+        started_at: parse_time(row.try_get("started_at")?)?,
+        started_by: started_by(row)?,
+        item: number_of(row.try_get("item")?)?,
+        pull: number_of(row.try_get("pull")?)?,
+        branch: row.try_get("branch")?,
+        files: row.try_get::<Option<i64>, _>("files")?.map(FilesId),
+        state: State::of_parts(
+            Outcome::parse(row.try_get("outcome")?)?,
+            row.try_get::<Option<&str>, _>("ended_at")?
+                .map(parse_time)
+                .transpose()?,
+            row.try_get("reason")?,
+            row.try_get("discarded")?,
+        )
+        .with_context(|| format!("reading the run {id}"))?,
+        stages,
         sessions,
-        row.try_get::<Option<&str>, _>("answered_until")?
-            .map(parse_time)
-            .transpose()?,
-    ))
+    })
 }
 
-fn session(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {
+fn session_entry(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {
     let dir = work_dir.join(PathBuf::from(row.try_get::<&str, _>("dir")?));
     let ran = row
         .try_get::<Option<&str>, _>("ran")?
@@ -230,11 +784,9 @@ fn session(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {
         .transpose()
         .with_context(|| format!("reading what the session in {} cost", dir.display()))?;
     let kept = ran.map(|ran| SessionKept { ran, cost });
-    Ok(SessionEntry { dir, kept })
-}
-
-/// The enum whose unit variant serializes as `text`.
-fn parse_enum<T: DeserializeOwned>(text: &str) -> Result<T> {
-    serde_json::from_value(serde_json::Value::String(text.to_owned()))
-        .with_context(|| format!("{text:?} does not read"))
+    Ok(SessionEntry {
+        dir,
+        worker: row.try_get("worker")?,
+        kept,
+    })
 }

@@ -13,9 +13,10 @@ pub(super) async fn two_issues_triaged() -> Pages {
             .record(&json!({
                 "item": item,
                 "stage": "triage",
-                "n": 1,
+                "id": item,
                 "started_at": started,
-                "end": {"at": ended, "ending": "done"},
+                "ended_at": ended,
+                "outcome": "done",
                 "sessions": [],
             }))
             .await;
@@ -40,7 +41,7 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
         [
             [
                 "done",
-                "2/triage-1",
+                "2",
                 "#2",
                 "triage",
                 "2026-10-01 12:05:00 UTC",
@@ -49,7 +50,7 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
             ],
             [
                 "done",
-                "1/triage-1",
+                "1",
                 "#1",
                 "triage",
                 "2026-10-01 12:00:00 UTC",
@@ -68,7 +69,7 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
                 format!("#{n}"),
                 format!("https://github.com/{REPO}/issues/{n}"),
             ),
-            ("View".to_string(), format!("/runs/{n}/triage-1")),
+            ("View".to_string(), format!("/runs/{n}")),
         ]
     };
     assert_eq!(links, [row(2), row(1)]);
@@ -77,14 +78,10 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
         [
             (
                 "View".to_string(),
-                "View run 2/triage-1".to_string(),
-                "/runs/2/triage-1".to_string()
+                "View run 2".to_string(),
+                "/runs/2".to_string()
             ),
-            (
-                "View".into(),
-                "View run 1/triage-1".into(),
-                "/runs/1/triage-1".into()
-            ),
+            ("View".into(), "View run 1".into(), "/runs/1".into()),
         ]
     );
     assert_eq!(
@@ -144,74 +141,43 @@ async fn the_runs_pages_filters_are_labelled_unset_and_unbuttoned_with_a_stage_r
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_page_shows_an_earlier_automations_run_by_its_name_alone_and_marks_one_by_hand() {
+async fn the_runs_page_leaves_the_item_and_stage_of_a_run_without_them_empty() {
     let pages = Pages::of(view()).await.holding("Do it");
-    for (n, by, started, ended) in [
-        (
-            1,
-            "schedule",
-            "2026-10-01T13:00:00Z",
-            "2026-10-01T13:01:00Z",
-        ),
-        (2, "hand", "2026-10-01T13:05:00Z", "2026-10-01T13:05:40Z"),
-    ] {
-        let record = json!({
-            "automation": "hourly.md",
-            "n": n,
-            "started_by": by,
-            "started_at": started,
-            "end": {"at": ended, "ending": "done"},
+    pages
+        .record(&json!({
+            "id": 1,
+            "started_at": "2026-10-01T13:05:00Z",
+            "ended_at": "2026-10-01T13:05:40Z",
+            "outcome": "done",
             "sessions": [],
-        });
-        pages.record(&record).await;
-    }
+        }))
+        .await;
 
     let html = pages.page("/runs").await;
 
     assert_eq!(
         runs_shown(&html),
-        [
-            [
-                "done",
-                "hourly.md/2",
-                "automation hourly.md",
-                "",
-                "2026-10-01 13:05:00 UTC by hand",
-                "40s",
-                "View"
-            ],
-            [
-                "done",
-                "hourly.md/1",
-                "automation hourly.md",
-                "",
-                "2026-10-01 13:00:00 UTC",
-                "1m",
-                "View"
-            ],
-        ]
+        [[
+            "done",
+            "1",
+            "",
+            "",
+            "2026-10-01 13:05:00 UTC",
+            "40s",
+            "View"
+        ]]
     );
     let items: Vec<&str> = select(&html, "#runs tbody td:nth-child(3) a")
         .into_iter()
         .filter_map(|a| a.attr("href"))
         .collect();
     assert_eq!(items, Vec::<&str>::new());
-    let by_hand = select(&html, "#runs tbody .badge:not(.tone)");
-    assert_eq!(
-        by_hand.into_iter().map(text).collect::<Vec<_>>(),
-        ["by hand"]
-    );
-    assert_eq!(
-        classes(&html, "#runs tbody .badge:not(.tone)"),
-        [["badge", "badge-sm"]],
-        "a badge-sm with no colour or style class"
-    );
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_page_leaves_an_interrupted_runs_duration_empty() {
+async fn the_runs_page_leaves_the_duration_of_a_run_that_ended_at_no_known_time_empty() {
     let pages = Pages::of(a_ticket()).await;
-    record_interrupted(&pages, 1, 1, "2026-10-01T11:00:00Z").await;
+    record_unended(&pages, 1, 1, "2026-10-01T11:00:00Z").await;
 
     let html = pages.page("/runs").await;
 
@@ -220,8 +186,8 @@ async fn the_runs_page_leaves_an_interrupted_runs_duration_empty() {
     assert_eq!(
         shown[0],
         [
-            "interrupted",
-            "1/triage-1",
+            "cancelled",
+            "1",
             "#1",
             "triage",
             "2026-10-01 11:00:00 UTC",
@@ -235,7 +201,7 @@ async fn the_runs_page_leaves_an_interrupted_runs_duration_empty() {
 #[test_log::test(tokio::test)]
 async fn the_runs_page_names_an_item_linewright_does_not_hold_by_its_number_alone() {
     let pages = Pages::of(a_ticket()).await;
-    record_interrupted(&pages, 9, 1, "2026-10-01T11:00:00Z").await;
+    record_unended(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
 
     let html = pages.page("/runs").await;
 
@@ -332,17 +298,17 @@ async fn the_runs_table_pins_its_heads_in_a_box_scrolling_both_ways() {
     assert_eq!(select(&html, "[title]").len(), 0);
 }
 
-/// Handed back shows as waiting, which is `warning`.
+/// Failed shows as failed, which is `error`.
 #[test_log::test(tokio::test)]
-async fn the_runs_and_item_pages_show_a_handed_back_runs_outcome_in_warning() {
+async fn the_runs_and_item_pages_show_a_failed_runs_outcome_in_error() {
     let pages = Pages::of(view()).await.holding("Export fails");
     pages
         .record(&json!({
             "item": 1,
             "stage": "implement",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-01T11:00:00Z",
-            "end": {"at": "2026-10-01T11:10:00Z", "ending": "handed-back"},
+            "ended_at": "2026-10-01T11:10:00Z", "outcome": "failed",
             "sessions": [],
         }))
         .await;
@@ -350,15 +316,12 @@ async fn the_runs_and_item_pages_show_a_handed_back_runs_outcome_in_warning() {
     for page in ["/runs", "/items/1"] {
         let html = pages.page(page).await;
 
-        assert!(
-            has_run(&runs_shown(&html), "handed back", "1/implement-1"),
-            "{page}"
-        );
-        let badges: Vec<String> = select(&html, "#runs .tone.badge-warning")
+        assert!(has_run(&runs_shown(&html), "failed", "1"), "{page}");
+        let badges: Vec<String> = select(&html, "#runs .tone.badge-error")
             .into_iter()
             .map(text)
             .collect();
-        assert_eq!(badges, ["handed back"], "{page}");
+        assert_eq!(badges, ["failed"], "{page}");
         assert_no_status_by_colour_alone(&html);
     }
 }
@@ -371,9 +334,10 @@ async fn triaged_in_runs(count: u32) -> Pages {
             .record(&json!({
                 "item": 1,
                 "stage": "triage",
-                "n": n,
+                "id": n,
                 "started_at": format!("2026-10-01T12:{n:02}:00Z"),
-                "end": {"at": format!("2026-10-01T12:{n:02}:30Z"), "ending": "done"},
+                "ended_at": format!("2026-10-01T12:{n:02}:30Z"),
+                "outcome": "done",
                 "sessions": [],
             }))
             .await;
@@ -396,7 +360,7 @@ async fn the_runs_page_shows_its_runs_25_at_a_time_with_the_pages_under_the_tabl
     let first = pages.page("/runs").await;
     let second = pages.page("/runs?stage=triage&page=2").await;
 
-    let newest: Vec<String> = (6..=30).rev().map(|n| format!("1/triage-{n}")).collect();
+    let newest: Vec<String> = (6..=30).rev().map(|n| n.to_string()).collect();
     assert_eq!(run_ids(&first), newest);
     assert_eq!(
         pages_nav(&first, "#runs"),
@@ -411,16 +375,7 @@ async fn the_runs_page_shows_its_runs_25_at_a_time_with_the_pages_under_the_tabl
             ],
         })
     );
-    assert_eq!(
-        run_ids(&second),
-        [
-            "1/triage-5",
-            "1/triage-4",
-            "1/triage-3",
-            "1/triage-2",
-            "1/triage-1"
-        ]
-    );
+    assert_eq!(run_ids(&second), ["5", "4", "3", "2", "1"]);
     assert_eq!(
         pages_nav(&second, "#runs").unwrap().items,
         [
@@ -456,15 +411,15 @@ async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(run_ids(region_of(&regions(&first), "runs")), ["1/triage-1"]);
+    assert_eq!(run_ids(region_of(&regions(&first), "runs")), ["1"]);
 
     pages
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 27,
+            "id": 27,
             "started_at": "2026-10-01T12:40:00Z",
-            "end": {"at": "2026-10-01T12:40:30Z", "ending": "done"},
+            "ended_at": "2026-10-01T12:40:30Z", "outcome": "done",
             "sessions": [],
         }))
         .await;
@@ -478,7 +433,7 @@ async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
         }
     };
 
-    assert_eq!(run_ids(&runs), ["1/triage-2", "1/triage-1"]);
+    assert_eq!(run_ids(&runs), ["2", "1"]);
     assert_eq!(
         pages_nav(&runs, "#runs").unwrap().showing,
         "Showing 26–27 of 27 runs"
@@ -491,8 +446,8 @@ async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
 #[test_log::test(tokio::test)]
 async fn the_item_column_is_a_number_alone_in_secondary_text() {
     let pages = Pages::of(a_ticket()).await;
-    record_interrupted(&pages, 1, 1, "2026-10-01T10:00:00Z").await;
-    record_interrupted(&pages, 9, 1, "2026-10-01T11:00:00Z").await;
+    record_unended(&pages, 1, 1, "2026-10-01T10:00:00Z").await;
+    record_unended(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
 
     let html = pages.page("/runs").await;
 
@@ -503,4 +458,51 @@ async fn the_item_column_is_a_number_alone_in_secondary_text() {
     }
     assert_in_secondary_text(&html, "#runs tbody td:nth-child(3) > div > a");
     assert_no_words_loose_in_a_flex(&html, "#runs tbody");
+}
+
+/// Stage lists the stages that runs went through, in the order of their
+/// names, and keeps the runs that went through the stage chosen, not only
+/// those last at it.
+#[test_log::test(tokio::test)]
+async fn the_stage_filter_lists_the_stages_runs_went_through_and_keeps_the_runs_through_one() {
+    let pages = Pages::of(view()).await;
+    for (id, stages) in [(1, &["triage"][..]), (2, &["design", "implement"])] {
+        let stages: Vec<serde_json::Value> = stages
+            .iter()
+            .map(|stage| {
+                json!({
+                    "stage": stage,
+                    "outcome": "done",
+                    "ended_at": format!("2026-10-01T12:0{id}:30Z"),
+                })
+            })
+            .collect();
+        pages
+            .record(&json!({
+                "id": id,
+                "item": id,
+                "started_at": format!("2026-10-01T12:0{id}:00Z"),
+                "ended_at": format!("2026-10-01T12:0{id}:30Z"),
+                "stages": stages,
+                "sessions": [],
+            }))
+            .await;
+    }
+
+    let html = pages.page("/runs?stage=design").await;
+
+    let options: Vec<String> = select(&html, "form[data-filters] select option")
+        .into_iter()
+        .map(text)
+        .collect();
+    assert_eq!(options, ["All stages", "design", "implement", "triage"]);
+    assert_eq!(
+        select(&html, "form[data-filters] select option[selected]")
+            .into_iter()
+            .map(text)
+            .collect::<Vec<_>>(),
+        ["design"]
+    );
+    assert_eq!(run_ids(&html), ["2"]);
+    assert_eq!(runs_shown(&html)[0][3], "implement");
 }

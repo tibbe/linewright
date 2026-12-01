@@ -1,41 +1,59 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use chrono::TimeDelta;
 
 use crate::domain::Number;
 use crate::runs::{
-    Ending, Layers, Ran, Recorded, RunId, RunOf, SessionEntry, SessionKept, Started, StartedBy,
-    State,
+    Begin, Layers, Ran, Recorded, RunId, Runs, SessionEntry, SessionKept, StartedBy, State,
 };
-use crate::stage::WorkKind;
 use crate::testing::at;
 use crate::work_settings::Effort;
 
-/// A run that started as `started` says at `start` and ended done a minute
-/// later, having started `sessions`.
-pub fn ended_done(started: Started, start: &str, sessions: Vec<SessionEntry>) -> Recorded {
-    Recorded::new(
-        started,
+/// The run `id` that started at `start` and ended done a minute later,
+/// having started `sessions`.
+pub fn ended_done(id: u64, start: &str, sessions: Vec<SessionEntry>) -> Recorded {
+    let mut recorded = Recorded::new(
+        RunId::new(id).unwrap(),
         at(start),
-        State::Ended {
+        State::Done {
             at: at(start) + TimeDelta::minutes(1),
-            ending: Ending::Done,
         },
-        sessions,
-        None,
-    )
+    );
+    recorded.sessions = sessions;
+    recorded
 }
 
-pub fn ended(of: RunOf, n: u32, by: Option<StartedBy>, start: &str) -> Recorded {
-    ended_done(Started::new(RunId { of, n }, by).unwrap(), start, vec![])
+/// What started a run in a test: `workitem.labeled` with `label`, which the
+/// first entry of `on` fitted.
+pub fn labeled(label: &str) -> StartedBy {
+    StartedBy {
+        event: serde_json::json!({"event": "workitem.labeled", "label": label, "actor": "alice"}),
+        entry: NonZeroU32::MIN,
+    }
 }
 
-pub fn work(item: u64, stage: WorkKind, n: u32, start: &str) -> Recorded {
-    let of = RunOf::Work {
-        item: Number(item),
-        stage,
-    };
-    ended(of, n, None, start)
+/// Begins a run on `item` in `runs` at `start`, started by
+/// [`labeled`] `ready-for-agent`, from a pipeline of one file, and gives its
+/// ID.
+pub async fn begun(runs: &Runs, item: Option<u64>, start: &str) -> RunId {
+    let files = runs
+        .keep_files(&BTreeMap::from([(
+            "pipeline.yaml".to_owned(),
+            "stages: {}\n".to_owned(),
+        )]))
+        .await
+        .unwrap_or_else(|e| panic!("keeping the run's files: {e:#}"));
+    runs.begin(&Begin {
+        started_by: labeled("ready-for-agent"),
+        item: item.map(Number),
+        pull: None,
+        branch: item.map(|item| format!("linewright/{item}")),
+        files,
+        at: at(start),
+    })
+    .await
+    .unwrap_or_else(|e| panic!("beginning a run: {e:#}"))
 }
 
 pub fn ran(model: Option<&str>, reported_model: Option<&str>, effort: Option<Effort>) -> Ran {
@@ -52,7 +70,8 @@ pub fn ran(model: Option<&str>, reported_model: Option<&str>, effort: Option<Eff
 
 pub fn session(n: usize, ran: Option<Ran>) -> SessionEntry {
     SessionEntry {
-        dir: format!("sessions/1/triage-1/{n}").into(),
+        dir: format!("sessions/1/{n}").into(),
+        worker: None,
         kept: ran.map(|ran| SessionKept { ran, cost: None }),
     }
 }

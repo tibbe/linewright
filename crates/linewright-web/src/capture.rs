@@ -14,7 +14,7 @@ use linewright_core::api::Sources;
 use linewright_core::benchmarks::Benchmark;
 use linewright_core::name::Name;
 use linewright_core::runs::RunId;
-use linewright_core::task::{BenchmarkChoice, CaptureError, Criteria, Refusal, capturable_stage};
+use linewright_core::task::{BenchmarkChoice, CaptureError, Criteria, Refusal};
 
 use super::benchmark_page::BenchmarkTab;
 use super::caller::{Asking, Reader};
@@ -54,7 +54,7 @@ impl Offer {
             }
         };
         Some(Offer {
-            run: run.id().clone(),
+            run: *run.id(),
             benchmarks,
         })
     }
@@ -63,7 +63,7 @@ impl Offer {
     /// draws it outside every region a stream sends.
     pub(super) fn html(self) -> Html {
         html::rendered(&CaptureDialog {
-            form: CaptureForm::blank(&self.run, self.benchmarks),
+            form: CaptureForm::blank(self.run, self.benchmarks),
         })
     }
 }
@@ -75,8 +75,13 @@ async fn benchmarks_of_run(
     sources: &Sources,
     run: &RunId,
 ) -> Vec<Benchmark> {
-    let Some((stage, _)) = capturable_stage(&run.of) else {
-        return vec![];
+    let stage = match actions::run_stage(permit, sources, *run).await {
+        Ok(Some(stage)) => stage,
+        Ok(None) => return vec![],
+        Err(e) => {
+            warn!(run = %run, error = format!("{e:#}"), "reading the run failed");
+            return vec![];
+        }
     };
     actions::benchmarks_of_stage(permit, sources, stage)
         .await
@@ -187,7 +192,7 @@ pub(super) struct CaptureForm {
 impl CaptureForm {
     /// The form of the capture of `run` as it starts, offering `benchmarks`:
     /// the first of them chosen, or else a new one, and the name empty.
-    fn blank(run: &RunId, benchmarks: Vec<Benchmark>) -> CaptureForm {
+    fn blank(run: RunId, benchmarks: Vec<Benchmark>) -> CaptureForm {
         CaptureForm {
             path: run_path(run),
             making: Making::of(CaptureFields {
@@ -322,15 +327,15 @@ pub(super) async fn capture(
         };
         return form.refused_whole(sent, (StatusCode::NOT_FOUND, no_such_run(&id)));
     };
-    let form = CaptureForm::blank(&run, benchmarks_of_run(&reading, &sources, &run).await);
+    let form = CaptureForm::blank(run, benchmarks_of_run(&reading, &sources, &run).await);
     let permit = match permitted {
         Ok(permit) => permit,
         Err(refused) => return form.refused_whole(sent, refused.into_parts()),
     };
     match capture_sent(&permit, &sources, &run, &sent).await {
         Ok(captured) => Answer::Made {
-            shown: MadeShown::Elsewhere(captured.said(&run)),
-            blank: CaptureForm::blank(&run, with_made(form.benchmarks, &captured)),
+            shown: MadeShown::Elsewhere(captured.said(run)),
+            blank: CaptureForm::blank(run, with_made(form.benchmarks, &captured)),
         },
         Err(why) => form.refused_as_sent(sent, why),
     }
@@ -379,7 +384,7 @@ pub(super) struct Captured {
 impl Captured {
     /// What the screen says of `run` captured as it, linking to the benchmark's
     /// Tasks.
-    fn said(&self, run: &RunId) -> Html {
+    fn said(&self, run: RunId) -> Html {
         let new = if self.made { "new " } else { "" };
         html::built(format!(
             r#"Captured run {} as the task {} in the {new}benchmark <a class="link" href="{}">{}</a>."#,
@@ -414,7 +419,7 @@ impl NotCaptured {
             CaptureError::Taken { .. } => Some(F::from(TaskField::Name)),
             CaptureError::BenchmarkTaken(_) | CaptureError::NoSuchBenchmark(_) => F::naming(choice),
             CaptureError::NoSuchRun(_)
-            | CaptureError::NotCapturable(_)
+            | CaptureError::NotCapturable { .. }
             | CaptureError::NoInput(_)
             | CaptureError::Lacks { .. }
             | CaptureError::OtherStage { .. }

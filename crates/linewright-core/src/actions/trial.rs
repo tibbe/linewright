@@ -17,10 +17,10 @@ use crate::api::Sources;
 use crate::benchmarks::{
     BenchmarkRunId, BenchmarkRunRecord, ConfigurationId, TaskId, TrialName, keyed_trials,
 };
-use crate::domain::Number;
 use crate::logs::{self, KeptRuns, Which};
 use crate::runs::files::RunFiles;
-use crate::runs::{Recorded, RunId, RunOf};
+use crate::runs::{Recorded, RunId};
+use crate::task::CapturedFrom;
 use crate::transcript::lines::{Stamped, Verbosity};
 use crate::trial;
 
@@ -118,7 +118,6 @@ pub struct FoundTrial {
 struct Begun {
     output: PathBuf,
     task_run: RunId,
-    item: Number,
 }
 
 impl FoundTrial {
@@ -129,12 +128,15 @@ impl FoundTrial {
         Some(match transcript {
             TrialTranscript::Run => KeptTranscript {
                 kept: KeptRuns::Files(RunFiles::new(&begun.output)),
-                which: Which::Item(begun.item),
+                which: Which::Run {
+                    id: begun.task_run,
+                    item: None,
+                },
             },
             TrialTranscript::Scorer => KeptTranscript {
                 kept: KeptRuns::Scorer(begun.output.clone()),
                 which: Which::Run {
-                    id: begun.task_run.clone(),
+                    id: begun.task_run,
                     item: None,
                 },
             },
@@ -178,16 +180,8 @@ pub async fn find_trial(
     );
     let begun = match trial::task_run(&output)? {
         None => None,
-        Some(task_run) => {
-            let RunOf::Work { item, .. } = task_run.of else {
-                return Ok(Err(NoTrial::Trial));
-            };
-            Some(Begun {
-                output,
-                task_run,
-                item,
-            })
-        }
+        Some(CapturedFrom::Run(task_run)) => Some(Begun { output, task_run }),
+        Some(CapturedFrom::Before(_)) => return Ok(Err(NoTrial::Trial)),
     };
     Ok(Ok(FoundTrial {
         name,

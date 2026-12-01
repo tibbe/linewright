@@ -141,7 +141,7 @@ pub async fn assert_same_input(front: &World, back: &World, run: &str) {
 async fn input(world: &World, id: &RunId) -> Value {
     let runs = runs_in(&world.work_dir).await;
     let input = runs
-        .read_input(id)
+        .read_input(*id)
         .await
         .unwrap_or_else(|e| panic!("reading the input of {id}: {e:#}"))
         .unwrap_or_else(|| panic!("the run {id} recorded no input"));

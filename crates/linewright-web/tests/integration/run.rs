@@ -49,7 +49,7 @@ fn setting_up(start: &str, command: &str, status: MaintenanceStatus, seconds: f6
     )
 }
 
-/// #1, `Ship gh`, implemented in run 1/implement-1 of one session, whose
+/// #1, `Ship gh`, implemented in run 1 of one session, whose
 /// transcript is the one recorded, with a sub-agent's work and a call that
 /// failed.
 pub(super) async fn implemented_as_recorded() -> Pages {
@@ -63,9 +63,9 @@ async fn implemented_after(maintenance: &str, maintenance_log: Option<&str>) -> 
     let record = json!({
         "item": 1,
         "stage": "implement",
-        "n": 1,
+        "id": 1,
         "started_at": "2026-10-13T10:09:00Z",
-        "end": {"at": "2026-10-13T10:13:00Z", "ending": "done"},
+        "ended_at": "2026-10-13T10:13:00Z", "outcome": "done",
         "sessions": [ran(SESSION)],
     });
     let output = [
@@ -187,8 +187,8 @@ async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_an
  {
     let pages = implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1").await;
-    let verbose = pages.page("/runs/1/implement-1?verbose=").await;
+    let html = pages.page("/runs/1").await;
+    let verbose = pages.page("/runs/1?verbose=").await;
 
     let layers: Vec<String> = [
         "model: the operator's",
@@ -220,7 +220,7 @@ async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_an
 async fn the_run_page_shows_a_sessions_settings_and_each_entrys_duration_in_secondary_text() {
     let pages = implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1").await;
+    let html = pages.page("/runs/1").await;
 
     for selector in ["#s1 .ran", "#s1 .layers", "#transcript time.duration"] {
         assert_in_secondary_text(&html, selector);
@@ -231,12 +231,12 @@ async fn the_run_page_shows_a_sessions_settings_and_each_entrys_duration_in_seco
 async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_to_its_line() {
     let pages = implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(
         transcript_shown(&html, 95, false),
         [
-            "1/implement-1",
+            "Run 1",
             "session 1: started 2026-10-13 10:09:08 UTC | 3m 28s",
             "brief: # Your task",
             "Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit  | 0s",
@@ -308,7 +308,7 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
 async fn every_entrys_line_starts_with_a_chevron_column_that_only_an_entry_that_opens_fills() {
     let pages = implemented_as_recorded().await;
 
-    for path in ["/runs/1/implement-1", "/runs/1/implement-1?verbose="] {
+    for path in ["/runs/1", "/runs/1?verbose="] {
         let html = pages.page(path).await;
 
         let entries = select(&html, "#transcript .entry");
@@ -339,7 +339,7 @@ async fn every_entrys_line_starts_with_a_chevron_column_that_only_an_entry_that_
 async fn the_run_pages_transcript_is_drawn_in_the_specs_classes() {
     let pages = implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1?verbose=").await;
+    let html = pages.page("/runs/1?verbose=").await;
 
     for part in [
         "#transcript .settings",
@@ -360,7 +360,7 @@ async fn the_run_pages_transcript_is_drawn_in_the_specs_classes() {
 async fn no_entry_on_the_run_page_has_a_link_of_its_own() {
     let pages = implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1?verbose=").await;
+    let html = pages.page("/runs/1?verbose=").await;
 
     assert_eq!(select(&html, "#transcript .entry a").len(), 0);
     assert_eq!(select(&html, "a[href^='#']").len(), 0);
@@ -369,18 +369,18 @@ async fn no_entry_on_the_run_page_has_a_link_of_its_own() {
 #[test_log::test(tokio::test)]
 async fn the_run_pages_verbose_switch_shows_the_agents_verbose_view_with_everything_open() {
     let pages = implemented_as_recorded().await;
-    let html = pages.page("/runs/1/implement-1").await;
+    let html = pages.page("/runs/1").await;
     let switch = select(&html, "[role=switch]");
     assert_eq!(switch[0].attr("aria-checked"), Some("false"));
     let verbose_path = switch[0].attr("href").unwrap().to_string();
-    assert_eq!(verbose_path, "/runs/1/implement-1?verbose=");
+    assert_eq!(verbose_path, "/runs/1?verbose=");
 
     let verbose = pages.page(&verbose_path).await;
 
     assert_eq!(
         cut(&transcript_shown(&verbose, usize::MAX, true), 40),
         [
-            "1/implement-1",
+            "Run 1",
             "session 1: started 2026-10-13 10:09:08 U",
             "brief: # Your task",
             "Bash(ls; cat Dockerfile; ls deploy; cat ",
@@ -427,7 +427,7 @@ async fn the_run_pages_verbose_switch_shows_the_agents_verbose_view_with_everyth
     assert_eq!(text(count[0]), "1 entry");
     let back = select(&verbose, "[role=switch]");
     assert_eq!(back[0].attr("aria-checked"), Some("true"));
-    assert_eq!(back[0].attr("href"), Some("/runs/1/implement-1"));
+    assert_eq!(back[0].attr("href"), Some("/runs/1"));
 }
 
 /// Each event the stream at `path` sends, as its ID, if it has one, and
@@ -556,15 +556,15 @@ async fn the_run_page_heads_an_items_run_with_its_whole_id_and_names_its_item_un
  {
     let pages = implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1").await;
+    let html = pages.page("/runs/1").await;
     let runs = pages.page("/runs").await;
 
     let row = runs_shown(&runs)
         .into_iter()
-        .find(|row| row[1] == "1/implement-1")
+        .find(|row| row[1] == "1")
         .unwrap();
     let cell_links = hrefs(select(&runs, "#runs tbody td:nth-child(3) a"));
-    assert_eq!(heading(&html)[0], "1/implement-1");
+    assert_eq!(heading(&html)[0], "Run 1");
     assert!(
         heading_links(&html).is_empty(),
         "{:?}",
@@ -582,9 +582,9 @@ async fn the_run_page_heads_an_items_run_with_its_whole_id_and_names_its_item_un
 #[test_log::test(tokio::test)]
 async fn the_run_page_names_an_item_linewright_does_not_hold_by_its_number_alone() {
     let pages = Pages::of(a_ticket()).await;
-    record_interrupted(&pages, 9, 1, "2026-10-01T11:00:00Z").await;
+    record_unended(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
 
-    let html = pages.page("/runs/9/triage-1").await;
+    let html = pages.page("/runs/9").await;
 
     assert_eq!(
         item_line(&html),
@@ -601,7 +601,7 @@ async fn the_run_page_names_an_item_linewright_does_not_hold_by_its_number_alone
 #[test_log::test(tokio::test)]
 async fn the_run_pages_stream_sends_its_heading_with_its_item_under_it() {
     let pages = implemented_as_recorded().await;
-    let mut events = stream(&pages, "/events/runs/1/implement-1").await;
+    let mut events = stream(&pages, "/events/runs/1").await;
 
     let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
@@ -610,85 +610,54 @@ async fn the_run_pages_stream_sends_its_heading_with_its_item_under_it() {
 
     let first = regions(&first);
     let (_, heading) = first.iter().find(|(id, _)| id == "heading").unwrap();
-    assert_eq!(text(select(heading, "h1")[0]), "1/implement-1");
+    assert_eq!(text(select(heading, "h1")[0]), "Run 1");
     assert_eq!(text(select(heading, ".line")[0]), "#1");
 }
 
 #[test_log::test(tokio::test)]
-async fn an_automations_run_whose_id_holds_a_slash_has_its_page() {
+async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_heading() {
     let pages = Pages::of(view()).await.holding("Ship gh");
-    let session = "sessions/automation-weekly.md/20261014T120005Z-automation";
-    let record = json!({
-        "automation": "weekly.md",
-        "n": 1,
-        "started_by": "hand",
-        "started_at": "2026-10-14T12:00:00Z",
-        "end": {"at": "2026-10-14T12:01:00Z", "ending": "done"},
-        "sessions": [ran(session)],
-    });
-    let output = output_of(&[
-        json!({"type": "linewright-turn", "started_at": "2026-10-14T12:00:05Z", "started_by": "brief"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-14T12:00:09Z",
-            "message": {"content": [{"type": "text", "text": "Nothing needs doing."}]},
-        }),
-    ]);
-    pages.record(&record).await;
-    pages.write(&[(&format!("{session}/output.jsonl"), &output)]);
-
-    let runs = pages.page("/runs").await;
-    let html = pages.page("/runs/weekly.md/1").await;
-
-    let links: Vec<&str> = select(&runs, "#runs tbody td:last-child a")
-        .into_iter()
-        .filter_map(|a| a.attr("href"))
-        .collect();
-    assert_eq!(links, ["/runs/weekly.md/1"]);
-    assert_eq!(
-        heading(&html),
-        [
-            "weekly.md/1, by hand",
-            "session 1: started 2026-10-14 12:00:05 UTC | 4s"
-        ]
-    );
-    assert!(
-        heading_links(&html).is_empty(),
-        "{:?}",
-        heading_links(&html)
-    );
-    assert_eq!(
-        item_line(&html),
-        ("automation weekly.md".to_string(), Vec::<String>::new())
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn the_page_of_an_automations_run_by_hand_says_so_in_its_heading_and_of_a_scheduled_one_not()
-{
-    let pages = Pages::of(view()).await.holding("Ship gh");
-    for (n, by) in [(1, "schedule"), (2, "hand")] {
-        let record = json!({
-            "automation": "hourly.md",
-            "n": n,
-            "started_by": by,
-            "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:01:00Z", "ending": "done"},
-            "sessions": [],
-        });
-        pages.record(&record).await;
+    let by = |event: &str| json!({"event": {"event": event}, "entry": 1});
+    for (id, started_by) in [
+        (1, by("schedule")),
+        (2, by("workflow-run.completed")),
+        (3, serde_json::Value::Null),
+    ] {
+        pages
+            .record(&json!({
+                "id": id,
+                "started_by": started_by,
+                "started_at": "2026-10-14T12:00:00Z",
+                "ended_at": "2026-10-14T12:01:00Z",
+                "outcome": "done",
+                "sessions": [],
+            }))
+            .await;
     }
 
-    let by_hand = pages.page("/runs/hourly.md/2").await;
-    let scheduled = pages.page("/runs/hourly.md/1").await;
+    let mut lines: Vec<(Vec<String>, Vec<String>)> = vec![];
+    for id in [1, 2, 3] {
+        let html = pages.page(&format!("/runs/{id}")).await;
+        let line = select(&html, "#heading .line")
+            .into_iter()
+            .map(text)
+            .collect();
+        lines.push((heading(&html), line));
+    }
 
     assert_eq!(
-        heading(&by_hand)[0],
-        "hourly.md/2, by hand (it started no session)"
-    );
-    assert_eq!(
-        heading(&scheduled)[0],
-        "hourly.md/1 (it started no session)"
+        lines,
+        [
+            (
+                vec!["Run 1 (it started no session)".to_string()],
+                vec!["schedule".to_string()]
+            ),
+            (
+                vec!["Run 2 (it started no session)".to_string()],
+                vec!["workflow run".to_string()]
+            ),
+            (vec!["Run 3 (it started no session)".to_string()], vec![]),
+        ]
     );
 }
 
@@ -699,30 +668,30 @@ async fn the_page_of_a_run_that_started_no_session_says_so() {
         .record(&json!({
             "item": 2,
             "stage": "update",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:01:00Z", "ending": "done"},
+            "ended_at": "2026-10-14T12:01:00Z", "outcome": "done",
             "sessions": [],
         }))
         .await;
 
-    let html = pages.page("/runs/2/update-1").await;
+    let html = pages.page("/runs/1").await;
 
-    assert_eq!(heading(&html), ["2/update-1 (it started no session)"]);
+    assert_eq!(heading(&html), ["Run 1 (it started no session)"]);
     let (item, links) = item_line(&html);
     assert_eq!(
         (item.as_str(), links[0].as_str()),
         ("#2", "https://github.com/owner/widgets/issues/2")
     );
     assert_eq!(select(&html, "#transcript .entry").len(), 0);
-    assert_eq!(events_path(&html), Some("/events/runs/2/update-1"));
+    assert_eq!(events_path(&html), Some("/events/runs/1"));
 }
 
 #[test_log::test(tokio::test)]
 async fn the_page_of_no_run_is_no_such_thing() {
     let pages = Pages::of(view()).await.holding("Ship gh");
 
-    for address in ["/runs/1/rework-9", "/runs/nothing"] {
+    for address in ["/runs/9", "/runs/nothing"] {
         let (status, body) = pages.get(address).await;
         super::shell::assert_not_found(status, &body, address);
     }
@@ -732,7 +701,7 @@ async fn the_page_of_no_run_is_no_such_thing() {
 async fn the_run_pages_stream_passes_through_a_proxy_unbuffered_unchanged_and_uncached() {
     let pages = implemented_as_recorded().await;
 
-    let response = pages.response("/events/runs/1/implement-1").await;
+    let response = pages.response("/events/runs/1").await;
 
     assert_eq!(response.status(), 200);
     assert_passes_through_a_proxy(response.headers());
@@ -770,8 +739,8 @@ async fn the_run_page_shows_a_maintenance_command_as_its_sessions_first_entry_fo
     )
     .await;
 
-    let html = pages.page("/runs/1/implement-1").await;
-    let verbose = pages.page("/runs/1/implement-1?verbose=").await;
+    let html = pages.page("/runs/1").await;
+    let verbose = pages.page("/runs/1?verbose=").await;
 
     let line = "maintenance: echo 'added 3 packages' → exit 0 | 0s".to_string();
     assert_eq!(
@@ -821,19 +790,19 @@ async fn the_page_of_a_run_whose_maintenance_command_failed_shows_it_open_under_
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:00:20Z", "ending": "handed-back"},
+            "ended_at": "2026-10-14T12:00:20Z", "outcome": "failed",
             "sessions": sessions.map(|(dir, _)| ran(dir)),
         }))
         .await;
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(
         heading(&html),
         [
-            "1/triage-1",
+            "Run 1",
             "session 1: started 2026-10-14 12:00:00 UTC | 0s",
             "session 2: started 2026-10-14 12:00:10 UTC | 0s",
         ]
@@ -860,15 +829,14 @@ async fn the_run_page_shows_a_maintenance_command_running_and_patches_its_line_o
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": null,
+            "outcome": "working",
             "sessions": [ran(dir)],
         }))
         .await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
 
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     pages.write(&[(&format!("{dir}/setup.log"), "installing\n")]);
@@ -954,7 +922,7 @@ async fn the_run_page_shows_the_clone_as_its_sessions_first_entry_before_the_mai
     )
     .await;
 
-    let html = pages.page("/runs/1/implement-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(
         clones_shown(&html),
@@ -991,14 +959,14 @@ async fn the_page_of_a_run_whose_clone_could_not_be_made_shows_its_error_open() 
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:00:20Z", "ending": "handed-back"},
+            "ended_at": "2026-10-14T12:00:20Z", "outcome": "failed",
             "sessions": [ran(dir)],
         }))
         .await;
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(
         clones_shown(&html),
@@ -1024,15 +992,14 @@ async fn the_run_page_shows_the_clone_running_and_patches_its_line_once_it_is_ma
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": null,
+            "outcome": "working",
             "sessions": [ran(dir)],
         }))
         .await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
 
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     let line = clone_ended(start + chrono::TimeDelta::seconds(12), 12.4, None);
@@ -1084,15 +1051,14 @@ async fn the_run_page_shows_an_entry_its_session_ends_first_as_interrupted() {
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": null,
+            "outcome": "working",
             "sessions": [ran(dir)],
         }))
         .await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
 
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     let end = session_ended(start + chrono::TimeDelta::seconds(30));
@@ -1145,7 +1111,7 @@ async fn the_run_page_shows_how_long_the_agent_thought_and_worked_and_what_its_s
     )
     .await;
 
-    let html = pages.page("/runs/1/triage-1?verbose=").await;
+    let html = pages.page("/runs/1?verbose=").await;
 
     let lines: Vec<String> = entry_lines(&html)
         .into_iter()
@@ -1183,14 +1149,14 @@ async fn the_run_page_shows_no_duration_for_an_entry_interrupted_where_its_sessi
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:05:00Z", "ending": "handed-back"},
+            "ended_at": "2026-10-14T12:05:00Z", "outcome": "failed",
             "sessions": [ran(dir)],
         }))
         .await;
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     let lines: Vec<String> = entry_lines(&html)
         .into_iter()
@@ -1262,18 +1228,26 @@ fn bash_returned(at: &str, id: &str) -> serde_json::Value {
 /// Where #1's triaging session keeps its record.
 const TRIAGING: &str = "sessions/issue-1/20261014T120000Z-triage";
 
-/// #1 triaged in run 1/triage-1, started at 12:00:00, of one session whose
-/// output is `output`, and which ended as `end` says.
+/// #1 triaged in run 1, started at 12:00:00, of one session whose
+/// output is `output`, and which ended as `end`, `at` and `ending`, says, or
+/// works still where it is null.
 async fn triaged(output: &str, end: serde_json::Value) -> Pages {
     let pages = Pages::of(view()).await;
     pages.write(&[(&format!("{TRIAGING}/output.jsonl"), output)]);
+    let outcome = match end["ending"].as_str() {
+        None => "working",
+        Some("done") => "done",
+        Some("cancelled") => "cancelled",
+        Some(_) => "failed",
+    };
     pages
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": end,
+            "ended_at": end["at"],
+            "outcome": outcome,
             "sessions": [ran(TRIAGING)],
         }))
         .await;
@@ -1323,7 +1297,7 @@ async fn an_ended_sessions_heading_shows_how_long_it_ran_at_its_right_in_seconda
     )
     .await;
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(
         session_heading(&html),
@@ -1337,9 +1311,8 @@ async fn an_ended_sessions_heading_shows_how_long_it_ran_at_its_right_in_seconda
 async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_step_while_no_entry_runs()
  {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
 
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     let output = format!("{TRIAGING}/output.jsonl");
@@ -1447,9 +1420,8 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
 #[test_log::test(tokio::test)]
 async fn the_working_step_says_working_in_secondary_text_after_small_loading_dots() {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     let said = select(&html, "#s1-working .line .text > *");
     assert_eq!(said.len(), 1, "{}", html.html());
@@ -1468,22 +1440,20 @@ async fn the_working_step_says_working_in_secondary_text_after_small_loading_dot
 #[test_log::test(tokio::test)]
 async fn the_working_step_goes_once_the_run_ends() {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
-    let in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
 
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     pages
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:05:00Z", "ending": "handed-back"},
+            "ended_at": "2026-10-14T12:05:00Z", "outcome": "failed",
             "sessions": [ran(TRIAGING)],
         }))
         .await;
-    drop(in_flight);
     let ended = transcript_events(&mut events, |sent| {
         sent.iter().any(|(_, data)| data.contains("s1-working"))
     })
@@ -1535,7 +1505,7 @@ async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_w
     )
     .await;
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     let lines: Vec<String> = entry_lines(&html)
         .into_iter()
@@ -1563,8 +1533,7 @@ async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_w
 async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_stated_last_then_shows_the_wait()
  {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     let output = format!("{TRIAGING}/output.jsonl");
@@ -1671,8 +1640,7 @@ async fn a_followed_calls_time_holds_still_while_its_session_waits_and_moves_on_
         bash_call("2026-10-14T12:00:20Z", "t1", "cargo test"),
     );
     let pages = triaged(&calling, serde_json::Value::Null).await;
-    let _in_flight = lock_of(&pages.path("runs/items/1/triage-1.json"));
-    let read = pages.page("/runs/1/triage-1").await;
+    let read = pages.page("/runs/1").await;
     let events_path = events_path(&read).unwrap().to_string();
     let mut events = stream_with_ids(&pages, &events_path, None).await;
     let output = format!("{TRIAGING}/output.jsonl");

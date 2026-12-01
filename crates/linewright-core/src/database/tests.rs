@@ -15,11 +15,13 @@ use crate::benchmarks::{
     TrialState,
 };
 use crate::cost::Usd;
+use crate::domain::Number;
 use crate::environment::kept::Builds;
 use crate::host::PublicUrl;
 use crate::name::Name;
 use crate::results::Verdict;
-use crate::runs::OutcomeName;
+use crate::runs::{OutcomeName, RunId};
+use serde_json::json;
 use tokio::process::{Child, Command};
 
 /// The bytes of a database file's header that give its write and read
@@ -992,7 +994,7 @@ async fn kept_task(
         .keep_task(
             &crate::benchmarks::ChosenBenchmark::Existing(benchmark.clone()),
             &name.parse().unwrap(),
-            &"4/design-1".parse().unwrap(),
+            &RunId::new(4).unwrap(),
             built.path(),
         )
         .await
@@ -1116,8 +1118,7 @@ async fn moves_left_part_way_are_not_carried_on_once_the_database_gives_others()
 static BEFORE_AUTOMATION_PATHS: &[Migration] = MIGRATIONS.split_at(16).0;
 
 #[test_log::test(tokio::test)]
-async fn a_database_from_before_automations_were_named_by_their_paths_opens_with_each_named_by_its_file()
- {
+async fn a_database_from_before_automations_were_named_by_their_paths_opens_with_each_run_kept() {
     let work_dir = tempfile::tempdir().unwrap();
     let before = Database::open_in(work_dir.path(), BEFORE_AUTOMATION_PATHS, Absent::Make)
         .await
@@ -1145,7 +1146,7 @@ async fn a_database_from_before_automations_were_named_by_their_paths_opens_with
         .map(|run| run.id.to_string())
         .collect();
     ids.sort();
-    assert_eq!(ids, ["7/triage-1", "weekly.md/3"]);
+    assert_eq!(ids, ["1", "2"]);
 }
 
 static BEFORE_WORKFLOW_RUN_TRIGGERS: &[Migration] = MIGRATIONS.split_at(17).0;
@@ -1173,16 +1174,13 @@ async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessio
     let db = Database::open(work_dir.path()).await.unwrap();
 
     let runs = crate::runs::Runs::new(db.clone()).read().await.unwrap();
-    let read: Vec<(String, Option<crate::runs::StartedBy>, usize)> = runs
+    let read: Vec<(String, Option<Number>, usize)> = runs
         .iter()
-        .map(|run| (run.id.to_string(), run.started().by(), run.sessions.len()))
+        .map(|run| (run.id.to_string(), run.item, run.sessions.len()))
         .collect();
     assert_eq!(
         read,
-        [
-            ("weekly.md/3".into(), Some(crate::runs::StartedBy::Hand), 0),
-            ("7/triage-1".into(), None, 1),
-        ]
+        [("2".into(), Some(Number(7)), 1), ("1".into(), None, 0)]
     );
     sqlx::query("DELETE FROM runs WHERE id = 2")
         .execute(db.pool())
@@ -1193,23 +1191,6 @@ async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessio
         .await
         .unwrap();
     assert_eq!(left, 0, "a run's sessions go with it");
-    let refused = sqlx::query(
-        "INSERT INTO runs (kind, automation, n, started_by, started_at)
-             VALUES ('automation', 'weekly.md', 3, 'hand', '2026-11-16T11:00:00Z')",
-    )
-    .execute(db.pool())
-    .await;
-    assert!(refused.is_err(), "an automation's runs are numbered once");
-    let without_its_attempt = sqlx::query(
-        "INSERT INTO runs (kind, automation, n, started_by, workflow_run, started_at)
-             VALUES ('automation', 'fix-ci.md', 1, 'workflow-run', 9, '2026-11-16T11:00:00Z')",
-    )
-    .execute(db.pool())
-    .await;
-    assert!(
-        without_its_attempt.is_err(),
-        "a run an attempt started names its run and attempt"
-    );
 }
 
 static BEFORE_CLEAN_NAMES: &[Migration] = MIGRATIONS.split_at(18).0;
@@ -1505,7 +1486,7 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
 
 /// The schema before the migration that drops the automations' records,
 /// the pull records and the pushed branches.
-static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 1).0;
+static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 4).0;
 
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and_drops_their_bookkeeping()
@@ -1541,7 +1522,7 @@ async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and
         .iter()
         .map(|run| (run.id.to_string(), run.sessions.len()))
         .collect();
-    assert_eq!(read, [("weekly.md/3".into(), 0), ("7/triage-1".into(), 1)]);
+    assert_eq!(read, [("2".into(), 1), ("1".into(), 0)]);
     let mut tables: Vec<String> =
         sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type = 'table'")
             .fetch_all(db.pool())
@@ -1564,4 +1545,253 @@ async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and
         );
     }
     assert!(tables.iter().any(|table| table == "trials"), "{tables:?}");
+}
+
+/// The schema of the release before runs were numbered.
+static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 3).0;
+
+fn write_json(path: &Path, value: &serde_json::Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, value.to_string()).unwrap();
+}
+
+fn read_json(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_the_previous_release_opens_with_each_earlier_run_under_its_number() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_NUMBERED_RUNS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+             VALUES (1, 'item', 7, 'triage', 1, '2026-11-16T09:00:00Z',
+                 '2026-11-16T09:10:00Z', 'done');
+         INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+             VALUES (2, 'item', 7, 'implement', 1, '2026-11-16T10:00:00Z',
+                 '2026-11-16T10:30:00Z', 'handed-back');
+         INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+             VALUES (3, 'item', 9, 'rework', 2, '2026-11-16T11:00:00Z',
+                 '2026-11-16T11:05:00Z', 'failed');
+         INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
+             VALUES (4, 'automation', 'weekly.md', 3, 'schedule', '2026-11-16T12:00:00Z',
+                 '2026-11-16T12:01:00Z', 'cancelled');
+         INSERT INTO runs (id, kind, item, stage, n, started_at)
+             VALUES (5, 'item', 8, 'design', 1, '2026-11-16T13:00:00Z');
+         INSERT INTO sessions (run, seq, dir) VALUES (2, 0, 'sessions/issue-7/implement');
+         INSERT INTO run_inputs (run, input) VALUES (1, '{\"api_version\": \"2022-11-28\",
+             \"start\": \"2026-11-16T09:00:00Z\", \"items\": [], \"heads\": {}}');
+         INSERT INTO benchmarks (id, name, stage) VALUES (1, 'implements', 'implement');
+         INSERT INTO tasks (id, name, benchmark, run, seq) VALUES (1, 'gadgets', 1, '7/implement-1', 1);
+         UPDATE ids SET last = 1",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+    let task = json!({"stage": "implement", "item": 7, "start": "2026-11-16T10:00:00Z",
+        "run": "7/implement-1", "api_version": "2022-11-28"});
+    write_json(&work_dir.path().join("tasks/1/task.json"), &task);
+    write_json(
+        &work_dir
+            .path()
+            .join("benchmark-runs/1/.kept/tasks/1/task.json"),
+        &task,
+    );
+    let session = work_dir.path().join("sessions/issue-7/implement");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::write(
+        session.join(crate::transcript::OUTPUT),
+        "{\"type\":\"linewright-turn\",\"started_at\":\"2026-11-16T10:00:05Z\",\"started_by\":\"brief\"}\n",
+    )
+    .unwrap();
+    let reworked = work_dir.path().join("benchmark-runs/1/1/2/1");
+    std::fs::create_dir_all(&reworked).unwrap();
+    std::fs::write(reworked.join("task"), "9/rework-2\n").unwrap();
+    write_json(
+        &reworked.join("runs/items/9/rework-1.json"),
+        &json!({
+            "item": 9,
+            "stage": "rework",
+            "n": 1,
+            "started_at": "2026-11-16T12:00:00Z",
+            "end": {"at": "2026-11-16T12:05:00Z", "ending": "done"},
+            "sessions": [],
+        }),
+    );
+    let output = work_dir.path().join("benchmark-runs/1/1/1/1");
+    std::fs::create_dir_all(&output).unwrap();
+    std::fs::write(output.join("task"), "7/implement-1\n").unwrap();
+    write_json(
+        &output.join("runs/items/7/implement-1.json"),
+        &json!({
+            "item": 7,
+            "stage": "implement",
+            "n": 1,
+            "started_at": "2026-11-16T10:00:00Z",
+            "end": {"at": "2026-11-16T10:30:00Z", "ending": "handed-back"},
+            "sessions": ["sessions/issue-7/implement"],
+        }),
+    );
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    let runs = crate::runs::Runs::new(db.clone());
+    let read: Vec<_> = runs
+        .read()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|run| {
+            (
+                run.id.to_string(),
+                run.outcome().name(),
+                run.state.discarded(),
+                run.state.reason().map(str::to_owned),
+                run.item.map(|item| item.0),
+                run.pull.map(|pull| pull.0),
+                run.stage().map(str::to_owned),
+                run.state.ended_at().is_some(),
+                run.sessions.len(),
+            )
+        })
+        .collect();
+    let failed = || Some("it ended before runs could be resumed".to_owned());
+    let stage = |stage: &str| Some(stage.to_owned());
+    assert_eq!(
+        read,
+        [
+            (
+                "5".into(),
+                "cancelled",
+                false,
+                None,
+                Some(8),
+                None,
+                stage("design"),
+                false,
+                0
+            ),
+            (
+                "4".into(),
+                "cancelled",
+                false,
+                None,
+                None,
+                None,
+                None,
+                true,
+                0
+            ),
+            (
+                "3".into(),
+                "failed",
+                true,
+                failed(),
+                Some(9),
+                Some(9),
+                stage("rework"),
+                true,
+                0
+            ),
+            (
+                "2".into(),
+                "failed",
+                true,
+                failed(),
+                Some(7),
+                None,
+                stage("implement"),
+                true,
+                1
+            ),
+            (
+                "1".into(),
+                "done",
+                false,
+                None,
+                Some(7),
+                None,
+                stage("triage"),
+                true,
+                0
+            ),
+        ]
+    );
+    let first = runs.get(RunId::new(1).unwrap()).await.unwrap().unwrap();
+    assert_eq!(first.stages[0].outcome, None);
+    assert_eq!(first.stages[0].started_at, first.started_at);
+    assert_eq!(first.stages[0].ended_at, first.state.ended_at());
+    assert!(
+        runs.read_input(RunId::new(1).unwrap())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(runs.in_flight().await.unwrap(), []);
+    let implemented = runs.get(RunId::new(2).unwrap()).await.unwrap().unwrap();
+    let transcript = crate::logs::transcript_of(&implemented).unwrap();
+    assert_eq!(
+        crate::transcript::render(&transcript, crate::transcript::Verbosity::Compact, false),
+        "run: 2\nsession 1: started 2026-11-16 10:00:05 UTC\n 0:00  worked for, interrupted\n"
+    );
+    let task_run: String = sqlx::query_scalar("SELECT run FROM tasks WHERE id = 1")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(task_run, "2");
+    assert_eq!(
+        read_json(&work_dir.path().join("tasks/1/task.json"))["run"],
+        2
+    );
+    assert_eq!(
+        read_json(
+            &work_dir
+                .path()
+                .join("benchmark-runs/1/.kept/tasks/1/task.json")
+        )["run"],
+        2
+    );
+    assert_eq!(std::fs::read_to_string(output.join("task")).unwrap(), "2\n");
+    assert!(!output.join("runs/items").exists());
+    let trial_run = crate::runs::files::RunFiles::new(&output)
+        .read(RunId::new(2).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            trial_run.outcome(),
+            trial_run.state.discarded(),
+            trial_run.stage()
+        ),
+        (crate::runs::Outcome::Failed, true, Some("implement"))
+    );
+    assert_eq!(
+        trial_run.sessions[0].dir,
+        output.join("sessions/issue-7/implement")
+    );
+    assert_eq!(
+        std::fs::read_to_string(reworked.join("task")).unwrap(),
+        "3\n"
+    );
+    let reworked_run = crate::runs::files::RunFiles::new(&reworked)
+        .read(RunId::new(3).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            reworked_run.id.get(),
+            reworked_run.item,
+            reworked_run.pull,
+            reworked_run.outcome()
+        ),
+        (
+            3,
+            Some(Number(9)),
+            Some(Number(9)),
+            crate::runs::Outcome::Done
+        )
+    );
 }

@@ -1184,15 +1184,16 @@ fn classes<'a>(html: &'a Html, selector: &str) -> Vec<Vec<&'a str>> {
         .collect()
 }
 
-/// Records run `n` of #`item`'s triage as started at `started_at` and never
-/// ended nor in flight: interrupted, as when its process died.
-async fn record_interrupted(pages: &Pages, item: u64, n: u32, started_at: &str) {
+/// Records the run `id`, #`item`'s triage, as started at `started_at` and
+/// never ended: cancelled at no known time, as an earlier release's run that
+/// its process's death left unended is kept.
+async fn record_unended(pages: &Pages, id: u64, item: u64, started_at: &str) {
     let record = serde_json::json!({
         "item": item,
         "stage": "triage",
-        "n": n,
+        "id": id,
         "started_at": started_at,
-        "end": null,
+        "outcome": "cancelled",
         "sessions": [],
     });
     pages.record(&record).await;

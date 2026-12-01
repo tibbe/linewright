@@ -87,7 +87,7 @@ async fn lw_capture_json_prints_serves_answer() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap(),
         serde_json::json!({
-            "run": run,
+            "run": 1,
             "task": 1,
             "name": "gadgets",
             "benchmark": {"id": 1, "name": IMPLEMENTS, "stage": "implement"},
@@ -103,7 +103,7 @@ async fn lw_capture_before_serves_first_poll_exits_1_saying_why() {
     let serve = FakeServe::over(work_dir.path()).await;
     keep_benchmark(&work_dir.path().join(REPO), IMPLEMENTS, "implement").await;
 
-    let output = lw_capture(&serve, "7/implement-1", "seven", "Gadgets.\n").await;
+    let output = lw_capture(&serve, "1", "seven", "Gadgets.\n").await;
 
     assert_eq!(output.code, Some(1), "{}", output.stderr);
     assert_eq!(
@@ -118,7 +118,7 @@ async fn lw_capture_refuses_no_name() {
     let work_dir = tempfile::tempdir().unwrap();
     let serve = FakeServe::over(work_dir.path()).await;
 
-    let output = lw_capture(&serve, "7/implement-1", " \t\u{200b} ", "Gadgets.\n").await;
+    let output = lw_capture(&serve, "1", " \t\u{200b} ", "Gadgets.\n").await;
 
     assert_eq!(output.code, Some(2), "{}", output.stderr);
     assert!(
@@ -135,23 +135,27 @@ async fn lw_capture_of_a_run_id_that_names_no_run_exits_4_saying_why() {
     let (world, work_dir) = world_in_work_dir().await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
 
-    let output = lw_capture(&serve, "7/implement-1", "seven", "Gadgets.\n").await;
+    let output = lw_capture(&serve, "7", "seven", "Gadgets.\n").await;
 
     assert_eq!(output.code, Some(4), "{}", output.stderr);
-    assert!(output.stderr.contains("7/implement-1"), "{}", output.stderr);
+    assert!(output.stderr.contains("no run 7"), "{}", output.stderr);
     serve.stop().await;
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_capture_of_an_automations_run_exits_1_saying_why() {
+async fn lw_capture_of_a_run_without_an_item_exits_1_saying_why() {
     let (world, work_dir) = world_in_work_dir().await;
     hourly_run_kept(&work_dir.path().join(REPO)).await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
 
-    let output = lw_capture(&serve, "hourly.md/1", "hourly", "Gadgets.\n").await;
+    let output = lw_capture(&serve, "1", "hourly", "Gadgets.\n").await;
 
     assert_eq!(output.code, Some(1), "{}", output.stderr);
-    assert!(output.stderr.contains("hourly.md/1"), "{}", output.stderr);
+    assert!(
+        output.stderr.contains("the run 1 is a run without an item"),
+        "{}",
+        output.stderr
+    );
     serve.stop().await;
 }
 

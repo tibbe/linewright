@@ -13,7 +13,7 @@ use crate::store::AnyItem;
 
 /// What `explain` answers of an item: its title, when `serve` last read
 /// it, Linewright's own facts and its runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Explanation {
     pub number: Number,
     pub title: String,
@@ -29,7 +29,7 @@ pub struct Explanation {
 
 /// An item's latest [`PAST_RUNS_SHOWN`] runs, newest first, with how many
 /// were left out. Reading its JSON fails on runs not cut so.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(into = "ItemRunsAnswer", try_from = "ItemRunsAnswer")]
 pub struct ItemRuns {
     runs_of: Number,
@@ -78,13 +78,16 @@ pub const PAST_RUNS_SHOWN: usize = 3;
 
 impl ItemRuns {
     fn of(recorded: &[Recorded], item: Number, now: Timestamp) -> ItemRuns {
-        let mut past = runs::of_item(recorded, item);
-        runs::sort_newest_first(&mut past);
+        let mut past: Vec<&Recorded> = recorded.iter().filter(|run| run.held(item)).collect();
+        past.sort_by_key(|run| std::cmp::Reverse((run.started_at, run.id)));
         let past_runs_left_out = past.len().saturating_sub(PAST_RUNS_SHOWN);
         past.truncate(PAST_RUNS_SHOWN);
         ItemRuns {
             runs_of: item,
-            past_runs: past.into_iter().map(|run| run.at(now)).collect(),
+            past_runs: past
+                .into_iter()
+                .map(|run| run.clone().listed(now, false))
+                .collect(),
             past_runs_left_out,
         }
     }

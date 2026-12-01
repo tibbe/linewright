@@ -93,16 +93,16 @@ fn buttons(html: &Html) -> Vec<(String, String)> {
         .collect()
 }
 
-/// [`with_benchmark_run`]'s pages, with the run `1/triage-1` of `Ship gh`.
+/// [`with_benchmark_run`]'s pages, with the run `1` of `Ship gh`.
 pub(super) async fn with_a_run() -> Pages {
     let pages = with_benchmark_run().await;
     pages
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:00:20Z", "ending": "handed-back"},
+            "ended_at": "2026-10-14T12:00:20Z", "outcome": "failed",
             "sessions": [],
         }))
         .await;
@@ -125,10 +125,10 @@ async fn every_screen_shows_its_crumbs_and_its_h1_and_is_titled_by_its_heading()
             "Runs · Linewright",
         ),
         (
-            "/runs/1/triage-1",
+            "/runs/1",
             vec![],
-            "1/triage-1 (it started no session)",
-            "1/triage-1 · Linewright",
+            "Run 1 (it started no session)",
+            "Run 1 · Linewright",
         ),
         (
             "/benchmarks",
@@ -215,8 +215,8 @@ async fn each_screen_of_one_thing_has_a_heading_card_and_no_other_screen_has_one
             Some(card("Benchmark run 1", &["waiting"], None)),
         ),
         (
-            "/runs/1/triage-1",
-            Some(card("1/triage-1 (it started no session)", &[], Some("#1"))),
+            "/runs/1",
+            Some(card("Run 1 (it started no session)", &[], Some("#1"))),
         ),
     ] {
         let html = pages.page(path).await;
@@ -273,7 +273,7 @@ async fn the_screens_buttons_sit_at_the_right_of_its_breadcrumbs_or_in_its_headi
 async fn a_screen_without_breadcrumbs_has_its_buttons_in_its_heading_card() {
     let pages = super::run::implemented_as_recorded().await;
 
-    let html = pages.page("/runs/1/implement-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(
         select(&html, "#heading #buttons").len(),
@@ -353,7 +353,7 @@ async fn every_stream_sends_the_shells_regions_first() {
         "/events/tasks/1",
         "/events/benchmark-runs/1",
         "/events/items/1",
-        "/events/runs/1/triage-1",
+        "/events/runs/1",
         "/events/server",
     ] {
         let mut events = stream(&pages, path).await;
@@ -385,7 +385,7 @@ async fn every_page_starts_an_empty_slot_for_what_was_made_under_its_heading_tha
         "/benchmarks/1",
         "/tasks/1",
         "/items/1",
-        "/runs/1/triage-1",
+        "/runs/1",
     ] {
         let html = pages.page(path).await;
         let mut events = stream(&pages, &format!("/events{path}")).await;
@@ -591,7 +591,7 @@ async fn the_stream_of_no_such_thing_keeps_it_so() {
     let pages = with_benchmark_run().await;
 
     for address in [
-        "/events/runs/9/triage-1",
+        "/events/runs/9",
         "/events/benchmark-runs/9/1/1/1/run",
         "/events/not-found",
     ] {
@@ -621,7 +621,7 @@ async fn the_stream_of_no_such_thing_keeps_it_so() {
 async fn a_followed_runs_stream_asked_for_once_it_is_gone_streams_no_such_thing() {
     let pages = with_a_run().await;
 
-    let mut events = stream(&pages, "/events/runs/9/triage-1?follow=start").await;
+    let mut events = stream(&pages, "/events/runs/9?follow=start").await;
     let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
@@ -635,18 +635,18 @@ async fn a_followed_runs_stream_asked_for_once_it_is_gone_streams_no_such_thing(
 #[test_log::test(tokio::test)]
 async fn a_run_that_goes_away_while_its_page_is_open_becomes_no_such_thing() {
     let pages = with_a_run().await;
-    let mut events = stream(&pages, "/events/runs/1/triage-1").await;
+    let mut events = stream(&pages, "/events/runs/1").await;
     let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
         title(region_of(&regions(&first), "title")),
-        "1/triage-1 · Linewright"
+        "Run 1 · Linewright"
     );
 
     let pool = back_door(&pages.path("")).await;
-    sqlx::query("DELETE FROM runs WHERE item = 1 AND stage = 'triage' AND n = 1")
+    sqlx::query("DELETE FROM runs WHERE id = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -689,7 +689,7 @@ async fn every_page_draws_the_navigation_the_readers_cookie_chose_and_otherwise_
         "/",
         "/items/1",
         "/runs",
-        "/runs/1/triage-1",
+        "/runs/1",
         "/automations",
         "/benchmarks",
         "/benchmarks/1",

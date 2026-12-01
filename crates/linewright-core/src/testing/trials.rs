@@ -15,9 +15,10 @@ pub async fn triage_task(world: &mut World) -> (Number, PathBuf) {
         world
             .store
             .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    let run = format!("{}/triage-1", issue.0);
-    world.run_recorded(&run, &[issue], &["main"]).await;
-    let task = task(world, &run).await;
+    world
+        .run_recorded(1, issue, "triage", &[issue], &["main"])
+        .await;
+    let task = task(world, "1").await;
     (issue, task)
 }
 

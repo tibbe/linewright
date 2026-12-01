@@ -59,38 +59,15 @@ fn a_drain_with_no_run_in_flight_says_only_that_serve_exited() {
 fn a_drain_names_each_run_in_flight_once_and_again_as_it_ends() {
     let mut waiting = Waiting::default();
 
-    let first = waiting.seen(&[run("1/triage-1")]);
-    let again = waiting.seen(&[run("1/triage-1"), run("2/implement-1")]);
-    let one_ended = waiting.seen(&[run("2/implement-1")]);
+    let first = waiting.seen(&[run("1")]);
+    let again = waiting.seen(&[run("1"), run("2")]);
+    let one_ended = waiting.seen(&[run("2")]);
     let exited = waiting.exited();
 
-    assert_eq!(
-        first,
-        [Said::WaitingFor {
-            run: run("1/triage-1")
-        }]
-    );
-    assert_eq!(
-        again,
-        [Said::WaitingFor {
-            run: run("2/implement-1")
-        }]
-    );
-    assert_eq!(
-        one_ended,
-        [Said::Ended {
-            run: run("1/triage-1")
-        }]
-    );
-    assert_eq!(
-        exited,
-        [
-            Said::Ended {
-                run: run("2/implement-1")
-            },
-            Said::Exited
-        ]
-    );
+    assert_eq!(first, [Said::WaitingFor { run: run("1") }]);
+    assert_eq!(again, [Said::WaitingFor { run: run("2") }]);
+    assert_eq!(one_ended, [Said::Ended { run: run("1") }]);
+    assert_eq!(exited, [Said::Ended { run: run("2") }, Said::Exited]);
 }
 
 fn clone(name: &str) -> Remaining {
@@ -165,12 +142,8 @@ fn a_drain_says_what_serve_waits_for_before_it_exits_and_that_it_ended() {
 fn each_thing_a_drain_says_is_one_json_object_on_a_line() {
     let said = [
         Said::Taken { was: Was::Serving },
-        Said::WaitingFor {
-            run: run("1/triage-1"),
-        },
-        Said::Ended {
-            run: run("1/triage-1"),
-        },
+        Said::WaitingFor { run: run("1") },
+        Said::Ended { run: run("1") },
         Said::BecameAStop,
         Said::WaitingForExit {
             what: clone("issue-12-AbC123"),
@@ -188,8 +161,8 @@ fn each_thing_a_drain_says_is_one_json_object_on_a_line() {
         json,
         [
             "{\"event\":\"taken\",\"was\":\"serving\"}\n",
-            "{\"event\":\"waiting-for\",\"run\":\"1/triage-1\"}\n",
-            "{\"event\":\"ended\",\"run\":\"1/triage-1\"}\n",
+            "{\"event\":\"waiting-for\",\"run\":1}\n",
+            "{\"event\":\"ended\",\"run\":1}\n",
             "{\"event\":\"became-a-stop\"}\n",
             "{\"event\":\"waiting-for-exit\",\"what\":{\"what\":\"clone\",\"name\":\"issue-12-AbC123\"}}\n",
             "{\"event\":\"ended-for-exit\",\"what\":{\"what\":\"build\",\"id\":7}}\n",

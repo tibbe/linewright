@@ -152,7 +152,7 @@ async fn a_drain_whose_host_is_not_local_is_refused_and_changes_nothing() {
 
 #[test_log::test(tokio::test)]
 async fn following_a_transcript_passes_through_a_proxy_unbuffered_unchanged_and_uncached() {
-    let record = item_run_record(1, "triage", 1, Some("done"), &serde_json::json!([]));
+    let record = item_run_record(1, 1, "triage", Some("done"), &serde_json::json!([]));
     let routed = Routed::over(&[&record]).await;
 
     let response = routed

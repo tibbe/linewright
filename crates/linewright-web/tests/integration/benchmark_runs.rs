@@ -101,14 +101,11 @@ pub(super) async fn with_benchmark_run() -> Pages {
         "effort": null,
         "layers": {"settings": {"model": "harness"}, "prompts": {}},
     });
-    let mut record = json!({
-        "item": 1,
-        "stage": "implement",
-        "n": 1,
-        "started_at": "2026-11-17T12:00:05Z",
-        "end": {"at": "2026-11-17T12:01:35Z", "ending": "done"},
-        "sessions": [{"dir": "sessions/issue-1/20261117T120005Z-implement"}],
-    });
+    let mut record = trial_run_record(
+        "2026-11-17T12:00:05Z",
+        "2026-11-17T12:01:35Z",
+        "sessions/issue-1/20261117T120005Z-implement",
+    );
     record["sessions"][0]
         .as_object_mut()
         .unwrap_or_else(|| panic!("a JSON object"))
@@ -127,12 +124,9 @@ pub(super) async fn with_benchmark_run() -> Pages {
     let output = "benchmark-runs/1/1/1/1";
     let turn = linewright_core::testing::TURN_1;
     pages.write(&[
-        (&format!("{output}/task"), "1/implement-1\n"),
+        (&format!("{output}/task"), "1\n"),
         (&format!("{output}/outcome"), "done\n"),
-        (
-            &format!("{output}/runs/items/1/implement-1.json"),
-            &record.to_string(),
-        ),
+        (&format!("{output}/runs/1.json"), &record.to_string()),
         (
             &format!("{output}/sessions/issue-1/20261117T120005Z-implement/output.jsonl"),
             turn,
@@ -1013,7 +1007,7 @@ async fn a_trial_opens_to_its_score_or_its_reason_and_the_transcripts_that_have_
         "linewright": "0.1.0",
     });
     pages.write(&[
-        ("benchmark-runs/1/2/1/2/task", "1/implement-1\n"),
+        ("benchmark-runs/1/2/1/2/task", "1\n"),
         ("benchmark-runs/1/2/1/1/score.json", &leak.to_string()),
     ]);
 
@@ -1111,7 +1105,7 @@ async fn a_trial_whose_build_failed_shows_no_score_and_opens_to_its_reason() {
         "state = 'unscored', seconds = 12, unscored = 'build'",
     )
     .await;
-    pages.write(&[("benchmark-runs/1/2/2/2/task", "2/implement-1\n")]);
+    pages.write(&[("benchmark-runs/1/2/2/2/task", "1\n")]);
 
     let html = pages.page("/benchmark-runs/1").await;
 
@@ -1215,7 +1209,7 @@ async fn the_configurations_and_the_grid_each_show_their_rows_25_at_a_time_on_a_
                 &pages.path(""),
                 "board",
                 &format!("task-{n:02}"),
-                "1/implement-1",
+                "1",
                 "Does it.\n",
             )
             .await,
@@ -1462,28 +1456,56 @@ fn assert_shows_as_the_page(screen: &RunScreen, page: &Html, run: &str) {
     assert_ne!(screen.entries.len(), 0);
 }
 
+/// The record of the run 1 of a trial, on #1 at `implement`, as its output
+/// keeps it: started at `started_at` and done at `ended_at`, with the session
+/// in `session`.
+fn trial_run_record(started_at: &str, ended_at: &str, session: &str) -> serde_json::Value {
+    json!({
+        "id": 1,
+        "started_at": started_at,
+        "item": 1,
+        "pull": null,
+        "outcome": "done",
+        "discarded": false,
+        "ended_at": ended_at,
+        "stages": [{
+            "stage": "implement",
+            "round": 1,
+            "wait": false,
+            "outcome": null,
+            "outputs": [],
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "cost": null,
+        }],
+        "sessions": [{"dir": session}],
+    })
+}
+
 /// Starts the run of trial 2/2/1 of benchmark run 1 of `pages`, with no
 /// scorer yet: its output.
 fn running_trial(pages: &Pages) -> &'static str {
     let output = "benchmark-runs/1/2/2/1";
     pages.write(&[
-        (&format!("{output}/task"), "1/implement-1\n"),
-        (
-            &format!("{output}/runs/items/1/implement-1.json"),
-            &json!({
-                "item": 1,
-                "stage": "implement",
-                "n": 1,
-                "started_at": "2026-11-17T12:00:05Z",
-                "sessions": [{
-                    "dir": "sessions/issue-1/20261117T120005Z-implement",
+        (&format!("{output}/task"), "1\n"),
+        (&format!("{output}/runs/1.json"), &{
+            let mut record = trial_run_record(
+                "2026-11-17T12:00:05Z",
+                "2026-11-17T12:01:35Z",
+                "sessions/issue-1/20261117T120005Z-implement",
+            );
+            record["sessions"][0].as_object_mut().unwrap().extend(
+                json!({
                     "model": null,
                     "effort": null,
                     "layers": {"settings": {"model": "harness"}, "prompts": {}},
-                }],
-            })
-            .to_string(),
-        ),
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
+            record.to_string()
+        }),
         (
             &format!("{output}/sessions/issue-1/20261117T120005Z-implement/output.jsonl"),
             linewright_core::testing::TURN_1,
@@ -1506,11 +1528,7 @@ async fn a_trial_shows_its_transcripts_as_its_pages_do_once_each_has_begun() {
     let TrialTranscriptsScreen::Begun { run, scorer } = running else {
         panic!("a running trial has begun: {running:?}");
     };
-    assert_shows_as_the_page(
-        &run,
-        &pages.page(&format!("/{output}/run")).await,
-        "1/implement-1",
-    );
+    assert_shows_as_the_page(&run, &pages.page(&format!("/{output}/run")).await, "1");
     assert_eq!(scorer, None);
     let TrialTranscriptsScreen::Begun {
         run: scored_run,
@@ -1523,12 +1541,12 @@ async fn a_trial_shows_its_transcripts_as_its_pages_do_once_each_has_begun() {
     assert_shows_as_the_page(
         &scored_run,
         &pages.page("/benchmark-runs/1/1/1/1/run").await,
-        "1/implement-1",
+        "1",
     );
     assert_shows_as_the_page(
         &scored_scorer,
         &pages.page("/benchmark-runs/1/1/1/1/scorer").await,
-        "1/implement-1",
+        "1",
     );
 }
 
@@ -1629,7 +1647,7 @@ async fn a_trials_entries_are_its_runs_then_its_scorers_each_named_by_its_transc
 }
 
 #[test_log::test(tokio::test)]
-async fn a_trial_whose_output_names_an_automations_run_is_no_trial() {
+async fn a_trial_whose_output_names_a_run_by_an_earlier_id_is_no_trial() {
     let pages = with_benchmark_run().await;
     pages.write(&[("benchmark-runs/1/2/2/2/task", "weekly.md/3\n")]);
 

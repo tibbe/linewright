@@ -25,7 +25,7 @@ async fn a_task_directory_is_what_a_capture_leaves() {
     keep_task_dir(
         &dir,
         &back.store,
-        &run,
+        (&run, "implement"),
         back.clock.now(),
         &[ticket],
         &[&main, &branch],

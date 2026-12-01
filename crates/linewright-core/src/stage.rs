@@ -1,6 +1,5 @@
-//! The stages of the runs that earlier releases recorded, fixed in their
-//! code, and the names of their automations: what those runs, and the tasks
-//! and benchmarks captured from them, are of.
+//! The stages that earlier releases fixed in their code: what the tasks and
+//! benchmarks captured from their runs are of.
 
 use std::fmt;
 use std::str::FromStr;
@@ -106,69 +105,5 @@ impl FromStr for WorkKind {
                 let names: Vec<&str> = WorkKind::ALL.map(WorkKind::name).to_vec();
                 format!("{name:?} is not a stage: one of {}", names.join(", "))
             })
-    }
-}
-
-/// Where an earlier release kept the automations.
-const DIR: &str = ".linewright/automations";
-
-/// An automation's name: its path under `.linewright/automations`, such as
-/// `team/weekly.md`.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(try_from = "String", into = "String")]
-pub struct AutomationName(String);
-
-impl AutomationName {
-    /// The name as a single path component, one for each name, that starts
-    /// with no `.`: what names its files and directories.
-    pub fn file_name(&self) -> String {
-        let mut file_name = String::with_capacity(self.0.len());
-        for c in self.0.chars() {
-            match c {
-                '%' => file_name.push_str("%25"),
-                '/' => file_name.push_str("%2F"),
-                c => file_name.push(c),
-            }
-        }
-        file_name
-    }
-}
-
-impl FromStr for AutomationName {
-    type Err = String;
-
-    fn from_str(name: &str) -> Result<AutomationName, String> {
-        let segments_visible = name
-            .split('/')
-            .all(|segment| !segment.is_empty() && !segment.starts_with('.'));
-        if !segments_visible || name.strip_suffix(".md").is_none() {
-            return Err(format!(
-                "{name:?} is not an automation's name: the path of a `.md` file under `{DIR}/`, \
-                 such as `team/weekly.md`"
-            ));
-        }
-        Ok(AutomationName(name.to_string()))
-    }
-}
-
-impl TryFrom<String> for AutomationName {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<AutomationName, String> {
-        name.parse()
-    }
-}
-
-impl From<AutomationName> for String {
-    fn from(name: AutomationName) -> String {
-        name.0
-    }
-}
-
-impl fmt::Display for AutomationName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
     }
 }

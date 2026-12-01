@@ -27,10 +27,11 @@ use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harness};
 use crate::repo_files::{self, RepoLayer};
 use crate::runs::files::RunFiles;
-use crate::runs::{Ending, OutcomeName, RunId};
+use crate::runs::{Ending, Outcome, RunId};
 use crate::session::{Cancellation, Sessions};
 use crate::store::local::LocalStore;
 use crate::store::{RepoSettings, Store};
+use crate::task::CapturedFrom;
 use crate::task::{Task, Unrunnable};
 use crate::usage_limit::UsageLimitWaits;
 use crate::winding_up::WindingUp;
@@ -205,7 +206,7 @@ impl Output {
         let run = written
             .run
             .as_ref()
-            .and_then(|id| match RunFiles::new(&self.dir).cost(id) {
+            .and_then(|id| match RunFiles::new(&self.dir).cost(*id) {
                 Ok(cost) => Some(cost),
                 Err(e) => {
                     error!(error = format!("{e:#}"), "reading what the run cost failed");
@@ -277,10 +278,8 @@ pub(crate) fn make_empty_dir(dir: &Path) -> Result<PathBuf, OutputRefusal> {
 
 /// Replaces the outcome part in the output's directory `dir` with
 /// `outcome`, so that a reader sees the one or the other whole.
-pub(crate) fn write_outcome(dir: &Path, outcome: OutcomeName) -> Result<()> {
-    let name = serde_json::to_value(outcome)?;
-    let name = name.as_str().context("an outcome's name is a string")?;
-    write_part(dir, OUTCOME, &format!("{name}\n"))
+pub(crate) fn write_outcome(dir: &Path, outcome: Outcome) -> Result<()> {
+    write_part(dir, OUTCOME, &format!("{}\n", outcome.name()))
 }
 
 /// Whether the output in `dir` has begun: its `task` part names the run
@@ -294,8 +293,8 @@ pub fn began(dir: &Path) -> bool {
 ///
 /// # Errors
 ///
-/// When the part cannot be read, or names no run.
-pub fn task_run(dir: &Path) -> Result<Option<RunId>> {
+/// When the part cannot be read.
+pub fn task_run(dir: &Path) -> Result<Option<CapturedFrom>> {
     let path = dir.join(TASK);
     match std::fs::read_to_string(&path) {
         Ok(text) => text

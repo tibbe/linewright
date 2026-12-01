@@ -7,7 +7,7 @@ use tracing::warn;
 
 use crate::domain::Number;
 use crate::runs::files::RunFiles;
-use crate::runs::{self, Recorded, RunId, Runs, Started, State};
+use crate::runs::{self, Recorded, RunId, Runs};
 use crate::transcript::{
     self, After, FollowedLine, Follower, InFlight, ReadTo, SessionRecord, Transcript, Verbosity,
 };
@@ -88,21 +88,23 @@ pub fn pick(recorded: &[Recorded], which: &Which) -> Result<Recorded, NoSuchRun>
                 .iter()
                 .find(|run| run.id == *id)
                 .cloned()
-                .ok_or_else(|| NoSuchRun::NoRun(id.clone()))?;
+                .ok_or(NoSuchRun::NoRun(*id))?;
             match item {
-                Some(item) if !runs::of_item(recorded, *item).contains(&run) => {
-                    Err(NoSuchRun::NotOf {
-                        run: run.id,
-                        item: *item,
-                    })
-                }
+                Some(item) if !run.held(*item) => Err(NoSuchRun::NotOf {
+                    run: run.id,
+                    item: *item,
+                }),
                 _ => Ok(run),
             }
         }
         Which::Item(number) => {
-            let mut runs = runs::of_item(recorded, *number);
-            runs.sort_by_key(|run| (run.started_at, run.id.n));
-            let in_flight = runs.iter().rposition(|run| run.state == State::InFlight);
+            let mut runs: Vec<Recorded> = recorded
+                .iter()
+                .filter(|run| run.held(*number))
+                .cloned()
+                .collect();
+            runs.sort_by_key(|run| (run.started_at, run.id));
+            let in_flight = runs.iter().rposition(|run| run.outcome().in_flight());
             let with_session = || runs.iter().rposition(|run| !run.sessions.is_empty());
             let latest = in_flight
                 .or_else(with_session)
@@ -125,7 +127,7 @@ pub enum LogsError {
 fn no_run_among_none(which: &Which) -> NoSuchRun {
     match which {
         Which::Item(number) => NoSuchRun::NoRuns(*number),
-        Which::Run { id, .. } => NoSuchRun::NoRun(id.clone()),
+        Which::Run { id, .. } => NoSuchRun::NoRun(*id),
     }
 }
 
@@ -143,8 +145,8 @@ impl KeptRuns {
     /// fails.
     async fn try_read_run(&self, id: &RunId) -> anyhow::Result<Option<Recorded>> {
         match self {
-            KeptRuns::Database(runs) => runs.try_read_run(id).await,
-            KeptRuns::Files(files) => files.read(id),
+            KeptRuns::Database(runs) => runs.get(*id).await,
+            KeptRuns::Files(files) => files.read(*id),
             KeptRuns::Scorer(output) => scorer::recorded(output, id),
         }
     }
@@ -153,7 +155,7 @@ impl KeptRuns {
     /// logged and taken as none.
     async fn read_run(&self, id: &RunId) -> Option<Recorded> {
         match self {
-            KeptRuns::Database(runs) => runs.read_run(id).await,
+            KeptRuns::Database(runs) => runs.read_run(*id).await,
             KeptRuns::Files(_) | KeptRuns::Scorer(_) => self
                 .try_read_run(id)
                 .await
@@ -168,8 +170,14 @@ impl KeptRuns {
     /// The runs among which `which` is picked.
     async fn read_for(&self, which: &Which) -> anyhow::Result<Vec<Recorded>> {
         match (self, which) {
-            (KeptRuns::Database(runs), Which::Item(_)) => runs.read().await,
-            (KeptRuns::Files(files), Which::Item(item)) => files.read_of_item(*item),
+            (KeptRuns::Database(runs), Which::Item(item)) => {
+                let held = runs::Query {
+                    item: Some(*item),
+                    ..runs::Query::default()
+                };
+                Ok(runs.list(&held).await?.0)
+            }
+            (KeptRuns::Files(files), Which::Item(_)) => files.read_all(),
             (KeptRuns::Scorer(_), Which::Item(_)) => Ok(vec![]),
             (_, Which::Run { id, .. }) => Ok(self
                 .try_read_run(id)
@@ -226,7 +234,7 @@ pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let in_flight = (run.state == State::InFlight).then(|| {
+    let in_flight = run.outcome().in_flight().then(|| {
         if let Some(last) = records.last_mut() {
             last.output
                 .truncate(transcript::whole_lines(&last.output).len());
@@ -249,7 +257,7 @@ pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
         })
         .collect();
     Ok(Transcript {
-        run: run.started(),
+        run: run.id,
         in_flight,
         sessions,
     })
@@ -300,7 +308,7 @@ const FOLLOW_EVERY: Duration = Duration::from_millis(100);
 /// A run's records, read as they grow.
 pub struct RunRecords {
     kept: KeptRuns,
-    run: Started,
+    run: RunId,
     sessions: Vec<SessionRecord>,
     ended: bool,
 }
@@ -308,7 +316,7 @@ pub struct RunRecords {
 impl RunRecords {
     /// The records of the run `which` names of the runs `kept`.
     pub async fn start(kept: KeptRuns, which: &Which) -> Result<RunRecords, LogsError> {
-        let run = pick_from(&kept, which).await?.started();
+        let run = pick_from(&kept, which).await?.id;
         Ok(RunRecords {
             kept,
             run,
@@ -318,10 +326,6 @@ impl RunRecords {
     }
 
     pub fn run(&self) -> &RunId {
-        self.run.id()
-    }
-
-    pub fn started(&self) -> &Started {
         &self.run
     }
 
@@ -330,10 +334,10 @@ impl RunRecords {
     pub async fn read(&mut self) -> anyhow::Result<()> {
         let recorded = self
             .kept
-            .read_run(self.run.id())
+            .read_run(&self.run)
             .await
-            .with_context(|| format!("reading the record of {}", self.run.id()))?;
-        self.ended = recorded.state != State::InFlight;
+            .with_context(|| format!("reading the record of {}", self.run))?;
+        self.ended = !recorded.outcome().in_flight();
         for (i, session) in recorded.sessions.iter().enumerate() {
             if i == self.sessions.len() {
                 self.sessions.push(SessionRecord {
@@ -394,7 +398,7 @@ impl Following {
     ) -> Result<Following, LogsError> {
         let runs = runs.ok_or_else(|| no_run_among_none(which))?;
         let records = RunRecords::start(KeptRuns::Database(runs.clone()), which).await?;
-        let follower = Follower::new(records.started().clone(), verbosity, after);
+        let follower = Follower::new(*records.run(), verbosity, after);
         Ok(Following { records, follower })
     }
 

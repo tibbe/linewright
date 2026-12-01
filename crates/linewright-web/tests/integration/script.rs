@@ -1313,9 +1313,9 @@ function hold(values, sent) {
 var html = "as it starts";
 Object.defineProperty(making, "innerHTML", {
   get: () => html,
-  set: (value) => { html = value; hold(["1/implement-1"], "as the page started"); name.value = ""; },
+  set: (value) => { html = value; hold(["1"], "as the page started"); name.value = ""; },
 });
-hold(["1/implement-1"], "as the page started");
+hold(["1"], "as the page started");
 making.querySelectorAll = (selector) =>
   selector === "[data-region]" || selector === "select[name=run]" ? [run] : [];
 making.querySelector = (selector) => (selector === '[id="new-task-run"]' ? run : null);
@@ -1327,7 +1327,7 @@ const shown = () => `${run.sent}: ${run.options[run.selectedIndex].value} [${nam
 "#;
     let asked = r#"
 const steps = [];
-const sent = hold(["1/implement-2", "1/implement-1"], "as the stream sent it");
+const sent = hold(["2", "1"], "as the stream sent it");
 sent.selectedIndex = 1; fire("change", event(sent));
 name.value = "mine";
 steps.push(shown());
@@ -1343,9 +1343,9 @@ steps.join("\n")
     assert_eq!(
         steps,
         [
-            "as the stream sent it: 1/implement-1 [mine]",
-            "as the stream sent it: 1/implement-2 []",
-            "as the stream sent it: 1/implement-2 []",
+            "as the stream sent it: 1 [mine]",
+            "as the stream sent it: 2 []",
+            "as the stream sent it: 2 []",
         ]
     );
 }
@@ -1460,7 +1460,7 @@ function offer(values) {
   run.options = values.map((value) => Object.assign(element("OPTION", {}), { value }));
   run.selectedIndex = 0;
 }
-offer(["1/implement-2", "1/implement-1"]);
+offer(["2", "1"]);
 var name = Object.assign(element("INPUT", {}), { name: "name", form: capture, value: "" });
 capture.elements = [run, name];
 const others = document.querySelectorAll;
@@ -1471,16 +1471,16 @@ const chosen = () => run.options[run.selectedIndex].value;
     let asked = r#"
 const steps = [];
 run.selectedIndex = 1; fire("change", event(run));
-offer(["1/implement-3", "1/implement-2", "1/implement-1"]); message();
+offer(["3", "2", "1"]); message();
 steps.push(chosen());
-offer(["1/implement-3", "1/implement-2"]); message();
+offer(["3", "2"]); message();
 steps.push(chosen());
 steps.join("\n")
 "#;
 
     let chosen = with_filters(page, asked).await;
 
-    assert_eq!(chosen, ["1/implement-1", "1/implement-3"]);
+    assert_eq!(chosen, ["1", "3"]);
 }
 
 /// The name stays as the reader typed it through updates, and the run sent
@@ -1494,7 +1494,7 @@ function offer(values) {
   run.options = values.map((value) => Object.assign(element("OPTION", {}), { value }));
   run.selectedIndex = 0;
 }
-offer(["1/implement-2"]);
+offer(["2"]);
 var name = Object.assign(element("INPUT", {}), { name: "name", form: capture, value: "" });
 capture.elements = [run, name];
 capture.querySelectorAll = (selector) => (selector === "select[name=run]" ? [run] : []);
@@ -1505,27 +1505,20 @@ const shown = () => `${run.options[run.selectedIndex].value} [${name.value}]`;
 "#;
     let asked = r#"
 const steps = [];
-offer(["1/implement-3", "1/implement-2"]); message();
+offer(["3", "2"]); message();
 steps.push(shown());
 name.value = "mine";
-offer(["1/implement-4", "1/implement-3", "1/implement-2"]); message();
+offer(["4", "3", "2"]); message();
 steps.push(shown());
 run.selectedIndex = 1; fire("submit", event(capture));
-offer(["1/implement-5", "1/implement-4", "1/implement-3", "1/implement-2"]); message();
+offer(["5", "4", "3", "2"]); message();
 steps.push(shown());
 steps.join("\n")
 "#;
 
     let steps = with_filters(page, asked).await;
 
-    assert_eq!(
-        steps,
-        [
-            "1/implement-3 []",
-            "1/implement-4 [mine]",
-            "1/implement-3 [mine]",
-        ]
-    );
+    assert_eq!(steps, ["3 []", "4 [mine]", "3 [mine]",]);
 }
 
 /// The dialog counts its trials with the tasks the benchmark has as it opens.

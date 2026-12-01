@@ -30,6 +30,12 @@ pub async fn list_runs(
     }
 }
 
+/// The names of the stages that runs went through, in the order of the
+/// names.
+pub async fn run_stages(_: &Permit<Read>, sources: &Sources) -> Result<Vec<String>> {
+    sources.runs.stages().await
+}
+
 /// Where the transcripts of `serve`'s runs are read from.
 pub fn run_transcripts(_: &Permit<Read>, sources: &Sources) -> KeptRuns {
     KeptRuns::Database(sources.runs.clone())

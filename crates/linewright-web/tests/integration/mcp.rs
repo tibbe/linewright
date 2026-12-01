@@ -731,7 +731,7 @@ async fn a_contributor_renames_a_benchmark_changes_a_task_and_removes_one() {
         json!({
             "id": 1,
             "name": "cols",
-            "run": "1/implement-1",
+            "run": 2,
             "criteria": "Names them.\n",
             "benchmark": { "id": 1, "name": "boards", "stage": "implement" },
         })
@@ -757,7 +757,7 @@ async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
         .call(
             "add_task",
             json!({
-                "run_id": "1/implement-1",
+                "run_id": "1",
                 "benchmark_id": 1,
                 "name": "gadgets",
                 "criteria": "Ships gh.\n",
@@ -768,7 +768,7 @@ async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
         .call(
             "add_task",
             json!({
-                "run_id": "1/implement-1",
+                "run_id": "1",
                 "benchmark_name": "fresh",
                 "name": "gadgets",
                 "criteria": "Ships gh.\n",
@@ -779,7 +779,7 @@ async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
         .call(
             "add_task",
             json!({
-                "run_id": "1/implement-1",
+                "run_id": "1",
                 "benchmark_id": 1,
                 "name": "gadgets",
                 "criteria": "Ships gh.\n",
@@ -792,7 +792,7 @@ async fn a_contributor_captures_a_run_into_a_benchmark_or_a_new_one() {
         json!({
             "id": 1,
             "name": "gadgets",
-            "run": "1/implement-1",
+            "run": 1,
             "criteria": "Ships gh.\n",
             "benchmark": { "id": 1, "name": IMPLEMENTS, "stage": "implement" },
         })

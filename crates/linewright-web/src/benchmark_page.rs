@@ -25,7 +25,7 @@ use linewright_core::benchmarks::{
 use linewright_core::name::Name;
 use linewright_core::phrase::Status;
 use linewright_core::runs::RunId;
-use linewright_core::task::BenchmarkChoice;
+use linewright_core::task::{BenchmarkChoice, CapturedFrom};
 
 use super::benchmark_run_page::state_status;
 use super::caller::{Asking, Reader};
@@ -54,7 +54,7 @@ use super::{
 /// A task's row.
 struct TaskRow {
     name: Name,
-    run: RunId,
+    run: CapturedFrom,
     run_href: String,
     criteria: CriteriaShown,
     /// "View", linking to the task's Task.
@@ -514,8 +514,7 @@ impl NewTaskForm {
     /// with the `attributes` of its field.
     fn runs(&self, attributes: &Html) -> Html {
         html::rendered(&NewTaskRuns {
-            runs: &self.runs,
-            chosen: self.making.fields.run.as_ref(),
+            runs: chosen_among(&self.runs, self.making.fields.run),
             attributes,
         })
     }
@@ -539,26 +538,27 @@ impl NewTaskForm {
     }
 }
 
-/// The New task dialog's choice of a run, `chosen` chosen, or else the
+/// The New task dialog's choice of a run, the one chosen selected, or else the
 /// first; or "No runs". Its field's `attributes` are drawn by the `field`
 /// macro.
 #[derive(Template)]
 #[template(path = "new_task_runs.html")]
 struct NewTaskRuns<'a> {
-    runs: &'a [RunId],
-    chosen: Option<&'a RunId>,
+    /// Each run, and whether it is chosen.
+    runs: Vec<(RunId, bool)>,
     attributes: &'a Html,
+}
+
+/// Each of `runs`, and whether it is `chosen`.
+fn chosen_among(runs: &[RunId], chosen: Option<RunId>) -> Vec<(RunId, bool)> {
+    runs.iter()
+        .map(|run| (*run, chosen == Some(*run)))
+        .collect()
 }
 
 /// The id of the New task dialog's choice of a run, which is the region of
 /// the page's stream that keeps it.
 const NEW_TASK_RUN: &str = "new-task-run";
-
-impl NewTaskRuns<'_> {
-    fn chosen(&self, id: &RunId) -> bool {
-        self.chosen == Some(id)
-    }
-}
 
 /// The region of the New task dialog that holds "Add task": disabled with
 /// no runs to capture.
@@ -905,8 +905,7 @@ pub(super) async fn benchmark_events(
             regions.push((
                 NEW_TASK_RUN,
                 render(&NewTaskRuns {
-                    runs: &runs,
-                    chosen: None,
+                    runs: chosen_among(&runs, None),
                     attributes: &unrefused,
                 }),
             ));
