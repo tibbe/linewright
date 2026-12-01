@@ -47,7 +47,7 @@ async fn state(store: &LocalStore) -> Value {
         .collect();
     let mut pulls = Map::new();
     for number in store.pulls() {
-        let mut pull = serde_json::to_value(store.snapshot_pull(number).await).unwrap();
+        let mut pull = serde_json::to_value(store.pull_read(number).await).unwrap();
         let head = pull["head_sha"].as_str().unwrap().to_string();
         pull["head_sha"] = if head.is_empty() {
             Value::Null

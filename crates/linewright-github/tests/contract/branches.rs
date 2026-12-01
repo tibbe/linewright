@@ -1,14 +1,11 @@
 //! Branches, as Linewright clones, pushes and deletes them.
 
-use std::collections::BTreeSet;
-
-use anyhow::{Context as _, Result, bail, ensure};
-use linewright_core::domain::{Scope, TicketBranchName};
+use anyhow::{Result, bail, ensure};
 use linewright_core::git;
-use linewright_core::store::{NewIssue, PushMode};
+use linewright_core::store::PushMode;
 
 use crate::check::{contracts, equal};
-use crate::sandbox::{NewCommit, Sandbox, commit, recent};
+use crate::sandbox::{NewCommit, Sandbox, commit};
 
 contracts![
     a_clone_is_of_the_branch_asked_with_the_settings_given,
@@ -17,8 +14,6 @@ contracts![
     a_push_with_a_lease_moves_the_branch_from_the_commit_expected,
     a_push_with_a_stale_lease_is_refused_and_leaves_the_branch,
     a_deleted_branch_is_gone,
-    only_a_branch_named_for_an_issue_whose_head_linewright_committed_is_a_tickets,
-    a_snapshot_reads_only_the_branches_asked_for_and_names_those_the_repository_lacks,
     branches_whose_names_differ_only_in_case_are_kept_apart,
 ];
 
@@ -258,124 +253,6 @@ async fn a_deleted_branch_is_gone(sandbox: Sandbox) -> Result<()> {
         .delete_branch(&pushed.name)
         .await
         .map_err(|error| error.context("deleting it again"))
-}
-
-async fn only_a_branch_named_for_an_issue_whose_head_linewright_committed_is_a_tickets(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let issue = sandbox
-        .store()
-        .create_issue(NewIssue {
-            title: sandbox.unique("ticket-branch"),
-            body: "Opened for branches named for it.".into(),
-            labels: vec![],
-        })
-        .await?;
-    sandbox.made_issue(issue);
-    let linewrights_branch = format!("{}-{}", issue.0, sandbox.unique("linewright"));
-    let persons_branch = format!("{}-{}", issue.0, sandbox.unique("person"));
-    for (branch, committer) in [
-        (&linewrights_branch, None),
-        (&persons_branch, Some("A person")),
-    ] {
-        let clone = sandbox.clone_default_branch().await?;
-        if let Some(name) = committer {
-            git::git(&clone, &["config", "user.name", name]).await?;
-            git::git(&clone, &["config", "user.email", "a.person@example.com"]).await?;
-        }
-        commit(
-            &clone,
-            &[NewCommit {
-                message: "Add a file",
-                files: &[("ticket.txt", b"ticket\n")],
-            }],
-        )
-        .await?;
-        sandbox.made_branch(branch);
-        sandbox.push(&clone, branch, PushMode::Replace).await?;
-    }
-
-    sandbox
-        .eventually(async || {
-            let scope = Scope {
-                items: BTreeSet::new(),
-                branches: [&linewrights_branch, &persons_branch]
-                    .into_iter()
-                    .map(|name| {
-                        TicketBranchName::parse(name)
-                            .with_context(|| format!("{name} names no ticket's branch"))
-                    })
-                    .collect::<Result<_>>()?,
-            };
-            let snapshot = sandbox.store().snapshot(recent(), &scope).await?;
-            let listed: Vec<&str> = snapshot
-                .ticket_branches
-                .iter()
-                .map(|branch| branch.name.as_str())
-                .filter(|&name| name == linewrights_branch || name == persons_branch)
-                .collect();
-            equal(
-                "the ticket branches",
-                &listed,
-                &vec![linewrights_branch.as_str()],
-            )
-        })
-        .await
-}
-
-async fn a_snapshot_reads_only_the_branches_asked_for_and_names_those_the_repository_lacks(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let issue = sandbox
-        .store()
-        .create_issue(NewIssue {
-            title: sandbox.unique("scoped-branch"),
-            body: "Opened for branches named for it.".into(),
-            labels: vec![],
-        })
-        .await?;
-    sandbox.made_issue(issue);
-    let asked = format!("{}-{}", issue.0, sandbox.unique("asked"));
-    let unasked = format!("{}-{}", issue.0, sandbox.unique("unasked"));
-    let missing = format!("{}-{}", issue.0, sandbox.unique("missing"));
-    for branch in [&asked, &unasked] {
-        let clone = sandbox.clone_default_branch().await?;
-        commit(
-            &clone,
-            &[NewCommit {
-                message: "Add a file",
-                files: &[("ticket.txt", b"ticket\n")],
-            }],
-        )
-        .await?;
-        sandbox.made_branch(branch);
-        sandbox.push(&clone, branch, PushMode::Replace).await?;
-    }
-    let name = |name: &str| {
-        TicketBranchName::parse(name).with_context(|| format!("{name} names no ticket's branch"))
-    };
-    let scope = Scope {
-        items: BTreeSet::new(),
-        branches: [name(&asked)?, name(&missing)?].into(),
-    };
-
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox.store().snapshot(recent(), &scope).await?;
-            let read: Vec<&str> = snapshot
-                .ticket_branches
-                .iter()
-                .map(|branch| branch.name.as_str())
-                .collect();
-            equal("the ticket branches", &read, &vec![asked.as_str()])?;
-            let gone: Vec<&str> = snapshot
-                .gone_branches
-                .iter()
-                .map(TicketBranchName::as_str)
-                .collect();
-            equal("the branches gone", &gone, &vec![missing.as_str()])
-        })
-        .await
 }
 
 async fn branches_whose_names_differ_only_in_case_are_kept_apart(sandbox: Sandbox) -> Result<()> {

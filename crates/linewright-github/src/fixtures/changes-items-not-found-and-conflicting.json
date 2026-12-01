@@ -1,0 +1,65 @@
+{
+  "data": {
+    "repository": {
+      "i3416": {
+        "__typename": "PullRequest",
+        "number": 3416,
+        "url": "https://github.com/tibbe/linewright-contract/pull/3416",
+        "state": "CLOSED",
+        "isDraft": false,
+        "title": "contract-built-on-a527b76b",
+        "body": "Opened by a contract.",
+        "createdAt": "2026-12-01T05:03:26Z",
+        "updatedAt": "2026-12-01T05:04:18Z",
+        "headRefName": "contract-built-on-a527b76b",
+        "baseRefName": "main",
+        "mergedAt": null,
+        "mergeable": "CONFLICTING",
+        "mergeStateStatus": "DIRTY",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MQ"
+          },
+          "nodes": [
+            {
+              "path": "contract-built-on-a527b76b.txt"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": []
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": null
+      },
+      "i999999999": null
+    }
+  },
+  "errors": [
+    {
+      "type": "NOT_FOUND",
+      "path": [
+        "repository",
+        "i999999999"
+      ],
+      "locations": [
+        {
+          "line": 1,
+          "column": 146
+        }
+      ],
+      "message": "Could not resolve to an issue or pull request with the number of 999999999."
+    }
+  ]
+}

@@ -1,0 +1,299 @@
+{
+  "data": {
+    "repository": {
+      "i166593": {
+        "__typename": "PullRequest",
+        "number": 166593,
+        "url": "https://github.com/rust-lang/rust/pull/166593",
+        "state": "OPEN",
+        "isDraft": false,
+        "title": "Fix `Cycle::size_hint` for clones that differ from the original",
+        "body": "`Cycle::size_hint` decided whether the cycle was empty or infinite based on `orig.size_hint()`, but `orig` is only a clone and `Clone` doesn't promise that clones yield the same items.\r\n\r\nThis commit bases the hint on the rest of the live iterator, with no upper bound.\r\n\r\n<!-- homu-ignore:start -->\r\nFixes rust-lang/rust#166145\r\n<!-- homu-ignore:end -->\r\n",
+        "createdAt": "2026-11-26T11:08:17Z",
+        "updatedAt": "2026-11-26T11:35:08Z",
+        "headRefName": "fix-cycle-size-hint",
+        "baseRefName": "main",
+        "mergedAt": null,
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "BLOCKED",
+        "author": {
+          "__typename": "User",
+          "login": "bardiharborow"
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Mg"
+          },
+          "nodes": [
+            {
+              "path": "library/core/src/iter/adapters/cycle.rs"
+            },
+            {
+              "path": "library/coretests/tests/iter/adapters/cycle.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOAAsO6M8AAAABrJOcfg",
+              "url": "https://github.com/rust-lang/rust/pull/166593#issuecomment-7190322302",
+              "author": {
+                "__typename": "User",
+                "login": "rustbot"
+              },
+              "body": "r? @jhpratt\n\nrustbot has assigned @jhpratt.\nThey will have a look at your PR within the next two weeks and either review your PR or reassign to another reviewer.\n\nUse `r?` to explicitly pick a reviewer\n\n<details>\n<summary>Why was this reviewer chosen?</summary>\n\nThe reviewer was selected based on:\n\n- Owners of files modified in this PR: `libs`\n- `libs` expanded to 38 candidates\n- Random selection from `JohnTitor`, `Mark-Simulacrum`, `clarfonthey`, `jhpratt`, `joboet`\n\n\n</details>\n",
+              "createdAt": "2026-11-26T11:08:22Z",
+              "publishedAt": "2026-11-26T11:08:22Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABrJdaLg",
+              "url": "https://github.com/rust-lang/rust/pull/166593#issuecomment-7190567470",
+              "author": {
+                "__typename": "User",
+                "login": "rustbot"
+              },
+              "body": "Reminder, once the PR becomes ready for a review, use `@rustbot ready`.",
+              "createdAt": "2026-11-26T11:18:56Z",
+              "publishedAt": "2026-11-26T11:18:56Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABaf3qUg",
+              "author": {
+                "__typename": "User",
+                "login": "maxdexh"
+              },
+              "state": "CHANGES_REQUESTED",
+              "body": "",
+              "submittedAt": "2026-11-26T11:18:52Z"
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDOAAsO6M68Wlae",
+              "path": "library/coretests/tests/iter/adapters/cycle.rs",
+              "line": 4,
+              "isOutdated": false,
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABGJhTKA",
+                    "url": "https://github.com/rust-lang/rust/pull/166593#discussion_r4707603240",
+                    "author": {
+                      "__typename": "User",
+                      "login": "maxdexh"
+                    },
+                    "body": "Can you add a test for the code from the issue?\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166593/86e8c946f12c16ad26be9e4813cec57232290d99..c165189c0423da97dda5a955a4de491328459d3f)*",
+                    "createdAt": "2026-11-26T11:17:25Z",
+                    "publishedAt": "2026-11-26T11:18:52Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "Calculate job matrix",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Run zizmor",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-aarch64-gnu-llvm-22-1",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-aarch64-gnu-llvm-22-2",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-pr-check-1",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-pr-check-2",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-tidy",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-gcc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-gcc-core-tests",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-llvm-22",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-miri",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-next-trait-solver-polonius",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-tools",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "publish toolstate",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              }
+            ]
+          }
+        }
+      },
+      "i151515": {
+        "__typename": "PullRequest",
+        "number": 151515,
+        "url": "https://github.com/rust-lang/rust/pull/151515",
+        "state": "OPEN",
+        "isDraft": false,
+        "title": "[rustdoc] Remove special-case preventing `Destruct` trait to be displayed in generic bounds",
+        "body": "Fixes https://github.com/rust-lang/rust/issues/151502.\r\n\r\nSince you're the one who added this code (I think, based on what I found with `git blame`), I'll set you as reviewer @oli-obk.\r\n\r\nr? @oli-obk ",
+        "createdAt": "2026-01-22T22:46:45Z",
+        "updatedAt": "2026-01-22T23:55:04Z",
+        "headRefName": "destruct-trait-bounds",
+        "baseRefName": "main",
+        "mergedAt": null,
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "BLOCKED",
+        "author": {
+          "__typename": "User",
+          "login": "GuillaumeGomez"
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Mg"
+          },
+          "nodes": [
+            {
+              "path": "src/librustdoc/clean/mod.rs"
+            },
+            {
+              "path": "tests/rustdoc-html/const-trait-impl.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOAAsO6M7hut9-",
+              "url": "https://github.com/rust-lang/rust/pull/151515#issuecomment-3787120510",
+              "author": {
+                "__typename": "User",
+                "login": "rustbot"
+              },
+              "body": "`oli-obk` is not on the review rotation at the moment.\nThey may take a while to respond.\n",
+              "createdAt": "2026-01-22T22:46:50Z",
+              "publishedAt": "2026-01-22T22:46:50Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M7hvHyB",
+              "url": "https://github.com/rust-lang/rust/pull/151515#issuecomment-3787226241",
+              "author": {
+                "__typename": "User",
+                "login": "clubby789"
+              },
+              "body": "I think that's the result of some refactoring; this was introduced in #92229, so cc @fee1-dead ",
+              "createdAt": "2026-01-22T23:11:02Z",
+              "publishedAt": "2026-01-22T23:11:02Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDOAAsO6M7cP2rh",
+              "author": {
+                "__typename": "User",
+                "login": "fmease"
+              },
+              "state": "CHANGES_REQUESTED",
+              "body": "",
+              "submittedAt": "2026-01-22T23:54:36Z"
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDOAAsO6M5qpf6j",
+              "path": "src/librustdoc/clean/mod.rs",
+              "line": 228,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAAsO6M6iEdzK",
+                    "url": "https://github.com/rust-lang/rust/pull/151515#discussion_r2719079626",
+                    "author": {
+                      "__typename": "User",
+                      "login": "fmease"
+                    },
+                    "body": "The point still stands though: `T: Destruct` is meaningless and only `[const] Destruct` and `const Destruct` are meaningful but we intentionally don't render const trait bound modifiers in rustdoc for now to avoid confusing readers of libstd docs on stable.\r\n\r\nTherefore, with my PG-const-traits hat on, I don't agree with this change. The real (temporary) fix would be to drop empty HIR where-clauses (following the `[const] Destruct` removal).\r\n\r\nMoreover, under the current version of your PR, you start rendering `T: Destruct` (no-op bound) in the local case (e.g., `core::mem::drop`) but not in the inlined cross-crate re-export case (e.g., `std::mem::drop`).\r\n\r\nSide note: I'm of the opinion that we should actually render const trait bound modifiers by default for a given crate (that enables CTI) and introduce an internal attribute for core & std to suppress them. [See also this Zulip discussion](https://rust-lang.zulipchat.com/#narrow/channel/266220-t-rustdoc/topic/stable.2Funstable.20mode.20switching.3F/with/562276794).",
+                    "createdAt": "2026-01-22T23:54:33Z",
+                    "publishedAt": "2026-01-22T23:54:36Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": null
+      }
+    }
+  }
+}

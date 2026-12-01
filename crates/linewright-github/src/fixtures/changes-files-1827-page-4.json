@@ -1,0 +1,37 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MzA3"
+          },
+          "nodes": [
+            {
+              "path": "crates/linewright/tests/integration/logs.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/main.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/runs.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/serve_fake.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/session_clone.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/startup.rs"
+            },
+            {
+              "path": "linewright.yaml"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -9,21 +9,23 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
+use super::changes::{
+    self, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, StoreIssue, StorePull,
+    Watched,
+};
 use super::hour_of;
+use super::json::{self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, ThreadJson};
 use super::{
     AnyItem, AttachError, Blob, Categories, IssueRead, NewIssue, NewPull, PeoplesPullRead,
     Property, PushError, PushMode, RecordedItem, RecordedProperties, Resource, Store, holds,
-    read_openings,
 };
 use crate::clock::Clock;
 use crate::domain::{
-    Assignment, BranchIssue, Check, CheckFailure, CheckLog, CheckState, ClosedItem, ClosedKind,
-    ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, Labeling,
-    Linked, Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Opened, Opening,
-    Parent, Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review,
-    ReviewDecision, ReviewState, Scope, Snapshot, SpecChangeIssue, SubIssue, SubIssueState, Thread,
-    TicketBranch, TicketBranchName, Timestamp, Windows, closed_within, closing_references, label,
-    pull_events,
+    Assignment, Check, CheckFailure, CheckLog, CheckState, ClosedItem, ClosingPull, Comment, Filed,
+    Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login,
+    MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Parent, Pull, PullHeld, PullSigns,
+    PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState,
+    SubIssue, SubIssueState, Thread, Timestamp, Windows, closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
 use crate::task::{IssueState, Task, TaskItem, TaskItemKind, TaskPull, TaskPullState};
@@ -69,14 +71,9 @@ struct State {
     next_number: u64,
     issues: BTreeMap<Number, IssueRecord>,
     pulls: BTreeMap<Number, PullRecord>,
-    snapshots_taken: usize,
-    /// The scope the last snapshot taken was given.
-    last_scope: Option<Scope>,
-    /// How many times every branch was listed.
-    branch_listings: usize,
     items_read: usize,
     unreadable: Option<String>,
-    /// Fails the reads of single items, but not snapshots.
+    /// Fails the reads of items, but not those of Linewright's files.
     items_unreadable: Option<String>,
     /// Fails [`Store::record_items`].
     unrecordable: Option<String>,
@@ -247,6 +244,8 @@ struct MergeRecord {
     after: String,
     /// How many commits the pull request held, as GitHub counts them.
     commits: u64,
+    /// Who merged it: `None` for one seeded from a task, which does not say.
+    by: Option<Login>,
 }
 
 #[derive(Clone, Serialize)]
@@ -385,9 +384,6 @@ impl LocalStore {
                 next_number: 1,
                 issues: BTreeMap::new(),
                 pulls: BTreeMap::new(),
-                snapshots_taken: 0,
-                last_scope: None,
-                branch_listings: 0,
                 items_read: 0,
                 unreadable: None,
                 items_unreadable: None,
@@ -612,6 +608,7 @@ impl LocalStore {
                 before,
                 after,
                 commits: 1,
+                by: Some(Login::new(author)),
             }),
             files: files.iter().map(|(path, _)| path.to_string()).collect(),
             ..PullRecord::new(
@@ -691,6 +688,7 @@ impl LocalStore {
             before,
             after,
             commits: commits.trim().parse()?,
+            by: Some(Login::new(by)),
         });
         record.files = files;
         Ok(now)
@@ -1010,7 +1008,7 @@ impl LocalStore {
             .unwrap_or_default()
     }
 
-    pub async fn snapshot_pull(&self, pr: Number) -> Pull {
+    pub async fn pull_read(&self, pr: Number) -> Pull {
         self.pull_view(pr).await.expect("the pull request exists")
     }
 
@@ -1018,30 +1016,16 @@ impl LocalStore {
         self.state().pulls.keys().copied().collect()
     }
 
-    pub fn snapshots_taken(&self) -> usize {
-        self.state().snapshots_taken
-    }
-
-    /// The scope the last snapshot taken was given.
-    pub fn last_scope(&self) -> Option<Scope> {
-        self.state().last_scope.clone()
-    }
-
-    /// How many times every branch was listed.
-    pub fn branch_listings(&self) -> usize {
-        self.state().branch_listings
-    }
-
     pub fn items_read(&self) -> usize {
         self.state().items_read
     }
 
-    /// Fails snapshots and the reads of Linewright's files, saying `reason`.
+    /// Fails the reads of items and of Linewright's files, saying `reason`.
     pub fn fail_reads(&self, reason: &str) {
         self.state().unreadable = Some(reason.into());
     }
 
-    /// Fails the reads of single items, while snapshots go on.
+    /// Fails the reads of items, while the reads of Linewright's files go on.
     pub fn fail_item_reads(&self, reason: &str) {
         self.state().items_unreadable = Some(reason.into());
     }
@@ -1125,74 +1109,6 @@ impl LocalStore {
                 pull.updated_at = now;
             }
         }
-    }
-
-    /// Those of `names` that the repository has and Linewright pushed, each
-    /// with its issue, and those of `names` it does not have.
-    async fn ticket_branches(
-        &self,
-        names: &BTreeSet<TicketBranchName>,
-    ) -> Result<(Vec<TicketBranch>, BTreeSet<TicketBranchName>)> {
-        let heads = self.heads().await?;
-        let gone = names
-            .iter()
-            .filter(|name| !heads.contains_key(name.as_str()))
-            .cloned()
-            .collect();
-        let pushed = self.pushed_of(&heads);
-        let state = self.state();
-        let branches = pushed
-            .into_iter()
-            .filter(|branch| names.contains(branch))
-            .filter_map(|branch| {
-                let record = state.issues.get(&branch.issue())?;
-                let open_pull_from_branch = state
-                    .pulls
-                    .values()
-                    .any(|p| p.is_open() && p.head_ref == branch.as_str());
-                Some(TicketBranch {
-                    name: branch,
-                    issue: if record.is_open() {
-                        BranchIssue::Held
-                    } else {
-                        BranchIssue::Read(Box::new(state.issue_view(record)))
-                    },
-                    open_pull_from_branch,
-                })
-            })
-            .collect();
-        Ok((branches, gone))
-    }
-
-    /// Each branch of the repository, with who committed its head.
-    async fn heads(&self) -> Result<BTreeMap<String, String>> {
-        let heads = git::git(
-            &self.repository(),
-            &[
-                "for-each-ref",
-                "--format=%(refname:lstrip=2)%09%(committername)",
-                "refs/heads",
-            ],
-        )
-        .await?;
-        Ok(heads
-            .lines()
-            .filter_map(|line| {
-                let (name, committer) = line.split_once('\t')?;
-                Some((name.to_string(), committer.to_string()))
-            })
-            .collect())
-    }
-
-    /// Each of `heads` Linewright pushed for a ticket: named for one, its
-    /// head committed by Linewright.
-    fn pushed_of(&self, heads: &BTreeMap<String, String>) -> Vec<TicketBranchName> {
-        let state = self.state();
-        heads
-            .iter()
-            .filter(|(_, committer)| *committer == state.linewright.as_str())
-            .filter_map(|(name, _)| TicketBranchName::parse(name))
-            .collect()
     }
 
     async fn pull_view(&self, number: Number) -> Result<Pull> {
@@ -1287,6 +1203,108 @@ impl LocalStore {
         })
     }
 
+    /// Pull request #`number` as [`Store::changes`] reads it.
+    async fn store_pull(&self, number: Number) -> Result<StorePull> {
+        let pull = self.pull_view(number).await?;
+        let (url, merged_by, files, merge_state_pending) = {
+            let state = self.state();
+            let record = state.pull(number)?;
+            (
+                state.item_url(ItemKind::PullRequest, number),
+                record.merge.as_ref().and_then(|merge| merge.by.clone()),
+                record.files.clone(),
+                record.merge_state_pending,
+            )
+        };
+        let draft = matches!(pull.state, PullState::Open { draft: true });
+        let (mergeable, merge_state) = match (&pull.mergeability, draft) {
+            (Mergeability::Conflicting, _) => (Mergeable::Conflicting, MergeState::Dirty),
+            (Mergeability::Unknown, _) if merge_state_pending => {
+                (Mergeable::Unknown, MergeState::Unknown)
+            }
+            (Mergeability::Unknown, true) => (Mergeable::Mergeable, MergeState::Draft),
+            (Mergeability::Unknown, false) => (Mergeable::Unknown, MergeState::Unknown),
+            (Mergeability::Behind, _) => (Mergeable::Mergeable, MergeState::Behind),
+            (Mergeability::Blocked { .. }, _) => (Mergeable::Mergeable, MergeState::Blocked),
+            (Mergeability::Clean, _) => (Mergeable::Mergeable, MergeState::Clean),
+        };
+        let comment = |id: String, c: &Comment| comment_json(&url, id, c);
+        let comments = issue_comments(&url, number, &pull.comments);
+        let reviews = pull
+            .reviews
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                Some(ReviewJson {
+                    id: format!("PRR_{}-{}", number.0, i + 1),
+                    author: r.author.clone(),
+                    state: match r.state {
+                        ReviewState::Approved => json::ReviewState::Approved,
+                        ReviewState::ChangesRequested => json::ReviewState::ChangesRequested,
+                        ReviewState::Commented => json::ReviewState::Commented,
+                        ReviewState::Dismissed => return None,
+                    },
+                    body: r.body.clone(),
+                    created_at: r.submitted_at,
+                })
+            })
+            .collect();
+        let threads = pull
+            .threads
+            .iter()
+            .filter(|t| !t.resolved)
+            .filter_map(|t| {
+                let thread_comments = t
+                    .comments
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| comment(format!("PRRC_{}-{}", t.id, i + 1), c))
+                    .collect();
+                Some(ThreadJson {
+                    id: t.id.clone(),
+                    path: t.path.clone(),
+                    line: None,
+                    outdated: false,
+                    comments: NonEmpty::from_vec(thread_comments)?,
+                })
+            })
+            .collect();
+        let merged = match pull.state {
+            PullState::Merged { at } => Some(changes::Merged {
+                at,
+                by: merged_by,
+                paths: files,
+            }),
+            PullState::Open { .. } | PullState::Closed { .. } => None,
+        };
+        Ok(StorePull {
+            json: PullJson {
+                number,
+                url,
+                state: match pull.state {
+                    PullState::Open { .. } => json::PullState::Open,
+                    PullState::Merged { .. } => json::PullState::Merged,
+                    PullState::Closed { .. } => json::PullState::Closed,
+                },
+                is_draft: draft,
+                title: pull.title,
+                body: pull.body,
+                author: pull.author,
+                head: pull.head_ref,
+                base: pull.base_ref,
+                comments,
+                reviews,
+                threads,
+            },
+            created_at: pull.created_at,
+            updated_at: pull.updated_at,
+            merged,
+            mergeable,
+            merge_state,
+            checks: pull.checks,
+        })
+    }
+
     /// How `head` merges into the default branch by git alone: `Behind`
     /// wherever it is behind, whatever the branch rules require.
     /// `up_to_date` says whether `head` contains the default branch.
@@ -1330,6 +1348,27 @@ impl LocalStore {
                 Replayed::Conflict => Rebaseability::NotRebaseable,
             },
         )
+    }
+}
+
+/// `comments`, those of the item #`number` at `url`, each with an ID of its
+/// own.
+fn issue_comments(url: &str, number: Number, comments: &[Comment]) -> Vec<CommentJson> {
+    comments
+        .iter()
+        .enumerate()
+        .map(|(i, c)| comment_json(url, format!("IC_{}-{}", number.0, i + 1), c))
+        .collect()
+}
+
+/// `comment`, on the item at `url`, with the ID `id`.
+fn comment_json(url: &str, id: String, comment: &Comment) -> CommentJson {
+    CommentJson {
+        url: format!("{url}#issuecomment-{id}"),
+        id,
+        author: comment.author.clone(),
+        body: comment.body.clone(),
+        created_at: comment.created_at,
     }
 }
 
@@ -1441,6 +1480,7 @@ impl State {
                             before: merge.before.to_string(),
                             after: merge.after.to_string(),
                             commits: merge.commits,
+                            by: None,
                         }),
                         files: merge.map(|merge| merge.files.clone()).unwrap_or_default(),
                         ..PullRecord::new(
@@ -1527,6 +1567,66 @@ impl State {
             .collect()
     }
 
+    /// The address of #`number`, of `kind`, on GitHub.
+    fn item_url(&self, kind: ItemKind, number: Number) -> String {
+        let path = match kind {
+            ItemKind::Issue => "issues",
+            ItemKind::PullRequest => "pull",
+        };
+        format!("https://github.com/{}/{path}/{}", self.repo, number.0)
+    }
+
+    /// The issue `record` as [`Store::changes`] reads it.
+    fn store_issue(&self, record: &IssueRecord) -> StoreIssue {
+        let issue = self.issue_view(record);
+        let url = self.item_url(ItemKind::Issue, issue.number);
+        let timeline = issue
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                IssueEvent::Labeled { label, by, at } => Some(Happened::Labeled {
+                    label: label.clone(),
+                    by: by.clone(),
+                    at: *at,
+                }),
+                IssueEvent::Assignment(Assignment::Assigned {
+                    assignee,
+                    actor,
+                    at,
+                }) => Some(Happened::Assigned {
+                    assignee: assignee.clone(),
+                    by: Some(actor.clone()),
+                    at: *at,
+                }),
+                IssueEvent::Assignment(Assignment::Unassigned { .. })
+                | IssueEvent::Unlabeled { .. }
+                | IssueEvent::Reopened { .. }
+                | IssueEvent::Commented { .. } => None,
+            })
+            .collect();
+        StoreIssue {
+            json: IssueJson {
+                number: issue.number,
+                url: url.clone(),
+                state: if issue.open {
+                    json::IssueState::Open
+                } else {
+                    json::IssueState::Closed
+                },
+                title: issue.title,
+                body: issue.body,
+                author: issue.author,
+                labels: issue.labels,
+                parent: issue.parent.map(|p| p.number),
+                comments: issue_comments(&url, issue.number, &issue.comments),
+            },
+            created_at: issue.created_at,
+            updated_at: issue.updated_at,
+            assignees: issue.assignees,
+            timeline,
+        }
+    }
+
     fn issue_view(&self, record: &IssueRecord) -> Issue {
         let issue = &record.issue;
         Issue {
@@ -1602,28 +1702,6 @@ impl State {
             .filter(|issue| self.filed(issue).and_then(Filed::spec_change) == Some(spec_change))
             .map(|issue| issue.number)
             .collect()
-    }
-
-    /// Who opened #`number`, and what for, as GitHub's store reads it.
-    fn opening(&self, number: Number) -> Option<Opening> {
-        let linewright = &self.linewright;
-        if let Some(record) = self.issues.get(&number) {
-            let issue = self.issue_view(record);
-            let opened = Opened::Issue {
-                parent: issue.parent,
-                filed: issue.filed,
-            };
-            return Some(Opening::new(number, issue.author, opened, linewright));
-        }
-        let record = self.pulls.get(&number)?;
-        let closes = closing_references(&record.body);
-        let opened = Opened::Pull { closes: &closes };
-        Some(Opening::new(
-            number,
-            record.author.clone(),
-            opened,
-            linewright,
-        ))
     }
 
     /// #`number` as GitHub's REST API gives it, as far as the store
@@ -2075,30 +2153,6 @@ impl PullRecord {
         }
     }
 
-    /// The pull request as the snapshot holds it among its closed items:
-    /// `None` unless `linewright` worked it and it closed without merging.
-    fn closed_unmerged(&self, linewright: &Login) -> Option<ClosedItem> {
-        let PullState::Closed { at } = self.state else {
-            return None;
-        };
-        let events = self.events();
-        self.signs(&events)
-            .worked_by(linewright)
-            .then(|| ClosedItem {
-                number: self.number,
-                title: self.title.clone(),
-                closed_at: at,
-                updated_at: self.updated_at,
-                kind: ClosedKind::Pull {
-                    closes: closing_references(&self.body),
-                    author: Some(self.author.clone()),
-                    assignees: self.assignees.clone(),
-                    review_requests: self.requested_reviewers.clone(),
-                    reviewers: self.reviewers(),
-                },
-            })
-    }
-
     /// What tells whether Linewright worked it, or it asks for its work,
     /// with `events` its [`PullRecord::events`].
     fn signs<'a>(&'a self, events: &'a [IssueEvent]) -> PullSigns<'a> {
@@ -2327,105 +2381,65 @@ impl Store for LocalStore {
         Ok(self.state().label(name).is_some())
     }
 
-    async fn snapshot(&self, windows: Windows, scope: &Scope) -> Result<Snapshot> {
+    async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.readable()?;
-        let (default_branch, issues, closed, spec_change_issues, linewright, pulls) = {
-            let mut state = self.state();
-            state.snapshots_taken += 1;
-            state.last_scope = Some(scope.clone());
-            let issues: Vec<Issue> = state
+        let (issues, pulls, attempts) = {
+            let state = self.state();
+            let changed = |updated_at: Timestamp| since.is_some_and(|since| updated_at >= since.0);
+            let issues: Vec<Number> = state
                 .issues
                 .values()
-                .filter(|r| r.is_open())
-                .map(|r| state.issue_view(r))
+                .filter(|r| changed(r.issue.updated_at))
+                .map(|r| r.issue.number)
                 .collect();
-            let closed_issues = state.issues.values().filter_map(|r| state.closed_issue(r));
-            let closed_pulls = state
+            let pulls: Vec<Number> = state
                 .pulls
                 .values()
-                .filter_map(|p| p.closed_unmerged(&state.linewright));
-            let closed = closed_within(closed_issues.chain(closed_pulls), windows);
-            let spec_change_issues: Vec<SpecChangeIssue> = state
-                .issues
-                .values()
-                .map(|record| &record.issue)
-                .filter(|issue| issue.created_at >= windows.lookback_opened())
-                .filter_map(|issue| {
-                    Some(SpecChangeIssue {
-                        number: issue.number,
-                        spec_change: state.filed(issue)?.spec_change()?,
-                    })
+                .filter(|p| {
+                    changed(p.updated_at)
+                        || watched.pulls.contains(&p.number)
+                        || p.author == state.linewright && matches!(p.state, PullState::Open { .. })
                 })
+                .map(|p| p.number)
                 .collect();
-            let pulls: Vec<(Number, Option<PullHeld>)> = state
-                .pulls
+            let attempts = state
+                .attempts
                 .values()
-                .map(|p| (p.number, state.pull_held(p)))
+                .filter(|a| changed(a.completed_at))
+                .cloned()
                 .collect();
-            (
-                state.default_branch.clone(),
-                issues,
-                closed,
-                spec_change_issues,
-                state.linewright.clone(),
-                pulls,
-            )
+            (issues, pulls, attempts)
         };
-        let (ticket_branches, gone_branches) = self.ticket_branches(&scope.branches).await?;
-        let mut snapshot = Snapshot {
-            default_branch: default_branch.clone(),
-            issues,
-            pulls: vec![],
-            peoples_pulls: vec![],
-            merged: vec![],
-            closed,
-            ticket_branches,
-            gone_branches,
-            spec_change_issues,
-            openings: vec![],
+        let mut items = vec![];
+        for number in issues {
+            self.read_item()?;
+            let state = self.state();
+            items.push(ItemRead::Issue(Box::new(
+                state.store_issue(&state.issues[&number]),
+            )));
+        }
+        for number in pulls {
+            self.read_item()?;
+            items.push(ItemRead::Pull(Box::new(self.store_pull(number).await?)));
+        }
+        Ok(Changes { items, attempts })
+    }
+
+    async fn item(&self, number: Number) -> Result<Option<ItemRead>> {
+        self.read_item()?;
+        let is_pull = {
+            let state = self.state();
+            if let Some(record) = state.issues.get(&number) {
+                return Ok(Some(ItemRead::Issue(Box::new(state.store_issue(record)))));
+            }
+            state.pulls.contains_key(&number)
         };
-        for (number, held) in pulls {
-            if let Some(merged) = self.merged_pull(number, windows).await? {
-                snapshot.merged.push(merged);
-            }
-            match held {
-                Some(PullHeld::Peoples) => {
-                    snapshot.peoples_pulls.push(self.pull_view(number).await?);
-                }
-                Some(PullHeld::Linewrights) => {
-                    snapshot.pulls.push(self.pull_view(number).await?);
-                }
-                None => {}
-            }
+        if !is_pull {
+            return Ok(None);
         }
-        {
-            let state = self.state();
-            for number in snapshot.unheld_closed_tickets(&linewright) {
-                if let Some(ticket) = state
-                    .issues
-                    .get(&number)
-                    .and_then(|r| state.closed_issue(r))
-                {
-                    snapshot.put_closed(ticket);
-                }
-            }
-            for number in snapshot.unheld_closing_pulls(&linewright) {
-                if let Some(pull) = state
-                    .pulls
-                    .get(&number)
-                    .and_then(|p| p.closed_unmerged(&linewright))
-                {
-                    snapshot.put_closed(pull);
-                }
-            }
-        }
-        read_openings(&mut snapshot, &linewright, |unread| {
-            let state = self.state();
-            let read = unread.iter().filter_map(|&number| state.opening(number));
-            std::future::ready(Ok(read.collect()))
-        })
-        .await?;
-        Ok(snapshot)
+        Ok(Some(ItemRead::Pull(Box::new(
+            self.store_pull(number).await?,
+        ))))
     }
 
     async fn issue(&self, number: Number) -> Result<IssueRead> {

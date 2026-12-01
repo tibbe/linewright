@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use linewright_core::domain::{
-    Assignment, IssueCloseReason, IssueEvent, Login, MergeMethod, PullState, ReviewState, Scope,
-    Windows, label,
+    Assignment, IssueCloseReason, IssueEvent, Login, MergeMethod, PullState, ReviewState, label,
 };
 use linewright_core::git::CommitId;
 use linewright_core::store::local::LocalStore;
@@ -193,7 +192,7 @@ async fn each_write_leaves_one_numbered_entry_in_call_order_and_reaches_the_stor
         .unwrap();
     journal.resolve_thread(pr, &thread).await.unwrap();
     journal.mark_ready(pr).await.unwrap();
-    let before_merging = store.snapshot_pull(pr).await;
+    let before_merging = store.pull_read(pr).await;
     journal.merge(pr, &head, MergeMethod::Squash).await.unwrap();
     journal.delete_branch("gadgets").await.unwrap();
     journal.close_pull(old).await.unwrap();
@@ -418,10 +417,7 @@ async fn reads_are_answered_by_the_store_and_leave_no_entry() {
 
     let read = journal.issue(issue).await.unwrap();
     let any = journal.any_item(issue).await.unwrap();
-    let snapshot = journal
-        .snapshot(Windows::EVER, &Scope::default())
-        .await
-        .unwrap();
+    let item = journal.item(issue).await.unwrap();
     let labels = journal.labels().await.unwrap();
     let settings = journal.settings().await.unwrap();
     let properties = journal.record_properties().await.unwrap();
@@ -430,13 +426,7 @@ async fn reads_are_answered_by_the_store_and_leave_no_entry() {
 
     assert_eq!(read, Store::issue(&**store, issue).await.unwrap());
     assert_eq!(any, store.any_item(issue).await.unwrap());
-    assert_eq!(
-        snapshot,
-        store
-            .snapshot(Windows::EVER, &Scope::default())
-            .await
-            .unwrap()
-    );
+    assert_eq!(item, store.item(issue).await.unwrap());
     assert_eq!(labels, store.labels().await.unwrap());
     assert_eq!(settings, store.settings().await.unwrap());
     assert_eq!(properties, store.record_properties().await.unwrap());

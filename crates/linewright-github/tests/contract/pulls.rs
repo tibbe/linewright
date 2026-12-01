@@ -3,8 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{
-    Assignment, ClosedKind, IssueCloseReason, Mergeability, Number, Pull, PullState, Rebaseability,
-    Scope, Thread,
+    Assignment, Mergeability, Number, Pull, PullState, Rebaseability, Thread,
 };
 use linewright_core::store::{AnyItem, IssueRead, NewPull, PeoplesPullRead, PushMode};
 
@@ -13,15 +12,12 @@ use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
 
 contracts![
     an_opened_pull_request_is_a_draft_of_linewrights_into_the_default_branch,
-    a_snapshot_holds_an_open_pull_request_of_linewrights,
     a_pull_request_marked_ready_is_no_longer_a_draft,
     a_draft_reads_with_whether_it_merges_unknown,
     a_closed_pull_request_reads_back_closed_unmerged,
-    a_snapshot_holds_linewrights_pull_request_closed_unmerged_as_closing_its_closed_ticket,
     a_pull_request_lists_the_issues_it_closes,
     a_push_to_a_pull_requests_branch_is_listed_with_who_pushed_it,
-    a_pull_request_read_again_lists_its_assignments_as_a_snapshot_does,
-    a_snapshot_holds_who_a_review_is_requested_of_and_who_is_assigned_open_and_closed_unmerged,
+    a_pull_request_read_again_lists_its_assignments,
     opening_a_pull_request_from_a_missing_branch_is_refused,
     no_pull_request_is_read_for_a_number_the_store_lacks,
     linewright_assigning_and_unassigning_the_owner_lists_both_by_linewright_when,
@@ -129,29 +125,6 @@ async fn an_opened_pull_request_is_a_draft_of_linewrights_into_the_default_branc
     }
 }
 
-async fn a_snapshot_holds_an_open_pull_request_of_linewrights(sandbox: Sandbox) -> Result<()> {
-    let Opened { branch, pr } = opened(&sandbox, "snapshot-pull").await?;
-
-    at(&sandbox, pr, &branch.head).await?;
-    sandbox
-        .eventually(async || {
-            let read = sandbox.store().pull(pr).await?;
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            ensure!(
-                snapshot.peoples_pulls.iter().all(|p| p.number != pr),
-                "the snapshot holds {pr} among the people's"
-            );
-            match snapshot.pull(pr) {
-                Some(pull) => equal("the pull request", &worked_out(pull), &worked_out(&read)),
-                None => bail!("the snapshot does not hold {pr}"),
-            }
-        })
-        .await
-}
-
 async fn a_draft_reads_with_whether_it_merges_unknown(sandbox: Sandbox) -> Result<()> {
     let Opened { pr, .. } = opened(&sandbox, "draft-merge-state").await?;
 
@@ -203,49 +176,6 @@ async fn a_closed_pull_request_reads_back_closed_unmerged(sandbox: Sandbox) -> R
                 Some(AnyItem::Pull(any)) => equal("any item", &any.state, &pull.state),
                 other => bail!("any item is {other:?}"),
             }
-        })
-        .await
-}
-
-async fn a_snapshot_holds_linewrights_pull_request_closed_unmerged_as_closing_its_closed_ticket(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let (issue, Opened { pr, .. }) = sandbox.open_pull_closing_an_issue("closes-ticket").await?;
-    sandbox.linked(pr, issue).await?;
-
-    sandbox.store().close_pull(pr).await?;
-    sandbox
-        .store()
-        .close_issue(issue, IssueCloseReason::Completed)
-        .await?;
-
-    let linewright = sandbox.store().identity().await?.login;
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            ensure!(
-                snapshot.closed.iter().any(|item| item.number == issue),
-                "the snapshot does not hold {issue} closed"
-            );
-            let closed = snapshot
-                .closed
-                .iter()
-                .find(|item| item.number == pr)
-                .with_context(|| format!("the snapshot does not hold {pr} closed"))?;
-            equal(
-                "the closed pull request",
-                &closed.kind,
-                &ClosedKind::Pull {
-                    closes: vec![issue],
-                    author: Some(linewright.clone()),
-                    assignees: vec![],
-                    review_requests: vec![],
-                    reviewers: vec![],
-                },
-            )
         })
         .await
 }
@@ -311,9 +241,7 @@ async fn a_push_to_a_pull_requests_branch_is_listed_with_who_pushed_it(
         .await
 }
 
-async fn a_pull_request_read_again_lists_its_assignments_as_a_snapshot_does(
-    sandbox: Sandbox,
-) -> Result<()> {
+async fn a_pull_request_read_again_lists_its_assignments(sandbox: Sandbox) -> Result<()> {
     let Opened { pr, .. } = opened(&sandbox, "assigned").await?;
     sandbox.store().assign(pr).await?;
     sandbox.store().unassign(pr).await?;
@@ -346,71 +274,6 @@ async fn a_pull_request_read_again_lists_its_assignments_as_a_snapshot_does(
                 "the assignments",
                 &changes,
                 &vec![(true, by.0, by.1), (false, by.0, by.1), (true, by.0, by.1)],
-            )?;
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            match snapshot.pull(pr) {
-                Some(pull) => equal("the pull request", &worked_out(pull), &worked_out(&read)),
-                None => bail!("the snapshot does not hold {pr}"),
-            }
-        })
-        .await
-}
-
-async fn a_snapshot_holds_who_a_review_is_requested_of_and_who_is_assigned_open_and_closed_unmerged(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let Opened { pr, .. } = opened(&sandbox, "review-requested").await?;
-    let reviewer = sandbox.reviewer();
-
-    sandbox
-        .store()
-        .request_review(pr, std::slice::from_ref(&reviewer))
-        .await?;
-    sandbox.store().assign(pr).await?;
-
-    let linewright = sandbox.store().identity().await?.login;
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            let pull = snapshot
-                .pull(pr)
-                .with_context(|| format!("the snapshot does not hold {pr}"))?;
-            equal(
-                "the reviews requested",
-                &pull.review_requests,
-                &vec![reviewer.clone()],
-            )?;
-            equal("the assignees", &pull.assignees, &vec![linewright.clone()])
-        })
-        .await?;
-    sandbox.store().close_pull(pr).await?;
-    sandbox
-        .eventually(async || {
-            let snapshot = sandbox
-                .store()
-                .snapshot(recent(), &Scope::default())
-                .await?;
-            let closed = snapshot
-                .closed
-                .iter()
-                .find(|item| item.number == pr)
-                .with_context(|| format!("the snapshot does not hold {pr} closed"))?;
-            equal(
-                "the closed pull request",
-                &closed.kind,
-                &ClosedKind::Pull {
-                    closes: vec![],
-                    author: Some(linewright.clone()),
-                    assignees: vec![linewright.clone()],
-                    review_requests: vec![reviewer.clone()],
-                    reviewers: vec![],
-                },
             )
         })
         .await

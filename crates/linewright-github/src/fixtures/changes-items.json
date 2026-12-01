@@ -1,0 +1,2160 @@
+{
+  "data": {
+    "repository": {
+      "i1804": {
+        "__typename": "PullRequest",
+        "number": 1804,
+        "url": "https://github.com/tibbe/linewright/pull/1804",
+        "state": "OPEN",
+        "isDraft": false,
+        "title": "Add the pipeline that a repository starts from",
+        "body": "## Summary\n\nThe pipeline that a repository copies to start, laid out as a repository\nholds it.\n\n```text\nexamples/default/\n\u251c\u2500\u2500 .linewright/\n\u2502   \u251c\u2500\u2500 pipeline.yaml      # a worker per stage; labels start the work\n\u2502   \u251c\u2500\u2500 prompts/           # triage, design, implement, fix-ci, rework, update\n\u2502   \u2514\u2500\u2500 results/           # their result schemas, draft-07\n\u2514\u2500\u2500 .claude/skills/        # the skills the stages call\n```\n\n```text\non needs-triage      \u2192 triage \u2192 design \u2192 implement \u2192 checks \u21c4 fix-checks (2 rounds)\non ready-for-agent   \u2192 design \u2192 implement, or tickets that go to implement\non a merged spec change \u2192 design\non feedback          \u2192 rework \u2192 checks\non a conflict        \u2192 update \u2192 checks\n```\n\n- The skills say what their work is and nothing about where they run. The\n  prompts say what Linewright does with a result.\n- The prompts bring a branch up to date by the merge method that `{{facts}}`\n  gives: a rebase for merge or rebase, and a merge of the default branch for\n  squash, which keeps the commits that were reviewed.\n\n## Evidence\n\n- `scripts/check markdown comments spec` passes.\n- Each result schema validates as a draft-07 JSON Schema.\n\n## Merge Danger\n\n**Door:** two-way\n\nTo merge once Linewright runs a repository's pipeline: until then, nothing\nreads these files.\n\n**Blast Radius:** none\n\nA repository takes the files only by copying them.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+        "createdAt": "2026-12-01T11:16:20Z",
+        "updatedAt": "2026-12-01T11:16:20Z",
+        "headRefName": "default-pipeline",
+        "baseRefName": "main",
+        "mergedAt": null,
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe"
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Mjg"
+          },
+          "nodes": [
+            {
+              "path": ".rumdl.toml"
+            },
+            {
+              "path": "examples/default/.claude/skills/LICENSE"
+            },
+            {
+              "path": "examples/default/.claude/skills/code-review/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/implement/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/pr/CREDITS.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/pr/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/prototype/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/software-design/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/software-design/references/benchmark.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/software-design/references/external-behavior.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/tdd/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/tdd/mocking.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/tdd/tests.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/to-tickets/SKILL.md"
+            },
+            {
+              "path": "examples/default/.claude/skills/triage/SKILL.md"
+            },
+            {
+              "path": "examples/default/.linewright/pipeline.yaml"
+            },
+            {
+              "path": "examples/default/.linewright/prompts/design.md"
+            },
+            {
+              "path": "examples/default/.linewright/prompts/fix-ci.md"
+            },
+            {
+              "path": "examples/default/.linewright/prompts/implement.md"
+            },
+            {
+              "path": "examples/default/.linewright/prompts/rework.md"
+            },
+            {
+              "path": "examples/default/.linewright/prompts/triage.md"
+            },
+            {
+              "path": "examples/default/.linewright/prompts/update.md"
+            },
+            {
+              "path": "examples/default/.linewright/results/common.schema.json"
+            },
+            {
+              "path": "examples/default/.linewright/results/design.schema.json"
+            },
+            {
+              "path": "examples/default/.linewright/results/implement.schema.json"
+            },
+            {
+              "path": "examples/default/.linewright/results/pull-request.schema.json"
+            },
+            {
+              "path": "examples/default/.linewright/results/spec-change.schema.json"
+            },
+            {
+              "path": "examples/default/.linewright/results/triage.schema.json"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": []
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i1805": {
+        "__typename": "Issue",
+        "number": 1805,
+        "url": "https://github.com/tibbe/linewright/issues/1805",
+        "state": "OPEN",
+        "title": "Spec change: Define the pipeline in the repository's own file",
+        "body": "Opened for the spec change in #1803.\n",
+        "createdAt": "2026-12-01T11:19:26Z",
+        "updatedAt": "2026-12-01T12:33:30Z",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "linewright:designed"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": []
+        },
+        "parent": null,
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABs8leUw",
+              "url": "https://github.com/tibbe/linewright/issues/1805#issuecomment-7311285843",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "## Prior art\n\n### How are a run's state and progress kept, so that a restart loses no run, a failed run resumes at its failed stage, and the decide step stays pure?\n\n#### Context and Problem Statement\n\nA run walks the repository's pipeline over hours or days: agent stages, waits for checks, loops. It must survive restarts, be resumable by a person at the stage where it failed, and be decided by a pure function of the store, the record, the pipeline and the clock.\n\n#### Decision Drivers\n\n* Runs in the one Rust program, with its state in the one SQLite database (must-have)\n* A restart loses no run: a waiting run keeps waiting, a working run restarts its stage (must-have)\n* A failed run resumes at its failed stage without repeating earlier stages (must-have)\n* The decide step is a pure function of snapshot, record, pipeline and clock (must-have)\n* The record answers by query each run's stage, outcome and stages gone through (High)\n* A waiting run holds no task or slot (High)\n* A new release reads the runs an earlier one left in flight (Medium)\n* Few writes per stage (Low)\n\n#### Considered Options\n\n* Current-state rows with an action journal\n* Event-sourced run log\n* Replay-based durable execution (duroxide)\n* Job queue with workflow combinators (apalis)\n* External durable-execution server (Temporal, Restate)\n\n#### Decision Outcome\n\nChosen option: \"Current-state rows with an action journal\", because it alone meets every must-have and is best on querying and release compatibility. Follows the consensus.\n\n#### Pros and Cons of the Options\n\n##### Current-state rows with an action journal\n\nEach run is a row with the stage it is at and its outcome, with a row per stage it went through and a row per action of an outcome, recorded before and after the write; a pure `decide` returns what to do and a shell does it. Taken by Conductor, Argo Workflows and DBOS (state rows), and in Rust by the sans-IO pattern of Firezone, rustls and quinn.\n\nworks. Ran kills (between push and PR, between the PR write and its record, mid-agent) with restarts, a deadline, a resume, loop exhaustion, and 1000 runs waiting through a kill, against fake GitHub/CI/agent, 3 times, at 1\u20131000 runs: one SQLite file; restart finished remaining actions, none twice, re-ran the interrupted stage; resume re-entered `checks` only; `decide` pure; two plain SELECTs answer stage and history (all runs 1.0 ms); waiting runs held 0 tasks, 0/8 slots; ALTER TABLE carried in-flight rows; 11 statements/run.\n\n* Good, because runs can be queried and repaired with SQL, and the code \"only determines what should happen\" (DBOS, Firezone)\n\n##### Event-sourced run log\n\nEach run is a log of events in SQLite, folded into its state by a pure `evolve`; `decide` returns events. Taken by cqrs-es and the decider pattern (fmodel-rust).\n\nworks, with SQL re-deriving state. Ran A1's scenarios and fakes, 3 times, at 1\u20131000 runs: one SQLite file; restart finished remaining actions, none twice, re-ran the interrupted stage; resume re-entered `checks` only; decide/evolve pure; stage and history need window functions, JSON and a CASE repeating evolve (all runs 5.8 vs 1.0 ms); waiting runs held 0 tasks, 0/8 slots; a changed event shape failed 2000/9000 stored events until upcast; 7 inserts/run; built by hand: cqrs-es's sqlite-es needs sqlx 0.8.\n\n* Good, because the log is the record and suits replay\n* Neutral, because it is the same on one database, restarts (none twice), resuming (`checks` only) and a pure decide step (prototype)\n* Bad, because it is worse on querying: stage and history need window functions, JSON and a CASE that repeats `evolve`, 5.8 ms against 1.0 (prototype)\n* Neutral, because it is the same on waits: 0 tasks, 0/8 slots (prototype)\n* Bad, because it is worse on release compatibility: a changed event shape failed 2000 of 9000 stored events until upcast (prototype)\n* Good, because it is better on writes: 7 inserts a run against 11 statements (prototype)\n\n##### Replay-based durable execution (duroxide)\n\nOrchestrations are deterministic code that the library replays from its recorded history after a restart, in-process on tokio with a SQLite provider. Taken by Temporal, Cadence, Restate and Inngest, and in Rust by Microsoft's duroxide.\n\nworks, with failures parked in code, every orchestration version kept, no sqlx migrator in its file. Ran toy pipeline against fakes, 24 runs under 114 kill -9s plus fixed aborts, 4 code changes, 3 library versions, at 1,000 waiting runs: writes repeat only on abort-after-write; stages restart after 30 s lock; waits hold no task or slot; deadline fails; engine-Failed runs (nondeterminism, poison, cancel) unresumable; state queryable only via our status JSON; decide pure; ~16 rows per stage.\n\n* Good, because workers stay stateless and the recorded history is the authority, with retries and durable timers built in (Temporal, duroxide)\n* Bad, because it fails the must-have that a failed run resumes at its failed stage: a run the engine itself fails (nondeterminism, poison, cancel) cannot be resumed (prototype)\n* Bad, because it is worse on the one database: its tables sit outside the schema that a release migrates (prototype)\n* Bad, because it is worse on restarts: a write repeats when the process aborts after it, and a stage waits 30 s for its lock (prototype)\n* Neutral, because it is the same on a pure decide step and on waits (prototype)\n* Bad, because it is worse on querying: a run's state is readable only through status JSON that the code writes itself (prototype)\n* Bad, because it is worse on release compatibility: every orchestration version must be kept in the code (prototype)\n* Bad, because it is worse on writes: about 16 rows a stage (prototype)\n\n##### Job queue with workflow combinators (apalis)\n\nEach step is a job in an SQLite-backed queue, chained by the workflow combinators. Taken by apalis's adopters, such as Ryot and the OpenZeppelin Relayer.\n\ndoesn't work. Ran the toy pipeline on SQLite, 100 kill -9s and 4 aborts, 1\u20132 seven-step runs: one DB needs both migrators ignore_missing; no run lost (restart waits 30\u201360 s heartbeat), but un-acked steps re-run, forking 12/60 runs (0/40 with idempotency keys; finished stages still re-ran 2/40); re-push resumes; typed flow (E0308): no pure decide from YAML; SQL sees step indexes; waits hold a slot or spin 95 polls/s; inserted step shifts runs, removed panics; 4 writes/step.\n\n* Good, because it gives retries, middleware and cron on one queue (apalis)\n* Bad, because it fails the must-have of a pure decide step: the flow is typed at compile time, and no pipeline read from YAML can drive it (prototype)\n* Bad, because it fails the must-have that a restart loses no run: un-acked steps re-ran and forked 12 of 60 runs (prototype)\n* Neutral, because it is the same on one database (both migrators ignoring what is missing) and on resuming (a re-push) (prototype)\n* Bad, because it is worse on querying (step indexes only), waits (a slot, or 95 polls a second), release compatibility (an inserted step shifts runs, a removed one panics) and writes (4 a step) (prototype)\n\n##### External durable-execution server (Temporal, Restate)\n\nA separate durable-execution service runs the workflows, with a Rust SDK. Taken by OpenAI's Codex (as Temporal states) and many services on Temporal.\n\nNot prototyped: it needs a service beside Linewright, which the first must-have rules out.\n\n* Good, because it avoids hand-building \"retry loops, state tables\u2026 recovery jobs\" (Temporal)\n* Bad, because it fails the must-have of one program with one SQLite database: it needs a Temporal or Restate service (research)\n* Unknown on the other criteria, because nothing was run\n\n### How is each action done at most once, also across a crash between the write to GitHub and its record?\n\n#### Context and Problem Statement\n\nAfter a restart, Linewright does the actions of an outcome that are left, and none twice. GitHub takes no idempotency key, and a crash can fall between a write and its record.\n\n#### Decision Drivers\n\n* After a restart, the actions left are done and none twice (must-have)\n* Linewright's own comments hold only what belongs to the repository (must-have)\n* Works with GitHub's API, which takes no idempotency key (High)\n* Few API requests per action (Medium)\n\n#### Considered Options\n\n* Natural-key lookup before every write\n* A journal, with a natural-key lookup for the action in doubt\n* At-least-once with an idempotency key or a hidden marker\n* An engine that guarantees exactly once\n\n#### Decision Outcome\n\nChosen option: \"A journal, with a natural-key lookup for the action in doubt\", because it meets every must-have and reads the store only for the one action a crash leaves in doubt. Departs from the consensus, \"Natural-key lookup before every write\", because that one reads the store before every write.\n\n#### Pros and Cons of the Options\n\n##### Natural-key lookup before every write\n\nBefore each write, look for what it would make by a key of its own, such as the open pull request of a branch or an earlier comment, and take it. Taken by peter-evans/create-pull-request (2.9k\u2605), sticky-pull-request-comment (663\u2605) and Copilot's `copilot/` branches.\n\nNot prototyped: it needs writes to GitHub, which this session may not make; the run-state prototype used it for `pr.create` after a kill between the write and its record.\n\n* Good, because GitHub has no idempotency keys, and the store itself then says what is done (create-pull-request)\n\n##### A journal, with a natural-key lookup for the action in doubt\n\nRecord each action before its write and once it is done. After a restart, an action recorded as begun but not done is looked up in the store by its natural key, and done only if the store does not show it. Made from \"Natural-key lookup before every write\" by combining it with recovery points recorded before each external call (brandur's atomic phases, the transactional outbox).\n\nworks, as part of the run-state prototype: a kill between the PR write and its record, then a restart, finished the remaining actions and did none twice.\n\n* Good, because local state committed before the call leaves something to recover from (brandur)\n* Neutral, because it is the same on none twice (the action in doubt is looked up, prototype), on the comments' contents (nothing added) and on GitHub's API (research)\n* Good, because it is better on requests: the store is read only for the action in doubt, not before each write (research)\n\n##### At-least-once with an idempotency key or a hidden marker\n\nRetry each write, made idempotent by a key the service keeps or by a marker hidden in the posted content and found again. Taken by Temporal, Conductor and Stripe (keys), and by sticky comments (markers).\n\nNot prototyped: GitHub takes no idempotency key, and a marker changes what is posted.\n\n* Good, because it is the general answer of the engines: retry, and let the key dedupe (Temporal, Stripe)\n* Bad, because it fails the must-have on comments: a marker in each body is the factory's bookkeeping in the repository's content (research)\n* Neutral, because it is the same on none twice where the marker is found (research)\n* Bad, because it is worse on GitHub's API: GitHub keeps no key, so only the marker variant works (research)\n* Neutral, because it is the same on requests: a lookup for the marker before each write (research)\n\n##### An engine that guarantees exactly once\n\nAn engine that never starts a task twice unless told to retry. Taken by AWS Step Functions Standard and Restate.\n\nNot prototyped: no source promises that a write to an outside service such as GitHub happens exactly once.\n\n* Good, because AWS recommends it for actions that are not idempotent, such as payments\n* Bad, because it fails the must-have of none twice for a write to GitHub: the guarantee covers the engine's own steps, not the outside call (research)\n* Neutral, because it is the same on comments (research)\n* Bad, because it is worse on GitHub's API: it needs the engine in front of every call (research)\n* Unknown on requests, because nothing was run\n\n### How are events derived from GitHub?\n\n#### Context and Problem Statement\n\nEvents start runs: an issue labeled, assigned or commented on, a pull request merged, feedback, a conflict, a workflow run completing. What was there when Linewright first saw the repository starts nothing, an undone change is no event, and what a poll reads must not grow with the repository.\n\n#### Decision Drivers\n\n* First sight starts nothing; an undone change is no event; a change told twice is one event (must-have)\n* What a poll reads grows with what changed and the runs in flight, not with the repository (must-have)\n* A change the store still shows after downtime is an event (must-have)\n* Reaction within one poll interval plus 10 s (High)\n* Few API requests per poll (Medium)\n\n#### Considered Options\n\n* Level-triggered reconciliation\n* Snapshot diff, every item re-read\n* Cursor, then a diff of each item that changed\n* Webhook deliveries as the events\n\n#### Decision Outcome\n\nChosen option: \"Cursor, then a diff of each item that changed\", because it alone meets the must-haves. Departs from the consensus, \"Webhook deliveries as the events\" with polling to reconcile, as GitHub recommends, because deliveries still need a diff to collapse an undone change and a poll to cover downtime and conflicts.\n\n#### Pros and Cons of the Options\n\n##### Webhook deliveries as the events\n\nEach delivery is an event, deduplicated by its delivery ID, with polling to reconcile what was missed. Taken by GitHub's own guidance, Argo Events and the agent products that start on a delivery.\n\ndoesn't work. Ran nothing against GitHub: a webhook, and GitHub's preview per-PR event subscriptions (`gh event listen`, which also carry merge-conflict and check-suite events), each need a write the brief forbids. The recorded timelines show what deliveries would carry: rust#166864 got needs-triage labeled at 11:24:02 and unlabeled at 11:24:21. That is two deliveries, which only C2's diff collapses. Seed, downtime and conflict fall to the polling reconciler, which is C3. Reaction time was not measured.\n\n* Good, because GitHub recommends webhooks over polling, and they arrive at once\n* Bad, because it fails the must-have that an undone change is no event: the label added and removed was two deliveries (prototype)\n* Bad, because it fails the must-have on downtime: GitHub does not redeliver a failed delivery itself (research)\n\n##### Level-triggered reconciliation\n\nCompare the state of each item with what it asks for, at every poll. Taken by Kubernetes controllers and Prow's Tide.\n\ndoesn't work. Ran a level rule (\"label present, no run\") over the recorded 77-item rust-lang/rust seed snapshot, for two polls and a run ending, plus open-label counts: first sight starts a run for every item at the level (66 of 77; repo-wide, 320 open needs-triage issues). The rule fires again once a run ends. Comments, feedback, merges and run completions are changes, not states, so no level holds them without C2's memory. Reads, latency and requests were not measured: must-haves fail first.\n\n* Good, because missed notifications lose no work, and bursts collapse into one pass (Kubernetes)\n* Bad, because it fails the must-have that first sight starts nothing: 66 of 77 items would start a run (prototype)\n* Neutral, because it is the same on downtime (research)\n* Unknown on reads, reaction time and requests, because the must-haves failed first\n\n##### Snapshot diff, every item re-read\n\nRemember what was last seen of each item, seeded on first sight, and diff every item at each poll. Taken by Zapier's polling triggers.\n\ndoesn't work. Ran one full re-read query (labels, assignees, comments, reviews, threads, mergeable) of 100 open PRs against rust-lang/rust, once, at its 1,489 open PRs and 11,177 open issues. It cost 15 GraphQL points per 100 PRs: 225 points a poll for the PRs alone, so 22 polls an hour within the 5,000-point hourly limit. Reads grow with the repository. At 100 items: 1 query, or 1 REST list plus 3 calls per PR (estimated; 304s free). Diff criteria as for C3 (same differ); unaffected by the search index.\n\n* Good, because data from the first poll seeds the memory, so what already exists never triggers (Zapier)\n* Bad, because it fails the must-have on reads: they grow with the repository, 225 points a poll at rust-lang/rust (prototype)\n\n##### Cursor, then a diff of each item that changed\n\nRead the items updated since the last poll, with the comments updated since, diff each against what was last seen, and re-read each poll the pull requests that Linewright opened or that runs wait on. Taken by Dagster sensors (cursor and run key), n8n polling triggers and Kubernetes watches (resource version).\n\nworks, with `issues/comments?since` beside the cursor, and watched PRs and runs re-read each poll. Ran 4 polls of rust-lang/rust (seed, +4 min, +11 min, and +11 min skipping one as downtime) at 1\u201377 changed items plus 15 watched PRs, and 18 edited-recording cases. Seed: 0 events. Undone label: 0. Re-fed: 0. Downtime: the same 13 events. 4 requests, 8\u201310 GraphQL points a poll. The index was \u226432 s stale, but `issues?since`, search and GraphQL missed \u22656 of 1,000 comment updates, for up to 3 weeks.\n\n* Good, because a cursor keeps each poll to what changed, and a key per run starts one run per change (Dagster)\n* Neutral, because it is the same as the deliveries on reaction time once a delivery has Linewright read at once (research)\n* Good, because it is better on the undone change and on first sight: 0 events each (prototype)\n* Good, because it is better on downtime: the same 13 events (prototype)\n* Good, because it is better on requests: 4 a poll, 8\u201310 points (prototype)\n* Bad, because a change can be missed: `since` missed at least 6 of 1,000 comment updates for up to 3 weeks (prototype)\n\n### How is the pipeline file read and checked?\n\n#### Context and Problem Statement\n\n`lw validate`, `status`, `explain` and Server show every problem of a pipeline's files, a line each, in words the spec fixes, by the first row of its table that fits. The file is YAML 1.2, and the result is one typed value.\n\n#### Decision Drivers\n\n* Every problem reported, in the spec's exact words (must-have)\n* YAML 1.2: the key `on` is a string (must-have)\n* One typed value (must-have)\n* A part with a problem does not keep the rest from being checked (High)\n* Little work to add a rule (Medium)\n\n#### Considered Options\n\n* serde into typed structs\n* A JSON Schema of the pipeline, then serde\n* A YAML 1.2 tree, then a hand-written walk\n\n#### Decision Outcome\n\nChosen option: \"A YAML 1.2 tree, then a hand-written walk\", because it alone reports the problems in the spec's words. Departs from the consensus, \"serde into typed structs\", because serde stops at the first problem and words it in its own way.\n\n#### Pros and Cons of the Options\n\n##### serde into typed structs\n\nDerive `Deserialize` for the pipeline's types, with serde_path_to_error for where an error is, then check the typed value. Taken by most Rust programs with a config file, such as Tauri.\n\ndoesn't work. Ran the derived model through four serde parsers against all fixtures, three times, at a four-stage, two-entry pipeline: one problem per run (broken-a took three runs); the unknown key and the missing `next` both read \"data did not match any variant of untagged enum Stage\"; the entry index isn't known inside try_from. Typed value: yes. All-optional + flatten variant: broken-a's three exact lines, without line numbers; broken-b stopped whole at `pr.creat`. Rule: 5 lines.\n\n* Good, because the types are the parser, and a rule is a field\n\n##### A JSON Schema of the pipeline, then serde\n\nCheck the YAML against a JSON Schema of the pipeline, map each error's keyword and pointer to a text, then deserialize. Taken by Apollo Router and gh-aw.\n\nworks, with semantic problems reported only once the schema passes. Ran the schema and a (keyword, pointer)\u2192text map against all fixtures, three times, at the same pipelines: broken-a gave its three exact lines with line:col; broken-b gave five of nine, missing the bad cron, unknown worker, missing stage and cycle; unknown action and bad `pr.create` settings are one oneOf error; the schema accepted bare `pr.create`, serde rejected it. Rule: 4 lines.\n\n* Good, because the schema also serves editors, and errors come with places (Apollo Router)\n* Bad, because it fails the must-have of every problem: broken-b gave five of nine, and an unknown action and bad `pr.create` settings were one `oneOf` error (prototype)\n* Neutral, because it is the same on YAML 1.2, with the same parser (prototype)\n* Bad, because it is worse on one typed value: the schema and serde disagreed on a bare `pr.create` (prototype)\n* Bad, because it is worse on checking the rest: the semantic checks run only once the schema passes (prototype)\n* Good, because it is better on a rule's cost: 4 lines against 5 (prototype)\n\n##### A YAML 1.2 tree, then a hand-written walk\n\nParse the file to a tree of YAML 1.2 nodes, then walk it by hand into the typed value, collecting a problem for each place that does not fit. Taken by actionlint, which checks GitHub Actions files this way.\n\nworks, with the most code (a 281-line walk) and no line numbers for semantic problems. Ran the walk against all fixtures, three times, at the same pipelines: broken-a gave its three exact lines with line:col; broken-b gave eight of nine, missing the cycle through `checks` (left out of the typed value for its own problems); one Action enum for all shapes, bare `pr.create` included; a duplicate key stops the file. Rule: 4 lines.\n\nsaphyr 0.4.1, its tree: works, as D3's tree. Ran it on the same documents, three times, at 4\u201337-line documents: exactly YAML 1.2 core (`on`, `yes`, `no`, `off` are strings, `017` is int 17, `1_000` is a string); every key and node has a line and column; a duplicate key is an error by default, but its text, \"duplicated key in mapping at byte 107 line 8 column 5\", names no key; `allow_duplicate_keys(true)` keeps the last silently; there is no serde, so the typed value is built by hand.\n\n* Good, because each check can say exactly what is wrong, in its own words (actionlint)\n* Good, because it is better on every problem: eight of nine, against one (prototype). The ninth comes in when a stage with its own problems keeps its `then` for the path check\n* Neutral, because it is the same on YAML 1.2, with saphyr (prototype)\n* Neutral, because it is the same on one typed value, with one enum for every shape of action (prototype)\n* Good, because it is better on checking the rest (prototype)\n* Good, because it is better on a rule's cost: 4 lines against 5 (prototype)\n* ~~Bad, because it is the most code, a 281-line walk~~ (struck: counts the size of the change)\n\n### How does a worker's session take its result and go on to its next stage?\n\n#### Context and Problem Statement\n\nA stage's result is a JSON object that matches its schema, and the stages of one worker in a run share one session. The spec has Linewright give the schema to Claude Code through its option for a structured result.\n\n#### Decision Drivers\n\n* The result schema goes to the harness through its structured-result option (must-have)\n* A worker's later stage goes on in the same session (must-have)\n* A schema of several shapes under `oneOf`, each with an `outcome` const, is accepted and enforced (must-have)\n* A later stage of the same worker can have another schema (High)\n* A session goes on in a new clone after a wait, and after a restart (High)\n* Linewright can still send its own reasons back (Medium)\n\n#### Considered Options\n\n* `--json-schema`, and `--resume` for later stages\n* JSON parsed from the final message, with `--resume`\n* A fresh session for each stage\n\n#### Decision Outcome\n\nChosen option: \"`--json-schema`, and `--resume` for later stages\", because it alone meets the must-haves. Follows the consensus.\n\n#### Pros and Cons of the Options\n\n##### `--json-schema`, and `--resume` for later stages\n\nGive each stage's schema with `--json-schema` and read `structured_output`; start a worker's session with `--session-id` and resume it with `--resume` for its later stages. Taken by Claude Code's documentation, claude-code-action and codex-action (`--output-schema`).\n\nworks, with `type: object` at the root and external `$ref`s inlined. Ran the CLI against the fake, 22 runs, 1\u20133 stages each: `oneOf`, consts, `definitions` and `$ref` were accepted and enforced by the CLI. It sends bad results back to the model, ends after 5 bad tries, and gives no result if the model never calls the result tool. An unresolved external `$ref` stops startup. Resumed stages obey only their new schema, from another path, after SIGKILL, and take Linewright's reasons. Not run: whether the real API accepts top-level `oneOf`; it rejected it with a 400 in 2026 reports.\n\n* Good, because the platform enforces the shape and later steps branch on `structured_output` (claude-code-action)\n* Unknown on whether the API takes a top-level `oneOf`: the choice would not change either way, since the other options fail must-haves; it decides only how the harness adapter shapes the schema it hands over\n\n##### JSON parsed from the final message, with `--resume`\n\nAsk the agent to end with a JSON object, and parse it from the final message. Taken by agents without a structured-output option.\n\ndoesn't work: the schema never reaches the harness, and nothing enforces it. Ran one stream-json run against the fake: `result` is the final text exactly as written, with no `structured_output` and no retry. Resume, which E1 shares, was checked in 5 more runs. It needs the session's CLAUDE_CONFIG_DIR or the transcript's path. `--session-id` sets the id up front. Reusing that id without `--resume` silently starts a second conversation, and resume then fails or picks the wrong one. Not run: the real model's final message (no login).\n\n* Good, because it works with any harness\n* Bad, because it fails the must-have of the structured-result option: the schema never reaches the harness (prototype)\n* Bad, because it is worse on `oneOf`: nothing enforces it (prototype)\n* Neutral, because it is the same on resuming, another schema for a later stage, a new clone and a restart, and Linewright's reasons (prototype)\n\n##### A fresh session for each stage\n\nStart a new session for each stage, with what it needs passed in. Taken by Claude Code's documentation as \"often more robust\" than resuming.\n\ndoesn't work: by design, a later stage can't go on in the same session. Not run separately: every E1 first stage is already such a run, with its own `--json-schema` and nothing carried over. So per-stage schemas and `oneOf` enforcement hold as in E1. Passing earlier results in would be Linewright's prompt work, not the CLI's.\n\n* Good, because it needs no session to be kept, and state passed in is explicit (Claude Code's documentation)\n* Bad, because it fails the must-have that a worker's later stage goes on in its session (prototype)\n* Neutral, because it is the same on the structured result, `oneOf`, another schema and Linewright's reasons (prototype)\n* Good, because it is better on a new clone and a restart: nothing is resumed (prototype)\n\n### Which JSON Schema library checks the schemas and the results?\n\n#### Context and Problem Statement\n\nLinewright checks the repository's result schemas, which refer to its own schemas by `$id`s such as `linewright:issue` and to other files under `.linewright/`, and checks each result against them, giving each validator message with its JSON Pointer.\n\n#### Decision Drivers\n\n* Draft-07, with `$ref`s to `linewright:` ids and to repository files (must-have)\n* Each message with the JSON Pointer of its place (must-have)\n* Maintained and widely used (High)\n* Validation speed (Medium)\n\n#### Considered Options\n\n* jsonschema\n* boon\n\n#### Decision Outcome\n\nChosen option: \"jsonschema\", because it meets the must-haves, is maintained and is faster. Follows the consensus.\n\n#### Pros and Cons of the Options\n\n##### jsonschema\n\nThe `jsonschema` crate, with a registry for Linewright's own schemas and a retriever confined to `.linewright/`. Taken by Tauri, Apollo Router and qsv.\n\nworks, with its `bundle()` unusable. Ran ~30 probes and a benchmark against these schemas, 7 shuffled rounds of 1000, at 9.4 KB 10-issue results: `linewright:` ids, sibling file, escapes refused; `with_draft(7)` overrides a declared 2020-12; exact pointers (`/issues/0/id`, `/issues/0`); oneOf, unmatched outcome too: one error quoting the whole result, branches in `context`; metaschema: first error, file unnamed; `bundle()` loses pointer targets (also 0.63.2); released today, 49M downloads/90 days; compile 149 \u00b5s (147\u2013153), validate 3.6 \u00b5s (3.2\u20133.8).\n\n* Good, because it covers every draft with custom retrieval and pointers, and is fast (Tauri, Apollo Router)\n\n##### boon\n\nThe `boon` crate. Taken by no adopter that its sources name.\n\nworks, with Linewright refusing other `$schema`s. Ran the same probes and benchmark against the same schemas, 7 shuffled rounds of 1000, at 9.4 KB 10-issue results: `linewright:` ids, sibling file, escapes refused; declared 2020-12 beats default draft 7; exact pointers (`/issues/0/id`, `/issues/0`) in a tree; oneOf, unmatched outcome too: 'oneOf failed, none matched', branches as causes; metaschema: every error, file named; no bundler; last release Jan 2025, 0.7M downloads/90 days; compile 182 \u00b5s (178\u2013187), validate 9.0 \u00b5s (8.8\u20139.9).\n\n* Good, because it passes the JSON Schema Test Suite and gives every metaschema error with its file\n* Neutral, because it is the same on draft-07 and refs, with Linewright refusing other `$schema`s (prototype)\n* Neutral, because it is the same on pointers (prototype)\n* Bad, because it is worse on maintenance: last release January 2025, 0.7M downloads in 90 days against 49M (prototype)\n* Bad, because it is worse on speed: 9.0 \u00b5s against 3.6 \u00b5s a validation (prototype)\n\n### Which crate parses the `schedule` cron expressions?\n\n#### Context and Problem Statement\n\nAn entry of `on` can name a cron expression, in UTC, like a crontab's five fields.\n\n#### Decision Drivers\n\n* A five-field POSIX cron expression, in UTC (must-have)\n* Maintained (High)\n\n#### Considered Options\n\n* croner\n* cron\n* saffron\n\n#### Decision Outcome\n\nChosen option: \"croner\", because it alone reads five POSIX fields as crontab does. Departs from the consensus, \"cron\", because cron reads five fields seconds first.\n\n#### Pros and Cons of the Options\n\n##### cron\n\nThe `cron` crate (454\u2605, 33M downloads). Taken by tokio-cron-scheduler.\n\ndoesn't work. Ran the same 19 single expressions, three times, from the same instant: five fields are read seconds-first, so \"0 6 * * 1\" is rejected with an empty message under a caret, and \"0 0 29 2 *\" gives \"Hours must be less than 23. ('29' specified.)\"; with \"0 \" prefixed, weekday 1 is Sunday (fires Sun 2026-12-06), 0 is rejected, 7 is Saturday, and day-of-month is ANDed with day-of-week (\"0 6 1 * 1\" \u2192 2027-08-01). Last release 2026-06-18.\n\n* Good, because it is the most downloaded\n* Bad, because it fails the must-have of five POSIX fields: it reads them seconds first, and weekday 1 is Sunday (prototype)\n\n##### croner\n\nThe `croner` crate, with seconds disallowed. Taken by the Open Cron Pattern Specification's users.\n\nworks, with its builder set to `Seconds::Disallowed` (plain `Cron::from_str` took six fields). Ran 19 single expressions from Tue 2026-12-01T10:00Z UTC, three times: \"0 6 * * 1\" \u2192 Mon 2026-12-07T06:00Z, and a week later when started from a matching instant; Sunday as 0 and 7; day-of-month OR day-of-week (2027-01-01 included); four or six fields rejected with a clear text; out of range reads only \"Component error: Number out of bounds.\"; it also takes non-POSIX L, #, ?, @weekly. Released 2026-11-25.\n\n* Good, because it reads crontab's fields as Vixie cron does, DST included\n* Good, because it is better on the must-have: \"0 6 * * 1\" is Monday 06:00 (prototype)\n* Good, because it is better on maintenance: released 2026-11-25 (prototype)\n\n##### saffron\n\nCloudflare's `saffron` crate.\n\ndoesn't work. Ran the same 19 single expressions, three times, from the same instant: weekday 1 is Sunday (\"0 6 * * 1\" \u2192 Sun 2026-12-06T06:00Z; \"1-5\" is Sunday to Thursday), 0 is rejected, 7 is Saturday; every bad expression reads \"Failed to parse cron expression\"; one release ever, 2021-02-01.\n\n* Good, because it is small and fast to evaluate\n* Bad, because it fails the must-have: weekday 1 is Sunday (prototype)\n* Bad, because it is worse on maintenance: one release, in 2021 (prototype)\n\n## Design\n\n### Today\n\nLinewright is a level-triggered controller with its pipeline in code. Each poll, `Factory` reads a whole `Snapshot` (`Store::snapshot`: every open item it finds, no cursor). `reconcile::decisions` derives each item's state from labels and assignees (`lifecycle`, `managed`, `working_pull`) and returns `Action`s, such as `Start(Work)` for one of six fixed stages (`WorkKind`). `run::run` drives one stage in one fresh session and clone. It fills that stage's brief (`prompts`, layered by `briefs`), parses the stage's own result from the final message (`results`, draft 2020-12), and applies it with stage-specific code (`apply/`, `run.rs`). Automations are a second engine (`automation`, `workflow_run`, `by_hand`). A run ID is `<item>/<stage>-<n>`. What is in flight is memory: after a restart a run is `interrupted`.\n\nWhere it falls short:\n\n- Stages, what follows each outcome, what starts work and every write are code. They are now the repository's.\n- Work starts from what labels are, not from what happened. The spec starts runs from events, and what is there at first sight starts nothing.\n- A run is one stage. The spec's run walks stages, waits for days, loops, keeps a session per worker and a clone per run, and survives restarts. That state has no home.\n- Writes have no journal, so a restart partway through a run's actions can repeat a comment or a pull request.\n- Results are parsed from free text against Linewright's schemas, not the repository's schemas through the harness's structured output.\n\nWhat holds up: `serve`'s loop (cadence, drain and stop, environment builds, webhooks, publishing, benchmark runs), `Store` with its GitHub adapter, local fake and contracts, sessions' isolation, environment copies, maintenance, transcripts, attachments, secrets, `Harness`, access, the web shell, and the benchmark machinery (plan, runner, `Journal` store, scorer, results).\n\n### Decisions\n\n#### Where does the pipeline attach to the code, and what drives a run?\n\nChosen option: \"The poll step: events in, a pure engine over the run record decides, a run shell acts\", because only it keeps every decision in the functional core, holds no task while a run waits, and makes a restart a read of the record. Each poll, `serve` reads what changed and derives events. It calls the engine with them, the runs in flight, the pipeline, the holds and the clock. The engine returns steps (start, cancel, end a wait, fail). The run shell does a step and reports what happened (a stage's outcome, actions done, a failure), and the engine gives the next. An agent stage is a task while it works, and a waiting run is a row.\n\n* A long-lived task per run, awaiting its stages and waits: a waiting run holds a task for days, a restart must rebuild every task's place, and decisions spread through async code.\n* The level-triggered reconcile, reading the pipeline as data: events, one run at a time, the events that wait, waits and resume would each be a special case in a state derived from labels.\n\n#### In what order is the code changed?\n\nChosen option: \"Remove the fixed stages first, then build the pipeline in slices\", because each later ticket then builds the final structure under its final names, with no adapter or second engine to keep in step. The first ticket removes the old engine, automations included. Then `serve` polls and serves but starts no run, until the ticket that runs the repository's pipeline. Surfaces that showed the old model show only what is left until their tickets rebuild them. As the spec change says, Linewright's deployment keeps its code until the implementation is merged and deployed. It should not be redeployed until the tracking issue closes.\n\n* Build beside the old, switch in one ticket, then remove: main keeps working, but the switch must move the record, the published view and every surface that reads them at once, more than one session holds.\n* Change in place, area by area: the run model changes as a whole, so each step breaks the engine the others run on, and carries adapters the next throws away.\n\n#### How does one stage's result schema serve both Linewright's check and the harness?\n\nChosen option: \"Merged for each agent stage when the files are checked, and bundled\", because one schema then decides what is accepted, whoever checks it. For each outcome's shape, Linewright adds the definition of each key that an action of the outcome reads, from `linewright:operations`, as an `allOf` with a `$ref`. In draft-07 a keyword beside a `$ref` is ignored, so a stage's `maxItems` next to the reference would be lost (prototype). Linewright validates against this schema with the registry. The harness gets it bundled, every reference local and `type: object` at the root, as the CLI needs (prototype). `jsonschema`'s `bundle()` loses pointer targets, so the bundler is Linewright's. A schema that cannot be merged is a problem of the files, not of a run.\n\n* Check the stage's schema and the key definitions apart, and hand the harness the stage's schema: the harness would accept results Linewright sends back.\n* Merge at each send: a run could fail on a schema that `lw validate` passed.\n\n#### How does a run keep the files it started from?\n\nChosen option: \"The files as read, content-addressed in the database, checked again where used again\", because a resumed run must fail with the problems that this release finds in its kept files, which only the files as read can give. A restart or a resume checks them again with the operator's settings of that moment.\n\n* The default branch's commit, read again: a resume would read the network.\n* The checked value, serialized: a later release could not read it, nor word why.\n\n#### What becomes of the records of earlier releases?\n\nChosen option: \"Keep earlier runs as runs of one stage\", because the architecture spec keeps what an earlier release stored where its meaning holds, and an earlier run is still a pass of work with its transcripts. Each gets its row's number as its ID and a stage row with no outcome. `done` stays. `handed-back` and `failed` become failed and discarded, reason \"it ended before runs could be resumed\". `cancelled`, and a run that never ended, become `cancelled`. Removed, as their meaning is gone: the automations' schedules, triggers and attempts, the pull records, the pushed branches. Earlier benchmarks keep their stage as target. Earlier tasks hold no event, so trials refuse them (\"it has no event\").\n\n* Remove every earlier run, logging the items of those that had failed: the item's history and transcripts would be lost for nothing.\n\n### Structure\n\nChanged. Removed: `reconcile`, `lifecycle`, `managed`, `working_pull`, `tracking`, `spec_glob`, `spec_gap`, `automation`, `by_hand`, the automations' half of `workflow_run`, `pull_records`, `pushed_branches`, `apply/`, the stage results of `results`, the stage functions of `run`, `briefs` with `crates/linewright-core/briefs/`, and `Snapshot`, `Scope` and `Windows` from `domain`. Keeping any of them would put a special case for \"the old stages\" into every new module. In their place:\n\n```\n.linewright/ \u2500\u2500\u25ba pipeline::check \u2500\u2500\u25ba Files (pipeline, contracts, prompts, settings)\n                                          \u2502\nStore::changes \u2500\u2500\u25ba store::events::observe \u2500\u2500\u25ba events \u2500\u2500\u25ba engine::dispatch \u2500\u2500\u25ba starts, waits, cancels\n                                                              \u2502\nruns (the record) \u25c4\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 engine::advance \u25c4\u2500\u2500 what happened\n      \u25b2                                                       \u2502\n      \u2514\u2500\u2500\u2500\u2500 run shell: clone, worker sessions, prompts \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2534\u2500\u2500\u25ba store::operations (journalled writes)\n```\n\nThe functional core is `pipeline`, `store::json`, `store::events::observe`, `engine` and `store::operations::plan`, each tested at its own seam. The shell is `Factory`'s poll, `run`, `store::operations::execute` and the adapters. The surfaces read the record and the observed items, not labels' meanings.\n\nKept: `serve`'s loop, `Store` and its contracts, `Harness`, sessions, environment, clones, maintenance, transcripts, attachments, secrets, access, the web shell and the benchmark machinery, changed only where their inputs are.\n\n### Modules\n\n#### `pipeline` (new): the pipeline's files, checked\n\nParses the files under `.linewright/` into one checked value, or every problem they have, in the spec's words.\n\nInterface:\n\n```rust\npub struct StageName(..);  pub struct WorkerName(..);  pub struct Outcome(String);\npub struct Pipeline { workers: Workers, on: Vec<Entry>, stages: Stages /* file order */ }\npub enum Stage { Agent(AgentStage), Wait(WaitStage), Loop(LoopStage) }\npub struct AgentStage { worker: WorkerName, prompt: FilePath, result: FilePath, next: Next }\npub struct WaitStage { wait: WaitFor /* Checks | MergeAllowed */, deadline: Duration, next: Next }\npub struct LoopStage { rounds: NonZeroU32, start: StageName, stages: Stages<Inner /* Agent | Wait */>, then: Then }\npub struct Next(BTreeMap<Outcome, Follow>);  pub struct Follow { actions: Vec<Action>, then: Then }\npub enum Then { Stage(StageName), End }\npub enum Action { Comment, WorkitemCreate, WorkitemClose, LabelAdd(Labels), LabelRemove(Labels), WorkitemType,\n  WorkitemAssign, BranchPush, PrCreate { draft: bool }, PrEditBody, PrUpdateBranch, PrReady, PrMerge, PrClose,\n  PrThreadReply, PrRequestReview }   // reads() -> Option<ResultKey>, works_on() -> Item | Issue | Branch | Pull\npub struct Entry { starter: Starter, follow: Follow }\npub enum Starter { Event { events: NonEmpty<EventName>, filters: Filters }, Schedule(Schedule /* croner, 5 fields */) }\npub fn check_pipeline(text: &str) -> Result<Pipeline, Vec<Problem>>;\npub fn check(read: &FilesRead, operator: Option<&OperatorSettings>) -> Result<Files, Problems>;  // None: lw validate\npub struct Files { pipeline, contracts: BTreeMap<StageName, Contract>, prompts, settings: RepoSettings, read: FilesRead }\npub struct Contract { outcomes: BTreeSet<Outcome>, validator: Arc<Validator>, harness_schema: Arc<Value> }\npub struct Problem { file: RelPath, text: String }   // \"FILE: PROBLEM\" under a directory label\n```\n\nA `Pipeline` exists only without problems. A loop's `start` is its own, every `then` names a stage of its scope or `end`, and `next` has exactly its outcomes. The walk reads `settings_file::Value`, the order-keeping YAML 1.2 tree of the operator's file. It collects every problem, and a stage with problems keeps its `then`s for the path checks. \"An operation that the event rules out\" follows each entry of `on` along its `then` paths, with what its starter's run has: an item and its kind, a branch, a pull request.\n\n#### `store::schemas`, `store::json` (new): the store's vocabulary\n\nLinewright's copies of `store/*.schema.json` at the same paths below `crates/linewright-core/`, their `linewright:` registry, and the typed JSON that fills prompts.\n\nInterface:\n\n```rust\npub fn registry() -> &'static Registry;\npub struct ItemJson { issue: Option<IssueJson>, pull_request: Option<PullJson> }   // the schemas' key order\npub enum EventName { WorkitemLabeled, WorkitemAssigned, WorkitemCommented, PrMerged, PrFeedback, PrConflict,\n                     WorkflowRunCompleted }\npub struct Event { name: EventName, item: Option<Item>, at: Timestamp, json: EventJson /* + schedule shape */ }\npub struct Filters { labels, paths: Globs, workflows, branches, conclusions }   // fits(&Event, labels) -> bool\npub fn render(value: &impl Serialize) -> String;          // indent of two spaces, nothing around it\npub fn key_definition(key: ResultKey) -> &'static Value;\n```\n\n#### `store::events`, `Store::changes` (new): what changed, as events\n\nInterface:\n\n```rust\nasync fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes>;   // replaces snapshot\nasync fn item(&self, number: Number) -> Result<Option<ItemRead>>;                     // fresh, for {{item}}, the board\npub fn observe(seen: &Observed, read: Changes, answered: &Answered, linewright: &Login) -> (Observed, Vec<Event>);\n```\n\n`Changes`: items updated since the cursor with their timelines, comments updated since it, pull requests merged since it with their paths, completed workflow attempts, and the watched pull requests (Linewright's open ones, runs' ones) with checks, mergeability and merge state. Those are read every poll, because their `updated_at` does not move on such changes, and comments are read beside the cursor, because `since` misses some (prototype). An event counts when it happened after the item's last read and its effect still holds. So first sight, an undone change and a change told twice give none. `Answered` is, per pull request, the feedback that a run ended done was given. `Observed` (last reads, cursor, first sight) is kept in the database.\n\n#### `engine` (new): what happens next\n\nThe functional core of runs, by the Runs spec's table of outcomes.\n\nInterface:\n\n```rust\npub fn dispatch(input: &Dispatching) -> Dispatched;\n//  in:  events (new, waiting), in_flight: &[RunState], pipeline, observed, holds, require_label, max_runs, schedules, now\n//  out: start: Vec<Start { event, entry, item, pull }>, wait: Vec<(Event, Why)>, cancel: Vec<RunId>, due: Vec<ScheduleDue>\npub fn advance(run: &RunState, pipeline: &Pipeline, happened: Happened) -> Advance;\n//  Happened = Started | StageEnded(Outcome) | ActionsDone | WaitEnded(Outcome) | DeadlinePassed | Failed(FailReason)\n//           | Stopped | Resumed\n//  Advance  = Act { actions, then: Position } | Work(Position) | Wait(Position, deadline) | Done | Fail(FailReason) | Cancelled\npub fn wait_outcome(wait: WaitFor, pull: &PullObserved, ci_grace: Duration, now: Timestamp) -> Option<Outcome>;\npub enum FailReason { .. }   // one variant per row of the reasons table; Display gives its words\n```\n\n`RunState` is the run's position: stage, loop round, working, acting or waiting since when. `dispatch` applies the first fitting entry, the required label, blocked issues, one run at a time, the events that wait, the cancel of a waiting run, the queue of runs without an item, holds and `max-runs` (working runs only).\n\n#### `runs` (reworked): the run record\n\nLinewright's record of every run in SQLite, all that a restart needs.\n\nInterface:\n\n```rust\npub struct RunId(u64);\npub enum Outcome { Done, Failed { discarded: bool }, Cancelled, Working, Waiting }\nimpl Runs {\n  fn begin(&self, Begin { event, entry, item, pull, branch, files: FilesId }) -> RunId;\n  fn keep_files(&self, read: &FilesRead) -> FilesId;                       // content-addressed\n  fn at(&self, run, Position);  fn stage_ended(&self, run, visit, outcome, outputs: &[Item], cost);\n  fn action_begun(&self, ActionKey { run, visit, action, entry }, intent: &Write);  fn action_done(&self, key, written);\n  fn session(&self, run, worker) -> Option<WorkerSession { harness: SessionRef, record, counted: Duration }>;\n  fn fail(&self, run, &FailReason);  fn cancel(&self, run);  fn resume(&self, run);  fn discard(&self, run);\n  fn in_flight(&self) -> Vec<RunState>;  fn waiting_events(&self) -> Vec<Event>;  fn schedules(&self) -> LastTimes;\n  fn list(&self, Query { item, stage /* went through */, since, limit }) -> Vec<Run>;  fn get(&self, RunId) -> Option<Run>;\n}\n```\n\nA `Run` carries its stages (stage, round, outcome, outputs, start, duration, cost) and sessions (worker, model, effort, each setting's source, cost).\n\n#### `store::operations` (new): actions, done once\n\nInterface:\n\n```rust\npub fn plan(action: &Action, result: &Value, run: &RunFacts, repo: &RepoFacts) -> Result<Vec<Write>, Vec<Reason>>;\npub async fn execute(store: &dyn Store, write: &Write, run: &RunFacts, doubt: Doubt) -> Result<Written, WriteError>;\n//  Doubt = Fresh | Begun { at };  WriteError = SendBack(Reason) | Retry(Error) | Fail(Error)\n```\n\n`plan` makes one write per list entry, in order, and checks first: ids, parents, blocked-by cycles, types, threads, assignees. Its reasons are Linewright's `prompts/parts/`. Attachments upload before any write. A write found begun after a restart is first looked up by a natural key: the branch's open pull request, Linewright's comment on the item with that body, or its issue with that title, since the write began, or its reply in the thread. Writes that are idempotent, such as labels, ready, merge, close and review requests, need none. Missing labels are created as the Repository spec's Labels says, and a push never removes another's commits. `Store` gains `update_branch` and the lookups.\n\n#### `Harness` (changed)\n\nInterface:\n\n```rust\npub struct SessionSpec { result_schema: Arc<Value> /* bundled */, .. }   // `plugin` removed\npub struct Turn { session: String, result: Option<Value> /* structured */, message: String, log_tail: String }\npub enum SessionRef { Id(String), Record(PathBuf) }\nasync fn resume(&self, spec: &SessionSpec, from: &SessionRef, prompt: &str) -> Result<Turn, SessionError>;\n```\n\nClaude Code gets `--json-schema` and returns `structured_output`. A resumed turn obeys only its new schema, from another directory and after a kill (prototype). The session ID is fixed with `--session-id` and kept in the record. `Record` resumes a copied transcript, for trials. Whether the real API takes a top-level `oneOf` is unproven: tried once by hand. If refused, the adapter hands over a loosened schema (`type: object`, `outcome` an `enum` of all outcomes, properties merged), and Linewright's check against the contract still decides.\n\n#### `prompts` (reworked)\n\nLinewright's copies of the spec's `prompts/`, filled as the Runs spec's Contract table says. A repository's prompt has `{{facts}}`, `{{item}}` and `{{event}}`, and no other placeholder.\n\nInterface:\n\n```rust\npub fn stage_prompt(prompt: &Prompt, facts: &Facts, item: &ItemJson, event: &EventJson) -> String;\npub fn own(file: OwnPrompt, values: &OwnValues) -> String;\n```\n\n#### `run` (reworked): the run shell\n\nInterface:\n\n```rust\npub async fn agent_stage(ctx: &RunCtx, stage: &AgentStage, contract: &Contract) -> Happened;  // StageEnded | Failed\npub async fn act(ctx: &RunCtx, actions: &[Action], result: Option<&Value>) -> Happened;      // ActionsDone | Failed\npub async fn failed(ctx: &RunCtx, reason: &FailReason, log_tail: Option<&str>);              // comment and label\n```\n\nHidden: the run's clone, made at its first agent stage on its branch (`linewright/NUMBER-SLUG`, the pull request's, or the default branch), maintenance in each new clone, removed at a wait, done or cancel, kept on failure. The worker's session, started or resumed from the record, with the timeout counted across its stages. Usage-limit waits and the infrastructure retry as now. The check against the contract, with reasons sent back (`follow-ups/result-error.md`) up to `result-retries`. Writes journalled in `runs`, and each stage's cost from its turns.\n\n#### `Factory` (changed): `serve`'s poll\n\nEach poll: `changes`, `observe`, the files checked as one whole (the last usable kept), `dispatch`, the starts (record, assign, remove `ready-for-human`, entry actions, first stage), waits' outcomes and deadlines, and finished tasks through `advance`. Resume and discard arrive on a channel. A restart loads `in_flight()`: a working run starts its stage again, and its actions left run with `Doubt::Begun`. A stop ends sessions and leaves runs in flight. The published `View` is `{ observed, runs in flight, waiting events, files and problems, holds, polls }`.\n\n#### `work_settings`, `config` (changed)\n\nInterface:\n\n```rust\npub fn for_worker(worker: &Worker, repo: &RepoSettings, operator: &OperatorSettings,\n                  configuration: Option<&ConfigurationSettings>) -> Result<Resolved, SettingProblem>;\npub fn for_scorer(operator: &OperatorSettings) -> Resolved;\npub struct Resolved { settings: SessionSettings, sources: BTreeMap<Setting, Source /* Worker|Repository|Operator|Default|Configuration */> }\n```\n\nThe repository's `session-env` and `session-pass-env` stand apart from the operator's, checked against them. Gone: `stages.NAME`, `spec-glob`, `spec-lookback`, `ci-timeout`, `ci-attempts`, `auto-merge`, `briefs`. New: `scorer`. `ci-grace` defaults to 2m.\n\n#### `holds` (changed)\n\nDrain, usage limit, environment, and \"the files\" (never had usable files). No hold per file.\n\n#### `board`, `item_facts`, `explain`, `status` (reworked)\n\nInterface:\n\n```rust\npub enum Status { Done, Working, NeedsAPerson, InReview, Ready }\npub fn status(item: &ItemObserved, runs: &RunsView, waiting: &[Event]) -> Option<Status>;\npub fn board(view: &View, runs: &RunsView, now: Timestamp) -> Board;   // lanes by sub-issues\n```\n\n#### Web, CLI, API, MCP\n\nSame structure. Gained: `lw resume`, `lw discard`, `lw validate`, their routes, `resume_run`, `discard_run`, and tool titles from the access table. Lost: `lw automation run`, Automations, `list_automations`, the automations' notices.\n\n#### `task`, `trial`, `benchmarks` (changed)\n\n`Target::{Stage(StageName), Pipeline}`. A task adds its event and, for a stage that went on in its worker's session, that session's record. A trial runs the engine and the run shell over `LocalStore::from_task` under `Journal`: a stage with its outcome's actions, or the whole pipeline until it ends or comes to a wait. Configurations hold `.linewright/` files and three settings, checked by `pipeline::check`. The scorer uses its own prompt and schema through the structured result, with the `scorer` settings. Results add each stage's cost.\n\n## Tickets\n\n1. #1806 Remove the fixed stages and automations\n2. #1807 The store's schemas and JSON\n3. #1808 Runs by number, and the record of their stages\n4. #1809 Structured results, and worker sessions across stages, in the harness\n5. #1810 Check a pipeline file\n6. #1811 Check a pipeline's other files, session settings by worker, and `lw validate`\n7. #1812 Events from what changed in the store\n8. #1813 The engine: which event starts which run, and what follows each stage\n9. #1814 Operations, each write done once\n10. #1815 Run the repository's pipeline\n11. #1816 Runs survive restarts, and people stop them\n12. #1817 Waits, loops and runs without an item\n13. #1818 Run and its transcripts show the walk through the pipeline\n14. #1819 Board and Item by status\n15. #1820 Resume or discard a failed run\n16. #1821 `lw explain`, `lw status`, Server and the notices in the spec's words\n17. #1822 Benchmarks of a stage or of the whole pipeline\n18. #1823 Cost by stage, and the benchmark commands' lines\n19. #1824 The guides in step with the pipeline\n\nThe change replaces Linewright's core, its fixed stages and its automations, with an engine that runs the repository's pipeline. That is more than one session can hold, so the work is cut in four parts.\n\n1. **Removal first (1).** Removing the fixed stages and the automations up front means that every later ticket builds the final structure under its final names, with no second engine or adapters to keep in step. Until the switch (10), main's `serve` starts no run. As the spec change says, Linewright's own deployment keeps running the code it has, and it should not be redeployed until this issue closes.\n2. **The functional core and its adapters, in parallel (2\u20139).** The store's vocabulary, the run record and the harness's structured results can start at once. The pipeline file's checks and the events follow them, then the rest of the files, the engine and the operations. Each is tested at its own seam. Tickets that could run at the same time change different files: the record owns the database's run tables, the events own the `Store` reads, and the operations come after the events because both add to `Store`.\n3. **The switch, then the run's lifecycle (10\u201312).** \"Run the repository's pipeline\" wires the core into `serve` and the run shell. Restarts and stops, then waits, loops and runs without an item, each extend that shell in turn, since they change the same files.\n4. **The surfaces, benchmarks and guides (13\u201319).** Run and its transcripts, and Board and Item, rebuild on the record in parallel. Resume and discard need both, and the waits. `explain` and `status` show the failed run's `lw resume`. Benchmarks come after them, because they share the command line and Run's \"Add task\", and cost by stage builds on benchmarks. The guides come last, because they describe the product as it is.",
+              "createdAt": "2026-12-01T12:32:41Z",
+              "publishedAt": "2026-12-01T12:32:41Z"
+            }
+          ]
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T11:19:28Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "ready-for-agent"
+              }
+            },
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-12-01T11:19:30Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "assignee": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:33:27Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "linewright:designed"
+              }
+            }
+          ]
+        }
+      },
+      "i1808": {
+        "__typename": "Issue",
+        "number": 1808,
+        "url": "https://github.com/tibbe/linewright/issues/1808",
+        "state": "CLOSED",
+        "title": "Runs by number, and the record of their stages",
+        "body": "## What to build\n\nThe run record of the Runs spec: a run is a number, and its record holds what a run walking the pipeline needs, so that the later tickets only fill it. (See \"runs (reworked)\" and \"What becomes of the records of earlier releases?\" in the design.)\n\n- A run ID is a number that Linewright gives the run when it starts, such as `1234`, and that never changes. Every command that takes one refuses another value with `\"X\" is not a run ID`. Run, Runs, Item's runs, `lw logs --run`, `lw export`, `lw capture`, tasks and the API use it, and Run's title is \"Run 1234\".\n- A run records: what started it (the event and the entry of `on`), its item and pull request, its branch, the files it started from (content-addressed), the stages it went through in order (stage, round, outcome, the issues and pull requests that the actions made, start, duration, cost), the journal of its actions (each write begun and done, with what it wrote), each worker's session (the harness's session, its record, the time that the timeout counted, and where each setting came from), its outcome (`done`, `failed`, `cancelled`, `working`, `waiting`), a failed run's reason, and whether it was discarded. Beside the runs: the events that wait, and each schedule's last time.\n- The record's operations: begin, the position (stage, round, working or waiting), a stage's end, an action begun and done, a worker's session, fail, cancel, resume, discard, the runs in flight, and queries by item, by a stage that a run went through, by time and by limit.\n- Earlier runs are kept, each with its row's number as its ID and a stage row for its stage. `done` stays `done`. `handed-back` and `failed` become failed and discarded, with the reason \"it ended before runs could be resumed\". `cancelled`, and a run that never ended, become `cancelled`.\n- `lw runs` writes the spec's lines: \"ID: OUTCOME \u2014 WHERE, started TIME, ran DURATION\", with times as \"2026-10-14 12:00:00 UTC\" (Output), a failed run's outcome red and a working run's bold on a terminal. `runs N` adds a line under each run for each of its sessions: \" WORKER: model MODEL, effort EFFORT\". `--stage` keeps the runs that went through the stage, with its help. A list cut to `--limit` ends with \"left out: N earlier runs; show them with --limit K\". `--json` gives the stages and the settings' sources. Duration counts waits.\n\n## Acceptance criteria\n\n- [ ] A database of the previous release opens with every earlier run, under its number, with its transcripts and its mapped outcome.\n- [ ] `lw logs --run 43/implement-1` and `lw export abc DIR` fail with `\"43/implement-1\" is not a run ID` and `\"abc\" is not a run ID`.\n- [ ] Run shows \"Run 1234\". Runs and Item list runs by number, and Runs' Stage filter lists the stages that runs went through, in the order of their names.\n- [ ] `lw runs`, `runs N`, `--stage`, `--since`, `--limit` and `--json` give the spec's lines, on outputs written into the record through its interface.\n- [ ] The record's interface round-trips each part above, across a reopen of the database.\n",
+        "createdAt": "2026-12-01T12:31:45Z",
+        "updatedAt": "2026-12-01T15:48:03Z",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "ready-for-agent"
+            },
+            {
+              "name": "linewright:designed"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
+        "parent": {
+          "number": 1805
+        },
+        "comments": {
+          "nodes": []
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:32:46Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "linewright:designed"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:32:47Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "ready-for-agent"
+              }
+            },
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-12-01T13:48:16Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "assignee": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            }
+          ]
+        }
+      },
+      "i1811": {
+        "__typename": "Issue",
+        "number": 1811,
+        "url": "https://github.com/tibbe/linewright/issues/1811",
+        "state": "CLOSED",
+        "title": "Check a pipeline's other files, session settings by worker, and `lw validate`",
+        "body": "## What to build\n\nThe rest of a pipeline's files, checked as one whole, with `lw validate`, and session settings by worker. (See \"How does one stage's result schema serve both Linewright's check and the harness?\", \"`pipeline` (new)\" and \"`work_settings`, `config` (changed)\" in the design.)\n\n- Result schemas: each row of the result schema's table (JSON, a JSON Schema, of an object, `oneOf`, `outcome` as a `const` or `enum` of strings, an outcome in two shapes, `$ref` outside `.linewright/`, to no file, to no JSON, to what the file does not hold, and a key that an operation reads given again with a keyword of its definition). A schema can refer to other files under `.linewright/`, and those become files of the pipeline.\n- Each agent stage's `next` against its schema's outcomes, both ways.\n- Each agent stage's contract: the schema with each outcome's operation keys added as an `allOf` with a `$ref`, a validator over the registry, and the same schema bundled for the harness, with every reference local and `type: object` at the root.\n- Prompts: a placeholder other than `{{facts}}`, `{{item}}` and `{{event}}` is a problem. A file under `.linewright/` that nothing names, and is not hidden, is a problem.\n- `config.yaml`: the repository's keys are the session settings, `maintenance` and `setup`. Each problem is worded as the spec's table for the repository's file says. The repository's `session-env` and `session-pass-env` are settings apart from the operator's, and are checked against them where the operator's are known.\n- Session settings: a worker's own value takes the place of what the layers give, and a configuration's takes the place of both. `for_worker` resolves them with where each came from: the worker, the repository, the operator, Linewright's own default or the configuration. The operator's `scorer` mapping has its own wrong values, worded as the spec says.\n- `lw validate [DIR]` checks DIR (`.linewright` by default) as `serve` would, without `serve` or the network and without the operator's settings. It prints \"FILE: PROBLEM\" for each problem, with FILE under the directory as given, and exits 1, or prints nothing and exits 0. Its help is the spec's.\n\n## Acceptance criteria\n\n- [ ] Each problem row of the result schema, prompt, files and `config.yaml` tables has a test with the spec's text.\n- [ ] A result that breaks a stage's `maxItems` on `issues` is refused by its contract's validator, and the bundled schema has no external `$ref` and `type: object` at its root.\n- [ ] `lw validate` on a directory with problems in several files prints each with its file, `.linewright/pipeline.yaml` style, and exits 1; on a good one it prints nothing and exits 0; `--help` reads as the spec says.\n- [ ] `for_worker` gives each setting and its source for a worker with and without its own values, with a configuration, and with a repository's `session-env` that the operator's sets (a wrong value).\n",
+        "createdAt": "2026-12-01T12:31:53Z",
+        "updatedAt": "2026-12-01T16:33:09Z",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "ready-for-agent"
+            },
+            {
+              "name": "linewright:designed"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
+        "parent": {
+          "number": 1805
+        },
+        "comments": {
+          "nodes": []
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:32:53Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "linewright:designed"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:32:54Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "ready-for-agent"
+              }
+            },
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-12-01T15:48:25Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "assignee": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            }
+          ]
+        }
+      },
+      "i1812": {
+        "__typename": "Issue",
+        "number": 1812,
+        "url": "https://github.com/tibbe/linewright/issues/1812",
+        "state": "OPEN",
+        "title": "Events from what changed in the store",
+        "body": "## What to build\n\nLinewright sees the store as the Store spec's \"How Linewright sees the store\" says: each poll reads what changed since the last one, and each difference is an event. (See \"`store::events`, `Store::changes`\" and the prior art's \"How are events derived from GitHub?\" in the design.)\n\n- `Store::changes` takes the place of `snapshot`. It reads the issues and pull requests updated since the cursor, with their timelines, and the comments updated since it. It also reads the pull requests merged since it, with their changed paths, the completed workflow-run attempts, and the watched pull requests (Linewright's open pull requests and those that runs hold) with their checks, mergeability and merge state. On GitHub, conditional requests are used where they spare the rate limit. The local fake reads the same from its state, and both pass shared contract tests.\n- `Store::item` reads one item fresh, as `{{item}}` and the board need it.\n- `observe` derives the seven events from what was last seen. What is there when Linewright first sees the repository starts nothing. A change undone before the next read is no event. A change told twice is one event. A change that the store still shows after downtime is an event once Linewright runs again. `pr.feedback` carries the feedback that is new: comments and reviews, a review that only approves aside, from anyone other than Linewright, on a pull request that Linewright opened, newer than what a run that ended done was given. `pr.conflict` fires when a pull request that Linewright opened comes to conflict. Linewright's own writes start nothing, but for a merge.\n- What was last seen of each item, the cursor and the time of first sight are kept in the database across restarts.\n- A webhook delivery has Linewright read the items it names, and those it wrote to, at once. A delivery about a workflow run reads the workflow runs.\n- `serve`'s poll reads changes and keeps the events. Starting runs from them comes with the ticket that runs the pipeline.\n\n## Acceptance criteria\n\n- [ ] Through `observe`: first sight gives no event; a label added and removed between polls gives none; the same change read twice gives one event; a change during downtime that still holds gives its event at the next poll.\n- [ ] Each event of the Events table is derived with the JSON its schema gives, `pr.merged` with its paths and `workflow-run.completed` with its attempt and branch included.\n- [ ] A pull request that comes to conflict gives `pr.conflict` though its `updated_at` did not move.\n- [ ] The GitHub adapter's reads are tested on recorded GraphQL and REST payloads, and the local store passes the same contracts.\n- [ ] A poll reads a number of items that grows with what changed and with the watched pull requests, not with the open items of the repository.\n",
+        "createdAt": "2026-12-01T12:31:57Z",
+        "updatedAt": "2026-12-01T15:48:27Z",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "ready-for-agent"
+            },
+            {
+              "name": "linewright:designed"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
+        "parent": {
+          "number": 1805
+        },
+        "comments": {
+          "nodes": []
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:32:56Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "linewright:designed"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T12:32:56Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "ready-for-agent"
+              }
+            },
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-12-01T15:48:26Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "assignee": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            }
+          ]
+        }
+      },
+      "i1827": {
+        "__typename": "PullRequest",
+        "number": 1827,
+        "url": "https://github.com/tibbe/linewright/pull/1827",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Remove the fixed stages and automations",
+        "body": "## Summary\n\nThe six stages fixed in the code are gone, along with the label-driven reconcile and the automations, so the pipeline (#1805) can be built in their place. `serve` now polls, builds the environment, runs benchmark runs and serves the UI, the API and MCP. It starts no run and writes nothing to the repository.\n\n```diff\n Factory::serve (each poll)\n-  snapshot = store.snapshot(windows, scope)\n-  list automations, read workflow-run attempts\n-  decisions(snapshot, live runs, memory, automations) -> claim / relabel / start stage / hand back / merge ...\n+  read .linewright/ on the default branch (config.yaml; any other file is unusable)\n   give the environment its setup table\n   tick benchmark runs (trials, scorers)\n   publish View { polls, holds, unusable files }\n```\n\n```diff\n crates/linewright-core/\n-\u251c\u2500\u2500 briefs/                  # prompts, parts, outputs, results, plugin of skills\n+\u251c\u2500\u2500 prompts/                 # byte-for-byte copy of docs/specs/prompts/\n \u2514\u2500\u2500 src/\n-    \u251c\u2500\u2500 reconcile.rs lifecycle.rs managed.rs working_pull.rs tracking.rs\n-    \u251c\u2500\u2500 spec_glob.rs spec_gap.rs pull_records.rs pushed_branches.rs apply/ run.rs\n-    \u251c\u2500\u2500 automation.rs by_hand.rs briefs.rs item_facts.rs\n+    \u251c\u2500\u2500 stage.rs             # the stages and automation names of earlier releases' runs\n     \u251c\u2500\u2500 prompts.rs           # rewritten: fills prompts/ (facts, scorer, follow-ups, result reasons)\n     \u251c\u2500\u2500 results.rs           # scorer result only, checked against prompts/scorer.schema.json\n     \u2514\u2500\u2500 factory.rs board.rs explain.rs status.rs ...  # what is left\n```\n\n- **Settings:** `spec-glob`, `spec-lookback`, `ci-timeout`, `ci-attempts`, `auto-merge`, `briefs` and `stages` are removed, so setting any of them fails as an unknown setting. `ci-grace` now defaults to 2m. Startup creates and describes no label.\n- **Surfaces:**\n  - Board shows the five status columns, with no cards yet.\n  - Item, `lw explain` and `lw status` show the item's title, when it was last read, its runs and Linewright's own facts.\n  - `/automations`, the Automations link in the navigation, its notices, `list_automations` and `lw automation run` are gone.\n- **Database:** a migration drops the automations' schedules, triggers and attempts, the pull records and the pushed branches. It keeps earlier runs and their transcripts, benchmarks and tasks.\n- **Trials:** no task holds an event, so a trial now refuses each one and ends with no score: \"No score. Linewright cannot run the task: it has no event\" (new `unscored = 'refused'`).\n- **Sessions:** a session now gets only the skills that the harness reads from the repository. `--plugin-dir` is gone.\n- **Scorer:** it reads `prompts/scorer.md` and `prompts/scorer.schema.json`. With no `scorer` mapping yet, it takes the whole pipeline's session settings (#1811).\n\n### Left for the sibling tickets, as the ticket's scope allows\n\n- `Store::snapshot` and the domain types it fills stay until #1812 replaces them with `Store::changes`. Domain items that nothing reads any more were removed, as was `Store::ticket_branches_pushed`.\n- Run IDs and their records keep the earlier form until #1808.\n- Item names show as `#N`, since no title is held between reads. Board cards, item statuses, the Item facts card (now empty but for unusable files) and the Status fact come with #1819.\n- The New benchmark run dialog keeps its file-box plumbing, now with no files to choose (a configuration holds only `config.yaml`). #1822 brings \"Files\".\n- The scorer gets its schema through the harness's structured result in #1809.\n- The guides (`docs/running.md`, `docs/tuning-briefs.md`, `docs/user-guide.md`, `deploy/README.md`, `AGENTS.md`'s Briefs section) still describe briefs, stages and automations. #1824 brings them in step.\n- Until #1810/#1811 check the pipeline's files, every file under `.linewright/` other than `config.yaml`, this repository's `automations/` included, shows as a file Linewright cannot use.\n\n## Evidence\n\nI drove the UI over `serve-fake` with the `verify-web-ui` skill: signed in as Ada, opened the Board, went to `/automations`, opened Item #3, Runs and Run `3/design-4`. The \"before\" set is from a worktree of `origin/main`. The console showed no errors.\n\n- **Board.** Before: the Automations link, an automation notice, and six label columns with cards. After: no Automations link, and the five status columns with no cards.\n  ![before board](https://github.com/user-attachments/assets/15ba44dc-fcd2-4659-9d3d-9685cf1db983)\n  ![after board](https://github.com/user-attachments/assets/e34458d8-1766-4690-a735-5e4dc15bc730)\n- **`/automations`.** Before: the Automations screen. After: No such thing (\"Not found\").\n  ![before automations](https://github.com/user-attachments/assets/ef8f3c91-f387-431a-ad6c-1df39094a70d)\n  ![after automations](https://github.com/user-attachments/assets/519f9066-7085-46a1-adb3-ab3cdb44d2ae)\n- **Item.** Before: the State, Tickets and related-item facts. After: the title, \"as of\" the read time, and the earlier runs.\n  ![before item](https://github.com/user-attachments/assets/89755888-1fdf-48fe-a983-ed544a39b42d)\n  ![after item](https://github.com/user-attachments/assets/9c555bb1-2579-4f69-8d49-1fa3517c0025)\n- **Earlier runs** still list on Runs and open on Run with their transcripts.\n  ![after runs](https://github.com/user-attachments/assets/c3a11874-2945-4984-8e3e-9bc1df254e74)\n  ![after run](https://github.com/user-attachments/assets/cfd6b335-140f-401b-884b-685955ed7ff9)\n\nTests, among those added or rewritten:\n\n```text\nserve over labeled and assigned issues -> no run started, no write to the store\nspec-glob | spec-lookback | ci-timeout | ci-attempts | auto-merge | briefs | stages -> \"unknown setting\" at startup, and no flag\nstartup -> creates and describes no label\nmigration -> drops the automations', pull-record and pushed-branch tables; earlier runs and sessions stay\nbenchmark run of an earlier task -> \"No score. Linewright cannot run the task: it has no event\"\nlw automation run -> exit status 2; MCP tools -> no list_automations\nprompts/ -> every file embedded and equal to its copy\n```\n\n`scripts/check`: `ok: fmt markdown compose css comments spec clippy test doc`. 1749 tests passed, and 95 were skipped (the GitHub contract tests).\n\n## Merge Danger\n\n**Door:** one-way\n\nThe migration drops the automations' schedules, triggers and attempts, the pull records and the pushed branches, and a later release can't get them back. Reverting the code is otherwise straightforward.\n\n**Blast Radius:** total\n\nA deployment of this commit does no pipeline work until #1815 lands, and it refuses an operator config that still sets a removed setting. Linewright's own `linewright.yaml` is updated to match. As #1805 says, Linewright's own deployment should not be redeployed until the tracking issue closes.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1806",
+        "createdAt": "2026-12-01T13:39:28Z",
+        "updatedAt": "2026-12-01T13:47:54Z",
+        "headRefName": "1806-remove-the-fixed-stages-and-automations",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-01T13:47:52Z",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "MTAw"
+          },
+          "nodes": [
+            {
+              "path": ".rumdl.toml"
+            },
+            {
+              "path": "Cargo.lock"
+            },
+            {
+              "path": "Cargo.toml"
+            },
+            {
+              "path": "crates/linewright-claude/Cargo.toml"
+            },
+            {
+              "path": "crates/linewright-claude/src/lib.rs"
+            },
+            {
+              "path": "crates/linewright-core/Cargo.toml"
+            },
+            {
+              "path": "crates/linewright-core/briefs/README.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/automation.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/design.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/fix-ci.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/implement.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/rework.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/scorer.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/triage.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/outputs/update.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/conflict-merge.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/conflict-rebase.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/cut-issue.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/existing-branch.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/facts.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/filed-gaps.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/fold-unfinished.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/full-log.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/history-on-top.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/history-series.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/merge-in-progress.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/new-branch.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/no-commits.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/rebase-in-progress.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-at.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-category.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-contract.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-login.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-missing.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-no-json.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-not-json.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-outcome-missing.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-outcome.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-schema.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-thread.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-ticket-blocker.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-ticket-cycle.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-ticket-id.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/result-whole.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/spec-change.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/trigger-workflow-run.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/uncommitted.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/unfinished-or-discard.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/unfinished.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/update-merge.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/parts/update-rebase.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/.claude-plugin/plugin.json"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/LICENSE"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/code-review/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/implement/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/pr/CREDITS.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/pr/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/prototype/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/software-design/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/software-design/references/benchmark.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/software-design/references/external-behavior.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/tdd/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/tdd/mocking.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/tdd/tests.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/to-tickets/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/plugin/skills/triage/SKILL.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/automation.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/design.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/fix-ci.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/follow-ups/late-feedback.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/follow-ups/loose-ends.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/implement.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/rework.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/triage.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/prompts/update.md"
+            },
+            {
+              "path": "crates/linewright-core/briefs/results/automation.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/briefs/results/common.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/briefs/results/design-issue.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/briefs/results/implement.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/briefs/results/pull-request.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/briefs/results/triage.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/prompts/follow-ups/result-error.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/follow-ups/usage-limit-reset.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachment-invalid-url.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachment-kind.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachment-not-a-file.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachment-outside.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachment-refused.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachment-secret.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/attachments.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/blocking-cycle.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/duplicate-id.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/facts.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/held-credential.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/no-json-object.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/no-outcome.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/no-types.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/parent-not-an-issue.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/pushed-over.md"
+            },
+            {
+              "path": "crates/linewright-core/prompts/parts/pushed-secret-found.md"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABs-Zqag",
+              "url": "https://github.com/tibbe/linewright/pull/1827#issuecomment-7313189482",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-01T13:47:42Z",
+              "publishedAt": "2026-12-01T13:47:42Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images / build",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (x86_64-unknown-linux-gnu)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (aarch64-unknown-linux-gnu)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (x86_64-unknown-linux-musl)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (aarch64-unknown-linux-musl)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i1830": {
+        "__typename": "PullRequest",
+        "number": 1830,
+        "url": "https://github.com/tibbe/linewright/pull/1830",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Give Linewright the store's schemas, and render items and events as their JSON",
+        "body": "## Summary\n\nThis adds Linewright's own vocabulary of the store, which the pipeline, the events and the prompts build on in later tickets. Nothing calls it yet.\n\n```diff\n crates/linewright-core/\n+\u251c\u2500\u2500 store/                    # copies of docs/specs/store/*.schema.json, in the binary (include_str!)\n \u2514\u2500\u2500 src/store/\n+    \u251c\u2500\u2500 schemas.rs            # registry(): a draft-07 jsonschema Registry of the linewright: IDs\n+    \u2502                         # validator(schema): draft 7 + registry + formats\n+    \u2502                         # ResultKey: each key an operation reads -> definition() / reference()\n+    \u251c\u2500\u2500 json.rs               # ItemJson, IssueJson, PullJson, EventJson (every event + schedule)\n+    \u2502                         # render(): 2-space indent, schema key order, nothing around it\n+    \u2514\u2500\u2500 filters.rs            # EventName, FilterName, Globs\n+                              # EventFilter: an event with only the filters it takes; fits(event, facts)\n```\n\nHow each event's filters fit:\n\n```text\nworkitem.labeled            labels: the issue has each, and the label given is among them\nworkitem.assigned/commented labels: the issue has each\npr.merged                   paths: a changed file matches one of the globs (* stays within one directory, ** crosses directories)\nworkflow-run.completed      workflows / branches / conclusions: equal to one of the values\n(any filter left out)       fits everything\n```\n\n- Label names match regardless of case, as GitHub matches them and as `domain::label_changes` already does.\n- `AttemptConclusion` now also serializes to GitHub's spelling.\n- `Conclusion` gained `ALL` and `from_wire`.\n\nNo UI change.\n\n## Evidence\n\nAll 35 new tests in `store::` and `workflow_run` pass, and so does `scripts/check` (fmt, markdown, compose, css, comments, spec, clippy, test, doc).\n\n- **Validation:** each rendered value validates against its schema through the registry, including references from one schema to another (`linewright:issue#/definitions/comment` from the pull request and event schemas). This holds for an issue with comments and a parent, a pull request with reviews and threads, what a run holds, and every event plus a schedule.\n- **Key order:** a test walks the rendered JSON beside the schema, following `$ref` and the `oneOf` by `event`, and checks that each object's keys come in the schema's `properties` order.\n  - **Before (mutation):** swapping `head` and `base` in `PullJson` fails it: `/pull_request: the schema's order is [\"number\", \"url\", \"state\", \"is_draft\", \"title\", \"body\", \"author\", \"head\", \"base\", ...]`.\n  - **After:** it passes.\n- **Literal output:** the expected text of an issue and of several events is written out in full, to show the two-space indent.\n- **Filters:** tests show that each filter fits and refuses as the Events table says. That includes `workitem.labeled` refusing a label outside its list and refusing an issue that lacks one of the labels.\n- **Keys that operations read:** each key in the Operations table's Reads column has its definition, and that definition validates a sample value.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** none\n\nThese are new modules that only tests use for now. The only change to existing code is in `workflow_run`: a `Serialize` derive on `AttemptConclusion` and two additions to `Conclusion`.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1807",
+        "createdAt": "2026-12-01T14:05:50Z",
+        "updatedAt": "2026-12-01T14:10:58Z",
+        "headRefName": "1807-the-store-s-schemas-and-json",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-01T14:10:57Z",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MTI"
+          },
+          "nodes": [
+            {
+              "path": "Cargo.lock"
+            },
+            {
+              "path": "crates/linewright-core/Cargo.toml"
+            },
+            {
+              "path": "crates/linewright-core/src/store/filters.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/store/json.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/store/mod.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/store/schemas.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/workflow_run.rs"
+            },
+            {
+              "path": "crates/linewright-core/store/event.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/store/issue.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/store/item.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/store/operations.schema.json"
+            },
+            {
+              "path": "crates/linewright-core/store/pull-request.schema.json"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABs_Aifw",
+              "url": "https://github.com/tibbe/linewright/pull/1830#issuecomment-7313826431",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-01T14:10:50Z",
+              "publishedAt": "2026-12-01T14:10:50Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (x86_64-unknown-linux-gnu)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (aarch64-unknown-linux-gnu)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (x86_64-unknown-linux-musl)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries / build (aarch64-unknown-linux-musl)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i1837": {
+        "__typename": "PullRequest",
+        "number": 1837,
+        "url": "https://github.com/tibbe/linewright/pull/1837",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Retry a tool download after any failed response",
+        "body": "## Summary\n\nGitHub's release download once answered a non-standard HTTP 618 and failed `test (ubuntu-26.04)` on `main`. `--retry` alone retries only timeouts and HTTP 408, 429, 500, 502, 503 and 504. `install_tool` now retries every failure. All four tools `scripts/install` fetches download through it, in CI, in the deploy image's `check-tools` stage and on a developer's machine.\n\nThe same 618 then failed this PR's `deploy-images` build, on the deploy image's sccache download. That download doesn't go through `scripts/install` and had no retry at all, so it now gets the same flags.\n\n```diff\n install_tool DIR NAME URL SHA [MEMBER]\n-  curl -fsSL --retry 5 -o \"$tmp/download\" \"$url\"\n+  curl -fsSL --retry 5 --retry-all-errors -o \"$tmp/download\" \"$url\"\n   has_sha256 ...          # unchanged\n   extract, move in place  # unchanged\n\n deploy/Dockerfile, sccache\n-  curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/sccache.tar.gz URL\n+  curl --proto '=https' --tlsv1.2 -sSfL --retry 5 --retry-all-errors -o /tmp/sccache.tar.gz URL\n   sha256sum -c            # unchanged\n```\n\n`-f`, `-o` and the sha256 checks stay. I left `--retry-max-time` out: with it, a long `Retry-After` makes curl exit 0 without a file. Both comments link curl's man page as the outside constraint. `--retry-all-errors` needs curl 7.71.0. ubuntu-26.04 has 8.18.0, macos-26 has 8.7.1 and debian:trixie-slim has 8.14.1.\n\n## Evidence\n\nI ran `install_tool` against a fake local host using curl 8.14.1, the deploy image's version:\n\n- **Before:** host answers 618 once, then the file:\n  ```\n  curl: (22) The requested URL returned error: 618\n  rc=1 secs=0 requests=1 installed=no\n  ```\n  **After:** same host:\n  ```\n  curl: (22) The requested URL returned error: 618\n  rc=0 secs=1 requests=2 installed=hello tool\n  ```\n- **After:** host always answers 618. It still fails, after a bounded number of tries:\n  ```\n  curl: (22) The requested URL returned error: 618   (\u00d76)\n  rc=1 secs=31 requests=6 installed=no\n  ```\n- sccache's curl flags, same curl, host answers 618 once: before `rc=22`; after `rc=0`, 2 requests, file saved.\n- `scripts/check`: `ok: fmt markdown compose css comments spec clippy test doc`\n\nIn this PR's CI, `test (ubuntu-26.04)` installs cargo-nextest through the new call, and `deploy-images` builds the image, `check-tools` and sccache included.\n\nNo UI change\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** small\n\nA download that keeps failing, a 404 from a wrong pin included, now takes about 31 s to fail instead of failing at once. A retry that succeeds leaves a `curl: (22)` line in the log of a passing step or image build.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1828",
+        "createdAt": "2026-12-01T14:53:03Z",
+        "updatedAt": "2026-12-01T15:11:38Z",
+        "headRefName": "1828-fix-ci-on-main-test-ubuntu-26-04-fails-i",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-01T15:11:35Z",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Mg"
+          },
+          "nodes": [
+            {
+              "path": "deploy/Dockerfile"
+            },
+            {
+              "path": "scripts/install"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABtAX57w",
+              "url": "https://github.com/tibbe/linewright/pull/1837#issuecomment-7315257839",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "The `deploy-images / build` failure is the same flaky GitHub release download this PR fixes, in a different place. The deploy image's sccache download (`deploy/Dockerfile`) is a plain `curl -sSfL` with no retry, so it failed at once on a one-off `HTTP 618`. `ci` only gathers the other jobs' results, so it failed because `deploy-images` did.\n\nNew commit **Retry the image's sccache download after any failed response**. It adds `--retry 5 --retry-all-errors` to that curl call, with the same comment `install_tool` has. The sha256 check stays as it is.\n\nTested with curl 8.14.1, the image's version, against a local host that answers 618 once and then the file:\n```\n-sSfL                                -> curl: (22) ... 618   rc=22\n-sSfL --retry 5 --retry-all-errors   -> curl: (22) ... 618   rc=0, 2 requests, file saved\n```\n`sh -n` passes on the changed `RUN` script. Docker isn't available here, so this PR's `deploy-images` run is the first full build of the change. `scripts/check`: `ok: fmt markdown compose css comments spec clippy test doc`.\n\nThe image has other release downloads that still don't retry every failure: the root `Dockerfile`'s `ADD --checksum` of gh and Claude Code, and the rustup-init fetch. Nothing failed there, so I left them as they are.",
+              "createdAt": "2026-12-01T15:02:56Z",
+              "publishedAt": "2026-12-01T15:02:56Z"
+            },
+            {
+              "id": "IC_kwDOU_pihc8AAAABtAmc2w",
+              "url": "https://github.com/tibbe/linewright/pull/1837#issuecomment-7315496155",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-01T15:11:26Z",
+              "publishedAt": "2026-12-01T15:11:26Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images / build",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i1841": {
+        "__typename": "PullRequest",
+        "number": 1841,
+        "url": "https://github.com/tibbe/linewright/pull/1841",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Number runs, and keep the record of their stages",
+        "body": "## Summary\n\nA run is now a number that Linewright gives it when it starts, such as `1234`. The database keeps what a run walking the pipeline will need, so the later tickets only have to fill it in.\n\n```text\nruns          id, started_at, event + entry of `on`, item, pull, branch, files,\n              outcome (done|failed|cancelled|working|waiting), discarded, ended_at, reason\nrun_stages    run, visit, stage, round, wait, outcome, started_at, ended_at, cost\nrun_outputs   the issues and pull requests that a stage's actions made\nrun_actions   the journal: run, visit (0 = the actions of the entry of `on`), action, entry,\n              what it was to write, begun_at, what it wrote, done_at\nrun_files     the files a run started from, content-addressed and kept once\nsessions      + worker, the harness's session ID, the time the timeout counted\nwaiting_events, schedules\n```\n\n`Runs` gains these operations:\n\n```text\nkeep_files, begin, at(position), stage_ended, hold_pull,\naction_begun, action_done, actions, keep_session, session,\ndone, fail, cancel, resume, discard, in_flight,\nwait_event, waiting_events, event_handled, schedule_ran, schedules,\nlist(Query { item, stage it went through, since, limit }), get, stages\n```\n\nIn Rust, a run's state is `State::{Working, Waiting, Done{at}, Cancelled{at?}, Failed{at, reason, discarded}}`, so outcome, end, reason and discarding can't disagree.\n\n**What happens to a database of the previous release.** Each earlier run keeps its row's number as its ID and gets a stage row for its stage:\n- `done` stays done.\n- `handed-back` and `failed` become failed and discarded, with the reason \"it ended before runs could be resumed\".\n- `cancelled`, `usage-limit`, and a run that never ended become cancelled.\n- A task's `run`, the benchmark runs' copies of tasks, and each trial's `task` part and run record are renamed from `7/implement-2` to the number.\n- A trial's run record moves to `runs/ID.json`.\n- A task whose run the database never held (from before 0.22) keeps its earlier ID as text.\n\n**What changes on the surfaces.**\n- Every command that takes a run ID refuses any other value with `\"X\" is not a run ID`: `logs --run`, `export`, `capture`, and the MCP tools.\n- `lw runs` writes `ID: OUTCOME \u2014 WHERE, started TIME, ran DURATION`. On a terminal, a failed run's outcome is red and a working run's is bold.\n- `runs N` adds ` WORKER: model MODEL, effort EFFORT` under each run, for each of its sessions.\n- `--stage` keeps the runs that went through the stage, and its help says so.\n- `--json` gives each run's stages and where each session setting came from.\n- Run is titled \"Run 1234\". Runs' Stage filter lists the stages that runs went through, in the order of their names.\n\n## Evidence\n\nOn `scripts/serve-fake`, signed in as Ada: Runs from the navigation, then Stage set to `design`, then View on the newest run.\n\n- **Before:** run IDs are `3/design-4`, and Stage lists the six fixed stages.\n  ![Runs before](https://github.com/user-attachments/assets/f3de96ab-5fa6-476f-b145-1b2b10f5d15b)\n  ![Runs narrowed to design, before](https://github.com/user-attachments/assets/09422fb2-c9f3-4481-8ca7-8eb40c1f9c6e)\n  ![Run before](https://github.com/user-attachments/assets/23028f6c-1404-49c2-a86f-3a338af4790e)\n  **After:** run IDs are numbers. Stage lists `design` and `triage`, the stages that runs went through. The earlier handed-back run shows as failed. The heading is \"Run 4\". The console has no errors.\n  ![Runs after](https://github.com/user-attachments/assets/a2d37e2c-ea82-4dbb-84d6-3133592eaa7a)\n  ![Runs narrowed to design, after](https://github.com/user-attachments/assets/8d85852c-e766-48b9-9722-d70ccb966ee6)\n  ![Run after](https://github.com/user-attachments/assets/7c7c136c-82d4-4991-b779-7181081bddf4)\n\n- **Tests**, all written through the record's interface. `scripts/check` passes, 1747 tests.\n  - `runs::tests::the_record_keeps_each_part_of_a_run_across_a_reopen`: files, what started the run, item, pull request, branch, stages with outputs and cost, the action journal including an action in doubt, a worker's session, the runs in flight, the events that wait, and the schedules.\n  - `a_failed_run_resumes_where_it_failed_until_it_is_discarded`.\n  - `a_query_keeps_the_runs_that_held_an_item_went_through_a_stage_and_started_since`.\n  - `a_database_of_the_previous_release_opens_with_each_earlier_run_under_its_number`: maps each outcome, reads a migrated run's transcript, and renumbers tasks and trial outputs.\n  - The `integration::runs` lines, for example:\n    ```text\n    5: working \u2014 #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n    4: failed \u2014 #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n     designer: model claude-opus-5-5, effort high\n    left out: 2 earlier runs; show them with --limit 5\n    ```\n  - `lw logs --run 43/implement-1` and `lw export abc DIR` exit 2 with `\"43/implement-1\" is not a run ID` and `\"abc\" is not a run ID`.\n\n## Merge Danger\n\n**Door:** one-way\n\nThe schema change rewrites `runs`, and renames the run IDs in tasks and in the trials' outputs in the work directory. A release from before this one refuses a database this one has migrated.\n\n**Blast Radius:** records\n\n- Every surface that reads runs is affected: Runs, Run, Item, `lw runs`, `logs`, `export`, `capture`, MCP, and benchmark trials.\n- Links to earlier runs by their old IDs (`/runs/7/implement-2`) no longer resolve.\n- Left to other tickets:\n  - Refusing a Runs Stage that is not a stage's name (#1810, #1818).\n  - The Run page's stages table and failure notice (#1818).\n  - `lw resume` and `lw discard` (#1820).\n  - Cost on any surface (#1823).\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1808",
+        "createdAt": "2026-12-01T15:04:30Z",
+        "updatedAt": "2026-12-01T15:48:04Z",
+        "headRefName": "1808-runs-by-number-and-the-record-of-their-s",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-01T15:48:01Z",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "ODI"
+          },
+          "nodes": [
+            {
+              "path": "crates/linewright-core/src/actions/capture.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/actions/item.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/actions/run.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/actions/trial.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/actions/work.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/api.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/benchmarks.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/benchmarks/runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/cli.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/config.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/database.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/database/numbered_runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/database/tests.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/explain.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/export.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/layer.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/logs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/runs/files.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/runs/rows.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/stage.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/task.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/back_door.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/benchmark_runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/captures.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/logs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/records.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/same_state.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/testing/trials.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/transcript.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/transcript/lines.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/trial.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/trial/scorer.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/workflow_run.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/api.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/capture.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/config.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/drain.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/explain.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/export.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/front_door.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/logs.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/task_seeding.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/transcript.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/trial.rs"
+            },
+            {
+              "path": "crates/linewright-web/assets/linewright.css"
+            },
+            {
+              "path": "crates/linewright-web/src/benchmark_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/capture.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/mcp/tools/benchmarks.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/mcp/tools/work.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/run_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/runs_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/runs_table.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/table.rs"
+            },
+            {
+              "path": "crates/linewright-web/templates/macros.html"
+            },
+            {
+              "path": "crates/linewright-web/templates/new_task_runs.html"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/benchmark_runs.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/benchmarks.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/capture.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/frame.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/item.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/look.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/main.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/mcp.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/mcp/benchmark_reads.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/mcp/reads.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/run.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/runs.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/script.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/shell.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/task.rs"
+            },
+            {
+              "path": "crates/linewright/src/bin/serve-fake/seed.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/benchmark_runs.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/benchmarks.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/capture.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/export.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/local_api.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/logs.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/runs.rs"
+            },
+            {
+              "path": "docs/tuning-briefs.md"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABtAfmcQ",
+              "url": "https://github.com/tibbe/linewright/pull/1841#issuecomment-7315383921",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-01T15:07:28Z",
+              "publishedAt": "2026-12-01T15:07:28Z"
+            },
+            {
+              "id": "IC_kwDOU_pihc8AAAABtAfw4A",
+              "url": "https://github.com/tibbe/linewright/pull/1841#issuecomment-7315386592",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "GitHub requires a code owner's review (@tibbe) before merging. Linewright merges it once GitHub allows it.",
+              "createdAt": "2026-12-01T15:07:34Z",
+              "publishedAt": "2026-12-01T15:07:34Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDOU_pihc8AAAABbaimBA",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe"
+              },
+              "state": "APPROVED",
+              "body": "",
+              "submittedAt": "2026-12-01T15:47:50Z"
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i1843": {
+        "__typename": "PullRequest",
+        "number": 1843,
+        "url": "https://github.com/tibbe/linewright/pull/1843",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Decide which event starts which run, and what follows each stage",
+        "body": "## Summary\n\nAdds the engine for runs: pure functions with no I/O. The clock is passed in as a value. Nothing calls them yet; the run shell wires them in under #1815.\n\n```text\nengine/\n\u251c\u2500\u2500 dispatch.rs   # dispatch: which event starts a run, waits (with Why) or cancels a waiting run; which ready runs go on; schedules\n\u251c\u2500\u2500 advance.rs    # advance: a run's next step from what happened (Act / Work / Wait / Done / Fail / Cancelled / Discard)\n\u251c\u2500\u2500 wait.rs       # wait_outcome: checks (with ci-grace) and merge-allowed\n\u2514\u2500\u2500 reason.rs     # FailReason: each reason of the failed run's table, in its words\n```\n\n```text\ndispatch(new events + waiting events + due schedule times, in the order they happened)\n  runs ready to go on (a wait ended, or a resume) take their places first\n    held back by every hold but the files', by max-runs, or while another run holds the item\n  for each event\n    the first entry of `on` that fits, or nothing\n    a closed item (except pr.merged), or no required label: nothing\n    wait: Held(a working run holds the item) | Turn(the entry's item-less run is in flight)\n          | Blocked(open issues) | Hold(first by rank) | Queued(max-runs runs work)\n    otherwise start, cancelling a waiting run that holds the item\n```\n\n```text\nadvance(run, pipeline, happened, now)\n  Started / StageEnded(o) / WaitEnded(o)  -> Act { after, actions }\n  ActionsDone -> then: Work(stage) | Wait(stage, now + deadline) | Done\n               a loop: back to its start is a new round; one round too many -> Fail(OutOfRounds)\n               a wait without a pull request -> Fail(NoPull)\n  DeadlinePassed(pull) -> Fail(checks or merge deadline, with CHECKS/WHY)\n                          (or the wait's outcome where the store shows it ended)\n  Failed(r) -> Fail(r); Stopped -> Cancelled\n  failed run: Resumed -> the failed stage again, rounds from 1, a fresh deadline; Discarded -> Discard\n```\n\nDecisions the ticket left open:\n- `advance` takes `now`, so a wait's deadline is returned as a time.\n- There is an `Advance::Discard` step for the table's row \"failed | a person discards the run, or closes its item\".\n- A schedule event carries the entry it came from, so two entries with the same cron expression each start their own runs.\n- A schedule whose event still waits adds no second event.\n- An event that waits for a run started in the same dispatch names it as `Holder::Started(i)`.\n- A run that failed at an action resumes by doing that outcome's actions; the shell skips the ones the journal shows were done.\n\n## Evidence\n\n`cargo nextest run -p linewright-core engine`: 53 tests pass. `scripts/check` passes.\n\nThe tests are at the engine's seams:\n- **`dispatch`:** the first entry that fits, and only it; closed items; the required label; blocked issues; events waiting in order behind a working run; a waiting run cancelled; item-less runs one at a time; schedules collapsing missed times and starting after first sight; holds with the files exception; `max-runs` counting only working runs.\n- **`advance`:** every row of the outcome table, loop rounds, resume.\n- **`wait_outcome`:** checks with ci-grace, and merge-allowed.\n- **`FailReason`:** each reason of the failed run's table, compared word for word, the deadlines' CHECKS and WHY included.\n\nNo UI change.\n\n## Merge Danger\n\n**Door:** two-way\n\nIt is a new module that nothing calls yet.\n\n**Blast Radius:** none\n\nThe only edit outside the new module is `pipeline::Outcome::new`.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1813",
+        "createdAt": "2026-12-01T16:17:19Z",
+        "updatedAt": "2026-12-01T16:20:30Z",
+        "headRefName": "1813-the-engine-which-event-starts-which-run",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-01T16:20:27Z",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MTI"
+          },
+          "nodes": [
+            {
+              "path": "crates/linewright-core/src/engine.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/advance.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/dispatch.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/reason.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/tests.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/tests/advance.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/tests/dispatch.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/tests/reason.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/tests/wait.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/engine/wait.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/lib.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABtCchVg",
+              "url": "https://github.com/tibbe/linewright/pull/1843#issuecomment-7317430614",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-01T16:20:06Z",
+              "publishedAt": "2026-12-01T16:20:06Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i1844": {
+        "__typename": "Issue",
+        "number": 1844,
+        "url": "https://github.com/tibbe/linewright/issues/1844",
+        "state": "OPEN",
+        "title": "Say whether a scorer's session gets the operator's whole session-pass-env, or only what the repository or the scorer mapping names",
+        "body": "`operation.md` (Session settings) says a worker's session is given only the variables that the repository's `session-pass-env` names, out of those the operator's allows. For the scorer it says: \"It takes the session settings from the mapping at `scorer` in the operator's config file \u2026 and what that mapping leaves out from the whole pipeline. The mapping is the operator's: its `session-pass-env` names variables of Linewright's environment as the operator's own does.\"\n\nIt does not say which of these a scorer's session is given:\n\n- every variable that the operator's own `session-pass-env` names, as before; or\n- only those that the `scorer` mapping names; or\n- those that the repository's `session-pass-env` names, as for a worker.\n\nIt also does not say whether the repository's `session-env` reaches a scorer.\n\n`for_scorer` currently gives the operator's `session-pass-env` together with the mapping's, as layered lists combine, plus the operator's `session-env` with the mapping's over it, and nothing of the repository's. The spec should state which is meant.\n\nFound while working on #1811.",
+        "createdAt": "2026-12-01T16:30:18Z",
+        "updatedAt": "2026-12-01T16:30:18Z",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "ready-for-human"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": []
+        },
+        "parent": null,
+        "comments": {
+          "nodes": []
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-01T16:30:19Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "label": {
+                "name": "ready-for-human"
+              }
+            }
+          ]
+        }
+      },
+      "i1845": {
+        "__typename": "PullRequest",
+        "number": 1845,
+        "url": "https://github.com/tibbe/linewright/pull/1845",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Check a pipeline's other files as one whole, resolve session settings by worker, and add lw validate",
+        "body": "## Summary\n\nCheck every file under `.linewright/` as one whole: the pipeline file, its prompts, its result schemas and the files they refer to, and `config.yaml`. The result is the checked pipeline with each agent stage's contract, or every problem in the spec's words.\n\n```text\npipeline::check(read, operator?)\n  walk pipeline.yaml                  -> its problems, and a draft\n  RepoSettings::parse(config.yaml)    -> every problem; session-env / session-pass-env as the repository's own\n  operator known?                     -> config.yaml's and each worker's variables against the operator's\n  for each agent stage (loops' too)\n    prompt: a file? placeholders other than {{facts}} {{item}} {{event}}\n    result schema: Schema::read (by its table; $refs to files under .linewright/ and to linewright: IDs)\n    next against the schema's outcomes, both ways\n    keys that an action reads, given again with a keyword of their definition\n  files that nothing names, and are not hidden\n  no problem -> Files { pipeline, contracts, prompts, settings, read }\n```\n\nEach stage's contract is its schema with a `$ref` to each key's definition, from `linewright:operations`. It is added to each shape's own `properties`, under `allOf` beside what the shape gives the key, so a stage's own `maxItems` still holds and no pointer into the schema moves. Linewright bundles it itself, with every `$ref` local and `type: object` at the root, because `jsonschema`'s `bundle()` loses pointer targets. The validator is built from that same bundled schema, so the harness and Linewright check against the same schema.\n\n```diff\n impl SessionWork\n   for_session(repo, environments)                       // now shares resolve()\n+  for_worker(worker, repo, operator_env, configuration?) -> Result<Resolved, SettingProblem>\n+  for_scorer(scorer, repo, operator_env)               -> Resolved\n```\n\n- **Which value wins:** configuration, then the worker, then the flags and environment, then the repository's file, then the operator's file, then the default. `Resolved::sources()` says where each setting came from.\n- **The repository's variables:** its `session-env` and `session-pass-env` come from the worker, or else from `config.yaml`, and are a setting apart from the operator's. A name that the operator's `session-pass-env` does not cover, or that the operator's `session-env` sets, is a wrong value.\n- **The scorer:** the operator's config file now takes a `scorer` mapping, with its own wrong values. In the repository's file, `scorer` is the operator's.\n\n`lw validate [DIR]` checks DIR (`.linewright` by default) without `serve`, the network or the operator's settings. It handles the command before any config is read. It reads a symbolic link as git keeps it: a file holding its target.\n\n## Evidence\n\n- **Before:** `lw validate` is not a command.\n  **After:** on a directory with problems in several files:\n\n```text\n$ lw validate; echo \"exit $?\"\n.linewright/pipeline.yaml: `colour` is not a key of a pipeline: its keys are `workers`, `on` and `stages`\n.linewright/pipeline.yaml: the stage `a`'s `next` has no entry for the outcome `done`, which `results/a.schema.json` allows\n.linewright/pipeline.yaml: the stage `a`'s `next` has an entry for `finished`, which is not an outcome that `results/a.schema.json` allows\n.linewright/config.yaml: the setting `effort` is \"huge\": it is `low`, `medium`, `high`, `xhigh` or `max`\n.linewright/old.md: is no file that Linewright uses: the pipeline does not name it\n.linewright/prompts/a.md: uses the placeholder `{{ticket}}`: a prompt's placeholders are `{{facts}}`, `{{item}}` and `{{event}}`\nexit 1\n```\n\nNew tests:\n\n- **`pipeline::files::tests`:** each row of the result schema, prompt, files and `config.yaml` tables, with the spec's text. Also:\n  - a contract that refuses a result breaking the stage's `maxItems` on `issues`, and an issue without a title;\n  - its bundled schema has only local `$ref`s and `type: object`, and a validator built from it alone agrees with the contract's;\n  - `$ref` cycles, shapes in other files, percent-encoded `$ref`s, and `$ref` inside `const`;\n  - the repository's and each worker's variables checked against the operator's.\n- **`tests/integration/config.rs`:** `for_worker` without and with the worker's own values, with a configuration, the repository's variables, and the two wrong values; the `scorer` mapping's wrong values, and `for_scorer`.\n- **`linewright` `validate.rs`:** problems in several files exit 1; good files print nothing and exit 0; DIR is written as it was given; `--help` reads as the spec says.\n\nNo UI change.\n\n## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** contained\n\n- **Not used by `serve` yet.** `pipeline::check`, the contracts and `for_worker` are not wired into `serve`; #1815 does that.\n- **`config.yaml`'s variables.** It now accepts `session-env` and `session-pass-env`, which it used to refuse as the operator's. `serve` does not read them until #1815, and starts no run until then anyway.\n- **One problem per line.** `config.yaml` now gives every problem it has, not only the first, so `status` lists each as its own line.\n- **Changed wording for the operator.** The operator's `setup` errors now list the keys with \" and \" before the last.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1811",
+        "createdAt": "2026-12-01T16:30:19Z",
+        "updatedAt": "2026-12-01T16:33:09Z",
+        "headRefName": "1811-check-a-pipeline-s-other-files-session-s",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-01T16:33:07Z",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MTU"
+          },
+          "nodes": [
+            {
+              "path": "crates/linewright-core/src/cli.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/config.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline/files.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline/files/tests.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline/operations.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline/schema.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/pipeline/walk.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/repo_files.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/session_env.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/variable_names.rs"
+            },
+            {
+              "path": "crates/linewright-core/src/work_settings.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/config.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/main.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/validate.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABtCyjGA",
+              "url": "https://github.com/tibbe/linewright/pull/1845#issuecomment-7317791512",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-01T16:33:01Z",
+              "publishedAt": "2026-12-01T16:33:01Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

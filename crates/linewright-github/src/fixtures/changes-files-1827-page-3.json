@@ -1,0 +1,316 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "files": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "MzAw"
+          },
+          "nodes": [
+            {
+              "path": "crates/linewright-core/tests/integration/closed_items.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/committed_secrets.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/config.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/deliveries.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/drain.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/environment.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/explain.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/export.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/fix_brief.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/front_door.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/git.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/input.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/item_facts.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/lifecycle.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/live_runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/local_store.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/main.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/maintenance.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/managed_items.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/pipeline.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/posted_attachments.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/pull_records.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/push_protection.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/pushed_branches.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/reconcile.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/recording.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/refresh.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/rendered_prompts.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/repo_layer.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/repository_files.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/required_label.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/run_input.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/runs.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/scorer.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/sent_back.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/session_clone.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/session_end.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/startup.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/status.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/store.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/task_seeding.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/trial.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/update_push.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/usage_limit.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/workflow_run.rs"
+            },
+            {
+              "path": "crates/linewright-core/tests/integration/working_pull.rs"
+            },
+            {
+              "path": "crates/linewright-github/src/lib.rs"
+            },
+            {
+              "path": "crates/linewright-github/tests/contract/branches.rs"
+            },
+            {
+              "path": "crates/linewright-github/tests/contract/issues.rs"
+            },
+            {
+              "path": "crates/linewright-github/tests/contract/merges.rs"
+            },
+            {
+              "path": "crates/linewright-web/assets/linewright.css"
+            },
+            {
+              "path": "crates/linewright-web/src/automations_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/benchmark_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/benchmark_run_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/board_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/cards.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/facts.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/html.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/icons.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/icons/heroicons/bolt.svg"
+            },
+            {
+              "path": "crates/linewright-web/src/item_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/item_parts.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/launch.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/lib.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/mcp/tools.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/mcp/tools/benchmarks.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/mcp/tools/work.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/names.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/run_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/runs_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/runs_table.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/server_page.rs"
+            },
+            {
+              "path": "crates/linewright-web/src/shell.rs"
+            },
+            {
+              "path": "crates/linewright-web/templates/automations.html"
+            },
+            {
+              "path": "crates/linewright-web/templates/board.html"
+            },
+            {
+              "path": "crates/linewright-web/templates/macros.html"
+            },
+            {
+              "path": "crates/linewright-web/templates/new_benchmark_run_configuration.html"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/automations.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/benchmark_runs.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/benchmarks.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/board.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/capture.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/frame.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/item.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/look.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/main.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/mcp.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/mcp/reads.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/people.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/run.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/runs.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/script.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/serving.rs"
+            },
+            {
+              "path": "crates/linewright-web/tests/integration/shell.rs"
+            },
+            {
+              "path": "crates/linewright/src/bin/serve-fake/main.rs"
+            },
+            {
+              "path": "crates/linewright/src/bin/serve-fake/seed.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/benchmark_run_runs.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/benchmark_runs.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/harness.rs"
+            },
+            {
+              "path": "crates/linewright/tests/integration/local_api.rs"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
