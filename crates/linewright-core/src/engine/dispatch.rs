@@ -38,7 +38,7 @@ pub enum Hold {
 impl Hold {
     /// Whether it keeps a run from going on after a wait or a resume, and
     /// not only from starting.
-    fn holds_going_on(self) -> bool {
+    pub fn holds_going_on(self) -> bool {
         !matches!(self, Hold::Files)
     }
 }

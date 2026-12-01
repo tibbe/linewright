@@ -4,6 +4,7 @@
 mod advance;
 mod dispatch;
 mod reason;
+mod stop;
 #[cfg(test)]
 mod tests;
 mod wait;
@@ -11,12 +12,13 @@ mod wait;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-pub use advance::{Advance, Happened, Mismatch, advance};
+pub use advance::{Advance, Happened, Kept, Mismatch, advance, at_restart};
 pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
     Waits, Why, dispatch,
 };
 pub use reason::{ActionError, ChecksLack, FailReason, MergeLack};
+pub use stop::{HeldRead, Openness, stopped};
 pub use wait::{PullObserved, wait_outcome};
 
 use crate::domain::{Number, Timestamp};
