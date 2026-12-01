@@ -18,16 +18,15 @@ use super::components::{CardTitle, HeadingLevel};
 use super::html::{self, Html};
 use super::icons::{CardIcon, Icon};
 use super::names::Naming;
-use super::{Page, cookie_headers, cookie_values, render, run_path};
+use super::{Page, cookie_headers, cookie_values, render};
 pub(super) use linewright_core::actions::Missing;
-use linewright_core::actions::{self, Action, AutomationsScreen, LastRunScreen, Overview};
+use linewright_core::actions::{self, Action, Overview};
 use linewright_core::api::Sources;
 use linewright_core::domain::{Repo, Timestamp};
 use linewright_core::environment::shown::{Attention, EnvironmentShown};
 use linewright_core::phrase::{Phrase, Status};
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{OutcomeName, RunId};
-use linewright_core::status::{self, DrainShown, FailedPolls, Linewright, UnparsedAutomation};
+use linewright_core::status::{self, DrainShown, FailedPolls, Linewright};
 use linewright_core::usage_limit::UsageLimitHeld;
 
 /// The screen of the navigation that an area starts from.
@@ -35,17 +34,15 @@ use linewright_core::usage_limit::UsageLimitHeld;
 pub(super) enum Area {
     Board,
     Runs,
-    Automations,
     Benchmarks,
     Server,
     People,
 }
 
 impl Area {
-    pub(super) const ALL: [Area; 6] = [
+    pub(super) const ALL: [Area; 5] = [
         Area::Board,
         Area::Runs,
-        Area::Automations,
         Area::Benchmarks,
         Area::Server,
         Area::People,
@@ -56,7 +53,6 @@ impl Area {
         match self {
             Area::Board => "Board",
             Area::Runs => "Runs",
-            Area::Automations => "Automations",
             Area::Benchmarks => "Benchmarks",
             Area::Server => "Server",
             Area::People => "People",
@@ -68,7 +64,6 @@ impl Area {
         match self {
             Area::Board => "All items",
             Area::Runs => "All runs",
-            Area::Automations => "All automations",
             Area::Benchmarks => "All benchmarks",
             Area::Server => "Status",
             Area::People => "All people",
@@ -80,7 +75,6 @@ impl Area {
         match self {
             Area::Board => Icon::ViewColumns,
             Area::Runs => Icon::CommandLine,
-            Area::Automations => Icon::Bolt,
             Area::Benchmarks => Icon::Beaker,
             Area::Server => Icon::Server,
             Area::People => Icon::Users,
@@ -92,7 +86,6 @@ impl Area {
         match self {
             Area::Board => "/",
             Area::Runs => "/runs",
-            Area::Automations => "/automations",
             Area::Benchmarks => "/benchmarks",
             Area::Server => "/server",
             Area::People => "/people",
@@ -419,25 +412,15 @@ pub(super) enum Hold {
     },
     /// Polls failed, with none succeeded since.
     PollsFailed(FailedPolls),
-    UnparsedAutomation(UnparsedAutomation),
     /// A file of the repository's Linewright cannot use.
     UnusableFile(FileError),
     /// With a setup command, no environment yet, or a latest build that
     /// failed.
     Environment(Attention),
-    /// An automation whose last run failed.
-    AutomationFailed {
-        name: String,
-        run: RunId,
-        outcome: OutcomeName,
-    },
 }
 
 impl Hold {
-    pub(super) fn of(
-        linewright: &Linewright,
-        automations: Option<&AutomationsScreen>,
-    ) -> Vec<Hold> {
+    pub(super) fn of(linewright: &Linewright) -> Vec<Hold> {
         let failed_polls = linewright.failed_polls.clone().map(Hold::PollsFailed);
         let usage_limit = linewright
             .usage_limit
@@ -447,10 +430,6 @@ impl Hold {
             .webhooks
             .and_then(|received| received.refused_since_accepted())
             .map(|last_refused| Hold::WebhooksRefused { last_refused });
-        let unparsed = automations
-            .into_iter()
-            .flat_map(|automations| &automations.unparsed_automations)
-            .map(|file| Hold::UnparsedAutomation(file.clone()));
         let unusable = linewright
             .unusable_files
             .iter()
@@ -460,27 +439,11 @@ impl Hold {
             .as_ref()
             .and_then(EnvironmentShown::attention)
             .map(Hold::Environment);
-        let failed = automations
-            .into_iter()
-            .flat_map(|automations| &automations.automations)
-            .filter_map(|automation| match &automation.last_run {
-                LastRunScreen::Run {
-                    run,
-                    last_run_outcome,
-                } if last_run_outcome.failed() => Some(Hold::AutomationFailed {
-                    name: automation.name.clone(),
-                    run: run.id.clone(),
-                    outcome: *last_run_outcome,
-                }),
-                LastRunScreen::Run { .. } | LastRunScreen::NoneYet { .. } => None,
-            });
         [usage_limit, drain, refused, failed_polls]
             .into_iter()
             .flatten()
-            .chain(unparsed)
             .chain(unusable)
             .chain(environment)
-            .chain(failed)
             .collect()
     }
 
@@ -492,7 +455,6 @@ impl Hold {
             Hold::WebhooksRefused { last_refused } => Phrase::from("webhook delivery refused: ")
                 .time(*last_refused)
                 .text(", none accepted since"),
-            Hold::UnparsedAutomation(file) => status::does_not_parse(file),
             Hold::UnusableFile(file) => status::unusable_file(file),
             Hold::Environment(Attention::LatestFailed(at)) => {
                 Phrase::from("environment: the latest build failed ").time(*at)
@@ -501,9 +463,6 @@ impl Hold {
                 Phrase::from("environment: none yet, building since ").time(*since)
             }
             Hold::Environment(Attention::NoneYet) => "environment: none yet".into(),
-            Hold::AutomationFailed { name, run, outcome } => {
-                format!("automation {name}: last run {run} {}", outcome.word()).into()
-            }
         }
     }
 
@@ -514,11 +473,9 @@ impl Hold {
             Hold::Environment(Attention::FirstBuilding(_)) => Status::InFlight,
             Hold::Environment(Attention::NoneYet) => Status::Paused,
             Hold::Environment(Attention::LatestFailed(_)) => Status::Failed,
-            Hold::WebhooksRefused { .. }
-            | Hold::PollsFailed(_)
-            | Hold::UnparsedAutomation(_)
-            | Hold::UnusableFile(_)
-            | Hold::AutomationFailed { .. } => Status::Failed,
+            Hold::WebhooksRefused { .. } | Hold::PollsFailed(_) | Hold::UnusableFile(_) => {
+                Status::Failed
+            }
         }
     }
 
@@ -531,8 +488,6 @@ impl Hold {
             | Hold::WebhooksRefused { .. }
             | Hold::UnusableFile(_)
             | Hold::Environment(_) => "/server".into(),
-            Hold::UnparsedAutomation(_) => "/automations".into(),
-            Hold::AutomationFailed { run, .. } => run_path(run),
         }
     }
 }
@@ -543,12 +498,9 @@ pub(super) struct HoldShown {
     pub(super) href: String,
 }
 
-/// How a page names items: with the titles of the view `overview` read.
-pub(super) fn naming<'a>(overview: &'a Overview, repo: &'a str) -> Naming<'a> {
-    Naming::Titled {
-        repo,
-        snapshot: overview.snapshot.as_deref(),
-    }
+/// How a page names items.
+pub(super) fn naming(repo: &str) -> Naming<'_> {
+    Naming::Titled { repo }
 }
 
 impl Frame {
@@ -563,8 +515,8 @@ impl Frame {
     ) -> Frame {
         let linewright = &read.server.linewright;
         let repo = sources.work_dir.repo.clone();
-        let naming = naming(read, &repo);
-        let holds = Hold::of(linewright, read.automations.as_ref())
+        let naming = naming(&repo);
+        let holds = Hold::of(linewright)
             .iter()
             .map(|hold| HoldShown {
                 status: hold.status(),
@@ -683,12 +635,6 @@ mod tests {
                 "Board · Linewright",
             ),
             (
-                Area::Automations,
-                ("Automations", "/automations"),
-                "All automations",
-                "Automations · Linewright",
-            ),
-            (
                 Area::People,
                 ("People", "/people"),
                 "All people",
@@ -739,7 +685,7 @@ mod tests {
             trials_in_flight: None,
             webhooks: None,
         };
-        match &Hold::of(&linewright, None)[..] {
+        match &Hold::of(&linewright)[..] {
             [] => None,
             [hold] => Some(hold.status()),
             holds => panic!("{} notices", holds.len()),

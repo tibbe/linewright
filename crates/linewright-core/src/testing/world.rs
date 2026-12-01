@@ -1,33 +1,21 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use chrono::TimeDelta;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::back_door::{ASKS_FOR_REWORK, RENAME, RENAMED, RENAMED_COMMENT};
 use super::cli::REPO;
 use super::clock::FakeClock;
-use super::files::commit_in;
-use super::harness::{ScriptedHarness, VARIABLES, failed_session, subject_file};
-use super::records::runs_in;
+use super::harness::{ScriptedHarness, VARIABLES};
 use crate::api::{Publish, Served};
-use crate::briefs::OperatorBriefs;
-use crate::by_hand::{HandRefusal, HandTaken};
 use crate::database::Database;
-use crate::domain::{
-    CheckState, Issue, Login, MergeMethod, MergeMethods, Number, ReviewState, Windows, label,
-};
+use crate::domain::{CheckState, Issue, Login, MergeMethod, MergeMethods, Number, label};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
-use crate::reconcile::{Subject, WorkKind};
 use crate::redaction::Redaction;
-use crate::runs::{Ending, State};
 use crate::secrets::Secrets;
-use crate::session::subject_name;
-use crate::spec_glob::SpecGlob;
 use crate::status::{FailedPolls, Polling, View};
 use crate::store::Store;
-use crate::store::local::{CheckRecord, LocalStore, Paused, Seed, Write};
+use crate::store::local::{CheckRecord, LocalStore, Seed};
 use crate::variable_names::VariableNames;
 use crate::webhook::Pending;
 use crate::work_settings::{Environments, Maintenance, Model, Partial, WorkSettings};
@@ -45,27 +33,8 @@ pub fn model(name: &str) -> Model {
     Model::new(name.into()).unwrap()
 }
 
-/// Opens an issue `author` filed, which Linewright then labeled `labels`, so
-/// that Linewright has worked it.
-pub fn open_issue_linewright_labeled(
-    store: &LocalStore,
-    author: &str,
-    title: &str,
-    body: &str,
-    labels: &[&str],
-) -> Number {
-    let issue = store.open_issue(author, title, body, &[]);
-    for label in labels {
-        store.label_as(LINEWRIGHT, issue, label).unwrap();
-    }
-    issue
-}
-
 /// The label a factory requires when set to require one.
 pub const REQUIRED: &str = "linewright";
-
-/// Auto-merge on, by the repository's merge method.
-pub const AUTO_MERGE: bool = true;
 
 /// The secrets of an environment holding `variables`, each named in
 /// `secrets`.
@@ -188,14 +157,7 @@ pub async fn config(work_dir: &Path) -> FactoryConfig {
 
 fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
     FactoryConfig {
-        spec_glob: SpecGlob::default(),
-        spec_lookback: TimeDelta::days(7),
-        done_window: TimeDelta::days(7),
-        max_runs: 4,
         max_trials: 1,
-        ci_grace: TimeDelta::minutes(5),
-        ci_timeout: TimeDelta::hours(6),
-        ci_attempts: 2,
         result_retries: 1,
         bash: bash(),
         work: WorkSettings {
@@ -211,9 +173,6 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         environments: Environments::default(),
         trial_environments: Environments::default(),
         merge_method: None,
-        auto_merge: false,
-        require_label: None,
-        briefs: OperatorBriefs::read_over(super::markers::markers(), None).unwrap(),
         work_dir: work_dir.to_path_buf(),
         database,
         session_token: SessionToken::Separate("session-token".into()),
@@ -308,40 +267,29 @@ impl World {
         .unwrap();
     }
 
-    /// One poll, and every run it started run to its end.
+    /// One poll, and every build it started run to its end.
     pub async fn poll(&mut self) {
         self.factory.cycle().await.unwrap();
         self.factory.settle().await;
     }
 
-    /// Asks for a run of the automation `name` by hand, as `serve` takes
-    /// the request, and runs every run it started to its end.
-    pub async fn run_by_hand(&mut self, name: &str) -> Result<HandTaken, HandRefusal> {
-        let taken = self.factory.ask_by_hand(name.parse().unwrap()).await;
-        self.factory.settle().await;
-        taken
+    /// A person's pull request that closes `issue`.
+    pub async fn persons_pull_closing(&self, issue: Number) -> Number {
+        self.store
+            .open_pull_as(
+                "alice",
+                &format!("alice-closes-{}", issue.0),
+                "Do the thing",
+                &format!("Closes {issue}"),
+                &[("src/thing.txt", "thing\n")],
+            )
+            .await
+            .unwrap()
     }
 
     pub fn issue(&self, number: Number) -> Issue {
         self.store.issue(number).unwrap()
     }
-}
-
-/// How each of `world`'s runs ended, failing if one is not over.
-pub async fn ended_runs(world: &World) -> Vec<Ending> {
-    runs_in(&world.dir.path().join("work"))
-        .await
-        .read()
-        .await
-        .unwrap_or_else(|e| panic!("reading the runs: {e:#}"))
-        .into_iter()
-        .map(|recorded| match recorded.state {
-            State::Ended { ending, .. } => ending,
-            state @ (State::InFlight | State::Interrupted) => {
-                panic!("a run is not over: {state:?}")
-            }
-        })
-        .collect()
 }
 
 pub fn labels(issue: &Issue) -> Vec<&str> {
@@ -354,28 +302,6 @@ pub fn last_comment(issue: &Issue) -> &str {
     &issue.comments.last().expect("the issue has a comment").body
 }
 
-pub async fn last_pull_comment(world: &World, pr: Number) -> String {
-    world
-        .store
-        .snapshot_pull(pr)
-        .await
-        .comments
-        .pop()
-        .expect("the pull request has a comment")
-        .body
-}
-
-/// Who is assigned to the merged pull request `pr`, such as a spec change.
-pub async fn spec_change_assignees(world: &World, pr: Number) -> Vec<Login> {
-    world
-        .store
-        .merged_pull(pr, Windows::EVER)
-        .await
-        .unwrap()
-        .expect("a merged pull request")
-        .assignees
-}
-
 pub fn check(name: &str, state: CheckState, log: &str) -> CheckRecord {
     CheckRecord {
         name: name.into(),
@@ -384,83 +310,7 @@ pub fn check(name: &str, state: CheckState, log: &str) -> CheckRecord {
     }
 }
 
-/// Each run adds to what its ticket's branch holds.
-pub fn implement(world: &World) {
-    implement_describing(world, IMPLEMENTED_BODY.to_string());
-}
-
-/// [`implement`]'s, each pull request described as also closing `other`.
-pub fn implement_closing(world: &World, other: Number) {
-    implement_describing(world, also_closing(other));
-}
-
-/// How each run [`implement_closing`] scripts describes its pull request.
-fn also_closing(other: Number) -> String {
-    format!("{IMPLEMENTED_BODY}\n\nCloses {other}")
-}
-
-fn implement_describing(world: &World, body: String) {
-    world.harness.on(WorkKind::Implement, move |call| {
-        let file = implemented_file(&subject_file(call));
-        let done = std::fs::read_to_string(call.spec.dir.join(&file)).unwrap_or_default();
-        commit_in(
-            &call.spec.dir,
-            &[(&file, &format!("{done}{IMPLEMENTED}"))],
-            IMPLEMENTED_MESSAGE,
-        );
-        Ok(serde_json::json!({
-            "outcome": "done",
-            "pr_title": IMPLEMENTED_TITLE,
-            "pr_body": body,
-        })
-        .to_string())
-    });
-}
-
-/// What each run [`implement`] scripts adds to its file, commits with, and
-/// titles and describes its pull request with.
-const IMPLEMENTED: &str = "done\n";
-const IMPLEMENTED_MESSAGE: &str = "Do the ticket";
-const IMPLEMENTED_TITLE: &str = "Do it";
-const IMPLEMENTED_BODY: &str = "Does it.";
-
-/// The file an implement run adds to for the subject named `subject`.
-pub(super) fn implemented_file(subject: &str) -> String {
-    format!("src/{subject}.txt")
-}
-
-/// What an implement session committed to its ticket's file and answered.
-pub(super) struct Implementation<'a> {
-    pub contents: &'a str,
-    pub message: &'a str,
-    pub title: &'a str,
-    pub body: &'a str,
-}
-
-impl<'a> Implementation<'a> {
-    /// What each run [`implement`] scripts commits and answers, describing
-    /// its pull request with `body`.
-    fn scripted(body: &'a str) -> Implementation<'a> {
-        Implementation {
-            contents: IMPLEMENTED,
-            message: IMPLEMENTED_MESSAGE,
-            title: IMPLEMENTED_TITLE,
-            body,
-        }
-    }
-}
-
-/// Each design of an issue answers that it is designed, built as it is.
-pub fn design_issues(world: &World) {
-    world.harness.on(WorkKind::Design, |_| {
-        Ok(serde_json::json!({"outcome": "designed", "design": BUILT_AS_ASKED}).to_string())
-    });
-}
-
-/// The design each design [`design_issues`] scripts answers with.
-pub(super) const BUILT_AS_ASKED: &str = "Built as asked.";
-
-/// A session held open until released, from [`gate`] or [`gated`].
+/// A session held open until released, from [`gate`].
 pub struct Gate {
     release: std::sync::mpsc::Sender<()>,
     begun: tokio::sync::mpsc::UnboundedReceiver<()>,
@@ -472,7 +322,7 @@ impl Gate {
         self.begun.recv().await.unwrap();
     }
 
-    /// Lets the session go on; under [`gated`], it ends as failed.
+    /// Lets the session go on.
     pub fn release(&self) {
         self.release.send(()).unwrap();
     }
@@ -503,17 +353,6 @@ pub fn gate() -> (Gate, Gatepost) {
     (Gate { release, begun }, post)
 }
 
-/// Holds each session of `kind` open until the returned [`Gate`] releases
-/// it.
-pub fn gated(world: &World, kind: WorkKind) -> Gate {
-    let (gate, post) = gate();
-    world.harness.on(kind, move |_| {
-        post.wait();
-        failed_session("released")
-    });
-    gate
-}
-
 /// Sets `maintenance` as the maintenance command of every session.
 pub fn maintaining_with(config: &mut FactoryConfig, maintenance: &str) {
     edit_work(config, |work| {
@@ -529,71 +368,6 @@ pub fn edit_work(config: &mut FactoryConfig, edit: impl FnOnce(&mut WorkSettings
     config.work = work
         .for_sessions()
         .expect("the operator's layers set a model");
-}
-
-/// A world whose work dir is `REPO`'s, holding an issue that needs triage,
-/// which each triage answers is ready for an agent.
-pub async fn with_issue_for_triage() -> World {
-    let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
-    world.harness.on(WorkKind::Triage, |_| {
-        Ok(serde_json::json!({
-            "outcome": "ready-for-agent",
-            "category": "bug",
-            "comment": "## Agent Brief\n\n**Summary:** It crashes."
-        })
-        .to_string())
-    });
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world
-}
-
-/// Opens an issue needing triage, which each triage answers is a bug ready
-/// for an agent, briefed with `TRIAGE_BRIEF`, and pauses its triage once it
-/// removes `needs-triage`.
-pub fn triage_paused_after_removing_needs_triage(world: &World) -> (Number, Paused) {
-    world.harness.on(WorkKind::Triage, |_| {
-        Ok(serde_json::json!({
-            "outcome": "ready-for-agent",
-            "category": "bug",
-            "comment": TRIAGE_BRIEF
-        })
-        .to_string())
-    });
-    let issue = world.store.open_issue(
-        "reporter",
-        "Crash on empty widget",
-        "It crashes.",
-        &["needs-triage"],
-    );
-    let paused = world.store.pause_after(Write::RemoveLabel {
-        number: issue,
-        label: "needs-triage".into(),
-    });
-    (issue, paused)
-}
-
-/// The comment `triage_paused_after_removing_needs_triage`'s triage posts.
-pub const TRIAGE_BRIEF: &str = "## Agent Brief\n\n**Summary:** Empty widgets crash.";
-
-/// A maintainer relabels `issue`, handed back, `ready-for-agent`.
-pub fn relabel_ready_for_agent(world: &World, issue: Number) {
-    world.store.unlabel_as(issue, "ready-for-human").unwrap();
-    world
-        .store
-        .label_as("maintainer", issue, "ready-for-agent")
-        .unwrap();
-}
-
-/// Opens a ticket titled `title`, ready for an agent and designed.
-pub fn open_ticket(world: &World, title: &str) -> Number {
-    world.store.open_issue(
-        "maintainer",
-        title,
-        "Please.",
-        &["ready-for-agent", "linewright:designed"],
-    )
 }
 
 /// A store under `dir` whose default branch, `main`, holds only `files`.
@@ -620,180 +394,6 @@ pub async fn store_holding(dir: &Path, files: &[(&str, &str)]) -> LocalStore {
     store
 }
 
-/// An automation file that runs on the hour; the fake clock starts at 12:00.
-pub const HOURLY: &str = "---\non:\n  schedule: \"0 * * * *\"\n---\nLook around.\n";
-
-impl World {
-    /// Opens a tracking issue cut into two tickets, ready for a person, and
-    /// closes the first, which it gives.
-    pub async fn tracking_with_a_closed_ticket(&self) -> Number {
-        let tracking = self.store.open_issue(
-            "maintainer",
-            "Big thing",
-            "Cut it.",
-            &["linewright:designed"],
-        );
-        let [closed, open] = ["Part one", "Part two"].map(|title| {
-            self.store
-                .open_issue(LINEWRIGHT, title, "Of it.", &["ready-for-human"])
-        });
-        for ticket in [closed, open] {
-            self.store.add_sub_issue(tracking, ticket).await.unwrap();
-        }
-        self.store.close_issue_as_completed(closed).unwrap();
-        closed
-    }
-
-    /// The hourly automation, run once on its schedule at 13:00 and once by
-    /// hand at 13:05: `hourly/1` and `hourly/2`.
-    pub async fn hourly_by_schedule_then_by_hand(&mut self) {
-        self.store
-            .commit(
-                "maintainer",
-                "main",
-                &[(".linewright/automations/hourly.md", HOURLY)],
-                "Add an automation",
-            )
-            .await
-            .unwrap();
-        self.harness
-            .on_automation(|_| Ok(super::harness::nothing_needs_doing()));
-        self.poll().await;
-        self.clock.advance(TimeDelta::hours(1));
-        self.poll().await;
-        self.clock.advance(TimeDelta::minutes(5));
-        self.run_by_hand("hourly.md").await.unwrap();
-    }
-
-    /// Merges a change to `src/other.txt` into the default branch, which no
-    /// pull request of Linewright's conflicts with.
-    pub async fn move_default_branch_on(&self) {
-        self.store
-            .merge_change(
-                "maintainer",
-                "Other work",
-                "",
-                &[("src/other.txt", "other\n")],
-            )
-            .await
-            .unwrap();
-    }
-
-    /// Has Linewright mark its draft `pr` ready once no CI reports within
-    /// `ci-grace`, then moves the default branch on past it without a
-    /// conflict and has the maintainer approve it: behind, and ready to
-    /// merge but for that.
-    pub async fn approve_behind(&mut self, pr: Number) {
-        self.clock.advance(TimeDelta::minutes(6));
-        self.poll().await;
-        self.move_default_branch_on().await;
-        self.store
-            .review_as("maintainer", pr, ReviewState::Approved, "", &[])
-            .unwrap();
-    }
-
-    /// Runs the implement stage on a ticket, as [`implement`] scripts it,
-    /// returning the ticket and the pull request it opened: what
-    /// [`World::ticket_in_review`] writes.
-    pub async fn implement_a_ticket(&mut self) -> (Number, Number) {
-        implement(self);
-        let ticket = open_ticket(self, "Do the thing");
-        self.poll().await;
-        let pr = *self
-            .store
-            .pulls()
-            .last()
-            .expect("a pull request was opened");
-        (ticket, pr)
-    }
-
-    /// A ticket the implement stage implemented and opened its pull request
-    /// for, written straight into the store, with each implement run scripted
-    /// as [`implement`] scripts it.
-    pub async fn ticket_in_review(&mut self) -> (Number, Number) {
-        self.ticket_in_review_described(IMPLEMENTED_BODY.to_string())
-            .await
-    }
-
-    /// [`World::ticket_in_review`]'s, its pull request also closing `other`,
-    /// with each implement run scripted as [`implement_closing`] scripts it.
-    pub async fn ticket_in_review_closing(&mut self, other: Number) -> (Number, Number) {
-        self.ticket_in_review_described(also_closing(other)).await
-    }
-
-    /// [`World::ticket_in_review`]'s, each pull request described with
-    /// `body`.
-    async fn ticket_in_review_described(&mut self, body: String) -> (Number, Number) {
-        implement_describing(self, body.clone());
-        let ticket = open_ticket(self, "Do the thing");
-        let pr = self
-            .implemented(ticket, &Implementation::scripted(&body))
-            .await;
-        (ticket, pr)
-    }
-
-    /// The branch Linewright names for `ticket`, after its title.
-    pub(super) fn ticket_branch(&self, ticket: Number) -> String {
-        let title = self.issue(ticket).title;
-        format!("{}-{}", ticket.0, title.to_lowercase().replace(' ', "-"))
-    }
-
-    /// What the implement stage leaves of `ticket`, open and unclaimed,
-    /// once its session committed and answered as `implementation` says:
-    /// the ticket claimed, its branch, and Linewright's draft pull request
-    /// closing it, assigned to Linewright. Returns the pull request.
-    pub(super) async fn implemented(
-        &self,
-        ticket: Number,
-        implementation: &Implementation<'_>,
-    ) -> Number {
-        self.store
-            .assign_as(LINEWRIGHT, ticket, LINEWRIGHT)
-            .unwrap();
-        let branch = self.ticket_branch(ticket);
-        let file = implemented_file(&subject_name(Subject::Issue(ticket)));
-        self.store
-            .commit(
-                LINEWRIGHT,
-                &branch,
-                &[(&file, implementation.contents)],
-                implementation.message,
-            )
-            .await
-            .unwrap();
-        let pr = self.store.open_linewrights_pull(
-            &branch,
-            implementation.title,
-            &format!("{}\n\nCloses {ticket}", implementation.body),
-        );
-        self.store.assign_as(LINEWRIGHT, pr, LINEWRIGHT).unwrap();
-        pr
-    }
-
-    pub async fn persons_pull_closing(&self, issue: Number) -> Number {
-        self.store
-            .open_pull_as(
-                "alice",
-                &format!("alice-closes-{}", issue.0),
-                "Do the thing",
-                &format!("Closes {issue}"),
-                &[("src/thing.txt", "thing\n")],
-            )
-            .await
-            .unwrap()
-    }
-
-    pub fn rework_asked(&self, pr: Number) {
-        self.store
-            .comment_as(ASKS_FOR_REWORK, pr, "Rename it.")
-            .unwrap();
-        self.harness.on(WorkKind::Rework, |call| {
-            commit_in(&call.spec.dir, &[RENAMED], RENAME);
-            Ok(serde_json::json!({"outcome": "done", "comment": RENAMED_COMMENT}).to_string())
-        });
-    }
-}
-
 pub struct Serving {
     stopping: CancellationToken,
     draining: CancellationToken,
@@ -801,7 +401,6 @@ pub struct Serving {
     pub served: tokio::sync::watch::Receiver<Option<Served>>,
     pub polling: tokio::sync::watch::Receiver<Option<Polling>>,
     pub environment: crate::api::EnvironmentLink,
-    pub automations: crate::api::AutomationsLink,
     pub benchmark_runs: crate::api::BenchmarkRunsLink,
 }
 
@@ -826,7 +425,6 @@ impl Serving {
             served: links.served,
             polling: links.polling,
             environment: links.environment,
-            automations: links.automations,
             benchmark_runs: links.benchmark_runs,
         }
     }
@@ -870,19 +468,6 @@ impl Serving {
         self.handle.abort();
         let _ = self.handle.await;
     }
-}
-
-/// A `briefs` directory holding only the shipped file at `path` under
-/// `briefs/`, changed by `edit`.
-pub fn briefs_with(path: &str, edit: impl FnOnce(String) -> String) -> tempfile::TempDir {
-    let shipped = super::files::repository()
-        .join("crates/linewright-core/briefs")
-        .join(path);
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, edit(std::fs::read_to_string(shipped).unwrap())).unwrap();
-    dir
 }
 
 /// The view `serve` holds once its first poll took its snapshot.

@@ -209,7 +209,7 @@ fn failed_polls(failed: &FailedPolls) -> Phrase {
 /// The frame and the facts, from one answer of `status`.
 async fn shown(permit: &Permit<Read>, sources: &Sources) -> (Frame, Vec<Fact>) {
     let read = actions::overview(permit, sources).await;
-    let naming = shell::naming(&read, &sources.work_dir.repo);
+    let naming = shell::naming(&sources.work_dir.repo);
     let builds = read
         .server
         .builds

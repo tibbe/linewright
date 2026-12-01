@@ -12,7 +12,6 @@ use linewright_core::domain::{
     Number, Opening, Scope, SpecChangeIssue, SubIssue, SubIssueState, Windows,
 };
 use linewright_core::store::{AnyItem, IssueRead, NewIssue};
-use linewright_core::tracking;
 
 use crate::check::{contracts, equal};
 use crate::sandbox::{Sandbox, recent};
@@ -440,8 +439,8 @@ async fn a_snapshot_holds_a_spec_changes_issue_closed(sandbox: Sandbox) -> Resul
     let number = sandbox
         .store()
         .create_issue(NewIssue {
-            title: tracking::title(&sandbox.unique("spec-change")),
-            body: tracking::body(spec_change),
+            title: spec_change_title(&sandbox.unique("spec-change")),
+            body: spec_change_body(spec_change),
             labels: vec![],
         })
         .await?;
@@ -740,4 +739,14 @@ async fn linking_issues_leaves_when_each_was_last_updated(sandbox: Sandbox) -> R
     store.remove_sub_issue(other, one).await?;
     linked_as_sub_issue(false).await?;
     unmoved("a sub-issue removed").await
+}
+
+/// The title of a spec change's issue, as an earlier release filed it.
+fn spec_change_title(pr_title: &str) -> String {
+    format!("Spec change: {pr_title}")
+}
+
+/// The body of spec change `pr`'s issue, as an earlier release filed it.
+fn spec_change_body(pr: Number) -> String {
+    format!("Opened for the spec change in {pr}.\n")
 }

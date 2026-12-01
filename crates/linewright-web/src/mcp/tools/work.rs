@@ -8,15 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Permit, Read};
 use linewright_core::actions::{
-    self, Action, AutomationScreen, BoardScreen, EntryScreen, ItemScreen, Missing, RunHeading,
-    ServerScreen, SessionScreen,
+    self, Action, BoardScreen, EntryScreen, ItemScreen, Missing, RunHeading, ServerScreen,
+    SessionScreen,
 };
 use linewright_core::api::Unexplained;
 use linewright_core::config;
 use linewright_core::domain::{Number, Timestamp};
-use linewright_core::reconcile::WorkKind;
 use linewright_core::runs::{self, Run, RunId};
-use linewright_core::status::UnparsedAutomation;
+use linewright_core::stage::WorkKind;
 use linewright_core::transcript::lines::Verbosity;
 
 use super::{Context, Tool, refused};
@@ -35,13 +34,17 @@ impl Tool for GetBoard {
     type Level = Read;
     type Output = BoardScreen;
 
-    async fn run(
+    fn run(
         self,
         permit: &Permit<Read>,
         context: &Context<'_>,
-    ) -> Result<BoardScreen, String> {
+    ) -> impl Future<Output = Result<BoardScreen, String>> {
         let person = self.person.as_deref().and_then(actions::chosen_person);
-        Ok(actions::get_board(permit, context.sources, person.as_ref()).await)
+        std::future::ready(Ok(actions::get_board(
+            permit,
+            context.sources,
+            person.as_ref(),
+        )))
     }
 }
 
@@ -60,7 +63,7 @@ impl Tool for GetItem {
 
     async fn run(self, permit: &Permit<Read>, context: &Context<'_>) -> Result<ItemScreen, String> {
         match actions::get_item(permit, context.sources, Number(self.number)).await {
-            Ok((item, _)) => Ok(item),
+            Ok(item) => Ok(item),
             Err(Unexplained::NoSuchItem(number)) => Err(Missing::Item(number).to_string()),
             Err(e) => Err(e.to_string()),
         }
@@ -218,54 +221,6 @@ impl Tool for GetRun {
             heading: run.heading,
             sessions: run.sessions,
             latest: earlier.latest(run.entries, |entry| entry.id.clone())?,
-        })
-    }
-}
-
-/// See the automations, by name.
-#[derive(Deserialize, JsonSchema)]
-#[serde(transparent)]
-pub(in crate::mcp) struct ListAutomations {
-    paging: Paging,
-}
-
-/// The automations, as [`ListAutomations`] gives them: each automation file
-/// that does not parse, then a page of the automations, by the names
-/// `status --json` gives them.
-#[derive(Serialize, JsonSchema)]
-pub(super) struct AutomationsPage {
-    /// Each automation file that does not parse, by path.
-    unparsed_automations: Vec<UnparsedAutomation>,
-    automations: Vec<AutomationScreen>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    left_out: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    after: Option<String>,
-}
-
-impl Tool for ListAutomations {
-    const ACTION: Action = Action::ListAutomations;
-    type Level = Read;
-    type Output = AutomationsPage;
-
-    async fn run(
-        self,
-        permit: &Permit<Read>,
-        context: &Context<'_>,
-    ) -> Result<AutomationsPage, String> {
-        let shown = actions::list_automations(permit, context.sources)
-            .await
-            .ok_or_else(|| Unexplained::NotPolledYet.to_string())?;
-        let page = self.paging.page_in_order(
-            shown.automations,
-            |automation| automation.name.clone(),
-            |automation, after| automation.name.as_str() > after,
-        );
-        Ok(AutomationsPage {
-            unparsed_automations: shown.unparsed_automations,
-            automations: page.items,
-            left_out: page.left_out,
-            after: page.after,
         })
     }
 }

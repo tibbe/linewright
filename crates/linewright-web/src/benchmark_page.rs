@@ -807,7 +807,7 @@ async fn benchmark_page_on(
                 added_file: NewBenchmarkRunForm::added_file(),
                 new_benchmark_run: html::rendered(&new_benchmark_run),
                 brief_texts: html::rendered(&BriefTexts::of(&sources)),
-                stage_settings: html::rendered(&StageSettings::of(&sources, benchmark.stage)),
+                stage_settings: html::rendered(&StageSettings::of(&sources)),
                 new_task: html::rendered(&new_task),
                 edit_benchmark: editing::edit_benchmark(&benchmark),
                 edit_benchmark_values: html::built(editing::benchmark_values(&benchmark)),
@@ -898,10 +898,7 @@ pub(super) async fn benchmark_events(
                 }),
             ));
             regions.push(("brief-texts", render(&BriefTexts::of(&sources))));
-            regions.push((
-                "stage-settings",
-                render(&StageSettings::of(&sources, benchmark.stage)),
-            ));
+            regions.push(("stage-settings", render(&StageSettings::of(&sources))));
             let runs = actions::capturable_runs(&permit, &sources, benchmark.stage).await;
             let unrefused =
                 FieldShown::unrefused(&NewTaskField::Run).attributes(NEW_TASK_RUN, Control::Select);

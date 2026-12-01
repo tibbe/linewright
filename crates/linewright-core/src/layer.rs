@@ -23,11 +23,11 @@ use serde::{Deserialize, Serialize};
 pub enum Layer {
     /// A trial's configuration.
     Configuration,
-    /// The repository's files, such as an automation's front matter.
+    /// The repository's files.
     Repository,
-    /// The operator's flags, environment variables, config file and briefs.
+    /// The operator's flags, environment variables and config file.
     Operator,
-    /// Linewright's defaults and the briefs it ships.
+    /// Linewright's defaults.
     Linewright,
 }
 

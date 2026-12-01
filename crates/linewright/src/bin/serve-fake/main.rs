@@ -37,7 +37,6 @@ use linewright_core::access::providers::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_V
 use linewright_core::clock::{Clock, RunningFrom};
 use linewright_core::config::{Config, Settings};
 use linewright_core::factory::{Factory, SessionToken};
-use linewright_core::reconcile::WorkKind;
 use linewright_core::serving::{self, Starting};
 use linewright_core::store::local::LocalStore;
 use linewright_core::winding_up::WindingUp;
@@ -172,8 +171,8 @@ const UNNAMED: &str = "SERVE_FAKE_UNNAMED";
 const UNUSABLE_CONFIG: &str = "SERVE_FAKE_UNUSABLE_CONFIG";
 
 /// Serving the seed's repository from `dir` on `ui_port`, at the public URL
-/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, each
-/// stage's sessions told their stage, as `fake-claude` takes its steps by it,
+/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, the
+/// sessions told they are the scorer's, as `fake-claude` takes its steps by it,
 /// and the `manager` setting naming the seed's manager unless [`UNNAMED`] is
 /// set.
 fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
@@ -192,18 +191,11 @@ fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     if std::env::var_os(UNNAMED).is_none() {
         writeln!(text, "manager: \"google:{}\"", seed::MANAGER)?;
     }
-    text.push_str("stages:\n");
-    for name in WorkKind::ALL
-        .map(WorkKind::name)
-        .into_iter()
-        .chain(["scorer"])
-    {
-        write!(
-            text,
-            "  {name}:\n    session-env: {{{variable}: {name}}}\n",
-            variable = scenario::STAGE_VARIABLE,
-        )?;
-    }
+    writeln!(
+        text,
+        "session-env: {{{variable}: scorer}}",
+        variable = scenario::STAGE_VARIABLE,
+    )?;
     let path = dir.join("linewright.yaml");
     std::fs::write(&path, text)?;
     let settings = Settings {

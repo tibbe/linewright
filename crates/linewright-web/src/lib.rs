@@ -3,7 +3,6 @@
 
 mod authorization_server;
 pub(crate) mod authorizations_page;
-mod automations_page;
 mod benchmark_page;
 mod benchmark_run_page;
 mod benchmarks_page;
@@ -12,7 +11,6 @@ mod buttons;
 mod caller;
 mod capture;
 mod card_page;
-mod cards;
 mod components;
 mod confirmation;
 mod editing;
@@ -83,11 +81,6 @@ pub fn router(sources: Sources, ui: &Ui, stopping: CancellationToken) -> Router 
         .route("/events/items/{number}", get(item_page::item_events))
         .route("/runs", get(runs_page::runs_page))
         .route("/events/runs", get(runs_page::runs_events))
-        .route("/automations", get(automations_page::automations_page))
-        .route(
-            "/events/automations",
-            get(automations_page::automations_events),
-        )
         .route(
             "/benchmarks",
             get(benchmarks_page::benchmarks_page).post(benchmarks_page::make_benchmark),

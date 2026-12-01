@@ -1,36 +1,22 @@
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
-
 use super::files::copy_dir;
 use super::records::runs_in;
 use super::world::World;
 use crate::benchmarks::Benchmarks;
 use crate::domain::Number;
 use crate::name::Name;
-use crate::reconcile::WorkKind;
 use crate::task::{self, BenchmarkChoice, Criteria, Task};
 
-/// What each triage answers: a bug, ready for an agent.
-pub fn triaged() -> String {
-    json!({
-        "outcome": "ready-for-agent",
-        "category": "bug",
-        "comment": "## Agent Brief\n\n**Summary:** It crashes."
-    })
-    .to_string()
-}
-
-/// A triage run of `world` on an issue, captured as a task: the issue and
-/// the task's directory.
+/// A triage run on an issue that an earlier release recorded in `world`,
+/// captured as a task: the issue and the task's directory.
 pub async fn triage_task(world: &mut World) -> (Number, PathBuf) {
-    world.harness.on(WorkKind::Triage, |_| Ok(triaged()));
     let issue =
         world
             .store
             .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"]);
-    world.poll().await;
     let run = format!("{}/triage-1", issue.0);
+    world.run_recorded(&run, &[issue], &["main"]).await;
     let task = task(world, &run).await;
     (issue, task)
 }

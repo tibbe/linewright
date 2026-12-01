@@ -475,7 +475,6 @@ impl BenchmarkRunView {
                 benchmark_run,
                 &Naming::Titled {
                     repo: &sources.work_dir.repo,
-                    snapshot: None,
                 },
             ),
             chart: [Axis::Cost, Axis::Time].map(|axis| plot(axis, &ranked)),

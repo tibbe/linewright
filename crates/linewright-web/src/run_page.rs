@@ -20,11 +20,11 @@ use linewright_core::access::{Permit, Read};
 use linewright_core::actions;
 use linewright_core::actions::{Action, RunHeading};
 use linewright_core::api::{EventId, Sources};
-use linewright_core::automation::AutomationName;
 use linewright_core::domain::Timestamp;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
 use linewright_core::runs::{self, Ran, RunId, RunOf};
+use linewright_core::stage::AutomationName;
 use linewright_core::transcript::lines::{THOUGHT, WAITED, WORKED_FOR, cut_short};
 use linewright_core::transcript::{
     self, After, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted,
@@ -1274,7 +1274,7 @@ fn events(run: &RunId, made: Vec<(Made, Vec<Patch>)>) -> Vec<Event> {
 /// A run's heading, as `heading` says: its ID, then ", by hand" for an
 /// automation's run by hand, and "(it started no session)" for a run that ended
 /// without a session, with its item under them.
-fn run_heading(permit: &Permit<Read>, sources: &Sources, heading: &RunHeading) -> Heading {
+fn run_heading(sources: &Sources, heading: &RunHeading) -> Heading {
     let id = heading.id.to_string();
     let by_hand = if heading.by_hand() { ", by hand" } else { "" };
     let none = if heading.started_no_session {
@@ -1287,7 +1287,7 @@ fn run_heading(permit: &Permit<Read>, sources: &Sources, heading: &RunHeading) -
         title: id,
         icon: Some(CardIcon::CommandLine),
         state: None,
-        line: Some(item_line(permit, sources, &heading.id)),
+        line: Some(item_line(sources, &heading.id)),
     }
 }
 
@@ -1306,7 +1306,7 @@ enum RunShown {
 
 async fn run_shown(permit: &Permit<Read>, sources: &Sources, run: &RunId) -> RunShown {
     match actions::run_heading(permit, sources, run).await {
-        Ok(Some(heading)) => RunShown::Found(run_heading(permit, sources, &heading)),
+        Ok(Some(heading)) => RunShown::Found(run_heading(sources, &heading)),
         Ok(None) => RunShown::NoSuch,
         Err(_) => RunShown::Unread,
     }
@@ -1331,27 +1331,20 @@ fn transcript_page_at(
     Page::new(place, events, navigation).buttons(buttons)
 }
 
-/// What `id` is of, under its heading: its item as Linewright holds it now, its
-/// title and number as one text that wraps, or "automation" and the
-/// automation's name, linking to Automations.
-fn item_line(permit: &Permit<Read>, sources: &Sources, id: &RunId) -> Html {
+/// What `id` is of, under its heading: its item's number, or "automation"
+/// and the name of the automation an earlier release ran.
+fn item_line(sources: &Sources, id: &RunId) -> Html {
     match &id.of {
-        RunOf::Work { item, .. } => {
-            let snapshot = actions::view_snapshot(permit, sources);
-            names::titled_item(&sources.work_dir.repo, snapshot.as_deref(), *item)
-        }
-        RunOf::Automation { automation } => html::rendered(&AutomationLink { name: automation }),
+        RunOf::Work { item, .. } => names::titled_item(&sources.work_dir.repo, *item),
+        RunOf::Automation { automation } => html::rendered(&AutomationNamed { name: automation }),
     }
 }
 
-/// An automation, as a run's heading names it: "automation" and its name,
-/// a daisyUI `link`, `link-hover`, to Automations, wrapping with its line.
+/// An automation an earlier release ran, as a run's heading names it:
+/// "automation" and its name, wrapping with its line.
 #[derive(Template)]
-#[template(
-    source = r#"<a class="link link-hover" href="/automations">automation {{ name }}</a>"#,
-    ext = "html"
-)]
-struct AutomationLink<'a> {
+#[template(source = r#"automation {{ name }}"#, ext = "html")]
+struct AutomationNamed<'a> {
     name: &'a AutomationName,
 }
 

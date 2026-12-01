@@ -144,7 +144,9 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
                     }
                 }
             }
-            TrialState::Ended(TrialEnd::Unscored(NoScore::BuildFailed { time })) => {
+            TrialState::Ended(TrialEnd::Unscored(
+                NoScore::BuildFailed { time } | NoScore::Refused { time, .. },
+            )) => {
                 tally.ended(None, *time);
                 tally.unscored += 1;
             }

@@ -20,6 +20,7 @@
 <input type="hidden" name="c{{ self.number() }}.started-session-timeout" value="{{ self.started(SettingKey::SessionTimeout) }}">
 {%- endcall %}
 </div>
+{%- if !starting.texts.is_empty() || !fields.briefs.is_empty() %}
 <label class="label" for="{{ self.id("file") }}">Files of the brief</label>
 <select id="{{ self.id("file") }}" class="brief-file select select-sm w-full"><option value="">–</option>
 {%- for path in starting.texts.keys() %}<option value="{{ path }}">{{ path }}</option>{% endfor -%}
@@ -29,5 +30,6 @@
 {{ self.file(path, text) }}
 {%- endfor %}
 </div>
+{%- endif %}
 <div><button class="remove-configuration btn btn-sm btn-ghost" type="button">{{ crate::buttons::Verb::Remove.labelled() }}</button></div>
 </fieldset>

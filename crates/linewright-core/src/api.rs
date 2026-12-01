@@ -21,28 +21,22 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
-use crate::automation::{AutomationListing, AutomationName};
 use crate::benchmark_runs::runner::BenchmarkRunsShown;
 use crate::benchmarks::{BenchmarkRunId, BenchmarkRuns, Shown};
-use crate::board::{self, Board};
-use crate::briefs::Briefs;
-use crate::by_hand::{self, HandRefusal, HandTaken};
 use crate::clock::Clock;
-use crate::domain::{Number, Snapshot, Timestamp};
+use crate::domain::Number;
 use crate::drain::{Asked, Exiting, Stop, Taken, Was};
 use crate::ending::{self, Ends};
 use crate::environment::shown::{self as environment_shown, Followed, FollowingBuild};
 use crate::environment::{self, BuildId, BuildTally, RebuildTaken, Tallied};
 use crate::explain;
 use crate::host::HostName;
-use crate::item_facts::{self, ItemFacts};
 use crate::listening::Listening;
 use crate::logs::{self, FollowQuery, Following, LogsError, NoSuchRun, Which};
 use crate::redaction::Redaction;
 use crate::runs::{self, ListError, Recorded, RepoWorkDir, Runs};
 use crate::status::{self, Polling, Serving, Status, StatusSources, TrialsInFlight, View};
 use crate::store::Store;
-use crate::task::TaskStage;
 use crate::transcript::{self, After, FollowedLine, Made, ReadTo};
 use crate::webhook::Tally;
 use crate::winding_up::Remaining;
@@ -196,57 +190,31 @@ pub struct Served {
     view: View,
     store: Arc<dyn Store>,
     redaction: Redaction,
-    briefs: Arc<Briefs>,
-    session_settings: Arc<StageSessionSettings>,
-}
-
-/// The session settings a run of each stage of a task uses.
-struct StageSessionSettings {
-    triage: Partial,
-    design: Partial,
-    implement: Partial,
+    session_settings: Partial,
 }
 
 impl Served {
     /// `view`, with the store it was read from, the redaction of
-    /// Linewright's secrets, and the briefs and, by `session_settings`, the
-    /// session settings a run of a stage gets from the repository's files as
-    /// last read.
+    /// Linewright's secrets, and the session settings of the whole pipeline
+    /// with the repository's files as last read.
     pub fn new(
         view: View,
         store: Arc<dyn Store>,
         redaction: Redaction,
-        briefs: Arc<Briefs>,
-        session_settings: impl Fn(TaskStage) -> Partial,
+        session_settings: Partial,
     ) -> Served {
         Served {
             view,
             store,
             redaction,
-            briefs,
-            session_settings: Arc::new(StageSessionSettings {
-                triage: session_settings(TaskStage::Triage),
-                design: session_settings(TaskStage::Design),
-                implement: session_settings(TaskStage::Implement),
-            }),
+            session_settings,
         }
     }
 
-    /// The briefs of the repository's layer as last read, over the
-    /// operator's and Linewright's own.
-    pub fn briefs(&self) -> &Briefs {
-        &self.briefs
-    }
-
-    /// The model, effort and session timeout a run of `stage` uses with the
+    /// The model, effort and session timeout of the whole pipeline with the
     /// repository's files as last read.
-    pub fn session_settings(&self, stage: TaskStage) -> &Partial {
-        let settings = &self.session_settings;
-        match stage {
-            TaskStage::Triage => &settings.triage,
-            TaskStage::Design => &settings.design,
-            TaskStage::Implement => &settings.implement,
-        }
+    pub fn session_settings(&self) -> &Partial {
+        &self.session_settings
     }
 
     pub fn store(&self) -> &dyn Store {
@@ -255,14 +223,6 @@ impl Served {
 
     pub fn redaction(&self) -> &Redaction {
         &self.redaction
-    }
-
-    pub fn run_ids(&self) -> Vec<runs::RunId> {
-        self.view
-            .in_flight
-            .iter()
-            .map(|run| run.id.clone())
-            .collect()
     }
 
     pub fn view(&self) -> View {
@@ -275,7 +235,6 @@ pub struct Publish {
     pub served: watch::Sender<Option<Served>>,
     pub polling: watch::Sender<Option<Polling>>,
     pub environment: EnvironmentPublish,
-    pub automations: AutomationsPublish,
     pub benchmark_runs: BenchmarkRunsPublish,
 }
 
@@ -284,7 +243,6 @@ pub struct Links {
     pub served: watch::Receiver<Option<Served>>,
     pub polling: watch::Receiver<Option<Polling>>,
     pub environment: EnvironmentLink,
-    pub automations: AutomationsLink,
     pub benchmark_runs: BenchmarkRunsLink,
 }
 
@@ -294,21 +252,18 @@ impl Publish {
         let (served, served_from) = watch::channel(None);
         let (polling, polling_from) = watch::channel(None);
         let (environment, environment_link) = EnvironmentPublish::new();
-        let (automations, automations_link) = AutomationsPublish::new();
         let (benchmark_runs, benchmark_runs_link) = BenchmarkRunsPublish::new();
         (
             Publish {
                 served,
                 polling,
                 environment,
-                automations,
                 benchmark_runs,
             },
             Links {
                 served: served_from,
                 polling: polling_from,
                 environment: environment_link,
-                automations: automations_link,
                 benchmark_runs: benchmark_runs_link,
             },
         )
@@ -392,54 +347,6 @@ impl Default for BenchmarkRunsLink {
     }
 }
 
-/// A request by hand for an automation's run, answered once `serve` has
-/// taken it.
-pub type HandAsked = (
-    AutomationName,
-    oneshot::Sender<Result<HandTaken, HandRefusal>>,
-);
-
-/// `serve`'s end of [`AutomationsLink`].
-pub struct AutomationsPublish {
-    pub asked: tokio::sync::Mutex<mpsc::UnboundedReceiver<HandAsked>>,
-}
-
-impl AutomationsPublish {
-    fn new() -> (AutomationsPublish, AutomationsLink) {
-        let (ask, asked) = mpsc::unbounded_channel();
-        (
-            AutomationsPublish {
-                asked: tokio::sync::Mutex::new(asked),
-            },
-            AutomationsLink { ask },
-        )
-    }
-}
-
-/// How the local API asks `serve` to run an automation by hand.
-#[derive(Clone)]
-pub struct AutomationsLink {
-    ask: mpsc::UnboundedSender<HandAsked>,
-}
-
-impl AutomationsLink {
-    /// Asks `serve` to run the automation `name` by hand, and gives its
-    /// answer once it has taken or refused the request: `None` when `serve`
-    /// exits first.
-    pub async fn ask(&self, name: AutomationName) -> Option<Result<HandTaken, HandRefusal>> {
-        let (reply, taken) = oneshot::channel();
-        self.ask.send((name, reply)).ok()?;
-        taken.await.ok()
-    }
-}
-
-/// Linked to no `serve`: a request is not taken.
-impl Default for AutomationsLink {
-    fn default() -> AutomationsLink {
-        AutomationsPublish::new().1
-    }
-}
-
 /// A rebuild asked of `serve`, answered once taken.
 pub type RebuildAsked = oneshot::Sender<RebuildTaken>;
 
@@ -508,7 +415,6 @@ pub struct Sources {
     /// What a drain asked for goes through.
     pub ends: Ends,
     pub environment: EnvironmentLink,
-    pub automations: AutomationsLink,
     pub benchmark_runs: BenchmarkRunsLink,
     /// What `serve` waits for before it exits.
     pub exiting: watch::Receiver<Vec<Remaining>>,
@@ -527,7 +433,6 @@ pub fn router(sources: Sources, stopping: CancellationToken) -> Router {
         .route("/environment/follow", get(follow_environment))
         .route("/environment/rebuild", post(take_rebuild))
         .route("/environment/rebuild/{build}", get(answer_rebuild))
-        .route("/automations/{name}/run", post(take_run_by_hand))
         .route("/benchmark-runs/{id}", get(answer_benchmark_run))
         .route("/drain", post(take_drain))
         .route("/stop", get(answer_stop))
@@ -592,12 +497,11 @@ async fn answer_status(State(sources): State<Sources>) -> Response {
 
 pub(crate) async fn status_answer(sources: &Sources) -> Status {
     let view = view(sources);
-    let recorded = recorded_or_none(sources).await;
     let environment = environment_or_none(sources)
         .await
         .and_then(|answer| answer.environment)
         .map(|environment| environment.shown);
-    status_of(sources, view.as_ref(), &recorded, environment)
+    status_of(sources, view.as_ref(), environment)
 }
 
 /// `serve`'s view, `None` before the first poll.
@@ -610,11 +514,10 @@ pub(crate) async fn recorded_or_none(sources: &Sources) -> Vec<Recorded> {
     sources.runs.read_or_none().await
 }
 
-/// What `status` answers of `view`, `recorded` and `environment`.
+/// What `status` answers of `view` and `environment`.
 pub(crate) fn status_of(
     sources: &Sources,
     view: Option<&View>,
-    recorded: &[Recorded],
     environment: Option<environment_shown::EnvironmentShown>,
 ) -> Status {
     let webhooks = sources.deliveries.as_ref().map(Tally::get);
@@ -623,11 +526,9 @@ pub(crate) fn status_of(
         webhooks,
         polling: sources.polling.borrow().as_ref(),
         view,
-        recorded,
         environment,
         trials: sources.benchmark_runs.trials_in_flight(),
         drain_deadline: sources.ends.deadline(),
-        now: sources.clock.now(),
     })
 }
 
@@ -774,34 +675,6 @@ async fn take_rebuild(State(sources): State<Sources>) -> Response {
     }
 }
 
-/// Answers once `serve` has taken the request by hand for the automation
-/// `name`, with a conflict when it refused it, an unknown automation
-/// included, and a bad request when `name` is no automation's name. Before
-/// the first poll has ended it refuses at once.
-async fn take_run_by_hand(
-    State(sources): State<Sources>,
-    Resource(name): Resource<String>,
-) -> Response {
-    let name: AutomationName = match name.parse() {
-        Ok(name) => name,
-        Err(e) => return error_response(StatusCode::BAD_REQUEST, &e),
-    };
-    if sources.polling.borrow().is_none() {
-        let draining = sources.ends.draining().is_cancelled();
-        if let Err(refusal) = by_hand::take(&name, draining, &AutomationListing::NotYet) {
-            return error_response(StatusCode::CONFLICT, &refusal.to_string());
-        }
-    }
-    match sources.automations.ask(name).await {
-        Some(Err(refusal)) => error_response(StatusCode::CONFLICT, &refusal.to_string()),
-        Some(Ok(taken)) => json_response(StatusCode::OK, &taken),
-        None => error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "`serve` took no request: it is exiting",
-        ),
-    }
-}
-
 /// Answers once the `build`th build since `serve` started has ended, with
 /// how it ended.
 async fn answer_rebuild(
@@ -873,15 +746,10 @@ async fn take_drain(State(sources): State<Sources>, Query(asked): Query<Asked>) 
             "`serve` is exiting at once",
         );
     };
-    let runs = sources
-        .served
-        .borrow()
-        .as_ref()
-        .map_or_else(Vec::new, Served::run_ids);
     let taken = Taken {
         was,
         serving_since: sources.serving.since,
-        runs,
+        runs: vec![],
     };
     json_response(StatusCode::OK, &taken)
 }
@@ -1176,86 +1044,22 @@ async fn answer_item(
     }
 }
 
-/// What `serve` explains an item from.
-pub(crate) struct Explaining {
-    pub(crate) view: View,
-    pub(crate) store: Arc<dyn Store>,
-    pub(crate) recorded: Vec<Recorded>,
-    pub(crate) now: Timestamp,
-}
-
-pub(crate) async fn explaining(sources: &Sources) -> Result<Explaining, Unexplained> {
-    let served = sources.served.borrow().clone();
-    let served = served.ok_or(Unexplained::NotPolledYet)?;
-    let recorded = sources.runs.read().await.map_err(Unexplained::Failed)?;
-    Ok(Explaining {
-        view: served.view(),
-        store: served.store,
-        recorded,
-        now: sources.clock.now(),
-    })
-}
-
-/// The board of `serve`'s view now: an empty one before the first poll.
-pub(crate) async fn board_answer(sources: &Sources) -> Board {
-    let view = view(sources);
-    let recorded = recorded_or_none(sources).await;
-    view.map(|view| board::board(&view, &recorded, sources.clock.now()))
-        .unwrap_or_default()
-}
-
-/// What `explain` answers of #`number`: from `serve`'s view for a managed
-/// item, and otherwise as `serve` reads #`number` from GitHub now.
+/// What `explain` answers of #`number`: as `serve` reads it from GitHub
+/// now, with `serve`'s view.
 pub(crate) async fn item_answer(
     sources: &Sources,
     number: Number,
-) -> Result<explain::Answer, Unexplained> {
-    let (answer, _) = item_answer_in_view(sources, number).await?;
-    Ok(answer)
-}
-
-/// The item page's facts about #`number`, from what `item_answer` answers, with
-/// the board of the view it answered from, and that view's snapshot.
-pub async fn item_facts(
-    sources: &Sources,
-    number: Number,
-) -> Result<(ItemFacts, Arc<Snapshot>), Unexplained> {
-    let (
-        answer,
-        Explaining {
-            view,
-            recorded,
-            now,
-            ..
-        },
-    ) = item_answer_in_view(sources, number).await?;
-    let board = board::board(&view, &recorded, now);
-    let facts = item_facts::item_facts(&answer, &view, &board, &recorded, now);
-    Ok((facts, view.snapshot))
-}
-
-/// What [`item_answer`] answers, and what it answered from: for an item read
-/// from GitHub, `serve`'s view with the item put in.
-async fn item_answer_in_view(
-    sources: &Sources,
-    number: Number,
-) -> Result<(explain::Answer, Explaining), Unexplained> {
-    let explaining = explaining(sources).await?;
-    let Explaining {
-        view,
-        store,
-        recorded,
-        now,
-    } = &explaining;
-    if let Some(answer) = explain::explain(view, recorded, number, *now) {
-        return Ok((explain::Answer::Managed(answer), explaining));
-    }
-    match store.any_item(number).await {
-        Ok(Some(read)) => {
-            let view = explain::fresh_view(view, &read, *now);
-            let answer = explain::explain_fresh(&view, recorded, &read, *now);
-            Ok((answer, Explaining { view, ..explaining }))
-        }
+) -> Result<explain::Explanation, Unexplained> {
+    let served = sources.served.borrow().clone();
+    let served = served.ok_or(Unexplained::NotPolledYet)?;
+    let recorded = sources.runs.read().await.map_err(Unexplained::Failed)?;
+    match served.store.any_item(number).await {
+        Ok(Some(read)) => Ok(explain::explain(
+            &served.view,
+            &recorded,
+            &read,
+            sources.clock.now(),
+        )),
         Ok(None) => Err(Unexplained::NoSuchItem(number)),
         Err(e) => Err(Unexplained::Unread(e.context(format!("reading {number}")))),
     }

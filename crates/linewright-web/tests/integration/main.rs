@@ -3,9 +3,6 @@
     reason = "`test_log::test` puts its setup before each test's body, so a `use` at the top of a test comes after a statement the test never wrote"
 )]
 
-use linewright_core::testing;
-
-mod automations;
 mod benchmark_runs;
 mod benchmarks;
 mod board;
@@ -50,7 +47,6 @@ struct Web {
     router: Router,
     stopping: CancellationToken,
     store: std::sync::Arc<linewright_core::store::local::LocalStore>,
-    harness: std::sync::Arc<ScriptedHarness>,
     _dir: tempfile::TempDir,
 }
 
@@ -84,23 +80,12 @@ async fn sources(
         runs,
         ends: linewright_core::ending::Ends::new(),
         environment: linewright_core::api::EnvironmentLink::default(),
-        automations: linewright_core::api::AutomationsLink::default(),
         benchmark_runs: linewright_core::api::BenchmarkRunsLink::default(),
         exiting: linewright_core::winding_up::WindingUp::default().exiting(),
     }
 }
 
 impl Web {
-    async fn start(world: World) -> Web {
-        let web = Web::polling(world, Duration::from_hours(1)).await;
-        let mut served = web.serving.served.clone();
-        tokio::time::timeout(Duration::from_secs(10), served.wait_for(Option::is_some))
-            .await
-            .expect("the first poll")
-            .unwrap();
-        web
-    }
-
     /// `serve` polling every `poll_interval`, without waiting for its first
     /// poll.
     async fn polling(world: World, poll_interval: Duration) -> Web {
@@ -109,7 +94,6 @@ impl Web {
             factory,
             dir,
             store,
-            harness,
             ..
         } = world;
         let since = clock.now();
@@ -122,7 +106,6 @@ impl Web {
         let sources = Sources {
             deliveries: Some(listener.tally()),
             environment: serving.environment.clone(),
-            automations: serving.automations.clone(),
             ..sources(
                 &dir,
                 &clock,
@@ -141,16 +124,8 @@ impl Web {
             router,
             stopping,
             store,
-            harness,
             _dir: dir,
         }
-    }
-
-    /// A delivery naming issue #`number`.
-    async fn deliver_issue(&self, number: u64) {
-        let body = serde_json::json!({"issue": {"number": number}}).to_string();
-        let status = signed(&self.listener, "issues", &body).await;
-        assert!(status.is_success(), "{status}");
     }
 
     async fn stop(self) {
@@ -200,22 +175,12 @@ struct Pages {
     dir: tempfile::TempDir,
 }
 
-/// The session settings a run of `stage` uses in [`Pages`]: an implement
-/// run's model `claude-opus-5-5` and effort high, every other stage's
-/// `claude-sonnet-5-5` and medium, and every stage's session timeout 6
-/// hours.
-fn stage_settings(
-    stage: linewright_core::task::TaskStage,
-) -> linewright_core::work_settings::Partial {
-    use linewright_core::work_settings::Effort;
-    let (name, effort) = if stage == linewright_core::task::TaskStage::Implement {
-        ("claude-opus-5-5", Effort::High)
-    } else {
-        ("claude-sonnet-5-5", Effort::Medium)
-    };
+/// The session settings of the whole pipeline in [`Pages`]: the model
+/// `claude-sonnet-5-5`, effort medium, and a session timeout of 6 hours.
+fn pipeline_settings() -> linewright_core::work_settings::Partial {
     linewright_core::work_settings::Partial {
-        model: Some(model(name)),
-        effort: Some(effort),
+        model: Some(model("claude-sonnet-5-5")),
+        effort: Some(linewright_core::work_settings::Effort::Medium),
         session_timeout: Some(std::time::Duration::from_hours(6)),
     }
 }
@@ -260,8 +225,7 @@ impl Pages {
             view,
             store.clone(),
             linewright_core::redaction::Redaction::default(),
-            std::sync::Arc::new(linewright_core::briefs::Briefs::shipped()),
-            stage_settings,
+            pipeline_settings(),
         ));
         let (served, served_receiver) = tokio::sync::watch::channel(served);
         let (_, polling) = tokio::sync::watch::channel(Some(polling));
@@ -286,6 +250,14 @@ impl Pages {
         }
     }
 
+    /// These pages, their store holding a new issue titled `title`, opened by
+    /// the maintainer.
+    fn holding(self, title: &str) -> Pages {
+        self.store
+            .open_issue("maintainer", title, "Please.", &["ready-for-human"]);
+        self
+    }
+
     /// The webhook listener of [`Pages::with_deliveries`].
     fn deliveries(&self) -> &Listener {
         self.listener.as_ref().expect("webhooks on")
@@ -293,21 +265,20 @@ impl Pages {
 
     /// Publishes `view` as the next one `serve` shows, as a poll would.
     fn publish(&self, view: linewright_core::status::View) {
-        self.publish_with_settings(view, stage_settings);
+        self.publish_with_settings(view, pipeline_settings());
     }
 
-    /// Publishes `view` as [`Pages::publish`] does, a run of each stage
-    /// using the session settings `settings` gives.
+    /// Publishes `view` as [`Pages::publish`] does, the whole pipeline's
+    /// session settings being `settings`.
     fn publish_with_settings(
         &self,
         view: linewright_core::status::View,
-        settings: impl Fn(linewright_core::task::TaskStage) -> linewright_core::work_settings::Partial,
+        settings: linewright_core::work_settings::Partial,
     ) {
         let served = linewright_core::api::Served::new(
             view,
             self.store.clone(),
             linewright_core::redaction::Redaction::default(),
-            std::sync::Arc::new(linewright_core::briefs::Briefs::shipped()),
             settings,
         );
         self.served.send_replace(Some(served));
@@ -800,25 +771,6 @@ fn assert_transcript_drawn_as_the_spec_says(html: &Html) {
     }
 }
 
-/// Classes that would grow cut text in place on hover or on focus, moving
-/// what is around it.
-fn grows_in_place(element: ElementRef<'_>) -> Vec<&str> {
-    element
-        .value()
-        .classes()
-        .filter(|class| {
-            [
-                "hover:",
-                "focus-within:",
-                "group-hover:",
-                "group-focus-within:",
-            ]
-            .iter()
-            .any(|variant| class.starts_with(variant))
-        })
-        .collect()
-}
-
 /// The links of `holder`, in order, each as its text and where it leads:
 /// for an item, its title to its Item, then its number to GitHub.
 fn links_in(holder: ElementRef) -> Vec<(String, String)> {
@@ -826,38 +778,6 @@ fn links_in(holder: ElementRef) -> Vec<(String, String)> {
         .into_iter()
         .map(|a| (text(a), a.attr("href").unwrap_or_default().to_string()))
         .collect()
-}
-
-/// Asserts that `holder` holds an item's title and number on one line,
-/// with only its title cut to fit, whole in the page's tooltip while it is
-/// cut, and its number, in secondary text, always shown.
-fn assert_cuts_only_the_title(holder: ElementRef) {
-    let html = holder.html();
-    let cut = select_in(holder, "[data-tip-cut]");
-    assert_eq!(cut.len(), 1, "{html}");
-    let title = cut[0];
-    assert_eq!(title.value().name(), "a", "{html}");
-    assert!(
-        title
-            .attr("href")
-            .is_some_and(|href| href.starts_with("/items/")),
-        "{html}"
-    );
-    assert!(
-        has_classes(title, &["link", "link-hover", "min-w-0", "truncate"]),
-        "{html}"
-    );
-    let line = ElementRef::wrap(title.parent().unwrap()).unwrap();
-    assert!(has_classes(line, &["min-w-0"]), "{html}");
-    let number = select_in(line, ":scope > a[href^='https://github.com/']");
-    assert_eq!(number.len(), 1, "{html}");
-    assert!(
-        has_classes(
-            number[0],
-            &["link", "link-hover", "shrink-0", "text-base-content/60"]
-        ),
-        "{html}"
-    );
 }
 
 /// Whether `element` has none of `classes`.
@@ -906,15 +826,15 @@ fn item_facts(html: &Html) -> Vec<(String, String)> {
         .collect()
 }
 
-/// #1, ready for Linewright.
+/// The view `serve` holds after a poll, with nothing in it but the time.
 fn a_ticket() -> linewright_core::status::View {
-    view(vec![ticket(1, "Do the thing")], vec![])
+    view()
 }
 
+/// A world holding #1, "Do the thing".
 async fn with_ticket() -> World {
     let world = World::new().await;
-    open_issue_linewright_labeled(
-        &world.store,
+    world.store.open_issue(
         "maintainer",
         "Do the thing",
         "Please.",

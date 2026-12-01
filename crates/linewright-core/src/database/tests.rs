@@ -10,7 +10,6 @@ use crate::access::people::PersonId;
 use crate::access::providers::Provider;
 use crate::access::sign_ins::{After, SignIns};
 use crate::access::tokens::hashed;
-use crate::automation::LastScheduledRuns;
 use crate::benchmarks::{
     BenchmarkRunId, BenchmarkRunState, Cancelled, NoScore, ScoreFigures, TrialEnd, TrialFigures,
     TrialState,
@@ -19,7 +18,6 @@ use crate::cost::Usd;
 use crate::environment::kept::Builds;
 use crate::host::PublicUrl;
 use crate::name::Name;
-use crate::pull_records::PullRecords;
 use crate::results::Verdict;
 use crate::runs::OutcomeName;
 use tokio::process::{Child, Command};
@@ -263,18 +261,6 @@ fn a_local_directory_is_on_no_network_filesystem() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_record_of_linewrights_pull_requests_reads_as_none_kept_until_one_is_saved() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    let before = PullRecords::load(&db).await.unwrap();
-    PullRecords::default().save(&db).await.unwrap();
-    let after = PullRecords::load(&db).await.unwrap();
-
-    assert_eq!((before, after), (None, Some(PullRecords::default())));
-}
-
-#[test_log::test(tokio::test)]
 async fn a_new_database_keeps_none_of_the_records_linewright_0_22_0_kept_in_files_and_leaves_them()
 {
     let work_dir = tempfile::tempdir().unwrap();
@@ -309,11 +295,6 @@ async fn a_new_database_keeps_none_of_the_records_linewright_0_22_0_kept_in_file
     let served = Builds::new(crate::environment::dir(work_dir.path()));
     assert_eq!(
         (
-            PullRecords::load(&db).await.unwrap(),
-            LastScheduledRuns::load(&db)
-                .await
-                .unwrap()
-                .get(&"hourly.md".parse().unwrap()),
             served.named(&db).await.unwrap().map(|built| built.id),
             crate::runs::Runs::new(db.clone())
                 .read()
@@ -321,7 +302,7 @@ async fn a_new_database_keeps_none_of_the_records_linewright_0_22_0_kept_in_file
                 .unwrap()
                 .len(),
         ),
-        (None, None, None, 0)
+        (None, 0)
     );
     for (path, text) in files {
         assert_eq!(
@@ -1156,11 +1137,6 @@ async fn a_database_from_before_automations_were_named_by_their_paths_opens_with
 
     let db = Database::open(work_dir.path()).await.unwrap();
 
-    let last = LastScheduledRuns::load(&db).await.unwrap();
-    assert_eq!(
-        last.get(&"weekly.md".parse().unwrap()),
-        Some(parse_time("2026-11-16T06:00:00Z").unwrap())
-    );
     let mut ids: Vec<String> = crate::runs::Runs::new(db)
         .read()
         .await
@@ -1525,4 +1501,67 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
     let asked = requests.asked("handle", now).await.unwrap().expect("asked");
     assert_eq!(asked.client_name.as_deref(), Some("My agent"));
     assert!(requests.allow("handle", now).await.unwrap().is_some());
+}
+
+/// The schema before the migration that drops the automations' records,
+/// the pull records and the pushed branches.
+static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 1).0;
+
+#[test_log::test(tokio::test)]
+async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and_drops_their_bookkeeping()
+ {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_FIXED_STAGES_REMOVED, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO automation_schedules (name, last_scheduled_run)
+             VALUES ('weekly.md', '2026-11-16T06:00:00Z');
+         INSERT INTO pull_records (pr, commented_at) VALUES (12, NULL);
+         INSERT INTO pushed_branches (name, recorded_at)
+             VALUES ('7-gadgets', '2026-11-16T06:00:00Z');
+         INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
+             VALUES (1, 'automation', 'weekly.md', 3, 'hand', '2026-11-16T09:00:00Z',
+                 '2026-11-16T09:10:00Z', 'done');
+         INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+             VALUES (2, 'item', 7, 'triage', 1, '2026-11-16T10:00:00Z',
+                 '2026-11-16T10:10:00Z', 'handed-back');
+         INSERT INTO sessions (run, seq, dir) VALUES (2, 0, 'sessions/issue-7/1');
+         INSERT INTO run_inputs (run, input) VALUES (2, '{}')",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    let runs = crate::runs::Runs::new(db.clone()).read().await.unwrap();
+    let read: Vec<(String, usize)> = runs
+        .iter()
+        .map(|run| (run.id.to_string(), run.sessions.len()))
+        .collect();
+    assert_eq!(read, [("weekly.md/3".into(), 0), ("7/triage-1".into(), 1)]);
+    let mut tables: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type = 'table'")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    tables.sort();
+    for gone in [
+        "adopted",
+        "automation_schedules",
+        "automation_workflow_triggers",
+        "failed_merges",
+        "kept",
+        "pull_records",
+        "pushed_branches",
+        "workflow_attempts",
+    ] {
+        assert!(
+            !tables.iter().any(|table| table == gone),
+            "{gone}: {tables:?}"
+        );
+    }
+    assert!(tables.iter().any(|table| table == "trials"), "{tables:?}");
 }

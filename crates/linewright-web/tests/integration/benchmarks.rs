@@ -12,7 +12,7 @@ pub(super) const BOARD_TASKS: [i64; 2] = [1, 2];
 /// lines of criteria, and `lanes`, 2, and the empty triage benchmark
 /// `triage-basics`, 2.
 pub(super) async fn with_benchmarks() -> Pages {
-    let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
+    let pages = Pages::of(view()).await.holding("Ship gh");
     let work_dir = pages.path("");
     keep_benchmark(&work_dir, "board", "implement").await;
     keep_benchmark(&work_dir, "triage-basics", "triage").await;
@@ -88,7 +88,7 @@ async fn the_benchmarks_page_shows_a_row_per_benchmark_viewed_from_its_end_in_a_
 
 #[test_log::test(tokio::test)]
 async fn the_benchmarks_page_with_no_benchmarks_says_so() {
-    let pages = Pages::of(view(vec![], vec![])).await;
+    let pages = Pages::of(view()).await.holding("Ship gh");
 
     let html = pages.page("/benchmarks").await;
 
@@ -353,7 +353,7 @@ async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and
 #[test_log::test(tokio::test)]
 async fn making_a_benchmark_answers_the_form_as_it_starts_closing_the_dialog_and_the_stream_then_sends_it()
  {
-    let pages = Pages::of(view(vec![], vec![])).await;
+    let pages = Pages::of(view()).await;
     let mut events = stream(&pages, "/events/benchmarks").await;
     events.recv().await.unwrap();
 
@@ -670,7 +670,7 @@ async fn the_benchmark_page_opens_on_benchmark_runs_once_it_has_one() {
 async fn each_tab_of_the_benchmark_page_opens_at_its_own_address() {
     let launched_on = with_benchmarks().await;
     board_run(&launched_on, 1, &[], 1, "2026-11-17T10:00:00Z").await;
-    let empty = Pages::of(view(vec![], vec![])).await;
+    let empty = Pages::of(view()).await;
     keep_benchmark(&empty.path(""), "fresh", "implement").await;
 
     for (web, path, open) in [
@@ -1596,7 +1596,7 @@ async fn a_name_holding_markup_shows_as_text_on_every_screen_and_names_no_id() {
 /// names by the Unicode Collation Algorithm.
 #[test_log::test(tokio::test)]
 async fn benchmarks_named_in_plain_words_are_listed_by_the_unicode_collation_algorithm() {
-    let pages = Pages::of(view(vec![ticket(1, "Ship gh")], vec![])).await;
+    let pages = Pages::of(view()).await;
 
     for name in ["Éclair", "Banana", "apple"] {
         keep_benchmark(&pages.path(""), name, "design").await;

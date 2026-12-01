@@ -9,10 +9,7 @@ use linewright_core::benchmarks::{
     Benchmark, BenchmarkRunId, BenchmarkRunRecord, BenchmarkRunState, RunTask, ScoreFigures, Shown,
     TrialEnd, TrialFigures, TrialKey, TrialRef, TrialState, WaitingFor,
 };
-use linewright_core::holds::{BenchmarkRunHold, InForce};
-use linewright_core::prompts::{Readers, Reads};
-use linewright_core::reconcile::Memory;
-use linewright_core::repo_files::{FileError, Unusable};
+use linewright_core::holds::{BenchmarkRunHold, InForce, Memory};
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName};
 use linewright_core::task::TaskStage;
@@ -281,35 +278,13 @@ fn an_open_benchmark_run_whose_trials_have_all_ended_is_ended() {
     );
 }
 
-/// The files of the repository Linewright cannot use: `prompts/scorer.md`,
-/// which the scorer alone reads, and `config.yaml`, which every run reads.
-fn unusable_files() -> Vec<Unusable> {
-    vec![
-        Unusable {
-            file: FileError {
-                path: ".linewright/briefs/prompts/scorer.md".into(),
-                error: "it lacks the placeholders `{{criteria}}`".into(),
-            },
-            holds: Readers::Only(&[Reads::Scorer]),
-        },
-        Unusable {
-            file: FileError {
-                path: ".linewright/config.yaml".into(),
-                error: "invalid".into(),
-            },
-            holds: Readers::Every,
-        },
-    ]
-}
-
 #[test_log::test]
-fn neither_the_environment_nor_a_file_holds_a_benchmark_run() {
+fn the_environment_holds_no_benchmark_run() {
     let memory = Memory {
         awaits_environment: true,
         ..Memory::default()
     };
-    let unusable = unusable_files();
-    let in_force = InForce::of(&memory, &unusable);
+    let in_force = InForce::of(&memory);
 
     assert_eq!(Gate::at(&in_force, false), Gate::Open);
 }
@@ -320,7 +295,7 @@ fn a_drain_holds_a_benchmark_run_before_the_usage_limit() {
         usage_limit: limited_until("2026-11-17T14:30:00Z").usage_limit,
         ..draining_since("2026-11-17T11:00:00Z")
     };
-    let in_force = InForce::of(&memory, &[]);
+    let in_force = InForce::of(&memory);
 
     assert_eq!(
         Gate::at(&in_force, true),
@@ -331,7 +306,7 @@ fn a_drain_holds_a_benchmark_run_before_the_usage_limit() {
 #[test_log::test]
 fn a_hold_shows_before_the_pipelines_wait_for_room() {
     let memory = limited_until("2026-11-17T14:30:00Z");
-    let in_force = InForce::of(&memory, &[]);
+    let in_force = InForce::of(&memory);
 
     assert_eq!(
         Gate::at(&in_force, true),
@@ -343,7 +318,7 @@ fn a_hold_shows_before_the_pipelines_wait_for_room() {
 
 #[test_log::test]
 fn a_step_waits_while_a_run_of_the_pipeline_waits_for_room() {
-    let in_force = InForce::of(&Memory::default(), &[]);
+    let in_force = InForce::of(&Memory::default());
 
     assert_eq!(Gate::at(&in_force, true), Gate::PipelineWaitsForRoom);
     assert_eq!(Gate::at(&in_force, false), Gate::Open);

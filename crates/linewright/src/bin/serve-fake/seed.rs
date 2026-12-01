@@ -1,5 +1,5 @@
-//! What `serve-fake` starts from: the repository, its issues, and what the
-//! fake agent does in each stage.
+//! What `serve-fake` starts from: the repository, its issues, the runs and
+//! benchmarks of earlier releases, and what the fake agent does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -10,7 +10,6 @@ use anyhow::{Context, Result};
 use linewright_core::access::Role;
 use linewright_core::access::people::{Claims, People, Vouched};
 use linewright_core::access::providers::fake::{FakeAccount, FakeGitHubAccount};
-use linewright_core::apply::hand_back::LogTail;
 use linewright_core::benchmarks::{
     BenchmarkId, BenchmarkRuns, Benchmarks, RunTask, ScoreFigures, TrialChange, TrialFigures,
     TrialRef,
@@ -18,11 +17,12 @@ use linewright_core::benchmarks::{
 use linewright_core::cost::Usd;
 use linewright_core::database::Database;
 use linewright_core::domain::{Login, MergeMethods, Number, Timestamp, label};
-use linewright_core::fake_claude::scenario::{Lift, Scenario, Step};
+use linewright_core::fake_claude::scenario::{Scenario, Step};
 use linewright_core::input::{self, Wanted};
 use linewright_core::name::Name;
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName, RunId, Runs};
+use linewright_core::session::LogTail;
 use linewright_core::store::local::{LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, TaskStage};
 use linewright_core::trial::Configuration;
@@ -36,36 +36,11 @@ const MAINTAINER: &str = "maintainer";
 const REPORTER: &str = "reporter";
 const DESIGNER: &str = "designer";
 
-/// How long the fake agent takes over each step of a triage or a design.
+/// How long the fake agent takes over each step of a session.
 const BRISK_MILLIS: u64 = 1000;
-
-/// How long it takes over each step of an implement session.
-const STEADY_MILLIS: u64 = 3000;
-
-/// How long the implement session waits for the usage limit in its turn.
-const IN_TURN_WAIT_MILLIS: u64 = 40_000;
-
-/// How often the harness retries in that wait: more often than Claude
-/// Code's 30 s, so that the wait shows retries in its 40 s.
-const IN_TURN_RETRY_EVERY_MILLIS: u64 = 10_000;
-
-/// When the usage limit of that wait resets, from the seed's start: after
-/// the wait, as the limit lifts early.
-const IN_TURN_RESET_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
 
 /// The repository's settings: a setup command.
 const SETTINGS: &str = "setup:\n  command: echo ready\n";
-
-/// An automation that runs on Mondays at 06:00, which the clock starts
-/// after.
-const WEEKLY: &str = "---\non:\n  schedule: \"0 6 * * 1\"\n---\nLook around.\n";
-
-/// An automation that runs when CI fails on the default branch.
-const FIX_CI: &str = "---\non:\n  workflow_run:\n    workflows: [CI]\n    branches: [main]\n    conclusions: [failure]\n---\nFix what failed.\n";
-
-/// An automation file that does not parse: its schedule is not a cron
-/// expression.
-const NIGHTLY: &str = "---\non:\n  schedule: \"every night\"\n---\nTidy up.\n";
 
 /// When the clock starts, so that the pages show the same times on every
 /// run.
@@ -119,13 +94,6 @@ pub async fn seed(store: &LocalStore) -> Result<()> {
             &[
                 ("README.md", "# Widgets\n"),
                 (".linewright/config.yaml", SETTINGS),
-                (".linewright/automations/team/weekly.md", WEEKLY),
-                (".linewright/automations/nightly.md", NIGHTLY),
-                (".linewright/automations/fix-ci.md", FIX_CI),
-                (
-                    ".linewright/briefs/plugin/skills/triage/SKILL.md",
-                    "# Triage\n\nTriage the widgets' issues.\n",
-                ),
             ],
             "Start",
         )
@@ -313,11 +281,7 @@ const TRIALS: [SeedTrial; 8] = [
         verdict: Verdict::Pass,
         leak: true,
     },
-    SeedTrial::Unscored {
-        ending: Ending::Failed,
-        money: 0.05,
-        seconds: 12,
-    },
+    SeedTrial::Refused { seconds: 1 },
     SeedTrial::Scored {
         ending: Ending::HandedBack,
         money: 0.18,
@@ -354,12 +318,8 @@ enum SeedTrial {
         verdict: Verdict,
         leak: bool,
     },
-    /// Its run neither done nor handed back.
-    Unscored {
-        ending: Ending,
-        money: f64,
-        seconds: u64,
-    },
+    /// Linewright refused its task, which holds no event.
+    Refused { seconds: u64 },
     /// Its run done, and its scorer made no score.
     ScorerMadeNone {
         money: f64,
@@ -441,12 +401,15 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
                 money,
                 seconds,
                 ..
-            }
-            | SeedTrial::Unscored {
-                ending,
-                money,
-                seconds,
             } => (ending, money, seconds),
+            SeedTrial::Refused { seconds } => {
+                let time = Duration::from_secs(seconds);
+                let why = "it has no event".to_string();
+                benchmark_runs
+                    .step(&trial, TrialChange::TaskRefused { why, time }, at)
+                    .await?;
+                continue;
+            }
             SeedTrial::ScorerMadeNone { money, seconds, .. } => (Ending::Done, money, seconds),
             SeedTrial::BuildFailed { seconds } => {
                 write_files(
@@ -475,7 +438,7 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
             )
             .await?;
         let scored = match *seeded {
-            SeedTrial::Unscored { .. } | SeedTrial::BuildFailed { .. } => continue,
+            SeedTrial::Refused { .. } | SeedTrial::BuildFailed { .. } => continue,
             SeedTrial::Scored { verdict, leak, .. } => {
                 if leak {
                     leak_output(&output, verdict)?;
@@ -990,121 +953,12 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// What the fake agent does in each stage.
+/// What the fake agent does: score a trial.
 pub fn scenario() -> Scenario {
     Scenario {
-        stages: BTreeMap::from([
-            ("triage".into(), triaging()),
-            ("design".into(), designing()),
-            ("implement".into(), implementing()),
-            ("scorer".into(), scoring()),
-        ]),
+        stages: BTreeMap::from([("scorer".into(), scoring())]),
         ..Scenario::default()
     }
-}
-
-fn triaging() -> Vec<Step> {
-    let mut steps = session(
-        BRISK_MILLIS,
-        vec![
-            said("I'll see whether the board can lay out its lanes on a narrow screen."),
-            called(
-                "t1",
-                "Grep",
-                &json!({"pattern": "lane", "path": "templates"}),
-            ),
-            returned("t1", "templates/board.html: <section class=\"lane\">"),
-        ],
-    );
-    steps.push(finished(&json!({
-        "outcome": "needs-info",
-        "category": label::BUG,
-        "comment": "Which phone, and which browser? The lanes stack below 640 px wide.",
-        "ask": [REPORTER],
-    })));
-    steps
-}
-
-fn designing() -> Vec<Step> {
-    let mut steps = session(
-        BRISK_MILLIS,
-        vec![
-            said("I'll read the issue and where a session's heading is drawn."),
-            called("d1", "Grep", &json!({"pattern": "heading", "path": "src"})),
-            returned("d1", "src/run_page.rs: fn heading"),
-            said("One ticket covers it."),
-        ],
-    );
-    steps.push(finished(&json!({
-        "outcome": "designed",
-        "design": "The heading ends with the session's duration.",
-        "tickets": [{
-            "id": "duration",
-            "title": "End a session's heading with its duration",
-            "body": "Show how long the session took at the right of its heading.",
-            "blocked_by": [],
-        }],
-        "comment": "One ticket: the change is in one place.",
-    })));
-    steps
-}
-
-/// The implement session: its events, [`STEADY_MILLIS`] apart, with a wait
-/// for the usage limit in its turn after it has read the code, and then a
-/// hold, so that its run stays in flight until serve-fake stops or the
-/// session times out.
-fn implementing() -> Vec<Step> {
-    let reading = [
-        thinking("The ticket asks for the session's duration at the heading's right."),
-        said("I'll read the ticket and the code the heading comes from."),
-        called("i1", "Bash", &json!({"command": "git log --oneline -5"})),
-        returned("i1", "c0ffee1 Start"),
-        said("The heading is drawn by the run page. I'll add the duration at its right."),
-        called("i2", "Read", &json!({"file_path": "src/run_page.rs"})),
-        returned("i2", "fn heading(session: &Session) -> Markup { … }"),
-        called(
-            "i3",
-            "Agent",
-            &json!({
-                "description": "Find the heading's tests",
-                "prompt": "Find the tests of the run page's session heading.",
-            }),
-        ),
-        of_sub_agent(
-            "i3",
-            called(
-                "i3a",
-                "Grep",
-                &json!({"pattern": "heading", "path": "tests"}),
-            ),
-        ),
-        of_sub_agent(
-            "i3",
-            returned("i3a", "tests/run_page.rs: fn a_heading_shows_its_duration"),
-        ),
-        returned("i3", "The heading's tests are in tests/run_page.rs."),
-    ];
-    let testing = (1..=8).flat_map(|round| {
-        let id = format!("test-{round}");
-        [
-            thought(),
-            said(&format!("Round {round}: running the run page's tests.")),
-            called(&id, "Bash", &json!({"command": "cargo test run_page"})),
-            returned(
-                &id,
-                &format!("test result: ok. {} passed; 0 failed", 10 + round),
-            ),
-        ]
-    });
-    let mut steps = session(STEADY_MILLIS, reading.into());
-    steps.push(Step::WaitForUsageLimit {
-        resets_at: Some(started_at() + IN_TURN_RESET_AFTER),
-        lifts: Lift::AfterMillis(IN_TURN_WAIT_MILLIS),
-        retry_every_millis: IN_TURN_RETRY_EVERY_MILLIS,
-    });
-    steps.extend(paced(STEADY_MILLIS, testing.collect()));
-    steps.push(Step::Hold);
-    steps
 }
 
 fn scoring() -> Vec<Step> {
@@ -1169,25 +1023,11 @@ fn thinking(text: &str) -> Value {
     })
 }
 
-/// Thinking that shows no text, as Claude Code omits it by default.
-fn thought() -> Value {
-    json!({
-        "type": "assistant",
-        "message": {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
-    })
-}
-
 fn called(id: &str, tool: &str, input: &Value) -> Value {
     json!({
         "type": "assistant",
         "message": {"content": [{"type": "tool_use", "id": id, "name": tool, "input": input}]},
     })
-}
-
-/// `event`, as the sub-agent that the call `call` started streams it.
-fn of_sub_agent(call: &str, mut event: Value) -> Value {
-    event["parent_tool_use_id"] = json!(call);
-    event
 }
 
 fn returned(id: &str, output: &str) -> Value {

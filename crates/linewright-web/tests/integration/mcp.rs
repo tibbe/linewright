@@ -300,12 +300,11 @@ async fn a_request_is_taken_without_an_origin_or_from_the_public_urls_alone() {
 }
 
 /// The tools a viewer is listed.
-const VIEWERS: [&str; 14] = [
+const VIEWERS: [&str; 13] = [
     "get_board",
     "get_item",
     "list_runs",
     "get_run",
-    "list_automations",
     "list_benchmarks",
     "get_benchmark",
     "get_task",
@@ -423,7 +422,6 @@ async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
         arguments(&tool("get_run")),
         ["before", "limit", "run_id", "verbose"]
     );
-    assert_eq!(arguments(&tool("list_automations")), ["after", "limit"]);
     assert_eq!(
         arguments(&tool("list_benchmarks")),
         ["after", "limit", "name", "stage"]

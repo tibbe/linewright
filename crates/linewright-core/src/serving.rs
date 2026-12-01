@@ -14,7 +14,6 @@ use tracing::{info, warn};
 
 use crate::access::people::People;
 use crate::api::{self, Api, Publish, Sources};
-use crate::briefs::OperatorBriefs;
 use crate::child;
 use crate::clock::Clock;
 use crate::config::{Config, Ui};
@@ -84,7 +83,6 @@ where
         runs: Runs::new(database.clone()),
         ends: ends.clone(),
         environment: links.environment,
-        automations: links.automations,
         benchmark_runs: links.benchmark_runs,
         exiting: winding_up.exiting(),
     };
@@ -230,14 +228,13 @@ fn end_on(mut signals: Signals, ends: Ends) {
 }
 
 /// What a factory starts with besides its store and its clock: `bash`,
-/// the operator's briefs and settings for sessions, the token sessions are
+/// the operator's settings for sessions, the token sessions are
 /// given and the secrets redacted from what they say, and their
 /// environments.
 pub struct Starting {
     program: String,
     commit: &'static str,
     bash: PathBuf,
-    briefs: OperatorBriefs,
     work: SessionWork,
     sessions: SessionCredentials,
     environments: Environments,
@@ -251,8 +248,7 @@ impl Starting {
     ///
     /// # Errors
     ///
-    /// When the operator's briefs cannot be read, `git`, `bash` or
-    /// `program` is not on the path, `token` fails, or a secret cannot be
+    /// When `git`, `bash` or `program` is not on the path, `token` fails, or a secret cannot be
     /// read.
     pub async fn new(
         config: &Config,
@@ -261,7 +257,6 @@ impl Starting {
         commit: &'static str,
         token: impl FnOnce() -> Result<SessionToken>,
     ) -> Result<Starting> {
-        let briefs = briefs(config)?;
         let work = config.work.clone().for_sessions()?;
         require_tool("git").await?;
         let bash = require_bash()?;
@@ -273,7 +268,6 @@ impl Starting {
             program: program.into(),
             commit,
             bash,
-            briefs,
             work,
             sessions,
             environments,
@@ -305,23 +299,13 @@ impl Starting {
         winding_up: WindingUp,
     ) -> FactoryConfig {
         FactoryConfig {
-            spec_glob: config.spec_glob.clone(),
-            spec_lookback: config.spec_lookback,
-            done_window: config.done_window,
-            max_runs: config.max_runs,
             max_trials: config.max_trials,
-            ci_grace: config.ci_grace,
-            ci_timeout: config.ci_timeout,
-            ci_attempts: config.ci_attempts,
             result_retries: config.result_retries,
             bash: self.bash,
             work: self.work,
             environments: self.environments,
             trial_environments: self.trial_environments,
             merge_method: config.merge_method,
-            auto_merge: config.auto_merge,
-            require_label: config.require_label.clone(),
-            briefs: self.briefs,
             work_dir,
             database,
             session_token: self.sessions.token,
@@ -378,8 +362,7 @@ fn split_environments(config: &Config, harness: &Variables, gh_through_gate: boo
 }
 
 /// What sessions are given of Linewright's environment. Logs the names of
-/// the variables they are not given and, of those, the ones each
-/// `stages.NAME` gives its sessions; and the names, never the values, that
+/// the variables they are not given, and the names, never the values, that
 /// `session-env` sets.
 fn environments(config: &Config, harness: &Variables) -> Environments {
     let split = split_environments(config, harness, false);
@@ -388,49 +371,13 @@ fn environments(config: &Config, harness: &Variables) -> Environments {
         "agent sessions are not given these variables of Linewright's environment; \
          `session-pass-env` names the ones they need"
     );
-    for (stage, added) in &split.added {
-        info!(
-            stage = stage.name(),
-            variables = added.join(" "),
-            "of those, the sessions of `stages.NAME` are given these, which `session-pass-env` \
-             there names"
-        );
-    }
     if !split.set.is_empty() {
         info!(
             set = split.set.join(" "),
             "`session-env` sets these variables in agent sessions"
         );
     }
-    for (stage, set) in &split.stages_set {
-        info!(
-            stage = stage.name(),
-            set = set.own.join(" "),
-            taken = set.taken.join(" "),
-            "`session-env` in `stages.NAME` sets these variables in that stage's sessions, \
-             besides those it takes from the whole pipeline's"
-        );
-    }
     split.environments
-}
-
-/// The operator's briefs. Logs which files they provide, by their paths
-/// under `briefs/`.
-///
-/// # Errors
-///
-/// When the `briefs` directory `config` names cannot be read, or holds a
-/// file Linewright cannot use.
-pub fn briefs(config: &Config) -> Result<OperatorBriefs> {
-    let briefs = OperatorBriefs::read(config.briefs.as_deref())?;
-    if config.briefs.is_some() {
-        let provided: Vec<&str> = briefs.layer().files.keys().map(String::as_str).collect();
-        info!(
-            files = provided.join(" "),
-            "the operator's briefs provide these files"
-        );
-    }
-    Ok(briefs)
 }
 
 /// Fails when `program --version` does not run and succeed.

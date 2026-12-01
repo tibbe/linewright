@@ -3,9 +3,17 @@ use std::path::{Path, PathBuf};
 use linewright_core::domain::UpdateMethod;
 use linewright_core::git::{self, Addition, BranchStart, Commit, UnfinishedCommits, Updated};
 use linewright_core::testing::{
-    UNFINISHED, UNFINISHED_MESSAGE, assert_in_a_process_group_of_its_own, commit_in, git_in,
-    git_output,
+    assert_in_a_process_group_of_its_own, commit_in, git_in, git_output,
 };
+
+/// The subject of the commit an earlier release made of what a stopped
+/// run's session left uncommitted.
+const UNFINISHED: &str = "Unfinished work, kept when its run stopped";
+
+/// The whole message of that commit.
+const UNFINISHED_MESSAGE: &str = "Unfinished work, kept when its run stopped\n\n\
+     Linewright committed what the session left uncommitted when its run stopped. The next \
+     run folds it into its own commits.\n\nLinewright-Unfinished: true";
 
 /// The SIGINT a terminal sends `serve`'s process group on Ctrl-C, which
 /// drains, does not also end the `git` commands of the runs in flight.

@@ -220,7 +220,6 @@ registry!(
     work::GetItem,
     work::ListRuns,
     work::GetRun,
-    work::ListAutomations,
     benchmark_screens::ListBenchmarks,
     benchmark_screens::GetBenchmark,
     benchmark_screens::GetTask,

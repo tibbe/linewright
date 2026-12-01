@@ -16,8 +16,8 @@ use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
 use crate::input::Input;
 use crate::name::Name;
-use crate::reconcile::{Work, WorkKind};
 use crate::runs::{RunId, RunOf, Runs};
+use crate::stage::WorkKind;
 use crate::store::{Properties, RecordedItem, RecordedProperties, Store, properties};
 
 mod item;
@@ -74,6 +74,7 @@ pub enum TaskPart {
     Properties,
     Criteria,
     Run,
+    Event,
 }
 
 impl fmt::Display for TaskPart {
@@ -87,6 +88,7 @@ impl fmt::Display for TaskPart {
             TaskPart::Properties => "properties",
             TaskPart::Criteria => "criteria",
             TaskPart::Run => "run",
+            TaskPart::Event => "event",
         })
     }
 }
@@ -416,15 +418,6 @@ impl TryFrom<WorkKind> for TaskStage {
 }
 
 impl TaskStage {
-    /// The work of the stage on `issue`.
-    pub fn work(self, issue: Number) -> Work {
-        match self {
-            TaskStage::Triage => Work::Triage { issue },
-            TaskStage::Design => Work::DesignIssue { issue },
-            TaskStage::Implement => Work::Implement { issue },
-        }
-    }
-
     pub fn kind(self) -> WorkKind {
         match self {
             TaskStage::Triage => WorkKind::Triage,
@@ -462,6 +455,11 @@ impl fmt::Display for TaskStage {
         f.write_str(self.name())
     }
 }
+
+/// Why Linewright cannot run a task: the part it lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("it has no {0}")]
+pub struct Unrunnable(pub TaskPart);
 
 /// Why a task cannot be opened: the part it lacks or cannot read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -527,6 +525,12 @@ impl Task {
             repository,
             criteria,
         })
+    }
+
+    /// Why Linewright cannot run the task: it holds no event, as no task
+    /// captured so far does.
+    pub fn unrunnable(&self) -> Unrunnable {
+        Unrunnable(TaskPart::Event)
     }
 
     pub fn stage(&self) -> TaskStage {

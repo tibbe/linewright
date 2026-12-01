@@ -1,4 +1,4 @@
-//! What a run of a stage was given as it started, as GitHub gave it then.
+//! What a run was given as it started, as GitHub gave it then.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -6,10 +6,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::domain::{Filed, Number, Snapshot, Timestamp};
+use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;
-use crate::reconcile::Work;
-use crate::spec_gap;
 use crate::store::{API_VERSION, RecordedItem, RecordedProperties, Resource, Store};
 
 /// A run's input, as recorded at its start.
@@ -32,41 +30,8 @@ pub struct Input {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     pub items: BTreeSet<Number>,
-    /// The default branch, then, for an implement run, its ticket's branch.
+    /// The default branch, then the run's own branch, if it has one.
     pub branches: Vec<String>,
-}
-
-/// What a run of `work` on `snapshot` is given: its item, the item's parent,
-/// the spec change it was opened for or cut from and the spec gaps filed for
-/// it and still open, each it has, and its branches. `None` for rework,
-/// fix-ci and update, which record no input.
-pub fn wanted(snapshot: &Snapshot, work: &Work, default_branch: &str) -> Option<Wanted> {
-    let (number, implement) = match work {
-        Work::Triage { issue } | Work::DesignIssue { issue } => (*issue, false),
-        Work::Implement { issue } => (*issue, true),
-        Work::Rework { .. } | Work::FixCi { .. } | Work::Update { .. } => return None,
-    };
-    let mut items = BTreeSet::from([number]);
-    let mut branches = vec![default_branch.to_string()];
-    if let Some(issue) = snapshot.issue(number) {
-        let parent = issue.parent.as_ref();
-        items.extend(parent.map(|parent| parent.number));
-        items.extend(
-            issue
-                .filed
-                .and_then(Filed::spec_change)
-                .or_else(|| parent.and_then(|parent| parent.spec_change)),
-        );
-        items.extend(
-            spec_gap::filed_for(snapshot, number)
-                .into_iter()
-                .map(|gap| gap.number),
-        );
-        if implement {
-            branches.push(snapshot.ticket_branch(issue));
-        }
-    }
-    Some(Wanted { items, branches })
 }
 
 /// `items`, each with only the comments GitHub says were created at or

@@ -211,7 +211,7 @@ impl BenchmarkRunsRunner {
         info!(benchmark_run = %trial.benchmark_run, task = %at.task, configuration = %at.configuration, repetition = trial.key.repetition, ?step, "a step of a benchmark run starts");
         let task = self.steps.spawn(async move {
             match step {
-                Step::Trial(_) => context.trial(&at, &under).await,
+                Step::Trial(_) => context.trial(&at).await,
                 Step::Scorer(_) => context.score(&at, &under).await,
             }
         });
@@ -374,13 +374,13 @@ impl StepContext {
     /// stop left in its place removed first, and gives how it ended: a trial
     /// whose build failed has no score, and a run that did not run or end
     /// otherwise failed.
-    async fn trial(&self, at: &StepAt, under: &Under) -> TrialChange {
+    async fn trial(&self, at: &StepAt) -> TrialChange {
         let started = Instant::now();
         let dir = self.output_dir(at);
         remove_left_behind(dir.clone()).await;
         let (outcome, spent) = match Output::make(&dir) {
             Ok(out) => {
-                let ended = self.trial_into(at, &out, under).await;
+                let ended = self.trial_into(at, &out).await;
                 out.finished();
                 (ended, out.spent())
             }
@@ -388,6 +388,9 @@ impl StepContext {
         };
         match &outcome {
             Ok(_) => {}
+            Err(Unrun::Refused(e)) => {
+                warn!(why = %e, dir = %dir.display(), "a trial's task was refused");
+            }
             Err(Unrun::BuildFailed(e)) => {
                 warn!(error = %e, dir = %dir.display(), "the build of a trial's environment failed");
             }
@@ -404,7 +407,7 @@ impl StepContext {
         )
     }
 
-    async fn trial_into(&self, at: &StepAt, out: &Output, under: &Under) -> Result<Ending, Unrun> {
+    async fn trial_into(&self, at: &StepAt, out: &Output) -> Result<Ending, Unrun> {
         let task = self.task(at).await?;
         let configuration = if at.configuration == ConfigurationId::AS_IS {
             None
@@ -417,15 +420,7 @@ impl StepContext {
                     .context("reading the benchmark run's copy of the configuration")?,
             )
         };
-        Box::pin(trial::run(
-            &task,
-            out,
-            self.harness.clone(),
-            self.config.clone(),
-            configuration.as_ref(),
-            under,
-        ))
-        .await
+        trial::run(&task, out, self.config.commit, configuration.as_ref())
     }
 
     /// Scores the output of `at`'s trial, the records of scorers a stop
@@ -513,6 +508,12 @@ fn ran(ended: &Result<Ending, Unrun>, spent: Spent) -> TrialChange {
     let outcome = match ended {
         Ok(ending) => *ending,
         Err(Unrun::BuildFailed(_)) => return TrialChange::BuildFails { time: spent.time },
+        Err(Unrun::Refused(refused)) => {
+            return TrialChange::TaskRefused {
+                why: refused.to_string(),
+                time: spent.time,
+            };
+        }
         Err(Unrun::Failed(_)) => Ending::Failed,
     };
     TrialChange::RunEnds(TrialFigures {

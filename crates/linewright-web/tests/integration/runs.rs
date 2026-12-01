@@ -4,11 +4,7 @@ use super::*;
 
 /// #1 and #2, each triaged in a run of its own, #2's the later.
 pub(super) async fn two_issues_triaged() -> Pages {
-    let pages = Pages::of(view(
-        vec![ticket(1, "Export fails"), ticket(2, "Import fails")],
-        vec![],
-    ))
-    .await;
+    let pages = Pages::of(view()).await;
     for (item, started, ended) in [
         (1, "2026-10-01T12:00:00Z", "2026-10-01T12:01:00Z"),
         (2, "2026-10-01T12:05:00Z", "2026-10-01T12:07:30Z"),
@@ -45,7 +41,7 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
             [
                 "done",
                 "2/triage-1",
-                "Import fails #2",
+                "#2",
                 "triage",
                 "2026-10-01 12:05:00 UTC",
                 "2m 30s",
@@ -54,7 +50,7 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
             [
                 "done",
                 "1/triage-1",
-                "Export fails #1",
+                "#1",
                 "triage",
                 "2026-10-01 12:00:00 UTC",
                 "1m",
@@ -66,9 +62,8 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
         .into_iter()
         .map(links_in)
         .collect();
-    let row = |n: u64, title: &str| {
+    let row = |n: u64| {
         vec![
-            (title.to_string(), format!("/items/{n}")),
             (
                 format!("#{n}"),
                 format!("https://github.com/{REPO}/issues/{n}"),
@@ -76,7 +71,7 @@ async fn the_runs_page_shows_the_runs_as_a_table_narrowed_by_its_filters() {
             ("View".to_string(), format!("/runs/{n}/triage-1")),
         ]
     };
-    assert_eq!(links, [row(2, "Import fails"), row(1, "Export fails")]);
+    assert_eq!(links, [row(2), row(1)]);
     assert_eq!(
         views(&html, "#runs"),
         [
@@ -149,61 +144,8 @@ async fn the_runs_pages_filters_are_labelled_unset_and_unbuttoned_with_a_stage_r
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_pages_stream_lists_the_runs_again_as_one_starts_and_ends() {
-    let world = with_issue_for_triage().await;
-    let agent = world.harness.hold();
-    let web = Web::start(world).await;
-    let html = web
-        .eventually_page("/runs?stage=triage", |html| !runs_shown(html).is_empty())
-        .await;
-    let events_path = events_path(&html).unwrap().to_string();
-    assert_eq!(events_path, "/events/runs?stage=triage");
-    let mut events = stream(&web, &events_path).await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    let first = regions(&first);
-    let ids: Vec<&str> = first.iter().map(|(id, _)| id.as_str()).collect();
-    assert_eq!(
-        ids,
-        ["holds", "title", "crumbs", "heading", "buttons", "runs"]
-    );
-    let running = runs_shown(region_of(&first, "runs"));
-    assert!(has_run(&running, "in flight", "1/triage-1"), "{running:?}");
-    let ticking = select(
-        region_of(&first, "runs"),
-        "#runs tbody td:nth-last-child(2) time[data-since]",
-    );
-    assert!(
-        ticking.first().is_some_and(|time| time
-            .attr("data-since")
-            .unwrap()
-            .starts_with("2026-10-01T12:")),
-        "{running:?}"
-    );
-
-    drop(agent);
-    let ended = loop {
-        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        if let Some((_, runs)) = regions(&event).into_iter().find(|(id, _)| id == "runs") {
-            break runs_shown(&runs);
-        }
-    };
-
-    assert!(
-        ended.len() == 1 && has_run(&ended, "done", "1/triage-1"),
-        "{ended:?}"
-    );
-    web.stop().await;
-}
-
-#[test_log::test(tokio::test)]
-async fn the_runs_page_shows_an_automations_run_linking_to_the_automations_and_marks_one_by_hand() {
-    let pages = Pages::of(view(vec![], vec![])).await;
+async fn the_runs_page_shows_an_earlier_automations_run_by_its_name_alone_and_marks_one_by_hand() {
+    let pages = Pages::of(view()).await.holding("Do it");
     for (n, by, started, ended) in [
         (
             1,
@@ -253,7 +195,7 @@ async fn the_runs_page_shows_an_automations_run_linking_to_the_automations_and_m
         .into_iter()
         .filter_map(|a| a.attr("href"))
         .collect();
-    assert_eq!(items, ["/automations", "/automations"]);
+    assert_eq!(items, Vec::<&str>::new());
     let by_hand = select(&html, "#runs tbody .badge:not(.tone)");
     assert_eq!(
         by_hand.into_iter().map(text).collect::<Vec<_>>(),
@@ -280,7 +222,7 @@ async fn the_runs_page_leaves_an_interrupted_runs_duration_empty() {
         [
             "interrupted",
             "1/triage-1",
-            "Do the thing #1",
+            "#1",
             "triage",
             "2026-10-01 11:00:00 UTC",
             "",
@@ -376,8 +318,7 @@ async fn the_runs_table_is_in_a_card_showing_no_name_with_the_filters_in_a_row_a
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_table_pins_its_heads_in_a_box_scrolling_both_ways_with_titles_on_one_line_whole_in_the_tooltip()
- {
+async fn the_runs_table_pins_its_heads_in_a_box_scrolling_both_ways() {
     let pages = two_issues_triaged().await;
 
     let html = pages.page("/runs").await;
@@ -388,24 +329,13 @@ async fn the_runs_table_pins_its_heads_in_a_box_scrolling_both_ways_with_titles_
         tables[0].contains(&"table") && tables[0].contains(&"table-pin-rows"),
         "{tables:?}"
     );
-    let titles = select(&html, "#runs tbody td:nth-child(3) > *");
-    assert_eq!(titles.len(), 2);
-    for title in titles {
-        assert_cuts_only_the_title(title);
-        assert_eq!(
-            grows_in_place(title),
-            Vec::<&str>::new(),
-            "{}",
-            title.html()
-        );
-    }
     assert_eq!(select(&html, "[title]").len(), 0);
 }
 
 /// Handed back shows as waiting, which is `warning`.
 #[test_log::test(tokio::test)]
 async fn the_runs_and_item_pages_show_a_handed_back_runs_outcome_in_warning() {
-    let pages = Pages::of(view(vec![ticket(1, "Do it")], vec![])).await;
+    let pages = Pages::of(view()).await.holding("Export fails");
     pages
         .record(&json!({
             "item": 1,
@@ -435,7 +365,7 @@ async fn the_runs_and_item_pages_show_a_handed_back_runs_outcome_in_warning() {
 
 /// #1, triaged in `count` runs, the `n`th started `n` minutes after noon.
 async fn triaged_in_runs(count: u32) -> Pages {
-    let pages = Pages::of(view(vec![ticket(1, "Export fails")], vec![])).await;
+    let pages = Pages::of(view()).await;
     for n in 1..=count {
         pages
             .record(&json!({
@@ -559,8 +489,7 @@ async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
 /// apart, and one that Linewright has not read by its number alone, in
 /// secondary text.
 #[test_log::test(tokio::test)]
-async fn the_item_column_is_a_title_then_a_number_gap_1_apart_or_a_number_alone_in_secondary_text()
-{
+async fn the_item_column_is_a_number_alone_in_secondary_text() {
     let pages = Pages::of(a_ticket()).await;
     record_interrupted(&pages, 1, 1, "2026-10-01T10:00:00Z").await;
     record_interrupted(&pages, 9, 1, "2026-10-01T11:00:00Z").await;
@@ -569,9 +498,9 @@ async fn the_item_column_is_a_title_then_a_number_gap_1_apart_or_a_number_alone_
 
     let cells = select(&html, "#runs tbody td:nth-child(3) > div");
     assert_eq!(cells.len(), 2, "{}", html.html());
-    let (unread, read) = (cells[0], cells[1]);
-    assert_title_then_number_gap_1_apart(read);
-    assert_eq!(parts(unread), ["number"], "{}", unread.html());
+    for cell in cells {
+        assert_eq!(parts(cell), ["number"], "{}", cell.html());
+    }
     assert_in_secondary_text(&html, "#runs tbody td:nth-child(3) > div > a");
     assert_no_words_loose_in_a_flex(&html, "#runs tbody");
 }

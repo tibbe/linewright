@@ -14,19 +14,8 @@ async fn get_board_returns_the_board_its_screen_shows() {
         board,
         json!({
             "needing_a_person": 0,
-            "people": ["maintainer"],
-            "lanes": [{
-                "number": 1,
-                "title": "Do the thing",
-                "pull_request": false,
-                "cards": [{
-                    "number": 1,
-                    "title": "Do the thing",
-                    "pull_request": false,
-                    "column": "ready",
-                    "line": "2026-09-30 09:00:00 UTC",
-                }],
-            }],
+            "people": [],
+            "columns": ["needs-a-person", "ready", "working", "in-review", "done"],
         })
     );
 }
@@ -41,32 +30,31 @@ async fn get_board_narrows_the_board_to_a_person() {
 
     let narrowed = mcp.shown("get_board", json!({ "person": "bob" })).await;
 
-    assert_eq!(narrowed["lanes"], json!([]));
     assert_eq!(narrowed["person"], "bob");
-    assert_eq!(narrowed["people"], json!(["bob", "maintainer"]));
+    assert_eq!(narrowed["people"], json!(["bob"]));
 }
 
 /// Its heading, its facts and its runs.
 #[test_log::test(tokio::test)]
 async fn get_item_returns_the_item_its_screen_shows() {
-    let pages = Pages::of(a_ticket()).await;
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
     let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
     let mcp = Mcp::new(&pages, &token);
 
-    let item = mcp.shown("get_item", json!({ "number": 1 })).await;
+    let mut item = mcp.shown("get_item", json!({ "number": 1 })).await;
 
+    assert!(
+        item.as_object_mut()
+            .unwrap()
+            .remove("last_read")
+            .is_some_and(|read| read.is_string())
+    );
     assert_eq!(
         item,
         json!({
             "number": 1,
             "title": "Do the thing",
             "pull_request": false,
-            "last_read": "2026-10-01T12:00:00Z",
-            "state": "ready-for-agent",
-            "standing": "card",
-            "column": "ready",
-            "line": "2026-09-30 09:00:00 UTC",
-            "waiting_for": [],
             "runs": [],
             "left_out": 0,
         })
@@ -124,95 +112,6 @@ async fn list_runs_lists_the_runs_newest_first_narrowed_and_100_or_limit_at_a_ti
     assert_eq!(
         refusal(&mcp.call("list_runs", json!({ "since": "lately" })).await),
         r#"since: "lately" is not a time (2026-10-14T12:00:00Z), a date (2026-10-14) or a duration (2h)"#
-    );
-}
-
-/// Each automation file that does not parse, then each automation by name, with
-/// its trigger in words, its last run or when it was first seen, and its next
-/// run.
-#[test_log::test(tokio::test)]
-async fn list_automations_lists_the_unparsed_files_then_each_automation() {
-    use super::super::automations::{WEEKLY, with};
-    use linewright_core::automation::LastScheduledRuns;
-    let pages = Pages::of(linewright_core::status::View {
-        last_scheduled_runs: ["hourly.md", "team/weekly.md"]
-            .map(|name| (name.parse().unwrap(), at("2026-10-01T12:00:00Z")))
-            .into_iter()
-            .collect::<LastScheduledRuns>(),
-        ..with(&[("team/weekly.md", WEEKLY), ("hourly.md", HOURLY)], true)
-    })
-    .await;
-    pages
-        .record(&json!({
-            "automation": "team/weekly.md",
-            "n": 1,
-            "started_by": "hand",
-            "started_at": "2026-10-01T11:00:00Z",
-            "end": {"at": "2026-10-01T11:01:00Z", "ending": "failed"},
-            "sessions": [],
-        }))
-        .await;
-    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
-    let mcp = Mcp::new(&pages, &token);
-
-    let first = mcp.shown("list_automations", json!({ "limit": 1 })).await;
-    let next = mcp
-        .shown(
-            "list_automations",
-            json!({ "limit": 1, "after": first["after"] }),
-        )
-        .await;
-
-    assert_eq!(
-        first,
-        json!({
-            "unparsed_automations": [{
-                "path": ".linewright/automations/broken.md",
-                "reason": "`on.schedule` is \"every hour\", not a cron expression",
-            }],
-            "automations": [{
-                "name": "hourly.md",
-                "when": "At minute 0 past every hour.",
-                "schedule": "scheduled",
-                "next_run": "2026-10-01T13:00:00Z",
-                "first_seen": "2026-10-01T12:00:00Z",
-            }],
-            "left_out": 1,
-            "after": "hourly.md",
-        })
-    );
-    assert_eq!(
-        next["automations"],
-        json!([{
-            "name": "team/weekly.md",
-            "when": "At 06:00, on Monday.",
-            "schedule": "scheduled",
-            "next_run": "2026-10-05T06:00:00Z",
-            "last_run": "2026-10-01T11:00:00Z",
-            "last_run_id": "team/weekly.md/1",
-            "last_run_started_by": "hand",
-            "last_run_outcome": "failed",
-        }])
-    );
-}
-
-/// A tool that shows something before the first poll says why it shows nothing
-/// yet, as its screen does.
-#[test_log::test(tokio::test)]
-async fn list_automations_before_the_first_poll_is_refused_as_its_screen_is() {
-    let pages = Pages::of(a_ticket()).await;
-    pages.served.send_replace(None);
-    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
-
-    let refused = refusal(
-        &Mcp::new(&pages, &token)
-            .call("list_automations", json!({}))
-            .await,
-    );
-
-    assert_eq!(
-        refused,
-        "`serve` has not polled yet: ask again after its first poll"
     );
 }
 
@@ -353,15 +252,18 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
         )
         .await;
     let status = answered(&pages, "/status").await;
-    let explained = answered(&pages, "/items/1").await;
+    let mut explained = answered(&pages, "/items/1").await;
     let listed = answered(&pages, "/runs?item=1").await;
     let transcript: linewright_core::transcript::Transcript =
         serde_json::from_value(answered(&pages, "/logs?run=1/implement-1").await).unwrap();
 
     assert_eq!(server["linewright"], status["linewright"]);
+    explained.as_object_mut().unwrap().remove("last_read");
+    let mut item = item.clone();
+    item.as_object_mut().unwrap().remove("last_read");
     assert_eq!(
         shared(&item, &explained),
-        ["last_read", "number", "state", "title", "waiting_for"]
+        ["number", "pull_request", "title"]
     );
     assert_eq!(runs["runs"], listed["runs"]);
     let listed_run = &listed["runs"][0];
@@ -461,50 +363,10 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
     }
 }
 
-/// An automation's facts by the names `status --json` gives them.
+/// An item, by the names `explain --json` gives its facts.
 #[test_log::test(tokio::test)]
-async fn an_automations_facts_have_the_names_status_gives_them() {
-    use super::super::automations::{WEEKLY, with};
-    let pages = Pages::of(with(&[("team/weekly.md", WEEKLY)], true)).await;
-    pages
-        .record(&json!({
-            "automation": "team/weekly.md",
-            "n": 1,
-            "started_by": "hand",
-            "started_at": "2026-10-01T11:00:00Z",
-            "end": {"at": "2026-10-01T11:01:00Z", "ending": "done"},
-            "sessions": [],
-        }))
-        .await;
-    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
-
-    let automations = Mcp::new(&pages, &token)
-        .shown("list_automations", json!({}))
-        .await;
-    let status = answered(&pages, "/status").await;
-
-    assert_eq!(
-        automations["unparsed_automations"],
-        status["unparsed_automations"]
-    );
-    assert_eq!(
-        shared(&automations["automations"][0], &status["automations"][0]),
-        [
-            "last_run",
-            "last_run_id",
-            "last_run_started_by",
-            "name",
-            "schedule",
-            "when"
-        ]
-    );
-}
-
-/// An item Linewright leaves, by the names `explain --json` gives its facts,
-/// and what keeps it out as Item words it.
-#[test_log::test(tokio::test)]
-async fn get_item_says_what_keeps_an_item_linewright_leaves_out() {
-    let pages = Pages::of(view(vec![], vec![])).await;
+async fn get_items_facts_have_the_names_explain_gives_them() {
+    let pages = Pages::of(view()).await;
     let unlabeled = pages
         .store
         .open_issue("maintainer", "Old idea", "Maybe.", &[]);
@@ -515,16 +377,14 @@ async fn get_item_says_what_keeps_an_item_linewright_leaves_out() {
         .await;
     let mut explained = answered(&pages, &format!("/items/{}", unlabeled.0)).await;
 
-    assert_eq!(item["standing"], "left-alone");
-    assert_eq!(
-        item["kept_out_by"],
-        "labeled none of `needs-triage`, `needs-info`, `ready-for-agent` or `ready-for-human`"
-    );
     let read_again = explained
         .as_object_mut()
         .unwrap()
         .remove("last_read")
         .unwrap();
     assert!(item["last_read"].is_string() && read_again.is_string());
-    assert_eq!(shared(&item, &explained), ["number", "state", "title"]);
+    assert_eq!(
+        shared(&item, &explained),
+        ["number", "pull_request", "title"]
+    );
 }

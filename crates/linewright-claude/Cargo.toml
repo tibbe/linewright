@@ -15,7 +15,6 @@ workspace = true
 async-trait = { workspace = true }
 chrono = { workspace = true }
 dirs = { workspace = true }
-globset = { workspace = true }
 linewright-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

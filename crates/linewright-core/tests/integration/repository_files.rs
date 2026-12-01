@@ -1,12 +1,8 @@
-use std::sync::{Arc, Mutex};
+//! Linewright's files in the repository, as each poll reads them from the
+//! default branch.
 
-use chrono::TimeDelta;
-use linewright_core::domain::Login;
-use linewright_core::reconcile::WorkKind;
-use linewright_core::store::Store;
+use linewright_core::repo_files::FileError;
 use linewright_core::testing::*;
-use linewright_core::work_settings::Effort;
-use serde_json::json;
 
 const CONFIG: &str = ".linewright/config.yaml";
 
@@ -18,162 +14,71 @@ async fn commit_on(world: &World, branch: &str, files: &[(&str, &str)]) {
         .unwrap();
 }
 
-/// Triage answers that the issue is ready for an agent.
-fn triage_ready(world: &World) {
-    world
-        .harness
-        .on(WorkKind::Triage, |_| Ok(ready_for_agent()));
-}
-
-fn ready_for_agent() -> String {
-    json!({
-        "outcome": "ready-for-agent",
-        "category": "bug",
-        "comment": "## Agent Brief\n\n**Summary:** It crashes."
-    })
-    .to_string()
-}
-
-fn open_for_triage(world: &World) -> linewright_core::domain::Number {
-    world
-        .store
-        .open_issue("reporter", "Export fails", "It crashes.", &["needs-triage"])
-}
-
-fn is_claimed(world: &World, number: linewright_core::domain::Number) -> bool {
-    world
-        .issue(number)
-        .assignees
-        .contains(&Login::new(LINEWRIGHT))
+/// The files of the repository's that `serve`'s view holds it cannot use.
+async fn unusable(world: World) -> Vec<FileError> {
+    view_served(world).await.unusable
 }
 
 #[test_log::test(tokio::test)]
-async fn the_repositorys_file_on_the_default_branch_sets_its_sessions_settings() {
-    let mut world = World::new().await;
-    commit_on(
-        &world,
-        "main",
-        &[(CONFIG, "stages:\n  triage:\n    effort: high\n")],
-    )
-    .await;
-    let effort = Arc::new(Mutex::new(None));
-    world.harness.on(WorkKind::Triage, {
-        let effort = effort.clone();
-        move |call| {
-            *effort.lock().unwrap() = Some(call.spec.effort);
-            Ok(ready_for_agent())
-        }
-    });
-    open_for_triage(&world);
+async fn a_repository_whose_files_linewright_can_use_shows_none_it_cannot() {
+    let world = World::new().await;
+    commit_on(&world, "main", &[(CONFIG, "effort: high\n")]).await;
 
-    world.poll().await;
-
-    assert_eq!(*effort.lock().unwrap(), Some(Effort::High));
+    assert_eq!(unusable(world).await, []);
 }
 
 #[test_log::test(tokio::test)]
-async fn a_skill_in_the_repositorys_briefs_is_the_one_in_its_sessions_plugin() {
-    let mut world = World::new().await;
-    commit_on(
-        &world,
-        "main",
-        &[(
-            ".linewright/briefs/plugin/skills/triage/SKILL.md",
-            "The repository's triage.\n",
-        )],
-    )
-    .await;
-    let skill = Arc::new(Mutex::new(None));
-    world.harness.on(WorkKind::Triage, {
-        let skill = skill.clone();
-        move |call| {
-            *skill.lock().unwrap() = Some(
-                std::fs::read_to_string(call.spec.plugin.join("skills/triage/SKILL.md")).unwrap(),
-            );
-            Ok(ready_for_agent())
-        }
-    });
-    open_for_triage(&world);
+async fn a_config_with_a_key_of_the_operators_cannot_be_used_and_says_why() {
+    let world = World::new().await;
+    commit_on(&world, "main", &[(CONFIG, "max-runs: 9\n")]).await;
 
-    world.poll().await;
+    let unusable = unusable(world).await;
 
-    assert_eq!(
-        skill.lock().unwrap().as_deref(),
-        Some("The repository's triage.\n")
-    );
+    let [file] = unusable.as_slice() else {
+        panic!("one file: {unusable:?}");
+    };
+    assert_eq!(file.path, CONFIG);
+    assert!(file.error.contains("`max-runs`"), "{}", file.error);
+    assert!(file.error.contains("operator's"), "{}", file.error);
 }
 
+/// A file under `.linewright/briefs/` or `.linewright/automations/` is not
+/// one of Linewright's files.
 #[test_log::test(tokio::test)]
-async fn a_run_on_another_branch_is_sent_the_prompts_of_the_default_branch() {
-    let mut world = World::new().await;
-    let prompt = |whose: &str| format!("{whose} rework.\n\n{}", marker_text("prompts/rework.md"));
-    commit_on(
-        &world,
-        "main",
-        &[(".linewright/briefs/prompts/rework.md", &prompt("Main's"))],
-    )
-    .await;
-    let (_, pr) = world.ticket_in_review().await;
-    let branch = world.store.pull(pr).await.unwrap().head_ref;
-    commit_on(
-        &world,
-        &branch,
-        &[(
-            ".linewright/briefs/prompts/rework.md",
-            &prompt("The branch's"),
-        )],
-    )
-    .await;
-    world.rework_asked(pr);
-
-    world.poll().await;
-
-    let prompts = world.harness.prompts(WorkKind::Rework);
-    assert_eq!(prompts.len(), 1, "{prompts:?}");
-    assert!(prompts[0].starts_with("Main's rework."), "{}", prompts[0]);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_config_with_a_key_of_the_operators_holds_every_run_until_the_default_branch_fixes_it() {
-    let mut world = World::new().await;
-    implement(&world);
-    triage_ready(&world);
-    world.harness.on_automation(|_| Ok(nothing_needs_doing()));
+async fn a_brief_or_an_automation_file_is_no_file_of_linewrights() {
+    let world = World::new().await;
     commit_on(
         &world,
         "main",
         &[
-            (CONFIG, "session-pass-env: [GH_TOKEN]\nmax-runs: 9\n"),
-            (".linewright/automations/hourly.md", HOURLY),
+            (".linewright/briefs/prompts/triage.md", "Triage.\n"),
+            (".linewright/automations/hourly.md", "Look around.\n"),
+            (".linewright/.hidden", "Mine.\n"),
         ],
     )
     .await;
-    let ticket = open_ticket(&world, "Gadgets");
-    let reported = open_for_triage(&world);
-    world.poll().await;
-    world.clock.advance(TimeDelta::hours(1));
 
-    world.poll().await;
+    let unusable = unusable(world).await;
 
     assert_eq!(
-        world.harness.prompts(WorkKind::Implement),
-        [] as [std::string::String; 0]
+        unusable,
+        [
+            FileError {
+                path: ".linewright/automations/hourly.md".into(),
+                error: "not one of Linewright's files".into(),
+            },
+            FileError {
+                path: ".linewright/briefs/prompts/triage.md".into(),
+                error: "not one of Linewright's files".into(),
+            },
+        ]
     );
-    assert_eq!(
-        world.harness.prompts(WorkKind::Triage),
-        [] as [std::string::String; 0]
-    );
-    assert_eq!(
-        world.harness.automation_prompts(),
-        [] as [std::string::String; 0]
-    );
-    assert!(!is_claimed(&world, ticket));
-    assert!(!is_claimed(&world, reported));
+}
 
-    commit_on(&world, "main", &[(CONFIG, "effort: high\n")]).await;
-    world.poll().await;
+#[test_log::test(tokio::test)]
+async fn a_file_on_another_branch_is_not_read() {
+    let world = World::new().await;
+    commit_on(&world, "elsewhere", &[(CONFIG, "max-runs: 9\n")]).await;
 
-    assert_eq!(world.harness.prompts(WorkKind::Implement).len(), 1);
-    assert_eq!(world.harness.prompts(WorkKind::Triage).len(), 1);
-    assert_eq!(world.harness.automation_prompts().len(), 1);
+    assert_eq!(unusable(world).await, []);
 }

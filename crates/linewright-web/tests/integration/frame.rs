@@ -1,5 +1,4 @@
-use linewright_core::prompts::Readers;
-use linewright_core::repo_files::{FileError, Unusable};
+use linewright_core::repo_files::FileError;
 use linewright_core::status::View;
 
 use super::*;
@@ -37,14 +36,13 @@ fn icons(element: ElementRef) -> usize {
 
 #[test_log::test(tokio::test)]
 async fn every_page_has_the_same_sidebar_naming_the_repository_and_the_pages_with_their_icons() {
-    let pages = Pages::of(a_ticket()).await;
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
 
     let mut sidebars = vec![];
     for path in [
         "/",
         "/items/1",
         "/runs",
-        "/automations",
         "/benchmarks",
         "/server",
         "/items/99",
@@ -70,7 +68,6 @@ async fn every_page_has_the_same_sidebar_naming_the_repository_and_the_pages_wit
             [
                 ("Board".to_string(), "/".to_string(), 1),
                 ("Runs".to_string(), "/runs".to_string(), 1),
-                ("Automations".to_string(), "/automations".to_string(), 1),
                 ("Benchmarks".to_string(), "/benchmarks".to_string(), 1),
                 ("Server".to_string(), "/server".to_string(), 1),
                 ("People".to_string(), "/people".to_string(), 1),
@@ -89,14 +86,13 @@ async fn every_page_has_the_same_sidebar_naming_the_repository_and_the_pages_wit
 
 #[test_log::test(tokio::test)]
 async fn every_page_has_one_tooltip_outside_every_region_for_its_script_to_show() {
-    let pages = Pages::of(a_ticket()).await;
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
 
     for path in [
         "/",
         "/items/1",
         "/runs",
         "/runs/1/triage-1",
-        "/automations",
         "/server",
         "/items/99",
     ] {
@@ -174,7 +170,7 @@ fn rail_tip(element: ElementRef<'_>) -> String {
 #[test_log::test(tokio::test)]
 async fn the_repository_is_its_owners_avatar_beside_its_name_and_in_the_rail_the_avatar_with_its_name_in_a_tooltip()
  {
-    let pages = Pages::of(a_ticket()).await;
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
 
     let html = pages.page("/runs").await;
 
@@ -217,7 +213,7 @@ async fn the_repository_is_its_owners_avatar_beside_its_name_and_in_the_rail_the
 /// right, which the drawer lets out.
 #[test_log::test(tokio::test)]
 async fn in_the_rail_each_link_is_its_icon_with_its_name_in_a_tooltip_to_its_right() {
-    let pages = Pages::of(a_ticket()).await;
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
 
     let html = pages.page("/runs").await;
 
@@ -226,7 +222,7 @@ async fn in_the_rail_each_link_is_its_icon_with_its_name_in_a_tooltip_to_its_rig
     let nav = select_in(side, "nav")[0];
     assert!(in_the_rail(nav).contains(&"w-14"), "{}", nav.html());
     let items = select_in(nav, ".menu:not(.dropdown-content) > li");
-    assert_eq!(items.len(), 6, "{}", nav.html());
+    assert_eq!(items.len(), 5, "{}", nav.html());
     for item in items {
         let link = select_in(item, "a")[0];
         let names = select_in(link, "span");
@@ -272,7 +268,7 @@ fn foot_button(html: &Html) -> (String, String) {
 /// with.
 #[test_log::test(tokio::test)]
 async fn the_foot_button_collapses_the_sidebar_and_expands_the_rail() {
-    let pages = Pages::of(a_ticket()).await;
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
 
     for (cookie, name) in [
         ("", "Collapse navigation"),
@@ -322,7 +318,8 @@ async fn a_usage_limit_in_force_is_a_hold_on_every_page_linking_to_the_server_pa
         memory: limited_until("2026-10-13T07:50:00Z"),
         ..a_ticket()
     })
-    .await;
+    .await
+    .holding("Do the thing");
 
     let html = pages.page("/items/1").await;
 
@@ -379,7 +376,8 @@ async fn a_drain_under_way_is_a_hold_linking_to_the_server_page() {
         memory: draining_since("2026-10-01T12:00:20Z"),
         ..a_ticket()
     })
-    .await;
+    .await
+    .holding("Do the thing");
 
     let html = pages.page("/").await;
 
@@ -473,7 +471,7 @@ async fn a_failed_poll_is_a_problem_on_every_page_until_a_poll_succeeds() {
 
     let alert = select(&shown, ".alert")[0];
     assert!(has_classes(alert, &["alert-error"]), "{}", alert.html());
-    for path in ["/", "/runs", "/automations", "/server", "/items/1"] {
+    for path in ["/", "/runs", "/server", "/items/1"] {
         let (_, body) = web.get(path).await;
         let held = holds(&Html::parse_document(&body));
         assert!(
@@ -490,7 +488,7 @@ async fn a_failed_poll_is_a_problem_on_every_page_until_a_poll_succeeds() {
     assert!(
         failed
             .value
-            .ends_with(" UTC: taking a snapshot: GitHub is down"),
+            .ends_with(" UTC: reading Linewright's files in the repository: GitHub is down"),
         "{failed:?}"
     );
 
@@ -507,16 +505,14 @@ async fn a_failed_poll_is_a_problem_on_every_page_until_a_poll_succeeds() {
 async fn a_file_of_the_repositorys_linewright_cannot_use_is_a_problem_linking_to_the_server_page() {
     let error = "the setting `max-runs` is the operator's";
     let pages = Pages::of(View {
-        unusable: vec![Unusable {
-            file: FileError {
-                path: ".linewright/config.yaml".into(),
-                error: error.into(),
-            },
-            holds: Readers::Every,
+        unusable: vec![FileError {
+            path: ".linewright/config.yaml".into(),
+            error: error.into(),
         }],
         ..a_ticket()
     })
-    .await;
+    .await
+    .holding("Do the thing");
 
     let html = pages.page("/").await;
 
@@ -583,11 +579,7 @@ fn labelled(facts: &[ServerFact]) -> Vec<(&str, &str)> {
 
 #[test_log::test(tokio::test)]
 async fn the_server_page_shows_the_facts_about_linewright_each_under_its_label() {
-    let pages = Pages::with_deliveries(View {
-        snapshot: a_ticket().snapshot,
-        ..super::automations::with(&[("weekly.md", super::automations::WEEKLY)], false)
-    })
-    .await;
+    let pages = Pages::with_deliveries(a_ticket()).await;
     signed(pages.deliveries(), "ping", "{}").await;
 
     let html = pages.page("/server").await;

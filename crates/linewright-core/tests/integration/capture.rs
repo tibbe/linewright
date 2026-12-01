@@ -78,14 +78,32 @@ async fn forget_every_commit(world: &World) {
     git(&["gc", "--quiet", "--prune=now"]).await;
 }
 
-/// A ticket whose branch holds earlier work, handed back, relabeled and
-/// designed again, ready for an implement run that records the head of the
-/// default branch and of the ticket's branch: the ticket, that run's ID and
-/// those heads.
+/// The ticket "Gadgets", ready for an agent and designed.
+fn open_designed_gadgets(world: &World) -> Number {
+    world.store.open_issue(
+        "maintainer",
+        "Gadgets",
+        "Add gadgets.",
+        &["ready-for-agent", "linewright:designed"],
+    )
+}
+
+/// A ticket whose branch holds earlier work, ready for an implement run that
+/// records the head of the default branch and of the ticket's branch: the
+/// ticket, that run's ID and those heads.
 async fn ready_on_a_branch(world: &World) -> (Number, String, BTreeMap<String, CommitId>) {
-    let (ticket, branch) = world.ticket_handed_back_with_its_branch().await;
-    relabel_ready_for_agent(world, ticket);
-    world.designed_on_the_issue(ticket).await;
+    let ticket = open_designed_gadgets(world);
+    let branch = world.issue(ticket).branch();
+    world
+        .store
+        .commit(
+            LINEWRIGHT,
+            &branch,
+            &[("src/partial.txt", "half\n")],
+            "Start",
+        )
+        .await
+        .unwrap();
     let heads = BTreeMap::from([
         ("main".to_string(), head(world, "main").await),
         (branch.clone(), head(world, &branch).await),
@@ -105,9 +123,11 @@ async fn implemented_on_a_branch(world: &World) -> (Number, String) {
 
 #[test_log::test(tokio::test)]
 async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria() {
-    let mut world = World::new().await;
+    let world = World::new().await;
     let (ticket, run, heads) = ready_on_a_branch(&world).await;
-    world.poll().await;
+    Store::assign(&*world.store, ticket).await.unwrap();
+    let branches: Vec<&str> = heads.keys().map(String::as_str).collect();
+    world.run_recorded(&run, &[ticket], &branches).await;
     let started_at = runs(&world)
         .await
         .read_run(&id(&run))

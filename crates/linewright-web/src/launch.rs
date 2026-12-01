@@ -19,7 +19,6 @@ use linewright_core::config;
 use linewright_core::name::Name;
 use linewright_core::repo_files::FileError;
 use linewright_core::settings_file;
-use linewright_core::task::TaskStage;
 use linewright_core::trial::Configuration;
 use linewright_core::work_settings::{Effort, Model, Partial};
 
@@ -32,27 +31,20 @@ use super::making::{
 };
 use super::write::Write;
 
-/// The text of each file of the brief that a configuration may give, by its
-/// path under `briefs/`, as a run of the stage would use it now: the
-/// repository's layer as `serve` last read it, over the operator's and
-/// Linewright's own. None before `serve`'s first poll.
-fn starting_texts(sources: &Sources) -> BTreeMap<String, String> {
-    sources
-        .served
-        .borrow()
-        .as_ref()
-        .map(|served| served.briefs().texts())
-        .unwrap_or_default()
+/// The text of each file that a configuration may give, by its path: none,
+/// as a configuration holds only its settings.
+fn starting_texts(_: &Sources) -> BTreeMap<String, String> {
+    BTreeMap::new()
 }
 
-/// The settings a run of `stage` uses now, as the dialog shows them: as
+/// The settings of the whole pipeline now, as the dialog shows them: as
 /// `serve` last read them, or all unset before its first poll.
-fn starting_settings(sources: &Sources, stage: TaskStage) -> SettingTexts {
+fn starting_settings(sources: &Sources) -> SettingTexts {
     sources
         .served
         .borrow()
         .as_ref()
-        .map(|served| SettingTexts::of(served.session_settings(stage)))
+        .map(|served| SettingTexts::of(served.session_settings()))
         .unwrap_or_default()
 }
 
@@ -435,7 +427,6 @@ pub(crate) struct GivenConfiguration {
 /// `configurations[0].name`.
 pub(crate) fn given_launch(
     sources: &Sources,
-    stage: TaskStage,
     repetitions: &str,
     given: Vec<GivenConfiguration>,
 ) -> Result<Launch, Vec<(String, String)>> {
@@ -461,7 +452,7 @@ pub(crate) fn given_launch(
             .collect(),
     };
     let starting = Starting {
-        settings: starting_settings(sources, stage),
+        settings: starting_settings(sources),
         texts: starting_texts(sources),
     };
     fields.check(&starting).map_err(|refusals| {
@@ -633,7 +624,7 @@ impl NewBenchmarkRunForm {
             tasks,
             making: Making::blank(),
             starting: Starting {
-                settings: starting_settings(sources, benchmark.stage),
+                settings: starting_settings(sources),
                 texts: starting_texts(sources),
             },
         }
@@ -818,10 +809,9 @@ pub(super) struct StageSettings {
 }
 
 impl StageSettings {
-    pub(super) fn of(sources: &Sources, stage: TaskStage) -> StageSettings {
+    pub(super) fn of(sources: &Sources) -> StageSettings {
         StageSettings {
-            json: serde_json::to_string(&starting_settings(sources, stage))
-                .expect("strings serialize"),
+            json: serde_json::to_string(&starting_settings(sources)).expect("strings serialize"),
         }
     }
 }
@@ -853,10 +843,9 @@ pub(super) async fn launch(
         tasks: found.as_ref().map_or(0, |shown| shown.tasks.len()),
         making: Making::of(fields),
         starting: Starting {
-            settings: found.as_ref().map_or_else(
-                |_| SettingTexts::default(),
-                |shown| starting_settings(&sources, shown.benchmark.stage),
-            ),
+            settings: found
+                .as_ref()
+                .map_or_else(|_| SettingTexts::default(), |_| starting_settings(&sources)),
             texts: starting_texts(&sources),
         },
     };
@@ -1083,10 +1072,10 @@ mod tests {
         );
     }
 
-    /// A file of the brief with an error, named by its path under `briefs/`, as
-    /// its box's label shows it.
+    /// A file that a configuration may not hold, named by its path under
+    /// `briefs/`, as its box's label shows it.
     #[test_log::test]
-    fn a_file_of_the_brief_with_an_error_is_refused_under_its_box() {
+    fn a_file_a_configuration_may_not_hold_is_refused_under_its_box() {
         assert_eq!(
             refused(&[
                 ("repetitions", "1"),
@@ -1095,7 +1084,7 @@ mod tests {
             ]),
             FieldRefusals::of(
                 configuration_field(2, ConfigurationField::Brief("prompts/implement.md".into())),
-                "prompts/implement.md has an error: it has unknown placeholders: `{{nothing}}`"
+                "prompts/implement.md has an error: not a file a configuration may hold: it holds `config.yaml`"
             )
         );
     }
@@ -1132,7 +1121,7 @@ mod tests {
             )
             .and(
                 configuration_field(3, ConfigurationField::Brief("prompts/implement.md".into())),
-                "prompts/implement.md has an error: it has unknown placeholders: `{{nothing}}`"
+                "prompts/implement.md has an error: not a file a configuration may hold: it holds `config.yaml`"
             )
             .and(
                 configuration_field(6, ConfigurationField::Name),

@@ -88,16 +88,9 @@ impl RunsColumn {
 
 /// What a run is of, as the Item column names it.
 pub(super) enum ItemCell {
-    /// An item that Linewright has read: its title, cut to fit its line,
-    /// then its number.
-    Read {
-        number: Number,
-        title: String,
-        repo: String,
-    },
     /// An item that Linewright has not read, named by its number alone.
     Unread { number: Number, repo: String },
-    /// The automation's name, for the cell to link to the automations page.
+    /// The name of the automation an earlier release ran.
     Automation(String),
 }
 
@@ -105,20 +98,10 @@ impl ItemCell {
     /// What the run of `of` is of, its item as `naming` names it.
     pub(super) fn of(of: &RunOf, naming: &Naming) -> ItemCell {
         match of {
-            RunOf::Work { item, .. } => {
-                let repo = naming.repo().to_owned();
-                match naming.title(*item) {
-                    Some(title) => ItemCell::Read {
-                        number: *item,
-                        title: title.to_owned(),
-                        repo,
-                    },
-                    None => ItemCell::Unread {
-                        number: *item,
-                        repo,
-                    },
-                }
-            }
+            RunOf::Work { item, .. } => ItemCell::Unread {
+                number: *item,
+                repo: naming.repo().to_owned(),
+            },
             RunOf::Automation { automation } => ItemCell::Automation(automation.to_string()),
         }
     }

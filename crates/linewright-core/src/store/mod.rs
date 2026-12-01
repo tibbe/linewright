@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     CheckFailure, Issue, IssueCloseReason, IssueClosing, Item, Login, Marking, MergeMethod,
-    MergeMethods, MergedPull, Number, Opening, Pull, Repo, Scope, Snapshot, TicketBranchName,
-    Timestamp, Windows, label,
+    MergeMethods, MergedPull, Number, Opening, Pull, Repo, Scope, Snapshot, Timestamp, Windows,
+    label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
@@ -364,6 +364,16 @@ impl AnyItem {
         }
     }
 
+    pub fn title(&self) -> &str {
+        match self {
+            AnyItem::HeldIssue(issue)
+            | AnyItem::LeftOutIssue(issue)
+            | AnyItem::ClosedIssue { issue, .. } => &issue.title,
+            AnyItem::Pull(pull) => &pull.title,
+            AnyItem::Merged { pull, .. } => &pull.title,
+        }
+    }
+
     pub fn item(&self) -> Item {
         match self {
             AnyItem::HeldIssue(_) | AnyItem::LeftOutIssue(_) | AnyItem::ClosedIssue { .. } => {
@@ -534,9 +544,6 @@ pub trait Store: Send + Sync {
     /// that the repository has and Linewright pushed for a ticket. The items
     /// it holds are found among those `scope` names too.
     async fn snapshot(&self, windows: Windows, scope: &Scope) -> Result<Snapshot>;
-    /// Every branch of the repository Linewright pushed for a ticket, found
-    /// by listing them all.
-    async fn ticket_branches_pushed(&self) -> Result<Vec<TicketBranchName>>;
     /// The issue as a snapshot taken now sees it, but a closed one whenever
     /// it closed: whether a snapshot holds it closed depends on the rest it
     /// holds ([`Snapshot::keeps_closed`]).

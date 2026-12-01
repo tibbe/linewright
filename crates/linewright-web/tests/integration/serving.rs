@@ -1,8 +1,8 @@
 use super::*;
 
-/// The pages of #1, ready for Linewright.
+/// The pages of #1.
 async fn pages() -> Pages {
-    Pages::of(a_ticket()).await
+    Pages::of(a_ticket()).await.holding("Do the thing")
 }
 
 #[test_log::test(tokio::test)]

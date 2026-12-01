@@ -1,4 +1,4 @@
-//! Running a task's stage on the task, in place of GitHub.
+//! Running a task again, with the task in place of GitHub.
 
 mod configuration;
 mod gh_gate;
@@ -9,7 +9,6 @@ pub use configuration::{Configuration, ConfigurationRefusal};
 pub use gh_gate::{Gate, GhConfigDir, Upstream};
 pub use journal::Journal;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -17,27 +16,24 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use tracing::{error, info, warn};
+use tracing::{error, warn};
 
 use crate::clock::{Clock, RunningFrom, SystemClock};
 use crate::clones::Clones;
 use crate::cost::{RunCost, Spend, Usd};
-use crate::domain::{Item, Scope};
 use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harness};
-use crate::repo_files::{RepoLayer, holding};
-use crate::run::{self, Shell, ShellParts};
+use crate::repo_files::{self, RepoLayer};
 use crate::runs::files::RunFiles;
-use crate::runs::{Begin, Ending, OutcomeName, RunId, Unended};
+use crate::runs::{Ending, OutcomeName, RunId};
 use crate::session::{Cancellation, Sessions};
 use crate::store::local::LocalStore;
 use crate::store::{RepoSettings, Store};
-use crate::task::{Task, TaskItemKind};
+use crate::task::{Task, Unrunnable};
 use crate::usage_limit::UsageLimitWaits;
 use crate::winding_up::WindingUp;
-use crate::work_settings::RunKind;
 use crate::{COMMAND, version_and_commit};
 
 const OUTCOME: &str = "outcome";
@@ -87,9 +83,6 @@ pub struct Output {
 /// What the output holds that later writes depend on.
 #[derive(Debug, Default)]
 struct Parts {
-    /// The ending written as the outcome, once it is: no outcome replaces
-    /// it.
-    ended: Option<Ending>,
     /// The trial's run, once it began.
     run: Option<RunId>,
     /// Whether the cost is written: it is written once, as the trial ends.
@@ -154,6 +147,9 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
 /// Why [`run()`] gives no ending, or [`Setting::prepare`] no setting.
 #[derive(Debug, thiserror::Error)]
 pub enum Unrun {
+    /// Linewright cannot run the task.
+    #[error("Linewright cannot run the task: {0}")]
+    Refused(#[from] Unrunnable),
     /// The build of its environment failed.
     #[error(transparent)]
     BuildFailed(#[from] trials::BuildFailed),
@@ -235,20 +231,6 @@ impl Output {
     /// What the trial spent, once [`Output::finished`] says it ended.
     pub fn spent(&self) -> Option<Spent> {
         self.lock_written().spent
-    }
-
-    /// Writes `in-flight` as the outcome of `run`, which has begun.
-    fn in_flight(&self, run: &RunId) -> Result<()> {
-        let mut written = self.lock_written();
-        written.run = Some(run.clone());
-        write_outcome(&self.dir, OutcomeName::Unended(Unended::InFlight))
-    }
-
-    fn ended(&self, ending: Ending) -> Result<()> {
-        let mut written = self.lock_written();
-        write_outcome(&self.dir, OutcomeName::Ended(ending))?;
-        written.ended = Some(ending);
-        Ok(())
     }
 
     fn lock_written(&self) -> MutexGuard<'_, Parts> {
@@ -360,51 +342,37 @@ fn write_whole_new(path: &Path, partial: &Path, text: impl AsRef<[u8]>) -> std::
     written
 }
 
-/// Runs the stage of `task` on its item with `config` and `harness`, its
-/// sessions with `configuration` over every other layer, with the task in place
-/// of GitHub, and keeps what it did in `out`: the version, the ID of the task's
-/// run and a copy of `configuration` first, `in-flight` as the outcome once the
-/// run begins, its ending once it ends, and the cost once it returns, however
-/// it does. Its sessions' `gh` cannot read the task's repository on GitHub.
-/// `config`'s work directory is that of the task's repository. The run's clones
-/// are kept in a directory of this trial's own under it, removed through
-/// `config`'s winding up once the run ends, or by a later trial when a signal
-/// ends this one first. `under` cancels the run, and says what its sessions do
-/// at the usage limit.
+/// Runs `task` with `configuration` over every other layer, with the task
+/// in place of GitHub, and keeps what it did in `out`: the version, the ID of
+/// the task's run and a copy of `configuration` first, and the cost once it
+/// returns, however it does. No task holds an event yet, so Linewright
+/// refuses each.
 ///
 /// # Errors
 ///
-/// [`Unrun::BuildFailed`] when the build of the environment fails, and
-/// [`Unrun::Failed`] when the output cannot be written, the task's model of
-/// GitHub cannot be seeded, a file on the task's default branch would hold the
-/// run, the environment cannot be had, the gate of the sessions' `gh` cannot be
-/// started, or the run cannot be begun: then the run does not run. Once the
-/// run ended, only when its ending cannot be written.
-pub async fn run(
+/// [`Unrun::Refused`] for the task, and [`Unrun::Failed`] when the output
+/// cannot be written.
+pub fn run(
     task: &Task,
     out: &Output,
-    harness: Arc<dyn Harness>,
-    config: FactoryConfig,
+    commit: &str,
     configuration: Option<&Configuration>,
-    under: &Under,
 ) -> Result<Ending, Unrun> {
-    let ran = run_unfinished(task, out, harness, config, configuration, under).await;
+    let ran = refuse(task, out, commit, configuration);
     out.finished();
     ran
 }
 
 /// [`run`], but for writing the cost.
-async fn run_unfinished(
+fn refuse(
     task: &Task,
     out: &Output,
-    harness: Arc<dyn Harness>,
-    config: FactoryConfig,
+    commit: &str,
     configuration: Option<&Configuration>,
-    under: &Under,
 ) -> Result<Ending, Unrun> {
     out.write(
         VERSION,
-        &format!("{COMMAND} {}\n", version_and_commit(config.commit)),
+        &format!("{COMMAND} {}\n", version_and_commit(commit)),
     )?;
     out.write(TASK, &format!("{}\n", task.run()))?;
     if let Some(configuration) = configuration {
@@ -412,13 +380,7 @@ async fn run_unfinished(
             .keep(&out.path().join(CONFIGURATION))
             .context("keeping a copy of the configuration")?;
     }
-    let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
-    in_own_dir(&work_dir, winding_up, "trial", async |own| {
-        let ending = run_in(task, out, harness, config, configuration, under, own).await?;
-        out.ended(ending)?;
-        Ok(ending)
-    })
-    .await?
+    Err(task.unrunnable().into())
 }
 
 /// A directory of a trial's or a scorer's own, among the trials', and what
@@ -467,102 +429,6 @@ async fn in_own_dir<T>(
     Ok(done)
 }
 
-async fn run_in(
-    task: &Task,
-    out: &Output,
-    harness: Arc<dyn Harness>,
-    config: FactoryConfig,
-    configuration: Option<&Configuration>,
-    under: &Under,
-    own: OwnDir<'_>,
-) -> Result<Ending, Unrun> {
-    let kind = task.stage().kind();
-    let setting = Setting::prepare(
-        task,
-        &RunKind::Stage(kind),
-        &config,
-        harness.clone(),
-        &own.path.join("store"),
-        &out.path().join(COMMITS),
-        |build| write_build(out.path(), build),
-    )
-    .await?;
-    let store: Arc<dyn Store> = Arc::new(Journal::new(setting.store.clone(), out.path()));
-    let clock = setting.clock.clone();
-    let settings = setting.settings.clone();
-    let shell = Shell::new(ShellParts {
-        sessions: setting.sessions(
-            task,
-            store,
-            harness,
-            &config,
-            own.clones(),
-            &under.usage_limit,
-        ),
-        spec_glob: config.spec_glob,
-        spec_lookback: config.spec_lookback,
-        done_window: config.done_window,
-        max_runs: config.max_runs,
-        ci_grace: config.ci_grace,
-        ci_timeout: config.ci_timeout,
-        ci_attempts: config.ci_attempts,
-        auto_merge: config.auto_merge,
-        require_label: config.require_label,
-        work: config.work,
-        environments: config.environments,
-        operator_briefs: config.briefs,
-        settings,
-        work_dir: config.work_dir,
-        pushed_branches: None,
-    });
-    let now = clock.now();
-    let issue = task.item();
-    let scope = Scope {
-        items: task
-            .items()
-            .iter()
-            .map(|item| match item.kind {
-                TaskItemKind::Issue(_) => Item::Issue(item.number),
-                TaskItemKind::Pull(_) => Item::Pull(item.number),
-            })
-            .collect(),
-        branches: BTreeSet::new(),
-    };
-    let snapshot = shell
-        .sessions
-        .store
-        .snapshot(shell.policy.windows(now), &scope)
-        .await
-        .context("taking a snapshot of the task")?;
-    let work = task.stage().work(issue);
-    let running = RunFiles::new(out.path())
-        .begin(
-            Begin::Work {
-                item: issue,
-                stage: kind,
-            },
-            now,
-        )
-        .await?;
-    out.in_flight(running.id())?;
-    info!(run = %running.id(), task = %task.run(), "running a trial");
-    let with = shell.run_with(&setting.repo, RunKind::Stage(kind));
-    let with = match configuration {
-        Some(configuration) => configuration.over(with, &setting.repo, &shell.operator_briefs),
-        None => with,
-    };
-    let ctx = run::Ctx {
-        with,
-        as_of: now,
-        reworked: None,
-        cancel: under.cancel.clone(),
-        run: running,
-    };
-    let ended = run::run(Arc::new(shell), work, Arc::new(snapshot), ctx).await;
-    drop(setting);
-    Ok(ended)
-}
-
 /// What a task gives the sessions run on it in place of GitHub: a model of
 /// GitHub seeded from the task, Linewright's files on its default branch, its
 /// environment and a `gh` kept from the task's repository. That `gh` reaches
@@ -583,22 +449,21 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Prepares the setting of a `kind` of run on `task` with `config` and
-    /// `harness`: seeds the model of GitHub at `root`, its repository at
-    /// `repository`, refuses a file on the task's default branch that would
-    /// hold `kind`, prepares the environment, handing the output of its
-    /// build and its time to `build_log` when this built it, and starts the
-    /// gate of the sessions' `gh`.
+    /// Prepares the setting of a scorer's session on `task` with `config`
+    /// and `harness`: seeds the model of GitHub at `root`, its repository at
+    /// `repository`, refuses a `config.yaml` on the task's default branch
+    /// that Linewright cannot use, prepares the environment, handing the
+    /// output of its build and its time to `build_log` when this built it,
+    /// and starts the gate of the sessions' `gh`.
     ///
     /// # Errors
     ///
     /// [`Unrun::BuildFailed`] when the environment's build fails, and
-    /// [`Unrun::Failed`] when the model of GitHub cannot be seeded, a file on
-    /// the task's default branch would hold `kind`, the environment cannot be
-    /// had, `build_log` fails, or the gate cannot be started.
+    /// [`Unrun::Failed`] when the model of GitHub cannot be seeded, the
+    /// task's `config.yaml` cannot be used, the environment cannot be had,
+    /// `build_log` fails, or the gate cannot be started.
     pub async fn prepare(
         task: &Task,
-        kind: &RunKind<'_>,
         config: &FactoryConfig,
         harness: Arc<dyn Harness>,
         root: &Path,
@@ -615,16 +480,16 @@ impl Setting {
         if let Some(method) = config.merge_method {
             settings.merge_method = method;
         }
-        let repo = RepoLayer::read(store.as_ref(), &settings.default_branch, &config.briefs)
+        let repo = RepoLayer::read(store.as_ref(), &settings.default_branch)
             .await
             .context("reading Linewright's files in the task")?;
-        if let Some(file) = holding(&repo.unusable, kind).first() {
-            let (refused, held) = match kind {
-                RunKind::Scorer => ("scored", "the scorer"),
-                RunKind::Stage(_) | RunKind::Automation(_) => ("run", "the run"),
-            };
+        if let Some(file) = repo
+            .unusable
+            .iter()
+            .find(|file| file.path == repo_files::CONFIG)
+        {
             return Err(anyhow!(
-                "the task cannot be {refused}: {} on its default branch would hold {held}: {}",
+                "the task cannot be scored: {} on its default branch cannot be used: {}",
                 file.path,
                 file.error
             )

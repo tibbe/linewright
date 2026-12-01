@@ -1,15 +1,37 @@
-//! The holds: which are in force at a poll, which runs and claims each holds,
-//! and their rank.
+//! The holds: which are in force at a poll, and their rank.
 
 use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
 use crate::domain::Timestamp;
-use crate::reconcile::{Memory, Wait};
-use crate::repo_files::{self, FileError, Unusable};
+use crate::repo_files::FileError;
 use crate::usage_limit::UsageLimitHeld;
-use crate::work_settings::RunKind;
+
+/// What `serve` keeps in memory of the holds.
+#[derive(Clone, Debug, Default)]
+pub struct Memory {
+    /// Set while a session waits for the usage limit.
+    pub usage_limit: Option<UsageLimitHeld>,
+    /// Set from when a drain of `serve` begins until it exits.
+    pub drain: Option<Drain>,
+    /// Set while there is a setup command and no environment.
+    pub awaits_environment: bool,
+}
+
+impl Memory {
+    /// Whether a drain has ended `serve`, with `in_flight` trials and
+    /// scorers still in flight.
+    pub fn drained(&self, in_flight: usize) -> bool {
+        self.drain.is_some() && in_flight == 0
+    }
+}
+
+/// A drain of `serve` under way: no trial or scorer starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drain {
+    pub since: Timestamp,
+}
 
 /// A hold, ordered by its rank.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -28,45 +50,6 @@ impl Hold {
         match (self, other) {
             (Hold::File(_), Hold::File(_)) => Ordering::Equal,
             _ => self.cmp(other),
-        }
-    }
-
-    /// The hold `wait` is for, if it is for one.
-    pub fn of(wait: &Wait) -> Option<Hold> {
-        match wait {
-            Wait::Drain => Some(Hold::Drain),
-            Wait::UsageLimit { resets_at } => Some(Hold::UsageLimit {
-                resets_at: *resets_at,
-            }),
-            Wait::Environment => Some(Hold::Environment),
-            Wait::RepositoryFile(file) => Some(Hold::File(file.clone())),
-            Wait::Run { .. }
-            | Wait::FreeRun { .. }
-            | Wait::Blocker { .. }
-            | Wait::Assignee { .. }
-            | Wait::ClosingPullRequest { .. }
-            | Wait::PullRequest { .. }
-            | Wait::Ci { .. }
-            | Wait::MergeState { .. }
-            | Wait::Tickets { .. }
-            | Wait::PeopleAsked
-            | Wait::Maintainer
-            | Wait::Unassigned { .. }
-            | Wait::RequiredLabel { .. }
-            | Wait::Relabel { .. }
-            | Wait::Review { .. }
-            | Wait::Requirements { .. } => None,
-        }
-    }
-}
-
-impl From<Hold> for Wait {
-    fn from(hold: Hold) -> Wait {
-        match hold {
-            Hold::Drain => Wait::Drain,
-            Hold::UsageLimit { resets_at } => Wait::UsageLimit { resets_at },
-            Hold::Environment => Wait::Environment,
-            Hold::File(file) => Wait::RepositoryFile(file),
         }
     }
 }
@@ -90,46 +73,21 @@ impl From<BenchmarkRunHold> for Hold {
     }
 }
 
-/// The holds in force at a poll.
+/// The holds in force at a poll over the trials and scorers of benchmark
+/// runs.
 #[derive(Clone, Debug)]
-pub struct InForce<'a> {
+pub struct InForce {
     drain: bool,
     usage_limit: Option<UsageLimitHeld>,
-    environment: bool,
-    unusable: &'a [Unusable],
 }
 
-impl<'a> InForce<'a> {
-    /// The holds in force, by `memory` and the files of the repository's
-    /// Linewright cannot use, `unusable`.
-    pub fn of(memory: &Memory, unusable: &'a [Unusable]) -> InForce<'a> {
+impl InForce {
+    /// The holds in force, by `memory`.
+    pub fn of(memory: &Memory) -> InForce {
         InForce {
             drain: memory.drain.is_some(),
             usage_limit: memory.usage_limit,
-            environment: memory.awaits_environment,
-            unusable,
         }
-    }
-
-    /// Every hold over `run`, in rank order, the files in the order of
-    /// `unusable`.
-    pub fn holding(&self, run: &RunKind) -> Vec<Hold> {
-        let mut holds: Vec<Hold> = [
-            self.drain.then_some(Hold::Drain),
-            self.usage_limit
-                .map(|UsageLimitHeld { resets_at }| Hold::UsageLimit { resets_at }),
-            self.environment.then_some(Hold::Environment),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(
-            repo_files::holding(self.unusable, run)
-                .into_iter()
-                .map(|file| Hold::File(file.clone())),
-        )
-        .collect();
-        holds.sort_by(Hold::cmp_rank);
-        holds
     }
 
     /// The first in rank of the holds over a benchmark run's trials and
@@ -140,10 +98,5 @@ impl<'a> InForce<'a> {
         }
         self.usage_limit
             .map(|UsageLimitHeld { resets_at }| BenchmarkRunHold::UsageLimit { resets_at })
-    }
-
-    /// The hold over every claim, if one is in force.
-    pub fn holds_claims(&self) -> Option<Hold> {
-        self.drain.then_some(Hold::Drain)
     }
 }

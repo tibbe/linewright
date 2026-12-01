@@ -6,7 +6,7 @@ use crate::name::Name;
 use crate::runs::{RunId, Runs};
 use crate::store::Store;
 use crate::task::{self, BenchmarkChoice, CaptureError, Criteria, TaskStage};
-use crate::testing::{World, back_door, keep_record, open_designed_gadgets, runs_in};
+use crate::testing::{World, back_door, keep_record, runs_in};
 
 pub async fn runs(world: &World) -> Runs {
     runs_in(&world.work_dir).await
@@ -103,17 +103,22 @@ pub async fn record_as_before_the_properties(work: &Path) {
     pool.close().await;
 }
 
-/// The ticket "Gadgets", claimed as the implement stage claims it before
-/// its run records its input: the ticket, the ID of its first implement
-/// run, and the branches that run is given, the default branch and the
-/// ticket's.
+/// The ticket "Gadgets", assigned to Linewright as an earlier release's
+/// implement stage left it before its run recorded its input: the ticket,
+/// the ID of its first implement run, and the branches that run was given,
+/// the default branch and the ticket's.
 pub async fn gadgets_claimed(world: &World) -> (Number, String, [String; 2]) {
-    let ticket = open_designed_gadgets(world);
+    let ticket = world.store.open_issue(
+        "maintainer",
+        "Gadgets",
+        "Add gadgets.",
+        &["ready-for-agent", "linewright:designed"],
+    );
     Store::assign(&*world.store, ticket)
         .await
         .unwrap_or_else(|e| panic!("claiming the ticket: {e:#}"));
     let run = format!("{}/implement-1", ticket.0);
-    (ticket, run, ["main".into(), world.ticket_branch(ticket)])
+    (ticket, run, ["main".into(), world.issue(ticket).branch()])
 }
 
 /// An implement run on the ticket "Gadgets", which it claimed, ended with

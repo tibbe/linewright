@@ -9,10 +9,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::automation::Automation;
 use crate::layer::{Layer, Sourced};
-use crate::reconcile::WorkKind;
-use crate::session_env::{Given, PassEnv, SessionEnv, SetEnv};
+use crate::session_env::{Given, SessionEnv};
 
 /// `session-timeout`'s default.
 pub const SESSION_TIMEOUT: Duration = Duration::from_hours(6);
@@ -103,69 +101,24 @@ impl fmt::Display for Model {
     }
 }
 
-/// What a `stages.NAME` mapping is for: a stage of the pipeline, or the
-/// scorer, whose session takes its settings as a stage's do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum StageKey {
-    Work(WorkKind),
-    Scorer,
-}
-
-impl StageKey {
-    /// The scorer's `NAME`.
-    const SCORER: &'static str = "scorer";
-
-    /// Its `NAME` in `stages.NAME`.
-    pub fn name(self) -> &'static str {
-        match self {
-            StageKey::Work(kind) => kind.name(),
-            StageKey::Scorer => StageKey::SCORER,
-        }
-    }
-}
-
-/// The error lists the names a table takes: the stages', then the scorer's.
-impl std::str::FromStr for StageKey {
-    type Err = String;
-
-    fn from_str(name: &str) -> Result<StageKey, String> {
-        if name == StageKey::SCORER {
-            return Ok(StageKey::Scorer);
-        }
-        WorkKind::ALL
-            .into_iter()
-            .find(|kind| kind.name() == name)
-            .map(StageKey::Work)
-            .ok_or_else(|| {
-                let stages = WorkKind::ALL.map(WorkKind::name);
-                format!(
-                    "{name:?} is not a stage or the scorer: one of {}, {}",
-                    stages.join(", "),
-                    StageKey::SCORER
-                )
-            })
-    }
-}
-
-/// The settings a stage can set: the keys of its table.
+/// The session settings: those a worker can set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum StageSetting {
+pub enum SessionSetting {
     Repository(RepositorySetting),
     SessionEnv,
     SessionPassEnv,
 }
 
-/// The settings a run's sessions run with: those a stage can set, and
+/// The settings a run's sessions run with: the session settings, and
 /// `maintenance`, which only the whole pipeline sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, schemars::JsonSchema)]
 #[schemars(with = "String")]
 pub enum Setting {
-    Stage(StageSetting),
+    Session(SessionSetting),
     Maintenance,
 }
 
-/// The session settings of the repository's file, at its top level and in
-/// its stages' tables, and of an automation's front matter.
+/// The session settings that the repository's file can set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RepositorySetting {
     Model,
@@ -207,44 +160,47 @@ impl RepositorySetting {
     }
 }
 
-impl StageSetting {
-    pub const ALL: [StageSetting; 5] = [
-        StageSetting::Repository(RepositorySetting::Model),
-        StageSetting::Repository(RepositorySetting::Effort),
-        StageSetting::Repository(RepositorySetting::SessionTimeout),
-        StageSetting::SessionEnv,
-        StageSetting::SessionPassEnv,
+impl SessionSetting {
+    pub const ALL: [SessionSetting; 5] = [
+        SessionSetting::Repository(RepositorySetting::Model),
+        SessionSetting::Repository(RepositorySetting::Effort),
+        SessionSetting::Repository(RepositorySetting::SessionTimeout),
+        SessionSetting::SessionEnv,
+        SessionSetting::SessionPassEnv,
     ];
 
     /// Its key in a config file.
     pub const fn name(self) -> &'static str {
         match self {
-            StageSetting::Repository(setting) => setting.name(),
-            StageSetting::SessionEnv => "session-env",
-            StageSetting::SessionPassEnv => "session-pass-env",
+            SessionSetting::Repository(setting) => setting.name(),
+            SessionSetting::SessionEnv => "session-env",
+            SessionSetting::SessionPassEnv => "session-pass-env",
         }
     }
 
     /// The setting whose key is `key`, if it is one of these.
-    pub fn named(key: &str) -> Option<StageSetting> {
-        StageSetting::ALL
+    pub fn named(key: &str) -> Option<SessionSetting> {
+        SessionSetting::ALL
             .into_iter()
             .find(|setting| setting.name() == key)
     }
 }
 
 impl Setting {
-    pub const MODEL: Setting = Setting::Stage(StageSetting::Repository(RepositorySetting::Model));
-    pub const EFFORT: Setting = Setting::Stage(StageSetting::Repository(RepositorySetting::Effort));
-    pub const SESSION_TIMEOUT: Setting =
-        Setting::Stage(StageSetting::Repository(RepositorySetting::SessionTimeout));
-    pub const SESSION_ENV: Setting = Setting::Stage(StageSetting::SessionEnv);
-    pub const SESSION_PASS_ENV: Setting = Setting::Stage(StageSetting::SessionPassEnv);
+    pub const MODEL: Setting =
+        Setting::Session(SessionSetting::Repository(RepositorySetting::Model));
+    pub const EFFORT: Setting =
+        Setting::Session(SessionSetting::Repository(RepositorySetting::Effort));
+    pub const SESSION_TIMEOUT: Setting = Setting::Session(SessionSetting::Repository(
+        RepositorySetting::SessionTimeout,
+    ));
+    pub const SESSION_ENV: Setting = Setting::Session(SessionSetting::SessionEnv);
+    pub const SESSION_PASS_ENV: Setting = Setting::Session(SessionSetting::SessionPassEnv);
 
     /// Its key in a config file.
     pub const fn name(self) -> &'static str {
         match self {
-            Setting::Stage(setting) => setting.name(),
+            Setting::Session(setting) => setting.name(),
             Setting::Maintenance => MAINTENANCE,
         }
     }
@@ -264,8 +220,8 @@ impl std::str::FromStr for Setting {
     fn from_str(name: &str) -> Result<Setting, String> {
         match name {
             MAINTENANCE | SETUP => Ok(Setting::Maintenance),
-            name => StageSetting::named(name)
-                .map(Setting::Stage)
+            name => SessionSetting::named(name)
+                .map(Setting::Session)
                 .ok_or_else(|| format!("{name:?} is not a session's setting")),
         }
     }
@@ -365,8 +321,8 @@ pub struct SetupSettings {
     pub timeout: Duration,
 }
 
-/// The session settings one layer sets, `None` where it sets none: those a
-/// stage's mapping and an automation's front matter can set.
+/// The model, effort and session timeout one layer sets, `None` where it
+/// sets none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Partial {
     pub model: Option<Model>,
@@ -375,36 +331,11 @@ pub struct Partial {
 }
 
 /// The whole-pipeline settings one layer sets, `None` where it sets none:
-/// those no stage's mapping or front matter can set.
+/// those that are no session setting.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PipelineSettings {
     pub maintenance: Option<Maintenance>,
     pub setup: SetupPartial,
-}
-
-/// A stage's mapping in the operator's file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StageTable {
-    pub settings: Partial,
-    /// The values it adds to the whole pipeline's, `None` when it sets
-    /// none.
-    pub session_env: Option<SetEnv>,
-    /// The names it adds to the whole pipeline's, `None` when it sets none.
-    pub session_pass_env: Option<PassEnv>,
-}
-
-impl StageTable {
-    /// What it adds to the whole pipeline's sessions' environment, `None`
-    /// when it sets neither of its settings.
-    fn session_environment(&self) -> Option<SessionEnv> {
-        if self.session_env.is_none() && self.session_pass_env.is_none() {
-            return None;
-        }
-        Some(SessionEnv::new(
-            self.session_pass_env.clone().unwrap_or_default(),
-            self.session_env.clone().unwrap_or_default(),
-        ))
-    }
 }
 
 /// The operator's settings for sessions, each of its layers kept apart.
@@ -419,8 +350,6 @@ pub struct WorkSettings {
     /// The whole-pipeline settings the operator's config file sets, but for
     /// those `pipeline_flags_and_env` sets.
     pub pipeline_file: PipelineSettings,
-    /// The operator's file's `stages.NAME` mappings.
-    pub stages: BTreeMap<StageKey, StageTable>,
     /// The layers the whole pipeline's `session-env` and
     /// `session-pass-env` came from.
     pub env_layers: EnvLayers,
@@ -442,49 +371,17 @@ impl Default for EnvLayers {
     }
 }
 
-impl EnvLayers {
-    /// These for a stage whose table, the operator's, is `table`.
-    fn with(self, table: Option<&StageTable>) -> EnvLayers {
-        let Some(table) = table else {
-            return self;
-        };
-        let operator_if = |sets: bool, layer| if sets { Layer::Operator } else { layer };
-        EnvLayers {
-            set: operator_if(table.session_env.is_some(), self.set),
-            pass: operator_if(table.session_pass_env.is_some(), self.pass),
-        }
-    }
-}
-
 /// The repository's settings for sessions.
 #[derive(Clone, Debug, Default)]
 pub struct RepoSettings {
     top: Partial,
     pipeline: PipelineSettings,
-    stages: BTreeMap<StageKey, Partial>,
 }
 
 impl RepoSettings {
-    pub(crate) fn new(
-        top: Partial,
-        pipeline: PipelineSettings,
-        stages: BTreeMap<StageKey, Partial>,
-    ) -> RepoSettings {
-        RepoSettings {
-            top,
-            pipeline,
-            stages,
-        }
+    pub(crate) fn new(top: Partial, pipeline: PipelineSettings) -> RepoSettings {
+        RepoSettings { top, pipeline }
     }
-}
-
-/// What a run is, as far as its settings go.
-#[derive(Clone, Copy, Debug)]
-pub enum RunKind<'a> {
-    Stage(WorkKind),
-    Automation(&'a Automation),
-    /// The scorer's session, which takes `stages.scorer`'s settings.
-    Scorer,
 }
 
 /// The environment each session is given.
@@ -492,45 +389,23 @@ pub enum RunKind<'a> {
 pub struct Environments {
     /// The whole pipeline's, which a build of the environment is given too.
     pub pipeline: Arc<Given>,
-    /// The stages, and the scorer, whose tables add to `session-env` or
-    /// `session-pass-env`.
-    stages: BTreeMap<StageKey, Arc<Given>>,
 }
 
-/// Linewright's environment, split by what the sessions of each stage, and
-/// of the scorer, are given.
+/// Linewright's environment, split by what the sessions are given.
 #[derive(Debug, Default)]
 pub struct Split {
     pub environments: Environments,
     /// The names of the variables the whole pipeline's sessions are not
     /// given, sorted, but for those Linewright sets for sessions itself.
     pub withheld: Vec<String>,
-    /// Of `withheld`, the names each `stages.NAME` mapping gives its
-    /// sessions.
-    pub added: BTreeMap<StageKey, Vec<String>>,
     /// The names the whole pipeline's `session-env` sets, sorted.
     pub set: Vec<String>,
-    /// The names set for each `stages.NAME` mapping that sets `session-env`.
-    pub stages_set: BTreeMap<StageKey, StageSet>,
-}
-
-/// The names `session-env` sets for a stage whose table sets it.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct StageSet {
-    /// Those its table sets, sorted.
-    pub own: Vec<String>,
-    /// Those it takes from the whole pipeline's, sorted.
-    pub taken: Vec<String>,
 }
 
 /// The setting a session's timeout came from, the one that would give the
 /// next run longer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeoutSetting {
-    /// `session-timeout` in the automation's front matter.
-    Automation,
-    /// `session-timeout` in the stage's mapping, or the scorer's.
-    Stage(StageKey),
     /// The whole pipeline's `session-timeout`.
     Pipeline,
     /// `session-timeout` in a trial's configuration.
@@ -540,12 +415,6 @@ pub enum TimeoutSetting {
 impl fmt::Display for TimeoutSetting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TimeoutSetting::Automation => {
-                f.write_str("`session-timeout` in the automation's front matter")
-            }
-            TimeoutSetting::Stage(stage) => {
-                write!(f, "`session-timeout` in `stages.{}`", stage.name())
-            }
             TimeoutSetting::Pipeline => f.write_str("`session-timeout`"),
             TimeoutSetting::Configuration => f.write_str("`session-timeout` in the configuration"),
         }
@@ -676,41 +545,14 @@ impl SessionWork {
         }
     }
 
-    /// A session setting takes the first value set among: the automation's
-    /// front matter, the repository's stage table, the operator's stage
-    /// table, the flags and environment, the repository's file, the
-    /// operator's file, and the default, which for `model` is the whole
-    /// pipeline's and for `effort` is medium. `maintenance` takes the first
-    /// among the flags and environment, the repository's file, the
-    /// operator's file, and the default.
-    pub fn for_run(
-        &self,
-        of: RunKind,
-        repo: &RepoSettings,
-        environments: &Environments,
-    ) -> SessionSettings {
-        let none = Partial::default();
-        let (front_matter, stage) = match of {
-            RunKind::Automation(automation) => (&automation.session, None),
-            RunKind::Stage(stage) => (&none, Some(StageKey::Work(stage))),
-            RunKind::Scorer => (&none, Some(StageKey::Scorer)),
-        };
-        let table = stage.and_then(|stage| self.layers.stages.get(&stage));
-        let stage_setting = stage.map_or(TimeoutSetting::Pipeline, TimeoutSetting::Stage);
+    /// A session setting takes the first value set among: the flags and
+    /// environment, the repository's file, the operator's file, and the
+    /// default, which for `model` is the whole pipeline's and for `effort`
+    /// is medium. `maintenance` takes the first among the flags and
+    /// environment, the repository's file, the operator's file, and the
+    /// default.
+    pub fn for_session(&self, repo: &RepoSettings, environments: &Environments) -> SessionSettings {
         let ladder = [
-            Rung::new(front_matter, Layer::Repository, TimeoutSetting::Automation),
-            Rung::new(
-                stage
-                    .and_then(|stage| repo.stages.get(&stage))
-                    .unwrap_or(&none),
-                Layer::Repository,
-                stage_setting,
-            ),
-            Rung::new(
-                table.map_or(&none, |table| &table.settings),
-                Layer::Operator,
-                stage_setting,
-            ),
             Rung::new(
                 &self.layers.flags_and_env,
                 Layer::Operator,
@@ -743,15 +585,14 @@ impl SessionWork {
         .into_iter()
         .find_map(|(pipeline, layer)| Some(Sourced::new(pipeline.maintenance.clone()?, layer)))
         .unwrap_or(Sourced::new(Maintenance::Empty, Layer::Linewright));
-        let staged_environment = stage.and_then(|stage| environments.stages.get(&stage));
         SessionSettings {
             model,
             effort,
             session_timeout,
             timeout_setting,
             maintenance,
-            environment: staged_environment.unwrap_or(&environments.pipeline).clone(),
-            env_layers: self.layers.env_layers.with(table),
+            environment: environments.pipeline.clone(),
+            env_layers: self.layers.env_layers,
         }
     }
 
@@ -833,63 +674,22 @@ impl WorkSettings {
         ]
     }
 
-    /// Splits `environment` by what each stage's sessions are given: the
-    /// whole pipeline's `session_env`, and what its table adds.
-    /// `set_by_linewright` names the variables Linewright sets for sessions
-    /// itself, which are not withheld.
+    /// Splits `environment` by what the sessions are given: the whole
+    /// pipeline's `session_env`. `set_by_linewright` names the variables
+    /// Linewright sets for sessions itself, which are not withheld.
     pub fn environments(
         &self,
         session_env: &SessionEnv,
         environment: impl IntoIterator<Item = (OsString, OsString)>,
         set_by_linewright: &[&str],
     ) -> Split {
-        let environment: Vec<(OsString, OsString)> = environment.into_iter().collect();
-        let pipeline = session_env.split(environment.iter().cloned(), set_by_linewright);
-        let mut stages = BTreeMap::new();
-        let mut added = BTreeMap::new();
-        let set = session_env.set_names();
-        let mut stages_set = BTreeMap::new();
-        for (&stage, table) in &self.stages {
-            let Some(more) = table.session_environment() else {
-                continue;
-            };
-            if table.session_env.is_some() {
-                let own = more.set_names();
-                stages_set.insert(
-                    stage,
-                    StageSet {
-                        taken: set
-                            .iter()
-                            .filter(|name| !own.contains(name))
-                            .cloned()
-                            .collect(),
-                        own,
-                    },
-                );
-            }
-            let split = session_env
-                .and(&more)
-                .split(environment.iter().cloned(), set_by_linewright);
-            added.insert(
-                stage,
-                pipeline
-                    .withheld
-                    .iter()
-                    .filter(|name| !split.withheld.contains(name))
-                    .cloned()
-                    .collect(),
-            );
-            stages.insert(stage, Arc::new(split.given));
-        }
+        let pipeline = session_env.split(environment, set_by_linewright);
         Split {
             environments: Environments {
                 pipeline: Arc::new(pipeline.given),
-                stages,
             },
             withheld: pipeline.withheld,
-            added,
-            set,
-            stages_set,
+            set: session_env.set_names(),
         }
     }
 }

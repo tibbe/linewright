@@ -1,58 +1,34 @@
-//! How a page names the items of its phrases: by their title and number
-//! where Linewright knows the title, and in a card's line by number alone.
+//! How a page names the items of its phrases: by number, linking to them on
+//! GitHub, as Linewright holds no item's title between reads.
 
-use linewright_core::domain::{ItemKind, Number, Snapshot};
+use linewright_core::domain::{ItemKind, Number};
 
 use super::html::{self, Html};
-use super::item_parts::{CardLineNumber, ItemNumberLink, TextItem, Weight};
+use super::item_parts::ItemNumberLink;
 
 /// How a page names the items of its phrases, in the repo `repo`.
 #[derive(Clone, Copy)]
 pub(crate) enum Naming<'a> {
-    /// As a card's line names them: by number alone, a pull request's with
-    /// its icon.
-    CardLine { repo: &'a str },
-    /// By their title and number where `snapshot`, the snapshot read if
-    /// any, holds the title, and by number alone otherwise.
-    Titled {
-        repo: &'a str,
-        snapshot: Option<&'a Snapshot>,
-    },
+    /// By number alone, linking to them on GitHub.
+    Titled { repo: &'a str },
 }
 
 impl<'a> Naming<'a> {
-    /// Item `number`, of `kind`: its number alone, linking to it on GitHub,
-    /// with a pull request's icon before it in a card's line; or as
-    /// [`titled_item`] names it, from `Titled`'s repo and snapshot.
-    pub(crate) fn item(&self, number: Number, kind: ItemKind) -> Html {
+    /// Item `number`, as [`titled_item`] names it, from `Titled`'s repo.
+    pub(crate) fn item(&self, number: Number, _kind: ItemKind) -> Html {
         match *self {
-            Naming::CardLine { repo } => html::rendered(&CardLineNumber { number, repo, kind }),
-            Naming::Titled { repo, snapshot } => titled_item(repo, snapshot, number),
-        }
-    }
-
-    /// Item `number`'s title, where `Titled`'s snapshot holds it.
-    pub(crate) fn title(&self, number: Number) -> Option<&'a str> {
-        match *self {
-            Naming::CardLine { .. } => None,
-            Naming::Titled { snapshot, .. } => snapshot.and_then(|snapshot| snapshot.title(number)),
+            Naming::Titled { repo } => titled_item(repo, number),
         }
     }
 
     pub(crate) fn repo(&self) -> &'a str {
         match *self {
-            Naming::CardLine { repo } | Naming::Titled { repo, .. } => repo,
+            Naming::Titled { repo } => repo,
         }
     }
 }
 
-/// Item `number` of the repo `repo`: its title, then a space, then its
-/// number, as one text wrapping as the text around it does, where
-/// `snapshot`, the snapshot read if any, holds its title; or else its
-/// number alone, linking to it on GitHub.
-pub(crate) fn titled_item(repo: &str, snapshot: Option<&Snapshot>, number: Number) -> Html {
-    match snapshot.and_then(|snapshot| snapshot.title(number)) {
-        Some(title) => html::rendered(&TextItem::of(number, title, repo, Weight::Inherit)),
-        None => html::rendered(&ItemNumberLink::alone(number, repo)),
-    }
+/// Item `number` of the repo `repo`: its number, linking to it on GitHub.
+pub(crate) fn titled_item(repo: &str, number: Number) -> Html {
+    html::rendered(&ItemNumberLink::alone(number, repo))
 }

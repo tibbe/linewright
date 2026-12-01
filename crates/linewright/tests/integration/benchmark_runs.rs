@@ -24,7 +24,7 @@ async fn board(work_dir: &Path) -> PathBuf {
 /// A configuration in a directory of `dir`, setting the model.
 fn short(dir: &Path) -> PathBuf {
     let configuration = dir.join("short");
-    std::fs::create_dir_all(configuration.join("briefs/prompts")).unwrap();
+    std::fs::create_dir_all(&configuration).unwrap();
     std::fs::write(configuration.join("config.yaml"), "model: haiku\n").unwrap();
     configuration
 }

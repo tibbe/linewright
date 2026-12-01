@@ -3,17 +3,15 @@ use std::time::Duration;
 
 use clap::{CommandFactory, Parser};
 use linewright_core::access::providers::Providers;
-use linewright_core::automation;
 use linewright_core::config::{Cli, Config, LogFormat, ResolveError};
 use linewright_core::domain::MergeMethod;
 use linewright_core::layer::{Layer, Sourced};
-use linewright_core::reconcile::WorkKind;
 use linewright_core::session_env::{PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::{VARIABLES, model};
 use linewright_core::variable_names::VariableNames;
 use linewright_core::work_settings::{
-    Effort, Environments, Maintenance, Partial, RepoSettings, RunKind, SessionSettings,
-    SessionWork, Setting, SetupCommand, SetupSettings, Split, StageKey, StageSet, TimeoutSetting,
+    Effort, Environments, Maintenance, Partial, RepoSettings, SessionSettings, SessionWork,
+    Setting, SetupCommand, SetupSettings, TimeoutSetting,
 };
 
 fn resolve(args: &[&str], env: &[(&str, &str)], file: Option<&str>) -> Result<Config, String> {
@@ -59,58 +57,17 @@ fn sessions(config: &Config) -> SessionWork {
         .expect("the operator's layers set a model")
 }
 
-/// What a triage run's sessions run with under `config`.
+/// What sessions run with under `config`.
 fn session(config: &Config) -> SessionSettings {
-    stage_session(config, WorkKind::Triage)
-}
-
-/// What a `stage` run's sessions run with under `config`.
-fn stage_session(config: &Config, stage: WorkKind) -> SessionSettings {
-    sessions(config).for_run(
-        RunKind::Stage(stage),
-        &RepoSettings::default(),
-        &Environments::default(),
-    )
+    sessions(config).for_session(&RepoSettings::default(), &Environments::default())
 }
 
 #[test_log::test]
-fn a_stages_mapping_replaces_the_whole_pipelines_model_effort_and_session_timeout_for_that_stage_only()
- {
-    let file = "model: sonnet\n\
-                effort: low\n\
-                session-timeout: 10m\n\
-                stages:\n  \
-                implement:\n    \
-                model: opus\n    \
-                effort: max\n    \
-                session-timeout: 2h\n";
-
-    let config = resolve(&[], &[], Some(file)).unwrap();
-
-    let implement = stage_session(&config, WorkKind::Implement);
-    assert_eq!(
-        implement.model,
-        Sourced::new(model("opus"), Layer::Operator)
-    );
-    assert_eq!(implement.effort, Sourced::new(Effort::Max, Layer::Operator));
-    assert_eq!(implement.session_timeout.value, Duration::from_hours(2));
-    assert_eq!(
-        implement.timeout_setting,
-        TimeoutSetting::Stage(StageKey::Work(WorkKind::Implement))
-    );
-    let design = stage_session(&config, WorkKind::Design);
-    assert_eq!(design.model.value, model("sonnet"));
-    assert_eq!(design.effort.value, Effort::Low);
-    assert_eq!(design.session_timeout.value, Duration::from_mins(10));
-    assert_eq!(design.timeout_setting, TimeoutSetting::Pipeline);
-}
-
-#[test_log::test]
-fn a_configuration_replaces_what_it_sets_over_a_stages_mapping_and_leaves_the_rest() {
+fn a_configuration_replaces_what_it_sets_and_leaves_the_rest() {
     let config = resolve(
         &["--model", "sonnet", "--effort", "high"],
         &[],
-        Some("stages:\n  triage:\n    model: haiku\n    session-timeout: 5m\n"),
+        Some("model: haiku\nsession-timeout: 5m\n"),
     )
     .unwrap();
     let by = Partial {
@@ -142,12 +99,7 @@ fn a_configuration_replaces_what_it_sets_over_a_stages_mapping_and_leaves_the_re
 
 #[test_log::test]
 fn a_configuration_that_sets_nothing_changes_nothing() {
-    let config = resolve(
-        &["--model", "sonnet"],
-        &[],
-        Some("stages:\n  triage:\n    model: haiku\n    session-timeout: 5m\n"),
-    )
-    .unwrap();
+    let config = resolve(&[], &[], Some("model: haiku\nsession-timeout: 5m\n")).unwrap();
 
     let overridden = session(&config).overridden(&Partial::default());
 
@@ -163,31 +115,13 @@ fn a_configuration_that_sets_nothing_changes_nothing() {
         overridden.session_timeout,
         Sourced::new(Duration::from_mins(5), Layer::Operator)
     );
-    assert_eq!(
-        overridden.timeout_setting,
-        TimeoutSetting::Stage(StageKey::Work(WorkKind::Triage))
-    );
-}
-
-#[test_log::test]
-fn a_stages_mapping_wins_over_the_whole_pipelines_flag() {
-    let config = resolve(
-        &["--model", "sonnet", "--effort", "high"],
-        &[("LINEWRIGHT_SESSION_TIMEOUT", "10m")],
-        Some("stages:\n  fix-ci:\n    model: haiku\n    effort: medium\n    session-timeout: 5m\n"),
-    )
-    .unwrap();
-
-    let fix_ci = stage_session(&config, WorkKind::FixCi);
-    assert_eq!(fix_ci.model.value, model("haiku"));
-    assert_eq!(fix_ci.effort.value, Effort::Medium);
-    assert_eq!(fix_ci.session_timeout.value, Duration::from_mins(5));
+    assert_eq!(overridden.timeout_setting, TimeoutSetting::Pipeline);
 }
 
 #[test_log::test]
 fn without_a_model_in_the_operators_layers_sessions_cannot_start_and_the_error_says_where_to_set_it()
  {
-    let config = resolve(&[], &[], Some("stages:\n  triage:\n    model: haiku\n")).unwrap();
+    let config = resolve(&[], &[], Some("effort: high\n")).unwrap();
 
     let error = config.work.for_sessions().unwrap_err().to_string();
 
@@ -227,17 +161,14 @@ fn the_operators_model_is_a_flag_a_variable_or_a_key() {
 #[test_log::test]
 fn an_empty_model_is_an_error_naming_the_setting_and_where_it_was_given() {
     let in_file = resolve(&[], &[], Some("model: \"\"\n")).unwrap_err();
-    let in_stage = resolve(&[], &[], Some("stages:\n  triage:\n    model: \"\"\n")).unwrap_err();
     let in_repo = format!("{:#}", RepoSettings::parse("model: \"\"\n").unwrap_err());
 
     assert!(in_file.contains("linewright.yaml"), "{in_file}");
-    assert!(in_stage.contains("linewright.yaml"), "{in_stage}");
     for error in [
         resolve(&["--model", ""], &[], None).unwrap_err(),
         resolve(&[], &[("LINEWRIGHT_MODEL", "")], None).unwrap_err(),
         resolve(&[], &[("LINEWRIGHT_MODEL", " ")], None).unwrap_err(),
         in_file,
-        in_stage,
         in_repo,
     ] {
         assert!(error.contains("the setting `model` is empty"), "{error}");
@@ -293,185 +224,9 @@ fn an_effort_outside_its_levels_is_an_error_naming_the_setting_and_the_file_that
     }
 }
 
-#[test_log::test]
-fn a_mistake_in_a_stages_mapping_is_an_error_naming_the_file_and_the_key() {
-    for (file, key) in [
-        ("stages:\n  deploy:\n    model: opus\n", "deploy"),
-        ("stages:\n  implement:\n    max-runs: 2\n", "max-runs"),
-        ("stages:\n  implement:\n    effort: huge\n", "effort"),
-        (
-            "stages:\n  implement:\n    session-timeout: long\n",
-            "session-timeout",
-        ),
-        (
-            "stages:\n  implement:\n    session-pass-env: [GH_TOKEN]\n",
-            "session-pass-env",
-        ),
-        (
-            "stages:\n  implement:\n    session-env: {TMPDIR: /tmp}\n",
-            "session-env",
-        ),
-        (
-            "stages: implement\n",
-            "`stages` is \"implement\", not a mapping",
-        ),
-    ] {
-        let error = resolve(&[], &[], Some(file)).unwrap_err();
-
-        assert!(error.contains("linewright.yaml"), "{file}: {error}");
-        assert!(error.contains(key), "{file}: {error}");
-        assert!(!blames_the_command_line(&[], &[], Some(file)), "{file}");
-    }
-}
-
-#[test_log::test]
-fn the_scorers_mapping_sets_the_scorers_sessions_and_no_stages() {
-    let file = "model: sonnet\n\
-                effort: low\n\
-                session-timeout: 10m\n\
-                stages:\n  \
-                scorer:\n    \
-                model: opus\n    \
-                effort: max\n    \
-                session-timeout: 2h\n";
-
-    let config = resolve(&["--model", "haiku"], &[], Some(file)).unwrap();
-
-    let scorer = sessions(&config).for_run(
-        RunKind::Scorer,
-        &RepoSettings::default(),
-        &Environments::default(),
-    );
-    assert_eq!(scorer.model, Sourced::new(model("opus"), Layer::Operator));
-    assert_eq!(scorer.effort, Sourced::new(Effort::Max, Layer::Operator));
-    assert_eq!(scorer.session_timeout.value, Duration::from_hours(2));
-    assert_eq!(
-        scorer.timeout_setting,
-        TimeoutSetting::Stage(StageKey::Scorer)
-    );
-    assert_eq!(
-        scorer.timeout_setting.to_string(),
-        "`session-timeout` in `stages.scorer`"
-    );
-    for stage in WorkKind::ALL {
-        let session = stage_session(&config, stage);
-        assert_eq!(session.model.value, model("haiku"));
-        assert_eq!(session.effort.value, Effort::Low);
-        assert_eq!(session.timeout_setting, TimeoutSetting::Pipeline);
-    }
-}
-
-#[test_log::test]
-fn the_repositorys_scorer_mapping_ranks_above_the_operators() {
-    let config = resolve(
-        &["--model", "opus"],
-        &[],
-        Some("stages:\n  scorer:\n    model: haiku\n    effort: max\n"),
-    )
-    .unwrap();
-    let repo = RepoSettings::parse(
-        "model: sonnet\nstages:\n  scorer:\n    effort: low\n    session-timeout: 5m\n",
-    )
-    .unwrap();
-
-    let scorer = sessions(&config).for_run(RunKind::Scorer, &repo, &Environments::default());
-
-    assert_eq!(scorer.effort, Sourced::new(Effort::Low, Layer::Repository));
-    assert_eq!(scorer.model, Sourced::new(model("haiku"), Layer::Operator));
-    assert_eq!(
-        scorer.session_timeout,
-        Sourced::new(Duration::from_mins(5), Layer::Repository)
-    );
-    assert_eq!(
-        scorer.timeout_setting,
-        TimeoutSetting::Stage(StageKey::Scorer)
-    );
-    assert_eq!(
-        repo_session(
-            &config,
-            "stages:\n  scorer:\n    effort: low\n",
-            WorkKind::Design
-        )
-        .effort,
-        Sourced::new(Effort::Medium, Layer::Linewright)
-    );
-}
-
-#[test_log::test]
-fn the_scorers_mapping_adds_to_the_scorers_environment() {
-    let config = resolve(
-        &[],
-        &[],
-        Some(
-            "session-pass-env: [CARGO_HOME]\n\
-             stages:\n  \
-             scorer:\n    \
-             session-pass-env: [SCORER_KEY]\n    \
-             session-env: {CI: scorer}\n",
-        ),
-    )
-    .unwrap();
-    let environment = [("CARGO_HOME", "/cargo"), ("SCORER_KEY", "k")]
-        .map(|(name, value)| (name.into(), value.into()));
-
-    let split = config
-        .work
-        .environments(&config.session_env, environment, &[]);
-
-    let mut scorer: Vec<(String, String)> = sessions(&config)
-        .for_run(
-            RunKind::Scorer,
-            &RepoSettings::default(),
-            &split.environments,
-        )
-        .environment
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.to_string_lossy().into_owned(),
-                value.to_string_lossy().into_owned(),
-            )
-        })
-        .collect();
-    scorer.sort();
-    assert_eq!(
-        scorer,
-        pairs(&[
-            ("CARGO_HOME", "/cargo"),
-            ("CI", "scorer"),
-            ("SCORER_KEY", "k")
-        ])
-    );
-    assert_eq!(
-        given(&config, &split, WorkKind::Implement),
-        pairs(&[("CARGO_HOME", "/cargo")])
-    );
-    assert_eq!(
-        split.added,
-        [(StageKey::Scorer, vec!["SCORER_KEY".to_string()])].into()
-    );
-}
-
-#[test_log::test]
-fn an_unknown_stages_mapping_is_an_error_naming_the_mapping_and_the_scorer_among_the_names() {
-    let operator_error =
-        resolve(&[], &[], Some("stages:\n  deploy:\n    model: opus\n")).unwrap_err();
-    let repo_error = format!(
-        "{:#}",
-        RepoSettings::parse("stages:\n  deploy:\n    model: opus\n").unwrap_err()
-    );
-
-    for error in [operator_error, repo_error] {
-        assert!(error.contains("`stages.deploy`"), "{error}");
-        assert!(error.contains("update, scorer"), "{error}");
-    }
-}
-
-/// What a `stage` run's sessions run with under `config` and the
-/// repository's file `repo`.
-fn repo_session(config: &Config, repo: &str, stage: WorkKind) -> SessionSettings {
-    sessions(config).for_run(
-        RunKind::Stage(stage),
+/// What sessions run with under `config` and the repository's file `repo`.
+fn repo_session(config: &Config, repo: &str) -> SessionSettings {
+    sessions(config).for_session(
         &RepoSettings::parse(repo).unwrap(),
         &Environments::default(),
     )
@@ -481,52 +236,23 @@ fn repo_session(config: &Config, repo: &str, stage: WorkKind) -> SessionSettings
 fn the_repositorys_file_ranks_below_the_operators_flags_and_variables_and_above_the_operators_file()
 {
     let repo = "model: sonnet\n\
-                effort: medium\n\
-                session-timeout: 20m\n\
-                stages:\n  \
-                design:\n    \
-                effort: high\n";
+                effort: high\n\
+                session-timeout: 20m\n";
     let config = resolve(
-        &["--model", "opus", "--effort", "xhigh"],
+        &["--model", "opus"],
         &[],
-        Some("model: haiku\nsession-timeout: 10m\nstages:\n  design:\n    effort: max\n"),
+        Some("effort: max\nsession-timeout: 10m\n"),
     )
     .unwrap();
 
-    let design = repo_session(&config, repo, WorkKind::Design);
-    assert_eq!(design.effort, Sourced::new(Effort::High, Layer::Repository));
-    assert_eq!(design.model, Sourced::new(model("opus"), Layer::Operator));
-    let triage = repo_session(&config, repo, WorkKind::Triage);
-    assert_eq!(triage.effort, Sourced::new(Effort::Xhigh, Layer::Operator));
+    let triage = repo_session(&config, repo);
+    assert_eq!(triage.model, Sourced::new(model("opus"), Layer::Operator));
+    assert_eq!(triage.effort, Sourced::new(Effort::High, Layer::Repository));
     assert_eq!(
         triage.session_timeout,
         Sourced::new(Duration::from_mins(20), Layer::Repository)
     );
     assert_eq!(triage.timeout_setting, TimeoutSetting::Pipeline);
-}
-
-#[test_log::test]
-fn the_repositorys_stage_mapping_sets_its_stages_session_timeout() {
-    let config = resolve(&[], &[], None).unwrap();
-
-    let implement = repo_session(
-        &config,
-        "stages:\n  implement:\n    session-timeout: 2h\n    model: opus\n",
-        WorkKind::Implement,
-    );
-
-    assert_eq!(
-        implement.session_timeout,
-        Sourced::new(Duration::from_hours(2), Layer::Repository)
-    );
-    assert_eq!(
-        implement.timeout_setting,
-        TimeoutSetting::Stage(StageKey::Work(WorkKind::Implement))
-    );
-    assert_eq!(
-        implement.model,
-        Sourced::new(model("opus"), Layer::Repository)
-    );
 }
 
 #[test_log::test]
@@ -536,14 +262,6 @@ fn a_key_of_the_operators_in_the_repositorys_file_is_an_error_saying_it_is_the_o
         ("session-pass-env: [GH_TOKEN]\n", "session-pass-env"),
         ("max-runs: 9\n", "max-runs"),
         ("secrets: KEY\n", "secrets"),
-        (
-            "stages:\n  implement:\n    session-pass-env: [DEPLOY_KEY]\n",
-            "session-pass-env",
-        ),
-        (
-            "stages:\n  implement:\n    session-env: {RUST_LOG: info}\n",
-            "session-env",
-        ),
     ] {
         let error = format!("{:#}", RepoSettings::parse(file).unwrap_err());
 
@@ -556,12 +274,9 @@ fn a_key_of_the_operators_in_the_repositorys_file_is_an_error_saying_it_is_the_o
 fn a_mistake_in_the_repositorys_file_is_an_error_naming_the_key() {
     for (file, named) in [
         ("colour: blue\n", "`colour`"),
-        ("stages:\n  deploy:\n    model: opus\n", "deploy"),
+        ("stages:\n  design:\n    model: opus\n", "`stages`"),
         ("effort: huge\n", "`effort`"),
-        (
-            "stages:\n  design:\n    session-timeout: long\n",
-            "`session-timeout`",
-        ),
+        ("session-timeout: long\n", "`session-timeout`"),
         ("model: [opus]\n", "`model`"),
         ("model: \"opus\n", "does not parse"),
     ] {
@@ -603,160 +318,6 @@ fn the_earlier_names_of_the_benchmarking_commands_and_flags_are_unknown() {
 
         assert!(error.to_string().contains(unknown), "{args:?}: {error}");
     }
-}
-
-#[test_log::test]
-fn a_stage_has_no_flag() {
-    assert!(Cli::try_parse_from(["lw", "--stage.implement.model", "opus", "status"]).is_err());
-}
-
-/// The variables a `stage` run's sessions are given, by name, under
-/// `config` and the environments `split` made.
-fn given(config: &Config, split: &Split, stage: WorkKind) -> Vec<(String, String)> {
-    let mut given: Vec<(String, String)> = sessions(config)
-        .for_run(
-            RunKind::Stage(stage),
-            &RepoSettings::default(),
-            &split.environments,
-        )
-        .environment
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.to_string_lossy().into_owned(),
-                value.to_string_lossy().into_owned(),
-            )
-        })
-        .collect();
-    given.sort();
-    given
-}
-
-fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
-    values
-        .iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect()
-}
-
-#[test_log::test]
-fn a_stages_session_pass_env_adds_its_names_to_the_whole_pipelines_for_that_stage_only() {
-    let config = resolve(
-        &[],
-        &[],
-        Some(
-            "session-pass-env: [CARGO_HOME]\n\
-             stages:\n  \
-             implement:\n    \
-             session-pass-env: [DEPLOY_KEY]\n",
-        ),
-    )
-    .unwrap();
-    let environment = [
-        ("CARGO_HOME", "/cargo"),
-        ("DEPLOY_KEY", "k"),
-        ("OTHER", "o"),
-    ]
-    .map(|(name, value)| (name.into(), value.into()));
-
-    let split = config
-        .work
-        .environments(&config.session_env, environment, &[]);
-
-    assert_eq!(
-        given(&config, &split, WorkKind::Implement),
-        pairs(&[("CARGO_HOME", "/cargo"), ("DEPLOY_KEY", "k")])
-    );
-    assert_eq!(
-        given(&config, &split, WorkKind::Rework),
-        pairs(&[("CARGO_HOME", "/cargo")])
-    );
-    assert_eq!(split.withheld, ["DEPLOY_KEY", "OTHER"]);
-    assert_eq!(
-        split.added,
-        [(
-            StageKey::Work(WorkKind::Implement),
-            vec!["DEPLOY_KEY".to_string()]
-        )]
-        .into()
-    );
-}
-
-#[test_log::test]
-fn a_stages_session_env_adds_its_values_to_the_whole_pipelines_for_that_stage_only() {
-    let config = resolve(
-        &["--session-env", "RUST_LOG=warn"],
-        &[],
-        Some(
-            "session-pass-env: [CARGO_HOME, RUST_LOG]\n\
-             session-env: {CI: \"true\"}\n\
-             stages:\n  \
-             implement:\n    \
-             session-env: {RUST_LOG: debug, CARGO_HOME: /stage}\n",
-        ),
-    )
-    .unwrap();
-    let environment = [("CARGO_HOME", "/cargo"), ("RUST_LOG", "info")]
-        .map(|(name, value)| (name.into(), value.into()));
-
-    let split = config
-        .work
-        .environments(&config.session_env, environment, &[]);
-
-    assert_eq!(
-        given(&config, &split, WorkKind::Implement),
-        pairs(&[
-            ("CARGO_HOME", "/stage"),
-            ("CI", "true"),
-            ("RUST_LOG", "debug")
-        ])
-    );
-    assert_eq!(
-        given(&config, &split, WorkKind::Rework),
-        pairs(&[
-            ("CARGO_HOME", "/cargo"),
-            ("CI", "true"),
-            ("RUST_LOG", "warn")
-        ])
-    );
-    assert_eq!(split.set, ["CI", "RUST_LOG"]);
-    assert_eq!(
-        split.stages_set,
-        [(
-            StageKey::Work(WorkKind::Implement),
-            StageSet {
-                own: vec!["CARGO_HOME".into(), "RUST_LOG".into()],
-                taken: vec!["CI".into()],
-            }
-        )]
-        .into()
-    );
-}
-
-#[test_log::test]
-fn an_automations_model_and_effort_come_before_the_whole_pipelines() {
-    let config = resolve(&["--model", "sonnet", "--effort", "low"], &[], None).unwrap();
-    let automation = automation::parse(
-        &"weekly.md".parse().unwrap(),
-        "---\non:\n  schedule: \"0 9 * * 1\"\nmodel: opus\neffort: xhigh\n---\nLook around.\n",
-    )
-    .unwrap();
-
-    let session = sessions(&config).for_run(
-        RunKind::Automation(&automation),
-        &RepoSettings::default(),
-        &Environments::default(),
-    );
-
-    assert_eq!(
-        session.model,
-        Sourced::new(model("opus"), Layer::Repository)
-    );
-    assert_eq!(
-        session.effort,
-        Sourced::new(Effort::Xhigh, Layer::Repository)
-    );
-    assert_eq!(session.timeout_setting, TimeoutSetting::Pipeline);
 }
 
 #[test_log::test]
@@ -817,30 +378,8 @@ fn a_runs_settings_name_the_operator_for_a_flag_or_the_operators_file_and_linewr
 }
 
 #[test_log::test]
-fn an_automations_session_timeout_comes_from_the_repository_before_the_operators_session_timeout() {
-    let config = resolve(&["--session-timeout", "10m"], &[], None).unwrap();
-    let automation = automation::parse(
-        &"weekly.md".parse().unwrap(),
-        "---\non:\n  schedule: \"0 9 * * 1\"\nsession-timeout: 5m\n---\nLook around.\n",
-    )
-    .unwrap();
-
-    let session = sessions(&config).for_run(
-        RunKind::Automation(&automation),
-        &RepoSettings::default(),
-        &Environments::default(),
-    );
-
-    assert_eq!(
-        session.session_timeout,
-        Sourced::new(Duration::from_mins(5), Layer::Repository)
-    );
-    assert_eq!(session.timeout_setting, TimeoutSetting::Automation);
-}
-
-#[test_log::test]
 fn a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default() {
-    let file = "repo: acme/file\nmax-runs: 2\npoll-interval: 5m\nci-attempts: 7\n";
+    let file = "repo: acme/file\nmax-runs: 2\npoll-interval: 5m\nci-grace: 7m\n";
     let env = [
         ("LINEWRIGHT_REPO", "acme/env"),
         ("LINEWRIGHT_MAX_RUNS", "3"),
@@ -851,12 +390,11 @@ fn a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default() {
     assert_eq!(config.repo.as_deref(), Some("acme/flag"));
     assert_eq!(config.max_runs, 3);
     assert_eq!(config.poll_interval, Duration::from_mins(5));
-    assert_eq!(config.ci_attempts, 7);
+    assert_eq!(config.ci_grace, chrono::TimeDelta::minutes(7));
     assert_eq!(
         session(&config).session_timeout,
         Sourced::new(Duration::from_hours(6), Layer::Linewright)
     );
-    assert_eq!(config.spec_glob.pattern(), "docs/**/*.md");
 }
 
 #[test_log::test]
@@ -885,17 +423,43 @@ fn the_earlier_max_replays_key_and_scorers_mapping_are_errors_naming_them() {
         max_replays.contains("an unknown setting `max-replays`"),
         "{max_replays}"
     );
-    assert!(judge.contains("`stages.judge`"), "{judge}");
+    assert!(judge.contains("an unknown setting `stages`"), "{judge}");
 }
 
 #[test_log::test]
-fn the_done_window_is_read_from_the_file_apart_from_the_spec_lookback() {
+fn the_done_window_is_read_from_the_file() {
     let file = "repo: acme/widgets\ndone-window: 30d\n";
 
     let config = resolve(&[], &[], Some(file)).unwrap();
 
     assert_eq!(config.done_window, chrono::TimeDelta::days(30));
-    assert_eq!(config.spec_lookback, chrono::TimeDelta::days(7));
+}
+
+/// `spec-glob`, `spec-lookback`, `ci-timeout`, `ci-attempts`, `auto-merge`,
+/// `briefs` and `stages` are no settings: each is unknown in the file, and
+/// no flag.
+#[test_log::test]
+fn the_settings_of_the_fixed_stages_are_unknown() {
+    for key in [
+        "spec-glob",
+        "spec-lookback",
+        "ci-timeout",
+        "ci-attempts",
+        "auto-merge",
+        "briefs",
+        "stages",
+    ] {
+        let error = resolve(&[], &[], Some(&format!("{key}: x\n"))).unwrap_err();
+        assert!(
+            error.contains(&format!("an unknown setting `{key}`")),
+            "{key}: {error}"
+        );
+        let flag = format!("--{key}");
+        assert!(
+            Cli::try_parse_from(["lw", flag.as_str(), "x", "status"]).is_err(),
+            "{flag}"
+        );
+    }
 }
 
 #[test_log::test]
@@ -903,7 +467,6 @@ fn defaults_follow_the_spec() {
     let config = resolve(&["--repo", "acme/widgets"], &[], None).unwrap();
 
     assert_eq!(config.poll_interval, Duration::from_mins(1));
-    assert_eq!(config.spec_lookback, chrono::TimeDelta::days(7));
     assert_eq!(config.done_window, chrono::TimeDelta::days(7));
     assert_eq!(config.max_runs, 4);
     assert_eq!(config.max_trials, 1);
@@ -918,10 +481,7 @@ fn defaults_follow_the_spec() {
     );
     assert_eq!(session(&with_model).effort.value, Effort::Medium);
     assert_eq!(config.result_retries, 1);
-    assert_eq!(config.ci_grace, chrono::TimeDelta::minutes(5));
-    assert_eq!(config.ci_timeout, chrono::TimeDelta::hours(6));
-    assert_eq!(config.ci_attempts, 2);
-    assert!(!config.auto_merge);
+    assert_eq!(config.ci_grace, chrono::TimeDelta::minutes(2));
     assert_eq!(config.merge_method, None);
     assert_eq!(config.log_format, LogFormat::Json, "not a terminal");
     assert!(config.work_dir.ends_with("linewright"));
@@ -949,17 +509,6 @@ fn a_bad_value_or_an_unknown_key_is_an_error_naming_the_setting() {
 }
 
 #[test_log::test]
-fn the_operators_layer_of_briefs_is_the_briefs_setting_from_a_flag_variable_or_the_file() {
-    let from_flag = resolve(&["--briefs", "flag/"], &[], None).unwrap();
-    let from_env = resolve(&[], &[("LINEWRIGHT_BRIEFS", "env/")], None).unwrap();
-    let from_file = resolve(&[], &[], Some("briefs: file/\n")).unwrap();
-
-    assert_eq!(from_flag.briefs, Some("flag/".into()));
-    assert_eq!(from_env.briefs, Some("env/".into()));
-    assert_eq!(from_file.briefs, Some("file/".into()));
-}
-
-#[test_log::test]
 fn the_earlier_prompts_key_is_an_unknown_setting() {
     let error = resolve(&[], &[], Some("prompts: mine/\n")).unwrap_err();
 
@@ -979,11 +528,7 @@ fn a_wrong_value_is_blamed_on_the_command_line_only_when_a_flag_gave_it() {
     let bad_env = [("LINEWRIGHT_LOG_FORMAT", "xml")];
 
     assert!(blames_the_command_line(&["--max-runs", "many"], &[], None));
-    assert!(blames_the_command_line(
-        &["--ci-grace", "10m"],
-        &[("LINEWRIGHT_CI_TIMEOUT", "5m")],
-        None
-    ));
+    assert!(blames_the_command_line(&["--ci-grace", "soon"], &[], None));
     assert!(!blames_the_command_line(&[], &bad_env, None));
     assert!(!blames_the_command_line(&[], &[], Some("max-runs: many\n")));
     assert!(!blames_the_command_line(
@@ -1008,26 +553,23 @@ fn the_operators_file_is_linewright_yaml_in_the_working_directory() {
 
     let config = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &VARIABLES).unwrap();
 
-    assert_eq!(
-        stage_session(&config, WorkKind::Implement).model.value,
-        model("haiku")
-    );
+    assert_eq!(session(&config).model.value, model("haiku"));
 }
 
 #[test_log::test]
 fn a_key_with_no_value_or_a_file_of_comments_alone_sets_nothing() {
     for file in [
         "setup:\nmodel: haiku\n",
-        "# the model\nmodel: haiku\nstages:\n  implement:\n    effort:\n",
+        "# the model\nmodel: haiku\neffort:\n",
     ] {
         let config = resolve(&[], &[], Some(file)).unwrap();
 
         assert_eq!(setup_of(&config, ""), None, "{file}");
-        let implement = stage_session(&config, WorkKind::Implement);
+        let implement = session(&config);
         assert_eq!(implement.model.value, model("haiku"), "{file}");
         assert_eq!(implement.effort.value, Effort::Medium, "{file}");
     }
-    for repo in ["# nothing yet\n", "setup:\nstages:\n  design:\n", ""] {
+    for repo in ["# nothing yet\n", "setup:\n", ""] {
         assert_eq!(
             format!("{:?}", RepoSettings::parse(repo).unwrap()),
             format!("{:?}", RepoSettings::default()),
@@ -1067,13 +609,6 @@ fn max_workers_is_no_longer_a_flag() {
 }
 
 #[test_log::test]
-fn a_ci_timeout_no_longer_than_the_grace_period_is_an_error() {
-    let error = resolve(&["--ci-grace", "10m", "--ci-timeout", "5m"], &[], None).unwrap_err();
-
-    assert!(error.contains("ci-timeout"), "{error}");
-}
-
-#[test_log::test]
 fn the_earlier_update_branch_key_is_an_unknown_setting() {
     let error = resolve(&[], &[], Some("update-branch: rebase\n")).unwrap_err();
 
@@ -1085,43 +620,10 @@ fn the_earlier_update_branch_key_is_an_unknown_setting() {
 }
 
 #[test_log::test]
-fn auto_merge_is_off_by_default_and_a_bare_flag_turns_it_on() {
-    let off = resolve(&[], &[], None).unwrap();
-    let flag = resolve(&["--auto-merge"], &[], None).unwrap();
-    let env = resolve(&[], &[("LINEWRIGHT_AUTO_MERGE", "true")], None).unwrap();
-    let file = resolve(&[], &[], Some("auto-merge: true\n")).unwrap();
-    let flag_over_file = resolve(&["--auto-merge=false"], &[], Some("auto-merge: true\n")).unwrap();
-
-    assert!(!off.auto_merge);
-    assert!(flag.auto_merge);
-    assert!(env.auto_merge);
-    assert!(file.auto_merge);
-    assert!(!flag_over_file.auto_merge);
-}
-
-#[test_log::test]
-fn the_merge_method_follows_the_repository_unless_set_with_auto_merge_on_or_off() {
+fn the_merge_method_follows_the_repository_unless_set() {
     let merge_method =
         |args: &[&str], env: &[(&str, &str)], file| resolve(args, env, file).unwrap().merge_method;
-    let on = ("LINEWRIGHT_AUTO_MERGE", "true");
 
-    assert_eq!(merge_method(&[], &[on], None), None);
-    assert_eq!(
-        merge_method(&["--merge-method", "squash"], &[on], None),
-        Some(MergeMethod::Squash)
-    );
-    assert_eq!(
-        merge_method(
-            &[],
-            &[on, ("LINEWRIGHT_MERGE_METHOD", "rebase")],
-            Some("merge-method: merge\n"),
-        ),
-        Some(MergeMethod::Rebase)
-    );
-    assert_eq!(
-        merge_method(&[], &[on], Some("merge-method: merge\n")),
-        Some(MergeMethod::Merge)
-    );
     assert_eq!(merge_method(&[], &[], None), None);
     assert_eq!(
         merge_method(&["--merge-method", "squash"], &[], None),
@@ -1129,40 +631,25 @@ fn the_merge_method_follows_the_repository_unless_set_with_auto_merge_on_or_off(
     );
     assert_eq!(
         merge_method(
-            &["--auto-merge=false"],
             &[],
-            Some("auto-merge: true\nmerge-method: rebase\n"),
+            &[("LINEWRIGHT_MERGE_METHOD", "rebase")],
+            Some("merge-method: merge\n"),
         ),
         Some(MergeMethod::Rebase)
     );
+    assert_eq!(
+        merge_method(&[], &[], Some("merge-method: merge\n")),
+        Some(MergeMethod::Merge)
+    );
 }
 
 #[test_log::test]
-fn a_bad_auto_merge_or_merge_method_is_an_error_naming_the_setting() {
+fn a_bad_merge_method_is_an_error_naming_the_setting() {
     assert!(
-        resolve(
-            &["--auto-merge"],
-            &[("LINEWRIGHT_MERGE_METHOD", "fast-forward")],
-            None
-        )
-        .unwrap_err()
-        .contains("merge-method")
-    );
-    assert!(
-        resolve(&[], &[], Some("auto-merge: \"yes\"\n"))
+        resolve(&[], &[("LINEWRIGHT_MERGE_METHOD", "fast-forward")], None)
             .unwrap_err()
-            .contains("auto-merge")
+            .contains("merge-method")
     );
-}
-
-/// The file is YAML, whose booleans are YAML 1.2's.
-#[test_log::test]
-fn auto_merge_on_or_yes_is_text_and_not_a_value_auto_merge_takes() {
-    for file in ["auto-merge: on\n", "auto-merge: yes\n"] {
-        let error = resolve(&[], &[], Some(file)).unwrap_err();
-
-        assert!(error.contains("auto-merge"), "{file}: {error}");
-    }
 }
 
 #[test_log::test]
@@ -1440,14 +927,6 @@ fn a_mistake_in_session_env_in_the_file_is_an_error_naming_the_file_and_the_sett
         ("session-env: {\"A\\u0000\": \"y\"}\n", "NUL"),
         ("session-env: {A: [\"1\"]}\n", "string"),
         ("session-env: \"A=1\"\n", "`session-env`"),
-        (
-            "stages:\n  implement:\n    session-env: {A: [\"1\"]}\n",
-            "string",
-        ),
-        (
-            "stages:\n  implement:\n    session-env: [A]\n",
-            "`session-pass-env`",
-        ),
     ] {
         let error = resolve(&[], &[], Some(file)).unwrap_err();
 
@@ -2185,7 +1664,7 @@ fn the_repositorys_maintenance_ranks_below_the_operators_flag_and_variable_and_a
     let repo = "maintenance: npm ci\n";
     let maintenance = |args: &[&str], env: &[(&str, &str)]| {
         let config = resolve(args, env, Some("maintenance: make deps\n")).unwrap();
-        repo_session(&config, repo, WorkKind::Implement).maintenance
+        repo_session(&config, repo).maintenance
     };
 
     assert_eq!(
@@ -2203,47 +1682,6 @@ fn the_repositorys_maintenance_ranks_below_the_operators_flag_and_variable_and_a
         maintenance(&["--maintenance", ""], &[]),
         Sourced::new(Maintenance::Empty, Layer::Operator)
     );
-}
-
-#[test_log::test]
-fn maintenance_in_a_stages_mapping_or_front_matter_is_an_error_naming_it_the_whole_pipelines() {
-    let operators = resolve(
-        &[],
-        &[],
-        Some("stages:\n  implement:\n    maintenance: make all\n"),
-    )
-    .unwrap_err();
-    let repositorys = format!(
-        "{:#}",
-        RepoSettings::parse("stages:\n  implement:\n    maintenance: make all\n").unwrap_err()
-    );
-    let front_matter = format!(
-        "{:#}",
-        automation::parse(
-            &"weekly.md".parse().unwrap(),
-            "---\non:\n  schedule: \"0 9 * * 1\"\nmaintenance: make lint\n---\nLook around.\n",
-        )
-        .unwrap_err()
-    );
-
-    for error in [operators, repositorys, front_matter] {
-        assert!(error.contains("`maintenance`"), "{error}");
-        assert!(error.contains("whole pipeline's"), "{error}");
-    }
-}
-
-/// The front matter is a layer as a stage's mapping is, where a key with no
-/// value sets nothing.
-#[test_log::test]
-fn a_session_setting_with_no_value_in_front_matter_sets_nothing() {
-    let parsed = automation::parse(
-        &"weekly.md".parse().unwrap(),
-        "---\non:\n  schedule: \"0 9 * * 1\"\nmodel:\neffort: high\n---\nLook around.\n",
-    )
-    .unwrap();
-
-    assert_eq!(parsed.session.model, None);
-    assert_eq!(parsed.session.effort, Some(Effort::High));
 }
 
 #[test_log::test]
@@ -2371,34 +1809,6 @@ fn the_repositorys_setup_mapping_ranks_below_the_operators_flags_and_variables_a
 }
 
 #[test_log::test]
-fn setup_in_a_stages_mapping_or_front_matter_is_an_error_naming_it_the_whole_pipelines() {
-    let operators = resolve(
-        &[],
-        &[],
-        Some("stages:\n  implement:\n    setup:\n      command: make\n"),
-    )
-    .unwrap_err();
-    let repositorys = format!(
-        "{:#}",
-        RepoSettings::parse("stages:\n  implement:\n    setup:\n      command: make\n")
-            .unwrap_err()
-    );
-    let front_matter = format!(
-        "{:#}",
-        automation::parse(
-            &"weekly.md".parse().unwrap(),
-            "---\non:\n  schedule: \"0 9 * * 1\"\nsetup:\n  command: make\n---\nLook around.\n",
-        )
-        .unwrap_err()
-    );
-
-    for error in [operators, repositorys, front_matter] {
-        assert!(error.contains("`setup`"), "{error}");
-        assert!(error.contains("whole pipeline's"), "{error}");
-    }
-}
-
-#[test_log::test]
 fn an_unknown_key_in_the_setup_mapping_is_refused_with_the_keys_it_holds() {
     let operators = resolve(&[], &[], Some("setup:\n  script: make\n")).unwrap_err();
     let repositorys = format!(
@@ -2422,41 +1832,4 @@ fn a_setup_duration_that_does_not_parse_is_an_error_naming_it() {
 
     assert!(operators.contains("`setup.max-age`"), "{operators}");
     assert!(repositorys.contains("`setup.timeout`"), "{repositorys}");
-}
-
-#[test_log::test]
-fn an_unknown_key_in_a_stages_mapping_is_refused_with_the_keys_it_holds() {
-    let error = resolve(
-        &[],
-        &[],
-        Some("stages:\n  implement:\n    setup-command: make\n"),
-    )
-    .unwrap_err();
-
-    assert!(error.contains("`setup-command`"), "{error}");
-    assert!(
-        error.contains("`model`, `effort`, `session-timeout`, `session-env`, `session-pass-env`"),
-        "{error}"
-    );
-}
-
-#[test_log::test]
-fn an_automations_front_matter_holds_no_maintenance_so_it_runs_the_whole_pipelines() {
-    let config = resolve(&["--maintenance", "make deps"], &[], None).unwrap();
-    let automation = automation::parse(
-        &"weekly.md".parse().unwrap(),
-        "---\non:\n  schedule: \"0 9 * * 1\"\n---\nLook around.\n",
-    )
-    .unwrap();
-
-    let settings = sessions(&config).for_run(
-        RunKind::Automation(&automation),
-        &RepoSettings::parse("maintenance: npm ci\n").unwrap(),
-        &Environments::default(),
-    );
-
-    assert_eq!(
-        settings.maintenance,
-        Sourced::new(Maintenance::from("make deps".to_string()), Layer::Operator)
-    );
 }

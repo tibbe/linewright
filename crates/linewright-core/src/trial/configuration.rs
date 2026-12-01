@@ -1,18 +1,13 @@
-//! What a trial changes: files of the brief and settings of the sessions
-//! of its run, over every other layer.
+//! What a trial changes: settings of the sessions of its run, over every
+//! other layer.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::briefs::{self, BriefLayer, Briefs, OperatorBriefs};
 use crate::config;
-use crate::layer::Layer;
-use crate::prompts::OwnTemplates;
-use crate::repo_files::{FileError, RepoLayer};
-use crate::run::RunWith;
+use crate::repo_files::FileError;
 use crate::store::Blob;
 use crate::work_settings::Partial;
 
@@ -21,14 +16,10 @@ use super::write_whole;
 /// The configuration's settings file, by its path in CONFIG.
 const SETTINGS: &str = "config.yaml";
 
-/// The configuration's layer of the brief, by its path in CONFIG.
-const BRIEFS: &str = "briefs/";
-
 /// A trial's configuration, each of whose files Linewright can use.
 #[derive(Debug)]
 pub struct Configuration {
     settings: Partial,
-    briefs: BriefLayer,
     /// Each file read, as it was read, by its path under CONFIG.
     files: BTreeMap<String, Vec<u8>>,
 }
@@ -54,17 +45,39 @@ fn listed(errors: &[FileError]) -> String {
         .collect()
 }
 
-/// Whether `path` names a file under the directory it is relative to: its
-/// every part a name, none empty, `.` or `..`.
-fn within(path: &str) -> bool {
-    path.split('/').all(|part| !matches!(part, "" | "." | ".."))
-}
+const NOT_HELD: &str = "not a file a configuration may hold: it holds `config.yaml`";
 
-const NOT_HELD: &str = "not a file a configuration may hold: it holds `config.yaml` and `briefs/`";
+/// The path under `dir` of every file in it and its subdirectories, in
+/// order, with `/` between the parts, leaving out hidden entries and what
+/// is under them.
+fn files_under(dir: &Path) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    let mut dirs = vec![(dir.to_path_buf(), String::new())];
+    while let Some((at, prefix)) = dirs.pop() {
+        let entries = std::fs::read_dir(&at)
+            .with_context(|| format!("reading the configuration {}", at.display()))?;
+        for entry in entries {
+            let entry =
+                entry.with_context(|| format!("reading the configuration {}", at.display()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = format!("{prefix}{name}");
+            if entry.path().is_dir() {
+                dirs.push((entry.path(), format!("{path}/")));
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
 
 impl Configuration {
     /// The configuration in the directory `dir`, hidden entries aside: its
-    /// `config.yaml` and the files of its `briefs/`.
+    /// `config.yaml`.
     ///
     /// # Errors
     ///
@@ -81,7 +94,7 @@ impl Configuration {
         if !metadata.is_dir() {
             return Err(unreadable(anyhow::anyhow!("it is not a directory")));
         }
-        let paths = briefs::files_under(dir, "configuration").map_err(unreadable)?;
+        let paths = files_under(dir).map_err(unreadable)?;
         let mut files = BTreeMap::new();
         let mut unread = Vec::new();
         for path in paths {
@@ -115,8 +128,7 @@ impl Configuration {
     ///
     /// Each file with an error, in order: a `config.yaml` that does not
     /// parse or holds a key other than `model`, `effort` and
-    /// `session-timeout`, a file of `briefs/` that a layer of the brief may
-    /// not hold or that Linewright refuses, and any other file.
+    /// `session-timeout`, and any other file.
     pub fn parse(files: BTreeMap<String, Vec<u8>>) -> Result<Configuration, Vec<FileError>> {
         let mut errors = Vec::new();
         let mut refuse = |path: &str, error: String| {
@@ -126,7 +138,6 @@ impl Configuration {
             });
         };
         let mut settings = Partial::default();
-        let mut brief_files = Vec::new();
         for (path, bytes) in &files {
             if path == SETTINGS {
                 let parsed = Blob::from_bytes(bytes.clone())
@@ -139,46 +150,20 @@ impl Configuration {
                     Ok(parsed) => settings = parsed,
                     Err(error) => refuse(path, error),
                 }
-            } else if let Some(under) = path.strip_prefix(BRIEFS) {
-                if !within(under) {
-                    refuse(path, NOT_HELD.into());
-                    continue;
-                }
-                brief_files.push((under.to_string(), Blob::from_bytes(bytes.clone())));
             } else {
                 refuse(path, NOT_HELD.into());
             }
-        }
-        let (briefs, mut unusable) = BriefLayer::parse(Layer::Configuration, brief_files);
-        unusable.extend(Briefs::resolve(&OwnTemplates::shipped(), &[&briefs]).unusable);
-        for file in unusable {
-            refuse(&format!("{BRIEFS}{}", file.path), file.error);
         }
         if !errors.is_empty() {
             errors.sort();
             return Err(errors);
         }
-        Ok(Configuration {
-            settings,
-            briefs,
-            files,
-        })
+        Ok(Configuration { settings, files })
     }
 
-    /// `with`, a run's resolution over `repo` and `operator`, with each
-    /// setting and file of the brief this holds in place of the one it
-    /// resolved.
-    pub(crate) fn over(
-        &self,
-        with: RunWith,
-        repo: &RepoLayer,
-        operator: &OperatorBriefs,
-    ) -> RunWith {
-        let resolved = operator.with_layers(&[&self.briefs, repo.brief_layer()]);
-        RunWith {
-            briefs: Arc::new(resolved.briefs),
-            settings: with.settings.overridden(&self.settings),
-        }
+    /// The settings of its sessions it sets.
+    pub fn settings(&self) -> &Partial {
+        &self.settings
     }
 
     /// Writes a copy of the configuration into `dir`, each file as it was
@@ -210,12 +195,8 @@ mod tests {
     use super::*;
 
     #[test_log::test]
-    fn a_file_of_the_brief_outside_briefs_is_not_held() {
-        for path in [
-            "briefs/../../escaped",
-            "briefs//etc/passwd",
-            "briefs/./prompts/implement.md",
-        ] {
+    fn a_file_other_than_config_yaml_is_not_held() {
+        for path in ["briefs/prompts/implement.md", "pipeline.yaml", "../escaped"] {
             let files = BTreeMap::from([(path.to_string(), b"text".to_vec())]);
 
             let errors = Configuration::parse(files).unwrap_err();
