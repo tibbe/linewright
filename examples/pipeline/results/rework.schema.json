@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A rework's result",
+  "oneOf": [
+    {
+      "description": "The feedback or the conflict is addressed, and the work committed.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "done"
+        },
+        "replies": {
+          "description": "An answer to each thread addressed."
+        },
+        "comment": {
+          "description": "An answer to the feedback that is in no thread, such as a review's own text, naming the change. Left out where there is none."
+        }
+      },
+      "required": [
+        "outcome"
+      ]
+    },
+    {
+      "description": "It cannot be addressed.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "gave-up"
+        },
+        "comment": {
+          "description": "Why."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    }
+  ]
+}

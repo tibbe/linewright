@@ -1,0 +1,154 @@
+workers:
+  triage: {}
+  design:
+    effort: high
+  build: {}
+
+on:
+  - event: workitem.labeled
+    labels: [needs-triage]
+    then: triage
+  - event: workitem.commented
+    labels: [needs-info]
+    do:
+      - workitem.label.remove: [needs-info]
+      - workitem.label.add: [needs-triage]
+    then: triage
+  - event: [workitem.labeled, workitem.assigned]
+    labels: [ready-for-agent, "linewright:designed"]
+    then: implement
+  - event: [workitem.labeled, workitem.assigned]
+    labels: [ready-for-agent]
+    then: design
+  - event: pr.merged
+    paths: ["docs/specs/**"]
+    then: design-spec-change
+  - event: [pr.feedback, pr.conflict]
+    then: rework
+
+stages:
+  triage:
+    worker: triage
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    next:
+      ready:
+        do:
+          - comment
+          - workitem.label.remove: [needs-triage]
+          - workitem.label.add: [ready-for-agent]
+        then: design
+      needs-info:
+        do:
+          - comment
+          - workitem.label.remove: [needs-triage]
+          - workitem.label.add: [needs-info]
+          - workitem.assign
+      needs-a-person:
+        do:
+          - comment
+          - workitem.label.remove: [needs-triage]
+          - workitem.label.add: [ready-for-human]
+
+  design:
+    worker: design
+    prompt: prompts/design.md
+    result: results/design.schema.json
+    next:
+      build:
+        do:
+          - comment
+          - workitem.label.add: ["linewright:designed"]
+        then: implement
+      cut:
+        do:
+          - comment
+          - workitem.create
+          - workitem.label.add: ["linewright:designed"]
+      nothing-to-build:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  design-spec-change:
+    worker: design
+    prompt: prompts/design-spec-change.md
+    result: results/design-spec-change.schema.json
+    next:
+      cut:
+        do:
+          - comment
+          - workitem.create
+      nothing-to-build:
+        do:
+          - comment
+
+  implement:
+    worker: build
+    prompt: prompts/implement.md
+    result: results/implement.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.create: { draft: true }
+        then: checks
+      gave-up:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  rework:
+    worker: build
+    prompt: prompts/rework.md
+    result: results/rework.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - comment
+          - pr.thread.reply
+          - pr.request-review
+        then: checks
+      gave-up:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  checks:
+    wait: checks
+    deadline: 6h
+    next:
+      passed:
+        do:
+          - pr.ready
+      failed:
+        then: fix-checks
+
+  fix-checks:
+    loop: 2
+    start: fix-ci
+    stages:
+      fix-ci:
+        worker: build
+        prompt: prompts/fix-ci.md
+        result: results/fix-ci.schema.json
+        next:
+          done:
+            do:
+              - branch.push
+            then: checks-again
+          gave-up:
+            do:
+              - comment
+              - workitem.label.add: [ready-for-human]
+      checks-again:
+        wait: checks
+        deadline: 6h
+        next:
+          passed:
+            do:
+              - pr.ready
+          failed:
+            then: fix-ci
+    then: end
