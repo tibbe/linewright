@@ -116,22 +116,68 @@ pub fn advance(
             if let Some(outcome) = finished(wait.wait(), &pull) {
                 return walk.act_on(position.clone(), outcome);
             }
-            let deadline = wait.deadline();
-            Ok(Advance::Fail(match wait.wait() {
-                WaitFor::Checks => FailReason::ChecksDeadline {
-                    deadline,
-                    lack: checks_lack(&pull),
-                },
-                WaitFor::MergeAllowed => FailReason::MergeDeadline {
-                    deadline,
-                    lack: merge_lack(&pull),
-                },
-            }))
+            Ok(Advance::Fail(past_deadline(wait, &pull)))
         }
         (Happened::Restarted, _) => walk.restart(),
         (Happened::Failed(reason), _) => Ok(Advance::Fail(reason)),
         (Happened::Stopped, _) => Ok(Advance::Cancelled),
         (other, at) => Err(walk.mismatch(format!("{other:?} to a run at {at:?}"))),
+    }
+}
+
+/// Where a waiting run's wait stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// It ended with this outcome.
+    Ended(Outcome),
+    /// It goes on.
+    Waits,
+    /// It passed its deadline, which fails the run.
+    Failed(FailReason),
+}
+
+/// Where the wait of `run`, a run at a wait of `pipeline`, stands at `now`,
+/// by what the store shows of its pull request, `pull`: ended as
+/// [`wait_outcome`](super::wait_outcome) says with `ci_grace`, else failed
+/// once its deadline has passed.
+///
+/// # Errors
+///
+/// A [`Mismatch`] where `run` is not at a wait of `pipeline`.
+pub fn waited(
+    run: &RunState,
+    pipeline: &Pipeline,
+    pull: &PullObserved,
+    ci_grace: std::time::Duration,
+    now: Timestamp,
+) -> Result<Waited, Mismatch> {
+    let walk = Walk { run, pipeline, now };
+    let At::Waiting { position, deadline } = &run.at else {
+        return Err(walk.mismatch(format!("a wait's end to a run at {:?}", run.at)));
+    };
+    let wait = walk.wait(position)?;
+    if let Some(outcome) = super::wait_outcome(wait.wait(), pull, ci_grace, now) {
+        return Ok(Waited::Ended(outcome));
+    }
+    if now < *deadline {
+        return Ok(Waited::Waits);
+    }
+    Ok(Waited::Failed(past_deadline(wait, pull)))
+}
+
+/// Why a run fails whose wait `wait` passed its deadline lacking what
+/// `pull` shows it lacks.
+fn past_deadline(wait: &WaitStage, pull: &PullObserved) -> FailReason {
+    let deadline = wait.deadline();
+    match wait.wait() {
+        WaitFor::Checks => FailReason::ChecksDeadline {
+            deadline,
+            lack: checks_lack(pull),
+        },
+        WaitFor::MergeAllowed => FailReason::MergeDeadline {
+            deadline,
+            lack: merge_lack(pull),
+        },
     }
 }
 
@@ -142,15 +188,17 @@ pub struct Kept {
     pub waiting: bool,
     /// When the run came to it.
     pub since: Timestamp,
-    /// The outcome whose actions follow it, once its result was accepted.
+    /// The outcome whose actions follow it, once its result was accepted or
+    /// its wait ended.
     pub outcome: Option<Outcome>,
 }
 
 /// Where the run `run` was when Linewright stopped, by `pipeline`, from
 /// `kept`, the last stage that it came to, `None` before its first: at its
 /// entry's actions before its first stage, at a stage's outcome's actions
-/// once the stage's result was accepted, at a wait until its deadline,
-/// counted from when the run came to it, and else working at its stage.
+/// once the stage's result was accepted or its wait ended, at a wait until
+/// its deadline, counted from when the run came to it, and else working at
+/// its stage.
 ///
 /// # Errors
 ///
@@ -167,14 +215,15 @@ pub fn at_restart(run: RunId, kept: Option<&Kept>, pipeline: &Pipeline) -> Resul
         kept.waiting,
         &kept.outcome,
     ) {
-        (Some(Located::Wait(wait, _)), true, _) => Ok(At::Waiting {
-            deadline: deadline_after(kept.since, wait),
-            position,
-        }),
-        (Some(Located::Agent(..)), false, Some(outcome)) => Ok(At::Acting(After::Outcome {
+        (Some(Located::Wait(..)), true, Some(outcome))
+        | (Some(Located::Agent(..)), false, Some(outcome)) => Ok(At::Acting(After::Outcome {
             position,
             outcome: outcome.clone(),
         })),
+        (Some(Located::Wait(wait, _)), true, None) => Ok(At::Waiting {
+            deadline: deadline_after(kept.since, wait),
+            position,
+        }),
         (Some(Located::Agent(..)), false, None) => Ok(At::Working(position)),
         (None, ..) => Err(mismatch(format!(
             "the pipeline has no stage `{}`",

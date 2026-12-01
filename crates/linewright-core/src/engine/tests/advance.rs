@@ -236,6 +236,11 @@ fn the_record_gives_where_a_restarted_run_was() {
         }),
         "a wait's deadline counts from when the run came to it"
     );
+    assert_eq!(
+        restarted(Some(&kept("ci", true, Some("failed")))),
+        Ok(acting("ci", 2, "failed")),
+        "a wait that ended: its outcome's actions"
+    );
     assert!(restarted(Some(&kept("gone", false, None))).is_err());
     assert!(restarted(Some(&kept("ci", false, None))).is_err());
 }
@@ -544,4 +549,51 @@ fn what_does_not_fit_where_the_run_is_is_a_mismatch() {
             state.at
         );
     }
+}
+
+#[test_log::test]
+fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failure() {
+    let grace = Duration::from_secs(120);
+    let stands = |checks: &[(&str, CheckState)], now: Timestamp| {
+        waited(
+            &run(waiting("ci", 1), true),
+            &pipeline(),
+            &pull(checks, Mergeability::Unknown),
+            grace,
+            now,
+        )
+        .unwrap()
+    };
+
+    assert_eq!(
+        stands(&[("test", CheckState::Failed)], at(12, 0)),
+        Waited::Ended(outcome("failed"))
+    );
+    assert_eq!(
+        stands(&[("test", CheckState::Pending)], at(17, 59)),
+        Waited::Waits
+    );
+    assert_eq!(
+        stands(&[("test", CheckState::Pending)], at(18, 0)),
+        Waited::Failed(FailReason::ChecksDeadline {
+            deadline: Duration::from_hours(6),
+            lack: ChecksLack::Running(NonEmpty::from_vec(vec!["test".to_string()]).unwrap()),
+        }),
+        "the wait's deadline, 18:00"
+    );
+    assert_eq!(
+        stands(&[], at(9, 2)),
+        Waited::Ended(outcome("passed")),
+        "no check ci-grace after the last push, at 9:00"
+    );
+    assert!(
+        waited(
+            &run(At::Working(position("fix", 1)), true),
+            &pipeline(),
+            &pull(&[], Mergeability::Unknown),
+            grace,
+            at(12, 0)
+        )
+        .is_err()
+    );
 }

@@ -12,7 +12,7 @@ mod wait;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-pub use advance::{Advance, Happened, Kept, Mismatch, advance, at_restart};
+pub use advance::{Advance, Happened, Kept, Mismatch, Waited, advance, at_restart, waited};
 pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
     Waits, Why, dispatch,
