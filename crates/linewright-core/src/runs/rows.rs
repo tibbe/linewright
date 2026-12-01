@@ -280,6 +280,22 @@ pub(super) async fn forget_actions(pool: &SqlitePool, run: RunId, visit: Visit) 
     tx.commit().await.with_context(forgetting)
 }
 
+pub(super) async fn stage_cost(
+    pool: &SqlitePool,
+    run: RunId,
+    visit: Visit,
+    cost: Option<&Figures>,
+) -> Result<()> {
+    sqlx::query("UPDATE run_stages SET cost = ? WHERE run = ? AND visit = ?")
+        .bind(cost.map(json).transpose()?)
+        .bind(run.row()?)
+        .bind(i64::from(visit.get()))
+        .execute(pool)
+        .await
+        .with_context(|| format!("recording what a stage of the run {run} cost"))?;
+    Ok(())
+}
+
 pub(super) async fn accepted(
     pool: &SqlitePool,
     run: RunId,

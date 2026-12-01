@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::attachments;
-use crate::cost::{SessionCost, SessionSpend};
+use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
 use crate::domain::{Item, Login, Number, label};
 use crate::engine::{
     ActionError, Advance, After, At, FailReason, Happened, Position, RunState, advance,
@@ -175,6 +175,8 @@ pub(crate) struct KeptStage {
     /// Whether it was recorded as ended, the actions of its outcome all
     /// done.
     pub ended: bool,
+    /// What its turns cost, as far as the record keeps it.
+    pub cost: Option<Figures>,
 }
 
 /// How a working run is stopped.
@@ -298,6 +300,7 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
                 visit,
                 result: Some(wait_result(&outcome)),
                 ended: false,
+                cost: None,
             }),
             None,
             taken,
@@ -719,6 +722,7 @@ impl Run<'_> {
         let contract = files
             .contract(&position.stage)
             .with_context(|| format!("the stage `{}` has no contract", position.stage))?;
+        let kept_cost = self.kept_stage.as_ref().and_then(|kept| kept.cost.clone());
         let visit = match self.kept_stage.take().map(|kept| kept.visit) {
             Some(visit) => {
                 self.shell.runs.forget_actions(self.id(), visit).await?;
@@ -776,10 +780,20 @@ impl Run<'_> {
             .map_err(|problem| anyhow!(problem))?;
         let given = self.shell.linewright_env.given(&resolved.session_env);
         let settings = resolved.settings(given);
+        let had = self.shell.runs.session(self.id(), worker).await?;
+        let copied = self
+            .only_at(&position.stage)
+            .is_some_and(|only| only.session.is_some());
+        let before = match (&had, copied) {
+            (Some(had), _) => SessionBefore::GoesOn(had.cost.as_ref()),
+            (None, true) => SessionBefore::Copy,
+            (None, false) => SessionBefore::New,
+        };
+        let stage_spend = Arc::new(Mutex::new(StageSpend::new(before, kept_cost.as_ref())));
         let mut retries = 0;
         loop {
             let earlier = self.shell.runs.session(self.id(), worker).await?;
-            let records = StageRecords::new(self, worker, earlier.as_ref());
+            let records = StageRecords::new(self, worker, earlier.as_ref(), &stage_spend);
             let went = self
                 .converse(
                     &StageAt {
@@ -801,6 +815,10 @@ impl Run<'_> {
             if let Some(kept) = records.kept().filter(|_| !failed_to_start && !stopped_new) {
                 self.shell.runs.keep_session(self.id(), &kept).await?;
             }
+            self.shell
+                .runs
+                .stage_cost(self.id(), visit, spend.as_ref())
+                .await?;
             match went {
                 Err(Failure::Infrastructure(error)) if retries_infrastructure_failure(retries) => {
                     retries += 1;
@@ -1524,22 +1542,28 @@ struct StageRecords {
     earlier: Option<WorkerSession>,
     /// `None` until the session is recorded.
     reports: Arc<Mutex<Option<SessionReports>>>,
-    stage: Arc<Mutex<SessionSpend>>,
+    stage: Arc<Mutex<StageSpend>>,
     began: Mutex<Option<Began>>,
     ended: Arc<Mutex<Option<Duration>>>,
 }
 
 impl StageRecords {
     /// The records of a stage of `worker` in `run`, whose session goes on
-    /// in the one that `earlier` keeps, if any.
-    fn new(run: &Run<'_>, worker: &str, earlier: Option<&WorkerSession>) -> StageRecords {
+    /// in the one that `earlier` keeps, if any, its turns' spend counted in
+    /// `stage`, which every attempt at the stage shares.
+    fn new(
+        run: &Run<'_>,
+        worker: &str,
+        earlier: Option<&WorkerSession>,
+        stage: &Arc<Mutex<StageSpend>>,
+    ) -> StageRecords {
         StageRecords {
             run: run.id(),
             worker: worker.to_string(),
             sessions_dir: run.shell.sessions_dir.join(run.id().to_string()),
             earlier: earlier.cloned(),
             reports: Arc::new(Mutex::new(None)),
-            stage: Arc::new(Mutex::new(SessionSpend::new())),
+            stage: Arc::clone(stage),
             began: Mutex::new(None),
             ended: Arc::new(Mutex::new(None)),
         }
@@ -1571,9 +1595,9 @@ impl StageRecords {
             .is_some_and(|began| began.turned)
     }
 
-    /// What this stage's turns spent, `None` where one gave no figures.
-    fn stage_spend(&self) -> Option<crate::cost::Figures> {
-        lock_set_whole(&self.stage).figures().cloned()
+    /// What this stage's turns spent, `None` where that is not known.
+    fn stage_spend(&self) -> Option<Figures> {
+        lock_set_whole(&self.stage).figures()
     }
 
     /// The worker's session as the record keeps it once this stage is done

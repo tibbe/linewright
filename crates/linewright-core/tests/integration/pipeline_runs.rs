@@ -3,14 +3,18 @@
 //! its end, goes on where it was after a restart, and is cancelled when a
 //! person stops it.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::TimeDelta;
+use linewright_core::cost::{Figures, Spend, TurnSpend, Usd};
 use linewright_core::database::Database;
 use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
-use linewright_core::runs::{Outcome, Output, RunId, Runs};
+use linewright_core::runs::{Outcome, Output, RunId, Runs, StageVisit};
 use linewright_core::store::local::Write;
 use linewright_core::testing::*;
 use linewright_core::transcript::SessionRecord;
@@ -342,6 +346,15 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     world
         .harness
         .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    world
+        .harness
+        .reports_spend(TurnSpend::OfTurn(Figures(BTreeMap::from([(
+            "opus".to_string(),
+            Spend {
+                tokens: None,
+                usd: Usd::new(0.25),
+            },
+        )]))));
     let issue = ask_for_work(&world);
 
     world.poll().await;
@@ -356,6 +369,11 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     assert_eq!(recorded.outcome(), Outcome::Failed);
     let reason = "its result was not accepted: \"comment\" is a required property";
     assert_eq!(recorded.state.reason(), Some(reason));
+    assert_eq!(
+        stage_dollars(&recorded.stages[0]),
+        Some(0.5),
+        "the stage where the run failed costs both its turns"
+    );
     let issue_now = world.issue(issue);
     assert_eq!(
         last_comment(&issue_now),
@@ -366,6 +384,66 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
         "{:?}",
         labels(&issue_now)
     );
+}
+
+/// What a session spent so far, in dollars, as a harness that gives the
+/// session's figures at the end of each turn.
+fn session_so_far(dollars: f64) -> TurnSpend {
+    TurnSpend::OfSessionSoFar(Figures(BTreeMap::from([(
+        "opus".to_string(),
+        Spend {
+            tokens: None,
+            usd: Usd::new(dollars),
+        },
+    )])))
+}
+
+/// A stage's cost in dollars, as its run's record keeps it.
+fn stage_dollars(stage: &StageVisit) -> Option<f64> {
+    stage
+        .cost
+        .as_ref()
+        .and_then(|figures| figures.0.get("opus"))
+        .and_then(|spend| spend.usd)
+        .map(Usd::dollars)
+}
+
+#[test_log::test(tokio::test)]
+async fn a_stage_whose_result_went_back_once_costs_both_its_turns_and_a_later_stage_only_its_own() {
+    let mut world = with_the_pipeline().await;
+    let designer = world.harness.clone();
+    let design_turns = Arc::new(AtomicUsize::new(0));
+    world.harness.on_stage("design", move |_| {
+        if design_turns.fetch_add(1, Ordering::SeqCst) == 0 {
+            designer.reports_spend(session_so_far(0.25));
+            Ok(json!({ "outcome": "designed" }).into())
+        } else {
+            designer.reports_spend(session_so_far(0.75));
+            Ok(designed().into())
+        }
+    });
+    let implementer = world.harness.clone();
+    world.harness.on_stage("implement", move |call| {
+        implementer.reports_spend(session_so_far(2.0));
+        commit_in(&call.spec.dir);
+        Ok(json!({
+            "outcome": "done",
+            "pull_request": { "title": "Stream the report", "body": "It streams." }
+        })
+        .into())
+    });
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    let costs: Vec<(&str, Option<f64>)> = recorded
+        .stages
+        .iter()
+        .map(|stage| (stage.stage.as_str(), stage_dollars(stage)))
+        .collect();
+    assert_eq!(costs, [("design", Some(0.75)), ("implement", Some(1.25))]);
 }
 
 #[test_log::test(tokio::test)]

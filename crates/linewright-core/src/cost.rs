@@ -25,6 +25,17 @@ impl Tokens {
             cache_read: self.cache_read.checked_add(other.cache_read)?,
         })
     }
+
+    /// What `self` counts beyond `before`, none of a kind where it counts
+    /// fewer.
+    fn beyond(self, before: Tokens) -> Tokens {
+        Tokens {
+            input: self.input.saturating_sub(before.input),
+            output: self.output.saturating_sub(before.output),
+            cache_write: self.cache_write.saturating_sub(before.cache_write),
+            cache_read: self.cache_read.saturating_sub(before.cache_read),
+        }
+    }
 }
 
 /// A finite, non-negative amount in US dollars, as the harness estimates it.
@@ -46,6 +57,11 @@ impl Usd {
 
     fn checked_add(self, other: Usd) -> Option<Usd> {
         Usd::new(self.0 + other.0)
+    }
+
+    /// What `self` is beyond `before`, nothing where it is less.
+    fn beyond(self, before: Usd) -> Usd {
+        Usd((self.0 - before.0).max(0.0))
     }
 }
 
@@ -97,6 +113,21 @@ impl Spend {
             usd: self.usd.zip(other.usd).and_then(|(a, b)| a.checked_add(b)),
         }
     }
+
+    /// What `self` spent beyond `before`, each figure absent where either's
+    /// is.
+    fn beyond(self, before: Spend) -> Spend {
+        Spend {
+            tokens: self
+                .tokens
+                .zip(before.tokens)
+                .map(|(after, before)| after.beyond(before)),
+            usd: self
+                .usd
+                .zip(before.usd)
+                .map(|(after, before)| after.beyond(before)),
+        }
+    }
 }
 
 /// What a session used, by the model's name as the harness gives it.
@@ -115,6 +146,24 @@ impl Figures {
             self.0.insert(model.clone(), summed);
         }
         self
+    }
+
+    /// What `self` spent beyond `before`, model by model, leaving out each
+    /// model whose spend is as `before`'s.
+    fn beyond(&self, before: &Figures) -> Figures {
+        Figures(
+            self.0
+                .iter()
+                .filter(|(model, spend)| before.0.get(*model) != Some(spend))
+                .map(|(model, &spend)| {
+                    let beyond = match before.0.get(model) {
+                        Some(&had) => spend.beyond(had),
+                        None => spend,
+                    };
+                    (model.clone(), beyond)
+                })
+                .collect(),
+        )
     }
 }
 
@@ -180,6 +229,80 @@ impl SessionSpend {
             None
         } else {
             self.so_far.as_ref()
+        }
+    }
+}
+
+/// What a stage's session had spent as the stage started.
+#[derive(Clone, Copy, Debug)]
+pub enum SessionBefore<'a> {
+    /// A session that the stage starts: nothing.
+    New,
+    /// A session that goes on from earlier stages, with its cost as its
+    /// run's record keeps it, `None` where it keeps none.
+    GoesOn(Option<&'a SessionCost>),
+    /// A copy of another's session, such as a task's: not known.
+    Copy,
+}
+
+/// A stage's spend: what the turns of its session that worked on it spent,
+/// as they start and end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageSpend {
+    /// What the session spent before the stage; `None` where that is not
+    /// known.
+    before: Option<Figures>,
+    /// What the stage's turns spent before a restart, as its run's record
+    /// keeps it.
+    kept: Figures,
+    /// What its turns spent since; `None` where that is not known.
+    spent: Option<Figures>,
+    in_flight: bool,
+}
+
+impl StageSpend {
+    /// A stage of a session that had spent as `session` says, whose turns
+    /// before a restart spent `kept`, if any.
+    pub fn new(session: SessionBefore<'_>, kept: Option<&Figures>) -> StageSpend {
+        StageSpend {
+            before: match session {
+                SessionBefore::New => Some(Figures::default()),
+                SessionBefore::GoesOn(cost) => cost.and_then(|cost| cost.spend.clone()),
+                SessionBefore::Copy => None,
+            },
+            kept: kept.cloned().unwrap_or_default(),
+            spent: Some(Figures::default()),
+            in_flight: false,
+        }
+    }
+
+    pub fn turn_started(&mut self) {
+        self.in_flight = true;
+    }
+
+    /// A turn's spend that the harness gives as the session's so far counts
+    /// beyond what the session spent before the stage, whatever an earlier
+    /// turn of the stage gave.
+    pub fn turn_ended(&mut self, spend: TurnSpend) {
+        self.in_flight = false;
+        self.spent = match spend {
+            TurnSpend::OfTurn(turn) => self.spent.take().map(|spent| spent.plus(&turn)),
+            TurnSpend::OfSessionSoFar(so_far) => {
+                self.before.as_ref().map(|before| so_far.beyond(before))
+            }
+            TurnSpend::None => None,
+        };
+    }
+
+    /// `None` where a turn's figures are not known, or while one is in
+    /// flight.
+    pub fn figures(&self) -> Option<Figures> {
+        if self.in_flight {
+            None
+        } else {
+            self.spent
+                .as_ref()
+                .map(|spent| self.kept.clone().plus(spent))
         }
     }
 }
@@ -423,6 +546,130 @@ mod tests {
                 }
             )]))
         );
+    }
+
+    /// A session that goes on, having spent `before`.
+    fn going_on(before: Figures) -> SessionCost {
+        session(Some(60), Some(before))
+    }
+
+    #[test_log::test]
+    fn a_stage_costs_the_turns_that_it_started_whatever_the_harness_reports() {
+        let had = going_on(figures(&[("opus", spent(tokens(10, 100, 0, 0), 1.0))]));
+        let mut by_turn = StageSpend::new(SessionBefore::GoesOn(Some(&had)), None);
+        let mut so_far = StageSpend::new(SessionBefore::GoesOn(Some(&had)), None);
+        for (turn, session) in [
+            (
+                spent(tokens(1, 10, 0, 0), 0.25),
+                spent(tokens(11, 110, 0, 0), 1.25),
+            ),
+            (
+                spent(tokens(2, 20, 0, 0), 0.5),
+                spent(tokens(13, 130, 0, 0), 1.75),
+            ),
+        ] {
+            by_turn.turn_started();
+            by_turn.turn_ended(TurnSpend::OfTurn(figures(&[("opus", turn)])));
+            so_far.turn_started();
+            so_far.turn_ended(TurnSpend::OfSessionSoFar(figures(&[("opus", session)])));
+        }
+
+        let stage = figures(&[("opus", spent(tokens(3, 30, 0, 0), 0.75))]);
+        assert_eq!(by_turn.figures(), Some(stage.clone()));
+        assert_eq!(so_far.figures(), Some(stage));
+    }
+
+    #[test_log::test]
+    fn a_stage_that_goes_on_after_a_restart_adds_its_new_turns_to_those_it_kept() {
+        let had = going_on(figures(&[("opus", spent(tokens(10, 100, 0, 0), 1.0))]));
+        let kept = figures(&[("opus", spent(tokens(4, 40, 0, 0), 0.5))]);
+        let mut stage = StageSpend::new(SessionBefore::GoesOn(Some(&had)), Some(&kept));
+
+        stage.turn_started();
+        stage.turn_ended(TurnSpend::OfSessionSoFar(figures(&[(
+            "opus",
+            spent(tokens(11, 110, 0, 0), 1.25),
+        )])));
+
+        assert_eq!(
+            stage.figures(),
+            Some(figures(&[("opus", spent(tokens(5, 50, 0, 0), 0.75))]))
+        );
+    }
+
+    #[test_log::test]
+    fn a_stage_leaves_out_the_models_that_its_turns_did_not_use() {
+        let had = going_on(figures(&[
+            ("haiku", spent(tokens(5, 5, 0, 0), 0.5)),
+            ("opus", spent(tokens(1, 1, 0, 0), 1.0)),
+        ]));
+        let mut stage = StageSpend::new(SessionBefore::GoesOn(Some(&had)), None);
+
+        stage.turn_started();
+        stage.turn_ended(TurnSpend::OfSessionSoFar(figures(&[
+            ("haiku", spent(tokens(5, 5, 0, 0), 0.5)),
+            ("opus", spent(tokens(2, 3, 0, 0), 1.5)),
+        ])));
+
+        assert_eq!(
+            stage.figures(),
+            Some(figures(&[("opus", spent(tokens(1, 2, 0, 0), 0.5))]))
+        );
+    }
+
+    #[test_log::test]
+    fn a_stage_of_a_session_whose_spend_before_it_is_not_known_has_figures_only_by_turn() {
+        let unknown = session(Some(60), None);
+        let so_far =
+            TurnSpend::OfSessionSoFar(figures(&[("opus", spent(tokens(1, 1, 1, 1), 1.0))]));
+        let by_turn = TurnSpend::OfTurn(figures(&[("opus", spent(tokens(1, 1, 1, 1), 1.0))]));
+        let ended = |before: SessionBefore, spend: &TurnSpend| {
+            let mut stage = StageSpend::new(before, None);
+            stage.turn_started();
+            stage.turn_ended(spend.clone());
+            stage.figures()
+        };
+
+        assert_eq!(ended(SessionBefore::Copy, &so_far), None);
+        assert_eq!(ended(SessionBefore::GoesOn(Some(&unknown)), &so_far), None);
+        assert_eq!(ended(SessionBefore::GoesOn(None), &so_far), None);
+        assert_eq!(
+            ended(SessionBefore::Copy, &by_turn),
+            Some(figures(&[("opus", spent(tokens(1, 1, 1, 1), 1.0))]))
+        );
+        assert_eq!(
+            ended(SessionBefore::New, &so_far),
+            Some(figures(&[("opus", spent(tokens(1, 1, 1, 1), 1.0))]))
+        );
+    }
+
+    #[test_log::test]
+    fn a_turn_that_gave_no_figures_leaves_none_until_a_turn_gives_the_sessions_so_far() {
+        let mut by_turn = StageSpend::new(SessionBefore::New, None);
+        by_turn.turn_started();
+        by_turn.turn_ended(TurnSpend::None);
+        by_turn.turn_started();
+        by_turn.turn_ended(TurnSpend::OfTurn(figures(&[(
+            "opus",
+            spent(tokens(1, 1, 1, 1), 1.0),
+        )])));
+        let mut so_far = StageSpend::new(SessionBefore::New, None);
+        so_far.turn_started();
+        so_far.turn_ended(TurnSpend::None);
+        so_far.turn_started();
+        so_far.turn_ended(TurnSpend::OfSessionSoFar(figures(&[(
+            "opus",
+            spent(tokens(2, 2, 2, 2), 2.0),
+        )])));
+        let mut in_flight = StageSpend::new(SessionBefore::New, None);
+        in_flight.turn_started();
+
+        assert_eq!(by_turn.figures(), None);
+        assert_eq!(
+            so_far.figures(),
+            Some(figures(&[("opus", spent(tokens(2, 2, 2, 2), 2.0))]))
+        );
+        assert_eq!(in_flight.figures(), None);
     }
 
     #[test_log::test]
