@@ -534,6 +534,10 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
             ),
         ),
         (
+            "scorer:\n  model: opus\n",
+            format!("the setting `scorer` is the operator's: the repository's file holds {holds}"),
+        ),
+        (
             "colour: blue\n",
             format!(
                 "the repository's file has an unknown setting `colour`: the repository's file \

@@ -30,7 +30,8 @@ use crate::variable_names::{self, VariableNames};
 use crate::webhook::{self, Webhooks};
 use crate::work_settings::{
     Effort, EnvLayers, MAINTENANCE, Maintenance, Model, Partial, PipelineSettings, RepoSettings,
-    RepositorySetting, SETUP, SessionSetting, Setup, SetupPartial, WorkSettings,
+    RepositorySetting, SCORER, SETUP, ScorerSettings, SessionSetting, Setup, SetupPartial,
+    WorkSettings,
 };
 
 /// Where the web UI is served, where people reach it, and how it signs
@@ -552,6 +553,8 @@ pub struct Config {
     /// `session-env` and `session-pass-env` came from.
     pub work: WorkSettings,
     pub session_env: SessionEnv,
+    /// The session settings of a scorer, from the operator's config file.
+    pub scorer: ScorerSettings,
     pub secrets: VariableNames,
     pub result_retries: u32,
     pub ci_grace: TimeDelta,
@@ -988,6 +991,7 @@ impl Config {
             path,
             top: file,
             tables: file_tables,
+            scorer,
         } = read_file(settings.config.as_deref(), cwd, harness)?;
         let variable = |key: &str| env(&variable_name(key));
         if settings.setup.is_some() {
@@ -1396,6 +1400,7 @@ impl Config {
             work_dir,
             work,
             session_env,
+            scorer,
             secrets,
             result_retries: number("result-retries", "1")?,
             ci_grace: delta("ci-grace", "2m")?,
@@ -1423,6 +1428,7 @@ struct FileSettings {
     top: BTreeMap<String, String>,
     /// The tables' values, by setting.
     tables: BTreeMap<String, SetEnv>,
+    scorer: ScorerSettings,
 }
 
 fn read_file(
@@ -1440,6 +1446,7 @@ fn read_file(
                 path,
                 top: BTreeMap::new(),
                 tables: BTreeMap::new(),
+                scorer: ScorerSettings::default(),
             });
         }
         Err(e) => {
@@ -1480,7 +1487,7 @@ fn repository_setting(key: &str, at: &str, holds: &str) -> Result<RepositorySett
         return Ok(setting);
     }
     let holds = format!("{at} holds {holds}");
-    if form(key).is_some() {
+    if form(key).is_some() || key == SCORER {
         bail!("the setting `{key}` is the operator's: {holds}");
     }
     bail!("{at} has an unknown setting `{key}`: {holds}")
@@ -1511,8 +1518,14 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
         path: path.to_path_buf(),
         top: BTreeMap::new(),
         tables: BTreeMap::new(),
+        scorer: ScorerSettings::default(),
     };
     for (key, value) in table {
+        if key == SCORER {
+            settings.scorer =
+                scorer_settings(value, harness).with_context(|| path.display().to_string())?;
+            continue;
+        }
         if !table_keys(&key).is_empty() {
             let entries =
                 settings_table(&key, value).with_context(|| path.display().to_string())?;
@@ -1592,6 +1605,36 @@ impl RepoSettings {
         }
         Ok(())
     }
+}
+
+/// `value`, the operator's `scorer` mapping, as the session settings it
+/// sets, `session-env`'s checked against the harness whose variables are
+/// `harness`.
+fn scorer_settings(value: Value, harness: &Variables) -> Result<ScorerSettings> {
+    let Value::Mapping(keys) = value else {
+        bail!("`{SCORER}` is {value}, not a mapping of session settings");
+    };
+    let mut scorer = ScorerSettings::default();
+    for (key, given) in keys {
+        match SessionSetting::named(&key) {
+            None => bail!(
+                "`{SCORER}` has an unknown setting `{key}`: it holds {}",
+                SessionSetting::ALL
+                    .map(|setting| format!("`{}`", setting.name()))
+                    .join(", ")
+            ),
+            Some(SessionSetting::Repository(setting)) => {
+                set_session(&mut scorer.settings, setting, given)?;
+            }
+            Some(SessionSetting::SessionEnv) => {
+                scorer.session_env = Some(set_env(SESSION_ENV, given, harness)?);
+            }
+            Some(SessionSetting::SessionPassEnv) => {
+                scorer.session_pass_env = Some(session_pass_env(given)?);
+            }
+        }
+    }
+    Ok(scorer)
 }
 
 /// A trial's configuration's `config.yaml`, which holds only `model`,

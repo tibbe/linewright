@@ -10,7 +10,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::layer::{Layer, Sourced};
-use crate::session_env::{Given, PassEnv, SessionEnv};
+use crate::pipeline::WorkerSettings;
+use crate::session_env::{Given, PassEnv, SessionEnv, SetEnv};
 
 /// `session-timeout`'s default.
 pub const SESSION_TIMEOUT: Duration = Duration::from_hours(6);
@@ -208,6 +209,9 @@ impl Setting {
 
 /// The key of the `maintenance` setting.
 pub const MAINTENANCE: &str = "maintenance";
+
+/// The key of the operator's mapping of a scorer's session settings.
+pub const SCORER: &str = "scorer";
 
 /// The key of the `setup` mapping, and `maintenance`'s other name: a run's
 /// record may name `maintenance` so.
@@ -482,6 +486,64 @@ impl SessionSettings {
     }
 }
 
+/// The session settings of the operator's `scorer` mapping, each `None`
+/// where it leaves the setting out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScorerSettings {
+    pub settings: Partial,
+    pub session_env: Option<SetEnv>,
+    pub session_pass_env: Option<PassEnv>,
+}
+
+/// What a worker's sessions run with, and where each setting came from.
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    pub model: Sourced<Model>,
+    pub effort: Sourced<Effort>,
+    pub session_timeout: Sourced<Duration>,
+    pub timeout_setting: TimeoutSetting,
+    pub maintenance: Sourced<Maintenance>,
+    /// The variables of Linewright's environment that the session is
+    /// given, and the values set in it.
+    pub session_env: SessionEnv,
+    pub env_layers: EnvLayers,
+}
+
+impl Resolved {
+    /// Where each setting came from.
+    pub fn sources(&self) -> BTreeMap<Setting, Layer> {
+        BTreeMap::from([
+            (Setting::MODEL, self.model.layer),
+            (Setting::EFFORT, self.effort.layer),
+            (Setting::SESSION_TIMEOUT, self.session_timeout.layer),
+            (Setting::Maintenance, self.maintenance.layer),
+            (Setting::SESSION_ENV, self.env_layers.set),
+            (Setting::SESSION_PASS_ENV, self.env_layers.pass),
+        ])
+    }
+
+    /// These as a session takes them, given `environment`, what
+    /// [`SessionEnv::split`] gives of Linewright's environment by
+    /// `session_env`.
+    pub fn settings(self, environment: Arc<Given>) -> SessionSettings {
+        SessionSettings {
+            model: self.model,
+            effort: self.effort,
+            session_timeout: self.session_timeout,
+            timeout_setting: self.timeout_setting,
+            maintenance: self.maintenance,
+            environment,
+            env_layers: self.env_layers,
+        }
+    }
+}
+
+/// A wrong value of the repository's `session-env` or `session-pass-env`
+/// beside the operator's.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct SettingProblem(pub String);
+
 /// One layer's settings for a run.
 #[derive(Clone, Copy)]
 struct Rung<'a> {
@@ -560,38 +622,177 @@ impl SessionWork {
             Rung::new(&repo.top, Layer::Repository, TimeoutSetting::Pipeline),
             Rung::new(&self.layers.file, Layer::Operator, TimeoutSetting::Pipeline),
         ];
-        let model = first(&ladder, |partial| partial.model.clone()).map_or_else(
-            || Sourced::new(self.model.clone(), Layer::Operator),
-            |(model, rung)| Sourced::new(model, rung.layer),
-        );
-        let effort = first(&ladder, |partial| partial.effort).map_or(
-            Sourced::new(Effort::Medium, Layer::Linewright),
-            |(effort, rung)| Sourced::new(effort, rung.layer),
-        );
-        let (session_timeout, timeout_setting) =
-            match first(&ladder, |partial| partial.session_timeout) {
-                Some((timeout, rung)) => (Sourced::new(timeout, rung.layer), rung.timeout_setting),
-                None => (
-                    Sourced::new(SESSION_TIMEOUT, Layer::Linewright),
-                    TimeoutSetting::Pipeline,
-                ),
-            };
-        let maintenance = [
+        self.resolve(&ladder, repo, SessionEnv::default(), self.layers.env_layers)
+            .settings(environments.pipeline.clone())
+    }
+
+    /// `maintenance`, from the first among the flags and environment, the
+    /// repository's file, the operator's file, and the default.
+    fn maintenance(&self, repo: &RepoSettings) -> Sourced<Maintenance> {
+        [
             (&self.layers.pipeline_flags_and_env, Layer::Operator),
             (&repo.pipeline, Layer::Repository),
             (&self.layers.pipeline_file, Layer::Operator),
         ]
         .into_iter()
         .find_map(|(pipeline, layer)| Some(Sourced::new(pipeline.maintenance.clone()?, layer)))
-        .unwrap_or(Sourced::new(Maintenance::Empty, Layer::Linewright));
-        SessionSettings {
+        .unwrap_or(Sourced::new(Maintenance::Empty, Layer::Linewright))
+    }
+
+    /// What the sessions of the worker that gives `worker` run with, and
+    /// where each setting came from, where `repo` is the repository's
+    /// `config.yaml`, `operator_env` the operator's `session-env` and
+    /// `session-pass-env`, and `configuration` a trial's configuration.
+    ///
+    /// `model`, `effort` and `session-timeout` take the first value set
+    /// among: the configuration, the worker, the flags and environment,
+    /// the repository's file, the operator's file and the default.
+    /// `maintenance` is the whole pipeline's, as [`SessionWork::for_session`]
+    /// takes it. The repository's `session-env` and `session-pass-env` are
+    /// the worker's, or else `config.yaml`'s: the session is given the
+    /// variables that the repository's `session-pass-env` names, and the
+    /// values of the operator's `session-env` and of the repository's.
+    ///
+    /// # Errors
+    ///
+    /// The first wrong value of the repository's `session-env` and
+    /// `session-pass-env` beside the operator's.
+    pub fn for_worker(
+        &self,
+        worker: &WorkerSettings,
+        repo: &RepoSettings,
+        operator_env: &SessionEnv,
+        configuration: Option<&Partial>,
+    ) -> Result<Resolved, SettingProblem> {
+        let none = Partial::default();
+        let ladder = [
+            Rung::new(
+                configuration.unwrap_or(&none),
+                Layer::Configuration,
+                TimeoutSetting::Configuration,
+            ),
+            Rung::new(&worker.settings, Layer::Worker, TimeoutSetting::Pipeline),
+            Rung::new(
+                &self.layers.flags_and_env,
+                Layer::Operator,
+                TimeoutSetting::Pipeline,
+            ),
+            Rung::new(&repo.top, Layer::Repository, TimeoutSetting::Pipeline),
+            Rung::new(&self.layers.file, Layer::Operator, TimeoutSetting::Pipeline),
+        ];
+        let given_by = |by_worker: bool, by_repository: bool| {
+            if by_worker {
+                Some(Layer::Worker)
+            } else if by_repository {
+                Some(Layer::Repository)
+            } else {
+                None
+            }
+        };
+        let set = worker.session_env.as_ref().or(repo.session_env.as_ref());
+        let pass = worker
+            .session_pass_env
+            .as_ref()
+            .or(repo.session_pass_env.as_ref());
+        let env_layers = EnvLayers {
+            set: given_by(worker.session_env.is_some(), repo.session_env.is_some())
+                .unwrap_or(self.layers.env_layers.set),
+            pass: given_by(
+                worker.session_pass_env.is_some(),
+                repo.session_pass_env.is_some(),
+            )
+            .unwrap_or(Layer::Linewright),
+        };
+        let session_env = operator_env
+            .with_repository(set, pass)
+            .map_err(SettingProblem)?;
+        Ok(self.resolve(&ladder, repo, session_env, env_layers))
+    }
+
+    /// What a scorer's session runs with, and where each setting came
+    /// from, where `scorer` is the operator's `scorer` mapping, `repo` the
+    /// repository's `config.yaml` and `operator_env` the operator's
+    /// `session-env` and `session-pass-env`.
+    ///
+    /// `model`, `effort` and `session-timeout` take the first value set
+    /// among: the `scorer` mapping, the flags and environment, the
+    /// repository's file, the operator's file and the default.
+    /// `maintenance` is the whole pipeline's. The session is given the
+    /// variables that the operator's `session-pass-env` or the mapping's
+    /// names, and the values of the operator's `session-env` and of the
+    /// mapping's, the mapping's where both set a name.
+    pub fn for_scorer(
+        &self,
+        scorer: &ScorerSettings,
+        repo: &RepoSettings,
+        operator_env: &SessionEnv,
+    ) -> Resolved {
+        let ladder = [
+            Rung::new(&scorer.settings, Layer::Operator, TimeoutSetting::Pipeline),
+            Rung::new(
+                &self.layers.flags_and_env,
+                Layer::Operator,
+                TimeoutSetting::Pipeline,
+            ),
+            Rung::new(&repo.top, Layer::Repository, TimeoutSetting::Pipeline),
+            Rung::new(&self.layers.file, Layer::Operator, TimeoutSetting::Pipeline),
+        ];
+        let own = SessionEnv::new(
+            scorer.session_pass_env.clone().unwrap_or_default(),
+            scorer.session_env.clone().unwrap_or_default(),
+        );
+        let operator_if_given = |given: bool, otherwise: Layer| {
+            if given { Layer::Operator } else { otherwise }
+        };
+        self.resolve(
+            &ladder,
+            repo,
+            operator_env.and(&own),
+            EnvLayers {
+                set: operator_if_given(scorer.session_env.is_some(), self.layers.env_layers.set),
+                pass: operator_if_given(
+                    scorer.session_pass_env.is_some(),
+                    self.layers.env_layers.pass,
+                ),
+            },
+        )
+    }
+
+    /// Each of `model`, `effort` and `session-timeout` from the first rung
+    /// of `ladder` that sets it, else its default, with the whole
+    /// pipeline's `maintenance`, and `session_env` and `env_layers` as
+    /// given.
+    fn resolve(
+        &self,
+        ladder: &[Rung<'_>],
+        repo: &RepoSettings,
+        session_env: SessionEnv,
+        env_layers: EnvLayers,
+    ) -> Resolved {
+        let model = first(ladder, |partial| partial.model.clone()).map_or_else(
+            || Sourced::new(self.model.clone(), Layer::Operator),
+            |(model, rung)| Sourced::new(model, rung.layer),
+        );
+        let effort = first(ladder, |partial| partial.effort).map_or(
+            Sourced::new(Effort::Medium, Layer::Linewright),
+            |(effort, rung)| Sourced::new(effort, rung.layer),
+        );
+        let (session_timeout, timeout_setting) =
+            match first(ladder, |partial| partial.session_timeout) {
+                Some((timeout, rung)) => (Sourced::new(timeout, rung.layer), rung.timeout_setting),
+                None => (
+                    Sourced::new(SESSION_TIMEOUT, Layer::Linewright),
+                    TimeoutSetting::Pipeline,
+                ),
+            };
+        Resolved {
             model,
             effort,
             session_timeout,
             timeout_setting,
-            maintenance,
-            environment: environments.pipeline.clone(),
-            env_layers: self.layers.env_layers,
+            maintenance: self.maintenance(repo),
+            session_env,
+            env_layers,
         }
     }
 
