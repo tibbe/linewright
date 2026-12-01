@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A spec change's design",
+  "oneOf": [
+    {
+      "description": "The work is cut into issues.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "cut"
+        },
+        "issues": {
+          "description": "The issues that bring the code in step with the spec, in the order to build them.",
+          "minItems": 1
+        },
+        "comment": {
+          "description": "The design, and the issues in order, with why they are cut that way."
+        }
+      },
+      "required": [
+        "outcome",
+        "issues",
+        "comment"
+      ]
+    },
+    {
+      "description": "The code already does what the spec says.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "nothing-to-build"
+        },
+        "comment": {
+          "description": "Why there is nothing to build."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    }
+  ]
+}
