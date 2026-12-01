@@ -10,8 +10,8 @@ use linewright_core::clock::Clock;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
 use linewright_core::harness::{
-    GhReach, Harness, HarnessSettings, Program, Reported, SessionError, SessionSpec, Turn,
-    UsageLimit, Variables,
+    GhReach, Harness, HarnessSettings, Program, Reported, SessionError, SessionRef, SessionSpec,
+    Turn, UsageLimit, Variables,
 };
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{GH_CONFIG_DIR, Given, TEMPORARY_DIRECTORY};
@@ -195,6 +195,8 @@ struct ResultEvent {
     startup_failure_reason: Option<String>,
     #[serde(default)]
     errors: serde_json::Value,
+    #[serde(default)]
+    structured_output: Option<serde_json::Value>,
 }
 
 /// What a turn's last `result` says of how it ended.
@@ -202,6 +204,7 @@ struct ResultEvent {
 enum Said {
     Finished {
         message: String,
+        result: Option<serde_json::Value>,
     },
     /// Any `startup_failure_reason`, known or not:
     /// <https://code.claude.com/docs/en/env-vars>.
@@ -240,8 +243,12 @@ impl From<ResultEvent> for Said {
             ResultEvent {
                 is_error: false,
                 result: Some(message),
+                structured_output,
                 ..
-            } => Said::Finished { message },
+            } => Said::Finished {
+                message,
+                result: structured_output,
+            },
             event if api_failed => Said::ApiFailed {
                 said: event.result.unwrap_or(event.subtype),
             },
@@ -304,11 +311,12 @@ fn classify(end: TurnEnd, session: String, log_tail: String) -> Result<Turn, Ses
         .as_ref()
         .is_ok_and(std::process::ExitStatus::success);
     match end.said {
-        Some(Said::Finished { message })
+        Some(Said::Finished { message, result })
             if exited_cleanly && matches!(end.transcript, Kept::Holds | Kept::NothingToCheck) =>
         {
             Ok(Turn {
                 session,
+                result,
                 message,
                 log_tail,
             })
@@ -697,32 +705,156 @@ fn escape_glob(path: &str) -> String {
         .collect()
 }
 
+/// The session a turn is of.
 #[derive(Clone, Copy)]
 enum Session<'a> {
+    /// A new session of the ID.
     Start(&'a str),
+    /// The session of the ID, which the harness keeps.
     Resume(&'a str),
+    /// A new session of the ID `into`, going on from the transcript `from`.
+    Fork { from: &'a Path, into: &'a str },
 }
 
 impl<'a> Session<'a> {
     fn id(self) -> &'a str {
         match self {
-            Session::Start(id) | Session::Resume(id) => id,
+            Session::Start(id) | Session::Resume(id) | Session::Fork { into: id, .. } => id,
         }
     }
 
     fn started_by(self) -> StartedBy {
         match self {
             Session::Start(_) => StartedBy::Brief,
-            Session::Resume(_) => StartedBy::FollowUp,
+            Session::Resume(_) | Session::Fork { .. } => StartedBy::FollowUp,
         }
     }
 
-    fn args(self) -> [&'a str; 2] {
+    /// Claude Code resumes a session by its ID from any directory, and by
+    /// its transcript's path; a new session of a fixed ID from a resumed one
+    /// needs `--fork-session`: <https://code.claude.com/docs/en/cli-reference>.
+    fn args(self) -> Vec<&'a OsStr> {
         match self {
-            Session::Start(id) => ["--session-id", id],
-            Session::Resume(id) => ["--resume", id],
+            Session::Start(id) => vec!["--session-id".as_ref(), id.as_ref()],
+            Session::Resume(id) => vec!["--resume".as_ref(), id.as_ref()],
+            Session::Fork { from, into } => vec![
+                "--resume".as_ref(),
+                from.as_os_str(),
+                "--fork-session".as_ref(),
+                "--session-id".as_ref(),
+                into.as_ref(),
+            ],
         }
     }
+}
+
+/// The schema Claude Code is handed for `schema`. The API takes a tool's
+/// input schema only as an object with no `oneOf`, `allOf` or `anyOf` at its
+/// top level, and Claude Code's structured result is such a tool's input:
+/// <https://docs.claude.com/en/docs/agents-and-tools/tool-use/implement-tool-use>.
+/// So a schema of shapes under a top-level `oneOf` is handed over as one
+/// object: its `outcome` any of the shapes' outcomes, each other property
+/// any of the definitions that the schema and its shapes give it, and only
+/// `outcome` and what the schema itself requires required. Any other
+/// schema is handed over as it is.
+fn handed_over(schema: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Map, Value};
+    let Some(shapes) = schema.get("oneOf").and_then(Value::as_array) else {
+        return schema.clone();
+    };
+    let mut outcomes: Vec<Value> = Vec::new();
+    let mut definitions: Vec<(String, Vec<Value>)> = Vec::new();
+    let own = properties_of(schema, schema, &mut Vec::new());
+    let of_shapes = shapes
+        .iter()
+        .flat_map(|shape| properties_of(schema, shape, &mut Vec::new()));
+    for (name, definition) in own.into_iter().chain(of_shapes) {
+        if name == "outcome" {
+            let named = definition
+                .get("const")
+                .cloned()
+                .into_iter()
+                .chain(definition["enum"].as_array().into_iter().flatten().cloned());
+            for outcome in named {
+                if !outcomes.contains(&outcome) {
+                    outcomes.push(outcome);
+                }
+            }
+            continue;
+        }
+        match definitions.iter_mut().find(|(seen, _)| *seen == name) {
+            Some((_, seen)) if seen.contains(&definition) => {}
+            Some((_, seen)) => seen.push(definition),
+            None => definitions.push((name, vec![definition])),
+        }
+    }
+    let mut properties = Map::new();
+    properties.insert("outcome".into(), serde_json::json!({ "enum": outcomes }));
+    for (name, mut seen) in definitions {
+        let definition = if seen.len() == 1 {
+            seen.remove(0)
+        } else {
+            serde_json::json!({ "anyOf": seen })
+        };
+        properties.insert(name, definition);
+    }
+    let mut required = vec![Value::from("outcome")];
+    for name in schema["required"].as_array().into_iter().flatten() {
+        if !required.contains(name) {
+            required.push(name.clone());
+        }
+    }
+    let mut handed: Map<String, Value> = schema
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| key.as_str() != "oneOf")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    handed.insert("type".into(), "object".into());
+    handed.insert("properties".into(), Value::Object(properties));
+    handed.insert("required".into(), Value::Array(required));
+    Value::Object(handed)
+}
+
+/// The properties `part`, a part of `schema`, defines, in order: its own and
+/// those of each part of its `allOf`, through local `$ref`s, each followed
+/// once, `followed` holding those followed so far.
+fn properties_of<'a>(
+    schema: &'a serde_json::Value,
+    part: &'a serde_json::Value,
+    followed: &mut Vec<&'a str>,
+) -> Vec<(String, serde_json::Value)> {
+    let mut part = part;
+    if let Some(reference) = part.get("$ref").and_then(serde_json::Value::as_str) {
+        if followed.contains(&reference) {
+            return Vec::new();
+        }
+        followed.push(reference);
+        if let Some(target) = reference
+            .strip_prefix('#')
+            .and_then(|pointer| schema.pointer(pointer))
+        {
+            part = target;
+        }
+    }
+    let own: Vec<_> = part
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(name, definition)| (name.clone(), definition.clone()))
+        .collect();
+    let mut properties = own;
+    for inner in part
+        .get("allOf")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        properties.extend(properties_of(schema, inner, followed));
+    }
+    properties
 }
 
 const TAIL_LINES: usize = 30;
@@ -799,6 +931,8 @@ impl ClaudeCode {
             ])
             .args(isolation_args(&clone, &spec.model, spec.effort))
             .args(session.args())
+            .arg("--json-schema")
+            .arg(handed_over(&spec.result_schema).to_string())
             .current_dir(&spec.dir)
             .env_clear()
             .envs(environment.iter().map(|(name, value)| (name, value)))
@@ -1056,18 +1190,28 @@ impl Harness for ClaudeCode {
     }
 
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError> {
-        let session = uuid::Uuid::new_v4().to_string();
-        self.turn(spec, Session::Start(&session), &spec.prompt)
+        self.turn(spec, Session::Start(&spec.session), &spec.prompt)
             .await
     }
 
     async fn resume(
         &self,
         spec: &SessionSpec,
-        session: &str,
+        from: &SessionRef,
         prompt: &str,
     ) -> Result<Turn, SessionError> {
-        self.turn(spec, Session::Resume(session), prompt).await
+        let session = match from {
+            SessionRef::Id(id) => Session::Resume(id),
+            SessionRef::Record(transcript) => {
+                let copy = std::path::absolute(transcript).unwrap_or_else(|_| transcript.clone());
+                let session = Session::Fork {
+                    from: &copy,
+                    into: &spec.session,
+                };
+                return self.turn(spec, session, prompt).await;
+            }
+        };
+        self.turn(spec, session, prompt).await
     }
 }
 
@@ -1100,6 +1244,7 @@ mod tests {
     fn finished() -> Said {
         Said::Finished {
             message: "Done.".into(),
+            result: None,
         }
     }
 

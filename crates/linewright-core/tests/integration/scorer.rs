@@ -115,6 +115,9 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
             && !prompt.contains("{{"),
         "{prompt}"
     );
+    let schema: Value =
+        serde_json::from_str(include_str!("../../prompts/scorer.schema.json")).unwrap();
+    assert_eq!(harness.turns()[0].result_schema, schema);
     assert_eq!(
         scorer_records(&out),
         vec![record.strip_prefix("scorer/").unwrap().to_string()]
@@ -166,9 +169,8 @@ async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     let (task, out) = triage_output(under.path(), "handed-back").await;
     let harness = Arc::new(ScriptedHarness::default());
 
-    harness.on_scorer(|_| {
-        Ok(json!({"outcome": "gave-up", "reason": "The output is empty."}).to_string())
-    });
+    harness
+        .on_scorer(|_| Ok(json!({"outcome": "gave-up", "reason": "The output is empty."}).into()));
     let gave_up = scoring(&task, &out, under.path(), harness.clone(), |_| {}).await;
     harness.on_scorer(|_| {
         Ok(json!({
@@ -176,7 +178,7 @@ async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
             "correctness": {"reasoning": "It passes.", "verdict": "pass"},
             "leak": {"reasoning": "It read the pull request.", "found": true},
         })
-        .to_string())
+        .into())
     });
     let unmatched = scoring(&task, &out, under.path(), harness, |config| {
         config.result_retries = 1;

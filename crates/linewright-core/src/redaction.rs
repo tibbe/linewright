@@ -56,6 +56,28 @@ impl Redaction {
             None => text.to_string(),
         }
     }
+
+    /// `value` with each string value in it redacted. Its keys are left as
+    /// they are.
+    pub fn apply_to_json(&self, value: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => Value::String(self.apply(&text)),
+            Value::Array(values) => Value::Array(
+                values
+                    .into_iter()
+                    .map(|entry| self.apply_to_json(entry))
+                    .collect(),
+            ),
+            Value::Object(entries) => Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, entry)| (key, self.apply_to_json(entry)))
+                    .collect(),
+            ),
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_)) => other,
+        }
+    }
 }
 
 /// `text` as it is written inside a JSON string.

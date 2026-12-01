@@ -6,8 +6,10 @@ use std::time::Duration;
 use linewright_claude::ClaudeCode;
 use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::domain::Timestamp;
+use linewright_core::fake_claude::scenario;
 use linewright_core::harness::{
-    GhReach, Harness, HarnessSettings, Purpose, Reported, Reporter, SessionError, SessionSpec, Turn,
+    GhReach, Harness, HarnessSettings, Purpose, Reported, Reporter, SessionError, SessionRef,
+    SessionSpec, Turn,
 };
 use linewright_core::redaction::Redaction;
 use linewright_core::session_env::{Given, PassEnv, SessionEnv, SetEnv};
@@ -114,12 +116,28 @@ fn instruction_excludes(args: &[String]) -> globset::GlobSet {
     excludes.build().unwrap()
 }
 
+/// The ID a session started from [`scorer_session`] has.
+const SESSION: &str = "5a1e7c3d-0b2f-4e6a-9c8d-7f1e2d3c4b5a";
+
+/// A result schema of an object with a `summary`, as Claude Code's
+/// documentation gives one:
+/// <https://code.claude.com/docs/en/headless#get-structured-output>.
+fn object_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"summary": {"type": "string"}},
+        "required": ["summary"],
+    })
+}
+
 fn scorer_session(dir: &Path) -> SessionSpec {
     for sub in ["repo", "tmp"] {
         std::fs::create_dir(dir.join(sub)).unwrap();
     }
     SessionSpec {
         purpose: Purpose::Scorer,
+        session: SESSION.into(),
+        result_schema: Arc::new(object_schema()),
         dir: dir.join("repo"),
         scratch: dir.join("tmp"),
         record: dir.to_path_buf(),
@@ -683,7 +701,11 @@ async fn every_turn_of_a_session_has_its_scratch_directory_as_its_temporary_dire
 
     let turn = harness.start(&spec).await.unwrap();
     harness
-        .resume(&spec, &turn.session, "Answer again.")
+        .resume(
+            &spec,
+            &SessionRef::Id(turn.session.clone()),
+            "Answer again.",
+        )
         .await
         .unwrap();
 
@@ -702,7 +724,11 @@ async fn no_turn_of_a_session_is_given_a_plugin_of_linewrights() {
 
     let turn = harness.start(&spec).await.unwrap();
     harness
-        .resume(&spec, &turn.session, "Answer again.")
+        .resume(
+            &spec,
+            &SessionRef::Id(turn.session.clone()),
+            "Answer again.",
+        )
         .await
         .unwrap();
 
@@ -723,7 +749,11 @@ async fn every_turn_reads_only_the_repositorys_configuration_and_keeps_no_memory
 
     let turn = harness.start(&spec).await.unwrap();
     harness
-        .resume(&spec, &turn.session, "Your answer did not parse.")
+        .resume(
+            &spec,
+            &SessionRef::Id(turn.session.clone()),
+            "Your answer did not parse.",
+        )
         .await
         .unwrap();
 
@@ -775,7 +805,11 @@ async fn a_sessions_model_and_effort_win_over_its_environment_and_the_harnesss_s
 
     let turn = harness.start(&session).await.unwrap();
     harness
-        .resume(&session, &turn.session, "Answer again.")
+        .resume(
+            &session,
+            &SessionRef::Id(turn.session.clone()),
+            "Answer again.",
+        )
         .await
         .unwrap();
 
@@ -1008,7 +1042,11 @@ async fn a_resumed_turn_refused_for_the_usage_limit_names_the_resumed_session() 
     let harness = harness_streaming(dir.path(), &refused_for_the_usage_limit(&rejected()));
 
     let error = harness
-        .resume(&scorer_session(dir.path()), "c0ffee", "Go on.")
+        .resume(
+            &scorer_session(dir.path()),
+            &SessionRef::Id("c0ffee".into()),
+            "Go on.",
+        )
         .await
         .unwrap_err();
 
@@ -1335,7 +1373,11 @@ async fn each_turns_output_is_kept_marked_as_the_brief_or_a_follow_up_started_it
 
     let turn = harness.start(&spec).await.unwrap();
     harness
-        .resume(&spec, &turn.session, "Answer again.")
+        .resume(
+            &spec,
+            &SessionRef::Id(turn.session.clone()),
+            "Answer again.",
+        )
         .await
         .unwrap();
 
@@ -1379,7 +1421,11 @@ async fn each_turn_starts_when_the_harnesss_clock_says() {
     let turn = harness.start(&spec).await.unwrap();
     clock.advance(chrono::TimeDelta::minutes(5));
     harness
-        .resume(&spec, &turn.session, "Answer again.")
+        .resume(
+            &spec,
+            &SessionRef::Id(turn.session.clone()),
+            "Answer again.",
+        )
         .await
         .unwrap();
 
@@ -1483,6 +1529,21 @@ async fn a_secret_a_session_prints_is_kept_and_answered_redacted() {
             "{file}: {kept}"
         );
     }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_secret_in_a_structured_result_is_answered_redacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_printing_a_secret(
+        dir.path(),
+        Some(structured(
+            json!({"summary": format!("It is {CREDENTIAL}.")}),
+        )),
+    );
+
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.result, Some(json!({"summary": "It is [redacted]."})));
 }
 
 #[test_log::test(tokio::test)]
@@ -2007,5 +2068,282 @@ async fn a_turn_that_went_on_past_a_refusal_and_then_failed_is_not_refused() {
     assert!(
         matches!(error, SessionError::Infrastructure(_)),
         "{error:?}"
+    );
+}
+
+/// The turns the fake `claude` in `dir` logged, in order.
+fn logged_turns(dir: &Path) -> Vec<LoggedTurn> {
+    std::fs::read_to_string(dir.join("turns.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The `result` event recorded from Claude Code, of a turn that ended with
+/// the structured result `result`, as its documentation gives one:
+/// <https://code.claude.com/docs/en/headless#get-structured-output>.
+fn structured(result: Value) -> Value {
+    let mut event = recorded_result();
+    event["structured_output"] = result;
+    event
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_starts_under_its_id_given_its_schema_and_returns_its_structured_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_streaming(dir.path(), &[structured(json!({"summary": "Fixed."}))]);
+
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.session, SESSION);
+    assert_eq!(turn.result, Some(json!({"summary": "Fixed."})));
+    let args = &turn_args(dir.path())[0];
+    assert_eq!(flag_value(args, "--session-id"), Some(SESSION));
+    let given =
+        flag_value(args, "--json-schema").map(|s| serde_json::from_str::<Value>(s).unwrap());
+    assert_eq!(given, Some(object_schema()));
+}
+
+/// A schema of a note and two shapes under `oneOf`, one with an `outcome`
+/// const, the other with an `outcome` enum and a part under `allOf` that
+/// refers back to it.
+fn shapes_schema() -> Value {
+    json!({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "A result",
+        "properties": {"note": {"type": "string"}},
+        "required": ["note"],
+        "oneOf": [
+            {
+                "type": "object",
+                "properties": {
+                    "outcome": {"const": "done"},
+                    "summary": {"description": "What was done.", "type": "string"},
+                },
+                "required": ["outcome", "summary"],
+                "additionalProperties": false,
+            },
+            {
+                "$ref": "#/definitions/gave-up",
+            },
+        ],
+        "definitions": {
+            "gave-up": {
+                "type": "object",
+                "properties": {
+                    "outcome": {"enum": ["gave-up", "blocked"]},
+                    "summary": {"type": "string", "maxLength": 80},
+                    "reason": {"type": "string"},
+                },
+                "required": ["outcome", "reason"],
+                "allOf": [{"$ref": "#/definitions/reasoned"}],
+            },
+            "reasoned": {
+                "properties": {"reasoning": {"type": "string"}},
+                "allOf": [{"$ref": "#/definitions/gave-up"}],
+            },
+        },
+    })
+}
+
+#[test_log::test(tokio::test)]
+async fn a_schema_of_shapes_is_handed_over_as_one_object_of_every_outcome_and_property() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_done(dir.path());
+    let mut spec = scorer_session(dir.path());
+    spec.result_schema = Arc::new(shapes_schema());
+
+    harness.start(&spec).await.unwrap();
+
+    assert_eq!(
+        logged_turns(dir.path())[0].schema,
+        Some(json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "A result",
+            "type": "object",
+            "properties": {
+                "outcome": {"enum": ["done", "gave-up", "blocked"]},
+                "note": {"type": "string"},
+                "summary": {"anyOf": [
+                    {"description": "What was done.", "type": "string"},
+                    {"type": "string", "maxLength": 80},
+                ]},
+                "reason": {"type": "string"},
+                "reasoning": {"type": "string"},
+            },
+            "required": ["outcome", "note"],
+            "definitions": shapes_schema()["definitions"],
+        }))
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_that_ends_without_a_structured_result_returns_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_done(dir.path());
+
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.result, None);
+    assert_eq!(turn.message, "Done.");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_whose_agent_never_gave_a_result_that_matched_ends_with_the_harnesss_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_streaming(
+        dir.path(),
+        &with_result_changed(|result| {
+            result["subtype"] = json!("error_max_structured_output_retries");
+            result["is_error"] = json!(true);
+            result.as_object_mut().unwrap().remove("result");
+        }),
+    );
+
+    let error = harness
+        .start(&scorer_session(dir.path()))
+        .await
+        .unwrap_err();
+
+    let SessionError::Errored { kind, .. } = error else {
+        panic!("expected the harness's error, got {error:?}");
+    };
+    assert_eq!(kind, "error_max_structured_output_retries");
+}
+
+/// A Claude Code in `dir` whose turns in the stage `STAGE_VARIABLE` names
+/// answer as `stages` gives, keeping their transcripts under `config`.
+fn harness_by_stage(dir: &Path, config: &Path, stages: &[(&str, Value)]) -> ClaudeCode {
+    let projects = config.join("projects/repo");
+    let scenario = Scenario {
+        stages: stages
+            .iter()
+            .map(|(stage, result)| {
+                let turn = vec![
+                    Step::Log { dir: dir.into() },
+                    Step::Keep {
+                        projects: projects.clone(),
+                        entry: json!({"type": "said"}),
+                    },
+                    Step::Answer {
+                        structured_output: result.clone(),
+                    },
+                ];
+                ((*stage).to_string(), turn)
+            })
+            .collect(),
+        ..Scenario::default()
+    };
+    claude_code(&fake_claude_running(dir, &scenario))
+}
+
+/// The session of the stage `stage`, working in `dir/work`, its
+/// transcripts kept under `config`.
+fn stage_session(dir: &Path, config: &Path, stage: &str) -> SessionSpec {
+    let mut session = scorer_session(dir);
+    session.purpose = Purpose::Stage(stage.into());
+    let set = SetEnv::new(
+        [
+            ("CLAUDE_CONFIG_DIR", config.to_str().unwrap()),
+            (scenario::STAGE_VARIABLE, stage),
+        ]
+        .map(|(name, value)| (name.to_string(), value.to_string())),
+        &linewright_claude::PROGRAM.variables,
+    )
+    .unwrap();
+    session.environment = Arc::new(
+        SessionEnv::new(PassEnv::new([]).unwrap(), set)
+            .split([], &[])
+            .given,
+    );
+    session
+}
+
+#[test_log::test(tokio::test)]
+async fn a_resumed_turn_from_another_directory_is_given_its_own_schema_and_returns_its_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, later) = (dir.path().join("first"), dir.path().join("later"));
+    for at in [&first, &later] {
+        std::fs::create_dir(at).unwrap();
+    }
+    let config = dir.path().join("config");
+    let harness = harness_by_stage(
+        dir.path(),
+        &config,
+        &[
+            ("design", json!({"summary": "Designed."})),
+            ("implement", json!({"outcome": "done", "summary": "Built."})),
+        ],
+    );
+    let design = stage_session(&first, &config, "design");
+    let mut implement = stage_session(&later, &config, "implement");
+    implement.session = "9b2c4d6e-1f3a-4b5c-8d7e-6f5a4b3c2d1e".into();
+    implement.result_schema = Arc::new(shapes_schema());
+
+    let designed = harness.start(&design).await.unwrap();
+    let implemented = harness
+        .resume(
+            &implement,
+            &SessionRef::Id(designed.session.clone()),
+            "Build it.",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(implemented.session, SESSION);
+    assert_eq!(
+        implemented.result,
+        Some(json!({"outcome": "done", "summary": "Built."}))
+    );
+    let args = &turn_args(dir.path())[1];
+    assert_eq!(flag_value(args, "--resume"), Some(SESSION));
+    assert_eq!(flag_value(args, "--session-id"), None);
+    let turns = logged_turns(dir.path());
+    assert_eq!(
+        turns[1].dir,
+        std::fs::canonicalize(later.join("repo")).unwrap()
+    );
+    assert_eq!(turns[1].prompt, "Build it.");
+    let given = turns[1].schema.as_ref().unwrap();
+    assert_eq!(
+        given["properties"]["outcome"],
+        json!({"enum": ["done", "gave-up", "blocked"]})
+    );
+    assert_eq!(
+        std::fs::read_to_string(later.join("transcript.jsonl")).unwrap(),
+        "{\"type\":\"said\"}\n{\"type\":\"said\"}\n",
+        "the session's transcript, both turns, kept with the later turn"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_turn_goes_on_from_a_copied_record_in_a_session_of_the_specs_own_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let copied = dir.path().join("copied.jsonl");
+    std::fs::write(&copied, "{\"type\":\"user\"}\n").unwrap();
+    let harness = harness_by_stage(
+        dir.path(),
+        &config,
+        &[("review", json!({"summary": "Reviewed."}))],
+    );
+    let spec = stage_session(dir.path(), &config, "review");
+
+    let turn = harness
+        .resume(&spec, &SessionRef::Record(copied.clone()), "Review it.")
+        .await
+        .unwrap();
+
+    assert_eq!(turn.session, SESSION);
+    assert_eq!(turn.result, Some(json!({"summary": "Reviewed."})));
+    let args = &turn_args(dir.path())[0];
+    assert_eq!(flag_value(args, "--resume"), copied.to_str());
+    assert!(args.iter().any(|arg| arg == "--fork-session"), "{args:?}");
+    assert_eq!(flag_value(args, "--session-id"), Some(SESSION));
+    assert_eq!(
+        std::fs::read_to_string(&copied).unwrap(),
+        "{\"type\":\"user\"}\n",
+        "the copy left as it was"
     );
 }

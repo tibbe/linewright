@@ -8,18 +8,18 @@ use crate::benchmarks::{BenchmarkRunId, BenchmarkRunRecord, BenchmarkRuns, Bench
 use crate::factory::Factory;
 use crate::name::Name;
 use crate::task::{self, BenchmarkChoice, Criteria};
-use crate::testing::{REPO, Serving, World, at, runs_in};
+use crate::testing::{Answer, REPO, Serving, World, at, runs_in};
 use crate::trial::Configuration;
 use crate::webhook::Pending;
 
-/// A scorer's result: a pass, and no leak.
-pub fn passes() -> String {
+/// A scorer's structured result: a pass, and no leak.
+pub fn passes() -> Answer {
     json!({
         "outcome": "judged",
         "correctness": {"reasoning": "It triaged the issue.", "verdict": "pass"},
         "leak": {"reasoning": "I read every transcript.", "found": false, "calls": []},
     })
-    .to_string()
+    .into()
 }
 
 /// A world whose factory runs `max_trials` trials and scorers at once,

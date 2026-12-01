@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::clock::Clock;
 use crate::cost::TurnSpend;
@@ -15,10 +16,12 @@ use crate::trial::GhConfigDir;
 use crate::usage_limit::Waits;
 use crate::work_settings::{Effort, Model};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
     /// The scorer of a trial.
     Scorer,
+    /// The agent stage of a run named so.
+    Stage(String),
 }
 
 /// How a session's `gh` reaches GitHub.
@@ -43,6 +46,14 @@ impl GhReach {
 #[derive(Clone, Debug)]
 pub struct SessionSpec {
     pub purpose: Purpose,
+    /// The ID of the session that a turn starts, or forks a copied record
+    /// into, fixed before the turn runs.
+    pub session: String,
+    /// The schema of the result each turn ends with: a JSON Schema
+    /// (draft-07) whose every reference is local, of an object, or of
+    /// objects under a top-level `oneOf`, each giving its `outcome` as a
+    /// `const` or an `enum`.
+    pub result_schema: Arc<Value>,
     pub dir: PathBuf,
     /// The temporary directory for every turn: sessions running at once never
     /// share one.
@@ -123,6 +134,8 @@ impl std::fmt::Debug for Reporter {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
     pub session: String,
+    /// The structured result the turn ended with, if the harness gave one.
+    pub result: Option<Value>,
     pub message: String,
     pub log_tail: String,
 }
@@ -132,10 +145,23 @@ impl Turn {
     pub fn redacted(self, redaction: &Redaction) -> Turn {
         Turn {
             session: self.session,
+            result: self.result.map(|result| redaction.apply_to_json(result)),
             message: redaction.apply(&self.message),
             log_tail: redaction.apply(&self.log_tail),
         }
     }
+}
+
+/// The session a turn goes on in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionRef {
+    /// The session of this ID, kept by the harness, whatever directory it
+    /// worked in.
+    Id(String),
+    /// A copy of a session's transcript, as a session's record keeps it: the
+    /// turn goes on from it in a new session, of the spec's ID, and leaves
+    /// the copy and the session it was copied from as they are.
+    Record(PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,7 +185,7 @@ impl UsageLimit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextTurn {
     Start,
-    Resume { session: String, prompt: String },
+    Resume { session: SessionRef, prompt: String },
 }
 
 /// How a session the harness ended with the error `kind`, saying `result`,
@@ -282,11 +308,15 @@ pub trait Harness: Send + Sync {
         effort: Option<Effort>,
         gh: &GhReach,
     ) -> Vec<(OsString, OsString)>;
+    /// The first turn of the session `spec.session`, sent `spec.prompt`.
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError>;
+    /// A turn of the session `from`, sent `prompt`, from `spec`'s directory
+    /// and with `spec`'s result schema, whatever the session's earlier turns
+    /// had.
     async fn resume(
         &self,
         spec: &SessionSpec,
-        session: &str,
+        from: &SessionRef,
         prompt: &str,
     ) -> Result<Turn, SessionError>;
 }

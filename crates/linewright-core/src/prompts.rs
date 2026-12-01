@@ -222,7 +222,7 @@ pub fn usage_limit_reset() -> String {
 /// any other mismatch.
 pub fn parse_reasons(error: &ParseError) -> Vec<String> {
     match error {
-        ParseError::NoJson => vec![part(NO_JSON_OBJECT, &[])],
+        ParseError::NoResult => vec![part(NO_JSON_OBJECT, &[])],
         ParseError::Schema(mismatches) => mismatches
             .iter()
             .map(|mismatch| match mismatch {
@@ -321,7 +321,7 @@ mod tests {
             "Your final message could not be used: its `outcome` is `finished`, which is not one of `judged` and `gave-up`; it has no `outcome`, which is one of `judged` and `gave-up`; `/leak`: \"found\" is a required property\n\nAnswer again with only the result JSON object.\n"
         );
         assert_eq!(
-            parse_reasons(&ParseError::NoJson),
+            parse_reasons(&ParseError::NoResult),
             ["it holds no JSON object"]
         );
     }

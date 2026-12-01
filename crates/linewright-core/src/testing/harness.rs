@@ -5,10 +5,11 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use serde_json::Value;
 
 use crate::cost::TurnSpend;
 use crate::domain::Timestamp;
-pub use crate::fake_claude::scenario::{Lift, Scenario, Step};
+pub use crate::fake_claude::scenario::{Lift, LoggedTurn, Scenario, Step};
 
 /// The variables of the scripted harness's program, in the namespaces the
 /// table of sessions' variables passes.
@@ -18,7 +19,8 @@ pub const VARIABLES: Variables = Variables {
     settings: &["CLAUDE_SCRIPTED_SHELL"],
 };
 use crate::harness::{
-    GhReach, Harness, Purpose, Reported, SessionError, SessionSpec, Turn, UsageLimit, Variables,
+    GhReach, Harness, Purpose, Reported, SessionError, SessionRef, SessionSpec, Turn, UsageLimit,
+    Variables,
 };
 use crate::session_env::Given;
 use crate::work_settings::Effort;
@@ -29,26 +31,41 @@ pub struct Call<'a> {
     pub followup: Option<&'a str>,
 }
 
-type Script = Arc<dyn Fn(&Call) -> Result<String, SessionError> + Send + Sync>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ScriptKey {
-    Scorer,
+/// How a scripted turn ends: with a structured result or none, and a final
+/// message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub result: Option<Value>,
+    pub message: String,
 }
 
-impl ScriptKey {
-    fn of(spec: &SessionSpec) -> ScriptKey {
-        match spec.purpose {
-            Purpose::Scorer => ScriptKey::Scorer,
+impl From<Value> for Answer {
+    /// The structured result `result`, with no message.
+    fn from(result: Value) -> Answer {
+        Answer {
+            result: Some(result),
+            message: String::new(),
         }
     }
 }
 
+type Script = Arc<dyn Fn(&Call) -> Result<Answer, SessionError> + Send + Sync>;
+
+/// What a scripted turn was given.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptedTurn {
+    pub purpose: Purpose,
+    /// The session the turn went on in, as the harness was given it, or
+    /// `None` for a session's first turn.
+    pub from: Option<SessionRef>,
+    pub prompt: String,
+    pub result_schema: Value,
+}
+
 #[derive(Default)]
 pub struct ScriptedHarness {
-    scripts: Mutex<HashMap<ScriptKey, Script>>,
-    prompts: Mutex<Vec<(ScriptKey, String)>>,
-    started: std::sync::atomic::AtomicUsize,
+    scripts: Mutex<HashMap<Purpose, Script>>,
+    turns: Mutex<Vec<ScriptedTurn>>,
     turn_time: Mutex<std::time::Duration>,
     held: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>,
     /// The model each turn reports it runs, as the turn starts; `None`
@@ -91,17 +108,27 @@ impl HeldTurn {
 impl ScriptedHarness {
     pub fn on_scorer(
         &self,
-        script: impl Fn(&Call) -> Result<String, SessionError> + Send + Sync + 'static,
+        script: impl Fn(&Call) -> Result<Answer, SessionError> + Send + Sync + 'static,
     ) {
-        self.script(ScriptKey::Scorer, script);
+        self.script(&Purpose::Scorer, script);
+    }
+
+    /// Has each turn of the agent stage `stage` run `script`.
+    pub fn on_stage(
+        &self,
+        stage: &str,
+        script: impl Fn(&Call) -> Result<Answer, SessionError> + Send + Sync + 'static,
+    ) {
+        self.script(&Purpose::Stage(stage.to_string()), script);
     }
 
     fn script(
         &self,
-        key: ScriptKey,
-        script: impl Fn(&Call) -> Result<String, SessionError> + Send + Sync + 'static,
+        purpose: &Purpose,
+        script: impl Fn(&Call) -> Result<Answer, SessionError> + Send + Sync + 'static,
     ) {
-        self.scripts.lock().unwrap().insert(key, Arc::new(script));
+        let script: Script = Arc::new(script);
+        self.scripts.lock().unwrap().insert(purpose.clone(), script);
     }
 
     /// Each turn from now on reports it runs `model`.
@@ -137,28 +164,27 @@ impl ScriptedHarness {
     }
 
     pub fn scorer_prompts(&self) -> Vec<String> {
-        self.prompts_for(ScriptKey::Scorer)
+        self.turns()
+            .into_iter()
+            .filter(|turn| turn.purpose == Purpose::Scorer)
+            .map(|turn| turn.prompt)
+            .collect()
     }
 
-    fn prompts_for(&self, key: ScriptKey) -> Vec<String> {
-        self.prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(k, _)| *k == key)
-            .map(|(_, p)| p.clone())
-            .collect()
+    /// What each turn was given, in the order the turns ran.
+    pub fn turns(&self) -> Vec<ScriptedTurn> {
+        self.turns.lock().unwrap().clone()
     }
 
     /// A turn, its start and its end reported, unless it is dropped first.
     async fn turn(
         &self,
         spec: &SessionSpec,
-        session: String,
+        from: Option<&SessionRef>,
         followup: Option<&str>,
     ) -> Result<Turn, SessionError> {
         spec.report.report(Reported::TurnStarted);
-        let turn = self.unreported_turn(spec, session, followup).await;
+        let turn = self.unreported_turn(spec, from, followup).await;
         let spend = self.spend.lock().unwrap().clone();
         spec.report
             .report(Reported::TurnEnded(spend.unwrap_or(TurnSpend::None)));
@@ -168,9 +194,13 @@ impl ScriptedHarness {
     async fn unreported_turn(
         &self,
         spec: &SessionSpec,
-        session: String,
+        from: Option<&SessionRef>,
         followup: Option<&str>,
     ) -> Result<Turn, SessionError> {
+        let session = match from {
+            Some(SessionRef::Id(session)) => session.clone(),
+            None | Some(SessionRef::Record(_)) => spec.session.clone(),
+        };
         let model = self.model.lock().unwrap().clone();
         if let Some(model) = model {
             spec.report.report(Reported::Model(model));
@@ -193,19 +223,20 @@ impl ScriptedHarness {
                 append_output(spec, &output);
             }
         }
-        let key = ScriptKey::of(spec);
-        self.prompts
-            .lock()
-            .unwrap()
-            .push((key, followup.unwrap_or(&spec.prompt).to_string()));
+        self.turns.lock().unwrap().push(ScriptedTurn {
+            purpose: spec.purpose.clone(),
+            from: from.cloned(),
+            prompt: followup.unwrap_or(&spec.prompt).to_string(),
+            result_schema: (*spec.result_schema).clone(),
+        });
         std::fs::write(
             spec.record.join("transcript.jsonl"),
             "{\"type\":\"scripted\"}\n",
         )
         .unwrap();
-        let script = self.scripts.lock().unwrap().get(&key).cloned();
+        let script = self.scripts.lock().unwrap().get(&spec.purpose).cloned();
         let script = script.ok_or_else(|| SessionError::NoResult {
-            why: format!("no script for {key:?}"),
+            why: format!("no script for {:?}", spec.purpose),
             log_tail: String::new(),
         })?;
         let call = Call {
@@ -216,14 +247,15 @@ impl ScriptedHarness {
         // A blocking script would stall the tasks queued on its worker
         // (<https://docs.rs/tokio/latest/tokio/task/fn.block_in_place.html>).
         let flavor = tokio::runtime::Handle::current().runtime_flavor();
-        let message = if flavor == tokio::runtime::RuntimeFlavor::MultiThread {
+        let answer = if flavor == tokio::runtime::RuntimeFlavor::MultiThread {
             tokio::task::block_in_place(|| script(&call))
         } else {
             script(&call)
         }?;
         Ok(Turn {
             session,
-            message,
+            result: answer.result,
+            message: answer.message,
             log_tail: String::new(),
         })
     }
@@ -268,19 +300,16 @@ impl Harness for ScriptedHarness {
     }
 
     async fn start(&self, spec: &SessionSpec) -> Result<Turn, SessionError> {
-        let n = self
-            .started
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.turn(spec, format!("session-{}", n + 1), None).await
+        self.turn(spec, None, None).await
     }
 
     async fn resume(
         &self,
         spec: &SessionSpec,
-        session: &str,
+        from: &SessionRef,
         prompt: &str,
     ) -> Result<Turn, SessionError> {
-        self.turn(spec, session.to_string(), Some(prompt)).await
+        self.turn(spec, Some(from), Some(prompt)).await
     }
 }
 
@@ -289,12 +318,12 @@ pub fn usage_limit_resets_at() -> Timestamp {
 }
 
 /// The end of `call`, refused for the usage limit.
-pub fn refused_for_the_usage_limit(call: &Call) -> Result<String, SessionError> {
+pub fn refused_for_the_usage_limit(call: &Call) -> Result<Answer, SessionError> {
     refused_until(usage_limit_resets_at(), call)
 }
 
 /// A session that stopped without a result, as `why` says.
-pub fn failed_session(why: &str) -> Result<String, SessionError> {
+pub fn failed_session(why: &str) -> Result<Answer, SessionError> {
     Err(SessionError::NoResult {
         why: why.into(),
         log_tail: String::new(),
@@ -303,7 +332,7 @@ pub fn failed_session(why: &str) -> Result<String, SessionError> {
 
 /// The end of `call`, refused for the usage limit that resets at
 /// `resets_at`.
-pub fn refused_until(resets_at: Timestamp, call: &Call) -> Result<String, SessionError> {
+pub fn refused_until(resets_at: Timestamp, call: &Call) -> Result<Answer, SessionError> {
     Err(SessionError::UsageLimit {
         limit: UsageLimit { resets_at },
         session: call.session.to_string(),
