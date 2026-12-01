@@ -83,9 +83,50 @@ pub(crate) struct Begun {
     pub files: Arc<Files>,
     pub event: EventJson,
     pub branch: Option<String>,
-    /// What the record kept of a run that a restart left in flight; `None`
-    /// for a run that starts.
-    pub restored: Option<Restored>,
+    pub whence: Whence,
+}
+
+/// Where a run's drive takes it up.
+pub(crate) enum Whence {
+    /// At its start.
+    Start,
+    /// Where a restart left it in flight, as the record kept it.
+    Restart(Restored),
+    /// At the end of its wait, with `outcome`: the wait came as `visit`,
+    /// and `taken` is the head of its branch that it last took or pushed.
+    WaitEnded {
+        outcome: Outcome,
+        visit: Visit,
+        taken: Option<CommitId>,
+    },
+}
+
+/// What a drive takes a run up from: its start, a restart, or the end of
+/// its wait with an outcome.
+enum First {
+    Started,
+    Restarted,
+    /// The wait that came as `visit` ended.
+    WaitEnded {
+        outcome: Outcome,
+        visit: Visit,
+    },
+}
+
+/// What a run that came to a wait goes on from once the wait ends: what
+/// it started from, and where it was.
+#[derive(Clone, Debug)]
+pub(crate) struct Parked {
+    /// The files that the run started from.
+    pub files: Arc<Files>,
+    /// What started the run.
+    pub event: EventJson,
+    /// The run's branch, `None` for the default branch.
+    pub branch: Option<String>,
+    /// The wait, as the run came to it.
+    pub visit: Visit,
+    /// The head of its branch that it last took or pushed.
+    pub taken: Option<CommitId>,
 }
 
 /// What the record kept of a run that a restart left in flight, beside
@@ -187,8 +228,8 @@ pub(crate) enum Driven {
     Done,
     Failed,
     Cancelled,
-    /// At a wait, which a later step ends.
-    Waiting,
+    /// At a wait, which a later step ends, to go on from what it holds.
+    Waiting(Parked),
     /// Stopped by [`Stop::Exit`], in flight, its clone kept.
     Stopped,
 }
@@ -208,21 +249,34 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         files,
         event,
         branch,
-        restored,
+        whence,
     } = begun;
-    let restarted = restored.is_some();
-    let (stage, clone_kept, taken) = match restored {
-        Some(Restored {
+    let (stage, clone_kept, taken, first) = match whence {
+        Whence::Start => (None, None, None, First::Started),
+        Whence::Restart(Restored {
             stage,
             clone,
             taken,
-        }) => (stage, clone, taken),
-        None => (None, None, None),
+        }) => (stage, clone, taken, First::Restarted),
+        Whence::WaitEnded {
+            outcome,
+            visit,
+            taken,
+        } => (
+            Some(KeptStage {
+                visit,
+                result: Some(wait_result(&outcome)),
+                ended: false,
+            }),
+            None,
+            taken,
+            First::WaitEnded { outcome, visit },
+        ),
     };
     let mut run = Run {
         shell: &shell,
         state,
-        files: &files,
+        files,
         event,
         branch,
         clone: None,
@@ -233,7 +287,7 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         journal: std::collections::BTreeMap::new(),
         kept_stage: stage,
     };
-    let driven = run.go(restarted).await;
+    let driven = run.go(first).await;
     if let Err(error) = &driven {
         warn!(
             run = %run.state.id,
@@ -252,11 +306,17 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
     }
 }
 
+/// What the record keeps as the result of a wait that ended with
+/// `outcome`: its outcome alone.
+fn wait_result(outcome: &Outcome) -> Value {
+    serde_json::json!({ "outcome": outcome.as_str() })
+}
+
 /// A run as its drive has it.
 struct Run<'a> {
     shell: &'a Shell,
     state: RunState,
-    files: &'a Files,
+    files: Arc<Files>,
     event: EventJson,
     branch: Option<String>,
     clone: Option<Workspace>,
@@ -319,14 +379,19 @@ impl Run<'_> {
             .map_err(|mismatch| anyhow!(mismatch))
     }
 
-    /// Drives the run from its start, or, `restarted`, from where a restart
-    /// left it.
-    async fn go(&mut self, restarted: bool) -> Result<Driven> {
-        let mut step = if restarted {
-            self.restart().await?;
-            self.next(Happened::Restarted)?
-        } else {
-            self.next(Happened::Started)?
+    /// Drives the run on from `first`: its start, a restart that left it
+    /// in flight, or the end of its wait.
+    async fn go(&mut self, first: First) -> Result<Driven> {
+        let mut step = match first {
+            First::Started => self.next(Happened::Started)?,
+            First::Restarted => {
+                self.restart().await?;
+                self.next(Happened::Restarted)?
+            }
+            First::WaitEnded { outcome, visit } => {
+                self.wait_ended(&outcome, visit).await?;
+                self.next(Happened::WaitEnded(outcome))?
+            }
         };
         loop {
             let stop = match (&step, self.stops.now()) {
@@ -411,7 +476,8 @@ impl Run<'_> {
                     }
                 }
                 Advance::Wait { position, deadline } => {
-                    self.shell
+                    let visit = self
+                        .shell
                         .runs
                         .at(
                             self.id(),
@@ -425,7 +491,14 @@ impl Run<'_> {
                         .await?;
                     self.state.at = At::Waiting { position, deadline };
                     self.let_clone_go().await?;
-                    return Ok(Driven::Waiting);
+                    info!(run = %self.id(), at = ?self.state.at, "the run waits");
+                    return Ok(Driven::Waiting(Parked {
+                        files: Arc::clone(&self.files),
+                        event: self.event.clone(),
+                        branch: self.branch.clone(),
+                        visit,
+                        taken: self.taken.clone(),
+                    }));
                 }
                 Advance::Done => {
                     self.shell.runs.done(self.id(), self.now()).await?;
@@ -515,6 +588,23 @@ impl Run<'_> {
                 self.let_clone_go().await?;
             }
         }
+        self.read_journal().await
+    }
+
+    /// Records that the run's wait, which came as `visit`, ended with
+    /// `outcome`, before any action of the outcome, so that a restart does
+    /// those left, and takes up the journal of its actions.
+    async fn wait_ended(&mut self, outcome: &Outcome, visit: Visit) -> Result<()> {
+        info!(run = %self.id(), outcome = %outcome, "the run's wait ends");
+        self.shell
+            .runs
+            .accepted(self.id(), visit, &wait_result(outcome), None)
+            .await?;
+        self.read_journal().await
+    }
+
+    /// Takes up the journal of the actions begun and not yet done again.
+    async fn read_journal(&mut self) -> Result<()> {
         self.journal = self
             .shell
             .runs
@@ -532,7 +622,7 @@ impl Run<'_> {
         let After::Outcome { position, .. } = after else {
             return Ok(None);
         };
-        let Some(stage) = agent(self.files, &position.stage) else {
+        let Some(stage) = agent(&self.files, &position.stage) else {
             return Ok(None);
         };
         let session = self
@@ -571,8 +661,8 @@ impl Run<'_> {
     /// worker's session sent the stage's prompt, its result checked and sent
     /// back as the contract says, and the actions done.
     async fn agent_stage(&mut self, position: &Position) -> Result<StageWent> {
-        let files = self.files;
-        let stage = agent(files, &position.stage)
+        let files = Arc::clone(&self.files);
+        let stage = agent(&files, &position.stage)
             .with_context(|| format!("the pipeline has no agent stage `{}`", position.stage))?;
         let contract = files
             .contract(&position.stage)
