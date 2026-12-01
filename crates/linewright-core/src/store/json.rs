@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU32;
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::domain::{Login, Number, Timestamp};
 use crate::workflow_run::AttemptConclusion;
@@ -52,6 +52,13 @@ impl<T: Serialize> Serialize for NonEmpty<T> {
     }
 }
 
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for NonEmpty<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<NonEmpty<T>, D::Error> {
+        NonEmpty::from_vec(Vec::deserialize(deserializer)?)
+            .ok_or_else(|| serde::de::Error::invalid_length(0, &"at least one"))
+    }
+}
+
 /// What a run holds: its issue, its pull request, both or neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ItemJson {
@@ -84,7 +91,7 @@ pub struct IssueJson {
     pub comments: Vec<CommentJson>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommentJson {
     pub id: String,
     pub url: String,
@@ -123,7 +130,7 @@ pub struct PullJson {
     pub threads: Vec<ThreadJson>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewState {
     Approved,
@@ -131,7 +138,7 @@ pub enum ReviewState {
     Commented,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewJson {
     pub id: String,
     pub author: Login,
@@ -141,7 +148,7 @@ pub struct ReviewJson {
     pub created_at: Timestamp,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadJson {
     pub id: String,
     pub path: String,
@@ -154,7 +161,7 @@ pub struct ThreadJson {
 }
 
 /// What started a run: an event of the store, or a time of a schedule.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event")]
 pub enum EventJson {
     #[serde(rename = "workitem.labeled")]
@@ -185,7 +192,7 @@ pub enum EventJson {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowRunJson {
     pub workflow: String,
     pub attempt: NonZeroU32,
@@ -202,7 +209,6 @@ mod tests {
     use std::fmt;
 
     use chrono::TimeZone as _;
-    use serde::Deserialize;
     use serde::de::{MapAccess, SeqAccess, Visitor};
     use serde_json::{Value, json};
 
@@ -631,6 +637,15 @@ mod tests {
             assert_valid(&rendered, schemas::EVENT);
             assert_schema_order(&rendered, schemas::EVENT);
             assert!(rendered.starts_with("{\n  \"event\": \""), "{rendered}");
+        }
+    }
+
+    #[test_log::test]
+    fn every_event_reads_back_as_it_was_written() {
+        for event in every_event() {
+            let written = serde_json::to_value(&event).unwrap();
+
+            assert_eq!(serde_json::from_value::<EventJson>(written).unwrap(), event);
         }
     }
 
