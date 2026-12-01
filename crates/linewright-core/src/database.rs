@@ -105,7 +105,29 @@ static MIGRATIONS: &[Migration] = &[
     numbered_runs::TABLES,
     numbered_runs::IDS_BEFORE,
     numbered_runs::DROP_IDS_BEFORE,
+    Migration::Sql(OBSERVED_TABLES),
 ];
+
+/// What Linewright last saw of the store: when it first saw it and where its
+/// next read starts, in one row, and what it saw of each item and the
+/// attempts of workflow runs that it remembers.
+const OBSERVED_TABLES: &str = "CREATE TABLE observed (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        first_sight TEXT NOT NULL,
+        cursor TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE observed_items (
+        number INTEGER PRIMARY KEY CHECK (number > 0),
+        through TEXT NOT NULL,
+        at_through TEXT NOT NULL,
+        conflicting INTEGER CHECK (conflicting IN (0, 1))
+    ) STRICT;
+    CREATE TABLE observed_attempts (
+        run INTEGER NOT NULL CHECK (run >= 0),
+        attempt INTEGER NOT NULL CHECK (attempt > 0),
+        completed_at TEXT NOT NULL,
+        PRIMARY KEY (run, attempt)
+    ) STRICT;";
 
 /// The table of the release that made each schema version.
 const RELEASES_TABLE: Migration = Migration::Sql(

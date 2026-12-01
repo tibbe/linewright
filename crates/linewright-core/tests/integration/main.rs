@@ -16,6 +16,7 @@ mod ending;
 mod environment;
 mod environment_lifecycle;
 mod environment_shown;
+mod events;
 mod explain;
 mod export;
 mod front_door;

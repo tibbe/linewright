@@ -7,6 +7,7 @@ pub mod filters;
 pub mod fixtures;
 pub mod json;
 pub mod local;
+pub mod observed;
 pub mod properties;
 pub mod schemas;
 
