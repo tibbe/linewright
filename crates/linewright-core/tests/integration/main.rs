@@ -32,6 +32,7 @@ mod maintenance;
 mod operations;
 mod phrase;
 mod pipeline_runs;
+mod pipeline_waits;
 mod polling;
 mod redaction;
 mod repository_files;

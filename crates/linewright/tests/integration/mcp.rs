@@ -125,7 +125,7 @@ async fn shown_by(address: SocketAddr, token: &str, name: &str, arguments: Value
 
 #[test_log::test(tokio::test)]
 async fn get_benchmark_and_get_task_give_their_facts_by_the_names_benchmark_show_gives() {
-    let rested = Rested::start().await;
+    let rested = Box::pin(Rested::start()).await;
 
     let benchmark = rested
         .shown("get_benchmark", json!({ "benchmark_id": 1 }))
@@ -150,7 +150,7 @@ async fn get_benchmark_and_get_task_give_their_facts_by_the_names_benchmark_show
 
 #[test_log::test(tokio::test)]
 async fn get_benchmark_run_gives_its_facts_and_trials_by_the_names_benchmark_run_show_gives() {
-    let rested = Rested::start().await;
+    let rested = Box::pin(Rested::start()).await;
 
     let benchmark_run = rested
         .shown("get_benchmark_run", json!({ "benchmark_run_id": 1 }))

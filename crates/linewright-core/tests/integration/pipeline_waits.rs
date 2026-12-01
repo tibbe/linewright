@@ -1,0 +1,756 @@
+//! Waits, loops and runs without an item, run: a run that waits holds no
+//! clone and no place under `max-runs` and goes on as the store's checks
+//! say, a loop that runs out of rounds and a wait past its deadline fail
+//! the run, an event on a waiting run's item cancels it, and schedules and
+//! workflow runs start runs without an item, one at a time.
+
+use std::path::Path;
+use std::process::Command;
+
+use chrono::TimeDelta;
+use linewright_core::clock::Clock;
+use linewright_core::database::Database;
+use linewright_core::domain::{CheckState, Login, Number, Requirement, ReviewState};
+use linewright_core::harness::{Purpose, SessionRef};
+use linewright_core::runs::{Outcome, RunId, Runs};
+use linewright_core::testing::*;
+use linewright_core::workflow_run::{
+    AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
+};
+use serde_json::json;
+
+/// A pipeline of one worker, `builder`: an issue labeled
+/// `ready-for-agent` starts `implement`, which opens a pull request; then
+/// the loop `fix-checks` waits for its checks and has `fix-ci` fix them, two
+/// rounds at most. Feedback on the pull request starts `rework`.
+const PIPELINE: &str = "\
+workers:
+  builder: {}
+on:
+  - event: workitem.labeled
+    labels: [ready-for-agent]
+    then: implement
+  - event: pr.feedback
+    then: rework
+stages:
+  implement:
+    worker: builder
+    prompt: prompts/implement.md
+    result: results/done.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.create: { draft: true }
+        then: fix-checks
+  fix-checks:
+    loop: 2
+    start: checks
+    stages:
+      checks:
+        wait: checks
+        deadline: 6h
+        next:
+          passed:
+            then: end
+          failed:
+            then: fix-ci
+      fix-ci:
+        worker: builder
+        prompt: prompts/fix-ci.md
+        result: results/done.schema.json
+        next:
+          done:
+            do:
+              - branch.push
+            then: checks
+    then: end
+  rework:
+    worker: builder
+    prompt: prompts/rework.md
+    result: results/done.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+";
+
+const DONE_SCHEMA: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "outcome": { "const": "done" },
+    "pull_request": { "description": "The pull request to open." }
+  },
+  "required": ["outcome"]
+}
+"#;
+
+/// Commits `pipeline` to `main` as the pipeline file, with the prompts and
+/// schema of [`PIPELINE`] and the files of `more`, each a path and a text.
+async fn commit_pipeline(world: &World, pipeline: &str, more: &[(&str, &str)]) {
+    let mut files = vec![
+        (".linewright/pipeline.yaml", pipeline),
+        (
+            ".linewright/prompts/implement.md",
+            "Build it.\n\n{{item}}\n",
+        ),
+        (
+            ".linewright/prompts/fix-ci.md",
+            "Fix the checks.\n\n{{item}}\n",
+        ),
+        (
+            ".linewright/prompts/rework.md",
+            "Address the feedback.\n\n{{event}}\n",
+        ),
+        (".linewright/results/done.schema.json", DONE_SCHEMA),
+    ];
+    files.extend_from_slice(more);
+    world
+        .store
+        .commit("maintainer", "main", &files, "Add the pipeline")
+        .await
+        .unwrap();
+}
+
+/// A world whose repository holds `pipeline` and `more`, as
+/// [`commit_pipeline`] commits them, seen once, with `max_runs`.
+async fn with(pipeline: &str, more: &[(&str, &str)], max_runs: usize) -> World {
+    let mut world = World::with(|config| config.max_runs = max_runs).await;
+    commit_pipeline(&world, pipeline, more).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+}
+
+/// Commits a change in the clone at `dir`, writing `text` to a file.
+fn commit_in(dir: &Path, text: &str) {
+    std::fs::write(dir.join("src/report.txt"), text).unwrap();
+    for args in [
+        &["add", "-A"][..],
+        &["commit", "--quiet", "--allow-empty", "-m", text.trim()],
+    ] {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+}
+
+/// Has `implement` open a pull request, and `fix-ci` and `rework` push a
+/// fix.
+fn scripted(world: &World) {
+    world.harness.on_stage("implement", |call| {
+        commit_in(&call.spec.dir, "built\n");
+        Ok(json!({
+            "outcome": "done",
+            "pull_request": { "title": "Build it", "body": "Built." }
+        })
+        .into())
+    });
+    world.harness.on_stage("fix-ci", |call| {
+        commit_in(&call.spec.dir, "fixed\n");
+        Ok(json!({ "outcome": "done" }).into())
+    });
+    world.harness.on_stage("rework", |call| {
+        commit_in(&call.spec.dir, "reworked\n");
+        Ok(json!({ "outcome": "done" }).into())
+    });
+}
+
+fn ask_for_work(world: &World, title: &str) -> Number {
+    world
+        .store
+        .open_issue("alice", title, "Please.", &["ready-for-agent"])
+}
+
+async fn runs_of(world: &World) -> Runs {
+    Runs::new(Database::open(&world.work_dir).await.unwrap())
+}
+
+fn run(n: u64) -> RunId {
+    RunId::new(n).unwrap()
+}
+
+/// Run `n`, as the record keeps it.
+async fn recorded(world: &World, n: u64) -> linewright_core::runs::Recorded {
+    runs_of(world).await.get(run(n)).await.unwrap().unwrap()
+}
+
+/// The one pull request in the store.
+fn the_pull(world: &World) -> Number {
+    let [pull] = world.store.pulls()[..] else {
+        panic!("one pull request: {:?}", world.store.pulls());
+    };
+    pull
+}
+
+/// The stages that run `n` came to, with their rounds and outcomes.
+async fn stages_of(world: &World, n: u64) -> Vec<(String, u32, Option<String>)> {
+    runs_of(world)
+        .await
+        .get(run(n))
+        .await
+        .unwrap()
+        .unwrap()
+        .stages
+        .iter()
+        .map(|s| (s.stage.clone(), s.round.get(), s.outcome.clone()))
+        .collect()
+}
+
+fn stage(name: &str, round: u32, outcome: Option<&str>) -> (String, u32, Option<String>) {
+    (name.into(), round, outcome.map(Into::into))
+}
+
+/// The names of the directories under the work directory's `clones`.
+async fn clone_dirs(world: &World) -> Vec<String> {
+    world.factory.winding_up().wait().await;
+    let mut names: Vec<String> = std::fs::read_dir(world.work_dir.join("clones"))
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn purposes(world: &World) -> Vec<String> {
+    world
+        .harness
+        .turns()
+        .into_iter()
+        .map(|t| match t.purpose {
+            Purpose::Stage(stage) => stage,
+            Purpose::Scorer => "scorer".into(),
+        })
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_waits_for_checks_without_a_clone_or_a_place_has_them_fixed_and_ends_once_they_pass()
+{
+    let mut world = with(PIPELINE, &[], 1).await;
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+
+    world.poll().await;
+
+    let pull = the_pull(&world);
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Waiting);
+    assert_eq!(
+        clone_dirs(&world).await,
+        Vec::<String>::new(),
+        "no clone while it waits"
+    );
+
+    let other = ask_for_work(&world, "Build another report");
+    world.poll().await;
+    let second = recorded(&world, 2).await;
+    assert_eq!(
+        second.item,
+        Some(other),
+        "the waiting run holds no place under max-runs"
+    );
+    assert_eq!(second.outcome(), Outcome::Waiting);
+
+    world.clock.advance(TimeDelta::minutes(1));
+    fail_checks(&world, pull).await;
+    world.poll().await;
+
+    assert_eq!(
+        stages_of(&world, 1).await,
+        [
+            stage("implement", 1, Some("done")),
+            stage("checks", 1, Some("failed")),
+            stage("fix-ci", 1, Some("done")),
+            stage("checks", 2, None),
+        ]
+    );
+    let turns = world.harness.turns();
+    let fix = turns
+        .iter()
+        .find(|t| t.purpose == Purpose::Stage("fix-ci".into()))
+        .expect("fix-ci worked");
+    let Some(SessionRef::Id(_)) = &fix.from else {
+        panic!("fix-ci goes on in the worker's session: {:?}", fix.from);
+    };
+    assert_eq!(
+        clone_dirs(&world).await,
+        Vec::<String>::new(),
+        "the new clone is gone again"
+    );
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
+        .await
+        .unwrap();
+    world.poll().await;
+
+    let ended = recorded(&world, 1).await;
+    assert_eq!(ended.outcome(), Outcome::Done);
+    assert_eq!(
+        stages_of(&world, 1).await.last(),
+        Some(&stage("checks", 2, Some("passed")))
+    );
+    assert!(
+        !world
+            .issue(issue)
+            .assignees
+            .contains(&Login::new(LINEWRIGHT)),
+        "Linewright lets go once the run is done"
+    );
+}
+
+/// Has the checks on `pull` fail.
+async fn fail_checks(world: &World, pull: Number) {
+    world
+        .store
+        .set_checks(pull, vec![check("test", CheckState::Failed, "1 failed")])
+        .await
+        .unwrap();
+}
+
+#[test_log::test(tokio::test)]
+async fn a_loop_that_runs_out_of_rounds_fails_the_run_on_its_item() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+
+    for _ in 0..2 {
+        world.clock.advance(TimeDelta::minutes(1));
+        fail_checks(&world, pull).await;
+        world.poll().await;
+    }
+
+    assert_eq!(purposes(&world), ["implement", "fix-ci", "fix-ci"]);
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Failed);
+    let reason = "the loop `fix-checks` did not end in 2 rounds";
+    assert_eq!(the_run.state.reason(), Some(reason));
+    assert_eq!(
+        last_comment(&world.issue(issue)),
+        format!("The run failed: {reason}.")
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_wait_for_checks_past_its_deadline_fails_the_run_naming_the_checks_still_running() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![
+                check("lint", CheckState::Passed, "ok"),
+                check("test", CheckState::Pending, ""),
+                check("build", CheckState::Pending, ""),
+            ],
+        )
+        .await
+        .unwrap();
+    world.clock.advance(TimeDelta::hours(5));
+    world.poll().await;
+    assert_eq!(
+        runs_of(&world)
+            .await
+            .get(run(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .outcome(),
+        Outcome::Waiting
+    );
+
+    world.clock.advance(TimeDelta::hours(1));
+    world.poll().await;
+
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Failed);
+    let reason = "the checks did not finish within 6h: `test`, `build`";
+    assert_eq!(the_run.state.reason(), Some(reason));
+    let issue_now = world.issue(issue);
+    assert_eq!(
+        last_comment(&issue_now),
+        format!("The run failed: {reason}.")
+    );
+    assert!(labels(&issue_now).contains(&"ready-for-human"));
+}
+
+#[test_log::test(tokio::test)]
+async fn a_review_that_asks_for_changes_on_a_waiting_runs_pull_request_cancels_it_and_starts_the_feedbacks_run()
+ {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world
+        .store
+        .review_as(
+            "bob",
+            pull,
+            ReviewState::ChangesRequested,
+            "Rename it.",
+            &[],
+        )
+        .unwrap();
+    world.poll().await;
+
+    let runs = runs_of(&world).await;
+    let first = runs.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(first.outcome(), Outcome::Cancelled);
+    let second = runs.get(run(2)).await.unwrap().unwrap();
+    assert_eq!(second.item, Some(pull));
+    assert_eq!(
+        second.started_by.as_ref().and_then(|by| by.event_name()),
+        Some("pr.feedback")
+    );
+    assert_eq!(
+        second
+            .stages
+            .iter()
+            .map(|s| (s.stage.as_str(), s.outcome.as_deref()))
+            .collect::<Vec<_>>(),
+        [("rework", Some("done"))]
+    );
+    assert_eq!(purposes(&world), ["implement", "rework"]);
+}
+
+const SWEEP_SCHEMA: &str = r#"{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": { "outcome": { "const": "swept" } },
+  "required": ["outcome"]
+}
+"#;
+
+/// A pipeline whose runs have no item: a schedule every Monday at 06:00, and
+/// a failed workflow run of `CI`, each start `sweep`.
+const SWEEPING: &str = "\
+workers:
+  sweeper: {}
+on:
+  - schedule: \"0 6 * * 1\"
+    then: sweep
+  - event: workflow-run.completed
+    workflows: [CI]
+    then: sweep
+stages:
+  sweep:
+    worker: sweeper
+    prompt: prompts/sweep.md
+    result: results/sweep.schema.json
+    next:
+      swept:
+        then: end
+";
+
+const SWEEP_FILES: &[(&str, &str)] = &[
+    (
+        ".linewright/prompts/sweep.md",
+        "Sweep.\n\nITEM {{item}}\n\nEVENT {{event}}\n",
+    ),
+    (".linewright/results/sweep.schema.json", SWEEP_SCHEMA),
+];
+
+/// A world whose pipeline is [`SWEEPING`], seen once.
+async fn sweeping() -> World {
+    let mut world = World::new().await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[&[(".linewright/pipeline.yaml", SWEEPING)], SWEEP_FILES].concat(),
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+}
+
+#[test_log::test(tokio::test)]
+async fn a_schedule_missed_while_linewright_was_down_starts_one_run_without_an_item() {
+    let mut world = sweeping().await;
+    world
+        .harness
+        .on_stage("sweep", |_| Ok(json!({ "outcome": "swept" }).into()));
+    world.poll().await;
+    assert_eq!(
+        purposes(&world),
+        Vec::<String>::new(),
+        "a new schedule starts nothing"
+    );
+
+    world.factory.stop().await;
+    world.clock.advance(TimeDelta::days(20));
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns.len(),
+        1,
+        "one run however many Mondays passed: {turns:?}"
+    );
+    assert!(turns[0].prompt.contains("ITEM {}\n"), "{}", turns[0].prompt);
+    assert!(
+        turns[0].prompt.contains("\"event\": \"schedule\""),
+        "{}",
+        turns[0].prompt
+    );
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.item, None);
+    assert_eq!(the_run.outcome(), Outcome::Done);
+
+    world.clock.advance(TimeDelta::hours(1));
+    world.poll().await;
+    assert_eq!(
+        world.harness.turns().len(),
+        1,
+        "the schedule's last time is kept"
+    );
+}
+
+/// The first attempt of the `CI` workflow run `run`, failed at `at`.
+fn ci_failed(run: u64, at: linewright_core::domain::Timestamp) -> CompletedAttempt {
+    CompletedAttempt {
+        id: AttemptId {
+            run: WorkflowRunId(run),
+            attempt: std::num::NonZeroU32::MIN,
+        },
+        workflow: "CI".into(),
+        run_created_at: at - TimeDelta::minutes(5),
+        completed_at: at,
+        conclusion: AttemptConclusion::Known(Conclusion::Failure),
+        branch: Some("main".into()),
+        commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
+        link: format!("https://github.com/acme/widgets/actions/runs/{run}/attempts/1"),
+    }
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn two_workflow_runs_that_complete_start_their_runs_without_an_item_one_after_the_other() {
+    let mut world = sweeping().await;
+    let (mut gate, post) = gate();
+    let post = std::sync::Arc::new(post);
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    world.harness.on_stage("sweep", move |_| {
+        if held.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            post.wait();
+        }
+        Ok(json!({ "outcome": "swept" }).into())
+    });
+    let now = world.clock.now();
+    world.store.complete_attempt(ci_failed(1, now));
+    world
+        .store
+        .complete_attempt(ci_failed(2, now + TimeDelta::seconds(30)));
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+
+    let runs = runs_of(&world).await;
+    assert!(
+        runs.get(run(2)).await.unwrap().is_none(),
+        "the second waits while the first is in flight"
+    );
+
+    gate.release();
+    world.factory.settle().await;
+
+    let first = runs.get(run(1)).await.unwrap().unwrap();
+    let second = runs.get(run(2)).await.unwrap().unwrap();
+    let link = |run: &linewright_core::runs::Recorded| {
+        run.started_by.as_ref().unwrap().event["url"].clone()
+    };
+    assert_eq!(
+        (link(&first), link(&second)),
+        (
+            json!("https://github.com/acme/widgets/actions/runs/1/attempts/1"),
+            json!("https://github.com/acme/widgets/actions/runs/2/attempts/1")
+        ),
+        "in the order in which they completed"
+    );
+    assert_eq!((first.item, second.item), (None, None));
+    assert_eq!(second.outcome(), Outcome::Done);
+    assert!(second.started_at >= first.state.ended_at().unwrap());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_a_restart_left_waiting_goes_on_when_its_checks_finish() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+
+    world.restart(|_| {}).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    fail_checks(&world, pull).await;
+    world.poll().await;
+
+    assert_eq!(purposes(&world), ["implement", "fix-ci"]);
+    assert_eq!(
+        stages_of(&world, 1).await,
+        [
+            stage("implement", 1, Some("done")),
+            stage("checks", 1, Some("failed")),
+            stage("fix-ci", 1, Some("done")),
+            stage("checks", 2, None),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_wait_for_checks_past_its_deadline_with_no_check_says_none_has_appeared() {
+    let mut world = with(&PIPELINE.replace("deadline: 6h", "deadline: 1m"), &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+
+    world.clock.advance(TimeDelta::seconds(90));
+    world.poll().await;
+
+    assert_eq!(
+        recorded(&world, 1).await.state.reason(),
+        Some("the checks did not finish within 1m: no check has appeared"),
+        "ci-grace, 2m, has not passed since the push"
+    );
+}
+
+/// A pipeline whose `implement` opens a pull request, then waits for its
+/// merge to be allowed.
+const MERGING: &str = "\
+workers:
+  builder: {}
+on:
+  - event: workitem.labeled
+    labels: [ready-for-agent]
+    then: implement
+stages:
+  implement:
+    worker: builder
+    prompt: prompts/implement.md
+    result: results/done.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.create
+        then: mergeable
+  mergeable:
+    wait: merge-allowed
+    deadline: 2h
+    next:
+      allowed:
+        then: end
+      behind:
+        then: end
+";
+
+#[test_log::test(tokio::test)]
+async fn a_wait_for_merge_allowed_past_its_deadline_says_what_github_requires() {
+    let mut world = World::new().await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/pipeline.yaml", MERGING),
+                (
+                    ".linewright/prompts/implement.md",
+                    "Build it.\n\n{{item}}\n",
+                ),
+                (".linewright/results/done.schema.json", DONE_SCHEMA),
+            ],
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.store.block_merge(pull, vec![Requirement::Approval]);
+
+    world.clock.advance(TimeDelta::hours(2));
+    world.poll().await;
+
+    let reason = "the merge was not allowed within 2h: GitHub requires an approving review";
+    assert_eq!(recorded(&world, 1).await.state.reason(), Some(reason));
+    assert_eq!(
+        last_comment(&world.issue(issue)),
+        format!("The run failed: {reason}.")
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_run_that_goes_on_after_its_wait_works_and_an_event_on_its_pull_request_waits_for_it() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    let (mut gate, post) = gate();
+    world.harness.on_stage("fix-ci", move |call| {
+        post.wait();
+        commit_in(&call.spec.dir, "fixed\n");
+        Ok(json!({ "outcome": "done" }).into())
+    });
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.clock.advance(TimeDelta::minutes(1));
+    fail_checks(&world, pull).await;
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .review_as(
+            "bob",
+            pull,
+            ReviewState::ChangesRequested,
+            "Rename it.",
+            &[],
+        )
+        .unwrap();
+    world.factory.cycle().await.unwrap();
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Working);
+    assert!(
+        runs_of(&world).await.get(run(2)).await.unwrap().is_none(),
+        "the feedback waits while fix-ci works"
+    );
+    gate.release();
+    world.factory.settle().await;
+    assert_eq!(
+        recorded(&world, 2).await.started_by.unwrap().event_name(),
+        Some("pr.feedback"),
+        "and starts its run once the first comes to its wait"
+    );
+}
