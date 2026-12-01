@@ -1,0 +1,173 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "linewright:pull-request",
+  "title": "A pull request",
+  "description": "A pull request.",
+  "type": "object",
+  "properties": {
+    "number": {
+      "description": "The pull request's number.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "url": {
+      "description": "The link to it.",
+      "type": "string",
+      "format": "uri"
+    },
+    "state": {
+      "description": "Whether it is open, merged, or closed without a merge.",
+      "enum": [
+        "open",
+        "merged",
+        "closed"
+      ]
+    },
+    "is_draft": {
+      "description": "Whether it is a draft.",
+      "type": "boolean"
+    },
+    "title": {
+      "description": "Its title.",
+      "type": "string"
+    },
+    "body": {
+      "description": "The text of its description.",
+      "type": "string"
+    },
+    "author": {
+      "description": "The login of who opened it.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "head": {
+      "description": "The branch that it is opened from.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "base": {
+      "description": "The branch that it is to merge into.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "comments": {
+      "description": "Its comments, oldest first.",
+      "type": "array",
+      "items": {
+        "$ref": "linewright:issue#/definitions/comment"
+      }
+    },
+    "reviews": {
+      "description": "Its reviews, oldest first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/review"
+      }
+    },
+    "threads": {
+      "description": "Its review threads that are not resolved.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/thread"
+      }
+    }
+  },
+  "required": [
+    "number",
+    "url",
+    "state",
+    "is_draft",
+    "title",
+    "body",
+    "author",
+    "head",
+    "base",
+    "comments",
+    "reviews",
+    "threads"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "review": {
+      "description": "A review of a pull request.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The review's ID.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "author": {
+          "description": "The login of who posted it.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "state": {
+          "description": "What the review concluded.",
+          "enum": [
+            "approved",
+            "changes_requested",
+            "commented"
+          ]
+        },
+        "body": {
+          "description": "The review's own text. Empty when it has none.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "When it was posted, in UTC.",
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "state",
+        "body",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "thread": {
+      "description": "A review thread of a pull request.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The thread's ID. A reply names the thread by it.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "description": "The file that the thread is on.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "line": {
+          "description": "The line of the file that the thread is on. Left out for a thread on the whole file.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "outdated": {
+          "description": "Whether the lines that the thread is on have changed since.",
+          "type": "boolean"
+        },
+        "comments": {
+          "description": "The thread's comments, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "linewright:issue#/definitions/comment"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "outdated",
+        "comments"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

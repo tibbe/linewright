@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "linewright:issue",
+  "title": "An issue",
+  "description": "An issue.",
+  "type": "object",
+  "properties": {
+    "number": {
+      "description": "The issue's number.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "url": {
+      "description": "The link to it.",
+      "type": "string",
+      "format": "uri"
+    },
+    "state": {
+      "description": "Whether it is open.",
+      "enum": [
+        "open",
+        "closed"
+      ]
+    },
+    "title": {
+      "description": "Its title.",
+      "type": "string"
+    },
+    "body": {
+      "description": "The text of its description.",
+      "type": "string"
+    },
+    "author": {
+      "description": "The login of who opened it.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "labels": {
+      "description": "The names of the labels that it holds.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "parent": {
+      "description": "The number of the issue that it is a sub-issue of. Left out when it has none.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "comments": {
+      "description": "Its comments, oldest first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/comment"
+      }
+    }
+  },
+  "required": [
+    "number",
+    "url",
+    "state",
+    "title",
+    "body",
+    "author",
+    "labels",
+    "comments"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "comment": {
+      "description": "A comment.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The comment's ID.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "url": {
+          "description": "The link to it.",
+          "type": "string",
+          "format": "uri"
+        },
+        "author": {
+          "description": "The login of who posted it.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "body": {
+          "description": "The comment's text.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "When it was posted, in UTC.",
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "author",
+        "body",
+        "created_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

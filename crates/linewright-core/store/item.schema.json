@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "linewright:item",
+  "title": "What a run holds",
+  "description": "The value of `{{item}}`: the run's issue, its pull request, or both. A run without an item holds neither.",
+  "type": "object",
+  "properties": {
+    "issue": {
+      "description": "The run's issue. Left out when the run's item is a pull request.",
+      "$ref": "linewright:issue"
+    },
+    "pull_request": {
+      "description": "The run's pull request: its item, or the pull request that the run opened. Left out when the run has none.",
+      "$ref": "linewright:pull-request"
+    }
+  },
+  "additionalProperties": false
+}
