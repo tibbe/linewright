@@ -13,7 +13,7 @@ const SESSION: &str = "sessions/issue-1/20261013T100908Z-implement";
 /// How a session that ran with the operator's model, Linewright's own
 /// effort and the operator's implementing prompt is kept in its run's
 /// record, its own record in `dir`: a record kept before `maintenance` was
-/// named, which names it `setup`.
+/// named, which names it `setup`, and before sessions had workers.
 fn ran(dir: &str) -> serde_json::Value {
     json!({
         "dir": dir,
@@ -60,13 +60,15 @@ pub(super) async fn implemented_as_recorded() -> Pages {
 /// its maintenance command's output `maintenance_log`.
 async fn implemented_after(maintenance: &str, maintenance_log: Option<&str>) -> Pages {
     let pages = Pages::of(view()).await.holding("Ship gh");
+    let mut session = ran(SESSION);
+    session["worker"] = json!("implement");
     let record = json!({
         "item": 1,
         "stage": "implement",
         "id": 1,
         "started_at": "2026-10-13T10:09:00Z",
         "ended_at": "2026-10-13T10:13:00Z", "outcome": "done",
-        "sessions": [ran(SESSION)],
+        "sessions": [session],
     });
     let output = [
         maintenance,
@@ -95,6 +97,12 @@ async fn implemented_after(maintenance: &str, maintenance_log: Option<&str>) -> 
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
     pages.write(&files);
+    linewright_core::transcript::record_prompt_stage(
+        &pages.path(SESSION),
+        linewright_core::transcript::BRIEF,
+        "implement",
+    )
+    .unwrap();
     pages.record(&record).await;
     pages
 }
@@ -197,12 +205,10 @@ async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_an
         "session-env: Linewright's own",
         "session-pass-env: Linewright's own",
         "maintenance: Linewright's own",
-        "prompts/follow-ups/result-error.md: Linewright's own",
-        "prompts/implement.md: the operator's",
     ]
     .map(String::from)
     .to_vec();
-    let line = "model claude-opus-5-5, effort medium".to_string();
+    let line = "worker implement, model claude-opus-5-5, effort medium".to_string();
     assert_eq!(settings_shown(&html), (line.clone(), layers.clone(), false));
     assert_eq!(settings_shown(&verbose), (line, layers, true));
     let chevron = select(&html, "#s1 .settings > details > summary > .chevron");
@@ -238,7 +244,7 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
         [
             "Run 1",
             "session 1: started 2026-10-13 10:09:08 UTC | 3m 28s",
-            "brief: # Your task",
+            "implement: # Your task",
             "Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit  | 0s",
             "thought | 1s",
             "Bash(which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1) → exit 2 | 0s",
@@ -251,7 +257,7 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
             "Both reviews came back clean. One optional fix: the README and the image label use the serial c",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh and python3 in the base image\",\"pr_body\":\"## Summary\\n\\nT",
             "worked for | 2m 59s",
-            "follow-up: The test's own follow-up, long enough that the run page cuts it short at the width o",
+            "The test's own follow-up, long enough that the run page cuts it short at the width of one of it",
             "Bash(git commit -qam \"Ship gh and python3 in the base image…) → exit 0, 1 line | 0s",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh and python3 in the base image\",\"pr_body\":\"## Summary\\n\\nT",
             "worked for | 6s",
@@ -294,11 +300,11 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
         .map(|entry| line_of(entry, 30))
         .collect();
     assert_eq!(work, ["Bash(git diff origin/main...HE | 0s"]);
-    let brief = select(&html, "#transcript .entry.brief > details");
-    assert_eq!(brief.len(), 1);
-    assert_eq!(brief[0].attr("open"), None);
+    let prompt = select(&html, "#transcript .entry.stage-prompt > details");
+    assert_eq!(prompt.len(), 1);
+    assert_eq!(prompt[0].attr("open"), None);
     assert_eq!(
-        text(select_in(brief[0], ".prompt")[0]),
+        text(select_in(prompt[0], ".prompt")[0]),
         "# Your task Implement the ticket below."
     );
     assert_no_status_by_colour_alone(&html);
@@ -382,7 +388,7 @@ async fn the_run_pages_verbose_switch_shows_the_agents_verbose_view_with_everyth
         [
             "Run 1",
             "session 1: started 2026-10-13 10:09:08 U",
-            "brief: # Your task",
+            "implement: # Your task",
             "Bash(ls; cat Dockerfile; ls deploy; cat ",
             "thought | 1s",
             "Bash(which podman buildah nerdctl hadoli",
@@ -395,7 +401,7 @@ async fn the_run_pages_verbose_switch_shows_the_agents_verbose_view_with_everyth
             "Both reviews came back clean. One option",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh an",
             "worked for | 2m 59s",
-            "follow-up: The test's own follow-up, lon",
+            "The test's own follow-up, long enough th",
             "Bash(git commit -qam \"Ship gh and python",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh an",
             "worked for | 6s",
@@ -1520,7 +1526,7 @@ async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_w
             "thought | 4s",
             "worked for | 4s",
             "waited for the usage limit | 10m",
-            "follow-up:",
+            "",
             "worked for, interrupted | 4s",
         ],
         "each other time leaves out the waits"

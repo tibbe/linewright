@@ -1355,7 +1355,7 @@ async fn a_session_that_finishes_while_warned_of_the_usage_limit_finishes() {
 }
 
 #[test_log::test(tokio::test)]
-async fn each_turns_output_is_kept_marked_as_the_brief_or_a_follow_up_started_it() {
+async fn each_turns_output_is_kept_marked_as_the_prompt_or_a_follow_up_started_it() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_streaming(
         dir.path(),
@@ -1401,7 +1401,13 @@ async fn each_turns_output_is_kept_marked_as_the_brief_or_a_follow_up_started_it
     assert_eq!(
         turns,
         [
-            (&Prompt::Brief(None), vec![&done]),
+            (
+                &Prompt::Stage {
+                    stage: None,
+                    text: None
+                },
+                vec![&done]
+            ),
             (&Prompt::FollowUp(None), vec![&done])
         ]
     );

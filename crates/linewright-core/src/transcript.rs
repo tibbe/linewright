@@ -3,7 +3,7 @@
 
 pub mod lines;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
@@ -22,6 +22,41 @@ pub use lines::{
 pub const OUTPUT: &str = "output.jsonl";
 
 pub const BRIEF: &str = "brief.md";
+
+/// The file in a session's record that names the stage whose prompt each of
+/// its prompt files holds: a line of JSON for each, written as the prompt
+/// is sent.
+pub const PROMPT_STAGES: &str = "stages.jsonl";
+
+/// A line of [`PROMPT_STAGES`]: the prompt file `file` holds the prompt of
+/// the stage `stage`.
+#[derive(Serialize, Deserialize)]
+struct PromptStage {
+    file: String,
+    stage: String,
+}
+
+/// Records, in the session's record in `dir`, that its prompt file `file`
+/// holds the prompt of the stage `stage`.
+///
+/// # Errors
+///
+/// When the record cannot be written.
+pub fn record_prompt_stage(dir: &Path, file: &str, stage: &str) -> Result<()> {
+    let line = serde_json::to_string(&PromptStage {
+        file: file.to_string(),
+        stage: stage.to_string(),
+    })
+    .expect("a prompt's stage serializes");
+    let path = dir.join(PROMPT_STAGES);
+    let mut written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    std::io::Write::write_all(&mut written, format!("{line}\n").as_bytes())
+        .with_context(|| format!("writing {}", path.display()))
+}
 
 /// The file in a session's record that holds its `n`th follow-up, from 1.
 pub fn followup_file(n: usize) -> String {
@@ -430,6 +465,14 @@ pub struct SessionRecord {
     pub output: String,
     pub brief: Option<String>,
     pub followups: Vec<String>,
+    /// The stage whose prompt each of its prompt files holds, by the file's
+    /// name, such as [`BRIEF`]; a prompt file that no stage sent, such as a
+    /// follow-up, is not among them.
+    pub stages: BTreeMap<String, String>,
+    /// Its worker, from its run's record: `None` for a session of no
+    /// worker, such as a scorer's, and for one recorded before Linewright
+    /// kept it.
+    pub worker: Option<String>,
     /// What the session ran with, from its run's record: `None` for a
     /// session recorded before Linewright kept it.
     pub ran: Option<Ran>,
@@ -441,12 +484,27 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// The prompt that started its first turn.
+    fn first_prompt(&self) -> Prompt {
+        Prompt::Stage {
+            stage: self.stages.get(BRIEF).cloned(),
+            text: self.brief.clone(),
+        }
+    }
+
     pub fn read(dir: &Path) -> Result<SessionRecord> {
         let mut record = SessionRecord::default();
         record.read_more(dir)?;
         Ok(record)
     }
 
+    /// Reads what the session's record holds now beyond what was read
+    /// before: each turn of the output read has its prompt read too, with
+    /// the stage that sent it.
+    ///
+    /// # Errors
+    ///
+    /// When a file of the record cannot be read.
     pub fn read_more(&mut self, dir: &Path) -> Result<()> {
         let read = |name: &str| -> Result<Option<String>> {
             let path = dir.join(name);
@@ -456,9 +514,6 @@ impl SessionRecord {
                 Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
             }
         };
-        if self.brief.is_none() {
-            self.brief = read(BRIEF)?;
-        }
         if self.maintenance.is_none()
             && let Some(record) = read(MAINTENANCE_RECORD)?
         {
@@ -466,9 +521,6 @@ impl SessionRecord {
                 Some(serde_json::from_str(&record).with_context(|| {
                     format!("reading {}", dir.join(MAINTENANCE_RECORD).display())
                 })?);
-        }
-        while let Some(followup) = read(&followup_file(self.followups.len() + 1))? {
-            self.followups.push(followup);
         }
         let path = dir.join(OUTPUT);
         let mut added = vec![];
@@ -484,6 +536,19 @@ impl SessionRecord {
         drop_character_being_written(&mut added);
         let partial_line_start = self.output.rfind('\n').map_or(0, |end| end + 1);
         self.output.push_str(&String::from_utf8_lossy(&added));
+        if self.brief.is_none() {
+            self.brief = read(BRIEF)?;
+        }
+        while let Some(followup) = read(&followup_file(self.followups.len() + 1))? {
+            self.followups.push(followup);
+        }
+        if let Some(stages) = read(PROMPT_STAGES)? {
+            self.stages = whole_lines(&stages)
+                .lines()
+                .filter_map(|line| serde_json::from_str::<PromptStage>(line).ok())
+                .map(|PromptStage { file, stage }| (file, stage))
+                .collect();
+        }
         let maintenance_ended = self.maintenance.is_some()
             || whole_lines(&self.output[partial_line_start..])
                 .lines()
@@ -975,7 +1040,14 @@ pub struct Turn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Prompt {
-    Brief(Option<String>),
+    /// The prompt of a stage: a session's first, or a later stage's.
+    /// `stage` is `None` for a prompt that no stage sent, such as a
+    /// scorer's, and where the record does not say. `text` is `None` where
+    /// the record does not hold it.
+    Stage {
+        stage: Option<String>,
+        text: Option<String>,
+    },
     FollowUp(Option<String>),
 }
 
@@ -1492,10 +1564,17 @@ impl Parser {
         }
         if let Ok(marker) = serde_json::from_value::<TurnMarker>(event.clone()) {
             let prompt = match marker.started_by {
-                StartedBy::Brief => Prompt::Brief(record.brief.clone()),
+                StartedBy::Brief => record.first_prompt(),
                 StartedBy::FollowUp => {
                     self.followups += 1;
-                    Prompt::FollowUp(record.followups.get(self.followups - 1).cloned())
+                    let text = record.followups.get(self.followups - 1).cloned();
+                    match record.stages.get(&followup_file(self.followups)) {
+                        Some(stage) => Prompt::Stage {
+                            stage: Some(stage.clone()),
+                            text,
+                        },
+                        None => Prompt::FollowUp(text),
+                    }
                 }
             };
             self.begin_turn(Some(marker.started_at), prompt);
@@ -1503,7 +1582,7 @@ impl Parser {
         }
         let recorded_before_turns_were_marked = self.session.turns.is_empty();
         if recorded_before_turns_were_marked {
-            self.begin_turn(None, Prompt::Brief(record.brief.clone()));
+            self.begin_turn(None, record.first_prompt());
         }
         self.event(event);
     }

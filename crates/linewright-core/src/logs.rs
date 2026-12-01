@@ -229,6 +229,7 @@ pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
             let record = SessionRecord::read(&session.dir)
                 .with_context(|| format!("reading the session in {}", session.dir.display()))?;
             Ok(SessionRecord {
+                worker: session.worker.clone(),
                 ran: session.ran().cloned(),
                 ..record
             })
@@ -341,6 +342,7 @@ impl RunRecords {
         for (i, session) in recorded.sessions.iter().enumerate() {
             if i == self.sessions.len() {
                 self.sessions.push(SessionRecord {
+                    worker: session.worker.clone(),
                     ran: session.ran().cloned(),
                     ..SessionRecord::default()
                 });

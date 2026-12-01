@@ -834,7 +834,7 @@ async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_pr
     assert_eq!(
         kinds,
         [
-            "run", "session", "clone", "brief", "thinking", "message", "message", "message"
+            "run", "session", "clone", "prompt", "thinking", "message", "message", "message"
         ]
     );
     let second_call = |lines: &str| -> Vec<serde_json::Value> {

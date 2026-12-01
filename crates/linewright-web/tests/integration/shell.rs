@@ -216,7 +216,11 @@ async fn each_screen_of_one_thing_has_a_heading_card_and_no_other_screen_has_one
         ),
         (
             "/runs/1",
-            Some(card("Run 1 (it started no session)", &[], Some("#1"))),
+            Some(card(
+                "Run 1 (it started no session)",
+                &["failed"],
+                Some("#1"),
+            )),
         ),
     ] {
         let html = pages.page(path).await;
