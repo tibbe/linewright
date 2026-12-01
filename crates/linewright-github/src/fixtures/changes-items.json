@@ -20,6 +20,9 @@
           "__typename": "User",
           "login": "tibbe"
         },
+        "assignees": {
+          "nodes": []
+        },
         "mergedBy": null,
         "files": {
           "pageInfo": {
@@ -535,6 +538,13 @@
           "__typename": "User",
           "login": "tibbe-bot"
         },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
         "mergedBy": {
           "__typename": "User",
           "login": "tibbe-bot"
@@ -996,6 +1006,13 @@
           "__typename": "User",
           "login": "tibbe-bot"
         },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
         "mergedBy": {
           "__typename": "User",
           "login": "tibbe-bot"
@@ -1193,6 +1210,13 @@
           "__typename": "User",
           "login": "tibbe-bot"
         },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
         "mergedBy": {
           "__typename": "User",
           "login": "tibbe-bot"
@@ -1352,6 +1376,13 @@
         "author": {
           "__typename": "User",
           "login": "tibbe-bot"
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
         },
         "mergedBy": {
           "__typename": "User",
@@ -1764,6 +1795,13 @@
           "__typename": "User",
           "login": "tibbe-bot"
         },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
         "mergedBy": {
           "__typename": "User",
           "login": "tibbe-bot"
@@ -1985,6 +2023,13 @@
         "author": {
           "__typename": "User",
           "login": "tibbe-bot"
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
         },
         "mergedBy": {
           "__typename": "User",

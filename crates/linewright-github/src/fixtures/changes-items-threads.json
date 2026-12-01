@@ -20,6 +20,13 @@
           "__typename": "User",
           "login": "bardiharborow"
         },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "maxdexh"
+            }
+          ]
+        },
         "mergedBy": null,
         "files": {
           "pageInfo": {
@@ -210,6 +217,13 @@
         "author": {
           "__typename": "User",
           "login": "GuillaumeGomez"
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "oli-obk"
+            }
+          ]
         },
         "mergedBy": null,
         "files": {

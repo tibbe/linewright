@@ -20,6 +20,9 @@
           "__typename": "User",
           "login": "tibbe-bot"
         },
+        "assignees": {
+          "nodes": []
+        },
         "mergedBy": null,
         "files": {
           "pageInfo": {
