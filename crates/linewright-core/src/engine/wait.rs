@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::domain::{Check, CheckState, Mergeability, Timestamp};
+use crate::domain::{Check, CheckState, Mergeability, Pull, Timestamp};
 use crate::pipeline::{Outcome, WaitFor};
 use crate::store::json::NonEmpty;
 
@@ -16,6 +16,18 @@ pub struct PullObserved {
     /// When its head was last pushed.
     pub last_push: Timestamp,
     pub mergeability: Mergeability,
+}
+
+impl PullObserved {
+    /// What a wait reads of `pull`, last pushed at its newest push, or at
+    /// its opening where it has none.
+    pub fn of(pull: Pull) -> PullObserved {
+        PullObserved {
+            last_push: pull.pushes.last().map_or(pull.created_at, |push| push.at),
+            checks: pull.checks,
+            mergeability: pull.mergeability,
+        }
+    }
 }
 
 /// The outcome that a wait for `wait` ends with, by what the store shows of
