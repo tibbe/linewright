@@ -8,19 +8,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::cost::Usd;
 use crate::domain::Timestamp;
-use crate::holds::{BenchmarkRunHold, Hold};
+use crate::holds::BenchmarkRunHold;
 use crate::name::Name;
 use crate::phrase::Phrase;
 use crate::results::Verdict;
 use crate::runs::OutcomeName;
-use crate::status::describe_hold;
 use crate::task::Target;
 
 use super::results::{self, Figures, Mean, Results};
-use super::runs::outcome_name;
 use super::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, BenchmarkRunState, ConfigurationId,
-    NoScore, Repetitions, RunTask, TaskId, TrialEnd, TrialFigures, TrialName, TrialState,
+    NoScore, Repetitions, RunTask, TaskId, TrialEnd, TrialFigures, TrialName, TrialShown,
+    TrialState,
 };
 
 /// A benchmark run's state as it is shown: an open benchmark run runs or waits,
@@ -62,7 +61,15 @@ impl WaitingFor {
                 in_flight,
                 max_trials,
             } => format!("a place under max-trials: {in_flight} of {max_trials} in flight").into(),
-            WaitingFor::Hold(hold) => describe_hold(&Hold::from(*hold)),
+            WaitingFor::Hold(BenchmarkRunHold::Drain) => Phrase::from("the drain, until ")
+                .code("serve")
+                .text(" restarts"),
+            WaitingFor::Hold(BenchmarkRunHold::UsageLimit {
+                resets_at: Some(resets_at),
+            }) => Phrase::from("the usage limit, until ").time(*resets_at),
+            WaitingFor::Hold(BenchmarkRunHold::UsageLimit { resets_at: None }) => {
+                "the usage limit, until no session waits for it".into()
+            }
         }
     }
 }
@@ -141,6 +148,9 @@ pub struct KeyedTrialAnswer {
     pub configuration: ConfigurationId,
     #[serde(skip)]
     pub name: TrialName,
+    /// Its state, and its figures, as `benchmark-run show` writes them.
+    #[serde(skip)]
+    pub line: String,
     #[serde(flatten)]
     pub state: TrialAnswer,
 }
@@ -312,6 +322,7 @@ pub fn keyed_trials(record: &BenchmarkRunRecord) -> Vec<(&TrialState, KeyedTrial
                     task: of.task.id,
                     configuration: of.configuration,
                     name: TrialName::new(key.repetition, &of.task.name, of.configuration_name),
+                    line: trial_line(record.state, state),
                     state: state.into(),
                 },
             ))
@@ -383,6 +394,19 @@ pub fn render_benchmark_run(answer: &BenchmarkRunAnswer) -> String {
             percent(configuration.pass_rate),
             describe_figures(&configuration.figures, "  "),
         );
+        if answer.target == Target::Pipeline && !configuration.cost_by_stage.is_empty() {
+            text.push_str("  cost by stage:\n");
+            for stage in &configuration.cost_by_stage {
+                let _ = writeln!(
+                    text,
+                    "    {}: {}",
+                    stage.stage,
+                    stage
+                        .mean
+                        .map_or_else(|| "none".into(), |mean| format!("mean {}", dollars(mean)))
+                );
+            }
+        }
         for task in &configuration.tasks {
             let _ = write!(
                 text,
@@ -399,11 +423,7 @@ pub fn render_benchmark_run(answer: &BenchmarkRunAnswer) -> String {
         let _ = writeln!(
             text,
             "{} ({}/{}/{}): {}",
-            trial.name,
-            trial.configuration,
-            trial.task,
-            trial.repetition,
-            describe_trial(&trial.state)
+            trial.name, trial.configuration, trial.task, trial.repetition, trial.line
         );
     }
     text
@@ -420,67 +440,37 @@ fn describe_figures(figures: &Figures, indent: &str) -> String {
     )
 }
 
-/// Where a run stands, then its score and its figures, if it has
-/// them.
-fn describe_trial(state: &TrialAnswer) -> String {
-    let (mut words, run, scorer_cost) = match state {
-        TrialAnswer::Pending => ("pending".to_string(), None, None),
-        TrialAnswer::Running => ("running".into(), None, None),
-        TrialAnswer::Ran { run } => ("ran".into(), Some(run), None),
-        TrialAnswer::Scoring { run } => ("scoring".into(), Some(run), None),
-        TrialAnswer::Scored {
-            run,
-            correctness,
-            leak,
-            scorer_cost,
-        } => {
-            let leak = if *leak { ", with a leak" } else { "" };
-            (
-                format!("scored {}{leak}", correctness.name()),
-                Some(run),
-                *scorer_cost,
-            )
-        }
-        TrialAnswer::Unscored { run, why } => {
-            let (why, scorer_cost) = match why {
-                WhyUnscored::Build { seconds } => (
-                    format!(
-                        "the build of its environment failed, took {}",
-                        duration(*seconds)
-                    ),
-                    None,
-                ),
-                WhyUnscored::Refused { reason, seconds } => (
-                    format!(
-                        "Linewright cannot run the task: {reason}, took {}",
-                        duration(*seconds)
-                    ),
-                    None,
-                ),
-                WhyUnscored::Outcome => ("its run failed or was cancelled".into(), None),
-                WhyUnscored::Scorer {
-                    reason,
-                    scorer_cost,
-                } => (format!("the scorer made none: {reason}"), *scorer_cost),
-                WhyUnscored::Cancelled => ("cancelled".into(), None),
-            };
-            (format!("no score: {why}"), run.as_ref(), scorer_cost)
-        }
+/// A trial kept as `state`, of a benchmark run kept as `benchmark_run`, as
+/// `benchmark-run show` writes it: the name of the state it shows, or for no
+/// score why, then its run's outcome and figures, if it has a run, and its
+/// scorer's cost, if it has a score.
+fn trial_line(benchmark_run: BenchmarkRunState, state: &TrialState) -> String {
+    let shown = TrialShown::of(benchmark_run, state);
+    let mut line = match shown {
+        TrialShown::NoScore(no_score) => format!("no score. {}", no_score.why()),
+        TrialShown::Cancelled
+        | TrialShown::Waiting
+        | TrialShown::Pass
+        | TrialShown::Fail
+        | TrialShown::Leak
+        | TrialShown::Scoring
+        | TrialShown::Running => shown.name().to_string(),
     };
-    if let Some(run) = run {
+    let cost =
+        |money: Option<Usd>| money.map_or_else(|| "none".into(), |money| dollars(money.into()));
+    if let Some(run) = state.run() {
         let _ = write!(
-            words,
+            line,
             ", run {}, cost {}, took {}",
-            outcome_name(run.outcome),
-            run.cost
-                .map_or_else(|| "none".into(), |cost| dollars(cost.into())),
-            duration(run.seconds)
+            run.outcome.word(),
+            cost(run.money),
+            duration(run.time.as_secs_f64())
         );
     }
-    if let Some(scorer_cost) = scorer_cost {
-        let _ = write!(words, ", scorer's cost {}", dollars(scorer_cost.into()));
+    if let TrialState::Ended(TrialEnd::Scored { score, .. }) = state {
+        let _ = write!(line, ", scorer's cost {}", cost(score.scorer_money));
     }
-    words
+    line
 }
 
 /// `figure`'s mean and total in the units `unit` gives, and how many
@@ -581,7 +571,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::benchmarks::results::{ConfigurationResults, Passes, TaskResults, Total};
+    use crate::benchmarks::results::{ConfigurationResults, Passes, StageCost, TaskResults, Total};
     use crate::benchmarks::{Benchmark, Cancelled, ScoreFigures, TrialKey};
     use crate::pipeline::StageName;
     use crate::runs::Ending;
@@ -847,27 +837,115 @@ mod tests {
                  time: mean 20s, total 20s\n    \
                  leaks: 0\n    \
                  unscored: 1\n\
-             trial 1 of columns under as-is (1/1/1): scored pass, run done, cost $0.30, took 1m 30s, scorer's cost $0.05\n\
-             trial 1 of columns under short (2/1/1): no score: its run failed or was cancelled, run failed, cost none, took 30s\n\
-             trial 1 of lanes under as-is (1/2/1): scored fail, with a leak, run handed-back, cost $0.10, took 10s\n\
-             trial 1 of lanes under short (2/2/1): no score: the scorer made none: it gave up, run done, cost $0.20, took 20s, scorer's cost $0.01\n\
-             trial 1 of rows under as-is (1/3/1): no score: cancelled\n\
-             trial 1 of rows under short (2/3/1): no score: cancelled, run cancelled, cost $0.04, took 15s\n\
-             trial 2 of rows under short (2/3/2): running\n"
+             trial 1 of columns under as-is (1/1/1): pass, run done, cost $0.30, took 1m 30s, scorer's cost $0.05\n\
+             trial 1 of columns under short (2/1/1): no score. The run's outcome: failed, run failed, cost none, took 30s\n\
+             trial 1 of lanes under as-is (1/2/1): leak, run handed back, cost $0.10, took 10s, scorer's cost none\n\
+             trial 1 of lanes under short (2/2/1): no score. it gave up, run done, cost $0.20, took 20s\n\
+             trial 1 of rows under as-is (1/3/1): cancelled\n\
+             trial 1 of rows under short (2/3/1): cancelled, run cancelled, cost $0.04, took 15s\n\
+             trial 2 of rows under short (2/3/2): cancelled\n"
         );
     }
 
     #[test_log::test]
-    fn a_trial_whose_build_failed_prints_why_and_its_time_with_no_run() {
+    fn a_benchmark_run_of_the_whole_pipeline_prints_each_configurations_cost_by_stage() {
+        let record = BenchmarkRunRecord {
+            id: "8".parse().unwrap(),
+            benchmark: Benchmark {
+                id: "2".parse().unwrap(),
+                name: "flow".parse().unwrap(),
+                target: Target::Pipeline,
+            },
+            launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
+            repetitions: NonZeroU32::MIN,
+            state: BenchmarkRunState::Ended {
+                at: Some("2026-11-17T13:00:00Z".parse().unwrap()),
+            },
+            tasks: run_tasks(&["columns"]),
+            configurations: ["as-is", "short"]
+                .iter()
+                .map(|name| name.parse().unwrap())
+                .collect(),
+            trials: BTreeMap::new(),
+        };
+        let mut results = given_results();
+        results.configurations[0].cost_by_stage = vec![
+            StageCost {
+                stage: "design".into(),
+                mean: Some(0.25),
+            },
+            StageCost {
+                stage: "implement".into(),
+                mean: None,
+            },
+        ];
+        let answer = BenchmarkRunAnswer {
+            results,
+            ..BenchmarkRunAnswer::new(&record, Shown::without_serve(record.state))
+        };
+
+        let text = render_benchmark_run(&answer);
+
+        assert!(
+            text.contains(
+                "configuration 1 (as-is):\n  \
+                   pass rate: 50%\n  \
+                   cost: mean $0.20, total $0.40\n  \
+                   time: mean 50s, total 1m 40s\n  \
+                   leaks: 1\n  \
+                   unscored: 0\n  \
+                   cost by stage:\n    \
+                     design: mean $0.25\n    \
+                     implement: none\n  \
+                   task 1 (columns):\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "configuration 2 (short):\n  \
+                   pass rate: none\n  \
+                   cost: none, 2 without a cost\n  \
+                   time: mean 25s, total 50s\n  \
+                   leaks: 0\n  \
+                   unscored: 2\n  \
+                   task 2 (lanes):\n"
+            ),
+            "a configuration whose trials went through no stage has no cost by stage: {text}"
+        );
+        assert!(text.contains("target: the whole pipeline\n"), "{text}");
+    }
+
+    #[test_log::test]
+    fn a_trial_whose_build_failed_prints_why_and_answers_its_time_with_no_run() {
         let state = TrialState::Ended(TrialEnd::Unscored(NoScore::BuildFailed {
             time: Duration::from_secs(9),
         }));
 
+        let record = BenchmarkRunRecord {
+            id: "4".parse().unwrap(),
+            benchmark: Benchmark {
+                id: "1".parse().unwrap(),
+                name: "board".parse().unwrap(),
+                target: Target::Pipeline,
+            },
+            launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
+            repetitions: NonZeroU32::MIN,
+            state: BenchmarkRunState::Open,
+            tasks: run_tasks(&["columns"]),
+            configurations: vec!["as-is".parse().unwrap()],
+            trials: BTreeMap::from([(key(0, 0), state.clone())]),
+        };
+
+        let text = render_benchmark_run(&BenchmarkRunAnswer::new(&record, Shown::Running));
         let answer = TrialAnswer::from(&state);
 
-        assert_eq!(
-            describe_trial(&answer),
-            "no score: the build of its environment failed, took 9s"
+        assert!(
+            text.ends_with(
+                "\ntrial 1 of columns under as-is (1/1/1): no score. \
+                 The build of its environment failed.\n"
+            ),
+            "{text}"
         );
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
@@ -908,6 +986,8 @@ mod tests {
                 Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::UsageLimit {
                     resets_at: None
                 })),
+                Shown::Ended,
+                Shown::Cancelled,
             ]
             .map(line),
             [
@@ -919,8 +999,10 @@ mod tests {
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
                 "benchmark run 3: waiting for the usage limit, until 2026-11-17 14:30:00 UTC, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
-                "benchmark run 3: waiting for the usage limit, \
+                "benchmark run 3: waiting for the usage limit, until no session waits for it, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
+                "benchmark run 3: ended, launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
+                "benchmark run 3: cancelled, launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
             ]
         );
     }

@@ -343,7 +343,8 @@ async fn lw_benchmark_run_show_shows_its_state_its_results_and_each_trial() {
         1,
         (1, 0, 0),
         "state = 'scored', outcome = 'done', money = 0.3, seconds = 90, \
-         correctness = 'pass', leak = 0, scorer_money = 0.05",
+         correctness = 'pass', leak = 0, scorer_money = 0.05, \
+         stages = '[{\"stage\": \"design\", \"money\": 0.3}]'",
     )
     .await;
     trial(
@@ -361,7 +362,11 @@ async fn lw_benchmark_run_show_shows_its_state_its_results_and_each_trial() {
     assert_eq!(text.code, Some(0), "{}", text.stderr);
     for line in [
         "state: waiting for serve",
-        "trial 1 of columns under short (2/2/1): pending",
+        "trial 1 of lanes under as-is (1/1/1): pass, run done, cost $0.30, took 1m 30s, \
+         scorer's cost $0.05",
+        "trial 1 of lanes under short (2/1/1): no score. The run's outcome: failed, \
+         run failed, cost none, took 30s",
+        "trial 1 of columns under short (2/2/1): waiting",
     ] {
         assert!(
             text.stdout.lines().any(|shown| shown == line),
@@ -421,6 +426,7 @@ async fn lw_benchmark_run_show_shows_its_state_its_results_and_each_trial() {
             "time": {"mean": 90.0, "total": 90.0, "none": 0},
             "leaks": 0,
             "unscored": 0,
+            "cost_by_stage": [{"stage": "design", "mean": 0.3}],
             "tasks": [
                 {
                     "id": 1,
@@ -496,7 +502,7 @@ async fn lw_benchmark_run_cancel_cancels_an_open_benchmark_run_once() {
     assert!(
         shown
             .stdout
-            .contains("\ntrial 1 of columns under as-is (1/2/1): pending\n"),
+            .contains("\ntrial 1 of columns under as-is (1/2/1): cancelled\n"),
         "{}",
         shown.stdout
     );
