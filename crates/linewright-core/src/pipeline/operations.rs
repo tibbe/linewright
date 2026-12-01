@@ -2,6 +2,7 @@
 //! a result and what it works on.
 
 use crate::store::json::NonEmpty;
+pub use crate::store::schemas::ResultKey;
 
 /// An operation of the store, by its name in a pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -120,33 +121,6 @@ impl Operation {
 impl std::fmt::Display for Operation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
-    }
-}
-
-/// A key of a result that an operation reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ResultKey {
-    Comment,
-    Issues,
-    Type,
-    Assignees,
-    PullRequest,
-    PullRequestBody,
-    Replies,
-}
-
-impl ResultKey {
-    /// Its name in a result, such as `pull_request`.
-    pub fn name(self) -> &'static str {
-        match self {
-            ResultKey::Comment => "comment",
-            ResultKey::Issues => "issues",
-            ResultKey::Type => "type",
-            ResultKey::Assignees => "assignees",
-            ResultKey::PullRequest => "pull_request",
-            ResultKey::PullRequestBody => "pull_request_body",
-            ResultKey::Replies => "replies",
-        }
     }
 }
 

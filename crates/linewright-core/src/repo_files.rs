@@ -72,12 +72,16 @@ impl RepoLayer {
         let mut settings = RepoSettings::default();
         for (path, blob) in files {
             if path == CONFIG {
-                let parsed = blob.text().map_err(str::to_string).and_then(|text| {
-                    RepoSettings::parse(&text).map_err(|error| format!("{error:#}"))
-                });
+                let parsed = blob
+                    .text()
+                    .map_err(|error| vec![error.to_string()])
+                    .and_then(|text| RepoSettings::parse(&text));
                 match parsed {
                     Ok(parsed) => settings = parsed,
-                    Err(error) => unusable.push(FileError { path, error }),
+                    Err(errors) => unusable.extend(errors.into_iter().map(|error| FileError {
+                        path: path.clone(),
+                        error,
+                    })),
                 }
             } else {
                 unusable.push(FileError {

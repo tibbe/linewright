@@ -20,6 +20,7 @@ use crate::layer::{self, Layer};
 use crate::listening::Address;
 use crate::logs::Which;
 use crate::name::Name;
+use crate::prompts;
 use crate::runs::{RepoWorkDir, RunId};
 use crate::secrets;
 use crate::session_env::{PassEnv, SessionEnv, SetEnv};
@@ -727,7 +728,7 @@ fn table_keys(table: &str) -> Vec<&'static str> {
 /// its name, `table.key`, and the text its flag takes.
 fn settings_table(table: &str, value: Value) -> Result<Vec<(String, String)>> {
     let keys = table_keys(table);
-    let holds = format!("`{}`", keys.join("`, `"));
+    let holds = prompts::listed(&keys);
     let Value::Mapping(entries) = value else {
         let maintenance = if table == SETUP {
             format!("; the command each session starts with is `{MAINTENANCE}`")
@@ -1538,32 +1539,58 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
 }
 
 impl RepoSettings {
-    /// The repository's `.linewright/config.yaml`. An error names the key
-    /// at fault, and says so when the key is the operator's.
-    pub fn parse(file: &str) -> Result<RepoSettings> {
-        let keys = settings_file::parse(file).context("it does not parse")?;
-        let mut top = Partial::default();
-        let mut pipeline = PipelineSettings::default();
+    /// The repository's `.linewright/config.yaml`.
+    ///
+    /// # Errors
+    ///
+    /// Each problem of the file, a key's once, in the order of its keys,
+    /// each naming the key at fault and saying so when the key is the
+    /// operator's.
+    pub fn parse(file: &str) -> Result<RepoSettings, Vec<String>> {
+        let keys =
+            settings_file::parse(file).map_err(|e| vec![format!("it does not parse: {e:#}")])?;
+        let mut settings = RepoSettings::default();
+        let mut problems = Vec::new();
         for (key, value) in keys {
-            match key.as_str() {
-                MAINTENANCE => {
-                    let text = setting_value(MAINTENANCE, Text::Value, value)?;
-                    pipeline.maintenance = Some(Maintenance::from(text));
-                }
-                SETUP => {
-                    for (name, text) in settings_table(SETUP, value)? {
-                        set_setup(&mut pipeline.setup, &name, text)?;
-                    }
-                }
-                key => {
-                    let holds =
-                        format!("{}, `{MAINTENANCE}`, `{SETUP}`", RepositorySetting::keys());
-                    let setting = repository_setting(key, "the repository's file", &holds)?;
-                    set_session(&mut top, setting, value)?;
-                }
+            if let Err(error) = settings.set(&key, value) {
+                problems.push(format!("{error:#}"));
             }
         }
-        Ok(RepoSettings::new(top, pipeline))
+        if problems.is_empty() {
+            Ok(settings)
+        } else {
+            Err(problems)
+        }
+    }
+
+    fn set(&mut self, key: &str, value: Value) -> Result<()> {
+        match key {
+            MAINTENANCE => {
+                let text = setting_value(MAINTENANCE, Text::Value, value)?;
+                self.pipeline.maintenance = Some(Maintenance::from(text));
+            }
+            SETUP => {
+                let mut setup = SetupPartial::default();
+                for (name, text) in settings_table(SETUP, value)? {
+                    set_setup(&mut setup, &name, text)?;
+                }
+                self.pipeline.setup = setup;
+            }
+            SESSION_ENV => self.session_env = Some(session_env_values(value)?),
+            PASS_ENV => self.session_pass_env = Some(session_pass_env(value)?),
+            key => {
+                let holds = prompts::listed(
+                    &SessionSetting::ALL
+                        .map(SessionSetting::name)
+                        .into_iter()
+                        .chain([MAINTENANCE, SETUP])
+                        .collect::<Vec<_>>(),
+                );
+                let setting = repository_setting(key, "the repository's file", &holds)?;
+                set_session(&mut self.top, setting, value)?;
+            }
+        }
+        Ok(())
     }
 }
 

@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::layer::{Layer, Sourced};
-use crate::session_env::{Given, SessionEnv};
+use crate::session_env::{Given, PassEnv, SessionEnv};
 
 /// `session-timeout`'s default.
 pub const SESSION_TIMEOUT: Duration = Duration::from_hours(6);
@@ -371,17 +371,16 @@ impl Default for EnvLayers {
     }
 }
 
-/// The repository's settings for sessions.
+/// The repository's settings for sessions: those of its `config.yaml`.
 #[derive(Clone, Debug, Default)]
 pub struct RepoSettings {
-    top: Partial,
-    pipeline: PipelineSettings,
-}
-
-impl RepoSettings {
-    pub(crate) fn new(top: Partial, pipeline: PipelineSettings) -> RepoSettings {
-        RepoSettings { top, pipeline }
-    }
+    pub(crate) top: Partial,
+    pub(crate) pipeline: PipelineSettings,
+    /// `session-env`'s values by name, each one that an environment can
+    /// hold, a setting apart from the operator's.
+    pub(crate) session_env: Option<BTreeMap<String, String>>,
+    /// `session-pass-env`, a setting apart from the operator's.
+    pub(crate) session_pass_env: Option<PassEnv>,
 }
 
 /// The environment each session is given.
