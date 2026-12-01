@@ -18,14 +18,17 @@ pub(super) enum NameFault {
 impl NameFault {
     /// The problem of `text`, the value that `what` says where it is.
     pub(super) fn problem(self, what: &str, text: &str) -> String {
+        format!("{what} `{text}` {}", self.fails())
+    }
+
+    /// What a text with this fault is not, as in "`X` is longer than 32
+    /// characters".
+    fn fails(self) -> String {
         match self {
-            NameFault::NotGroups => format!(
-                "{what} `{text}` is not lowercase letters and digits in groups joined by a \
-                 single `-`"
-            ),
-            NameFault::TooLong => {
-                format!("{what} `{text}` is longer than {MAX_LENGTH} characters")
+            NameFault::NotGroups => {
+                "is not lowercase letters and digits in groups joined by a single `-`".into()
             }
+            NameFault::TooLong => format!("is longer than {MAX_LENGTH} characters"),
         }
     }
 }
@@ -55,7 +58,21 @@ pub struct StageName(String);
 impl StageName {
     /// `None` where `text` is not of the shape of a name, or is `end`.
     pub fn new(text: &str) -> Option<StageName> {
-        (shape(text).is_ok() && text != END).then(|| StageName(text.to_string()))
+        StageName::parse(text).ok()
+    }
+
+    /// `text` as a stage's name.
+    ///
+    /// # Errors
+    ///
+    /// Where `text` is no stage's name: `text` between double quotes, a
+    /// space, then its problem, such as `"end" is not a stage's name`.
+    pub fn parse(text: &str) -> Result<StageName, String> {
+        match shape(text) {
+            Err(fault) => Err(format!("\"{text}\" {}", fault.fails())),
+            Ok(()) if text == END => Err(format!("\"{text}\" is not a stage's name")),
+            Ok(()) => Ok(StageName(text.to_string())),
+        }
     }
 
     pub fn as_str(&self) -> &str {

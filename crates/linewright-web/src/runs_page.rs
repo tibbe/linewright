@@ -15,6 +15,7 @@ use linewright_core::actions;
 use linewright_core::api::Sources;
 use linewright_core::config::{self, Since};
 use linewright_core::domain::{Number, Timestamp};
+use linewright_core::pipeline::StageName;
 use linewright_core::runs;
 
 use super::caller::Reader;
@@ -56,7 +57,7 @@ struct Narrowing {
 
 struct Narrowed {
     item: Option<Number>,
-    stage: Option<String>,
+    stage: Option<StageName>,
     /// Read as `--since` reads it, so that a duration stays one ago.
     since: Option<Since>,
 }
@@ -106,7 +107,7 @@ impl Narrowed {
                     .map_err(|_| format!("{item:?} is not an issue or pull request number"))
             })
             .transpose()?;
-        let stage = given(&fields.stage).map(str::to_owned);
+        let stage = given(&fields.stage).map(StageName::parse).transpose()?;
         let since = given(&fields.since).map(config::parse_since).transpose()?;
         Ok(Narrowed { item, stage, since })
     }
@@ -114,7 +115,7 @@ impl Narrowed {
     fn query(&self, now: Timestamp) -> runs::Query {
         runs::Query {
             item: self.item,
-            stage: self.stage.clone(),
+            stage: self.stage.as_ref().map(|stage| stage.as_str().to_owned()),
             since: self.since.map(|since| since.at(now)),
             limit: None,
         }
