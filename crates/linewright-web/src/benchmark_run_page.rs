@@ -37,7 +37,7 @@ use super::launch::counted;
 use super::names::Naming;
 use super::pages::{PageHref, Pages, PagesShown, Requested};
 use super::run_page::{
-    PageOf, RUN_REGION, RunQuery, Transcribed, transcript_events, transcript_page,
+    PageOf, RUN_REGION, RunOwn, RunQuery, Transcribed, transcript_events, transcript_page,
 };
 use super::shell::{self, Area, Frame, Heading, Navigation, Place, Within};
 use super::stats::{ABSENT, Stat, absent};
@@ -1347,7 +1347,7 @@ pub(super) async fn trial_page(
         place,
         transcribed,
         query.verbose(),
-        None,
+        RunOwn::default(),
         navigation,
     )
     .await
@@ -1371,7 +1371,7 @@ pub(super) async fn trial_events(
     };
     let page: PageOf = Box::new(move || {
         let page = Page::new(place.clone(), events.clone(), navigation);
-        Box::pin(async move { Some(page) })
+        Box::pin(async move { Some((page, vec![])) })
     });
     transcript_events(
         permit,
