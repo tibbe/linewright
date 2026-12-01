@@ -115,20 +115,46 @@ impl Clones {
         }
     }
 
+    /// The clone named `name`, made earlier, locked again, so that no
+    /// [`Clones::sweep`] removes it: `None` where there is no such clone, or
+    /// another holds its lock.
+    pub async fn reopen(&self, name: &str) -> Result<Option<CloneDir>> {
+        let path = self.dir.join(name);
+        if name.is_empty() || Path::new(name).components().count() != 1 {
+            anyhow::bail!("{name:?} is not the name of a clone");
+        }
+        let locking = path.clone();
+        let lock = tokio::task::spawn_blocking(move || {
+            if !locking.is_dir() {
+                return Ok(None);
+            }
+            left_behind(&locking)
+        })
+        .await
+        .context("locking a clone")??;
+        Ok(lock.map(|lock| CloneDir {
+            path,
+            lock: Some(lock),
+            before_removal: None,
+            winding_up: self.winding_up.clone(),
+            kept: false,
+        }))
+    }
+
     /// Removes, in the background as [`Remaining::LeftClones`], every clone
-    /// no running Linewright is using: each whose lock it can take, its lock
-    /// file made where it has none.
-    pub fn sweep(&self) {
+    /// no running Linewright is using, but for those named in `kept`: each
+    /// whose lock it can take, its lock file made where it has none.
+    pub fn sweep(&self, kept: BTreeSet<OsString>) {
         let clones = self.clone();
         self.winding_up
             .spawn_blocking(Remaining::LeftClones, move || {
-                if let Err(e) = clones.remove_left_behind() {
+                if let Err(e) = clones.remove_left_behind(&kept) {
                     warn!(error = format!("{e:#}"), "removing the clones left behind");
                 }
             });
     }
 
-    fn remove_left_behind(&self) -> Result<()> {
+    fn remove_left_behind(&self, kept: &BTreeSet<OsString>) -> Result<()> {
         let Some(entries) = unless_missing(std::fs::read_dir(&self.dir))
             .with_context(|| format!("listing {}", self.dir.display()))?
         else {
@@ -151,7 +177,7 @@ impl Clones {
             f(&self.dir);
         }
         let mut left = Vec::new();
-        for name in names {
+        for name in names.difference(kept).cloned() {
             let path = self.dir.join(&name);
             match left_behind(&path) {
                 Ok(Some(lock)) => left.push((name, path, lock)),
@@ -351,7 +377,7 @@ mod tests {
         let clone = owner.make("issue-12").await.unwrap();
         let (sweeper, sweeping) = clones(work_dir.path());
 
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
 
         assert!(clone.path().is_dir());
@@ -372,10 +398,67 @@ mod tests {
         File::create(dir.join("issue-12-AbC123.lock")).unwrap();
         let (sweeper, sweeping) = clones(work_dir.path());
 
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
 
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_sweep_leaves_a_clone_that_it_is_told_to_keep_and_removes_the_others() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let dir = work_dir.path().join("clones");
+        for name in ["stage-design-kept", "stage-design-orphan"] {
+            std::fs::create_dir_all(dir.join(name).join("repo")).unwrap();
+        }
+        let (sweeper, sweeping) = clones(work_dir.path());
+
+        sweeper.sweep(BTreeSet::from(["stage-design-kept".into()]));
+        sweeping.wait().await;
+
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["stage-design-kept"]);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_reopened_clone_is_locked_from_a_sweep_and_removed_once_dropped() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let (owner, winding_up) = clones(work_dir.path());
+        let mut made = owner.make("stage-design").await.unwrap();
+        std::fs::write(made.path().join("file"), "x").unwrap();
+        let name = made.name();
+        made.keep();
+        drop(made);
+
+        let reopened = owner
+            .reopen(&name)
+            .await
+            .unwrap()
+            .expect("the clone is there");
+        let (sweeper, sweeping) = clones(work_dir.path());
+        sweeper.sweep(BTreeSet::new());
+        sweeping.wait().await;
+
+        assert_eq!(
+            std::fs::read_to_string(reopened.path().join("file")).unwrap(),
+            "x"
+        );
+        assert!(
+            owner.reopen(&name).await.unwrap().is_none(),
+            "another holds its lock"
+        );
+        drop(reopened);
+        winding_up.wait().await;
+        assert!(owner.reopen(&name).await.unwrap().is_none(), "it is gone");
+        assert_eq!(
+            std::fs::read_dir(work_dir.path().join("clones"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     #[test_log::test(tokio::test)]
@@ -385,7 +468,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("issue-12-AbC123").join("repo")).unwrap();
         let (sweeper, sweeping) = clones(work_dir.path());
 
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
 
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
@@ -407,7 +490,7 @@ mod tests {
             }
         });
 
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
 
         assert!(held.lock().unwrap().is_some());
@@ -422,7 +505,7 @@ mod tests {
         File::create(dir.join("issue-12-AbC123.lock")).unwrap();
         let (sweeper, sweeping) = clones(work_dir.path());
 
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
 
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
@@ -433,7 +516,7 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let (sweeper, sweeping) = clones(work_dir.path());
 
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
 
         assert!(!work_dir.path().join("clones").exists());
@@ -469,7 +552,7 @@ mod tests {
         assert_ne!(lock, removed);
         assert!(!removed.exists());
         let (sweeper, sweeping) = clones(work_dir.path());
-        sweeper.sweep();
+        sweeper.sweep(BTreeSet::new());
         sweeping.wait().await;
         assert!(clone.path().is_dir());
         assert!(lock.is_file());

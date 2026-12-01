@@ -506,3 +506,30 @@ fn the_reasons_of_a_push_and_of_attachments_render_with_their_parts() {
         "`/a/log.txt` is not an image or a video: only `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.mp4`, `.mov`, `.webm` files can be attached. Put anything else, such as text output or a log, in the Markdown itself, in a fenced code block or a `<details>` block when it is long, or take the reference out"
     );
 }
+
+#[test_log::test]
+fn what_a_runs_writes_closed_is_what_they_closed_and_all_that_its_merge_closes() {
+    let close_issue = Write::CloseIssue { issue: Number(42) };
+    let close_pull = Write::ClosePull { pull: Number(50) };
+    let merge = Write::Merge {
+        pull: Number(50),
+        method: MergeMethod::Squash,
+    };
+    let comment = Write::Comment {
+        on: Number(42),
+        body: "Done.".into(),
+    };
+
+    assert!(closed_by(
+        &[comment.clone(), close_issue.clone()],
+        Number(42)
+    ));
+    assert!(!closed_by(&[close_issue], Number(50)));
+    assert!(closed_by(std::slice::from_ref(&close_pull), Number(50)));
+    assert!(!closed_by(&[close_pull], Number(42)));
+    assert!(
+        closed_by(&[merge], Number(42)),
+        "the merge closes the issue that the pull request closes"
+    );
+    assert!(!closed_by(&[comment], Number(42)));
+}

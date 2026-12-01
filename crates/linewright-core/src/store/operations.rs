@@ -195,6 +195,30 @@ pub enum ParentOf {
     Filed(String),
 }
 
+/// Whether `writes`, those that a run began, closed or merged `item`, which
+/// the run holds. A merge of the run's pull request closes the issues that
+/// the pull request closes too, the run's item among them.
+pub fn closed_by(writes: &[Write], item: Number) -> bool {
+    writes.iter().any(|write| match write {
+        Write::Merge { .. } => true,
+        Write::CloseIssue { issue } => *issue == item,
+        Write::ClosePull { pull } => *pull == item,
+        Write::Comment { .. }
+        | Write::FileIssue(_)
+        | Write::AddLabel { .. }
+        | Write::RemoveLabel { .. }
+        | Write::SetType { .. }
+        | Write::Assign { .. }
+        | Write::Push { .. }
+        | Write::OpenPull(_)
+        | Write::EditBody { .. }
+        | Write::UpdateBranch { .. }
+        | Write::Ready { .. }
+        | Write::Reply { .. }
+        | Write::RequestReview { .. } => false,
+    })
+}
+
 /// Whether a write may have been made already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doubt {

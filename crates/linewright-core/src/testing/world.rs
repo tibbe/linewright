@@ -278,6 +278,13 @@ impl World {
         .unwrap();
     }
 
+    /// Stops `serve` as SIGQUIT does, its working runs' sessions ended, and
+    /// starts it again on the same work directory.
+    pub async fn stop_and_restart(&mut self) {
+        self.factory.stop().await;
+        self.restart(|_| {}).await;
+    }
+
     /// One poll, and every build it started run to its end.
     pub async fn poll(&mut self) {
         self.factory.cycle().await.unwrap();
