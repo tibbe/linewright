@@ -1705,6 +1705,11 @@ async fn through_the_pipeline(outcome: &str) -> Pages {
             "ended_at": ended.then_some("2026-10-14T12:30:00Z"),
             "outcome": outcome,
             "reason": (outcome == "failed").then_some("the harness stopped without a result"),
+            "started_by": {
+                "event": { "event": "workitem.labeled", "label": "ready-for-agent", "actor": "alice" },
+                "entry": 1,
+            },
+            "files": { "pipeline.yaml": "workers: {}\non: []\nstages: {}\n" },
             "stages": [
                 {
                     "stage": "design", "outcome": "designed",
@@ -1898,4 +1903,178 @@ async fn the_run_pages_stream_sends_its_stages_and_why_it_failed() {
     );
     let (_, heading) = first.iter().find(|(id, _)| id == "heading").unwrap();
     assert_eq!(heading_badge(heading).0, "failed");
+}
+
+/// The labels of the screen's buttons, in order.
+fn screen_buttons(html: &Html) -> Vec<String> {
+    select(html, "#buttons button")
+        .into_iter()
+        .map(text)
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_runs_page_offers_resume_first_then_discard_which_asks_first() {
+    let pages = through_the_pipeline("failed").await;
+
+    let html = pages.page("/runs/1").await;
+
+    assert_eq!(screen_buttons(&html)[..2], ["Resume", "Discard"]);
+    let resume = select(
+        &html,
+        "#buttons form[hx-post='/runs/1/resume'] button[type=submit]",
+    );
+    assert_eq!(resume.len(), 1, "Resume posts at once");
+    assert_eq!(
+        select_in(resume[0], "svg")
+            .first()
+            .and_then(|svg| svg.attr("data-icon")),
+        Some("play")
+    );
+    assert!(
+        confirmations(&html).contains(&Confirmation {
+            asking: "Discard".into(),
+            question: "Discard run 1? This removes its unpushed work.".into(),
+            turn_down: "Cancel".into(),
+            action: "/runs/1/discard".into(),
+            fields: vec![],
+        }),
+        "{:?}",
+        confirmations(&html)
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_did_not_fail_or_was_discarded_offers_neither_resume_nor_discard() {
+    for outcome in ["done", "working", "waiting", "cancelled"] {
+        let pages = through_the_pipeline(outcome).await;
+
+        let html = pages.page("/runs/1").await;
+
+        let buttons = screen_buttons(&html);
+        assert!(
+            !buttons.iter().any(|b| b == "Resume" || b == "Discard"),
+            "{outcome}: {buttons:?}"
+        );
+    }
+    let pages = Pages::of(view()).await;
+    pages
+        .record(&json!({
+            "id": 1, "item": 1, "outcome": "failed", "discarded": true,
+            "started_at": "2026-10-14T12:00:00Z", "ended_at": "2026-10-14T12:30:00Z",
+            "reason": "it ended before runs could be resumed", "sessions": [],
+        }))
+        .await;
+
+    let discarded = pages.page("/runs/1").await;
+
+    assert!(
+        !screen_buttons(&discarded)
+            .iter()
+            .any(|b| b == "Resume" || b == "Discard")
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_run_whose_item_another_run_holds_offers_discard_and_not_resume() {
+    let pages = through_the_pipeline("failed").await;
+    pages
+        .record(&json!({
+            "id": 2, "item": 1, "outcome": "working",
+            "started_at": "2026-10-14T13:00:00Z", "sessions": [],
+        }))
+        .await;
+
+    let html = pages.page("/runs/1").await;
+
+    let buttons = screen_buttons(&html);
+    assert!(buttons.contains(&"Discard".to_string()), "{buttons:?}");
+    assert!(!buttons.contains(&"Resume".to_string()), "{buttons:?}");
+}
+
+#[test_log::test(tokio::test)]
+async fn resume_and_discard_say_what_serve_did_under_the_screens_buttons() {
+    let pages = through_the_pipeline("failed").await;
+    let web = pages.with_serve_answering(|_, _| Ok(()));
+
+    let (resumed_status, resumed) = post(&web, "/runs/1/resume", &[SAME_ORIGIN], &[]).await;
+    let (discarded_status, discarded) = post(&web, "/runs/1/discard", &[SAME_ORIGIN], &[]).await;
+    let (other_site, _) = post(&web, "/runs/1/resume", &[CROSS_SITE], &[]).await;
+
+    assert_eq!(resumed_status, 200);
+    assert_eq!(said(&resumed), "Resumed run 1.");
+    assert!(has_classes(
+        select(&resumed, ".alert")[0],
+        &["alert-success"]
+    ));
+    assert_eq!(discarded_status, 200);
+    assert_eq!(said(&discarded), "Discarded run 1.");
+    assert_eq!(other_site, 403);
+    let html = pages.page("/runs/1").await;
+    let targets: Vec<&str> = select(
+        &html,
+        "form[hx-post='/runs/1/resume'], form[hx-post='/runs/1/discard']",
+    )
+    .into_iter()
+    .filter_map(|form| form.attr("hx-target"))
+    .collect();
+    assert_eq!(targets, ["#made", "#made"]);
+}
+
+#[test_log::test(tokio::test)]
+async fn each_refusal_to_resume_or_discard_shows_as_a_failed_notice_with_its_message() {
+    use linewright_core::api::FailedRunAct;
+    use linewright_core::factory::NotDone;
+    use linewright_core::runs::RunId;
+    let pages = through_the_pipeline("failed").await;
+    let run = |n| RunId::new(n).unwrap();
+    for (refusal, message) in [
+        (NotDone::NoSuchRun(run(1)), "No such run 1."),
+        (NotDone::NotFailed(run(1)), "Run 1 is not failed."),
+        (NotDone::Discarded(run(1)), "Run 1 was discarded."),
+        (
+            NotDone::Held {
+                other: run(2),
+                item: linewright_core::domain::Number(1),
+            },
+            "Run 2 holds #1.",
+        ),
+        (NotDone::Exiting, "`serve` took no request: it is exiting"),
+    ] {
+        let refused = std::sync::Mutex::new(Some(refusal));
+        let web = pages.with_serve_answering(move |_, act| match act {
+            FailedRunAct::Resume | FailedRunAct::Discard => {
+                Err(match refused.lock().unwrap().take() {
+                    Some(scripted) => scripted,
+                    None => NotDone::Exiting,
+                })
+            }
+        });
+
+        let (_, answer) = post(&web, "/runs/1/resume", &[SAME_ORIGIN], &[]).await;
+
+        assert_eq!(said(&answer), format!("Not resumed: {message}"));
+        assert!(has_classes(select(&answer, ".alert")[0], &["alert-error"]));
+    }
+    let (_, unlinked) = post(&pages, "/runs/1/discard", &[SAME_ORIGIN], &[]).await;
+    assert_eq!(
+        said(&unlinked),
+        "Not discarded: `serve` took no request: it is exiting"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_run_whose_record_keeps_nothing_to_go_on_from_offers_discard_and_not_resume() {
+    let pages = Pages::of(view()).await;
+    pages
+        .record(&json!({
+            "id": 1, "item": 1, "outcome": "failed",
+            "started_at": "2026-10-14T12:00:00Z", "ended_at": "2026-10-14T12:30:00Z",
+            "reason": "the harness stopped without a result", "sessions": [],
+        }))
+        .await;
+
+    let html = pages.page("/runs/1").await;
+
+    assert_eq!(screen_buttons(&html), ["Discard"]);
 }

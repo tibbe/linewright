@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 
 use askama::Template;
 use askama_web::WebTemplate;
-use axum::extract::{Path, Query};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
@@ -19,8 +19,9 @@ use tracing::error;
 use linewright_core::access::{Permit, Read};
 use linewright_core::actions;
 use linewright_core::actions::{Action, RunHeading, RunOutline, StageOutcome, StageScreen};
-use linewright_core::api::{EventId, Sources};
+use linewright_core::api::{EventId, FailedRunAct, Sources};
 use linewright_core::domain::Timestamp;
+use linewright_core::factory::NotDone;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
 use linewright_core::runs::{self, Output, Ran, RunId};
@@ -32,14 +33,17 @@ use linewright_core::transcript::{
 };
 
 use super::buttons::{ScreenButton, Verb};
+use super::caller::Asking;
 use super::caller::{Reader, Signed};
 use super::capture::{self, Offer};
 use super::components::{EntryStatus, StatusBadge};
+use super::confirmation::{Confirmation, TurnDown};
 use super::html::{self, Html};
 use super::icons::{CardIcon, Icon, IconSize};
 use super::names;
 use super::shell::{self, Frame, Heading, Navigation};
 use super::table::TableRows;
+use super::write::{Refused, Write, alert};
 use super::{
     ErrorPage, NothingThereRegion, Page, Sent, nothing_there, render, run_path, samples,
     unanswered, with_query,
@@ -1120,6 +1124,8 @@ struct RunPage {
     /// The dialog of the capture, which "Add task" opens, empty for a run
     /// that cannot be captured.
     capture: Html,
+    /// The confirmation that "Discard" opens, on a run's own page.
+    discard: Option<Confirmation>,
     /// Why the run failed and its stages, empty for a transcript of no run
     /// of its own.
     outline: String,
@@ -1378,8 +1384,9 @@ pub(super) const RUN_REGION: &str = "run";
 
 /// What run `run`'s page shows of it, as its record reads now.
 enum RunShown {
-    /// Its heading, and the region above its transcripts.
-    Found(Heading, String),
+    /// Its heading, the region above its transcripts, and what can be done
+    /// with it as a failed run.
+    Found(Heading, String, FailedRun),
     /// There is no such run: the page is No such thing.
     NoSuch,
     /// Its record does not read.
@@ -1391,29 +1398,139 @@ async fn run_shown(permit: &Permit<Read>, sources: &Sources, run: &RunId) -> Run
         Ok(Some(outline)) => RunShown::Found(
             run_heading(sources, &outline.heading),
             render(&OutlineRegion::of(sources, &outline)),
+            FailedRun::of(&outline),
         ),
         Ok(None) => RunShown::NoSuch,
         Err(_) => RunShown::Unread,
     }
 }
 
-/// The page at `place`, its stream at `events`, with "Add task" among the
-/// screen's buttons where it draws the capture's dialog.
+/// What a person can do with a run as a failed run.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum FailedRun {
+    /// Nothing: it did not fail, or was discarded.
+    #[default]
+    Neither,
+    /// Discard it: another run holds what it held.
+    Discard,
+    /// Resume it or discard it.
+    Either(RunId),
+}
+
+impl FailedRun {
+    fn of(outline: &RunOutline) -> FailedRun {
+        let id = outline.heading.id;
+        match (outline.resumable(), outline.discardable()) {
+            (true, _) => FailedRun::Either(id),
+            (false, true) => FailedRun::Discard,
+            (false, false) => FailedRun::Neither,
+        }
+    }
+
+    /// Its buttons among the screen's, in their order.
+    fn buttons(self) -> Vec<ScreenButton> {
+        let resume = |run| ScreenButton::Post {
+            verb: Verb::Resume,
+            path: format!("{}/{}", run_path(run), FailedRunAct::Resume.verb()),
+            action: Action::ResumeRun,
+        };
+        let discard = ScreenButton::Act {
+            verb: Verb::Discard,
+            dialog: DISCARD_DIALOG.into(),
+            action: Action::DiscardRun,
+        };
+        match self {
+            FailedRun::Neither => vec![],
+            FailedRun::Discard => vec![discard],
+            FailedRun::Either(run) => vec![resume(run), discard],
+        }
+    }
+}
+
+/// The id of the dialog that "Discard" opens.
+const DISCARD_DIALOG: &str = "discard-run";
+
+/// The confirmation that "Discard" opens on run `run`'s page.
+fn discard_confirmation(run: RunId) -> Confirmation {
+    Confirmation {
+        id: DISCARD_DIALOG.into(),
+        verb: Verb::Discard,
+        question: format!("Discard run {run}? This removes its unpushed work."),
+        turn_down: TurnDown::Cancel,
+        action: format!("{}/{}", run_path(run), FailedRunAct::Discard.verb()),
+        fields: vec![],
+        said: "made",
+    }
+}
+
+/// The page at `place`, its stream at `events`, with "Resume" and
+/// "Discard" among the screen's buttons as `failed` says, then "Add task"
+/// where it draws the capture's dialog.
 fn transcript_page_at(
     place: shell::Place,
     events: String,
+    failed: FailedRun,
     captures: bool,
     navigation: Navigation,
 ) -> Page {
-    let buttons = captures
-        .then(|| ScreenButton::Act {
-            verb: Verb::AddTask,
-            dialog: capture::DIALOG.into(),
-            action: Action::AddTask,
-        })
-        .into_iter()
-        .collect();
+    let mut buttons = failed.buttons();
+    buttons.extend(captures.then(|| ScreenButton::Act {
+        verb: Verb::AddTask,
+        dialog: capture::DIALOG.into(),
+        action: Action::AddTask,
+    }));
     Page::new(place, events, navigation).buttons(buttons)
+}
+
+/// Has `serve` resume run `id`, and answers with what the page says of it.
+/// Refused, resuming nothing, unless the browser shows the request came
+/// from the web UI's own pages.
+pub(super) async fn resume(
+    State(sources): State<Sources>,
+    asking: Asking,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Result<Response, Refused> {
+    failed_run_write(&sources, &asking, &id, &uri, FailedRunAct::Resume).await
+}
+
+/// Has `serve` discard run `id`, and answers with what the page says of
+/// it, as [`resume`] does.
+pub(super) async fn discard(
+    State(sources): State<Sources>,
+    asking: Asking,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Result<Response, Refused> {
+    failed_run_write(&sources, &asking, &id, &uri, FailedRunAct::Discard).await
+}
+
+async fn failed_run_write(
+    sources: &Sources,
+    asking: &Asking,
+    id: &str,
+    uri: &Uri,
+    act: FailedRunAct,
+) -> Result<Response, Refused> {
+    let write = match act {
+        FailedRunAct::Resume => Write::Resume,
+        FailedRunAct::Discard => Write::Discard,
+    };
+    let permit = write.permit(act.action(), asking, uri)?;
+    let run: RunId = id
+        .parse()
+        .map_err(|_| write.refused(StatusCode::NOT_FOUND, &format!("No such run {id}.")))?;
+    let Err(not) = actions::act_on_failed_run(&permit, sources, run, act).await else {
+        return Ok((StatusCode::OK, alert("alert-success", &act.done(run))).into_response());
+    };
+    let status = match &not {
+        NotDone::NoSuchRun(_) => StatusCode::NOT_FOUND,
+        NotDone::Error(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        NotDone::NotFailed(_) | NotDone::Discarded(_) | NotDone::Held { .. } | NotDone::Exiting => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+    };
+    Err(write.refused(status, &format!("{not:#}")))
 }
 
 /// The run's item, under its heading, or for a run without one, what started
@@ -1478,6 +1595,12 @@ fn page_path(
 pub(super) struct RunOwn {
     /// The dialog that its "Add task" opens, where it offers one.
     pub(super) capture: Option<Html>,
+    /// What can be done with it as a failed run.
+    pub(super) failed: FailedRun,
+    /// The run whose page draws the dialog that "Discard" opens: a run's
+    /// own page draws it whatever the run's outcome, so that its stream can
+    /// offer "Discard" once the run fails.
+    pub(super) discards: Option<RunId>,
     /// Why the run failed and its stages, above the transcript.
     pub(super) outline: String,
 }
@@ -1494,7 +1617,12 @@ pub(super) async fn transcript_page(
     own: RunOwn,
     navigation: Navigation,
 ) -> Response {
-    let RunOwn { capture, outline } = own;
+    let RunOwn {
+        capture,
+        failed,
+        discards,
+        outline,
+    } = own;
     let shown = match transcribed {
         Ok(transcribed) => match (read(&transcribed, verbose).await, transcribed.own) {
             (Err(RunError::NoSuchRun(_)), true) => {
@@ -1510,11 +1638,12 @@ pub(super) async fn transcript_page(
             let captures = capture.is_some();
             let events = page_path(path, "/events", verbose, follow.as_ref(), captures);
             RunPage {
-                page: transcript_page_at(place, events, captures, navigation),
+                page: transcript_page_at(place, events, failed, captures, navigation),
                 frame,
                 verbose,
                 switched: page_path(path, "", !verbose, None, false),
                 capture: capture.unwrap_or_default(),
+                discard: discards.map(discard_confirmation),
                 outline,
                 transcript,
             }
@@ -1542,7 +1671,7 @@ pub(super) async fn run_page(
     let events = format!("/events{}", super::run_path(&id));
     let shown = match id.parse::<RunId>() {
         Ok(run) => match run_shown(&permit, &sources, &run).await {
-            RunShown::Found(heading, outline) => Some((run, heading, outline)),
+            RunShown::Found(heading, outline, failed) => Some((run, heading, outline, failed)),
             RunShown::Unread => Some((
                 run,
                 Heading {
@@ -1550,12 +1679,13 @@ pub(super) async fn run_page(
                     ..Heading::named(id)
                 },
                 format!(r#"<div id="{OUTLINE_REGION}"></div>"#),
+                FailedRun::default(),
             )),
             RunShown::NoSuch => None,
         },
         Err(_) => None,
     };
-    let Some((run, heading, outline)) = shown else {
+    let Some((run, heading, outline, failed)) = shown else {
         let frame = Frame::of(&permit, &sources).await;
         return nothing_there(events, navigation, frame, RUN_REGION);
     };
@@ -1566,7 +1696,12 @@ pub(super) async fn run_page(
         shell::Place::Alone(heading),
         Ok(Transcribed::run(&permit, &sources, run)),
         query.verbose(),
-        RunOwn { capture, outline },
+        RunOwn {
+            capture,
+            failed,
+            discards: Some(run),
+            outline,
+        },
         navigation,
     )
     .await
@@ -1603,18 +1738,22 @@ pub(super) async fn run_events(
             let (run, id) = (run, id.clone());
             let events = format!("/events{}", super::run_path(&id));
             Box::pin(async move {
-                let (place, own) = match &run {
+                let (place, own, failed) = match &run {
                     Some(run) if found => match run_shown(&permit, &sources, run).await {
-                        RunShown::Found(heading, outline) => (
+                        RunShown::Found(heading, outline, failed) => (
                             shell::Place::Alone(heading),
                             vec![(OUTLINE_REGION, outline)],
+                            failed,
                         ),
-                        RunShown::NoSuch => (shell::Place::NotFound, vec![]),
+                        RunShown::NoSuch => (shell::Place::NotFound, vec![], FailedRun::default()),
                         RunShown::Unread => return None,
                     },
-                    _ => (shell::Place::NotFound, vec![]),
+                    _ => (shell::Place::NotFound, vec![], FailedRun::default()),
                 };
-                Some((transcript_page_at(place, events, captures, navigation), own))
+                Some((
+                    transcript_page_at(place, events, failed, captures, navigation),
+                    own,
+                ))
             })
         })
     };

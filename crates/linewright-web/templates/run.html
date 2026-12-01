@@ -5,6 +5,9 @@
 {{ outline|safe }}
 <p class="verbosity"><a class="inline-flex items-center gap-2" href="{{ switched }}" role="switch" aria-checked="{{ verbose }}"><span class="toggle toggle-sm" aria-checked="{{ verbose }}" aria-hidden="true"></span>verbose</a></p>
 {{ capture }}
+{%- if let Some(discard) = discard %}
+{%- call ui::confirm_dialog(discard) %}{% endcall %}
+{%- endif %}
 <section id="transcript" class="transcript" role="log">
 {{ transcript|safe }}
 </section>

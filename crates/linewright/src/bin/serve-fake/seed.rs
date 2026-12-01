@@ -1288,19 +1288,62 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         .execute(&pool)
         .await?;
     }
-    for (seq, (dir, worker)) in [(sketcher, "sketcher"), (splitter, "splitter")]
-        .into_iter()
-        .enumerate()
+    for (seq, (dir, worker, harness)) in [
+        (sketcher, "sketcher", "5a1e7c4e-0000-4000-8000-000000000001"),
+        (splitter, "splitter", "5a1e7c4e-0000-4000-8000-000000000002"),
+    ]
+    .into_iter()
+    .enumerate()
     {
-        sqlx::query("INSERT INTO sessions (run, seq, dir, ran, worker) VALUES (?, ?, ?, ?, ?)")
-            .bind(failed)
-            .bind(i64::try_from(seq)?)
-            .bind(dir)
-            .bind(walked_ran().to_string())
-            .bind(worker)
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO sessions (run, seq, dir, ran, worker, harness) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(failed)
+        .bind(i64::try_from(seq)?)
+        .bind(dir)
+        .bind(walked_ran().to_string())
+        .bind(worker)
+        .bind(harness)
+        .execute(&pool)
+        .await?;
     }
+    pool.close().await;
+    resumable(work_dir, failed).await
+}
+
+/// Gives the failed run `id` what a run records as it starts, so that a
+/// person can resume it: what started it, an issue labeled
+/// `ready-for-agent`, and the repository's files as it read them.
+async fn resumable(work_dir: &Path, id: i64) -> Result<()> {
+    let runs = Runs::new(Database::open(work_dir).await?);
+    runs.keep_files(&BTreeMap::from(
+        [
+            ("config.yaml", SETTINGS),
+            ("pipeline.yaml", PIPELINE),
+            ("prompts/sketch.md", SKETCH_PROMPT),
+            ("prompts/split.md", SPLIT_PROMPT),
+            ("results/sketch.schema.json", SKETCH_SCHEMA),
+            ("results/split.schema.json", SPLIT_SCHEMA),
+        ]
+        .map(|(path, text)| (path.to_string(), text.to_string())),
+    ))
+    .await?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::query(
+        "UPDATE runs SET event = ?, entry = 1, branch = ?,
+            files = (SELECT MAX(id) FROM run_files) WHERE id = ?",
+    )
+    .bind(
+        json!({"event": "workitem.labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER})
+            .to_string(),
+    )
+    .bind("linewright/4")
+    .bind(id)
+    .execute(&pool)
+    .await?;
     pool.close().await;
     Ok(())
 }

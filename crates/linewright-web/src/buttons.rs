@@ -11,6 +11,10 @@ use super::icons::{Icon, IconSize};
 pub(super) enum Verb {
     /// "Cancel" that cancels work.
     CancelWork,
+    /// "Resume" that resumes a failed run.
+    Resume,
+    /// "Discard" that discards a failed run.
+    Discard,
     AddTask,
     Remove,
     Create,
@@ -34,6 +38,8 @@ impl Verb {
     pub(super) fn label(self) -> &'static str {
         match self {
             Verb::CancelWork | Verb::CloseDialog => "Cancel",
+            Verb::Resume => "Resume",
+            Verb::Discard => "Discard",
             Verb::AddTask => "Add task",
             Verb::Remove => "Remove",
             Verb::Create => "Create",
@@ -56,8 +62,8 @@ impl Verb {
         match self {
             Verb::CancelWork => Icon::StopCircle,
             Verb::AddTask | Verb::Create | Verb::AddConfiguration => Icon::Plus,
-            Verb::Remove => Icon::Trash,
-            Verb::RunBenchmark => Icon::Play,
+            Verb::Remove | Verb::Discard => Icon::Trash,
+            Verb::RunBenchmark | Verb::Resume => Icon::Play,
             Verb::Edit => Icon::PencilSquare,
             Verb::Save | Verb::Allow => Icon::Check,
             Verb::CloseDialog | Verb::Deny | Verb::KeepRunning => Icon::XMark,
@@ -95,6 +101,14 @@ pub(super) enum ScreenButton {
         dialog: String,
         action: Action,
     },
+    /// A verb's label after its icon, for `action`, which posts to `path`
+    /// at once, asking nothing first. What came of it goes to the shell's
+    /// `#made`.
+    Post {
+        verb: Verb,
+        path: String,
+        action: Action,
+    },
 }
 
 impl ScreenButton {
@@ -102,7 +116,9 @@ impl ScreenButton {
     /// screen to show it.
     pub(super) fn action(&self) -> Action {
         match self {
-            ScreenButton::New { action, .. } | ScreenButton::Act { action, .. } => *action,
+            ScreenButton::New { action, .. }
+            | ScreenButton::Act { action, .. }
+            | ScreenButton::Post { action, .. } => *action,
         }
     }
 }
