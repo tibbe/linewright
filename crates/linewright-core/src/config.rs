@@ -155,6 +155,17 @@ pub enum Command {
         /// Made if missing, and refused unless empty.
         dir: PathBuf,
     },
+    /// Check the pipeline in DIR as `serve` would.
+    ///
+    /// Needs neither `serve` nor the network. Prints each problem with its
+    /// file, and fails if it found any.
+    Validate {
+        #[arg(
+            default_value = ".linewright",
+            help = "The directory of Linewright's files."
+        )]
+        dir: PathBuf,
+    },
     /// Show the environment and the output of its builds: the latest, and
     /// the latest that failed when the latest succeeded. `environment
     /// rebuild` asks `serve` to build it now.

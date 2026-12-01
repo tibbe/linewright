@@ -18,3 +18,4 @@ mod programs;
 mod runs;
 mod serve_fake;
 mod startup;
+mod validate;
