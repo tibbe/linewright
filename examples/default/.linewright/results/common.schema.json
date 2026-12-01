@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The shapes that every stage's result shares",
+  "definitions": {
+    "blocked": {
+      "description": "The work is blocked on a spec gap that only a maintainer can answer.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "blocked"
+        },
+        "comment": {
+          "description": "What the maintainer must answer, in Markdown."
+        },
+        "issues": {
+          "description": "The spec gaps that did not block the work, each an issue for a person. Left out, none."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    },
+    "gave-up": {
+      "description": "The work cannot be done.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "gave-up"
+        },
+        "comment": {
+          "description": "Why the work cannot be done, in Markdown."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    }
+  }
+}

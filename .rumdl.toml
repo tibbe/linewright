@@ -14,3 +14,4 @@ reflow = true
 "crates/linewright-core/briefs/outputs/**" = ["MD013"]
 "crates/linewright-core/briefs/plugin/skills/**" = ["MD013"]
 "docs/specs/prompts/**" = ["MD013"]
+"examples/default/.linewright/prompts/**" = ["MD013"]

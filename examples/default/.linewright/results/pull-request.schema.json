@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A fix-ci, rework or update session's result",
+  "oneOf": [
+    {
+      "description": "The work is done.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "done"
+        },
+        "comment": {
+          "description": "What it changed, in Markdown."
+        },
+        "pull_request_body": {
+          "description": "The whole description rewritten, per the `pr` skill, in Markdown, when the change made it out of date. Left out, the description stays."
+        },
+        "replies": {
+          "description": "Its replies in review threads: one in every thread with new feedback. It resolves only threads a bot opened: people resolve their own. Left out, none."
+        },
+        "issues": {
+          "description": "The spec gaps that did not block the work, each an issue for a person. Left out, none."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    },
+    {
+      "$ref": "common.schema.json#/definitions/blocked"
+    },
+    {
+      "$ref": "common.schema.json#/definitions/gave-up"
+    }
+  ]
+}

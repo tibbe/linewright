@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A triage session's result",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the issue needs next.",
+      "enum": [
+        "ready-for-agent",
+        "needs-info",
+        "ready-for-human"
+      ]
+    },
+    "type": {
+      "description": "The issue's type: one of the repository's issue types. Left out where the repository has none."
+    },
+    "comment": {
+      "description": "The comment on the issue, in Markdown."
+    },
+    "assignees": {
+      "description": "With `needs-info`, the login of each person the question is for: the issue's author, where it is for the reporter."
+    }
+  },
+  "required": [
+    "outcome",
+    "comment"
+  ]
+}

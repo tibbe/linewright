@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "An implement session's result",
+  "definitions": {
+    "declined_finding": {
+      "description": "A review finding the session did not apply.",
+      "type": "object",
+      "properties": {
+        "finding": {
+          "description": "The review finding, as the review put it.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the session did not apply it, per the `implement` skill.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finding",
+        "reason"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "description": "The issue is built.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "done"
+        },
+        "pull_request": {
+          "description": "The pull request to open, with its title and body per the `pr` skill. The body ends with a closing reference to the ticket, such as `Closes #43`."
+        },
+        "issues": {
+          "description": "The spec gaps that did not block the work, each an issue for a person. Left out, none."
+        },
+        "declined_findings": {
+          "description": "The review findings it did not apply. Left out, none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/declined_finding"
+          }
+        }
+      },
+      "required": [
+        "outcome",
+        "pull_request"
+      ]
+    },
+    {
+      "$ref": "common.schema.json#/definitions/blocked"
+    },
+    {
+      "$ref": "common.schema.json#/definitions/gave-up"
+    }
+  ]
+}

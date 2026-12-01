@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A design session's result for a merged pull request",
+  "oneOf": [
+    {
+      "$ref": "design.schema.json#/definitions/cut"
+    },
+    {
+      "$ref": "design.schema.json#/definitions/nothing-to-build"
+    },
+    {
+      "$ref": "common.schema.json#/definitions/blocked"
+    },
+    {
+      "$ref": "common.schema.json#/definitions/gave-up"
+    }
+  ]
+}

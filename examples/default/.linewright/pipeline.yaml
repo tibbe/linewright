@@ -1,0 +1,222 @@
+workers:
+  triage: {}
+  design: {}
+  implement: {}
+  fix-ci: {}
+  rework: {}
+  update: {}
+
+on:
+  - event: pr.merged
+    paths: ["docs/**/*.md"]
+    then: design-spec-change
+  - event: [workitem.labeled, workitem.assigned]
+    labels: [needs-triage]
+    do:
+      - workitem.label.remove: [needs-triage]
+    then: triage
+  - event: workitem.commented
+    labels: [needs-info]
+    do:
+      - workitem.label.remove: [needs-info]
+    then: triage
+  - event: [workitem.labeled, workitem.assigned]
+    labels: [ready-for-agent, "linewright:designed"]
+    do:
+      - workitem.label.remove: [ready-for-agent]
+    then: implement
+  - event: [workitem.labeled, workitem.assigned]
+    labels: [ready-for-agent]
+    do:
+      - workitem.label.remove: [ready-for-agent]
+    then: design
+  - event: pr.feedback
+    then: rework
+  - event: pr.conflict
+    then: update
+
+stages:
+  triage:
+    worker: triage
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    next:
+      ready-for-agent:
+        do:
+          - workitem.type
+          - comment
+        then: design
+      needs-info:
+        do:
+          - workitem.type
+          - comment
+          - workitem.label.add: [needs-info, ready-for-human]
+          - workitem.assign
+      ready-for-human:
+        do:
+          - workitem.type
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  design:
+    worker: design
+    prompt: prompts/design.md
+    result: results/design.schema.json
+    next:
+      designed:
+        do:
+          - comment
+          - workitem.create
+        then: implement
+      cut:
+        do:
+          - comment
+          - workitem.create
+      nothing-to-build:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+      blocked:
+        do:
+          - comment
+          - workitem.create
+          - workitem.label.add: [ready-for-human]
+      gave-up:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  design-spec-change:
+    worker: design
+    prompt: prompts/design.md
+    result: results/spec-change.schema.json
+    next:
+      cut:
+        do:
+          - comment
+          - workitem.create
+      nothing-to-build:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+      blocked:
+        do:
+          - comment
+          - workitem.create
+          - workitem.label.add: [ready-for-human]
+      gave-up:
+        do:
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  implement:
+    worker: implement
+    prompt: prompts/implement.md
+    result: results/implement.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.create: { draft: true }
+          - workitem.create
+        then: checks
+      blocked:
+        do:
+          - branch.push
+          - comment
+          - workitem.create
+          - workitem.label.add: [ready-for-human]
+      gave-up:
+        do:
+          - branch.push
+          - comment
+          - workitem.label.add: [ready-for-human]
+
+  checks:
+    wait: checks
+    deadline: 6h
+    next:
+      passed:
+        do:
+          - pr.ready
+      failed:
+        then: fix-checks
+
+  fix-checks:
+    loop: 2
+    start: fix-ci
+    stages:
+      fix-ci:
+        worker: fix-ci
+        prompt: prompts/fix-ci.md
+        result: results/pull-request.schema.json
+        next:
+          done:
+            do:
+              - branch.push
+              - pr.edit-body
+              - comment
+              - workitem.create
+            then: checks-again
+          blocked:
+            do:
+              - branch.push
+              - comment
+              - workitem.create
+          gave-up:
+            do:
+              - branch.push
+              - comment
+      checks-again:
+        wait: checks
+        deadline: 6h
+        next:
+          passed:
+            do:
+              - pr.ready
+          failed:
+            then: fix-ci
+
+  rework:
+    worker: rework
+    prompt: prompts/rework.md
+    result: results/pull-request.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.thread.reply
+          - pr.edit-body
+          - comment
+          - pr.request-review
+          - workitem.create
+        then: checks
+      blocked:
+        do:
+          - branch.push
+          - comment
+          - workitem.create
+      gave-up:
+        do:
+          - branch.push
+          - comment
+
+  update:
+    worker: update
+    prompt: prompts/update.md
+    result: results/pull-request.schema.json
+    next:
+      done:
+        do:
+          - branch.push
+          - pr.edit-body
+          - comment
+          - workitem.create
+        then: checks
+      blocked:
+        do:
+          - comment
+          - workitem.create
+      gave-up:
+        do:
+          - comment

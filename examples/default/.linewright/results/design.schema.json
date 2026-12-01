@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A design session's result",
+  "definitions": {
+    "designed": {
+      "description": "The item is designed, and is built as one piece.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "designed"
+        },
+        "comment": {
+          "description": "The design, in Markdown."
+        },
+        "issues": {
+          "description": "The spec gaps that did not block the design, each an issue for a person. Left out, none."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    },
+    "cut": {
+      "description": "The item is designed, and its work is cut into tickets.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "cut"
+        },
+        "comment": {
+          "description": "The design, then why the work is cut into these tickets, in Markdown."
+        },
+        "issues": {
+          "description": "The tickets, in the order to build them, and the spec gaps that did not block the design.",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "outcome",
+        "comment",
+        "issues"
+      ]
+    },
+    "nothing-to-build": {
+      "description": "The code already does what the item asks.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "nothing-to-build"
+        },
+        "comment": {
+          "description": "Why the code already does what the item asks, in Markdown."
+        }
+      },
+      "required": [
+        "outcome",
+        "comment"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/definitions/designed"
+    },
+    {
+      "$ref": "#/definitions/cut"
+    },
+    {
+      "$ref": "#/definitions/nothing-to-build"
+    },
+    {
+      "$ref": "common.schema.json#/definitions/blocked"
+    },
+    {
+      "$ref": "common.schema.json#/definitions/gave-up"
+    }
+  ]
+}
