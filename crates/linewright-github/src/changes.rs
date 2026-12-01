@@ -60,6 +60,7 @@ const ITEM_FIELDS: Fragment = Fragment {
     number url state isDraft title body createdAt updatedAt headRefName baseRefName mergedAt
     mergeable mergeStateStatus
     author { __typename login }
+    assignees(first: 100) { nodes { login } }
     mergedBy { __typename login }
     files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path } }
     comments(last: 100) { nodes { id url author { __typename login } body createdAt publishedAt } }
@@ -221,6 +222,7 @@ pub(super) struct GqlStorePull {
     mergeable: GqlMergeable,
     merge_state_status: GqlMergeState,
     author: Option<Actor>,
+    assignees: Nodes<LoginNode>,
     merged_by: Option<Actor>,
     files: Option<Page<PathNode>>,
     comments: Nodes<GqlStoreComment>,
@@ -418,6 +420,12 @@ impl GqlStorePull {
             },
             created_at: self.created_at,
             updated_at: self.updated_at,
+            assignees: self
+                .assignees
+                .nodes
+                .into_iter()
+                .map(|a| Login::new(a.login))
+                .collect(),
             merged,
             mergeable,
             merge_state,
@@ -741,6 +749,7 @@ mod tests {
         let read = pull(&items[&1841]);
 
         assert_eq!(read.json.state, json::PullState::Merged);
+        assert_eq!(read.assignees, [Login::new("tibbe-bot")]);
         assert_eq!(
             read.json.head,
             "1808-runs-by-number-and-the-record-of-their-s"

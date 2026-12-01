@@ -1299,6 +1299,7 @@ impl LocalStore {
             },
             created_at: pull.created_at,
             updated_at: pull.updated_at,
+            assignees: pull.assignees,
             merged,
             mergeable,
             merge_state,

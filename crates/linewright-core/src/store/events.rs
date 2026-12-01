@@ -644,6 +644,7 @@ mod tests {
             },
             created_at: at(9, 0),
             updated_at: at(9, 0),
+            assignees: vec![login(LINEWRIGHT)],
             merged: None,
             mergeable: Mergeable::Mergeable,
             merge_state: MergeState::Clean,

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{Check, Item, Login, Number, Timestamp};
-use crate::store::json::{IssueJson, ItemJson, PullJson};
+use crate::store::json::{IssueJson, IssueState, ItemJson, PullJson, PullState};
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
 /// Where the last read of what changed left off: the next reads what was
@@ -58,6 +58,22 @@ impl ItemRead {
         match self {
             ItemRead::Issue(issue) => Item::Issue(issue.json.number),
             ItemRead::Pull(pull) => Item::Pull(pull.json.number),
+        }
+    }
+
+    /// Whether it is open: an issue not closed, a pull request neither
+    /// merged nor closed.
+    pub fn is_open(&self) -> bool {
+        match self {
+            ItemRead::Issue(issue) => issue.json.state == IssueState::Open,
+            ItemRead::Pull(pull) => pull.json.state == PullState::Open,
+        }
+    }
+
+    pub fn assignees(&self) -> &[Login] {
+        match self {
+            ItemRead::Issue(issue) => &issue.assignees,
+            ItemRead::Pull(pull) => &pull.assignees,
         }
     }
 
@@ -128,6 +144,7 @@ pub struct StorePull {
     pub json: PullJson,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub assignees: Vec<Login>,
     /// `None` while it is not merged.
     pub merged: Option<Merged>,
     pub mergeable: Mergeable,
