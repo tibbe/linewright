@@ -1,6 +1,7 @@
 mod advance;
 mod dispatch;
 mod reason;
+mod stop;
 mod wait;
 
 use std::num::NonZeroU32;

@@ -36,6 +36,8 @@ pub enum Happened {
     Discarded,
     /// A person resumed it.
     Resumed,
+    /// Linewright started again while the run was in flight.
+    Restarted,
 }
 
 /// A run's next step.
@@ -92,7 +94,8 @@ pub fn advance(
             | Happened::ActionsDone
             | Happened::WaitEnded(_)
             | Happened::DeadlinePassed(_)
-            | Happened::Failed(_)) => Err(walk.mismatch(format!("{other:?} to a failed run"))),
+            | Happened::Failed(_)
+            | Happened::Restarted) => Err(walk.mismatch(format!("{other:?} to a failed run"))),
         };
     }
     match (happened, &run.at) {
@@ -125,10 +128,94 @@ pub fn advance(
                 },
             }))
         }
+        (Happened::Restarted, _) => walk.restart(),
         (Happened::Failed(reason), _) => Ok(Advance::Fail(reason)),
         (Happened::Stopped, _) => Ok(Advance::Cancelled),
         (other, at) => Err(walk.mismatch(format!("{other:?} to a run at {at:?}"))),
     }
+}
+
+/// The last stage that a run in flight came to, as its record keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub position: Position,
+    pub waiting: bool,
+    /// When the run came to it.
+    pub since: Timestamp,
+    /// The outcome whose actions follow it, once its result was accepted.
+    pub outcome: Option<Outcome>,
+}
+
+/// Where the run `run` was when Linewright stopped, by `pipeline`, from
+/// `kept`, the last stage that it came to, `None` before its first: at its
+/// entry's actions before its first stage, at a stage's outcome's actions
+/// once the stage's result was accepted, at a wait until its deadline,
+/// counted from when the run came to it, and else working at its stage.
+///
+/// # Errors
+///
+/// A [`Mismatch`] where `kept` names no stage of `pipeline`, or a wait as an
+/// agent stage.
+pub fn at_restart(run: RunId, kept: Option<&Kept>, pipeline: &Pipeline) -> Result<At, Mismatch> {
+    let Some(kept) = kept else {
+        return Ok(At::Acting(After::Entry));
+    };
+    let mismatch = |what: String| Mismatch { run, what };
+    let position = kept.position.clone();
+    match (
+        locate(pipeline, &position.stage),
+        kept.waiting,
+        &kept.outcome,
+    ) {
+        (Some(Located::Wait(wait, _)), true, _) => Ok(At::Waiting {
+            deadline: deadline_after(kept.since, wait),
+            position,
+        }),
+        (Some(Located::Agent(..)), false, Some(outcome)) => Ok(At::Acting(After::Outcome {
+            position,
+            outcome: outcome.clone(),
+        })),
+        (Some(Located::Agent(..)), false, None) => Ok(At::Working(position)),
+        (None, ..) => Err(mismatch(format!(
+            "the pipeline has no stage `{}`",
+            position.stage
+        ))),
+        (Some(_), ..) => Err(mismatch(format!(
+            "`{}` is not the kind of stage that the record keeps",
+            position.stage
+        ))),
+    }
+}
+
+/// When the wait `wait` that a run came to at `since` passes its deadline.
+fn deadline_after(since: Timestamp, wait: &WaitStage) -> Timestamp {
+    chrono::TimeDelta::from_std(wait.deadline())
+        .ok()
+        .and_then(|deadline| since.checked_add_signed(deadline))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+}
+
+/// The stage `name` of `pipeline`, loops' own included.
+fn locate<'a>(pipeline: &'a Pipeline, name: &StageName) -> Option<Located<'a>> {
+    for (top, stage) in pipeline.stages().iter() {
+        match stage {
+            Stage::Agent(agent) if top == name => return Some(Located::Agent(agent, None)),
+            Stage::Wait(wait) if top == name => return Some(Located::Wait(wait, None)),
+            Stage::Loop(stage) => {
+                let found = Loop { name: top, stage };
+                if top == name {
+                    return Some(Located::Loop(found));
+                }
+                match stage.stages().get(name) {
+                    Some(Inner::Agent(agent)) => return Some(Located::Agent(agent, Some(found))),
+                    Some(Inner::Wait(wait)) => return Some(Located::Wait(wait, Some(found))),
+                    None => {}
+                }
+            }
+            Stage::Agent(_) | Stage::Wait(_) => {}
+        }
+    }
+    None
 }
 
 /// A stage found by its name, with the loop that it is in.
@@ -188,25 +275,8 @@ impl<'a> Walk<'a> {
     }
 
     fn locate(&self, name: &StageName) -> Result<Located<'a>, Mismatch> {
-        for (top, stage) in self.pipeline.stages().iter() {
-            match stage {
-                Stage::Agent(agent) if top == name => return Ok(Located::Agent(agent, None)),
-                Stage::Wait(wait) if top == name => return Ok(Located::Wait(wait, None)),
-                Stage::Loop(stage) => {
-                    let found = Loop { name: top, stage };
-                    if top == name {
-                        return Ok(Located::Loop(found));
-                    }
-                    match stage.stages().get(name) {
-                        Some(Inner::Agent(agent)) => return Ok(Located::Agent(agent, Some(found))),
-                        Some(Inner::Wait(wait)) => return Ok(Located::Wait(wait, Some(found))),
-                        None => {}
-                    }
-                }
-                Stage::Agent(_) | Stage::Wait(_) => {}
-            }
-        }
-        Err(self.mismatch(format!("the pipeline has no stage `{name}`")))
+        locate(self.pipeline, name)
+            .ok_or_else(|| self.mismatch(format!("the pipeline has no stage `{name}`")))
     }
 
     fn wait(&self, position: &Position) -> Result<&'a WaitStage, Mismatch> {
@@ -296,11 +366,30 @@ impl<'a> Walk<'a> {
                 name: position.stage.to_string(),
             });
         }
-        let deadline = chrono::TimeDelta::from_std(wait.deadline())
-            .ok()
-            .and_then(|deadline| self.now.checked_add_signed(deadline))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
-        Advance::Wait { position, deadline }
+        Advance::Wait {
+            position,
+            deadline: deadline_after(self.now, wait),
+        }
+    }
+
+    /// A run in flight, gone on with after a restart where it was: its
+    /// actions done again, which does those not done, its agent stage
+    /// worked again, and its wait waited out to the same deadline.
+    fn restart(&self) -> Result<Advance, Mismatch> {
+        match &self.run.at {
+            At::Acting(After::Entry) => self.entry_actions(),
+            At::Acting(After::Outcome { position, outcome }) => {
+                self.act_on(position.clone(), outcome.clone())
+            }
+            At::Working(position) => Ok(Advance::Work(position.clone())),
+            At::Waiting { position, deadline } => {
+                self.wait(position)?;
+                Ok(Advance::Wait {
+                    position: position.clone(),
+                    deadline: *deadline,
+                })
+            }
+        }
     }
 
     /// A failed run, resumed at the stage where it failed, its loop's

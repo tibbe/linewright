@@ -205,6 +205,81 @@ fn a_run_that_a_person_stops_is_cancelled_whether_it_works_or_waits() {
 }
 
 #[test_log::test]
+fn the_record_gives_where_a_restarted_run_was() {
+    let kept = |name: &str, waiting: bool, outcome_name: Option<&str>| Kept {
+        position: position(name, 2),
+        waiting,
+        since: at(12, 0),
+        outcome: outcome_name.map(outcome),
+    };
+    let restarted = |last: Option<&Kept>| at_restart(id(1), last, &pipeline());
+
+    assert_eq!(
+        restarted(None),
+        Ok(At::Acting(After::Entry)),
+        "before its first stage"
+    );
+    assert_eq!(
+        restarted(Some(&kept("fix", false, None))),
+        Ok(At::Working(position("fix", 2)))
+    );
+    assert_eq!(
+        restarted(Some(&kept("fix", false, Some("done")))),
+        Ok(acting("fix", 2, "done")),
+        "a result accepted: its outcome's actions"
+    );
+    assert_eq!(
+        restarted(Some(&kept("ci", true, None))),
+        Ok(At::Waiting {
+            position: position("ci", 2),
+            deadline: at(18, 0),
+        }),
+        "a wait's deadline counts from when the run came to it"
+    );
+    assert!(restarted(Some(&kept("gone", false, None))).is_err());
+    assert!(restarted(Some(&kept("ci", false, None))).is_err());
+}
+
+#[test_log::test]
+fn a_restarted_run_goes_on_where_it_was() {
+    assert_eq!(
+        next(
+            &run(At::Working(position("fix", 2)), true),
+            Happened::Restarted
+        ),
+        Advance::Work(position("fix", 2)),
+        "an agent stage starts again, in the same round"
+    );
+    assert_eq!(
+        next(
+            &run(acting("implement", 1, "done"), false),
+            Happened::Restarted
+        ),
+        Advance::Act {
+            after: after("implement", 1, "done"),
+            actions: vec![Action::BranchPush, Action::PrCreate { draft: true }],
+        },
+        "the outcome's actions are done again, which does those not done"
+    );
+    assert_eq!(
+        operations(&next(
+            &run(At::Acting(After::Entry), false),
+            Happened::Restarted
+        )),
+        [Operation::WorkitemLabelAdd],
+        "the entry's actions too"
+    );
+    assert_eq!(
+        next(&run(waiting("ci", 1), true), Happened::Restarted),
+        Advance::Wait {
+            position: position("ci", 1),
+            deadline: at(18, 0),
+        },
+        "a wait goes on to the same deadline"
+    );
+}
+
+#[test_log::test]
 fn a_wait_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows() {
     let at_ci = run(waiting("ci", 1), true);
 
@@ -459,6 +534,7 @@ fn what_does_not_fit_where_the_run_is_is_a_mismatch() {
         ),
         (failed(waiting("ci", 1)), Happened::ActionsDone),
         (failed(waiting("ci", 1)), Happened::Stopped),
+        (failed(waiting("ci", 1)), Happened::Restarted),
     ];
     for (state, happened) in cases {
         let decided = advance(&state, &pipeline, happened.clone(), at(12, 0));
