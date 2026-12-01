@@ -1,7 +1,8 @@
-//! `serve`'s work: it polls, builds the environment and runs the benchmark
-//! runs. It starts no run of the pipeline, and writes nothing to the
-//! repository.
+//! `serve`'s work: it polls, reading what changed in the store as events,
+//! builds the environment and runs the benchmark runs. It starts no run of
+//! the pipeline, and writes nothing to the repository.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +18,7 @@ use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
 use crate::database::Database;
-use crate::domain::{MergeMethod, Timestamp};
+use crate::domain::{Login, MergeMethod, Timestamp};
 use crate::ending::Ends;
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::Harness;
@@ -25,9 +26,12 @@ use crate::holds::{Drain, InForce, Memory};
 use crate::repo_files::{self, RepoLayer};
 use crate::secrets::Secrets;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
+use crate::store::changes::{Changes, Watched};
+use crate::store::events::{self, ATTEMPTS_KEPT, Answered, Event, Observed, Observing, Read};
+use crate::store::observed::ObservedRecord;
 use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
 use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
-use crate::webhook::Pending;
+use crate::webhook::{Pending, Subject};
 use crate::winding_up::WindingUp;
 use crate::work_settings::{Environments, SessionWork};
 
@@ -117,6 +121,14 @@ pub struct Factory {
     clock: Arc<dyn Clock>,
     secrets: Secrets,
     settings: RepoSettings,
+    /// Who Linewright acts as.
+    linewright: Login,
+    /// What Linewright last saw of the store.
+    observed: Observed,
+    observed_record: ObservedRecord,
+    /// The events seen since `serve` started, in the order in which they
+    /// happened.
+    events: Vec<Event>,
     work: SessionWork,
     /// The trials and scorers of benchmark runs in flight.
     benchmark_runs: BenchmarkRunsRunner,
@@ -190,11 +202,17 @@ impl Factory {
         )
         .await?;
         Clones::new(&config.work_dir, config.winding_up.clone()).sweep();
+        let observed_record = ObservedRecord::new(config.database.clone());
+        let observed = observed_record.load().await?;
         Ok(Factory {
             store,
             clock,
             secrets: config.secrets,
             settings,
+            linewright: identity.login,
+            observed,
+            observed_record,
+            events: vec![],
             work: config.work,
             benchmark_runs,
             usage_limit: usage_limit.held(),
@@ -235,8 +253,16 @@ impl Factory {
     }
 
     /// Polls as started at `now`: reads Linewright's files in the
-    /// repository, and gives the environment their `setup` table.
+    /// repository, gives the environment their `setup` table, and reads what
+    /// changed in the store since the last read.
     async fn poll(&mut self, now: Timestamp) -> Result<()> {
+        self.read_files(now).await?;
+        self.read_changes().await
+    }
+
+    /// Reads Linewright's files in the repository, as read at `now`, and
+    /// gives the environment their `setup` table.
+    async fn read_files(&mut self, now: Timestamp) -> Result<()> {
         let repo = self.read_repo_files().await?;
         self.poll_environment(&repo).await;
         self.kept = Some(Kept {
@@ -249,14 +275,102 @@ impl Factory {
         Ok(())
     }
 
-    /// Reads Linewright's files again, as a delivery asks: once a poll has
-    /// succeeded, and otherwise polls.
-    pub async fn refresh(&mut self) -> Result<()> {
+    /// What a read of what changed reads beside it.
+    fn watched(&self) -> Watched {
+        Watched {
+            pulls: BTreeSet::new(),
+            attempts: self.observed.attempts.keys().copied().collect(),
+        }
+    }
+
+    /// Reads what changed in the store since the last read.
+    async fn read_changes(&mut self) -> Result<()> {
+        let read = self
+            .store
+            .changes(self.observed.cursor(), &self.watched())
+            .await
+            .context("reading what changed in the store")?;
+        self.observe(read, Read::SinceCursor).await
+    }
+
+    /// Reads what `subjects`, those of webhook deliveries, name: each item
+    /// named, and the workflow runs. A commit or a push names Linewright's
+    /// pull requests, which a read of what changed reads, as it does before
+    /// Linewright first saw the store.
+    async fn read_delivered(&mut self, subjects: BTreeSet<Subject>) -> Result<()> {
+        let names_pulls = subjects
+            .iter()
+            .any(|subject| matches!(subject, Subject::Commit(_) | Subject::Push(_)));
+        let Some(cursor) = self.observed.cursor().filter(|_| !names_pulls) else {
+            return self.read_changes().await;
+        };
+        let mut read = Changes::default();
+        for subject in subjects {
+            match subject {
+                Subject::Item(item) => read.items.extend(
+                    self.store
+                        .item(item.number())
+                        .await
+                        .with_context(|| format!("reading {item}"))?,
+                ),
+                Subject::WorkflowRuns => {
+                    read.attempts = self
+                        .store
+                        .completed_attempts(cursor.0 - ATTEMPTS_KEPT, &self.watched().attempts)
+                        .await
+                        .context("reading the workflow runs")?;
+                }
+                Subject::Commit(_) | Subject::Push(_) => {}
+            }
+        }
+        self.observe(read, Read::Named).await
+    }
+
+    /// Derives the events that `read` shows, keeps what Linewright saw with
+    /// it, and keeps the events.
+    async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
+        let (observed, events) = events::observe(
+            &self.observed,
+            read,
+            Observing {
+                linewright: &self.linewright,
+                default_branch: &self.settings.default_branch,
+                answered: &Answered::default(),
+                now: self.clock.now(),
+                read: scope,
+            },
+        );
+        self.observed_record.keep(&self.observed, &observed).await?;
+        self.observed = observed;
+        for event in &events {
+            info!(
+                event = %event.name(),
+                item = event.item.map(|item| item.to_string()),
+                at = %event.at.to_rfc3339(),
+                "event"
+            );
+        }
+        self.events.extend(events);
+        Ok(())
+    }
+
+    /// The events seen since `serve` started, in the order in which they
+    /// happened.
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    /// Reads Linewright's files again, and what `subjects`, those of webhook
+    /// deliveries, name: each item named, and the workflow runs; and for a
+    /// commit or a push, what changed, which holds Linewright's pull requests.
+    /// Once a poll has succeeded, and otherwise polls.
+    pub async fn refresh(&mut self, subjects: BTreeSet<Subject>) -> Result<()> {
         let Some(kept) = self.kept.clone() else {
             return self.cycle().await;
         };
         self.environment.take_ended().await;
-        self.poll(kept.taken_at).await
+        self.read_files(kept.taken_at).await?;
+        self.read_delivered(subjects).await
     }
 
     /// `error` as it may be shown: its chain, with the secrets redacted.
@@ -335,8 +449,8 @@ impl Factory {
                         self.environment.ended(end);
                         self.memory.awaits_environment = !self.environment.ready();
                     }
-                    _ = pending.next() => {
-                        if let Err(e) = self.refresh().await {
+                    subjects = pending.next() => {
+                        if let Err(e) = self.refresh(subjects).await {
                             error!(
                                 error = format!("{e:#}"),
                                 "acting on deliveries failed; the next poll catches up"
