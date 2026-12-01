@@ -199,19 +199,25 @@ async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_bef
     };
     assert!(!has_input(&all), "{all}");
     assert!(has_input(&verbose), "{verbose}");
-    let brief = |shown: &Value| {
-        let mut brief = shown["entries"][0].clone();
-        let brief = brief.as_object_mut().unwrap();
-        ["type", "summary", "text"].map(|key| brief.remove(key).unwrap_or_default())
+    let prompt = |shown: &Value| {
+        let mut prompt = shown["entries"][0].clone();
+        let prompt = prompt.as_object_mut().unwrap();
+        ["type", "stage", "summary", "text"].map(|key| prompt.remove(key).unwrap_or_default())
     };
     assert_eq!(
-        brief(&all),
-        [json!("brief"), json!("# Your task …"), Value::Null]
+        prompt(&all),
+        [
+            json!("prompt"),
+            json!("implement"),
+            json!("# Your task …"),
+            Value::Null
+        ]
     );
     assert_eq!(
-        brief(&verbose),
+        prompt(&verbose),
         [
-            json!("brief"),
+            json!("prompt"),
+            json!("implement"),
             json!("# Your task …"),
             json!("# Your task\n\nImplement the ticket below.\n")
         ]
@@ -361,8 +367,8 @@ async fn the_facts_a_monitoring_commands_json_also_gives_have_its_names() {
         );
         if verbosity == linewright_core::transcript::lines::Verbosity::Full {
             assert_eq!(
-                texts(of_type(shown, "brief")),
-                texts(of_type(&logged, "brief"))
+                texts(of_type(shown, "prompt")),
+                texts(of_type(&logged, "prompt"))
             );
         }
         assert_ne!(of_type(shown, "tool"), [] as [Value; 0]);

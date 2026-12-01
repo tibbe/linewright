@@ -11,6 +11,7 @@ use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
 use linewright_core::runs::{Outcome, Output, RunId, Runs};
 use linewright_core::testing::*;
+use linewright_core::transcript::SessionRecord;
 use serde_json::json;
 
 /// A pipeline of one worker, `builder`, whose `design` stage comments and
@@ -239,6 +240,17 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
         "one session for the worker: {sessions:?}"
     );
     assert_eq!(sessions[0].worker.as_deref(), Some("builder"));
+    let record = SessionRecord::read(&sessions[0].dir).unwrap();
+    let prompts: Vec<(&str, &str)> = record
+        .stages
+        .iter()
+        .map(|(file, stage)| (file.as_str(), stage.as_str()))
+        .collect();
+    assert_eq!(
+        prompts,
+        [("brief.md", "design"), ("followup-1.md", "implement")],
+        "each stage's prompt is recorded as that stage's"
+    );
 
     let journal: Vec<String> = runs
         .actions(run(1))

@@ -131,8 +131,12 @@ impl TryFrom<UnderFields> for Under {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub(crate) enum EntryLine {
-    /// The brief: its first line, and the whole of it in full.
-    Brief {
+    /// A stage's prompt: its first line, and the whole of it in full.
+    /// `stage` is `None` for a prompt that no stage sent, such as a
+    /// scorer's.
+    Prompt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -653,7 +657,7 @@ impl TryFrom<ToolFields> for ToolLine {
 enum Reader {
     /// `logs`.
     Logs,
-    /// Run, which shows the brief as its first line, and nothing that the
+    /// Run, which shows each prompt as its first line, and nothing that the
     /// agent was told besides its prompts.
     Run,
 }
@@ -721,7 +725,7 @@ fn keyed_lines(
         }
         for (n, turn) in session.turns.iter().enumerate() {
             let turn_id = format!("{id}/{}", n + 1);
-            if let Some(what) = prompt_line(turn, verbosity, reader) {
+            if let Some(what) = prompt_line(turn, n == 0, verbosity, reader) {
                 lines.push((
                     turn_id.clone(),
                     stamper.line(turn.started_at, Under::Session, what),
@@ -891,18 +895,27 @@ impl Stamper {
     }
 }
 
-fn prompt_line(turn: &Turn, verbosity: Verbosity, reader: Reader) -> Option<EntryLine> {
+/// The line of the prompt that started `turn`, its session's `first` or
+/// a later one, as `reader` shows it: `logs` shows a session's first prompt
+/// only in full.
+fn prompt_line(
+    turn: &Turn,
+    first: bool,
+    verbosity: Verbosity,
+    reader: Reader,
+) -> Option<EntryLine> {
     let full = verbosity == Verbosity::Full;
     match &turn.prompt {
-        Prompt::Brief(Some(text)) if reader == Reader::Run => Some(EntryLine::Brief {
-            summary: Some(summary(text)),
+        Prompt::Stage { text: None, .. } => None,
+        Prompt::Stage { .. } if first && reader == Reader::Logs && !full => None,
+        Prompt::Stage {
+            stage,
+            text: Some(text),
+        } => Some(EntryLine::Prompt {
+            stage: stage.clone(),
+            summary: (!(first && reader == Reader::Logs)).then(|| summary(text)),
             text: full.then(|| text.clone()),
         }),
-        Prompt::Brief(Some(text)) if full => Some(EntryLine::Brief {
-            summary: None,
-            text: Some(text.clone()),
-        }),
-        Prompt::Brief(_) => None,
         Prompt::FollowUp(prompt) => Some(EntryLine::FollowUp {
             summary: prompt.as_deref().map_or(String::new(), summary),
             text: prompt.clone().filter(|_| full),
@@ -1081,8 +1094,9 @@ fn changed_line(
     let (place, ended_at) = match change {
         Change::Opened => return Some(stamper.header()),
         Change::Turn(turn) => {
+            let first = turn == 0;
             let turn = &session.turns[turn];
-            let what = prompt_line(turn, verbosity, Reader::Logs)?;
+            let what = prompt_line(turn, first, verbosity, Reader::Logs)?;
             return Some(stamper.line(turn.started_at, Under::Session, what));
         }
         Change::TurnEnded(turn) => return worked_for_line(session, turn, stamper),
@@ -1127,6 +1141,19 @@ fn under(session: &Session, at: &EntryAt) -> Under {
     };
     under(session, &parent).sub_agent(&call.id)
 }
+
+/// What a prompt's line begins with: "STAGE: ", or "prompt: " for a prompt
+/// that no stage sent.
+fn prompt_label(stage: Option<&str>) -> String {
+    format!("{}: ", prompt_name(stage))
+}
+
+/// What a prompt is named by on its line: the stage that sent it, or
+/// "prompt" for one that no stage sent.
+pub fn prompt_name(stage: Option<&str>) -> &str {
+    stage.unwrap_or("prompt")
+}
+
 pub fn render(transcript: &Transcript, verbosity: Verbosity, colour: bool) -> String {
     lines(transcript, verbosity)
         .iter()
@@ -1186,11 +1213,17 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
         EntryLine::Context { text } => block("context: ", text),
         EntryLine::Event { event } => (format!("event: {event}"), vec![]),
         EntryLine::Other { other } => (format!("other: {other}"), vec![]),
-        EntryLine::Brief {
-            text: Some(text), ..
-        } => block("brief: ", text),
-        EntryLine::Brief { summary, .. } => (
-            format!("brief: {}", summary.as_deref().unwrap_or_default()),
+        EntryLine::Prompt {
+            stage,
+            text: Some(text),
+            ..
+        } => block(&prompt_label(stage.as_deref()), text),
+        EntryLine::Prompt { stage, summary, .. } => (
+            format!(
+                "{}{}",
+                prompt_label(stage.as_deref()),
+                summary.as_deref().unwrap_or_default()
+            ),
             vec![],
         ),
         EntryLine::FollowUp {
@@ -1348,7 +1381,7 @@ pub fn json_line(line: &Line) -> Option<String> {
             EntryLine::Thought(_) | EntryLine::WorkedFor(_) | EntryLine::Waited { .. } => {
                 return None;
             }
-            EntryLine::Brief { .. }
+            EntryLine::Prompt { .. }
             | EntryLine::FollowUp { .. }
             | EntryLine::Message { .. }
             | EntryLine::Context { .. }

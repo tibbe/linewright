@@ -432,6 +432,15 @@ pub(crate) fn record(spec: &SessionSpec, name: &str, text: &str) {
     let _ = std::fs::write(spec.record.join(name), text);
 }
 
+/// Records the prompt of `spec` in its record's file `name`, as its
+/// stage's where it has one.
+fn record_prompt(spec: &SessionSpec, name: &str) {
+    if let Purpose::Stage(stage) = &spec.purpose {
+        let _ = transcript::record_prompt_stage(&spec.record, name, stage);
+    }
+    record(spec, name, &spec.prompt);
+}
+
 pub(crate) async fn take_turn(
     sessions: &Sessions,
     ctx: SessionCtx<'_>,
@@ -450,8 +459,12 @@ pub(crate) async fn take_turn(
     loop {
         let turn = match &next {
             NextTurn::Start => {
-                record(spec, transcript::BRIEF, &spec.prompt);
+                record_prompt(spec, transcript::BRIEF);
                 cancellable(ctx, sessions.harness.start(spec)).await?
+            }
+            NextTurn::Prompt { session } => {
+                record_prompt(spec, &followup_name(&spec.record));
+                cancellable(ctx, sessions.harness.resume(spec, session, &spec.prompt)).await?
             }
             NextTurn::Resume { session, prompt } => {
                 record(spec, &followup_name(&spec.record), prompt);

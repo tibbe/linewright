@@ -502,9 +502,8 @@ impl Run<'_> {
             },
         );
         let mut next = match &earlier {
-            Some(_) => NextTurn::Resume {
+            Some(_) => NextTurn::Prompt {
                 session: SessionRef::Id(session_id.clone()),
-                prompt: spec.prompt.clone(),
             },
             None => NextTurn::Start,
         };

@@ -16,6 +16,8 @@ fn recorded() -> SessionRecord {
         .concat(),
         brief: Some("/linewright:implement\n\n# Your task\n\nShip gh.\n".into()),
         followups: vec!["Your answer did not parse as the result.\n\nSend it again.\n".into()],
+        stages: [(transcript::BRIEF.to_string(), "implement".to_string())].into(),
+        worker: None,
         ran: None,
         maintenance_output: None,
         maintenance: None,
@@ -80,12 +82,12 @@ session 1: started 2026-10-13 10:09:08 UTC
 }
 
 #[test_log::test]
-fn verbose_adds_the_brief_the_thinking_each_tools_input_and_result_and_the_follow_ups() {
+fn verbose_adds_the_first_prompt_the_thinking_each_tools_input_and_result_and_the_follow_ups() {
     let shown = transcript::render(&of(&[recorded()]), Verbosity::Full, false);
 
     for part in [
         "session 1: started 2026-10-13 10:09:08 UTC\n \
-         0:00  brief: /linewright:implement\n\
+         0:00  implement: /linewright:implement\n\
          \n       \
          # Your task\n\
          \n       \
@@ -889,7 +891,7 @@ fn a_maintenance_command_is_its_sessions_first_entry_at_its_start_with_its_outpu
             "         in 12s",
         ]
     );
-    assert!(full[5].starts_with(" 0:12  brief: "), "{full:#?}");
+    assert!(full[5].starts_with(" 0:12  implement: "), "{full:#?}");
 }
 
 #[test_log::test]
@@ -2609,4 +2611,90 @@ fn following_shows_each_wait_once_it_has_ended_where_logs_shows_it() {
             "followed, each wait shows where logs shows it"
         );
     }
+}
+
+/// A session that the stage `design` started and the stage `implement`
+/// went on in, with a follow-up between, its record as the run shell
+/// writes it in a directory of its own.
+fn two_stages() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = |at: &str, by| transcript::turn_marker(time(at), by) + "\n";
+    let ended = |at: &str| transcript::turn_ended_marker(time(at)) + "\n";
+    let output = [
+        marker("2026-10-13T10:00:00Z", transcript::StartedBy::Brief),
+        ended("2026-10-13T10:01:00Z"),
+        marker("2026-10-13T10:02:00Z", transcript::StartedBy::FollowUp),
+        ended("2026-10-13T10:03:00Z"),
+        marker("2026-10-13T10:04:00Z", transcript::StartedBy::FollowUp),
+        ended("2026-10-13T10:05:00Z"),
+    ]
+    .concat();
+    let files = [
+        (transcript::BRIEF, "# Design the issue\n\nIt is #12.\n"),
+        (
+            "followup-1.md",
+            "Your final message could not be used: no outcome\n\nAnswer again.\n",
+        ),
+        ("followup-2.md", "# Implement the design\n\nIt is #12.\n"),
+        (transcript::OUTPUT, &output),
+    ];
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    transcript::record_prompt_stage(dir.path(), transcript::BRIEF, "design").unwrap();
+    transcript::record_prompt_stage(dir.path(), "followup-2.md", "implement").unwrap();
+    dir
+}
+
+#[test_log::test]
+fn logs_begins_a_stages_prompt_with_the_stage_and_a_follow_up_with_follow_up_and_shows_the_first_only_verbose()
+ {
+    let dir = two_stages();
+    let record = SessionRecord::read(dir.path()).unwrap();
+
+    let compact = transcript::render(
+        &of(std::slice::from_ref(&record)),
+        Verbosity::Compact,
+        false,
+    );
+    let full = transcript::render(&of(&[record]), Verbosity::Full, false);
+
+    assert_eq!(
+        compact,
+        "run: 105\n\
+         session 1: started 2026-10-13 10:00:00 UTC\n \
+         1:00  worked for\n \
+         2:00  follow-up: Your final message could not be used: no outcome …\n \
+         3:00  worked for\n \
+         4:00  implement: # Implement the design …\n \
+         5:00  worked for\n"
+    );
+    assert!(
+        full.starts_with(
+            "run: 105\n\
+             session 1: started 2026-10-13 10:00:00 UTC\n \
+             0:00  design: # Design the issue\n\
+             \n       \
+             It is #12.\n"
+        ),
+        "{full}"
+    );
+    assert!(
+        full.contains(" 4:00  implement: # Implement the design\n\n       It is #12.\n"),
+        "{full}"
+    );
+}
+
+#[test_log::test]
+fn a_prompt_that_no_stage_sent_begins_with_prompt() {
+    let dir = two_stages();
+    std::fs::remove_file(dir.path().join(transcript::PROMPT_STAGES)).unwrap();
+    let record = SessionRecord::read(dir.path()).unwrap();
+
+    let full = transcript::render(&of(&[record]), Verbosity::Full, false);
+
+    assert!(
+        full.contains(" 0:00  prompt: # Design the issue\n"),
+        "{full}"
+    );
 }

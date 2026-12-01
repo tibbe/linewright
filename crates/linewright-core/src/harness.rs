@@ -184,7 +184,12 @@ impl UsageLimit {
 /// The turn a session takes next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextTurn {
+    /// The session starts, sent its spec's prompt.
     Start,
+    /// The session goes on in `session`, sent its spec's prompt: a later
+    /// stage's.
+    Prompt { session: SessionRef },
+    /// The session goes on in `session`, sent the follow-up `prompt`.
     Resume { session: SessionRef, prompt: String },
 }
 

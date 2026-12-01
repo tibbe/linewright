@@ -24,11 +24,11 @@ use linewright_core::domain::Timestamp;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
 use linewright_core::runs::{self, Output, Ran, RunId};
-use linewright_core::transcript::lines::{THOUGHT, WAITED, WORKED_FOR, cut_short};
+use linewright_core::transcript::lines::{self, THOUGHT, WAITED, WORKED_FOR, cut_short};
 use linewright_core::transcript::{
     self, After, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted,
     Layout, Made, Maintenance, MaintenanceEnded, Numbering, Place, Prompt, RUNNING, Session,
-    Thought, WaitPlace, WaitsShown, What, Working, whole_seconds,
+    SessionRecord, Thought, WaitPlace, WaitsShown, What, Working, whole_seconds,
 };
 
 use super::buttons::{ScreenButton, Verb};
@@ -87,6 +87,9 @@ struct RunView {
 struct SessionView {
     number: usize,
     started_at: Option<Timestamp>,
+    /// `None` for a session of no worker, and for one recorded before
+    /// Linewright kept it.
+    worker: Option<String>,
     /// `None` for a session recorded before Linewright kept it.
     ran: Option<Ran>,
     /// In the order they were added: the `k`th's ID is `s{number}-e{k}`.
@@ -117,7 +120,7 @@ struct EntryView {
 enum Of {
     Clone,
     Maintenance,
-    /// The brief or follow-up that started its `n`th turn.
+    /// The prompt or follow-up that started its `n`th turn.
     Prompt(usize),
     Entry(EntryAt),
     /// How long its `n`th turn took, once it has ended.
@@ -144,7 +147,11 @@ impl Of {
 enum Kind<'a> {
     Clone(Course<&'a CloneEnded>),
     Maintenance(&'a Maintenance),
-    Brief(&'a str),
+    /// A stage's prompt, `stage` `None` for one that no stage sent.
+    Prompt {
+        stage: Option<&'a str>,
+        text: &'a str,
+    },
     FollowUp(Option<&'a str>),
     Message(&'a str),
     Thought(&'a Thought),
@@ -164,9 +171,14 @@ impl RunView {
     }
 
     /// Takes the next change to the transcript, of a session whose
-    /// transcript the line it was read from left as `model`, and which ran
-    /// with `ran`, giving what it changes on the page.
-    fn apply(&mut self, changed: Changed, model: &Session, ran: Option<&Ran>) -> Vec<Patch> {
+    /// transcript the line it was read from left as `model`, and whose
+    /// record is `record`, giving what it changes on the page.
+    fn apply(
+        &mut self,
+        changed: Changed,
+        model: &Session,
+        record: Option<&SessionRecord>,
+    ) -> Vec<Patch> {
         let Changed { read, change } = changed;
         if change == Change::Opened {
             if read.session != self.sessions.len() + 1 {
@@ -175,7 +187,8 @@ impl RunView {
             self.sessions.push(SessionView {
                 number: read.session,
                 started_at: model.started_at,
-                ran: ran.cloned(),
+                worker: record.and_then(|record| record.worker.clone()),
+                ran: record.and_then(|record| record.ran.clone()),
                 entries: vec![],
                 own: vec![],
                 clone: None,
@@ -230,7 +243,7 @@ impl SessionView {
             .iter()
             .filter_map(|&i| drawn.entry_html(i))
             .collect();
-        let settings = settings_html(self.ran.as_ref(), self.verbose);
+        let settings = settings_html(self.worker.as_deref(), self.ran.as_ref(), self.verbose);
         format!(
             r#"<section class="session" id="s{n}">{heading}{settings}<ol class="entries font-mono text-sm" id="s{n}-entries">{entries}</ol>{working}</section>"#
         )
@@ -295,7 +308,7 @@ impl SessionView {
             | Change::WaitEnded(_)
             | Change::SessionEnded => vec![],
             Change::Turn(turn) => {
-                if matches!(model.turns[turn].prompt, Prompt::Brief(None)) {
+                if matches!(model.turns[turn].prompt, Prompt::Stage { text: None, .. }) {
                     return vec![];
                 }
                 self.add(Of::Prompt(turn), None, model)
@@ -410,7 +423,7 @@ impl SessionView {
                 Kind::Tool(_)
                 | Kind::Clone(_)
                 | Kind::Maintenance(_)
-                | Kind::Brief(_)
+                | Kind::Prompt { .. }
                 | Kind::FollowUp(_)
                 | Kind::Message(_)
                 | Kind::Thought(_)
@@ -537,37 +550,30 @@ fn maintenance(model: &Session) -> &Maintenance {
         .expect("a changed maintenance command is there")
 }
 
-/// A session's model and effort, opening to where each of its settings and
-/// brief files came from; open from the start with `verbose`.
-fn settings_html(ran: Option<&Ran>, verbose: bool) -> String {
+/// A session's worker, model and effort, opening to where each of its
+/// settings came from; open from the start with `verbose`.
+fn settings_html(worker: Option<&str>, ran: Option<&Ran>, verbose: bool) -> String {
+    let worker = worker.map_or(String::new(), |worker| format!("worker {worker}, "));
     let said = format!(
         r#"<span class="ran text-base-content/60">{}</span>"#,
-        html::escape(&runs::describe_ran(ran))
+        html::escape(&format!("{worker}{}", runs::describe_ran(ran)))
     );
     let fold = ran.map(|ran| {
-        let item = |class: &str, name: &str, whose: &str| {
-            format!(
-                r#"<li class="{class}">{}: {whose}</li>"#,
-                html::escape(name)
-            )
-        };
         let settings: String = ran
             .layers
             .settings
             .iter()
-            .map(|(setting, source)| item("setting", setting.name(), source.whose()))
-            .collect();
-        let briefs: String = ran
-            .layers
-            .briefs
-            .iter()
-            .map(|(path, layer)| item("brief", path, layer.whose()))
+            .map(|(setting, source)| {
+                format!(
+                    r#"<li class="setting">{}: {}</li>"#,
+                    html::escape(setting.name()),
+                    source.whose()
+                )
+            })
             .collect();
         Fold {
             open: verbose,
-            body: format!(
-                r#"<div class="layers text-base-content/60"><ul>{settings}</ul><ul class="font-mono">{briefs}</ul></div>"#
-            ),
+            body: format!(r#"<div class="layers text-base-content/60"><ul>{settings}</ul></div>"#),
         }
     });
     let row = entry_row(&Row {
@@ -776,7 +782,10 @@ impl Drawn<'_> {
             ),
             Of::Maintenance => Kind::Maintenance(maintenance(self.model)),
             Of::Prompt(turn) => match &self.model.turns[*turn].prompt {
-                Prompt::Brief(text) => Kind::Brief(text.as_deref().unwrap_or_default()),
+                Prompt::Stage { stage, text } => Kind::Prompt {
+                    stage: stage.as_deref(),
+                    text: text.as_deref().unwrap_or_default(),
+                },
                 Prompt::FollowUp(text) => Kind::FollowUp(text.as_deref()),
             },
             Of::Entry(at) => match &self.model.entry(at).what {
@@ -891,10 +900,13 @@ impl Drawn<'_> {
                 ("worked-for", row(cut_short(WORKED_FOR, interrupted), None))
             }
             Kind::Waited => ("waited", row(WAITED.to_string(), None)),
-            Kind::Brief(text) => ("brief", self.prompt_row(&id, "brief", text)),
+            Kind::Prompt { stage, text } => (
+                "stage-prompt",
+                self.prompt_row(&id, Some(lines::prompt_name(stage)), text),
+            ),
             Kind::FollowUp(text) => (
                 "follow-up",
-                self.prompt_row(&id, "follow-up", text.unwrap_or_default()),
+                self.prompt_row(&id, None, text.unwrap_or_default()),
             ),
         };
         Some(format!(
@@ -902,9 +914,10 @@ impl Drawn<'_> {
         ))
     }
 
-    /// The brief or a follow-up, labeled `label`: its first line, opening
-    /// to its full `text` where that holds more, and open with `verbose`.
-    fn prompt_row(&self, id: &str, label: &str, text: &str) -> String {
+    /// A prompt or a follow-up, labeled `label` where it has one: its first
+    /// line, opening to its full `text` where that holds more, and open
+    /// with `verbose`.
+    fn prompt_row(&self, id: &str, label: Option<&str>, text: &str) -> String {
         let text = text.trim();
         let (first, more) = match text.split_once('\n') {
             Some((first, _)) => (first.trim_end(), true),
@@ -919,7 +932,10 @@ impl Drawn<'_> {
         });
         entry_row(&Row {
             id: Some(id),
-            text: format!("{label}: {}", html::escape(first)),
+            text: match label {
+                Some(label) => format!("{}: {}", html::escape(label), html::escape(first)),
+                None => html::escape(first).to_string(),
+            },
             lasted: None,
             fold,
         })
@@ -1244,12 +1260,8 @@ impl Layout for PageLayout<'_> {
 
     fn changed(&mut self, changed: Changed, session: &Session) {
         let read = changed.read;
-        let ran = self
-            .records
-            .sessions()
-            .get(read.session - 1)
-            .and_then(|record| record.ran.as_ref());
-        let patches = self.view.apply(changed, session, ran);
+        let record = self.records.sessions().get(read.session - 1);
+        let patches = self.view.apply(changed, session, record);
         if let Some(made) = self.numbering.next(read) {
             self.made.push((made, patches));
         }
