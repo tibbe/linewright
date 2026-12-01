@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use tracing::{error, info, warn};
 
-use crate::api::{Publish, Served};
+use crate::api::{FailedRunAct, Publish, Served};
 use crate::benchmark_runs::plan::Gate;
 use crate::benchmark_runs::runner::BenchmarkRunsRunner;
 use crate::benchmarks::BenchmarkRuns;
@@ -216,9 +216,89 @@ struct Pipelines {
     assigned: BTreeSet<(RunId, Number)>,
     /// The waiting runs, each with what it goes on from.
     waits: BTreeMap<RunId, Waiter>,
+    /// The failed runs that a person resumed, until they go on.
+    resumes: BTreeMap<RunId, Resumed>,
     ci_grace: Duration,
     /// Each schedule's last time, as the record keeps it.
     schedules_kept: LastTimes,
+}
+
+/// A failed run that a person resumed, until it goes on: what it goes on
+/// from, and when it was resumed.
+struct Resumed {
+    /// As a dispatch counts it: failed, where it failed.
+    state: RunState,
+    begun: run::Begun,
+    at: Timestamp,
+}
+
+/// What a run in flight goes on from, as the record keeps it.
+struct Taken {
+    begun: run::Begun,
+    /// The stage that it was at, as it came to it.
+    visit: Option<crate::runs::Visit>,
+    /// The head of its branch that it last took or pushed.
+    head: Option<crate::git::CommitId>,
+}
+
+/// A run in flight, taken up from the record.
+enum TakenUp {
+    Usable(Box<Taken>),
+    /// Linewright cannot use its kept files again.
+    Unusable(Unusable),
+}
+
+/// A run whose kept files Linewright cannot use again, and so fails.
+struct Unusable {
+    id: RunId,
+    item: Option<Number>,
+    held: Vec<Number>,
+    problems: Vec<Problem>,
+}
+
+impl Unusable {
+    async fn fail(self, shell: &Shell) -> Result<()> {
+        run::fail(
+            shell,
+            self.id,
+            self.item,
+            self.held.into_iter(),
+            &FailReason::FilesUnusable {
+                problems: self.problems,
+            },
+            None,
+        )
+        .await
+    }
+}
+
+/// Why `serve` did not resume or discard a run, each saying so as the
+/// refusal's message.
+#[derive(Debug, thiserror::Error)]
+pub enum NotDone {
+    #[error("No such run {0}.")]
+    NoSuchRun(RunId),
+    #[error("Run {0} is not failed.")]
+    NotFailed(RunId),
+    #[error("Run {0} was discarded.")]
+    Discarded(RunId),
+    /// Only a resume: another run holds the failed run's item.
+    #[error("Run {other} holds {item}.")]
+    Held { other: RunId, item: Number },
+    #[error("`serve` took no request: it is exiting")]
+    Exiting,
+    #[error(transparent)]
+    Error(anyhow::Error),
+}
+
+impl NotDone {
+    fn of(id: RunId, not: crate::runs::NotFailed) -> NotDone {
+        match not {
+            crate::runs::NotFailed::NoSuchRun => NotDone::NoSuchRun(id),
+            crate::runs::NotFailed::NotFailed => NotDone::NotFailed(id),
+            crate::runs::NotFailed::Discarded => NotDone::Discarded(id),
+        }
+    }
 }
 
 /// A waiting run: what it goes on from, and how its wait ended, once it
@@ -389,6 +469,7 @@ impl Factory {
             restarts: Vec::new(),
             assigned: BTreeSet::new(),
             waits: BTreeMap::new(),
+            resumes: BTreeMap::new(),
             ci_grace: config.ci_grace,
             schedules_kept: schedules,
         };
@@ -539,6 +620,7 @@ impl Factory {
         self.pipeline
             .cancel_stopped(&read.items, &self.linewright, self.clock.now())
             .await?;
+        self.pipeline.discard_closed(&read.items).await?;
         let (observed, events) = events::observe(
             &self.observed,
             read,
@@ -693,6 +775,7 @@ impl Factory {
         let draining = ends.draining();
         let mut failed = None;
         let mut rebuilds_asked = publish.environment.asked.lock().await;
+        let mut failed_runs_asked = publish.failed_runs.asked.lock().await;
         let mut cadence = Cadence::new(poll_interval);
         while !stopping.is_cancelled() {
             pending.take();
@@ -725,6 +808,7 @@ impl Factory {
                     .drained(self.benchmark_runs.in_flight() + self.pipeline.working())
                 {
                     info!("drained: no run works, and no trial or scorer is in flight");
+                    take_no_more(&mut failed_runs_asked);
                     self.environment.exit().await;
                     return ServeEnd::Drained;
                 }
@@ -737,6 +821,13 @@ impl Factory {
                     () = ends.deadline_passed(clock.as_ref()) => {}
                     Some(reply) = rebuilds_asked.recv() => {
                         let _ = reply.send(self.environment.rebuild());
+                    }
+                    Some(asked) = failed_runs_asked.recv() => {
+                        let answer = match asked.act {
+                            FailedRunAct::Resume => self.resume(asked.run).await,
+                            FailedRunAct::Discard => self.discard(asked.run).await,
+                        };
+                        let _ = asked.reply.send(answer);
                     }
                     () = cadence.due() => break,
                     Some(ended) = self.benchmark_runs.join_next(), if self.benchmark_runs.in_flight() > 0 => {
@@ -768,6 +859,7 @@ impl Factory {
                 publish.benchmark_runs.shown(self.benchmark_runs.shown());
             }
         }
+        take_no_more(&mut failed_runs_asked);
         self.environment.exit().await;
         ServeEnd::Stop
     }
@@ -911,6 +1003,34 @@ impl Factory {
         }
     }
 
+    /// Resumes the failed run `id`, which goes on at once where no hold
+    /// and no `max-runs` keeps it from going on, and else once none does.
+    ///
+    /// # Errors
+    ///
+    /// Where there is no such run, it is not failed, it was discarded, or
+    /// another run holds its item; or the record fails.
+    pub async fn resume(&mut self, id: RunId) -> Result<(), NotDone> {
+        self.pipeline.resume(id, self.clock.now()).await?;
+        if let Err(error) = self.dispatch(WaitReads::Of(BTreeSet::new())).await {
+            error!(
+                error = self.redacted(&error),
+                "the resumed run did not go on; the next poll catches up"
+            );
+        }
+        Ok(())
+    }
+
+    /// Discards the failed run `id`, removing its clone.
+    ///
+    /// # Errors
+    ///
+    /// Where there is no such run, it is not failed or it was discarded; or
+    /// the record fails.
+    pub async fn discard(&mut self, id: RunId) -> Result<(), NotDone> {
+        self.pipeline.discard(id).await
+    }
+
     /// Waits until no run works, no trial or scorer is in flight and no
     /// build is in progress.
     pub async fn settle(&mut self) {
@@ -954,6 +1074,15 @@ impl Factory {
             ),
             None => info!("no session waits for the usage limit; sessions start again"),
         }
+    }
+}
+
+/// Refuses each request about a failed run that `asked` holds, and each
+/// one sent from now on, as `serve` exits.
+fn take_no_more(asked: &mut tokio::sync::mpsc::UnboundedReceiver<crate::api::FailedRunAsked>) {
+    asked.close();
+    while let Ok(request) = asked.try_recv() {
+        let _ = request.reply.send(Err(NotDone::Exiting));
     }
 }
 
@@ -1086,7 +1215,12 @@ impl Pipelines {
         all.extend(self.new.iter().cloned());
         self.read_start_facts(files.pipeline(), &all).await?;
         let new = std::mem::take(&mut self.new);
-        let runs: Vec<RunState> = self.in_flight.values().cloned().collect();
+        let runs: Vec<RunState> = self
+            .in_flight
+            .values()
+            .chain(self.resumes.values().map(|resumed| &resumed.state))
+            .cloned()
+            .collect();
         let ready: Vec<Ready> = self
             .waits
             .iter()
@@ -1097,6 +1231,10 @@ impl Pipelines {
                     at: ended.at,
                 })
             })
+            .chain(self.resumes.iter().map(|(run, resumed)| Ready {
+                run: *run,
+                at: resumed.at,
+            }))
             .collect();
         let dispatched = engine::dispatch(&Dispatching {
             pipeline: files.pipeline(),
@@ -1114,7 +1252,10 @@ impl Pipelines {
         self.schedules.extend(dispatched.schedules);
         self.waiting = dispatched.wait;
         for id in dispatched.go_on {
-            self.go_on(id);
+            match self.resumes.remove(&id) {
+                Some(resumed) => self.resumed_goes_on(resumed).await?,
+                None => self.go_on(id),
+            }
         }
         for id in dispatched.cancel {
             if self.cancel_undriven(id, now).await? {
@@ -1344,6 +1485,40 @@ impl Pipelines {
 
     async fn restore_one(&mut self, recorded: InFlight) -> Result<()> {
         let id = recorded.id;
+        let taken = match self.take_up(recorded).await? {
+            TakenUp::Unusable(unusable) => return unusable.fail(&self.shell).await,
+            TakenUp::Usable(taken) => taken,
+        };
+        let state = taken.begun.state.clone();
+        self.in_flight.insert(id, state.clone());
+        if state.waiting() {
+            let visit = taken.visit.context("a waiting run came to its wait")?;
+            self.waits.insert(
+                id,
+                Waiter {
+                    parked: run::Parked {
+                        files: taken.begun.files,
+                        event: taken.begun.event,
+                        branch: taken.begun.branch,
+                        visit,
+                        taken: taken.head,
+                    },
+                    ended: None,
+                },
+            );
+            return Ok(());
+        }
+        info!(run = %id, at = ?state.at, "a run that a restart left working goes on");
+        self.restarts.push(taken.begun);
+        Ok(())
+    }
+
+    /// What the record keeps of `recorded`, which is in flight, for its
+    /// drive to go on from where it was: from its start, from its stage, or
+    /// from the actions of its stage's outcome; or, where Linewright cannot
+    /// use its kept files again, how it fails.
+    async fn take_up(&self, recorded: InFlight) -> Result<TakenUp> {
+        let id = recorded.id;
         let started_by = recorded
             .started_by
             .clone()
@@ -1368,15 +1543,12 @@ impl Pipelines {
                     recorded.item,
                     recorded.pull.filter(|pull| Some(*pull) != recorded.item),
                 ];
-                return run::fail(
-                    &self.shell,
+                return Ok(TakenUp::Unusable(Unusable {
                     id,
-                    recorded.item,
-                    held.into_iter().flatten(),
-                    &FailReason::FilesUnusable { problems },
-                    None,
-                )
-                .await;
+                    item: recorded.item,
+                    held: held.into_iter().flatten().collect(),
+                    problems,
+                }));
             }
         };
         let event: EventJson =
@@ -1407,50 +1579,203 @@ impl Pipelines {
             None => None,
         };
         let at = engine::at_restart(id, stage.as_ref().map(|(_, last)| last), files.pipeline())?;
-        let state = RunState {
-            id,
-            entry: started_by.entry,
-            item: recorded.item,
-            pull: recorded.pull,
-            at,
-            failed: false,
-        };
-        self.in_flight.insert(id, state.clone());
-        if state.waiting() {
-            let visit = stage
-                .map(|(visit, _)| visit)
-                .context("a waiting run came to its wait")?;
-            self.waits.insert(
-                id,
-                Waiter {
-                    parked: run::Parked {
-                        files,
-                        event,
-                        branch: recorded.branch,
-                        visit,
-                        taken: recorded.taken,
-                    },
-                    ended: None,
+        let came_as = stage.as_ref().map(|(visit, _)| *visit);
+        Ok(TakenUp::Usable(Box::new(Taken {
+            begun: run::Begun {
+                state: RunState {
+                    id,
+                    entry: started_by.entry,
+                    item: recorded.item,
+                    pull: recorded.pull,
+                    at,
+                    failed: false,
                 },
-            );
+                files,
+                event,
+                branch: recorded.branch,
+                whence: run::Whence::Restart(Restored {
+                    stage: stage.map(|(visit, _)| KeptStage {
+                        visit,
+                        result: recorded.result,
+                        ended: recorded.stage_outcome.is_some(),
+                    }),
+                    clone: recorded.clone,
+                    taken: recorded.taken.clone(),
+                }),
+            },
+            visit: came_as,
+            head: recorded.taken,
+        })))
+    }
+
+    /// Takes a person's resume of the failed run `id` at `now`: it goes on
+    /// once a dispatch lets it, and only then does the record have it in
+    /// flight again. A run whose kept files Linewright cannot use again is
+    /// resumed and fails again at once.
+    async fn resume(&mut self, id: RunId, now: Timestamp) -> Result<(), NotDone> {
+        let recorded = self.failed(id).await?;
+        if self.stopping.contains_key(&id) {
+            return Err(NotDone::NotFailed(id));
+        }
+        if self.resumes.contains_key(&id) {
             return Ok(());
         }
-        info!(run = %id, at = ?state.at, "a run that a restart left working goes on");
-        self.restarts.push(run::Begun {
-            state,
-            files,
-            event,
-            branch: recorded.branch,
-            whence: run::Whence::Restart(Restored {
-                stage: stage.map(|(visit, _)| KeptStage {
-                    visit,
-                    result: recorded.result,
-                    ended: recorded.stage_outcome.is_some(),
-                }),
-                clone: recorded.clone,
-                taken: recorded.taken,
-            }),
-        });
+        let held: Vec<Number> = [recorded.item, recorded.pull]
+            .into_iter()
+            .flatten()
+            .collect();
+        let runs: Vec<RunState> = self
+            .in_flight
+            .values()
+            .chain(self.resumes.values().map(|resumed| &resumed.state))
+            .cloned()
+            .collect();
+        if let Some((other, item)) = engine::holder(&runs, id, &held) {
+            return Err(NotDone::Held { other, item });
+        }
+        let missing = || NotDone::Error(anyhow::anyhow!("the record has no run {id}"));
+        let kept = self
+            .runs
+            .as_it_goes_on(id)
+            .await
+            .map_err(NotDone::Error)?
+            .ok_or_else(missing)?;
+        let taken = match self.take_up(kept).await.map_err(NotDone::Error)? {
+            TakenUp::Usable(taken) => taken,
+            TakenUp::Unusable(unusable) => {
+                self.runs
+                    .resume(id)
+                    .await
+                    .map_err(NotDone::Error)?
+                    .map_err(|not| NotDone::of(id, not))?;
+                info!(run = %id, "a person resumed the failed run");
+                return unusable.fail(&self.shell).await.map_err(NotDone::Error);
+            }
+        };
+        let mut begun = taken.begun;
+        begun.state.failed = true;
+        if let run::Whence::Restart(restored) = begun.whence {
+            begun.whence = run::Whence::Resume(restored);
+        }
+        info!(run = %id, "a person resumed the failed run; it goes on once it may");
+        self.resumes.insert(
+            id,
+            Resumed {
+                state: begun.state.clone(),
+                begun,
+                at: now,
+            },
+        );
+        Ok(())
+    }
+
+    /// Has the resumed run `resumed` go on: the record has it in flight
+    /// again, Linewright takes its item and `ready-for-human` comes off it.
+    async fn resumed_goes_on(&mut self, resumed: Resumed) -> Result<()> {
+        let id = resumed.state.id;
+        if let Err(not) = self.runs.resume(id).await? {
+            warn!(run = %id, reason = %not, "the resumed run does not go on");
+            return Ok(());
+        }
+        let store = &self.shell.sessions.store;
+        if let Some(item) = resumed.state.item {
+            if let Err(error) = store.assign(item).await {
+                warn!(run = %id, error = format!("{error:#}"), "assigning Linewright");
+            }
+            if let Err(error) = store.remove_label(item, label::READY_FOR_HUMAN).await {
+                warn!(run = %id, error = format!("{error:#}"), "removing `ready-for-human`");
+            }
+        }
+        let mut state = resumed.state;
+        state.failed = false;
+        self.in_flight.insert(id, state);
+        info!(run = %id, "the resumed run goes on");
+        self.spawn(resumed.begun);
+        Ok(())
+    }
+
+    /// Discards the failed run `id`: the record keeps it failed, never to
+    /// be resumed, and its clone is removed.
+    async fn discard(&mut self, id: RunId) -> Result<(), NotDone> {
+        self.failed(id).await?;
+        let clone = self.runs.clone_of(id).await.map_err(NotDone::Error)?;
+        self.runs
+            .discard(id)
+            .await
+            .map_err(NotDone::Error)?
+            .map_err(|not| NotDone::of(id, not))?;
+        self.resumes.remove(&id);
+        info!(run = %id, "the failed run is discarded");
+        if let Some(name) = clone {
+            self.runs
+                .keep_clone(id, None)
+                .await
+                .map_err(NotDone::Error)?;
+            match Workspace::reopen(&self.shell.sessions, &name).await {
+                Ok(reopened) => drop(reopened),
+                Err(error) => {
+                    warn!(run = %id, clone = name, error = format!("{error:#}"), "removing the clone of a discarded run");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The run `id`, which is failed and not discarded.
+    async fn failed(&self, id: RunId) -> Result<crate::runs::Recorded, NotDone> {
+        let recorded = self
+            .runs
+            .get(id)
+            .await
+            .map_err(NotDone::Error)?
+            .ok_or(NotDone::NoSuchRun(id))?;
+        match recorded.state {
+            crate::runs::State::Failed {
+                discarded: true, ..
+            } => Err(NotDone::Discarded(id)),
+            crate::runs::State::Failed { .. } => Ok(recorded),
+            crate::runs::State::Working
+            | crate::runs::State::Waiting
+            | crate::runs::State::Done { .. }
+            | crate::runs::State::Cancelled { .. } => Err(NotDone::NotFailed(id)),
+        }
+    }
+
+    /// Discards each failed run not yet discarded whose item `items`, read
+    /// now, show closed, but for a run whose own writes closed it.
+    async fn discard_closed(&mut self, items: &[ItemRead]) -> Result<()> {
+        for item in items.iter().filter(|item| !item.is_open()) {
+            let (runs, _) = self
+                .runs
+                .list(&Query {
+                    item: Some(item.number()),
+                    ..Query::default()
+                })
+                .await?;
+            let failed = runs.into_iter().filter(|run| {
+                run.item == Some(item.number())
+                    && matches!(
+                        run.state,
+                        crate::runs::State::Failed {
+                            discarded: false,
+                            ..
+                        }
+                    )
+            });
+            for run in failed {
+                if self.closed_by(run.id, item.number()).await? {
+                    continue;
+                }
+                match self.discard(run.id).await {
+                    Ok(()) => {
+                        info!(run = %run.id, item = %item.number(), "the failed run's item is closed");
+                    }
+                    Err(error) => {
+                        warn!(run = %run.id, error = %error, "discarding the failed run of a closed item");
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

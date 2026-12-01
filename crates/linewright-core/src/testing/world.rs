@@ -422,6 +422,7 @@ pub struct Serving {
     pub polling: tokio::sync::watch::Receiver<Option<Polling>>,
     pub environment: crate::api::EnvironmentLink,
     pub benchmark_runs: crate::api::BenchmarkRunsLink,
+    pub failed_runs: crate::api::FailedRunsLink,
 }
 
 impl Serving {
@@ -446,6 +447,7 @@ impl Serving {
             polling: links.polling,
             environment: links.environment,
             benchmark_runs: links.benchmark_runs,
+            failed_runs: links.failed_runs,
         }
     }
 

@@ -498,8 +498,8 @@ struct Beside {
 }
 
 impl InFlight {
-    /// `run`, which is in flight, with what the record keeps `beside` it,
-    /// as the runs in flight give it.
+    /// `run`, with what the record keeps `beside` it, as it goes on from
+    /// where it is.
     fn of(run: Recorded, beside: Beside) -> Result<InFlight> {
         let visits = u32::try_from(run.stages.len()).context("a run came to too many stages")?;
         let at = match (run.stages.last(), Visit::new(visits)) {
@@ -992,6 +992,12 @@ impl Runs {
         rows::keep_clone(self.db.pool(), run, clone).await
     }
 
+    /// Run `run`'s clone, by its name under `clones`, if the record keeps
+    /// one.
+    pub async fn clone_of(&self, run: RunId) -> Result<Option<String>> {
+        rows::clone_of(self.db.pool(), run).await
+    }
+
     /// Records `head` as the head of run `run`'s branch in the store when it
     /// last took or pushed it.
     pub async fn took(&self, run: RunId, head: &CommitId) -> Result<()> {
@@ -1051,6 +1057,12 @@ impl Runs {
     /// Records that the failed run `run` was discarded.
     pub async fn discard(&self, run: RunId) -> Result<Result<(), NotFailed>> {
         rows::discard(self.db.pool(), run).await
+    }
+
+    /// Run `run` as it goes on, whatever its outcome, such as a failed run
+    /// about to be resumed; `None` where there is no such run.
+    pub async fn as_it_goes_on(&self, run: RunId) -> Result<Option<InFlight>> {
+        rows::as_it_goes_on(self.db.pool(), self.work_dir(), run).await
     }
 
     /// The runs in flight, by ID.

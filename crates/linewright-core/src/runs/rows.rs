@@ -317,6 +317,15 @@ pub(super) async fn keep_clone(pool: &SqlitePool, run: RunId, clone: Option<&str
     Ok(())
 }
 
+pub(super) async fn clone_of(pool: &SqlitePool, run: RunId) -> Result<Option<String>> {
+    let clone: Option<Option<String>> = sqlx::query_scalar("SELECT clone FROM runs WHERE id = ?")
+        .bind(run.row()?)
+        .fetch_optional(pool)
+        .await
+        .with_context(|| format!("reading the clone of the run {run}"))?;
+    Ok(clone.flatten())
+}
+
 pub(super) async fn took(pool: &SqlitePool, run: RunId, head: &CommitId) -> Result<()> {
     sqlx::query("UPDATE runs SET taken = ? WHERE id = ?")
         .bind(head.as_str())
@@ -578,36 +587,63 @@ pub(super) async fn in_flight(pool: &SqlitePool, work_dir: &Path) -> Result<Vec<
     .with_context(reading)?;
     let mut runs = Vec::with_capacity(rows.len());
     for row in &rows {
-        let run = recorded(&mut tx, work_dir, row).await?;
-        let (clone, taken): (Option<String>, Option<String>) =
-            sqlx::query_as("SELECT clone, taken FROM runs WHERE id = ?")
-                .bind(run.id.row()?)
-                .fetch_one(&mut *tx)
-                .await
-                .with_context(reading)?;
-        let result: Option<String> = sqlx::query_scalar(
-            "SELECT result FROM run_stages WHERE run = ? ORDER BY visit DESC LIMIT 1",
-        )
-        .bind(run.id.row()?)
-        .fetch_optional(&mut *tx)
-        .await
-        .with_context(reading)?
-        .flatten();
-        let result = result
-            .map(|text| serde_json::from_str(&text))
-            .transpose()
-            .context("reading the result of a stage")?;
-        let run = InFlight::of(
-            run,
-            Beside {
-                result,
-                clone,
-                taken: taken.as_deref().map(CommitId::from),
-            },
-        )?;
-        runs.push(run);
+        runs.push(going_on(&mut tx, work_dir, row).await?);
     }
     Ok(runs)
+}
+
+pub(super) async fn as_it_goes_on(
+    pool: &SqlitePool,
+    work_dir: &Path,
+    run: RunId,
+) -> Result<Option<InFlight>> {
+    let reading = || format!("reading the run {run}");
+    let mut tx = pool.begin().await.with_context(reading)?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT_RUNS} WHERE id = ?")))
+        .bind(run.row()?)
+        .fetch_optional(&mut *tx)
+        .await
+        .with_context(reading)?;
+    match row {
+        Some(row) => Ok(Some(going_on(&mut tx, work_dir, &row).await?)),
+        None => Ok(None),
+    }
+}
+
+/// The run of `row`, with what the record keeps beside it for it to go on.
+async fn going_on(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    work_dir: &Path,
+    row: &SqliteRow,
+) -> Result<InFlight> {
+    let reading = || "reading what a run goes on from".to_owned();
+    let run = recorded(tx, work_dir, row).await?;
+    let (clone, taken): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT clone, taken FROM runs WHERE id = ?")
+            .bind(run.id.row()?)
+            .fetch_one(&mut **tx)
+            .await
+            .with_context(reading)?;
+    let result: Option<String> = sqlx::query_scalar(
+        "SELECT result FROM run_stages WHERE run = ? ORDER BY visit DESC LIMIT 1",
+    )
+    .bind(run.id.row()?)
+    .fetch_optional(&mut **tx)
+    .await
+    .with_context(reading)?
+    .flatten();
+    let result = result
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .context("reading the result of a stage")?;
+    InFlight::of(
+        run,
+        Beside {
+            result,
+            clone,
+            taken: taken.as_deref().map(CommitId::from),
+        },
+    )
 }
 
 fn round(row: &SqliteRow) -> Result<NonZeroU32> {

@@ -30,11 +30,12 @@ use crate::ending::{self, Ends};
 use crate::environment::shown::{self as environment_shown, Followed, FollowingBuild};
 use crate::environment::{self, BuildId, BuildTally, RebuildTaken, Tallied};
 use crate::explain;
+use crate::factory::NotDone;
 use crate::host::HostName;
 use crate::listening::Listening;
 use crate::logs::{self, FollowQuery, Following, LogsError, NoSuchRun, Which};
 use crate::redaction::Redaction;
-use crate::runs::{self, ListError, RepoWorkDir, Runs};
+use crate::runs::{self, ListError, RepoWorkDir, RunId, Runs};
 use crate::status::{self, Polling, Serving, Status, StatusSources, TrialsInFlight, View};
 use crate::store::Store;
 use crate::transcript::{self, After, FollowedLine, Made, ReadTo};
@@ -46,8 +47,8 @@ mod acting;
 
 pub use acting::{
     AbsolutePath, BenchmarkAsked, CancelledAnswer, CaptureAsked, Captured, ConfigurationAsked,
-    Edited, LaunchAsked, LaunchedAnswer, Removed, RenameAsked, Renamed, RenamedConfiguration,
-    TaskChangeAsked, no_such_benchmark, no_such_benchmark_run,
+    Edited, FailedRunAnswer, LaunchAsked, LaunchedAnswer, Removed, RenameAsked, Renamed,
+    RenamedConfiguration, TaskChangeAsked, no_such_benchmark, no_such_benchmark_run,
 };
 
 pub fn socket_dir(runtime_dir: Option<PathBuf>, temp_dir: &Path, uid: u32) -> PathBuf {
@@ -236,6 +237,7 @@ pub struct Publish {
     pub polling: watch::Sender<Option<Polling>>,
     pub environment: EnvironmentPublish,
     pub benchmark_runs: BenchmarkRunsPublish,
+    pub failed_runs: FailedRunsPublish,
 }
 
 /// The local API's links to what `serve` publishes.
@@ -244,6 +246,7 @@ pub struct Links {
     pub polling: watch::Receiver<Option<Polling>>,
     pub environment: EnvironmentLink,
     pub benchmark_runs: BenchmarkRunsLink,
+    pub failed_runs: FailedRunsLink,
 }
 
 impl Publish {
@@ -253,18 +256,21 @@ impl Publish {
         let (polling, polling_from) = watch::channel(None);
         let (environment, environment_link) = EnvironmentPublish::new();
         let (benchmark_runs, benchmark_runs_link) = BenchmarkRunsPublish::new();
+        let (failed_runs, failed_runs_link) = FailedRunsPublish::new();
         (
             Publish {
                 served,
                 polling,
                 environment,
                 benchmark_runs,
+                failed_runs,
             },
             Links {
                 served: served_from,
                 polling: polling_from,
                 environment: environment_link,
                 benchmark_runs: benchmark_runs_link,
+                failed_runs: failed_runs_link,
             },
         )
     }
@@ -347,6 +353,96 @@ impl Default for BenchmarkRunsLink {
     }
 }
 
+/// What a person asks `serve` to do with a failed run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedRunAct {
+    Resume,
+    Discard,
+}
+
+impl FailedRunAct {
+    /// The last segment of the path that asks for it, such as `resume`.
+    pub fn verb(self) -> &'static str {
+        match self {
+            FailedRunAct::Resume => "resume",
+            FailedRunAct::Discard => "discard",
+        }
+    }
+
+    /// The action that it is.
+    pub fn action(self) -> crate::actions::Action {
+        match self {
+            FailedRunAct::Resume => crate::actions::Action::ResumeRun,
+            FailedRunAct::Discard => crate::actions::Action::DiscardRun,
+        }
+    }
+
+    /// What is said once it is done to run `id`, such as "Resumed run
+    /// 1234."
+    pub fn done(self, id: RunId) -> String {
+        match self {
+            FailedRunAct::Resume => format!("Resumed run {id}."),
+            FailedRunAct::Discard => format!("Discarded run {id}."),
+        }
+    }
+}
+
+/// A request about the failed run `run`, answered once `serve` has taken
+/// it.
+pub struct FailedRunAsked {
+    pub run: RunId,
+    pub act: FailedRunAct,
+    pub reply: oneshot::Sender<Result<(), NotDone>>,
+}
+
+/// `serve`'s end of [`FailedRunsLink`].
+pub struct FailedRunsPublish {
+    pub asked: tokio::sync::Mutex<mpsc::UnboundedReceiver<FailedRunAsked>>,
+}
+
+impl FailedRunsPublish {
+    fn new() -> (FailedRunsPublish, FailedRunsLink) {
+        let (ask, asked) = mpsc::unbounded_channel();
+        (
+            FailedRunsPublish {
+                asked: tokio::sync::Mutex::new(asked),
+            },
+            FailedRunsLink { ask },
+        )
+    }
+}
+
+/// How a person's request to resume or discard a failed run reaches
+/// `serve`.
+#[derive(Clone)]
+pub struct FailedRunsLink {
+    ask: mpsc::UnboundedSender<FailedRunAsked>,
+}
+
+impl FailedRunsLink {
+    /// Asks `serve` to do `act` with the failed run `run`, answering once
+    /// it has taken the request.
+    ///
+    /// # Errors
+    ///
+    /// As `serve` refuses it, and [`NotDone::Exiting`] where `serve` takes
+    /// no request.
+    pub async fn ask(&self, run: RunId, act: FailedRunAct) -> Result<(), NotDone> {
+        let (reply, taken) = oneshot::channel();
+        self.ask
+            .send(FailedRunAsked { run, act, reply })
+            .map_err(|_| NotDone::Exiting)?;
+        taken.await.unwrap_or(Err(NotDone::Exiting))
+    }
+}
+
+/// Linked to no `serve`: every request is refused, as `serve` exits.
+impl Default for FailedRunsLink {
+    fn default() -> FailedRunsLink {
+        FailedRunsPublish::new().1
+    }
+}
+
 /// A rebuild asked of `serve`, answered once taken.
 pub type RebuildAsked = oneshot::Sender<RebuildTaken>;
 
@@ -416,6 +512,8 @@ pub struct Sources {
     pub ends: Ends,
     pub environment: EnvironmentLink,
     pub benchmark_runs: BenchmarkRunsLink,
+    /// How a resume or a discard of a failed run reaches `serve`.
+    pub failed_runs: FailedRunsLink,
     /// What `serve` waits for before it exits.
     pub exiting: watch::Receiver<Vec<Remaining>>,
 }

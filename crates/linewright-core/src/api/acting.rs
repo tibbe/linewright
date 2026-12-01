@@ -14,11 +14,13 @@ use serde::{Deserialize, Serialize};
 use super::{ErrorAnswer, Missing, Sources, error_response, json_response};
 use crate::access::Permit;
 use crate::actions::{self, AddTaskError, LaunchOfDirsRefusal};
+use crate::api::FailedRunAct;
 use crate::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, CancelRefusal, ConfigurationId, EditTaskError,
     LaunchRefusal, MakeError, RemoveError, RenameConfigurationError, RenameError, Repetitions,
     TaskChange, TaskId,
 };
+use crate::factory;
 use crate::name::Name;
 use crate::runs::RunId;
 use crate::task::{BenchmarkChoice, CaptureError, Criteria, Refusal, TaskStage};
@@ -39,6 +41,8 @@ pub(super) fn routes() -> Router<Sources> {
             patch(rename_configuration),
         )
         .route("/benchmark-runs/{id}/cancel", post(cancel_benchmark_run))
+        .route("/runs/{id}/resume", post(resume_run))
+        .route("/runs/{id}/discard", post(discard_run))
 }
 
 /// Why a route did not act.
@@ -492,4 +496,41 @@ async fn cancelled_benchmark_run(
             CancelRefusal::Failed(e) => failed(&e),
         })?;
     Ok(CancelledAnswer { id })
+}
+
+/// A failed run that `serve` resumed or discarded.
+#[derive(Serialize, Deserialize)]
+pub struct FailedRunAnswer {
+    pub id: RunId,
+}
+
+async fn resume_run(State(sources): State<Sources>, Resource(id): Resource<String>) -> Response {
+    answer(async move { failed_run(&sources, &id, FailedRunAct::Resume).await }).await
+}
+
+async fn discard_run(State(sources): State<Sources>, Resource(id): Resource<String>) -> Response {
+    answer(async move { failed_run(&sources, &id, FailedRunAct::Discard).await }).await
+}
+
+/// Has `serve` do `act` with the failed run `id_given`: refused with
+/// `serve`'s message.
+async fn failed_run(
+    sources: &Sources,
+    id_given: &str,
+    act: FailedRunAct,
+) -> Result<FailedRunAnswer, Unacted> {
+    let id: RunId = id_given
+        .parse()
+        .map_err(|_| Unacted::NoSuch(Missing::Run, format!("No such run {id_given}.")))?;
+    actions::act_on_failed_run(&Permit::operator(), sources, id, act)
+        .await
+        .map_err(|e| match e {
+            e @ factory::NotDone::NoSuchRun(_) => Unacted::NoSuch(Missing::Run, e.to_string()),
+            factory::NotDone::Error(e) => failed(&e),
+            e @ (factory::NotDone::NotFailed(_)
+            | factory::NotDone::Discarded(_)
+            | factory::NotDone::Held { .. }
+            | factory::NotDone::Exiting) => Unacted::Refused(e.to_string()),
+        })?;
+    Ok(FailedRunAnswer { id })
 }

@@ -155,6 +155,18 @@ pub enum Command {
         /// Made if missing, and refused unless empty.
         dir: PathBuf,
     },
+    #[command(about = "Resume the failed run ID: it goes on from where it failed.")]
+    Resume {
+        id: RunId,
+        #[arg(long, help = "Print serve's answer as JSON, as it sent it.")]
+        json: bool,
+    },
+    #[command(about = "Discard the failed run ID: its clone is removed, and it cannot be resumed.")]
+    Discard {
+        id: RunId,
+        #[arg(long, help = "Print serve's answer as JSON, as it sent it.")]
+        json: bool,
+    },
     /// Check the pipeline in DIR as `serve` would.
     ///
     /// Needs neither `serve` nor the network. Prints each problem with its

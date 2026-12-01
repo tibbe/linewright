@@ -85,6 +85,7 @@ where
         ends: ends.clone(),
         environment: links.environment,
         benchmark_runs: links.benchmark_runs,
+        failed_runs: links.failed_runs,
         exiting: winding_up.exiting(),
     };
     let ui = match &config.ui {

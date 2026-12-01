@@ -1078,6 +1078,12 @@ async fn work(
         Command::BenchmarkRun {
             command: BenchmarkRunCommand::Cancel { id, json },
         } => cancel_benchmark_run(&config, id, json).await,
+        Command::Resume { id, json } => {
+            failed_run(&config, id, api::FailedRunAct::Resume, json).await
+        }
+        Command::Discard { id, json } => {
+            failed_run(&config, id, api::FailedRunAct::Discard, json).await
+        }
     })
 }
 
@@ -1494,6 +1500,21 @@ async fn cancel_benchmark_run(config: &Config, id: BenchmarkRunId, json: bool) -
         "a cancelled benchmark run",
         json,
         render_cancelled,
+    )
+    .await
+}
+
+/// Asks `serve` to do `with` to the failed run `id`.
+async fn failed_run(config: &Config, id: RunId, with: api::FailedRunAct, json: bool) -> u8 {
+    let resource = format!("/api/runs/{id}/{}", with.verb());
+    act(
+        config,
+        hyper::Method::POST,
+        &resource,
+        NO_BODY,
+        "a resumed or discarded run",
+        json,
+        |answer: &api::FailedRunAnswer| format!("{}\n", with.done(answer.id)),
     )
     .await
 }

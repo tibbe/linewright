@@ -75,6 +75,25 @@ pub struct RunHeading {
 pub struct RunOutline {
     pub heading: RunHeading,
     pub stages: Vec<StageScreen>,
+    /// For a failed run, the run in flight that holds its item or its pull
+    /// request, if one does.
+    pub held_by: Option<RunId>,
+    /// Whether the record keeps what the run goes on from: what started it
+    /// and its files.
+    pub goes_on_from: bool,
+}
+
+impl RunOutline {
+    /// Whether a person can resume it: it failed, was not discarded, and
+    /// no other run holds what it held.
+    pub fn resumable(&self) -> bool {
+        self.discardable() && self.held_by.is_none() && self.goes_on_from
+    }
+
+    /// Whether a person can discard it: it failed, and was not discarded.
+    pub fn discardable(&self) -> bool {
+        self.heading.outcome == Outcome::Failed && !self.heading.discarded
+    }
 }
 
 /// A time that a run came to an agent stage or a wait, as Run's Stages show
@@ -250,11 +269,35 @@ pub async fn run_outline(
     sources: &Sources,
     id: &RunId,
 ) -> Result<Option<RunOutline>> {
-    let recorded = sources.runs.get(*id).await?;
+    let Some(recorded) = sources.runs.get(*id).await? else {
+        return Ok(None);
+    };
     let now = sources.clock.now();
-    Ok(recorded.map(|recorded| RunOutline {
+    let held_by = if recorded.outcome() == Outcome::Failed && !recorded.state.discarded() {
+        let held: Vec<Number> = [recorded.item, recorded.pull]
+            .into_iter()
+            .flatten()
+            .collect();
+        sources
+            .runs
+            .in_flight()
+            .await?
+            .into_iter()
+            .find(|other| {
+                [other.item, other.pull]
+                    .into_iter()
+                    .flatten()
+                    .any(|n| held.contains(&n))
+            })
+            .map(|other| other.id)
+    } else {
+        None
+    };
+    Ok(Some(RunOutline {
         heading: RunHeading::of(&recorded, now),
         stages: StageScreen::all_of(&recorded, now),
+        held_by,
+        goes_on_from: recorded.started_by.is_some() && recorded.files.is_some(),
     }))
 }
 
