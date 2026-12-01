@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::board;
 use crate::domain::{Number, Timestamp, label};
 use crate::environment::shown::{self, EnvironmentShown};
-use crate::holds::{Drain, Hold, Memory};
+use crate::holds::{Drain, Memory};
 use crate::phrase::Phrase;
 use crate::repo_files::FileError;
 use crate::runs::{self, Recorded, Run};
@@ -539,23 +539,5 @@ pub fn drain_under_way(drain: DrainShown) -> Phrase {
     match drain.deadline {
         Some(deadline) => phrase.text("; deadline ").time(deadline),
         None => phrase,
-    }
-}
-
-/// What a hold holds Linewright's work until, as a phrase after "waiting
-/// for".
-pub fn describe_hold(hold: &Hold) -> Phrase {
-    match hold {
-        Hold::UsageLimit {
-            resets_at: Some(resets_at),
-        } => Phrase::from("the usage limit, until ").time(*resets_at),
-        Hold::UsageLimit { resets_at: None } => "the usage limit".into(),
-        Hold::Drain => Phrase::from("the drain, until ")
-            .code("serve")
-            .text(" restarts"),
-        Hold::Environment => "the environment, until it is built".into(),
-        Hold::File(FileError { path, error }) => Phrase::from("the default branch to fix ")
-            .code(path.clone())
-            .text(format!(", which Linewright cannot use: {error}")),
     }
 }

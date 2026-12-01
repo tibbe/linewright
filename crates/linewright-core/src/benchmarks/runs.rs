@@ -420,15 +420,17 @@ impl NoScore {
 
     /// The reason the trial shows.
     pub fn reason(&self) -> String {
+        format!("No score. {}", self.why())
+    }
+
+    /// Why it has no score, as [`NoScore::reason`] gives it after "No
+    /// score.".
+    pub fn why(&self) -> String {
         match self {
-            NoScore::BuildFailed { .. } => "No score. The build of its environment failed.".into(),
-            NoScore::Refused { why, .. } => {
-                format!("No score. Linewright cannot run the task: {why}")
-            }
-            NoScore::Outcome(run) => {
-                format!("No score. The run's outcome: {}", run.outcome.word())
-            }
-            NoScore::Scorer { why, .. } => format!("No score. {why}"),
+            NoScore::BuildFailed { .. } => "The build of its environment failed.".into(),
+            NoScore::Refused { why, .. } => format!("Linewright cannot run the task: {why}"),
+            NoScore::Outcome(run) => format!("The run's outcome: {}", run.outcome.word()),
+            NoScore::Scorer { why, .. } => why.clone(),
         }
     }
 }

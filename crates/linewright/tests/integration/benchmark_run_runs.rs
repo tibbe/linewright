@@ -42,7 +42,7 @@ async fn serve_ends_every_trial_on_a_pipeline_linewright_cannot_use_with_no_scor
         "trials ended: 8 of 8\n",
         "configuration 1 (as-is):\n  pass rate: none\n",
         "configuration 2 (short):\n  pass rate: none\n",
-        "trial 2 of import under short (2/2/2): no score: Linewright cannot run the task: \
+        "trial 2 of import under short (2/2/2): no score. Linewright cannot run the task: \
          Linewright cannot use the trial's pipeline: pipeline.yaml: the file is not there",
     ] {
         assert!(
