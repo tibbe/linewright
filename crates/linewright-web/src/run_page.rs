@@ -18,12 +18,12 @@ use tracing::error;
 
 use linewright_core::access::{Permit, Read};
 use linewright_core::actions;
-use linewright_core::actions::{Action, RunHeading};
+use linewright_core::actions::{Action, RunHeading, RunOutline, StageOutcome, StageScreen};
 use linewright_core::api::{EventId, Sources};
 use linewright_core::domain::Timestamp;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
-use linewright_core::runs::{self, Ran, RunId};
+use linewright_core::runs::{self, Output, Ran, RunId};
 use linewright_core::transcript::lines::{THOUGHT, WAITED, WORKED_FOR, cut_short};
 use linewright_core::transcript::{
     self, After, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted,
@@ -39,6 +39,7 @@ use super::html::{self, Html};
 use super::icons::{CardIcon, Icon, IconSize};
 use super::names;
 use super::shell::{self, Frame, Heading, Navigation};
+use super::table::TableRows;
 use super::{
     ErrorPage, NothingThereRegion, Page, Sent, nothing_there, render, run_path, samples,
     unanswered, with_query,
@@ -1103,6 +1104,9 @@ struct RunPage {
     /// The dialog of the capture, which "Add task" opens, empty for a run
     /// that cannot be captured.
     capture: Html,
+    /// Why the run failed and its stages, empty for a transcript of no run
+    /// of its own.
+    outline: String,
     transcript: String,
 }
 
@@ -1278,8 +1282,81 @@ fn run_heading(sources: &Sources, heading: &RunHeading) -> Heading {
         name: html::escape(&format!("{title}{none}")),
         title,
         icon: Some(CardIcon::CommandLine),
-        state: None,
+        state: Some((heading.outcome.status(), heading.outcome.name())),
         line: item_line(sources, heading),
+    }
+}
+
+/// The region of Run above its transcripts: why the run failed, then its
+/// stages.
+#[derive(Template)]
+#[template(path = "run_outline.html")]
+struct OutlineRegion {
+    /// The reason of a failed run.
+    failed: Option<String>,
+    stages: TableRows<StageRow>,
+}
+
+/// A row of Stages.
+struct StageRow {
+    stage: String,
+    outcome: StageCell,
+    /// Each an item name.
+    outputs: Vec<Html>,
+    started: Html,
+    /// `None` where the stage ended at no known time.
+    duration: Option<Html>,
+}
+
+/// A stage's Outcome cell.
+enum StageCell {
+    /// Its outcome's name in the pipeline; empty where there is none.
+    Named(String),
+    /// A status text, for the stage that the run is at or ended at.
+    Status(Status, &'static str),
+}
+
+impl OutlineRegion {
+    fn of(sources: &Sources, outline: &RunOutline) -> OutlineRegion {
+        let repo = &sources.work_dir.repo;
+        OutlineRegion {
+            failed: outline.heading.reason.clone(),
+            stages: TableRows::of(
+                outline
+                    .stages
+                    .iter()
+                    .map(|stage| StageRow::of(repo, stage))
+                    .collect(),
+                "stages",
+            ),
+        }
+    }
+}
+
+impl StageRow {
+    fn of(repo: &str, stage: &StageScreen) -> StageRow {
+        let outcome = match &stage.outcome {
+            StageOutcome::Named(name) => StageCell::Named(name.clone().unwrap_or_default()),
+            StageOutcome::Run(outcome) => StageCell::Status(outcome.status(), outcome.name()),
+        };
+        let since = stage.current().then_some(stage.started_at);
+        StageRow {
+            stage: stage.stage.clone(),
+            outcome,
+            outputs: stage
+                .outputs
+                .iter()
+                .map(|output| names::titled_item(repo, Output::number(*output)))
+                .collect(),
+            started: html::time(stage.started_at),
+            duration: stage.duration_seconds.map(|seconds| {
+                html::duration(
+                    Some("duration"),
+                    u64::try_from(seconds).unwrap_or_default(),
+                    since,
+                )
+            }),
+        }
     }
 }
 
@@ -1289,7 +1366,8 @@ pub(super) const RUN_REGION: &str = "run";
 
 /// What run `run`'s page shows of it, as its record reads now.
 enum RunShown {
-    Found(Heading),
+    /// Its heading, and the region above its transcripts.
+    Found(Heading, String),
     /// There is no such run: the page is No such thing.
     NoSuch,
     /// Its record does not read.
@@ -1297,8 +1375,11 @@ enum RunShown {
 }
 
 async fn run_shown(permit: &Permit<Read>, sources: &Sources, run: &RunId) -> RunShown {
-    match actions::run_heading(permit, sources, run).await {
-        Ok(Some(heading)) => RunShown::Found(run_heading(sources, &heading)),
+    match actions::run_outline(permit, sources, run).await {
+        Ok(Some(outline)) => RunShown::Found(
+            run_heading(sources, &outline.heading),
+            render(&OutlineRegion::of(sources, &outline)),
+        ),
         Ok(None) => RunShown::NoSuch,
         Err(_) => RunShown::Unread,
     }
@@ -1380,18 +1461,28 @@ fn page_path(
     with_query(&format!("{prefix}{path}"), &query.finish())
 }
 
+/// What a run's own page adds to its transcript: none for a trial's.
+#[derive(Default)]
+pub(super) struct RunOwn {
+    /// The dialog that its "Add task" opens, where it offers one.
+    pub(super) capture: Option<Html>,
+    /// Why the run failed and its stages, above the transcript.
+    pub(super) outline: String,
+}
+
 /// The page of the transcript `transcribed` names, at `path` and `place`,
-/// in the shell's `frame`, with `capture` the dialog its "Add task" opens,
-/// if it offers one; or, where it cannot be shown, why, standing in for it.
+/// in the shell's `frame`, with what `own` adds for a run's own page; or,
+/// where it cannot be shown, why, standing in for it.
 pub(super) async fn transcript_page(
     frame: Frame,
     path: &str,
     place: shell::Place,
     transcribed: Result<Transcribed, (StatusCode, String)>,
     verbose: bool,
-    capture: Option<Html>,
+    own: RunOwn,
     navigation: Navigation,
 ) -> Response {
+    let RunOwn { capture, outline } = own;
     let shown = match transcribed {
         Ok(transcribed) => match (read(&transcribed, verbose).await, transcribed.own) {
             (Err(RunError::NoSuchRun(_)), true) => {
@@ -1412,6 +1503,7 @@ pub(super) async fn transcript_page(
                 verbose,
                 switched: page_path(path, "", !verbose, None, false),
                 capture: capture.unwrap_or_default(),
+                outline,
                 transcript,
             }
             .into_response()
@@ -1438,19 +1530,20 @@ pub(super) async fn run_page(
     let events = format!("/events{}", super::run_path(&id));
     let shown = match id.parse::<RunId>() {
         Ok(run) => match run_shown(&permit, &sources, &run).await {
-            RunShown::Found(heading) => Some((run, heading)),
+            RunShown::Found(heading, outline) => Some((run, heading, outline)),
             RunShown::Unread => Some((
                 run,
                 Heading {
                     icon: Some(CardIcon::CommandLine),
                     ..Heading::named(id)
                 },
+                format!(r#"<div id="{OUTLINE_REGION}"></div>"#),
             )),
             RunShown::NoSuch => None,
         },
         Err(_) => None,
     };
-    let Some((run, heading)) = shown else {
+    let Some((run, heading, outline)) = shown else {
         let frame = Frame::of(&permit, &sources).await;
         return nothing_there(events, navigation, frame, RUN_REGION);
     };
@@ -1461,7 +1554,7 @@ pub(super) async fn run_page(
         shell::Place::Alone(heading),
         Ok(Transcribed::run(&permit, &sources, run)),
         query.verbose(),
-        capture,
+        RunOwn { capture, outline },
         navigation,
     )
     .await
@@ -1498,15 +1591,18 @@ pub(super) async fn run_events(
             let (run, id) = (run, id.clone());
             let events = format!("/events{}", super::run_path(&id));
             Box::pin(async move {
-                let place = match &run {
+                let (place, own) = match &run {
                     Some(run) if found => match run_shown(&permit, &sources, run).await {
-                        RunShown::Found(heading) => shell::Place::Alone(heading),
-                        RunShown::NoSuch => shell::Place::NotFound,
+                        RunShown::Found(heading, outline) => (
+                            shell::Place::Alone(heading),
+                            vec![(OUTLINE_REGION, outline)],
+                        ),
+                        RunShown::NoSuch => (shell::Place::NotFound, vec![]),
                         RunShown::Unread => return None,
                     },
-                    _ => shell::Place::NotFound,
+                    _ => (shell::Place::NotFound, vec![]),
                 };
-                Some(transcript_page_at(place, events, captures, navigation))
+                Some((transcript_page_at(place, events, captures, navigation), own))
             })
         })
     };
@@ -1522,10 +1618,15 @@ pub(super) async fn run_events(
     .await
 }
 
-/// The page of a transcript's stream, made again each time the stream
-/// looks for what changed; `None` where what it shows did not read, which
-/// leaves the shell as the stream last sent it.
-pub(super) type PageOf = Box<dyn Fn() -> BoxFuture<'static, Option<Page>> + Send + Sync>;
+/// The page of a transcript's stream, with the regions of its own besides
+/// the shell's and the transcript, made again each time the stream looks
+/// for what changed; `None` where what it shows did not read, which leaves
+/// the shell as the stream last sent it.
+pub(super) type PageOf =
+    Box<dyn Fn() -> BoxFuture<'static, Option<(Page, Vec<(&'static str, String)>)>> + Send + Sync>;
+
+/// The id of the region of Run above its transcripts.
+const OUTLINE_REGION: &str = "outline";
 
 /// The regions of the page of the transcript `transcribed` names: the
 /// shell's of the page `page` makes, and while the run is in flight the
@@ -1648,8 +1749,9 @@ impl RunStream {
                     }
                     let frame = Frame::of(&self.permit, &self.sources).await;
                     let regions = match (self.page)().await {
-                        Some(page) => {
+                        Some((page, own)) => {
                             let mut regions = shell::regions(&frame, &page);
+                            regions.extend(own);
                             if let shell::Place::NotFound = page.place {
                                 self.transcript = None;
                                 let region = NothingThereRegion { region: RUN_REGION };

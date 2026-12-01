@@ -659,6 +659,8 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
             (vec!["Run 3 (it started no session)".to_string()], vec![]),
         ]
     );
+    let html = pages.page("/runs/1").await;
+    assert_eq!(text(select(&html, "#stages")[0]), "No stages");
 }
 
 #[test_log::test(tokio::test)]
@@ -1665,4 +1667,229 @@ async fn a_followed_calls_time_holds_still_while_its_session_waits_and_moves_on_
         waited,
         ["Bash(cargo test) → running | since 2026-10-14T12:10:20Z"]
     );
+}
+
+/// Run 1 on #1, `Ship gh`: designed, with #5 and #6 filed, then through a
+/// passed wait for checks, then at `implement` in its second round with
+/// the outcome `outcome`, ended at 12:30 where it ended, failed for
+/// "the harness stopped without a result" where it failed.
+async fn through_the_pipeline(outcome: &str) -> Pages {
+    let pages = Pages::of(view()).await.holding("Ship gh");
+    let ended = !matches!(outcome, "working" | "waiting");
+    let last = match outcome {
+        "waiting" => json!({
+            "stage": "checks-again", "wait": true,
+            "started_at": "2026-10-14T12:20:00Z",
+        }),
+        "done" => json!({
+            "stage": "implement", "round": 2, "outcome": "done",
+            "started_at": "2026-10-14T12:20:00Z", "ended_at": "2026-10-14T12:30:00Z",
+            "outputs": [{"pull_request": 7}],
+        }),
+        _ => json!({
+            "stage": "implement", "round": 2,
+            "started_at": "2026-10-14T12:20:00Z",
+        }),
+    };
+    pages
+        .record(&json!({
+            "item": 1,
+            "id": 1,
+            "started_at": "2026-10-14T12:00:00Z",
+            "ended_at": ended.then_some("2026-10-14T12:30:00Z"),
+            "outcome": outcome,
+            "reason": (outcome == "failed").then_some("the harness stopped without a result"),
+            "stages": [
+                {
+                    "stage": "design", "outcome": "designed",
+                    "started_at": "2026-10-14T12:00:00Z", "ended_at": "2026-10-14T12:05:00Z",
+                    "outputs": [{"issue": 5}, {"issue": 6}],
+                },
+                {
+                    "stage": "checks", "wait": true, "outcome": "passed",
+                    "started_at": "2026-10-14T12:05:00Z", "ended_at": "2026-10-14T12:20:00Z",
+                },
+                last,
+            ],
+            "sessions": [],
+        }))
+        .await;
+    pages
+}
+
+/// The Stages table's rows, each cell as a reader reads it, Outputs' items
+/// joined by "; ".
+fn stages_shown(html: &Html) -> Vec<Vec<String>> {
+    select(html, "#stages tbody tr")
+        .into_iter()
+        .map(|row| {
+            select_in(row, "th, td")
+                .into_iter()
+                .map(|cell| {
+                    let items = select_in(cell, ".output");
+                    if items.is_empty() {
+                        text(cell)
+                    } else {
+                        items.into_iter().map(text).collect::<Vec<_>>().join("; ")
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The run page's heading's badge, as its word and its classes.
+fn heading_badge(html: &Html) -> (String, Vec<&str>) {
+    let badges = select(html, "#heading .badge");
+    assert_eq!(badges.len(), 1, "one badge in the heading");
+    (text(badges[0]), badges[0].value().classes().collect())
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_runs_page_shows_its_badge_why_it_failed_and_each_stage_it_came_to() {
+    let pages = through_the_pipeline("failed").await;
+
+    let html = pages.page("/runs/1").await;
+
+    let (word, classes) = heading_badge(&html);
+    assert_eq!(word, "failed");
+    assert!(classes.contains(&"badge-error"), "{classes:?}");
+    let notices = select(&html, "#run-failed");
+    assert_eq!(notices.len(), 1, "one notice");
+    assert_eq!(
+        text(notices[0]),
+        "Run failed: the harness stopped without a result"
+    );
+    assert!(has_classes(notices[0], &["alert", "alert-error"]));
+    assert_eq!(
+        select(&html, "#stages thead th")
+            .into_iter()
+            .map(text)
+            .collect::<Vec<_>>(),
+        ["Stage", "Outcome", "Outputs", "Started", "Duration"]
+    );
+    assert_eq!(
+        stages_shown(&html),
+        [
+            [
+                "design",
+                "designed",
+                "#5; #6",
+                "2026-10-14 12:00:00 UTC",
+                "5m"
+            ],
+            ["checks", "passed", "", "2026-10-14 12:05:00 UTC", "15m"],
+            ["implement", "failed", "", "2026-10-14 12:20:00 UTC", "10m"],
+        ]
+    );
+    assert_eq!(
+        hrefs(select(&html, "#stages .output a")),
+        [
+            format!("https://github.com/{REPO}/issues/5"),
+            format!("https://github.com/{REPO}/issues/6"),
+        ]
+    );
+    assert_eq!(
+        select(&html, "#stages tbody th").len(),
+        3,
+        "a stage heads its row"
+    );
+    let failed = select(
+        &html,
+        "#stages tbody tr:last-child td:nth-child(2) .status-text",
+    );
+    assert_eq!(failed.len(), 1, "failed is a status text");
+    assert_eq!(
+        alignments(&html, "#stages")[1],
+        ["start", "start", "start", "start", "end"]
+    );
+    let order: Vec<String> = select(&html, "#run-failed, #stages, #transcript")
+        .into_iter()
+        .map(|part| part.attr("id").unwrap().to_string())
+        .collect();
+    assert_eq!(order, ["run-failed", "stages", "transcript"]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_done_runs_page_shows_each_stages_outcome_and_no_notice() {
+    let pages = through_the_pipeline("done").await;
+
+    let html = pages.page("/runs/1").await;
+
+    assert_eq!(heading_badge(&html).0, "done");
+    assert_eq!(select(&html, "#run-failed").len(), 0);
+    assert_eq!(
+        stages_shown(&html)[2],
+        ["implement", "done", "#7", "2026-10-14 12:20:00 UTC", "10m"]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_cancelled_runs_page_shows_its_last_stage_cancelled() {
+    let pages = through_the_pipeline("cancelled").await;
+
+    let html = pages.page("/runs/1").await;
+
+    assert_eq!(heading_badge(&html).0, "cancelled");
+    assert_eq!(select(&html, "#run-failed").len(), 0);
+    assert_eq!(
+        stages_shown(&html)[2],
+        [
+            "implement",
+            "cancelled",
+            "",
+            "2026-10-14 12:20:00 UTC",
+            "10m"
+        ]
+    );
+    let words: Vec<String> = select(&html, "#stages .status-text")
+        .into_iter()
+        .map(text)
+        .collect();
+    assert_eq!(words, ["cancelled"]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_runs_page_shows_the_stage_it_is_at_working_or_waiting_for_as_long_as_so_far() {
+    for (outcome, stage, word) in [
+        ("working", "implement", "working"),
+        ("waiting", "checks-again", "waiting"),
+    ] {
+        let pages = through_the_pipeline(outcome).await;
+
+        let html = pages.page("/runs/1").await;
+
+        assert_eq!(heading_badge(&html).0, outcome);
+        let rows = stages_shown(&html);
+        assert_eq!(rows[2][..3], [stage, word, ""], "{outcome}");
+        let at = select(&html, "#stages tbody tr:last-child");
+        assert_eq!(select_in(at[0], ".status-text").len(), 1, "{outcome}");
+        let ticking = select_in(at[0], "time.duration[data-since]");
+        assert_eq!(
+            ticking.first().and_then(|time| time.attr("data-since")),
+            Some("2026-10-14T12:20:00Z"),
+            "{outcome}"
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn the_run_pages_stream_sends_its_stages_and_why_it_failed() {
+    let pages = through_the_pipeline("failed").await;
+    let mut events = stream(&pages, "/events/runs/1").await;
+
+    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let first = regions(&first);
+    let outline = region_of(&first, "outline");
+    assert_eq!(stages_shown(outline).len(), 3);
+    assert_eq!(
+        text(select(outline, "#run-failed")[0]),
+        "Run failed: the harness stopped without a result"
+    );
+    let (_, heading) = first.iter().find(|(id, _)| id == "heading").unwrap();
+    assert_eq!(heading_badge(heading).0, "failed");
 }

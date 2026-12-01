@@ -1,0 +1,38 @@
+{%- import "macros.html" as ui -%}
+<div id="outline" class="flex flex-col gap-6">
+{%- if let Some(reason) = failed %}
+<div id="run-failed" class="{{ linewright_core::phrase::Status::Failed.alert() }}" role="alert">{% call ui::icon(crate::icons::status_icon(&linewright_core::phrase::Status::Failed), crate::icons::IconSize::Alert) %}{% endcall %}<span>Run failed: {{ reason }}</span></div>
+{%- endif %}
+<div id="stages">
+{%- call(part) ui::table_card("Stages", None::<crate::icons::CardIcon>, shows_name = false) %}
+{%- if part == crate::table::Part::Table %}
+{%- match stages %}
+{%- when crate::table::TableRows::Empty(no_rows) %}
+{{ no_rows }}
+{%- when crate::table::TableRows::Rows(rows) %}
+<div class="overflow-x-auto">
+<table class="table">
+<thead><tr><th class="text-left">Stage</th><th class="text-left">Outcome</th><th class="text-left">Outputs</th><th class="text-left">Started</th><th class="text-right">Duration</th></tr></thead>
+<tbody>
+{%- for stage in rows %}
+<tr>
+<th class="text-left">{{ stage.stage }}</th>
+<td class="text-left">
+{%- match stage.outcome -%}
+{%- when StageCell::Named(name) -%}{{ name }}
+{%- when StageCell::Status(status, word) -%}{% call ui::status_text(status, word) %}{% endcall %}
+{%- endmatch -%}
+</td>
+<td class="text-left"><div class="flex flex-col gap-1">{% for output in stage.outputs %}<span class="output">{{ output|safe }}</span>{% endfor %}</div></td>
+<td class="text-left"><span class="whitespace-nowrap">{{ stage.started|safe }}</span></td>
+<td class="text-right">{% if let Some(duration) = stage.duration %}<span class="whitespace-nowrap">{{ duration|safe }}</span>{% endif %}</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endmatch %}
+{%- endif %}
+{%- endcall %}
+</div>
+</div>

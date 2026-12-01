@@ -2,6 +2,7 @@
 {%- import "macros.html" as ui -%}
 {%- block main -%}
 <div id="run" class="contents">
+{{ outline|safe }}
 <p class="verbosity"><a class="inline-flex items-center gap-2" href="{{ switched }}" role="switch" aria-checked="{{ verbose }}"><span class="toggle toggle-sm" aria-checked="{{ verbose }}" aria-hidden="true"></span>verbose</a></p>
 {{ capture }}
 <section id="transcript" class="transcript" role="log">
