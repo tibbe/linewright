@@ -1,9 +1,12 @@
-//! A repository's pipeline file, `.linewright/pipeline.yaml`, checked into
-//! one typed value, or every problem that it has.
+//! A repository's pipeline: its pipeline file, `.linewright/pipeline.yaml`,
+//! and the other files under `.linewright/`, checked into one typed value,
+//! or every problem that they have.
 
+mod files;
 mod names;
 mod operations;
 mod paths;
+mod schema;
 #[cfg(test)]
 mod tests;
 mod walk;
@@ -13,6 +16,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+pub use files::{CONFIG_FILE, Contract, Files, FilesRead, check, lines};
 pub use names::{END, StageName, WorkerName};
 pub use operations::{Action, Labels, Operation, ResultKey, WorksOn};
 
@@ -46,6 +50,24 @@ impl fmt::Display for Problem {
 /// Every problem that the file shows, each once: those of each place in
 /// the order of the file, then those across places.
 pub fn check_pipeline(text: Option<&str>) -> Result<Pipeline, Vec<Problem>> {
+    let (draft, problems) = walk_file(text);
+    if !problems.is_empty() {
+        return Err(problems
+            .into_iter()
+            .map(|problem| Problem {
+                file: PIPELINE_FILE.to_string(),
+                text: problem,
+            })
+            .collect());
+    }
+    Ok(draft
+        .and_then(walk::Draft::finish)
+        .expect("a draft without problems makes a pipeline"))
+}
+
+/// `text`, the pipeline file, `None` where there is none, as its draft,
+/// `None` where it does not parse, with each problem that it shows once.
+fn walk_file(text: Option<&str>) -> (Option<walk::Draft>, Vec<String>) {
     let (draft, problems) = match text {
         None => (None, vec!["the file is not there".to_string()]),
         Some(text) => {
@@ -62,18 +84,7 @@ pub fn check_pipeline(text: Option<&str>) -> Result<Pipeline, Vec<Problem>> {
             seen.push(problem);
         }
     }
-    if !seen.is_empty() {
-        return Err(seen
-            .into_iter()
-            .map(|problem| Problem {
-                file: PIPELINE_FILE.to_string(),
-                text: problem,
-            })
-            .collect());
-    }
-    Ok(draft
-        .and_then(walk::Draft::finish)
-        .expect("a draft without problems makes a pipeline"))
+    (draft, seen)
 }
 
 /// A repository's pipeline: its workers, what starts its runs and its

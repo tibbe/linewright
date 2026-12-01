@@ -31,7 +31,7 @@ pub(super) struct Draft {
 pub(super) struct WorkerDraft {
     pub(super) text: String,
     name: Option<WorkerName>,
-    settings: WorkerSettings,
+    pub(super) settings: WorkerSettings,
 }
 
 pub(super) struct EntryDraft {
@@ -75,7 +75,7 @@ pub(super) struct WorkerRef {
 
 pub(super) struct StageDraft {
     pub(super) text: String,
-    name: Option<StageName>,
+    pub(super) name: Option<StageName>,
     pub(super) kind: KindDraft,
 }
 

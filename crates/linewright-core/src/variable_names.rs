@@ -67,6 +67,17 @@ impl VariableNames {
         }
     }
 
+    /// The names, each a prefix where it ends in `*`, in the order given.
+    pub fn patterns(&self) -> impl Iterator<Item = &str> {
+        self.patterns.iter().map(String::as_str)
+    }
+
+    /// Whether one of the names covers `pattern`, a name or a prefix ending
+    /// in `*`: is it, or is a prefix that it starts with.
+    pub fn covers(&self, pattern: &str) -> bool {
+        self.patterns.iter().any(|own| matches(own, pattern))
+    }
+
     /// The names that are not prefixes.
     pub fn exact(&self) -> impl Iterator<Item = &str> {
         self.patterns

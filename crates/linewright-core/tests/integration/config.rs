@@ -161,7 +161,7 @@ fn the_operators_model_is_a_flag_a_variable_or_a_key() {
 #[test_log::test]
 fn an_empty_model_is_an_error_naming_the_setting_and_where_it_was_given() {
     let in_file = resolve(&[], &[], Some("model: \"\"\n")).unwrap_err();
-    let in_repo = format!("{:#}", RepoSettings::parse("model: \"\"\n").unwrap_err());
+    let in_repo = RepoSettings::parse("model: \"\"\n").unwrap_err().join("; ");
 
     assert!(in_file.contains("linewright.yaml"), "{in_file}");
     for error in [
@@ -257,13 +257,8 @@ fn the_repositorys_file_ranks_below_the_operators_flags_and_variables_and_above_
 
 #[test_log::test]
 fn a_key_of_the_operators_in_the_repositorys_file_is_an_error_saying_it_is_the_operators() {
-    for (file, key) in [
-        ("session-env: {RUST_LOG: info}\n", "session-env"),
-        ("session-pass-env: [GH_TOKEN]\n", "session-pass-env"),
-        ("max-runs: 9\n", "max-runs"),
-        ("secrets: KEY\n", "secrets"),
-    ] {
-        let error = format!("{:#}", RepoSettings::parse(file).unwrap_err());
+    for (file, key) in [("max-runs: 9\n", "max-runs"), ("secrets: KEY\n", "secrets")] {
+        let error = RepoSettings::parse(file).unwrap_err().join("; ");
 
         assert!(error.contains(&format!("`{key}`")), "{file}: {error}");
         assert!(error.contains("operator's"), "{file}: {error}");
@@ -280,7 +275,7 @@ fn a_mistake_in_the_repositorys_file_is_an_error_naming_the_key() {
         ("model: [opus]\n", "`model`"),
         ("model: \"opus\n", "does not parse"),
     ] {
-        let error = format!("{:#}", RepoSettings::parse(file).unwrap_err());
+        let error = RepoSettings::parse(file).unwrap_err().join("; ");
 
         assert!(error.contains(named), "{file}: {error}");
         assert!(!error.contains("operator's"), "{file}: {error}");
@@ -583,7 +578,7 @@ fn a_key_with_no_value_or_a_file_of_comments_alone_sets_nothing() {
 fn a_file_that_does_not_parse_is_an_error_naming_it_with_the_line_and_column() {
     for file in ["model: opus\nsecrets: [A\n"] {
         let operators = resolve(&[], &[], Some(file)).unwrap_err();
-        let repositorys = format!("{:#}", RepoSettings::parse(file).unwrap_err());
+        let repositorys = RepoSettings::parse(file).unwrap_err().join("; ");
 
         assert!(operators.contains("linewright.yaml"), "{operators}");
         for error in [operators, repositorys] {
@@ -1713,7 +1708,9 @@ fn setup_as_a_flag_or_variable_is_an_error_naming_setup_command_and_maintenance(
 #[test_log::test]
 fn setup_as_a_plain_value_is_an_error_saying_it_is_a_mapping_holding_command() {
     let operators_file = resolve(&[], &[], Some("setup: npm ci\n")).unwrap_err();
-    let repositorys = format!("{:#}", RepoSettings::parse("setup: npm ci\n").unwrap_err());
+    let repositorys = RepoSettings::parse("setup: npm ci\n")
+        .unwrap_err()
+        .join("; ");
 
     for error in [operators_file, repositorys] {
         assert!(
@@ -1811,24 +1808,25 @@ fn the_repositorys_setup_mapping_ranks_below_the_operators_flags_and_variables_a
 #[test_log::test]
 fn an_unknown_key_in_the_setup_mapping_is_refused_with_the_keys_it_holds() {
     let operators = resolve(&[], &[], Some("setup:\n  script: make\n")).unwrap_err();
-    let repositorys = format!(
-        "{:#}",
-        RepoSettings::parse("setup:\n  script: make\n").unwrap_err()
-    );
+    let repositorys = RepoSettings::parse("setup:\n  script: make\n")
+        .unwrap_err()
+        .join("; ");
 
     for error in [operators, repositorys] {
         assert!(error.contains("`script`"), "{error}");
-        assert!(error.contains("`command`, `max-age`, `timeout`"), "{error}");
+        assert!(
+            error.contains("`command`, `max-age` and `timeout`"),
+            "{error}"
+        );
     }
 }
 
 #[test_log::test]
 fn a_setup_duration_that_does_not_parse_is_an_error_naming_it() {
     let operators = resolve(&[], &[], Some("setup:\n  max-age: soon\n")).unwrap_err();
-    let repositorys = format!(
-        "{:#}",
-        RepoSettings::parse("setup:\n  timeout: later\n").unwrap_err()
-    );
+    let repositorys = RepoSettings::parse("setup:\n  timeout: later\n")
+        .unwrap_err()
+        .join("; ");
 
     assert!(operators.contains("`setup.max-age`"), "{operators}");
     assert!(repositorys.contains("`setup.timeout`"), "{repositorys}");

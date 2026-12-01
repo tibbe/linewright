@@ -276,6 +276,11 @@ impl PassEnv {
         }
     }
 
+    /// The names, each a prefix where it ends in `*`, in the order given.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.patterns()
+    }
+
     fn passes(&self, name: &str) -> bool {
         in_table(name) || (!never_passed(name) && self.names.matches(name))
     }
@@ -291,8 +296,8 @@ impl std::str::FromStr for PassEnv {
 }
 
 /// `entries` as `session-env`'s values, by name, whatever the harness.
-/// Refuses a name given twice, and a name or value an environment can't
-/// hold.
+/// Refuses a name given twice, a name or value an environment can't hold,
+/// and a name that Linewright sets for every session itself.
 pub fn held(
     entries: impl IntoIterator<Item = (String, String)>,
 ) -> Result<BTreeMap<String, String>, String> {
@@ -317,6 +322,12 @@ pub fn held(
         }
         if values.contains_key(&name) {
             return Err(format!("the setting `{SET_SETTING}` sets `{name}` twice"));
+        }
+        if SET_FOR_EVERY_SESSION.contains(&name.as_str()) {
+            return Err(format!(
+                "the setting `{SET_SETTING}` sets `{name}`: Linewright sets `{name}` for \
+                 sessions itself"
+            ));
         }
         values.insert(name, value);
     }
@@ -386,6 +397,65 @@ impl SetEnv {
 impl SessionEnv {
     pub fn new(pass: PassEnv, set: SetEnv) -> SessionEnv {
         SessionEnv { pass, set }
+    }
+
+    /// What a session of the repository's is given, where these are the
+    /// operator's: the variables that the repository's `pass` names, and
+    /// the values that the operator's and the repository's `set` set.
+    ///
+    /// # Errors
+    ///
+    /// The first wrong value of the repository's, as
+    /// [`SessionEnv::wrong_values`] gives them.
+    pub fn with_repository(
+        &self,
+        set: Option<&BTreeMap<String, String>>,
+        pass: Option<&PassEnv>,
+    ) -> Result<SessionEnv, String> {
+        if let Some(wrong) = self.wrong_values(set, pass).into_iter().next() {
+            return Err(wrong);
+        }
+        Ok(SessionEnv {
+            pass: pass.cloned().unwrap_or_default(),
+            set: SetEnv {
+                values: set.cloned().unwrap_or_default(),
+            }
+            .over(&self.set),
+        })
+    }
+
+    /// The wrong values of the repository's `session-env`, `set`, and
+    /// `session-pass-env`, `pass`, where these are the operator's: each
+    /// name that `pass` gives that the operator's `session-pass-env` does
+    /// not cover, then each name that `set` sets that the operator's
+    /// `session-env` sets.
+    pub fn wrong_values(
+        &self,
+        set: Option<&BTreeMap<String, String>>,
+        pass: Option<&PassEnv>,
+    ) -> Vec<String> {
+        let uncovered = pass
+            .into_iter()
+            .flat_map(PassEnv::names)
+            .filter(|name| !self.pass.names.covers(name));
+        let set_twice = set
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .filter(|name| self.set.values.contains_key(name.as_str()));
+        uncovered
+            .map(|name| {
+                format!(
+                    "the setting `{PASS_SETTING}` names `{name}`, which the operator's \
+                     `{PASS_SETTING}` does not cover"
+                )
+            })
+            .chain(set_twice.map(|name| {
+                format!(
+                    "the setting `{SET_SETTING}` sets `{name}`, which the operator's \
+                     `{SET_SETTING}` sets"
+                )
+            }))
+            .collect()
     }
 
     /// The names `session-env` sets, sorted.
