@@ -8,7 +8,7 @@ use super::*;
 const ISSUE_1130: &str = linewright_core::store::fixtures::REST_ISSUE_1130;
 
 /// [`with_benchmarks`]'s pages, with the task `gadgets`, 3, of `board`,
-/// captured from #1130's run `1130/implement-1`, which started at 2026-10-13
+/// captured from #1130's run `1`, which started at 2026-10-13
 /// 10:00 UTC with the issue as GitHub gave it.
 pub(super) async fn with_a_task() -> Pages {
     let pages = Box::pin(with_benchmarks()).await;
@@ -17,7 +17,7 @@ pub(super) async fn with_a_task() -> Pages {
         &work_dir,
         "board",
         "gadgets",
-        "1130/implement-1",
+        "1",
         "Ships the gadgets.\n\nAnd tests them.\n",
     )
     .await;
@@ -26,7 +26,8 @@ pub(super) async fn with_a_task() -> Pages {
     keep_task_facts(
         &work_dir,
         id,
-        "1130/implement-1",
+        "1",
+        "implement",
         "2026-10-13T10:00:00Z",
         &issue,
     );
@@ -75,7 +76,7 @@ async fn a_task_shows_its_name_and_stage_its_facts_and_the_whole_of_its_criteria
     assert_eq!(
         stats(&html, "#task"),
         [
-            ("Captured from".to_string(), "1130/implement-1".to_string()),
+            ("Captured from".to_string(), "1".to_string()),
             (
                 "Item".into(),
                 "Spec change: Show no working line between turns #1130".into()
@@ -86,7 +87,7 @@ async fn a_task_shows_its_name_and_stage_its_facts_and_the_whole_of_its_criteria
     assert_eq!(
         hrefs(select(&html, "#task .stats a")),
         [
-            "/runs/1130/implement-1",
+            "/runs/1",
             "/items/1130",
             "https://github.com/owner/widgets/issues/1130"
         ]
@@ -123,7 +124,7 @@ async fn a_task_whose_facts_do_not_read_shows_them_absent_and_says_why() {
     assert_eq!(
         stats(&html, "#task"),
         [
-            ("Captured from".to_string(), "1/implement-1".to_string()),
+            ("Captured from".to_string(), "2".to_string()),
             ("Item".into(), "–".into()),
             ("Started".into(), "–".into()),
         ]
@@ -240,14 +241,7 @@ async fn removing_a_task_from_a_plain_form_redirects_to_its_benchmarks_tasks() {
 #[test_log::test(tokio::test)]
 async fn tasks_says_only_that_a_task_removed_from_its_own_benchmark_was_removed() {
     let pages = with_benchmarks().await;
-    let sorting = keep_task(
-        &pages.path(""),
-        "triage-basics",
-        "sorting",
-        "1/triage-1",
-        "Sorts.\n",
-    )
-    .await;
+    let sorting = keep_task(&pages.path(""), "triage-basics", "sorting", "1", "Sorts.\n").await;
     removed(&pages, sorting).await;
 
     for (path, cookie, shown) in [
@@ -404,14 +398,7 @@ async fn saving_a_tasks_name_and_criteria_closes_the_dialog_and_task_shows_them(
 async fn a_refused_task_change_keeps_what_the_reader_typed_with_its_reason() {
     let pages = with_benchmarks().await;
     removed(&pages, 2).await;
-    let lanes = keep_task(
-        &pages.path(""),
-        "board",
-        "lanes",
-        "1/implement-2",
-        "Stacks.\n",
-    )
-    .await;
+    let lanes = keep_task(&pages.path(""), "board", "lanes", "2", "Stacks.\n").await;
     assert_eq!(lanes, 3);
 
     for (path, name, criteria, status, refused, whole) in [
@@ -505,14 +492,7 @@ async fn a_refused_task_change_keeps_what_the_reader_typed_with_its_reason() {
 #[test_log::test(tokio::test)]
 async fn edit_task_holds_criteria_that_start_with_a_line_break_whole() {
     let pages = with_benchmarks().await;
-    keep_task(
-        &pages.path(""),
-        "board",
-        "spaced",
-        "1/implement-3",
-        "\nStarts low.\n",
-    )
-    .await;
+    keep_task(&pages.path(""), "board", "spaced", "3", "\nStarts low.\n").await;
 
     let html = pages.page("/tasks/3").await;
 

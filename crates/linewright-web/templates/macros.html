@@ -320,14 +320,13 @@ card {% call card_surface(colour) %}{% endcall %}
 {{ icon.svg_classed(size, class) }}
 {%- endmacro -%}
 
-{#- What a run is of, as the Item column of a list of runs names it. An
-    automation, being no name, is cut on its own in a cut name's holder. -#}
+{#- A run's item, as the Item column of a list of runs names it: nothing for
+    a run without an item. -#}
 {%- macro item_cell(item) -%}
 {%- match item -%}
 {%- when crate::runs_table::ItemCell::Unread { number, repo } -%}
 {{ crate::item_parts::ItemNumberLink::alone(number.clone(), repo) }}
-{%- when crate::runs_table::ItemCell::Automation(name) -%}
-<span class="min-w-0 shrink truncate" data-tip-cut>automation {{ name }}</span>
+{%- when crate::runs_table::ItemCell::NoItem -%}
 {%- endmatch -%}
 {%- endmacro -%}
 
@@ -363,7 +362,7 @@ card {% call card_surface(colour) %}{% endcall %}
 {%- when crate::runs_table::RunsColumn::Stage -%}
 {%- if let Some(stage) = row.stage %}{{ stage }}{% endif -%}
 {%- when crate::runs_table::RunsColumn::Started -%}
-<span class="whitespace-nowrap">{{ row.started|safe }}{% if row.by_hand %} <span class="badge badge-sm">by hand</span>{% endif %}</span>
+<span class="whitespace-nowrap">{{ row.started|safe }}</span>
 {%- when crate::runs_table::RunsColumn::Duration -%}
 {%- if let Some(duration) = row.duration %}<span class="whitespace-nowrap">{{ duration|safe }}</span>{% endif -%}
 {%- when crate::runs_table::RunsColumn::View -%}

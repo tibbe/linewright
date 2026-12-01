@@ -16,7 +16,6 @@ use linewright_core::api::Sources;
 use linewright_core::config::{self, Since};
 use linewright_core::domain::{Number, Timestamp};
 use linewright_core::runs;
-use linewright_core::stage::WorkKind;
 
 use super::caller::Reader;
 use super::names::Naming;
@@ -57,7 +56,7 @@ struct Narrowing {
 
 struct Narrowed {
     item: Option<Number>,
-    stage: Option<WorkKind>,
+    stage: Option<String>,
     /// Read as `--since` reads it, so that a duration stays one ago.
     since: Option<Since>,
 }
@@ -107,9 +106,7 @@ impl Narrowed {
                     .map_err(|_| format!("{item:?} is not an issue or pull request number"))
             })
             .transpose()?;
-        let stage = given(&fields.stage)
-            .map(str::parse::<WorkKind>)
-            .transpose()?;
+        let stage = given(&fields.stage).map(str::to_owned);
         let since = given(&fields.since).map(config::parse_since).transpose()?;
         Ok(Narrowed { item, stage, since })
     }
@@ -117,7 +114,7 @@ impl Narrowed {
     fn query(&self, now: Timestamp) -> runs::Query {
         runs::Query {
             item: self.item,
-            stage: self.stage,
+            stage: self.stage.clone(),
             since: self.since.map(|since| since.at(now)),
             limit: None,
         }
@@ -127,21 +124,40 @@ impl Narrowed {
 /// The filters, filled in as the reader left them.
 struct Filters {
     item: String,
-    stages: Vec<(&'static str, bool)>,
+    stages: Vec<(String, bool)>,
     since: String,
 }
 
 impl Filters {
-    fn of(fields: &FilterQuery) -> Filters {
+    /// The filters of `fields`, Stage offering each of `stages`, the stages
+    /// that runs went through.
+    fn of(fields: &FilterQuery, stages: Vec<String>) -> Filters {
         Filters {
             item: fields.item.clone(),
-            stages: WorkKind::ALL
+            stages: stages
                 .into_iter()
-                .map(|stage| (stage.name(), fields.stage == stage.name()))
+                .map(|stage| {
+                    let chosen = fields.stage == stage;
+                    (stage, chosen)
+                })
                 .collect(),
             since: fields.since.clone(),
         }
     }
+}
+
+/// The stages that runs went through, or none where they do not read, which
+/// is logged.
+async fn stages(permit: &Permit<Read>, sources: &Sources) -> Vec<String> {
+    actions::run_stages(permit, sources)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "reading the stages of the runs failed"
+            );
+            vec![]
+        })
 }
 
 /// The runs as the narrowing lists them, all of them, or why they are not
@@ -203,7 +219,7 @@ pub(super) async fn runs_page(
     let page = RunsPage {
         page: page(&narrowing, navigation),
         frame: Frame::of(&permit, &sources).await,
-        filters: Filters::of(&narrowing.fields),
+        filters: Filters::of(&narrowing.fields, stages(&permit, &sources).await),
         runs,
     };
     (status, page).into_response()

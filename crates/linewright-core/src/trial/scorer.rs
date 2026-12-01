@@ -23,14 +23,14 @@ use crate::harness::{Harness, NextTurn, Purpose, Reporter};
 use crate::prompts::{self, Facts};
 use crate::results::{self, Correctness, Leak, ScorerResult};
 use crate::runs::{
-    Ending, OutcomeName, Ran, Recorded, RunId, SessionEntry, SessionKept, SessionReports, Started,
-    State, UnexpectedEnd,
+    Ending, OutcomeName, Ran, Recorded, RunId, SessionEntry, SessionKept, SessionReports, State,
+    UnexpectedEnd,
 };
 use crate::session::{
     self, Beside, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions,
     converse, infra, lock_set_whole, open_session, parse_retry, retries_infrastructure_failure,
 };
-use crate::task::Task;
+use crate::task::{CapturedFrom, Task};
 use crate::work_settings::SessionSettings;
 use crate::{COMMAND, version_and_commit};
 
@@ -73,7 +73,7 @@ pub enum ScoreRefusal {
     #[error("the output has no `{TASK}` part, which names the run its task was captured from")]
     NoTask,
     #[error("the output's `{TASK}` part names the run {named}, not {task}, the run of the task")]
-    OtherRun { named: String, task: RunId },
+    OtherRun { named: String, task: CapturedFrom },
     #[error("the output's `{part}` part cannot be read: {error}")]
     Unreadable { part: &'static str, error: String },
     #[error("the output already holds a score, `{SCORE}`")]
@@ -97,7 +97,7 @@ impl ScoreableTrial {
             Ok(_) | Err(_) => return Err(ScoreRefusal::Outcome(ended)),
         };
         let named = read_part(&dir, TASK)?.ok_or(ScoreRefusal::NoTask)?;
-        if named.parse::<RunId>().as_ref() != Ok(task.run()) {
+        if named.parse::<CapturedFrom>().as_ref() != Ok(task.run()) {
             return Err(ScoreRefusal::OtherRun {
                 named,
                 task: task.run().clone(),
@@ -343,7 +343,6 @@ pub fn read(dir: &Path) -> Result<Option<KeptScore>> {
 ///
 /// When the score or the scorers' directory cannot be read.
 pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
-    let started = Started::new(id.clone(), None).map_err(anyhow::Error::msg)?;
     let modified = |path: &Path| -> Result<Timestamp> {
         let at = std::fs::metadata(path)
             .and_then(|metadata| metadata.modified())
@@ -358,18 +357,17 @@ pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
                 cost: Some(kept.session.cost),
             }),
             dir: record.clone(),
+            worker: None,
         };
-        let state = State::Ended {
-            at: modified(&dir.join(SCORE))?,
-            ending: Ending::Done,
-        };
-        return Ok(Some(Recorded::new(
-            started,
+        let mut recorded = Recorded::new(
+            *id,
             started_at(&record).map_or_else(|| modified(&record), Ok)?,
-            state,
-            vec![session],
-            None,
-        )));
+            State::Done {
+                at: modified(&dir.join(SCORE))?,
+            },
+        );
+        recorded.sessions = vec![session];
+        return Ok(Some(recorded));
     }
     let scorers = dir.join(session::purpose_name(&Purpose::Scorer));
     let entries = match std::fs::read_dir(&scorers) {
@@ -390,13 +388,13 @@ pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
     let Some(record) = records.pop() else {
         return Ok(None);
     };
-    Ok(Some(Recorded::new(
-        started,
+    let mut recorded = Recorded::new(
+        *id,
         started_at(&record).map_or_else(|| modified(&record), Ok)?,
-        State::InFlight,
-        vec![record.into()],
-        None,
-    )))
+        State::Working,
+    );
+    recorded.sessions = vec![record.into()];
+    Ok(Some(recorded))
 }
 
 /// When the scorer whose record is in `dir` started, as the record's name

@@ -22,6 +22,26 @@ pub async fn capturable_run(
     task::capturable_run(&sources.runs, run).await
 }
 
+/// The stage of run `run` that a capture takes, `None` for a run that
+/// cannot be captured or does not exist.
+///
+/// # Errors
+///
+/// When the run's record cannot be read.
+pub async fn run_stage(
+    _: &Permit<Read>,
+    sources: &Sources,
+    run: RunId,
+) -> anyhow::Result<Option<TaskStage>> {
+    Ok(sources
+        .runs
+        .get(run)
+        .await?
+        .as_ref()
+        .and_then(task::capturable_stage)
+        .map(|(stage, _)| stage))
+}
+
 /// The runs of `stage` that can be captured, latest first. Runs that do not
 /// read are logged and left out.
 pub async fn capturable_runs(_: &Permit<Read>, sources: &Sources, stage: TaskStage) -> Vec<RunId> {
@@ -34,7 +54,7 @@ pub async fn capturable_runs(_: &Permit<Read>, sources: &Sources, stage: TaskSta
     };
     let mut of_stage: Vec<_> = recorded
         .into_iter()
-        .filter(|run| task::capturable_stage(&run.id.of).is_some_and(|(of, _)| of == stage))
+        .filter(|run| task::capturable_stage(run).is_some_and(|(of, _)| of == stage))
         .collect();
     of_stage.sort_by_key(|run| std::cmp::Reverse(run.started_at));
     let mut runs = vec![];
@@ -85,7 +105,7 @@ impl AddTaskError {
             }
             CaptureError::NoSuchRun(run) => no_such_run(run),
             CaptureError::BenchmarkTaken(name) => benchmark_taken(name),
-            CaptureError::NotCapturable(_)
+            CaptureError::NotCapturable { .. }
             | CaptureError::NoSuchBenchmark(_)
             | CaptureError::Failed(_) => why.clone(),
         }

@@ -7,9 +7,9 @@ use serde::Serialize;
 
 use crate::access::{Permit, Read};
 use crate::api::Sources;
-use crate::domain::Timestamp;
+use crate::domain::{Number, Timestamp};
 use crate::logs;
-use crate::runs::{Outcome, OutcomeName, Ran, Recorded, RunId, RunOf, StartedBy};
+use crate::runs::{Outcome, Ran, Recorded, RunId, StartedBy};
 use crate::transcript::lines::{self, Stamped, Verbosity};
 use crate::transcript::{Session, Working};
 
@@ -40,16 +40,26 @@ pub struct EntryScreen {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct RunHeading {
     pub id: RunId,
-    /// Its item and stage, or its automation.
-    #[serde(flatten)]
-    pub of: RunOf,
-    /// How an automation's run started.
+    /// Its item; `None` for a run without one.
+    pub item: Option<Number>,
+    /// Its pull request.
+    pub pull: Option<Number>,
+    /// The stage it is at, or that it was last at.
+    pub stage: Option<String>,
+    /// What started it, for a run without an item: the event's name, such
+    /// as `schedule` or `workflow-run.completed`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub started_by: Option<StartedBy>,
+    pub event: Option<String>,
     pub started_at: Timestamp,
-    /// How long it ran, or has run so far; `None` for an interrupted run.
+    /// From its start to its end, waits included, or so far; `None` for a
+    /// run that ended at no known time.
     pub duration_seconds: Option<i64>,
-    pub outcome: OutcomeName,
+    pub outcome: Outcome,
+    /// Whether the failed run was discarded.
+    pub discarded: bool,
+    /// Why it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Whether it ended without starting a session, which its sessions
     /// say.
     #[serde(skip)]
@@ -110,23 +120,24 @@ pub struct UsageLimitWaitScreen {
 }
 
 impl RunHeading {
-    /// Whether it is an automation's run by hand.
-    pub fn by_hand(&self) -> bool {
-        self.started_by == Some(StartedBy::Hand)
-    }
-
     /// `recorded`'s heading as of `now`.
     pub fn of(recorded: &Recorded, now: Timestamp) -> RunHeading {
-        let run = recorded.clone().at(now);
         RunHeading {
-            of: run.id.of.clone(),
-            started_by: run.started().by(),
-            started_at: run.started_at,
-            duration_seconds: run.outcome.duration_seconds(),
-            outcome: run.outcome.name(),
-            started_no_session: !matches!(run.outcome, Outcome::InFlight { .. })
-                && recorded.sessions.is_empty(),
-            id: run.id,
+            id: recorded.id,
+            item: recorded.item,
+            pull: recorded.pull,
+            stage: recorded.stage().map(str::to_owned),
+            event: recorded
+                .started_by
+                .as_ref()
+                .and_then(StartedBy::event_name)
+                .map(str::to_owned),
+            started_at: recorded.started_at,
+            duration_seconds: recorded.duration(now).map(|span| span.num_seconds()),
+            outcome: recorded.outcome(),
+            discarded: recorded.state.discarded(),
+            reason: recorded.state.reason().map(str::to_owned),
+            started_no_session: !recorded.outcome().in_flight() && recorded.sessions.is_empty(),
         }
     }
 }
@@ -137,7 +148,7 @@ pub async fn run_heading(
     sources: &Sources,
     id: &RunId,
 ) -> Result<Option<RunHeading>> {
-    let recorded = sources.runs.try_read_run(id).await?;
+    let recorded = sources.runs.get(*id).await?;
     Ok(recorded.map(|recorded| RunHeading::of(&recorded, sources.clock.now())))
 }
 
@@ -149,7 +160,7 @@ pub async fn get_run(
     id: &RunId,
     verbosity: Verbosity,
 ) -> Result<Option<RunScreen>> {
-    let Some(recorded) = sources.runs.try_read_run(id).await? else {
+    let Some(recorded) = sources.runs.get(*id).await? else {
         return Ok(None);
     };
     RunScreen::of(&recorded, verbosity, sources.clock.now()).map(Some)

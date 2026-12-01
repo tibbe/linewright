@@ -105,7 +105,7 @@ pub async fn record_as_before_the_properties(work: &Path) {
 
 /// The ticket "Gadgets", assigned to Linewright as an earlier release's
 /// implement stage left it before its run recorded its input: the ticket,
-/// the ID of its first implement run, and the branches that run was given,
+/// the ID of its implement run, 1, and the branches that run was given,
 /// the default branch and the ticket's.
 pub async fn gadgets_claimed(world: &World) -> (Number, String, [String; 2]) {
     let ticket = world.store.open_issue(
@@ -117,15 +117,20 @@ pub async fn gadgets_claimed(world: &World) -> (Number, String, [String; 2]) {
     Store::assign(&*world.store, ticket)
         .await
         .unwrap_or_else(|e| panic!("claiming the ticket: {e:#}"));
-    let run = format!("{}/implement-1", ticket.0);
-    (ticket, run, ["main".into(), world.issue(ticket).branch()])
+    (
+        ticket,
+        "1".to_owned(),
+        ["main".into(), world.issue(ticket).branch()],
+    )
 }
 
 /// An implement run on the ticket "Gadgets", which it claimed, ended with
 /// the input it recorded, written through the back door, and its ID.
 pub async fn implemented(world: &World) -> String {
     let (ticket, run, [main, branch]) = gadgets_claimed(world).await;
-    world.run_recorded(&run, &[ticket], &[&main, &branch]).await;
+    world
+        .run_recorded(1, ticket, "implement", &[ticket], &[&main, &branch])
+        .await;
     run
 }
 
@@ -133,16 +138,15 @@ pub fn benchmark(name: &str) -> Name {
     name.parse().unwrap()
 }
 
-/// Keeps the run `hourly.md/1` of the automation `hourly.md`, started by
-/// its schedule and ended done, in the database of `work_dir`.
+/// Keeps the run 1 of an earlier release's automation `hourly.md`, with no
+/// item and no stage, ended done, in the database of `work_dir`.
 pub async fn hourly_run_kept(work_dir: &Path) {
     keep_record(
         work_dir,
         &serde_json::json!({
-            "automation": "hourly.md",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-01T13:00:01Z",
-            "end": {"at": "2026-10-01T13:00:05Z", "ending": "done"},
+            "ended_at": "2026-10-01T13:00:05Z",
             "sessions": ["sessions/automation-hourly.md/20261001T130002Z-automation"],
         }),
     )

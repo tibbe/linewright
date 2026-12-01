@@ -1,218 +1,230 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::path::Path;
+use std::time::Duration;
 
-use chrono::TimeDelta;
+use linewright_core::cost::SessionCost;
 use linewright_core::domain::Number;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
-    self, Ending, Layers, Listing, NoRuns, Query, Ran, Recorded, RunOf, SessionEntry, SessionKept,
-    Started, StartedBy, State,
+    self, Layers, ListError, Listing, Output, Position, Query, Ran, Recorded, RunId, Runs,
+    SessionEntry, SessionKept, WorkerSession,
 };
-use linewright_core::stage::WorkKind;
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
 use linewright_core::work_settings::{Effort, Setting};
 use serde_json::json;
 
-fn weekly(n: u32, start: &str) -> Recorded {
-    let of = RunOf::Automation {
-        automation: "weekly.md".parse().unwrap(),
-    };
-    ended(of, n, Some(StartedBy::Schedule), start)
+/// The time the lists are made at.
+const NOW: &str = "2026-10-14T13:00:00Z";
+
+fn position(stage: &str, waiting: bool) -> Position {
+    Position {
+        stage: stage.to_owned(),
+        round: NonZeroU32::MIN,
+        waiting,
+    }
 }
 
-fn morning() -> Vec<Recorded> {
-    vec![
-        work(1, WorkKind::Triage, 1, "2026-10-14T08:00:00Z"),
-        weekly(1, "2026-10-14T09:00:00Z"),
-        work(1, WorkKind::Implement, 1, "2026-10-14T10:00:00Z"),
-        work(2, WorkKind::Triage, 1, "2026-10-14T10:30:00Z"),
-        work(1, WorkKind::Rework, 1, "2026-10-14T11:00:00Z"),
-        work(1, WorkKind::Rework, 2, "2026-10-14T12:00:00Z"),
-    ]
+/// Records that `run` goes through `stages` from `start`, each a minute
+/// after the one before, ending each but the last with `done`.
+async fn through(runs: &Runs, run: RunId, stages: &[&str], start: &str) {
+    let mut time = at(start);
+    for (i, stage) in stages.iter().enumerate() {
+        let visit = runs.at(run, &position(stage, false), time).await.unwrap();
+        time += chrono::TimeDelta::minutes(1);
+        if i + 1 < stages.len() {
+            runs.stage_ended(run, visit, "done", &[], None, time)
+                .await
+                .unwrap();
+        }
+    }
 }
 
-fn ids(listing: &Listing) -> Vec<String> {
-    listing.runs.iter().map(|run| run.id.to_string()).collect()
-}
-
-#[test_log::test]
-fn every_run_is_listed_newest_first() {
-    let listing = runs::list(morning(), &Query::default(), at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(
-        ids(&listing),
-        [
-            "1/rework-2",
-            "1/rework-1",
-            "2/triage-1",
-            "1/implement-1",
-            "weekly.md/1",
-            "1/triage-1"
-        ]
-    );
-    assert_eq!(listing.left_out, 0);
-}
-
-#[test_log::test]
-fn an_items_runs_are_only_its_own() {
-    let query = Query {
-        item: Some(Number(1)),
-        ..Query::default()
-    };
-
-    let listing = runs::list(morning(), &query, at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(
-        ids(&listing),
-        ["1/rework-2", "1/rework-1", "1/implement-1", "1/triage-1"]
-    );
-}
-
-fn ticket_and_pull() -> Vec<Recorded> {
-    vec![
-        work(1, WorkKind::Triage, 1, "2026-10-14T08:00:00Z"),
-        work(1, WorkKind::Implement, 1, "2026-10-14T09:00:00Z"),
-        work(3, WorkKind::Rework, 1, "2026-10-14T09:30:00Z"),
-        work(2, WorkKind::Triage, 1, "2026-10-14T10:30:00Z"),
-        work(3, WorkKind::FixCi, 1, "2026-10-14T11:00:00Z"),
-        work(3, WorkKind::Rework, 2, "2026-10-14T12:00:00Z"),
-    ]
-}
-
-#[test_log::test]
-fn a_pull_requests_runs_are_its_own() {
-    let query = Query {
-        item: Some(Number(3)),
-        ..Query::default()
-    };
-
-    let listing = runs::list(ticket_and_pull(), &query, at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(ids(&listing), ["3/rework-2", "3/fix-ci-1", "3/rework-1"]);
-}
-
-#[test_log::test]
-fn a_tickets_runs_are_its_own_and_none_of_its_pull_requests() {
-    let query = Query {
-        item: Some(Number(1)),
-        ..Query::default()
-    };
-
-    let listing = runs::list(ticket_and_pull(), &query, at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(ids(&listing), ["1/implement-1", "1/triage-1"]);
-}
-
-#[test_log::test]
-fn an_item_with_no_runs_has_none_to_list() {
-    let query = Query {
-        item: Some(Number(3)),
-        ..Query::default()
-    };
-
-    let listed = runs::list(morning(), &query, at("2026-10-14T13:00:00Z"));
-
-    assert_eq!(listed, Err(NoRuns(Number(3))));
-}
-
-#[test_log::test]
-fn stage_lists_only_that_stages_runs() {
-    let query = Query {
-        stage: Some(WorkKind::Triage),
-        ..Query::default()
-    };
-
-    let listing = runs::list(morning(), &query, at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(ids(&listing), ["2/triage-1", "1/triage-1"]);
-}
-
-#[test_log::test]
-fn since_lists_only_the_runs_started_then_or_after() {
-    let query = Query {
-        since: Some(at("2026-10-14T10:30:00Z")),
-        ..Query::default()
-    };
-
-    let listing = runs::list(morning(), &query, at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(ids(&listing), ["1/rework-2", "1/rework-1", "2/triage-1"]);
-}
-
-#[test_log::test]
-fn a_list_cut_to_its_limit_ends_saying_how_many_it_left_out_and_how_to_show_them() {
-    let query = Query {
-        item: Some(Number(1)),
-        limit: Some(1),
-        ..Query::default()
-    };
-
-    let listing = runs::list(morning(), &query, at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(ids(&listing), ["1/rework-2"]);
-    assert_eq!(listing.left_out, 3);
-    assert_eq!(
-        runs::render(&listing, false),
-        "1/rework-2: done — #1 rework, started 2026-10-14 12:00:00 UTC, ran 1m\n\
-         left out: 3 earlier runs; show them with --limit 4\n"
-    );
-}
-
-#[test_log::test]
-fn a_run_shows_how_long_it_ran_to_its_two_largest_units() {
-    let mut run = work(1, WorkKind::Implement, 1, "2026-10-14T09:00:00Z");
-    run.state = State::Ended {
-        at: at("2026-10-14T12:02:09Z"),
-        ending: Ending::Done,
-    };
-
-    let listing = runs::list(vec![run], &Query::default(), at("2026-10-14T13:00:00Z")).unwrap();
-
-    assert_eq!(
-        runs::render(&listing, false),
-        "1/implement-1: done — #1 implement, started 2026-10-14 09:00:00 UTC, ran 3h 2m\n"
-    );
-}
-
-#[test_log::test]
-fn a_run_in_flight_has_run_until_now_and_one_interrupted_for_no_known_time() {
-    let mut in_flight = work(1, WorkKind::Rework, 2, "2026-10-14T12:00:00Z");
-    in_flight.state = State::InFlight;
-    let mut interrupted = work(1, WorkKind::Rework, 1, "2026-10-14T11:00:00Z");
-    interrupted.state = State::Interrupted;
-
-    let listing = runs::list(
-        vec![in_flight, interrupted],
-        &Query::default(),
-        at("2026-10-14T12:30:00Z"),
+/// A morning of runs, written into the record through its interface:
+///
+/// 1. on #12, through design and implement, done at 08:42;
+/// 2. with no item, done at 09:05;
+/// 3. on #13, at the wait `checks` since 10:01;
+/// 4. on #12, failed at `rework` at 11:30;
+/// 5. on #14, working at `design` since 12:00.
+async fn morning(runs: &Runs) {
+    let first = begun(runs, Some(12), "2026-10-14T08:00:00Z").await;
+    through(
+        runs,
+        first,
+        &["design", "implement"],
+        "2026-10-14T08:00:00Z",
     )
+    .await;
+    runs.done(first, at("2026-10-14T08:42:00Z")).await.unwrap();
+    let scheduled = begun(runs, None, "2026-10-14T09:00:00Z").await;
+    runs.done(scheduled, at("2026-10-14T09:05:00Z"))
+        .await
+        .unwrap();
+    let waiting = begun(runs, Some(13), "2026-10-14T10:00:00Z").await;
+    through(runs, waiting, &["implement"], "2026-10-14T10:00:00Z").await;
+    runs.at(
+        waiting,
+        &position("checks", true),
+        at("2026-10-14T10:01:00Z"),
+    )
+    .await
     .unwrap();
+    let failed = begun(runs, Some(12), "2026-10-14T11:00:00Z").await;
+    through(runs, failed, &["rework"], "2026-10-14T11:00:00Z").await;
+    runs.fail(
+        failed,
+        &"it timed out after 30m",
+        at("2026-10-14T11:30:00Z"),
+    )
+    .await
+    .unwrap();
+    let working = begun(runs, Some(14), "2026-10-14T12:00:00Z").await;
+    through(runs, working, &["design"], "2026-10-14T12:00:00Z").await;
+}
+
+/// The record of a work directory of its own, holding [`morning`].
+async fn mornings() -> (tempfile::TempDir, Runs) {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = runs_in(dir.path()).await;
+    morning(&runs).await;
+    (dir, runs)
+}
+
+async fn listed(runs: &Runs, query: &Query) -> Listing {
+    runs::list(runs, query, at(NOW))
+        .await
+        .unwrap_or_else(|e| panic!("listing the runs: {e}"))
+}
+
+async fn lines(runs: &Runs, query: &Query) -> String {
+    runs::render(&listed(runs, query).await, false)
+}
+
+#[test_log::test(tokio::test)]
+async fn each_run_is_a_line_newest_first_with_its_outcome_where_it_is_and_how_long_it_ran() {
+    let (_dir, runs) = mornings().await;
 
     assert_eq!(
-        runs::render(&listing, false),
-        "1/rework-2: in flight — #1 rework, started 2026-10-14 12:00:00 UTC, ran 30m\n\
-         1/rework-1: interrupted — #1 rework, started 2026-10-14 11:00:00 UTC\n"
+        lines(&runs, &Query::default()).await,
+        "5: working — #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n\
+         4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n\
+         3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
+         2: done — no item, started 2026-10-14 09:00:00 UTC, ran 5m\n\
+         1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
     );
 }
 
-#[test_log::test]
-fn a_session_ran_the_model_the_harness_reported_or_else_the_one_set() {
-    let sessions = [
-        ran(Some("opus"), Some("claude-opus-5-5"), None),
-        ran(Some("opus"), None, None),
-        ran(None, Some("claude-opus-5-5"), None),
-        ran(None, None, None),
-    ];
+#[test_log::test(tokio::test)]
+async fn on_a_terminal_a_failed_runs_outcome_is_red_and_a_working_runs_bold() {
+    let (_dir, runs) = mornings().await;
 
+    let shown = runs::render(&listed(&runs, &Query::default()).await, true);
+
+    let outcomes: Vec<&str> = shown
+        .lines()
+        .map(|line| {
+            let (_, rest) = line.split_once(": ").unwrap();
+            rest.split_once(" — ").unwrap().0
+        })
+        .collect();
     assert_eq!(
-        sessions.iter().map(Ran::model_ran).collect::<Vec<_>>(),
+        outcomes,
         [
-            Some("claude-opus-5-5"),
-            Some("opus"),
-            Some("claude-opus-5-5"),
-            None
+            "\x1b[1mworking\x1b[0m",
+            "\x1b[31mfailed\x1b[0m",
+            "waiting",
+            "done",
+            "done"
         ]
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn stage_keeps_the_runs_that_went_through_it() {
+    let (_dir, runs) = mornings().await;
+    let query = Query {
+        stage: Some("implement".to_owned()),
+        ..Query::default()
+    };
+
+    assert_eq!(
+        lines(&runs, &query).await,
+        "3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
+         1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn since_keeps_the_runs_started_then_or_after() {
+    let (_dir, runs) = mornings().await;
+    let query = Query {
+        since: Some(at("2026-10-14T11:00:00Z")),
+        ..Query::default()
+    };
+
+    assert_eq!(
+        lines(&runs, &query).await,
+        "5: working — #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n\
+         4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_list_cut_to_its_limit_ends_saying_how_many_it_left_out_and_how_to_show_them() {
+    let (_dir, runs) = mornings().await;
+    let limited = |limit| Query {
+        limit: Some(limit),
+        ..Query::default()
+    };
+
+    assert_eq!(
+        lines(&runs, &limited(3)).await,
+        "5: working — #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n\
+         4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n\
+         3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
+         left out: 2 earlier runs; show them with --limit 5\n"
+    );
+    assert!(
+        lines(&runs, &limited(4))
+            .await
+            .ends_with("left out: 1 earlier run; show them with --limit 5\n")
+    );
+}
+
+/// What run 4 of [`morning`], on #12, ran with: a designer's session and a
+/// builder's.
+async fn sessions_of_12(runs: &Runs, dir: &Path) {
+    let run = RunId::new(4).unwrap();
+    for (worker, model, effort, source) in [
+        ("designer", "claude-opus-5-5", Effort::High, Layer::Worker),
+        (
+            "builder",
+            "claude-sonnet-5-5",
+            Effort::Medium,
+            Layer::Operator,
+        ),
+    ] {
+        let mut ran = ran(Some("opus"), Some(model), Some(effort));
+        ran.layers.settings = BTreeMap::from([
+            (Setting::MODEL, source),
+            (Setting::EFFORT, Layer::Repository),
+        ]);
+        runs.keep_session(
+            run,
+            &WorkerSession {
+                worker: worker.to_owned(),
+                harness: format!("{worker}-session"),
+                record: dir.join(format!("sessions/issue-12/{worker}")),
+                counted: Duration::from_secs(60),
+                ran,
+                cost: Some(SessionCost::default()),
+            },
+        )
+        .await
+        .unwrap();
+    }
 }
 
 fn of_item(item: u64) -> Query {
@@ -222,194 +234,144 @@ fn of_item(item: u64) -> Query {
     }
 }
 
-#[test_log::test]
-fn an_items_runs_show_what_each_session_ran_with_or_that_it_was_not_recorded() {
-    let mut run = work(1, WorkKind::Triage, 1, "2026-10-14T12:00:00Z");
-    run.sessions = vec![
-        session(
-            1,
-            Some(ran(
-                Some("opus"),
-                Some("claude-opus-5-5"),
-                Some(Effort::High),
-            )),
-        ),
-        session(2, Some(ran(None, None, None))),
-        session(3, None),
-    ];
-
-    let listing = runs::list(vec![run], &of_item(1), at("2026-10-14T13:00:00Z")).unwrap();
+#[test_log::test(tokio::test)]
+async fn an_items_runs_add_a_line_for_each_session_with_its_worker_model_and_effort() {
+    let (dir, runs) = mornings().await;
+    sessions_of_12(&runs, dir.path()).await;
 
     assert_eq!(
-        runs::render(&listing, false),
-        "1/triage-1: done — #1 triage, started 2026-10-14 12:00:00 UTC, ran 1m\n  \
-         session 1: model claude-opus-5-5, effort high\n  \
-         session 2: model not recorded, effort not recorded\n  \
-         session 3: model and effort not recorded\n"
+        lines(&runs, &of_item(12)).await,
+        "4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n \
+         designer: model claude-opus-5-5, effort high\n \
+         builder: model claude-sonnet-5-5, effort medium\n\
+         1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
     );
 }
 
-#[test_log::test]
-fn an_items_runs_as_json_give_what_each_session_ran_with_and_where_its_settings_and_brief_files_came_from()
- {
-    let mut run = work(1, WorkKind::Triage, 1, "2026-10-14T12:00:00Z");
-    run.sessions = vec![
-        session(
-            1,
-            Some(Ran {
-                layers: Layers {
-                    settings: BTreeMap::from([
-                        (Setting::MODEL, Layer::Operator),
-                        (Setting::EFFORT, Layer::Linewright),
-                        (Setting::SESSION_TIMEOUT, Layer::Repository),
-                    ]),
-                    briefs: BTreeMap::from([
-                        ("prompts/triage.md".to_string(), Layer::Linewright),
-                        (
-                            "prompts/follow-ups/result-error.md".to_string(),
-                            Layer::Operator,
-                        ),
-                    ]),
-                },
-                ..ran(Some("opus"), Some("claude-opus-5-5"), Some(Effort::Medium))
-            }),
-        ),
-        session(2, None),
-    ];
-
-    let listing = runs::list(vec![run], &of_item(1), at("2026-10-14T13:00:00Z")).unwrap();
+#[test_log::test(tokio::test)]
+async fn an_items_runs_are_those_that_held_it_as_their_pull_request_too() {
+    let (_dir, runs) = mornings().await;
+    runs.hold_pull(RunId::new(3).unwrap(), Number(50))
+        .await
+        .unwrap();
 
     assert_eq!(
-        serde_json::to_value(&listing).unwrap(),
-        json!({
-            "runs": [{
-                "id": "1/triage-1",
-                "item": 1,
-                "stage": "triage",
-                "started_at": "2026-10-14T12:00:00Z",
-                "duration_seconds": 60,
-                "outcome": "done",
-                "sessions": [
-                    {
-                        "model": "opus",
-                        "reported_model": "claude-opus-5-5",
-                        "effort": "medium",
-                        "layers": {
-                            "settings": {
-                                "model": "operator",
-                                "effort": "linewright",
-                                "session-timeout": "repository",
-                            },
-                            "briefs": {
-                                "prompts/follow-ups/result-error.md": "operator",
-                                "prompts/triage.md": "linewright",
-                            },
-                        },
-                    },
-                    null,
-                ],
-            }],
-            "left_out": 0,
-        })
+        lines(&runs, &of_item(50)).await,
+        "3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n"
     );
 }
 
-fn weekly_by_hand(n: u32, start: &str, ending: Ending) -> Recorded {
-    let of = RunOf::Automation {
-        automation: "weekly.md".parse().unwrap(),
-    };
-    let mut run = ended(of, n, Some(StartedBy::Hand), start);
-    run.state = State::Ended {
-        at: at(start) + TimeDelta::minutes(1),
-        ending,
-    };
-    run
-}
+#[test_log::test(tokio::test)]
+async fn an_items_runs_as_json_give_their_stages_and_where_each_setting_came_from() {
+    let (dir, runs) = mornings().await;
+    sessions_of_12(&runs, dir.path()).await;
 
-#[test_log::test]
-fn an_automations_run_says_whether_it_was_by_hand_and_how_it_ended() {
-    let recorded = vec![
-        weekly(1, "2026-10-14T09:00:00Z"),
-        weekly_by_hand(2, "2026-10-14T10:00:00Z", Ending::Failed),
-    ];
+    let listing = listed(&runs, &of_item(12)).await;
 
-    let listing = runs::list(recorded, &Query::default(), at("2026-10-14T13:00:00Z")).unwrap();
-
+    let json = serde_json::to_value(&listing).unwrap();
+    let first = &json["runs"][1];
+    assert_eq!(first["id"], 1);
+    assert_eq!(first["outcome"], "done");
+    assert_eq!(first["stage"], "implement");
     assert_eq!(
-        runs::render(&listing, false),
-        "weekly.md/2: failed — automation weekly.md by hand, started 2026-10-14 10:00:00 UTC, ran 1m\n\
-         weekly.md/1: done — automation weekly.md, started 2026-10-14 09:00:00 UTC, ran 1m\n"
+        first["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stage| (stage["stage"].clone(), stage["outcome"].clone()))
+            .collect::<Vec<_>>(),
+        [
+            (json!("design"), json!("done")),
+            (json!("implement"), json!(null))
+        ]
+    );
+    let failed = &json["runs"][0];
+    assert_eq!(failed["reason"], "it timed out after 30m");
+    assert_eq!(failed["duration_seconds"], 1800);
+    let designer = &failed["sessions"][0];
+    assert_eq!(designer["worker"], "designer");
+    assert_eq!(designer["reported_model"], "claude-opus-5-5");
+    assert_eq!(designer["effort"], "high");
+    assert_eq!(
+        designer["layers"]["settings"],
+        json!({"model": "worker", "effort": "repository"})
+    );
+    assert_eq!(
+        serde_json::from_value::<Listing>(json).unwrap(),
+        listing,
+        "it reads back"
     );
 }
 
-#[test_log::test]
-fn the_whole_list_as_json_says_how_each_automations_run_started_and_leaves_the_sessions_out() {
-    let mut triage = work(1, WorkKind::Triage, 1, "2026-10-14T08:00:00Z");
-    triage.sessions = vec![session(1, Some(ran(Some("opus"), None, None)))];
-    let recorded = vec![
-        triage,
-        weekly(1, "2026-10-14T09:00:00Z"),
-        weekly_by_hand(2, "2026-10-14T10:00:00Z", Ending::Done),
-    ];
+#[test_log::test(tokio::test)]
+async fn the_whole_list_as_json_leaves_the_sessions_out() {
+    let (dir, runs) = mornings().await;
+    sessions_of_12(&runs, dir.path()).await;
 
-    let listing = runs::list(recorded, &Query::default(), at("2026-10-14T13:00:00Z")).unwrap();
+    let json = serde_json::to_value(listed(&runs, &Query::default()).await).unwrap();
 
-    assert_eq!(
-        serde_json::to_value(&listing).unwrap(),
-        json!({
-            "runs": [
-                {
-                    "id": "weekly.md/2",
-                    "automation": "weekly.md",
-                    "started_by": "hand",
-                    "started_at": "2026-10-14T10:00:00Z",
-                    "duration_seconds": 60,
-                    "outcome": "done",
-                },
-                {
-                    "id": "weekly.md/1",
-                    "automation": "weekly.md",
-                    "started_by": "schedule",
-                    "started_at": "2026-10-14T09:00:00Z",
-                    "duration_seconds": 60,
-                    "outcome": "done",
-                },
-                {
-                    "id": "1/triage-1",
-                    "item": 1,
-                    "stage": "triage",
-                    "started_at": "2026-10-14T08:00:00Z",
-                    "duration_seconds": 60,
-                    "outcome": "done",
-                },
-            ],
-            "left_out": 0,
-        })
+    assert!(
+        json["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|run| run.get("sessions").is_none()),
+        "{json}"
     );
+    assert_eq!(json["runs"][1]["stages"][0]["stage"], "rework");
 }
 
-#[test_log::test]
-fn an_items_runs_narrowed_to_none_are_no_runs_to_list_not_none_at_all() {
-    let query = Query {
-        stage: Some(WorkKind::FixCi),
-        ..of_item(1)
+#[test_log::test(tokio::test)]
+async fn an_item_with_no_runs_has_none_to_list_however_the_query_narrows() {
+    let (_dir, runs) = mornings().await;
+    let narrowed = Query {
+        stage: Some("triage".to_owned()),
+        ..of_item(12)
     };
 
-    let listed = runs::list(morning(), &query, at("2026-10-14T13:00:00Z"));
+    let none = runs::list(&runs, &of_item(99), at(NOW)).await;
+    let narrowed_to_none = listed(&runs, &narrowed).await;
+
+    assert!(
+        matches!(none, Err(ListError::NoRuns(runs::NoRuns(Number(99))))),
+        "{none:?}"
+    );
+    assert_eq!(narrowed_to_none.runs, []);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_stage_that_a_run_made_issues_in_keeps_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = runs_in(dir.path()).await;
+    let run = begun(&runs, Some(1), "2026-10-14T12:00:00Z").await;
+    let visit = runs
+        .at(run, &position("design", false), at("2026-10-14T12:00:00Z"))
+        .await
+        .unwrap();
+    runs.stage_ended(
+        run,
+        visit,
+        "cut",
+        &[Output::Issue(2), Output::PullRequest(3)],
+        None,
+        at("2026-10-14T12:10:00Z"),
+    )
+    .await
+    .unwrap();
+
+    let json = serde_json::to_value(listed(&runs, &Query::default()).await).unwrap();
 
     assert_eq!(
-        listed,
-        Ok(Listing {
-            runs: vec![],
-            left_out: 0,
-        })
+        json["runs"][0]["stages"][0]["outputs"],
+        json!([{"issue": 2}, {"pull_request": 3}])
     );
 }
 
-/// What `Runs` reads from a work directory whose database keeps each of
-/// `records`.
-async fn read(records: &[&str]) -> (tempfile::TempDir, Vec<Recorded>) {
-    let (base, work_dir) = work_dir_keeping(records, &[]).await;
+/// What `Runs` reads of the run 1, on #5 at `rework`, done in a minute,
+/// whose record gives its sessions as `sessions`.
+async fn rework_of_5_read(sessions: &serde_json::Value) -> (tempfile::TempDir, Vec<Recorded>) {
+    let record = item_run_record(1, 5, "rework", Some("done"), sessions);
+    let (base, work_dir) = work_dir_keeping(&[&record], &[]).await;
     let recorded = runs_in(&work_dir.resolve())
         .await
         .read()
@@ -418,47 +380,24 @@ async fn read(records: &[&str]) -> (tempfile::TempDir, Vec<Recorded>) {
     (base, recorded)
 }
 
-/// What `Runs` reads of #5's first rework, done in a minute, whose record
-/// gives its sessions as `sessions`.
-async fn rework_of_5_read(sessions: &serde_json::Value) -> (tempfile::TempDir, Vec<Recorded>) {
-    let record = item_run_record(5, "rework", 1, Some("done"), sessions);
-    read(&[&record]).await
-}
-
-fn rework_of_5(sessions: Vec<SessionEntry>) -> Recorded {
-    Recorded::new(
-        Started::new("5/rework-1".parse().unwrap(), None).unwrap(),
-        at("2026-10-14T12:00:00Z"),
-        State::Ended {
-            at: at("2026-10-14T12:01:00Z"),
-            ending: Ending::Done,
-        },
-        sessions,
-        None,
-    )
-}
-
-#[test_log::test(tokio::test)]
-async fn a_record_from_before_runs_kept_their_pull_request_reads_as_its_run() {
-    let (_base, recorded) = rework_of_5_read(&json!([])).await;
-
-    assert_eq!(recorded, [rework_of_5(vec![])]);
-}
-
 #[test_log::test(tokio::test)]
 async fn a_record_from_before_sessions_kept_what_they_ran_with_reads_none_of_it() {
     let (base, recorded) = rework_of_5_read(&json!(["sessions/5/rework-1"])).await;
 
+    let [run] = &recorded[..] else {
+        panic!("one run: {recorded:#?}");
+    };
     assert_eq!(
-        recorded,
-        [rework_of_5(vec![SessionEntry {
+        run.sessions,
+        [SessionEntry {
             dir: base.path().join(REPO).join("sessions/5/rework-1"),
+            worker: None,
             kept: None,
-        }])]
+        }]
     );
 }
 
-/// What the one session of #5's first rework ran with, as read from a record
+/// What the one session of #5's rework ran with, as read from a record
 /// giving its sessions as `sessions`.
 async fn ran_as_read(sessions: &serde_json::Value) -> Ran {
     let (_base, recorded) = rework_of_5_read(sessions).await;
@@ -537,13 +476,9 @@ async fn a_record_from_when_the_harness_was_a_source_reads_what_it_left_to_the_h
             (Setting::SESSION_TIMEOUT, Layer::Linewright),
         ])
     );
-    let mut run = work(5, WorkKind::Rework, 1, "2026-10-14T12:00:00Z");
-    run.sessions = vec![session(1, Some(read))];
-    let listing = runs::list(vec![run], &of_item(5), at("2026-10-14T13:00:00Z")).unwrap();
-    let shown = runs::render(&listing, false);
-    assert!(
-        shown.contains("session 1: model claude-opus-5-5, effort not recorded"),
-        "{shown}"
+    assert_eq!(
+        runs::describe_ran(Some(&read)),
+        "model claude-opus-5-5, effort not recorded"
     );
 }
 
@@ -601,49 +536,6 @@ async fn a_record_from_when_skills_came_in_layers_reads_its_layers_as_kept() {
     );
 }
 
-/// What run each record read is, how it started and how it ended, in the
-/// order of their IDs.
-fn runs_read(recorded: &[Recorded]) -> Vec<(String, Option<StartedBy>, State)> {
-    let mut read: Vec<_> = recorded
-        .iter()
-        .map(|run| (run.id.to_string(), run.started().by(), run.state))
-        .collect();
-    read.sort_by(|a, b| a.0.cmp(&b.0));
-    read
-}
-
-#[test_log::test]
-fn a_stage_the_previous_version_named_tickets_is_none_to_ask_for() {
-    assert_eq!(
-        "tickets".parse::<WorkKind>(),
-        Err(
-            "\"tickets\" is not a stage: one of triage, design, implement, rework, \
-             fix-ci, update"
-                .to_string()
-        )
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_run_with_no_end_is_in_flight_while_its_lock_is_held_and_interrupted_once_it_is_not() {
-    let record = item_run_record(1, "triage", 1, None, &json!([]));
-    let (base, work_dir) = work_dir_keeping(&[&record], &[]).await;
-    let runs = runs_in(&work_dir.resolve()).await;
-    let lock = lock_of(&base.path().join(REPO).join("runs/items/1/triage-1.json"));
-
-    let held = runs_read(&runs.read().await.unwrap());
-    drop(lock);
-    let released = runs_read(&runs.read().await.unwrap());
-
-    assert_eq!(
-        [held, released],
-        [
-            [("1/triage-1".to_string(), None, State::InFlight)],
-            [("1/triage-1".to_string(), None, State::Interrupted)],
-        ]
-    );
-}
-
 #[test_log::test(tokio::test)]
 async fn runs_whose_records_cannot_be_read_are_none_to_an_answer_that_does_without_them() {
     let (_base, work_dir) = work_dir_holding(&[]);
@@ -651,7 +543,7 @@ async fn runs_whose_records_cannot_be_read_are_none_to_an_answer_that_does_witho
     let unreadable_session = json!([{"dir": "sessions/1/triage-1", "model": 5}]);
     keep_record(
         &work_dir.resolve(),
-        &serde_json::from_str(&item_run_record(1, "triage", 1, None, &unreadable_session)).unwrap(),
+        &serde_json::from_str(&item_run_record(1, 1, "triage", None, &unreadable_session)).unwrap(),
     )
     .await;
 

@@ -88,14 +88,7 @@ async fn every_page_has_the_same_sidebar_naming_the_repository_and_the_pages_wit
 async fn every_page_has_one_tooltip_outside_every_region_for_its_script_to_show() {
     let pages = Pages::of(a_ticket()).await.holding("Do the thing");
 
-    for path in [
-        "/",
-        "/items/1",
-        "/runs",
-        "/runs/1/triage-1",
-        "/server",
-        "/items/99",
-    ] {
+    for path in ["/", "/items/1", "/runs", "/runs/1", "/server", "/items/99"] {
         let (_, body) = pages.get(path).await;
         let html = Html::parse_document(&body);
         let tips = select(&html, "[popover], .tooltip[data-tip]");

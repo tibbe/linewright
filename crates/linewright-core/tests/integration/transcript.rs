@@ -1,5 +1,5 @@
 use linewright_core::domain::Timestamp;
-use linewright_core::runs::{RunId, Started, StartedBy};
+use linewright_core::runs::RunId;
 use linewright_core::testing::{json_objects, output_of};
 use linewright_core::transcript::{
     self, After, End, EntryAt, Follower, Lasted, MaintenanceRecord, MaintenanceStatus, Place,
@@ -22,14 +22,14 @@ fn recorded() -> SessionRecord {
     }
 }
 
-fn item_run(id: RunId) -> Started {
-    Started::new(id, None).unwrap()
+fn item_run(id: u64) -> RunId {
+    RunId::new(id).unwrap()
 }
 
 /// The transcript of an ended run whose sessions are `sessions`.
 fn of(sessions: &[SessionRecord]) -> Transcript {
     Transcript {
-        run: item_run("105/implement-1".parse().unwrap()),
+        run: item_run(105),
         in_flight: None,
         sessions: sessions
             .iter()
@@ -42,7 +42,7 @@ fn of(sessions: &[SessionRecord]) -> Transcript {
 /// its end.
 fn in_flight(record: &SessionRecord) -> Transcript {
     Transcript {
-        run: item_run("105/implement-1".parse().unwrap()),
+        run: item_run(105),
         in_flight: Some(transcript::InFlight::ReadTo(transcript::ReadTo {
             session: 1,
             line: record.output.lines().count(),
@@ -57,7 +57,7 @@ fn compact_shows_messages_in_full_and_each_tool_call_on_one_line() {
 
     assert_eq!(
         shown,
-        r###"run: 105/implement-1
+        r###"run: 105
 session 1: started 2026-10-13 10:09:08 UTC
  0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i "im…) → exit 0, 19 lines
  0:04  thought, 1s
@@ -142,7 +142,7 @@ fn json_prints_one_object_per_entry_and_line() {
 
     assert_eq!(
         compact[0],
-        serde_json::json!({"type": "run", "run": "105/implement-1", "sessions": 1})
+        serde_json::json!({"type": "run", "run": 105, "sessions": 1})
     );
     assert_eq!(
         compact[1],
@@ -247,7 +247,7 @@ fn verbose_shows_content_of_kinds_it_has_no_line_of_its_own_for() {
 
     assert_eq!(
         full,
-        r#"run: 105/implement-1
+        r#"run: 105
 session 1: started 2026-10-13 10:00:00 UTC
  0:01  other: {"data":"x","type":"mystery"}
  0:02  Read(a.png) → 0 lines
@@ -268,7 +268,7 @@ session 1: started 2026-10-13 10:00:00 UTC
     );
     assert_eq!(
         compact,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Read(a.png) → 0 lines\n \
          0:02  Read(b.txt) → 2 lines\n \
@@ -408,11 +408,7 @@ fn json(lines: &[transcript::FollowedLine]) -> Vec<serde_json::Value> {
 fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_and_when_it_returns()
 {
     let record = recorded();
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
     let mut shown = vec![];
     let mut at_each_line = vec![];
 
@@ -426,7 +422,7 @@ fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_an
     assert_eq!(
         at_each_line[..4],
         [
-            "run: 105/implement-1\nsession 1: started 2026-10-13 10:09:08 UTC\n",
+            "run: 105\nsession 1: started 2026-10-13 10:09:08 UTC\n",
             "",
             " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → running\n",
             " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit 0, 19 lines\n",
@@ -434,7 +430,7 @@ fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_an
     );
     assert_eq!(
         text(&shown),
-        r###"run: 105/implement-1
+        r###"run: 105
 session 1: started 2026-10-13 10:09:08 UTC
  0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i "im…) → running
  0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i "im…) → exit 0, 19 lines
@@ -468,11 +464,7 @@ session 1: started 2026-10-13 10:09:08 UTC
 fn following_shows_the_same_lines_whatever_pieces_the_output_is_written_in() {
     let record = recorded();
     let follow = |ends: Vec<usize>| {
-        let mut follower = Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            Verbosity::Full,
-            None,
-        );
+        let mut follower = Follower::new(item_run(105), Verbosity::Full, None);
         let mut shown = vec![];
         for end in ends {
             shown.extend(follower.update(&[written(&record, end)]));
@@ -506,11 +498,7 @@ fn following_shows_the_same_lines_whatever_pieces_the_output_is_written_in() {
 fn following_after_a_line_gives_the_lines_after_it() {
     let record = recorded();
     let follow = |after| {
-        let mut follower = Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            Verbosity::Compact,
-            after,
-        );
+        let mut follower = Follower::new(item_run(105), Verbosity::Compact, after);
         follower.end(std::slice::from_ref(&record))
     };
     let all = follow(None);
@@ -531,11 +519,7 @@ fn following_a_run_that_ends_shows_each_of_its_sessions_as_logs_does() {
     let record = recorded();
     let wrote_nothing = SessionRecord::default();
     let sessions = [wrote_nothing.clone(), record, wrote_nothing];
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
 
     let mut shown = follower.update(&sessions[..1]);
     shown.extend(follower.update(&sessions[..2]));
@@ -552,7 +536,7 @@ fn following_a_run_that_ends_shows_each_of_its_sessions_as_logs_does() {
     assert_eq!(
         headers(&text(&shown)),
         [
-            "run: 105/implement-1",
+            "run: 105",
             "session 1",
             "session 2: started 2026-10-13 10:09:08 UTC",
             "session 3",
@@ -585,23 +569,15 @@ fn following_shows_a_tool_call_as_running_as_soon_as_it_is_made() {
             "message": {"content": [{"type": "text", "text": "Starting over."}]},
         }),
     ]);
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
 
     let one = text(&follower.update(std::slice::from_ref(&first)));
     let two = text(&follower.update(&[first, second]));
-    let mut nothing = Follower::new(
-        item_run("105/update-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut nothing = Follower::new(item_run(106), Verbosity::Compact, None);
 
     assert_eq!(
         one,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → running\n"
     );
@@ -615,7 +591,7 @@ fn following_shows_a_tool_call_as_running_as_soon_as_it_is_made() {
     assert_eq!(text(&nothing.update(&[])), "");
     assert_eq!(
         text(&nothing.end(&[])),
-        "run: 105/update-1 (it started no session)\n"
+        "run: 106 (it started no session)\n"
     );
 }
 
@@ -646,11 +622,7 @@ fn following_shows_a_tool_call_again_once_it_ends_in_the_background() {
         .collect(),
         ..SessionRecord::default()
     };
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
 
     let lines = follower.end(&[record]);
     let shown = text(&lines);
@@ -661,7 +633,7 @@ fn following_shows_a_tool_call_again_once_it_ends_in_the_background() {
 
     assert_eq!(
         shown,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → running\n \
          0:04  Bash(cargo test) → moved to the background\n \
@@ -751,11 +723,7 @@ fn json_ties_each_tool_call_and_sub_agent_object_to_the_agents_call_ids() {
         )
     };
     let followed = |verbosity| {
-        let mut follower = Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            verbosity,
-            None,
-        );
+        let mut follower = Follower::new(item_run(105), verbosity, None);
         let mut shown = vec![];
         for (end, _) in record.output.match_indices('\n') {
             shown.extend(follower.update(&[written(&record, end + 1)]));
@@ -819,11 +787,7 @@ fn json_ties_each_tool_call_and_sub_agent_object_to_the_agents_call_ids() {
 #[test_log::test]
 fn an_entry_that_says_no_time_shows_the_time_of_the_one_the_agent_wrote_before_it() {
     let shown = transcript::render(&of(&[recorded()]), Verbosity::Full, false);
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Full,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Full, None);
     let followed = text(&follower.end(&[recorded()]));
 
     let started = |text: &str| {
@@ -902,7 +866,7 @@ fn a_maintenance_command_is_its_sessions_first_entry_at_its_start_with_its_outpu
     assert_eq!(
         compact[..3],
         [
-            "run: 105/implement-1",
+            "run: 105",
             "session 1: started 2026-10-13 10:08:56 UTC",
             " 0:00  maintenance: npm ci → exit 0, 12s",
         ]
@@ -964,7 +928,7 @@ fn a_maintenance_command_shows_running_until_it_ends() {
 
     assert_eq!(
         shown,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:00  maintenance: npm ci → running\n"
     );
@@ -1067,11 +1031,7 @@ fn following_gives_a_tool_call_as_the_object_it_has_running_then_the_one_it_has_
             .take(1)
             .collect()
     };
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Full,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Full, None);
 
     let mut followed = json(&follower.update(std::slice::from_ref(&running)));
     followed.extend(json(&follower.update(std::slice::from_ref(&recorded))));
@@ -1131,13 +1091,7 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
         maintenance_output: None,
         ..written(&succeeded, started)
     };
-    let follow = |after| {
-        Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            Verbosity::Compact,
-            after,
-        )
-    };
+    let follow = |after| Follower::new(item_run(105), Verbosity::Compact, after);
     let mut follower = follow(None);
 
     let before = follower.update(&[written(&running, 0)]);
@@ -1153,7 +1107,7 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
     ]
     .concat();
 
-    assert_eq!(text(&before), "run: 105/implement-1\n");
+    assert_eq!(text(&before), "run: 105\n");
     assert_eq!(
         text(&once_started),
         "session 1: started 2026-10-13 10:08:56 UTC\n 0:00  maintenance: npm ci → running\n"
@@ -1213,14 +1167,8 @@ fn a_maintenance_command_recorded_before_its_start_and_end_were_shows_with_no_ti
         Verbosity::Compact,
         false,
     );
-    let followed = text(
-        &Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            Verbosity::Compact,
-            None,
-        )
-        .end(&[succeeded, failed]),
-    );
+    let followed =
+        text(&Follower::new(item_run(105), Verbosity::Compact, None).end(&[succeeded, failed]));
 
     let shown: Vec<&str> = shown.lines().collect();
     assert_eq!(
@@ -1325,7 +1273,7 @@ fn a_sub_agent_that_ran_for_hours_shows_how_long_as_a_duration_and_each_line_its
 
     assert_eq!(
         shown,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Agent(Review) → done, 3 tool uses, 3h 2m\n\
          3:02:15  The review came back clean.\n\
@@ -1333,66 +1281,27 @@ fn a_sub_agent_that_ran_for_hours_shows_how_long_as_a_duration_and_each_line_its
     );
 }
 
-fn automations_run(n: u32, by: StartedBy) -> Transcript {
-    Transcript {
-        run: Started::new(format!("hourly.md/{n}").parse().unwrap(), Some(by)).unwrap(),
-        ..of(&[recorded()])
-    }
-}
-
-#[test_log::test]
-fn an_automations_run_by_hand_says_so_in_its_header_and_a_scheduled_one_does_not() {
-    let by_hand = automations_run(2, StartedBy::Hand);
-    let scheduled = automations_run(1, StartedBy::Schedule);
-    let header = |transcript: &Transcript| {
-        let shown = transcript::render(transcript, Verbosity::Compact, false);
-        let json = transcript::json_lines(transcript, Verbosity::Compact);
-        (
-            shown.lines().next().unwrap().to_string(),
-            serde_json::from_str::<serde_json::Value>(json.lines().next().unwrap()).unwrap(),
-        )
-    };
-
-    assert_eq!(
-        [header(&by_hand), header(&scheduled)],
-        [
-            (
-                "run: hourly.md/2, by hand".to_string(),
-                json!({"type": "run", "run": "hourly.md/2", "started_by": "hand", "sessions": 1}),
-            ),
-            (
-                "run: hourly.md/1".to_string(),
-                json!({"type": "run", "run": "hourly.md/1", "started_by": "schedule", "sessions": 1}),
-            ),
-        ]
-    );
-}
-
 #[test_log::test]
 fn a_run_that_started_no_session_says_so() {
     let transcript = Transcript {
-        run: item_run("2/update-1".parse().unwrap()),
+        run: item_run(2),
         ..of(&[])
     };
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 2/update-1 (it started no session)\n"
+        "run: 2 (it started no session)\n"
     );
     assert_eq!(
         transcript::json_lines(&transcript, Verbosity::Compact),
-        "{\"type\":\"run\",\"run\":\"2/update-1\",\"sessions\":0}\n"
+        "{\"type\":\"run\",\"run\":2,\"sessions\":0}\n"
     );
 }
 
 #[test_log::test]
 fn following_a_session_yet_to_write_anything_shows_the_runs_header_once() {
     let record = recorded();
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
     let third_line = record.output.match_indices('\n').nth(2).unwrap().0 + 1;
 
     let before = text(&follower.update(&[SessionRecord::default()]));
@@ -1402,7 +1311,7 @@ fn following_a_session_yet_to_write_anything_shows_the_runs_header_once() {
     assert_eq!(
         [before, still, written],
         [
-            "run: 105/implement-1\n".to_string(),
+            "run: 105\n".to_string(),
             String::new(),
             "session 1: started 2026-10-13 10:09:08 UTC\n \
              0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → running\n"
@@ -1458,7 +1367,7 @@ fn the_clone_is_its_sessions_first_entry_at_its_start_with_how_long_it_took_and_
     assert_eq!(
         shown[..4],
         [
-            "run: 105/implement-1",
+            "run: 105",
             "session 1: started 2026-10-13 10:08:50 UTC",
             " 0:00  clone → 6s",
             " 0:06  maintenance: npm ci → exit 0, 12s",
@@ -1491,7 +1400,7 @@ fn the_clone_shows_running_until_it_is_made() {
 
     assert_eq!(
         shown,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:00  clone → running\n"
     );
@@ -1558,11 +1467,7 @@ fn json_gives_the_clone_with_how_long_it_took_and_its_error_null_until_it_is_mad
 fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
     let [made, failed] = after_cloning();
     let started = made.output.find('\n').unwrap() + 1;
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
 
     let once_started = follower.update(&[written(&made, started)]);
     let mut rest = follower.update(std::slice::from_ref(&made));
@@ -1570,7 +1475,7 @@ fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
 
     assert_eq!(
         text(&once_started),
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:08:50 UTC\n \
          0:00  clone → running\n"
     );
@@ -1651,7 +1556,7 @@ fn a_tool_call_its_session_ends_first_shows_interrupted_where_it_showed_running(
 
         assert_eq!(
             shown,
-            "run: 105/implement-1\n\
+            "run: 105\n\
              session 1: started 2026-10-13 10:00:00 UTC\n \
              0:02  Bash(cargo test) → interrupted\n"
                 .to_string()
@@ -1842,7 +1747,7 @@ fn a_wait_after_a_turn_the_harness_ended_comes_before_its_follow_up() {
             Verbosity::Compact,
             false
         ),
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
          0:04  worked for 3s\n \
@@ -2055,11 +1960,7 @@ fn following_shows_each_entry_still_running_again_as_interrupted_once_its_sessio
         output: cloning("2026-10-13T11:00:00Z", None),
         ..SessionRecord::default()
     };
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
 
     let ended_itself = text(&follower.update(std::slice::from_ref(&cut)));
     let so_far = text(&follower.update(&[cut.clone(), cloning_only.clone()]));
@@ -2067,7 +1968,7 @@ fn following_shows_each_entry_still_running_again_as_interrupted_once_its_sessio
 
     assert_eq!(
         ended_itself,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:00  clone → running\n \
          0:02  clone → 2s\n \
@@ -2153,7 +2054,7 @@ fn a_thought_lasts_from_the_last_thing_before_it_in_its_agents_work_and_a_turn_e
 
     assert_eq!(
         shown,
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:04  thought, 4s\n \
          0:05  Agent(Review) → Clean.\n \
@@ -2249,11 +2150,7 @@ fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known
     let shown = |record: &SessionRecord| {
         let shown =
             transcript::render(&of(std::slice::from_ref(record)), Verbosity::Compact, false);
-        let mut follower = Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            Verbosity::Compact,
-            None,
-        );
+        let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
         let last_two = |text: &str| {
             let lines: Vec<&str> = text.lines().collect();
             lines[lines.len() - 2..].join("\n")
@@ -2348,11 +2245,7 @@ fn a_turn_goes_on_from_its_prompt_until_it_ends() {
 #[test_log::test]
 fn following_shows_a_thought_once_it_ends_and_a_turns_length_once_it_ends() {
     let record = thinking_between_calls();
-    let mut follower = Follower::new(
-        item_run("105/implement-1".parse().unwrap()),
-        Verbosity::Compact,
-        None,
-    );
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
     let mut at_each_line = vec![];
 
     for (end, _) in record.output.match_indices('\n') {
@@ -2362,7 +2255,7 @@ fn following_shows_a_thought_once_it_ends_and_a_turns_length_once_it_ends() {
     assert_eq!(
         at_each_line[..3],
         [
-            "run: 105/implement-1\nsession 1: started 2026-10-13 10:00:00 UTC\n",
+            "run: 105\nsession 1: started 2026-10-13 10:00:00 UTC\n",
             "",
             " 0:04  thought, 4s\n",
         ]
@@ -2502,7 +2395,7 @@ fn a_wait_inside_a_thought_comes_before_it_with_the_reset_time_stated_last_and_i
     );
     assert_eq!(
         transcript::render(&of(&[restated]), Verbosity::Compact, false),
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
          0:04  waited for the usage limit, 1h\n\
@@ -2554,7 +2447,7 @@ fn a_call_a_wait_falls_inside_runs_but_for_the_wait_and_holds_still_while_it_goe
     );
     assert_eq!(
         transcript::render(&of(&[calling(&returned_after)]), Verbosity::Compact, false),
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
          0:03  waited for the usage limit, 10m\n\
@@ -2605,7 +2498,7 @@ fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started
     );
     assert_eq!(
         transcript::render(&of(&[record]), Verbosity::Compact, false),
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Agent(Review) → Clean.\n \
          0:04    waited for the usage limit, 30m\n\
@@ -2640,7 +2533,7 @@ fn a_wait_recorded_before_turns_ends_were_marked_comes_after_the_turn_the_harnes
     assert_eq!(session.waits[0].place, WaitPlace::AfterTurn(0));
     assert_eq!(
         transcript::render(&of(&[record]), Verbosity::Compact, false),
-        "run: 105/implement-1\n\
+        "run: 105\n\
          session 1: started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
          0:03  thought, interrupted\n \
@@ -2696,11 +2589,7 @@ fn following_shows_each_wait_once_it_has_ended_where_logs_shows_it() {
             (record, Verbosity::Full),
         ]
     }) {
-        let mut follower = Follower::new(
-            item_run("105/implement-1".parse().unwrap()),
-            verbosity,
-            None,
-        );
+        let mut follower = Follower::new(item_run(105), verbosity, None);
         let mut followed = String::new();
         for (end, _) in record.output.match_indices('\n') {
             followed += &text(&follower.update(&[written(&record, end + 1)]));

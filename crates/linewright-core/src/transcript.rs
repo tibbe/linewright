@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::Timestamp;
-use crate::runs::{Ran, Started};
+use crate::runs::{Ran, RunId};
 
 pub use lines::{
     FollowedLine, Follower, Line, Verbosity, json_line, json_lines, render, render_line, wire_line,
@@ -507,8 +507,7 @@ fn drop_character_being_written(bytes: &mut Vec<u8>) {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
-    #[serde(flatten)]
-    pub run: Started,
+    pub run: RunId,
     /// While the run is in flight, how far its transcript has been read.
     #[serde(default)]
     pub in_flight: Option<InFlight>,

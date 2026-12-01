@@ -15,7 +15,6 @@ use linewright_core::api::Unexplained;
 use linewright_core::config;
 use linewright_core::domain::{Number, Timestamp};
 use linewright_core::runs::{self, Run, RunId};
-use linewright_core::stage::WorkKind;
 use linewright_core::transcript::lines::Verbosity;
 
 use super::{Context, Tool, refused};
@@ -79,8 +78,8 @@ impl Tool for GetItem {
 pub(in crate::mcp) struct ListRuns {
     /// The issue or pull request whose runs to list.
     item: Option<u64>,
-    /// The stage whose runs to list.
-    stage: Option<WorkKind>,
+    /// Keeps the runs that went through this stage.
+    stage: Option<String>,
     /// Keeps the runs that started at or after a time
     /// (2026-10-14T12:00:00Z), a date (2026-10-14) or a duration ago (2h).
     since: Option<String>,
@@ -126,7 +125,7 @@ impl Tool for ListRuns {
         let after = match &self.after {
             Some(after) => {
                 let after = run_after(permit, context, after).await?;
-                Some(newest_first(after.started_at, &after.id))
+                Some(newest_first(after.started_at, after.id))
             }
             None => None,
         };
@@ -140,7 +139,7 @@ impl Tool for ListRuns {
             |run, _| {
                 after
                     .as_ref()
-                    .is_some_and(|after| newest_first(run.started_at, &run.id) < *after)
+                    .is_some_and(|after| newest_first(run.started_at, run.id) < *after)
             },
         );
         Ok(RunsPage {
@@ -152,13 +151,13 @@ impl Tool for ListRuns {
 }
 
 /// The run `after` names, whether or not the list still holds it, or else
-/// the refusal of an `after` that names no run.
+/// the refusal of an `after` that is no run ID or names no run.
 async fn run_after(
     permit: &Permit<Read>,
     context: &Context<'_>,
     after: &str,
 ) -> Result<RunHeading, String> {
-    let id: RunId = after.parse().map_err(|_| missing(after))?;
+    let id: RunId = after.parse()?;
     actions::run_heading(permit, context.sources, &id)
         .await
         .map_err(|e| format!("{e:#}"))?
@@ -167,8 +166,8 @@ async fn run_after(
 
 /// Where the run `id`, started at `started_at`, is in a list of runs,
 /// newest first: after each run whose place is greater.
-fn newest_first(started_at: Timestamp, id: &RunId) -> (Timestamp, u32, String) {
-    (started_at, id.n, id.to_string())
+fn newest_first(started_at: Timestamp, id: RunId) -> (Timestamp, RunId) {
+    (started_at, id)
 }
 
 /// See a run: its heading, its sessions and the latest entries of its
@@ -176,7 +175,7 @@ fn newest_first(started_at: Timestamp, id: &RunId) -> (Timestamp, u32, String) {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct GetRun {
-    /// The run's ID, such as `43/rework-2` or `weekly.md/3`.
+    /// The run's ID, such as `1234`.
     run_id: String,
     /// Whether to give the transcripts in full, as the verbose switch does.
     #[serde(default)]
@@ -207,7 +206,7 @@ impl Tool for GetRun {
 
     async fn run(self, permit: &Permit<Read>, context: &Context<'_>) -> Result<RunPage, String> {
         let missing = || Missing::Run(self.run_id.clone()).to_string();
-        let id: RunId = self.run_id.parse().map_err(|_| missing())?;
+        let id: RunId = self.run_id.parse()?;
         let verbosity = Verbosity::of(self.verbose);
         let run = actions::get_run(permit, context.sources, &id, verbosity)
             .await

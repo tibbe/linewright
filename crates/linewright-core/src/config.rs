@@ -24,7 +24,6 @@ use crate::runs::{RepoWorkDir, RunId};
 use crate::secrets;
 use crate::session_env::{PassEnv, SessionEnv, SetEnv};
 use crate::settings_file::{self, Value};
-use crate::stage::WorkKind;
 use crate::task::TaskStage;
 use crate::variable_names::{self, VariableNames};
 use crate::webhook::{self, Webhooks};
@@ -104,10 +103,9 @@ pub enum Command {
         /// Only the runs on issue or pull request #N.
         #[arg(value_name = "N")]
         item: Option<u64>,
-        /// Only the runs of this stage: triage, design, implement, rework,
-        /// fix-ci or update.
+        /// Only the runs that went through this stage.
         #[arg(long)]
-        stage: Option<WorkKind>,
+        stage: Option<String>,
         /// Only the runs started since this time, as RFC 3339
         /// (2026-10-14T12:00:00Z) or a date (2026-10-14) in UTC, or this
         /// long ago (2h).
@@ -147,7 +145,7 @@ pub enum Command {
         #[arg(long)]
         follow: bool,
     },
-    /// Write run ID, such as 43/implement-2, into DIR as the output of a
+    /// Write run ID, such as 1234, into DIR as the output of a
     /// trial gives its run: its outcome, its record and its sessions, as
     /// they are now.
     Export {
@@ -169,7 +167,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Capture run ID, such as 43/implement-2, as a task named NAME in the
+    /// Capture run ID, such as 1234, as a task named NAME in the
     /// benchmark BENCHMARK, in `tasks/` under the work directory, and write
     /// the task's ID.
     Capture {
@@ -365,7 +363,7 @@ struct WhichArgs {
     /// The run's issue or pull request.
     #[arg(value_name = "N")]
     item: Option<u64>,
-    /// Another run, by its run ID, such as 42/rework-2 or weekly/3.
+    /// Another run, by its run ID, such as 1234.
     #[arg(long, value_name = "ID")]
     run: Option<RunId>,
 }

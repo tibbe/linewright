@@ -34,7 +34,7 @@ use crate::host::HostName;
 use crate::listening::Listening;
 use crate::logs::{self, FollowQuery, Following, LogsError, NoSuchRun, Which};
 use crate::redaction::Redaction;
-use crate::runs::{self, ListError, Recorded, RepoWorkDir, Runs};
+use crate::runs::{self, ListError, RepoWorkDir, Runs};
 use crate::status::{self, Polling, Serving, Status, StatusSources, TrialsInFlight, View};
 use crate::store::Store;
 use crate::transcript::{self, After, FollowedLine, Made, ReadTo};
@@ -509,11 +509,6 @@ pub(crate) fn view(sources: &Sources) -> Option<View> {
     sources.served.borrow().as_ref().map(Served::view)
 }
 
-/// Every run's record, or none when they do not read, which is logged.
-pub(crate) async fn recorded_or_none(sources: &Sources) -> Vec<Recorded> {
-    sources.runs.read_or_none().await
-}
-
 /// What `status` answers of `view` and `environment`.
 pub(crate) fn status_of(
     sources: &Sources,
@@ -828,7 +823,7 @@ async fn follow_logs(
                     .iter()
                     .map(|FollowedLine { made, line }| {
                         let id = EventId {
-                            run: following.run().clone(),
+                            run: *following.run(),
                             made: *made,
                         };
                         Event::default()

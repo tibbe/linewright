@@ -2,7 +2,6 @@
 
 use std::num::NonZeroU32;
 
-use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::Timestamp;
@@ -46,16 +45,6 @@ impl std::fmt::Display for WorkflowRunId {
 pub struct AttemptId {
     pub run: WorkflowRunId,
     pub attempt: NonZeroU32,
-}
-
-impl AttemptId {
-    /// The attempt the database's columns `run` and `attempt` hold.
-    pub(crate) fn of_columns(run: i64, attempt: i64) -> Result<AttemptId> {
-        Ok(AttemptId {
-            run: WorkflowRunId(u64::try_from(run)?),
-            attempt: NonZeroU32::try_from(u32::try_from(attempt)?)?,
-        })
-    }
 }
 
 /// A conclusion GitHub gives a completed attempt, in its wire spelling

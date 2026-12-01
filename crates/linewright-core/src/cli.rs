@@ -651,7 +651,7 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
     {
         let query = FollowQuery {
             which: Which::Run {
-                id: transcript.run.id().clone(),
+                id: transcript.run,
                 item: which.item(),
             },
             verbosity: printing.verbosity,
@@ -661,7 +661,7 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
             InFlight::ReadTo(read) => {
                 print!("{}", printing.transcript(transcript));
                 Some(Resume {
-                    run: transcript.run.id().clone(),
+                    run: transcript.run,
                     after: After::Read(read),
                 })
             }

@@ -43,7 +43,7 @@ impl RanTrial {
 #[test_log::test(tokio::test)]
 async fn a_task_is_refused_as_it_has_no_event_keeping_the_version_the_task_and_the_time() {
     let mut world = World::new().await;
-    let (issue, task) = triage_task(&mut world).await;
+    let (_, task) = triage_task(&mut world).await;
     let under = tempfile::tempdir().unwrap();
 
     let ran_trial = ran_trial_with(&task, under.path(), None).await;
@@ -58,7 +58,7 @@ async fn a_task_is_refused_as_it_has_no_event_keeping_the_version_the_task_and_t
         ran_trial.read("version"),
         format!("lw {} ({COMMIT})\n", env!("CARGO_PKG_VERSION"))
     );
-    assert_eq!(ran_trial.read("task"), format!("{}/triage-1\n", issue.0));
+    assert_eq!(ran_trial.read("task"), "1\n");
     assert!(!ran_trial.out.join("outcome").exists());
     assert!(!ran_trial.out.join("writes").exists());
     let cost: Value = serde_json::from_str(&ran_trial.read("cost.json")).unwrap();

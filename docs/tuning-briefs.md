@@ -19,13 +19,13 @@ changes with it, is a change to the spec (`docs/specs/runs.md`, "Contract").
 
 A triage, design or implement run that went badly is worth keeping as a task,
 to try a change to its stage's brief against (`docs/specs/benchmarks.md`). Find
-the run's ID with `lw runs N`, such as `43/implement-2`, and capture it into a
+the run's ID with `lw runs N`, such as `1234`, and capture it into a
 benchmark of its stage, under a name in your own words, with what a good result
 would have been:
 
 ```sh
 lw benchmark add "Implement runs" implement
-lw capture 43/implement-2 --benchmark 1 --name "Add invoices to the ledger" --criteria good-result.md
+lw capture 1234 --benchmark 1 --name "Add invoices to the ledger" --criteria good-result.md
 ```
 
 A name is for people: one line, which you can change later.

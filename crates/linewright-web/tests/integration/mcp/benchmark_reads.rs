@@ -113,7 +113,7 @@ async fn get_benchmark_returns_its_benchmark_runs_and_tasks() {
         json!({
             "id": 1,
             "name": "columns",
-            "run": "1/implement-1",
+            "run": 2,
             "criteria": "Names the columns.\nAnd orders them.\n",
         })
     );
@@ -149,7 +149,7 @@ async fn get_task_returns_its_facts_and_criteria_or_why_they_do_not_read() {
         json!({
             "id": 3,
             "name": "gadgets",
-            "run": "1130/implement-1",
+            "run": 1,
             "criteria": "Ships the gadgets.\n\nAnd tests them.\n",
             "benchmark": { "id": 1, "name": "board", "stage": "implement" },
             "item": 1130,
@@ -274,7 +274,7 @@ async fn get_trial_returns_its_transcripts_and_their_entries_each_with_its_trans
     for (i, transcript) in ["run", "scorer"].into_iter().enumerate() {
         let shown = &scored["transcripts"][i];
         assert_eq!(shown["transcript"], transcript, "{scored}");
-        assert_eq!(shown["id"], "1/implement-1", "{scored}");
+        assert_eq!(shown["id"], 1, "{scored}");
         assert_eq!(shown["outcome"], "done", "{scored}");
         assert_eq!(shown["sessions"][0]["session"], 1, "{scored}");
     }

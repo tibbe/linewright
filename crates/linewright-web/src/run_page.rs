@@ -23,8 +23,7 @@ use linewright_core::api::{EventId, Sources};
 use linewright_core::domain::Timestamp;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
-use linewright_core::runs::{self, Ran, RunId, RunOf};
-use linewright_core::stage::AutomationName;
+use linewright_core::runs::{self, Ran, RunId};
 use linewright_core::transcript::lines::{THOUGHT, WAITED, WORKED_FOR, cut_short};
 use linewright_core::transcript::{
     self, After, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted,
@@ -1119,13 +1118,10 @@ pub(super) struct Transcribed {
 
 impl Transcribed {
     /// Run `id` of `serve`'s runs.
-    fn run(permit: &Permit<Read>, sources: &Sources, id: &RunId) -> Transcribed {
+    fn run(permit: &Permit<Read>, sources: &Sources, id: RunId) -> Transcribed {
         Transcribed {
             kept: actions::run_transcripts(permit, sources),
-            which: Which::Run {
-                id: id.clone(),
-                item: None,
-            },
+            which: Which::Run { id, item: None },
             own: true,
         }
     }
@@ -1207,7 +1203,7 @@ impl FollowedRun {
     async fn next(&mut self) -> anyhow::Result<Option<Vec<Event>>> {
         let FollowedRun { records, page } = self;
         let made = records.next(|records| page.made(records)).await?;
-        Ok(made.map(|made| events(records.run(), made)))
+        Ok(made.map(|made| events(*records.run(), made)))
     }
 }
 
@@ -1257,37 +1253,33 @@ impl Layout for PageLayout<'_> {
 }
 
 /// An event of `run`'s for each change made that changes the page.
-fn events(run: &RunId, made: Vec<(Made, Vec<Patch>)>) -> Vec<Event> {
+fn events(run: RunId, made: Vec<(Made, Vec<Patch>)>) -> Vec<Event> {
     made.into_iter()
         .filter(|(_, patches)| !patches.is_empty())
         .map(|(made, patches)| {
-            let id = EventId {
-                run: run.clone(),
-                made,
-            };
+            let id = EventId { run, made };
             let data: String = patches.iter().map(Patch::partial).collect();
             Event::default().id(id.to_string()).data(data)
         })
         .collect()
 }
 
-/// A run's heading, as `heading` says: its ID, then ", by hand" for an
-/// automation's run by hand, and "(it started no session)" for a run that ended
-/// without a session, with its item under them.
+/// A run's heading, as `heading` says: "Run" and its ID, then "(it started
+/// no session)" for a run that ended without a session, with its item, or
+/// what started a run without one, under them.
 fn run_heading(sources: &Sources, heading: &RunHeading) -> Heading {
-    let id = heading.id.to_string();
-    let by_hand = if heading.by_hand() { ", by hand" } else { "" };
+    let title = format!("Run {}", heading.id);
     let none = if heading.started_no_session {
         " (it started no session)"
     } else {
         ""
     };
     Heading {
-        name: html::escape(&format!("{id}{by_hand}{none}")),
-        title: id,
+        name: html::escape(&format!("{title}{none}")),
+        title,
         icon: Some(CardIcon::CommandLine),
         state: None,
-        line: Some(item_line(sources, &heading.id)),
+        line: item_line(sources, heading),
     }
 }
 
@@ -1331,21 +1323,16 @@ fn transcript_page_at(
     Page::new(place, events, navigation).buttons(buttons)
 }
 
-/// What `id` is of, under its heading: its item's number, or "automation"
-/// and the name of the automation an earlier release ran.
-fn item_line(sources: &Sources, id: &RunId) -> Html {
-    match &id.of {
-        RunOf::Work { item, .. } => names::titled_item(&sources.work_dir.repo, *item),
-        RunOf::Automation { automation } => html::rendered(&AutomationNamed { name: automation }),
+/// The run's item, under its heading, or for a run without one, what started
+/// it: "schedule" or "workflow run". A run that an earlier release kept
+/// without an item has no line.
+fn item_line(sources: &Sources, heading: &RunHeading) -> Option<Html> {
+    match (heading.item, heading.event.as_deref()) {
+        (Some(item), _) => Some(names::titled_item(&sources.work_dir.repo, item)),
+        (None, Some("schedule")) => Some(html::escape("schedule")),
+        (None, Some("workflow-run.completed")) => Some(html::escape("workflow run")),
+        (None, _) => None,
     }
-}
-
-/// An automation an earlier release ran, as a run's heading names it:
-/// "automation" and its name, wrapping with its line.
-#[derive(Template)]
-#[template(source = r#"automation {{ name }}"#, ext = "html")]
-struct AutomationNamed<'a> {
-    name: &'a AutomationName,
 }
 
 /// The transcript as its records hold it now, and while the run is in
@@ -1362,7 +1349,7 @@ async fn read(
     let made = page.made(&records);
     let follow = (!records.ended()).then(|| match made.last() {
         Some((last, _)) => Follow::After(EventId {
-            run: records.run().clone(),
+            run: *records.run(),
             made: *last,
         }),
         None => Follow::Start,
@@ -1470,9 +1457,9 @@ pub(super) async fn run_page(
     let capture = Offer::of(&permit, &sources, &run).await.map(Offer::html);
     transcript_page(
         Frame::of(&permit, &sources).await,
-        &run_path(&run),
+        &run_path(run),
         shell::Place::Alone(heading),
-        Ok(Transcribed::run(&permit, &sources, &run)),
+        Ok(Transcribed::run(&permit, &sources, run)),
         query.verbose(),
         capture,
         navigation,
@@ -1498,7 +1485,7 @@ pub(super) async fn run_events(
     let run = id.parse::<RunId>().ok();
     let transcribed = run
         .as_ref()
-        .map(|run| Transcribed::run(&permit, &sources, run));
+        .map(|run| Transcribed::run(&permit, &sources, *run));
     let found = match &run {
         Some(run) => !matches!(run_shown(&permit, &sources, run).await, RunShown::NoSuch),
         None => false,
@@ -1508,7 +1495,7 @@ pub(super) async fn run_events(
         let (permit, sources) = (permit.clone(), sources.clone());
         Box::new(move || {
             let (permit, sources) = (permit.clone(), sources.clone());
-            let (run, id) = (run.clone(), id.clone());
+            let (run, id) = (run, id.clone());
             let events = format!("/events{}", super::run_path(&id));
             Box::pin(async move {
                 let place = match &run {

@@ -19,6 +19,7 @@ mod benchmark_ids;
 mod benchmark_names;
 mod clean_names;
 mod moves;
+mod numbered_runs;
 
 /// The database's file, in the work directory.
 const DATABASE_FILE: &str = "linewright.db";
@@ -57,7 +58,19 @@ pub(crate) enum Migration {
     /// A change of the rows, run on the schema as the change has made it so
     /// far.
     Rows(fn(&mut sqlx::SqliteConnection) -> BoxFuture<'_, anyhow::Result<()>>),
+    /// A change of the files of the work directory, given the work directory
+    /// and the rows of two text columns that `query` gives, run on the schema
+    /// as the change has made it so far. As [`Migration::WorkDir`], it must
+    /// be idempotent.
+    WorkDirRows {
+        query: &'static str,
+        change: WorkDirChange,
+    },
 }
+
+/// A change of the files of the work directory, given the work directory and
+/// rows of two text columns.
+pub(crate) type WorkDirChange = fn(&Path, &[(String, String)]) -> anyhow::Result<()>;
 
 /// Every change of the schema, in order: the schema's version is how many of
 /// them a database has had. The schema a released migration makes never
@@ -89,6 +102,9 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(ENDED_BROWSER_SESSIONS),
     Migration::Sql(ALLOWED_REQUESTS),
     Migration::Sql(FIXED_STAGES_REMOVED),
+    numbered_runs::TABLES,
+    numbered_runs::IDS_BEFORE,
+    numbered_runs::DROP_IDS_BEFORE,
 ];
 
 /// The table of the release that made each schema version.
@@ -880,6 +896,18 @@ async fn migrate_on(
                 }
             }
             Migration::Rows(change) => change(&mut tx).await.with_context(changing)?,
+            Migration::WorkDirRows { query, change } => {
+                foreign_keys_met(&mut tx).await.with_context(changing)?;
+                let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(*query))
+                    .fetch_all(&mut *tx)
+                    .await
+                    .with_context(changing)?;
+                let change = *change;
+                on_work_dir(work_dir, lock, move |work_dir| change(work_dir, &rows))
+                    .await
+                    .context("changing the work directory")
+                    .with_context(changing)?;
+            }
         }
     }
     foreign_keys_met(&mut tx).await?;

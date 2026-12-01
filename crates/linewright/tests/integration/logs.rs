@@ -29,9 +29,9 @@ async fn implemented_as_recorded() -> (World, tempfile::TempDir) {
         &json!({
             "item": 1,
             "stage": "implement",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-13T10:09:06Z",
-            "end": {"at": "2026-10-13T10:12:01Z", "ending": "done"},
+            "ended_at": "2026-10-13T10:12:01Z", "outcome": "done",
             "sessions": [SESSION],
         }),
     )
@@ -47,7 +47,7 @@ async fn logs_shows_the_items_latest_run_compact() {
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     let lines: Vec<&str> = output.stdout.lines().collect();
-    assert_eq!(lines[0], "run: 1/implement-1", "{}", output.stdout);
+    assert_eq!(lines[0], "run: 1", "{}", output.stdout);
     assert_eq!(lines[1], "session 1: started 2026-10-13 10:09:06 UTC");
     assert_eq!(lines[2], " 0:00  clone → 0s");
 }
@@ -57,14 +57,14 @@ async fn an_unknown_item_or_run_exits_4_saying_so() {
     let (_world, work_dir) = implemented_as_recorded().await;
 
     let no_item = lw_in(work_dir.path(), &["logs", "7"]).await;
-    let no_run = lw_in(work_dir.path(), &["logs", "1", "--run", "1/rework-1"]).await;
-    let other_item = lw_in(work_dir.path(), &["logs", "7", "--run", "1/implement-1"]).await;
+    let no_run = lw_in(work_dir.path(), &["logs", "1", "--run", "9"]).await;
+    let other_item = lw_in(work_dir.path(), &["logs", "7", "--run", "1"]).await;
     let neither = lw_in(work_dir.path(), &["logs"]).await;
 
     for (output, error) in [
         (&no_item, "#7 has no runs"),
-        (&no_run, "there is no run 1/rework-1"),
-        (&other_item, "1/implement-1 is not a run on #7"),
+        (&no_run, "there is no run 9"),
+        (&other_item, "1 is not a run on #7"),
     ] {
         assert_eq!(output.code, Some(4), "{}", output.stderr);
         assert_eq!(output.stdout, "");

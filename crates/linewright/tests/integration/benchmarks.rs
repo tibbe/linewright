@@ -19,8 +19,8 @@ async fn lw_benchmarks_lists_each_benchmark_with_its_stage_and_how_many_tasks() 
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
     keep_benchmark(&repo, "triage-basics", "triage").await;
-    keep_task(&repo, "board", "columns", "3/implement-1", "Names them.\n").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", "Stacks them.\n").await;
+    keep_task(&repo, "board", "columns", "1", "Names them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
 
     let text = lw_in(work_dir.path(), &["benchmarks"]).await;
     let json = lw_in(work_dir.path(), &["benchmarks", "--json"]).await;
@@ -136,11 +136,11 @@ async fn lw_benchmark_show_shows_its_tasks_with_their_criteria_in_the_order_they
         &repo,
         "board",
         "lanes",
-        "4/implement-1",
+        "1",
         "Stacks them.\n\nOn a phone.\n",
     )
     .await;
-    keep_task(&repo, "board", "columns", "3/implement-2", "Names them.\n").await;
+    keep_task(&repo, "board", "columns", "2", "Names them.\n").await;
 
     let text = lw_in(work_dir.path(), &["benchmark", "show", "1"]).await;
     let json = lw_in(work_dir.path(), &["benchmark", "show", "1", "--json"]).await;
@@ -149,8 +149,8 @@ async fn lw_benchmark_show_shows_its_tasks_with_their_criteria_in_the_order_they
     assert_eq!(
         text.stdout,
         "benchmark: 1 (board)\nstage: implement\n\
-         task 1 (lanes): captured from 4/implement-1\n  Stacks them.\n\n  On a phone.\n\
-         task 2 (columns): captured from 3/implement-2\n  Names them.\n\
+         task 1 (lanes): captured from 1\n  Stacks them.\n\n  On a phone.\n\
+         task 2 (columns): captured from 2\n  Names them.\n\
          benchmark runs: none\n"
     );
     assert_eq!(json.code, Some(0), "{}", json.stderr);
@@ -161,8 +161,8 @@ async fn lw_benchmark_show_shows_its_tasks_with_their_criteria_in_the_order_they
             "name": "board",
             "stage": "implement",
             "tasks": [
-                {"id": 1, "name": "lanes", "run": "4/implement-1", "criteria": "Stacks them.\n\nOn a phone.\n"},
-                {"id": 2, "name": "columns", "run": "3/implement-2", "criteria": "Names them.\n"},
+                {"id": 1, "name": "lanes", "run": 1, "criteria": "Stacks them.\n\nOn a phone.\n"},
+                {"id": 2, "name": "columns", "run": 2, "criteria": "Names them.\n"},
             ],
             "benchmark_runs": [],
         })
@@ -174,7 +174,7 @@ async fn lw_benchmark_show_says_when_a_tasks_criteria_do_not_read() {
     let work_dir = tempfile::tempdir().unwrap();
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", " \n").await;
+    keep_task(&repo, "board", "lanes", "1", " \n").await;
 
     let text = lw_in(work_dir.path(), &["benchmark", "show", "1"]).await;
     let json = lw_in(work_dir.path(), &["benchmark", "show", "1", "--json"]).await;
@@ -183,7 +183,7 @@ async fn lw_benchmark_show_says_when_a_tasks_criteria_do_not_read() {
     assert_eq!(
         text.stdout,
         "benchmark: 1 (board)\nstage: implement\n\
-         task 1 (lanes): captured from 4/implement-1\n  \
+         task 1 (lanes): captured from 1\n  \
          the criteria do not read: criteria.md holds only white space\n\
          benchmark runs: none\n"
     );
@@ -192,7 +192,7 @@ async fn lw_benchmark_show_says_when_a_tasks_criteria_do_not_read() {
         json!({
             "id": 1,
             "name": "lanes",
-            "run": "4/implement-1",
+            "run": 1,
             "unreadable": "criteria.md holds only white space",
         })
     );
@@ -260,8 +260,8 @@ async fn lw_benchmark_remove_task_removes_the_task_and_its_directory() {
     let serve = FakeServe::over(work_dir.path()).await;
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
-    keep_task(&repo, "board", "columns", "3/implement-2", "Names them.\n").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", "Stacks them.\n").await;
+    keep_task(&repo, "board", "columns", "2", "Names them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
 
     let output = serve.lw(&["benchmark", "remove-task", "1", "2"]).await;
 
@@ -286,7 +286,7 @@ async fn lw_benchmark_remove_task_of_a_benchmark_or_task_that_does_not_exist_exi
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
     keep_benchmark(&repo, "designs", "design").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", "Stacks them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
 
     let no_benchmark = serve.lw(&["benchmark", "remove-task", "3", "1"]).await;
     let no_task = serve.lw(&["benchmark", "remove-task", "1", "2"]).await;
@@ -315,7 +315,7 @@ async fn lw_benchmark_add_and_remove_task_answer_in_json() {
     let serve = FakeServe::over(work_dir.path()).await;
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", "Stacks them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
 
     let added = serve
         .lw(&["benchmark", "add", "designs", "design", "--json"])
@@ -342,7 +342,7 @@ async fn lw_benchmark_remove_task_removes_a_task_whose_directory_is_gone() {
     let serve = FakeServe::over(work_dir.path()).await;
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
-    keep_task_row(&repo, "board", "lanes", "4/implement-1").await;
+    keep_task_row(&repo, "board", "lanes", "1").await;
 
     let output = serve.lw(&["benchmark", "remove-task", "1", "1"]).await;
 
@@ -392,8 +392,8 @@ async fn lw_benchmark_edit_task_changes_a_tasks_name_its_criteria_or_both() {
     let serve = FakeServe::over(work_dir.path()).await;
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", "Stacks them.\n").await;
-    keep_task(&repo, "board", "columns", "3/implement-2", "Names them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
+    keep_task(&repo, "board", "columns", "2", "Names them.\n").await;
     let files = tempfile::tempdir().unwrap();
     let hides = files.path().join("hides.md");
     std::fs::write(&hides, "Hides them.\n").unwrap();
@@ -446,8 +446,8 @@ async fn lw_benchmark_edit_task_changes_a_tasks_name_its_criteria_or_both() {
     assert_eq!(
         shown.stdout,
         "benchmark: 1 (board)\nstage: implement\n\
-         task 1 (Sort the lanes): captured from 4/implement-1\n  Sorts them.\n\
-         task 2 (columns): captured from 3/implement-2\n  Hides them.\n\
+         task 1 (Sort the lanes): captured from 1\n  Sorts them.\n\
+         task 2 (columns): captured from 2\n  Hides them.\n\
          benchmark runs: none\n"
     );
 }
@@ -459,8 +459,8 @@ async fn lw_benchmark_edit_task_refused_changes_neither_the_name_nor_the_criteri
     let repo = made(work_dir.path()).await;
     keep_benchmark(&repo, "board", "implement").await;
     keep_benchmark(&repo, "designs", "design").await;
-    keep_task(&repo, "board", "lanes", "4/implement-1", "Stacks them.\n").await;
-    keep_task(&repo, "board", "columns", "3/implement-2", "Names them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
+    keep_task(&repo, "board", "columns", "2", "Names them.\n").await;
     let files = tempfile::tempdir().unwrap();
     let hides = files.path().join("hides.md");
     std::fs::write(&hides, "Hides them.\n").unwrap();
@@ -546,8 +546,8 @@ async fn lw_benchmark_edit_task_refused_changes_neither_the_name_nor_the_criteri
     assert_eq!(
         shown.stdout,
         "benchmark: 1 (board)\nstage: implement\n\
-         task 1 (lanes): captured from 4/implement-1\n  Stacks them.\n\
-         task 2 (columns): captured from 3/implement-2\n  Names them.\n\
+         task 1 (lanes): captured from 1\n  Stacks them.\n\
+         task 2 (columns): captured from 2\n  Names them.\n\
          benchmark runs: none\n"
     );
     let mut left: Vec<String> = std::fs::read_dir(repo.join("tasks/1"))

@@ -14,117 +14,129 @@ fn item(n: u64) -> Which {
     Which::Item(Number(n))
 }
 
+fn id(id: u64) -> RunId {
+    RunId::new(id).unwrap()
+}
+
+fn in_flight(mut run: Recorded) -> Recorded {
+    run.state = State::Working;
+    run
+}
+
 #[test_log::test]
 fn an_items_run_in_flight_is_the_one_shown() {
-    let mut in_flight = run("1/rework-1", "2026-10-14T11:00:00Z", 0);
-    in_flight.state = State::InFlight;
     let recorded = vec![
-        run("1/implement-1", "2026-10-14T10:00:00Z", 1),
-        in_flight,
-        run("2/triage-1", "2026-10-14T12:00:00Z", 1),
+        run(1, Some(1), "2026-10-14T10:00:00Z", 1),
+        in_flight(run(2, Some(1), "2026-10-14T11:00:00Z", 0)),
+        run(3, Some(2), "2026-10-14T12:00:00Z", 1),
     ];
 
-    assert_eq!(picked(&recorded, &item(1)).unwrap(), "1/rework-1");
+    assert_eq!(picked(&recorded, &item(1)).unwrap(), "2");
 }
 
 #[test_log::test]
 fn with_none_in_flight_the_latest_run_that_started_a_session_is_shown() {
     let recorded = vec![
-        run("1/implement-1", "2026-10-14T10:00:00Z", 1),
-        run("1/rework-1", "2026-10-14T11:00:00Z", 2),
-        run("1/update-1", "2026-10-14T12:00:00Z", 0),
-        run("2/triage-1", "2026-10-14T13:00:00Z", 1),
+        run(1, Some(1), "2026-10-14T10:00:00Z", 1),
+        run(2, Some(1), "2026-10-14T11:00:00Z", 2),
+        run(3, Some(1), "2026-10-14T12:00:00Z", 0),
+        run(4, Some(2), "2026-10-14T13:00:00Z", 1),
     ];
 
-    assert_eq!(picked(&recorded, &item(1)).unwrap(), "1/rework-1");
+    assert_eq!(picked(&recorded, &item(1)).unwrap(), "2");
 }
 
 #[test_log::test]
 fn with_no_run_that_started_a_session_the_latest_run_is_shown() {
     let recorded = vec![
-        run("1/update-1", "2026-10-14T10:00:00Z", 0),
-        run("1/update-2", "2026-10-14T11:00:00Z", 0),
+        run(1, Some(1), "2026-10-14T10:00:00Z", 0),
+        run(2, Some(1), "2026-10-14T11:00:00Z", 0),
     ];
 
-    assert_eq!(picked(&recorded, &item(1)).unwrap(), "1/update-2");
+    assert_eq!(picked(&recorded, &item(1)).unwrap(), "2");
 }
 
 #[test_log::test]
 fn a_named_run_is_the_one_shown() {
     let recorded = vec![
-        run("1/implement-1", "2026-10-14T10:00:00Z", 1),
-        run("1/rework-1", "2026-10-14T11:00:00Z", 1),
-        run("weekly.md/1", "2026-10-14T12:00:00Z", 1),
+        run(1, Some(1), "2026-10-14T10:00:00Z", 1),
+        run(2, Some(1), "2026-10-14T11:00:00Z", 1),
+        run(3, None, "2026-10-14T12:00:00Z", 1),
     ];
-    let named = |id: &str, of: Option<u64>| Which::Run {
-        id: id.parse::<RunId>().unwrap(),
+    let named = |run: u64, of: Option<u64>| Which::Run {
+        id: id(run),
         item: of.map(Number),
     };
 
+    assert_eq!(picked(&recorded, &named(1, Some(1))).unwrap(), "1");
+    assert_eq!(picked(&recorded, &named(3, None)).unwrap(), "3");
     assert_eq!(
-        picked(&recorded, &named("1/implement-1", Some(1))).unwrap(),
-        "1/implement-1"
+        picked(&recorded, &named(9, None)),
+        Err(NoSuchRun::NoRun(id(9)))
     );
     assert_eq!(
-        picked(&recorded, &named("weekly.md/1", None)).unwrap(),
-        "weekly.md/1"
-    );
-    assert_eq!(
-        picked(&recorded, &named("1/rework-2", None)),
-        Err(NoSuchRun::NoRun("1/rework-2".parse().unwrap()))
-    );
-    assert_eq!(
-        picked(&recorded, &named("1/rework-1", Some(2))),
+        picked(&recorded, &named(2, Some(2))),
         Err(NoSuchRun::NotOf {
-            run: "1/rework-1".parse().unwrap(),
+            run: id(2),
             item: Number(2),
         })
     );
 }
 
+/// Runs on the issue #1, and on the pull request #3 that closes it.
 fn ticket_and_pull() -> Vec<Recorded> {
-    let mut in_flight = run("3/rework-2", "2026-10-14T11:30:00Z", 1);
-    in_flight.state = State::InFlight;
     vec![
-        run("1/triage-1", "2026-10-14T09:00:00Z", 1),
-        run("1/implement-1", "2026-10-14T10:00:00Z", 1),
-        run("3/rework-1", "2026-10-14T11:00:00Z", 1),
-        in_flight,
+        run(1, Some(1), "2026-10-14T09:00:00Z", 1),
+        run(2, Some(1), "2026-10-14T10:00:00Z", 1),
+        run(3, Some(3), "2026-10-14T11:00:00Z", 1),
+        in_flight(run(4, Some(3), "2026-10-14T11:30:00Z", 1)),
     ]
 }
 
 #[test_log::test]
 fn a_pull_requests_runs_are_its_own() {
-    let named = |id: &str| Which::Run {
-        id: id.parse::<RunId>().unwrap(),
+    let named = |run: u64| Which::Run {
+        id: id(run),
         item: Some(Number(3)),
     };
 
-    assert_eq!(picked(&ticket_and_pull(), &item(3)).unwrap(), "3/rework-2");
+    assert_eq!(picked(&ticket_and_pull(), &item(3)).unwrap(), "4");
+    assert_eq!(picked(&ticket_and_pull(), &named(3)).unwrap(), "3");
     assert_eq!(
-        picked(&ticket_and_pull(), &named("3/rework-1")).unwrap(),
-        "3/rework-1"
-    );
-    assert_eq!(
-        picked(&ticket_and_pull(), &named("1/implement-1")),
+        picked(&ticket_and_pull(), &named(2)),
         Err(NoSuchRun::NotOf {
-            run: "1/implement-1".parse().unwrap(),
+            run: id(2),
             item: Number(3),
         })
     );
 }
 
 #[test_log::test]
-fn a_tickets_runs_are_none_of_its_pull_requests() {
+fn a_run_that_held_an_item_as_its_pull_request_is_among_its_runs() {
+    let mut runs = ticket_and_pull();
+    runs[1].pull = Some(Number(3));
+
     assert_eq!(
-        picked(&ticket_and_pull(), &item(1)).unwrap(),
-        "1/implement-1"
+        picked(
+            &runs,
+            &Which::Run {
+                id: id(2),
+                item: Some(Number(3)),
+            }
+        )
+        .unwrap(),
+        "2"
     );
 }
 
 #[test_log::test]
+fn a_tickets_runs_are_none_of_its_pull_requests() {
+    assert_eq!(picked(&ticket_and_pull(), &item(1)).unwrap(), "2");
+}
+
+#[test_log::test]
 fn an_item_with_no_runs_has_none_to_show() {
-    let recorded = vec![run("1/implement-1", "2026-10-14T10:00:00Z", 1)];
+    let recorded = vec![run(1, Some(1), "2026-10-14T10:00:00Z", 1)];
 
     assert_eq!(
         picked(&recorded, &item(2)),
@@ -135,9 +147,9 @@ fn an_item_with_no_runs_has_none_to_show() {
 #[test_log::test(tokio::test)]
 async fn a_run_recorded_before_sessions_kept_what_they_ran_with_shows_its_transcript() {
     let record = item_run_record(
+        1,
         5,
         "rework",
-        1,
         Some("done"),
         &json!(["sessions/5/rework-1"]),
     );
@@ -159,7 +171,7 @@ async fn a_run_recorded_before_sessions_kept_what_they_ran_with_shows_its_transc
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 5/rework-1\n\
+        "run: 1\n\
          session 1: started 2026-10-14 12:00:05 UTC\n \
          0:04  Renamed it.\n \
          0:04  worked for 4s\n"
@@ -171,10 +183,10 @@ async fn a_named_run_whose_record_does_not_read_fails_saying_why() {
     let (_base, work_dir) = work_dir_holding(&[]);
     let runs = runs_in(&work_dir.resolve()).await;
     let unreadable_session = json!([{"dir": "sessions/1/implement-1", "model": 5}]);
-    let record = item_run_record(1, "implement", 1, Some("done"), &unreadable_session);
+    let record = item_run_record(1, 1, "implement", Some("done"), &unreadable_session);
     keep_record(&work_dir.resolve(), &serde_json::from_str(&record).unwrap()).await;
     let named = Which::Run {
-        id: "1/implement-1".parse().unwrap(),
+        id: id(1),
         item: None,
     };
 
@@ -186,7 +198,7 @@ async fn a_named_run_whose_record_does_not_read_fails_saying_why() {
     assert_eq!(
         format!("{e:#}"),
         format!(
-            "reading the record of 1/implement-1: reading what the session in {} ran with: invalid type: integer `5`, expected a string at line 1 column 10",
+            "reading the record of 1: reading the run 1: reading what the session in {} ran with: invalid type: integer `5`, expected a string at line 1 column 10",
             work_dir.resolve().join("sessions/1/implement-1").display()
         )
     );
@@ -194,11 +206,10 @@ async fn a_named_run_whose_record_does_not_read_fails_saying_why() {
 
 #[test_log::test(tokio::test)]
 async fn a_session_yet_to_write_anything_counts_as_started() {
-    let record = item_run_record(1, "triage", 1, None, &json!(["sessions/1/triage-1"]));
+    let record = item_run_record(1, 1, "triage", None, &json!(["sessions/1/triage-1"]));
     let (base, work_dir) = work_dir_keeping(&[&record], &[]).await;
     let repo_dir = base.path().join(REPO);
     std::fs::create_dir_all(repo_dir.join("sessions/1/triage-1")).unwrap();
-    let _lock = lock_of(&repo_dir.join("runs/items/1/triage-1.json"));
 
     let transcript = logs::answer(Some(&runs_in(&work_dir.resolve()).await), &item(1))
         .await
@@ -206,11 +217,11 @@ async fn a_session_yet_to_write_anything_counts_as_started() {
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 1/triage-1\n"
+        "run: 1\n"
     );
     assert_eq!(
         transcript::json_lines(&transcript, Verbosity::Compact),
-        "{\"type\":\"run\",\"run\":\"1/triage-1\",\"sessions\":1}\n"
+        "{\"type\":\"run\",\"run\":1,\"sessions\":1}\n"
     );
 }
 
@@ -230,8 +241,8 @@ async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returne
     };
     let shown = async |ending: Option<&str>| {
         let sessions = json!(["sessions/5/rework-1", "sessions/5/rework-1-2"]);
-        let record = item_run_record(5, "rework", 1, ending, &sessions);
-        let (base, work_dir) = work_dir_keeping(
+        let record = item_run_record(1, 5, "rework", ending, &sessions);
+        let (_base, work_dir) = work_dir_keeping(
             &[&record],
             &[
                 (
@@ -245,9 +256,6 @@ async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returne
             ],
         )
         .await;
-        let _lock = ending
-            .is_none()
-            .then(|| lock_of(&base.path().join(REPO).join("runs/items/5/rework-1.json")));
         let transcript = logs::answer(Some(&runs_in(&work_dir.resolve()).await), &item(5))
             .await
             .unwrap();
@@ -256,7 +264,7 @@ async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returne
 
     assert_eq!(
         shown(None).await,
-        "run: 5/rework-1\n\
+        "run: 1\n\
          session 1: started 2026-10-14 12:00:05 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
          0:00  worked for, interrupted\n\
@@ -265,7 +273,7 @@ async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returne
     );
     assert_eq!(
         shown(Some("done")).await,
-        "run: 5/rework-1\n\
+        "run: 1\n\
          session 1: started 2026-10-14 12:00:05 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
          0:00  worked for, interrupted\n\

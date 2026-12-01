@@ -74,7 +74,7 @@ async fn design_task() -> DesignTask {
     keep_task_dir(
         &dir,
         &world.store,
-        &format!("{}/design-1", ticket.0),
+        ("1", "design"),
         world.clock.now(),
         &[ticket, tracking, spec_change, gap],
         &["main"],

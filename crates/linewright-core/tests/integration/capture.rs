@@ -108,7 +108,7 @@ async fn ready_on_a_branch(world: &World) -> (Number, String, BTreeMap<String, C
         ("main".to_string(), head(world, "main").await),
         (branch.clone(), head(world, &branch).await),
     ]);
-    (ticket, format!("{}/implement-1", ticket.0), heads)
+    (ticket, "1".to_owned(), heads)
 }
 
 /// The implement run [`ready_on_a_branch`] readies, written through the back
@@ -117,7 +117,9 @@ async fn implemented_on_a_branch(world: &World) -> (Number, String) {
     let (ticket, run, heads) = ready_on_a_branch(world).await;
     Store::assign(&*world.store, ticket).await.unwrap();
     let branches: Vec<&str> = heads.keys().map(String::as_str).collect();
-    world.run_recorded(&run, &[ticket], &branches).await;
+    world
+        .run_recorded(1, ticket, "implement", &[ticket], &branches)
+        .await;
     (ticket, run)
 }
 
@@ -127,10 +129,12 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
     let (ticket, run, heads) = ready_on_a_branch(&world).await;
     Store::assign(&*world.store, ticket).await.unwrap();
     let branches: Vec<&str> = heads.keys().map(String::as_str).collect();
-    world.run_recorded(&run, &[ticket], &branches).await;
+    world
+        .run_recorded(1, ticket, "implement", &[ticket], &branches)
+        .await;
     let started_at = runs(&world)
         .await
-        .read_run(&id(&run))
+        .read_run(id(&run))
         .await
         .unwrap()
         .started_at;
@@ -163,7 +167,7 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
             "stage": "implement",
             "item": ticket.0,
             "start": started_at,
-            "run": run,
+            "run": 1,
             "api_version": API_VERSION,
         })
     );
@@ -178,7 +182,7 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
     );
     let input = runs(&world)
         .await
-        .read_input(&id(&run))
+        .read_input(id(&run))
         .await
         .unwrap()
         .unwrap();
@@ -215,7 +219,7 @@ async fn a_task_reads_with_its_benchmark_and_what_its_directory_gives_and_once_r
     let (ticket, run) = implemented_on_a_branch(&world).await;
     let started_at = runs(&world)
         .await
-        .read_run(&id(&run))
+        .read_run(id(&run))
         .await
         .unwrap()
         .started_at;
@@ -276,33 +280,30 @@ async fn the_criteria_are_kept_as_given_even_with_a_secret() {
 async fn a_run_id_that_names_no_run_is_refused() {
     let world = World::new().await;
 
-    let refused = capture(&world, "7/implement-1", "seven", "Gadgets.\n").await;
+    let refused = capture(&world, "7", "seven", "Gadgets.\n").await;
 
     assert!(
         matches!(refused, Err(CaptureError::NoSuchRun(_))),
         "{refused:?}"
     );
-    assert_eq!(
-        refused.unwrap_err().to_string(),
-        "there is no run 7/implement-1"
-    );
+    assert_eq!(refused.unwrap_err().to_string(), "there is no run 7");
 }
 
 #[test_log::test(tokio::test)]
-async fn an_automations_run_is_refused() {
+async fn a_run_without_an_item_is_refused() {
     let world = World::new().await;
     hourly_run_kept(&world.work_dir).await;
 
-    let refused = capture(&world, "hourly.md/1", "hourly", "Gadgets.\n").await;
+    let refused = capture(&world, "1", "hourly", "Gadgets.\n").await;
 
     assert!(
-        matches!(refused, Err(CaptureError::NotCapturable(_))),
+        matches!(refused, Err(CaptureError::NotCapturable { .. })),
         "{refused:?}"
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "the run hourly.md/1 is an automation's run: only a triage, design or implement run can \
-         be captured"
+        "the run 1 is a run without an item: only a triage, design or implement run can be \
+         captured"
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
 }
@@ -311,13 +312,13 @@ async fn an_automations_run_is_refused() {
 async fn a_run_that_recorded_no_input_is_refused() {
     let world = World::new().await;
     let ticket = open_designed_gadgets(&world);
-    let run = format!("{}/implement-1", ticket.0);
+    let run = "1".to_owned();
     keep_record(
         &world.work_dir,
         &serde_json::from_str(&item_run_record(
+            1,
             ticket.0,
             "implement",
-            1,
             Some("done"),
             &json!([format!(
                 "sessions/issue-{}/20261014T120001Z-implement",
@@ -781,7 +782,7 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
     let world = World::new().await;
     let run = implemented(&world).await;
     let capturable = gadgets_capturable(&world, &run).await;
-    keep_task_row(&world.work_dir, IMPLEMENTS, "gadgets", "9/implement-1").await;
+    keep_task_row(&world.work_dir, IMPLEMENTS, "gadgets", "9").await;
 
     let refused = task::capture(
         &*world.store,
@@ -804,13 +805,16 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
 /// others, a refusal is one of Capturing's "Refusals on a screen", and a
 /// failure one of "All or nothing", such as GitHub failing.
 #[rstest]
-#[case::no_such_run(CaptureError::NoSuchRun(id("7/implement-1")), Refusal::NoSuch)]
+#[case::no_such_run(CaptureError::NoSuchRun(id("7")), Refusal::NoSuch)]
 #[case::no_such_benchmark(CaptureError::NoSuchBenchmark("9".parse().unwrap()), Refusal::NoSuch)]
-#[case::an_automations_run(CaptureError::NotCapturable(id("hourly.md/1")), Refusal::Refused)]
-#[case::no_input(CaptureError::NoInput(id("7/implement-1")), Refusal::Refused)]
+#[case::a_run_without_an_item(
+    CaptureError::NotCapturable { run: id("1"), what: "a run without an item".into() },
+    Refusal::Refused
+)]
+#[case::no_input(CaptureError::NoInput(id("7")), Refusal::Refused)]
 #[case::lacking_a_part(
     CaptureError::Lacks {
-        run: id("7/implement-1"),
+        run: id("7"),
         part: TaskPart::Properties,
     },
     Refusal::Refused
@@ -828,7 +832,7 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
 )]
 #[case::another_stage(
     CaptureError::OtherStage {
-        run: id("7/implement-1"),
+        run: id("7"),
         stage: TaskStage::Implement,
         benchmark: Benchmark {
             id: "1".parse().unwrap(),

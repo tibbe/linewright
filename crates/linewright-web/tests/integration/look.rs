@@ -9,7 +9,7 @@ const PATHS: [&str; 9] = [
     "/",
     "/items/1",
     "/runs",
-    "/runs/1/triage-1",
+    "/runs/1",
     "/benchmarks",
     "/benchmarks/1",
     "/tasks/1",
@@ -318,8 +318,8 @@ async fn only_the_cards_their_screens_give_an_icon_have_one() {
             card("/items/1", "Ship gh #1", Some("issue-opened")),
             card("/items/1", "Runs", Some("command-line")),
             card(
-                "/runs/1/triage-1",
-                "1/triage-1 (it started no session)",
+                "/runs/1",
+                "Run 1 (it started no session)",
                 Some("command-line")
             ),
             card("/benchmarks/1", "board", Some("beaker")),
@@ -638,7 +638,7 @@ async fn the_name_at_the_top_is_large_and_light_in_secondary_text() {
 async fn runs_verbose_switch_is_a_toggle_and_its_jump_a_button_fixed_at_the_bottom_right() {
     let pages = with_a_run().await;
 
-    let html = pages.page("/runs/1/triage-1").await;
+    let html = pages.page("/runs/1").await;
 
     assert_eq!(select(&html, "[role=switch] .toggle").len(), 1);
     let jump = select(&html, "button#latest");

@@ -13,8 +13,8 @@ async fn board(work_dir: &Path) -> PathBuf {
     let repo = work_dir.join(REPO);
     runs_in(&repo).await;
     keep_benchmark(&repo, "board", "design").await;
-    keep_task(&repo, "board", "lanes", "4/design-1", "Stacks them.\n").await;
-    let columns = keep_task(&repo, "board", "columns", "3/design-2", "Names them.\n").await;
+    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
+    let columns = keep_task(&repo, "board", "columns", "2", "Names them.\n").await;
     let git = repo.join(format!("tasks/{columns}/commits.git"));
     std::fs::create_dir_all(git.join("objects")).unwrap();
     std::fs::write(git.join("HEAD"), "ref\n").unwrap();
@@ -767,7 +767,7 @@ async fn each_command_that_changes_a_benchmark_or_a_benchmark_run_exits_3_withou
         &["benchmark-run", "cancel", "1"],
         &[
             "capture",
-            "4/design-1",
+            "1",
             "--benchmark",
             "1",
             "--name",

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use linewright_core::access::{Act, Permit, Read};
 use linewright_core::actions::{
     self, AS_IS_KEEPS_ITS_NAME, Action, Missing, REQUIRED, another_named, benchmark_taken,
-    no_such_run, no_tasks, task_taken,
+    no_tasks, task_taken,
 };
 use linewright_core::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, CancelRefusal, ConfigurationId,
@@ -21,7 +21,7 @@ use linewright_core::benchmarks::{
 use linewright_core::domain::Timestamp;
 use linewright_core::name::Name;
 use linewright_core::runs::RunId;
-use linewright_core::task::{BenchmarkChoice, Criteria, TaskStage};
+use linewright_core::task::{BenchmarkChoice, CapturedFrom, Criteria, TaskStage};
 use linewright_core::work_settings::Effort;
 
 use super::{Context, Tool, id, name, refused};
@@ -55,8 +55,7 @@ pub(super) struct TaskOut {
     #[schemars(with = "String")]
     name: Name,
     /// The run it was captured from.
-    #[schemars(with = "String")]
-    run: RunId,
+    run: CapturedFrom,
     criteria: String,
     benchmark: BenchmarkOut,
 }
@@ -124,7 +123,7 @@ impl Tool for AddTask {
     }
 
     async fn run(self, permit: &Permit<Act>, context: &Context<'_>) -> Result<TaskOut, String> {
-        let run: RunId = self.run_id.parse().map_err(|_| no_such_run(&self.run_id))?;
+        let run: RunId = self.run_id.parse()?;
         let choice = match (self.benchmark_id, &self.benchmark_name) {
             (Some(id), None) => BenchmarkChoice::Existing(benchmark_id(id)?),
             (None, Some(new)) => BenchmarkChoice::New(name("benchmark_name", new)?),
@@ -140,7 +139,7 @@ impl Tool for AddTask {
         Ok(TaskOut {
             id: kept.id,
             name,
-            run,
+            run: run.into(),
             criteria: criteria.as_str().to_string(),
             benchmark: kept.benchmark.into(),
         })

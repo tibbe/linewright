@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::runs::files::RunFiles;
-use crate::runs::{OutcomeName, Recorded, RunId, Runs, SessionEntry, State, Unended};
+use crate::runs::{Recorded, RunId, Runs, SessionEntry};
 use crate::transcript;
 use crate::trial::{self, OutputRefusal};
 
@@ -31,7 +31,7 @@ pub enum ExportError {
 /// When there is no run `id`, when `dir` holds anything or cannot be made,
 /// or when the run cannot be read or written.
 pub async fn run(runs: Option<&Runs>, id: &RunId, dir: &Path) -> Result<PathBuf, ExportError> {
-    let runs = runs.ok_or_else(|| ExportError::NoSuchRun(id.clone()))?;
+    let runs = runs.ok_or(ExportError::NoSuchRun(*id))?;
     snapshot(runs, id).await?.write(dir).await
 }
 
@@ -74,10 +74,7 @@ enum Held {
 
 /// Run `id` of `runs` as it is now.
 async fn snapshot(runs: &Runs, id: &RunId) -> Result<Snapshot, ExportError> {
-    let mut recorded = runs
-        .try_read_run(id)
-        .await?
-        .ok_or_else(|| ExportError::NoSuchRun(id.clone()))?;
+    let mut recorded = runs.get(*id).await?.ok_or(ExportError::NoSuchRun(*id))?;
     let work_dir = runs.database().work_dir().to_path_buf();
     let snapshot = tokio::task::spawn_blocking(move || {
         let sessions = std::mem::take(&mut recorded.sessions)
@@ -180,11 +177,12 @@ impl Snapshot {
             snapshot.copy_into(dir)?;
             recorded.sessions.push(SessionEntry {
                 dir: dir.join(&snapshot.in_output),
+                worker: snapshot.session.worker,
                 kept: snapshot.session.kept,
             });
         }
         RunFiles::new(dir).write(&recorded)?;
-        trial::write_outcome(dir, outcome(recorded.state))
+        trial::write_outcome(dir, recorded.outcome())
     }
 }
 
@@ -236,22 +234,13 @@ fn copy_file(from: &Path, to: &Path, len: Option<u64>) -> Result<()> {
     copying().with_context(|| format!("copying {} to {}", from.display(), to.display()))
 }
 
-/// The outcome of a run in `state`, as the output of a trial names it.
-fn outcome(state: State) -> OutcomeName {
-    match state {
-        State::Ended { ending, .. } => OutcomeName::Ended(ending),
-        State::InFlight => OutcomeName::Unended(Unended::InFlight),
-        State::Interrupted => OutcomeName::Unended(Unended::Interrupted),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
     use crate::database::Database;
-    use crate::testing::{keep_record, lock_of};
+    use crate::testing::keep_record;
     use crate::transcript::OUTPUT;
 
     /// The runs of a database made in `work_dir`.
@@ -273,12 +262,12 @@ mod tests {
         })
     }
 
-    /// Keeps the triage run 1/triage-1 in the database of `work_dir`, started
-    /// at 09:00 and, if `ending` is given, ended so at 09:01, its first session's
+    /// Keeps the triage run 1 in the database of `work_dir`, started at 09:00
+    /// and, if `outcome` is given, ended so at 09:01, working if not, its first session's
     /// directory, `sessions/1/triage-1` under `work_dir`, holding a brief, an
     /// attachment and a transcript of one line, and then the sessions in the
     /// directories `others`.
-    async fn triaging(work_dir: &Path, others: &[&str], ending: Option<&str>) {
+    async fn triaging(work_dir: &Path, others: &[&str], outcome: Option<&str>) {
         let session_dir = work_dir.join("sessions/1/triage-1");
         for (path, text) in [
             ("brief.md", "Triage #1.\n"),
@@ -290,35 +279,29 @@ mod tests {
                 .and_then(|()| std::fs::write(&path, text))
                 .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
         }
-        triage_recorded(work_dir, others, ending).await;
+        triage_recorded(work_dir, others, outcome).await;
     }
 
     /// Keeps the record of the run [`triaging`] keeps, with its sessions'
     /// directories as they are, in place of any record of it.
-    async fn triage_recorded(work_dir: &Path, others: &[&str], ending: Option<&str>) {
+    async fn triage_recorded(work_dir: &Path, others: &[&str], outcome: Option<&str>) {
         let sessions: Vec<serde_json::Value> = std::iter::once("sessions/1/triage-1")
             .chain(others.iter().copied())
             .map(session)
             .collect();
-        let end = ending.map(|ending| json!({"at": "2026-10-15T09:01:00Z", "ending": ending}));
         keep_record(
             work_dir,
             &json!({
+                "id": 1,
                 "item": 1,
                 "stage": "triage",
-                "n": 1,
                 "started_at": "2026-10-15T09:00:00Z",
-                "end": end,
+                "outcome": outcome.unwrap_or("working"),
+                "ended_at": outcome.map(|_| "2026-10-15T09:01:00Z"),
                 "sessions": sessions,
             }),
         )
         .await;
-    }
-
-    /// Holds the lock of the run 1/triage-1 of `work_dir`, as its process does
-    /// while it is in flight, until it is dropped.
-    fn in_flight(work_dir: &Path) -> std::fs::File {
-        lock_of(&work_dir.join("runs/items/1/triage-1.json"))
     }
 
     fn read(path: &Path) -> String {
@@ -332,7 +315,7 @@ mod tests {
         let dir = out.path().join("export");
         let runs = runs_in(work_dir.path()).await;
         triaging(work_dir.path(), &[], Some("done")).await;
-        let id: RunId = "1/triage-1".parse().unwrap();
+        let id: RunId = "1".parse().unwrap();
 
         run(Some(&runs), &id, &dir).await.unwrap();
 
@@ -342,9 +325,10 @@ mod tests {
         assert_eq!(read(&session.join(OUTPUT)), "{\"first\":1}\n");
         assert_eq!(read(&session.join("attachments/shot.png")), "PNG");
         let record: serde_json::Value =
-            serde_json::from_str(&read(&dir.join("runs/items/1/triage-1.json"))).unwrap();
+            serde_json::from_str(&read(&dir.join("runs/1.json"))).unwrap();
         assert_eq!(record["sessions"][0]["dir"], "sessions/1/triage-1");
-        assert_eq!(record["end"]["ending"], "done");
+        assert_eq!(record["outcome"], "done");
+        assert_eq!(record["stages"][0]["stage"], "triage");
     }
 
     #[test_log::test(tokio::test)]
@@ -354,9 +338,8 @@ mod tests {
         let dir = out.path().join("export");
         let runs = runs_in(work_dir.path()).await;
         triaging(work_dir.path(), &["sessions/1/triage-0"], None).await;
-        let _lock = in_flight(work_dir.path());
         let session = work_dir.path().join("sessions/1/triage-1");
-        let id: RunId = "1/triage-1".parse().unwrap();
+        let id: RunId = "1".parse().unwrap();
 
         let snapshot = snapshot(&runs, &id).await.unwrap();
         let mut transcript = std::fs::OpenOptions::new()
@@ -374,7 +357,7 @@ mod tests {
         .await;
         snapshot.write(&dir).await.unwrap();
 
-        assert_eq!(read(&dir.join("outcome")), "in-flight\n");
+        assert_eq!(read(&dir.join("outcome")), "working\n");
         let copied = dir.join("sessions/1/triage-1");
         assert_eq!(read(&copied.join(OUTPUT)), "{\"first\":1}\n");
         assert!(!copied.join("follow-up-1.md").exists());
@@ -382,10 +365,11 @@ mod tests {
         assert!(!copied.join("attachments/shot.png").exists());
         assert!(!dir.join("sessions/1/triage-2").exists());
         let record: serde_json::Value =
-            serde_json::from_str(&read(&dir.join("runs/items/1/triage-1.json"))).unwrap();
+            serde_json::from_str(&read(&dir.join("runs/1.json"))).unwrap();
         assert_eq!(record["sessions"].as_array().unwrap().len(), 2);
         assert!(!dir.join("sessions/1/triage-0").exists());
-        assert_eq!(record["end"], serde_json::Value::Null);
+        assert_eq!(record["outcome"], "working");
+        assert_eq!(record["ended_at"], serde_json::Value::Null);
     }
 
     #[test_log::test(tokio::test)]
@@ -394,7 +378,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let dir = out.path().join("export");
         let runs = runs_in(work_dir.path()).await;
-        let id: RunId = "1/triage-1".parse().unwrap();
+        let id: RunId = "1".parse().unwrap();
 
         let in_database = run(Some(&runs), &id, &dir).await;
         let without = run(None, &id, &dir).await;
@@ -417,8 +401,7 @@ mod tests {
         std::fs::write(dir.path().join("kept"), "").unwrap();
         let runs = runs_in(work_dir.path()).await;
         triaging(work_dir.path(), &[], None).await;
-        let _lock = in_flight(work_dir.path());
-        let id: RunId = "1/triage-1".parse().unwrap();
+        let id: RunId = "1".parse().unwrap();
 
         let refused = run(Some(&runs), &id, dir.path()).await;
 

@@ -8,7 +8,7 @@ use super::*;
 pub(super) const BOARD_TASKS: [i64; 2] = [1, 2];
 
 /// The pages of #1, `Ship gh`, with the implement benchmark `board`, 1,
-/// holding the tasks `columns`, 1, captured from `1/implement-1` and of two
+/// holding the tasks `columns`, 1, captured from `2` and of two
 /// lines of criteria, and `lanes`, 2, and the empty triage benchmark
 /// `triage-basics`, 2.
 pub(super) async fn with_benchmarks() -> Pages {
@@ -20,18 +20,11 @@ pub(super) async fn with_benchmarks() -> Pages {
         &work_dir,
         "board",
         "columns",
-        "1/implement-1",
+        "2",
         "Names the columns.\nAnd orders them.\n",
     )
     .await;
-    keep_task(
-        &work_dir,
-        "board",
-        "lanes",
-        "1/implement-2",
-        "Stacks them.\n",
-    )
-    .await;
+    keep_task(&work_dir, "board", "lanes", "3", "Stacks them.\n").await;
     pages
 }
 
@@ -484,7 +477,7 @@ async fn the_benchmark_pages_tables_each_show_their_rows_25_at_a_time_on_a_page_
                 &pages.path(""),
                 "board",
                 &format!("task-{n:02}"),
-                "1/implement-1",
+                "2",
                 "Does it.\n",
             )
             .await,
@@ -722,7 +715,7 @@ async fn the_benchmark_pages_tab_links_carry_its_pages_and_open_on_the_page_aske
                 &pages.path(""),
                 "board",
                 &format!("task-{n:02}"),
-                "1/implement-1",
+                "2",
                 "Does it.\n",
             )
             .await,
@@ -773,11 +766,7 @@ async fn every_write_from_another_site_is_refused_and_writes_nothing() {
         ("/benchmarks/1/edit", &[("name", "fresh")]),
         (
             "/benchmarks/1",
-            &[
-                ("run", "1/implement-1"),
-                ("name", "more"),
-                ("criteria", "Ships.\n"),
-            ],
+            &[("run", "2"), ("name", "more"), ("criteria", "Ships.\n")],
         ),
         ("/benchmarks/1/remove-task", &[("task", "1")]),
     ];
@@ -817,11 +806,7 @@ async fn a_benchmark_that_does_not_exist_answers_404() {
         &pages,
         "/benchmarks/9",
         &[SAME_ORIGIN],
-        &[
-            ("run", "1/implement-1"),
-            ("name", "more"),
-            ("criteria", "Ships.\n"),
-        ],
+        &[("run", "2"), ("name", "more"), ("criteria", "Ships.\n")],
     )
     .await;
     let (removal, _) = post(
@@ -844,7 +829,7 @@ async fn the_benchmark_page_shows_each_task_in_capture_order_with_the_first_line
         &pages.path(""),
         "board",
         "aisles",
-        "1/implement-1",
+        "2",
         "\n  Walks the aisles.\nSlowly.\n",
     )
     .await;
@@ -860,18 +845,14 @@ async fn the_benchmark_page_shows_each_task_in_capture_order_with_the_first_line
     assert_eq!(
         rows(&html, "#tasks"),
         [
-            ["columns Names the columns.", "1/implement-1", "View"],
-            ["lanes Stacks them.", "1/implement-2", "View"],
-            ["aisles Walks the aisles.", "1/implement-1", "View"],
+            ["columns Names the columns.", "2", "View"],
+            ["lanes Stacks them.", "3", "View"],
+            ["aisles Walks the aisles.", "2", "View"],
         ]
     );
     assert_eq!(
         hrefs(select(&html, "#tasks tbody td:nth-child(2) a")),
-        [
-            "/runs/1/implement-1",
-            "/runs/1/implement-2",
-            "/runs/1/implement-1"
-        ]
+        ["/runs/2", "/runs/3", "/runs/2"]
     );
 }
 
@@ -941,24 +922,24 @@ async fn removing_a_task_the_benchmark_does_not_hold_is_refused() {
     assert_eq!(tasks(&pages), ["1", "2"]);
 }
 
-/// Keeps #1's run `n` of `stage`, started at `started` and ended half an
+/// Keeps #1's run `id` of `stage`, started at `started` and ended half an
 /// hour later, and, given the default branch's `head`, the whole input it
 /// recorded.
-async fn record_run(pages: &Pages, stage: &str, n: u32, started: &str, head: Option<&str>) {
+async fn record_run(pages: &Pages, id: u64, stage: &str, started: &str, head: Option<&str>) {
     pages
         .record(&json!({
             "item": 1,
             "stage": stage,
-            "n": n,
+            "id": id,
             "started_at": started,
-            "end": {"at": "2026-10-13T11:30:00Z", "ending": "done"},
+            "ended_at": "2026-10-13T11:30:00Z", "outcome": "done",
             "sessions": [],
         }))
         .await;
     if let Some(head) = head {
         pages
             .input(
-                &format!("1/{stage}-{n}"),
+                &id.to_string(),
                 &json!({
                     "api_version": linewright_core::store::API_VERSION,
                     "start": started,
@@ -986,9 +967,9 @@ async fn committed(pages: &Pages) -> String {
 async fn with_runs() -> Pages {
     let pages = Box::pin(with_benchmarks()).await;
     let head = committed(&pages).await;
-    record_run(&pages, "design", 1, "2026-10-13T09:00:00Z", Some(&head)).await;
-    record_run(&pages, "implement", 1, "2026-10-13T10:00:00Z", None).await;
-    record_run(&pages, "implement", 2, "2026-10-13T11:00:00Z", Some(&head)).await;
+    record_run(&pages, 1, "design", "2026-10-13T09:00:00Z", Some(&head)).await;
+    record_run(&pages, 2, "implement", "2026-10-13T10:00:00Z", None).await;
+    record_run(&pages, 3, "implement", "2026-10-13T11:00:00Z", Some(&head)).await;
     pages
 }
 
@@ -1042,7 +1023,7 @@ async fn new_opens_the_new_task_dialog_offering_the_runs_of_the_benchmarks_stage
         .into_iter()
         .map(|option| option.attr("value"))
         .collect();
-    assert_eq!(runs, [Some("1/implement-2")]);
+    assert_eq!(runs, [Some("3")]);
     let fragment = Html::parse_fragment(&form.inner_html());
     assert_eq!(
         new_task_form(&fragment),
@@ -1089,7 +1070,7 @@ async fn adding_a_task_answers_the_form_as_it_starts_closing_the_dialog_and_the_
         "/benchmarks/1",
         &[SAME_ORIGIN],
         &[
-            ("run", "1/implement-2"),
+            ("run", "3"),
             ("name", "gadgets"),
             ("criteria", "Ships gh.\n"),
         ],
@@ -1147,7 +1128,7 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
     let cases = [
         Case {
             refused: vec![("name", "A task named columns already exists in board.")],
-            ..sent("1/implement-2", "columns", "Ships gh.\n")
+            ..sent("3", "columns", "Ships gh.\n")
         },
         Case {
             refused: vec![
@@ -1158,13 +1139,13 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
             ..sent("", " ", "")
         },
         Case {
-            whole: Some("Run 1/design-1 is of design, and board holds tasks of implement."),
-            ..sent("1/design-1", "gadgets", "Ships gh.\n")
+            whole: Some("Run 1 is of design, and board holds tasks of implement."),
+            ..sent("1", "gadgets", "Ships gh.\n")
         },
         Case {
             status: 404,
-            whole: Some("No such run 1/implement-9."),
-            ..sent("1/implement-9", "gadgets", "Ships gh.\n")
+            whole: Some("No such run 9."),
+            ..sent("9", "gadgets", "Ships gh.\n")
         },
     ];
 
@@ -1211,7 +1192,7 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
         "/benchmarks/1",
         &[CROSS_SITE],
         &[
-            ("run", "1/implement-2"),
+            ("run", "3"),
             ("name", "gadgets"),
             ("criteria", "Ships gh.\n"),
         ],
@@ -1234,14 +1215,14 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
 #[test_log::test(tokio::test)]
 async fn a_task_of_a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
     let pages = with_runs().await;
-    record_run(&pages, "rework", 1, "2026-10-13T11:20:00Z", None).await;
+    record_run(&pages, 5, "rework", "2026-10-13T11:20:00Z", None).await;
 
-    let (status, form) = add(&pages, "1/rework-1", "Ships gh.\n").await;
+    let (status, form) = add(&pages, "5", "Ships gh.\n").await;
 
     assert_eq!(status, 422);
     let (refused, whole) = placed(&form);
     assert_eq!(refused, []);
-    assert!(whole.is_some_and(|whole| whole.contains("1/rework-1")));
+    assert!(whole.is_some_and(|whole| whole.contains('5')));
     assert_eq!(tasks(&pages), ["1", "2"]);
 }
 
@@ -1256,7 +1237,7 @@ async fn a_task_in_a_benchmark_that_no_longer_exists_is_refused_above_the_button
         "/benchmarks/gone",
         &[SAME_ORIGIN],
         &[
-            ("run", "1/implement-2"),
+            ("run", "3"),
             ("name", "gadgets"),
             ("criteria", "Ships gh.\n"),
         ],
@@ -1278,14 +1259,14 @@ async fn a_failed_task_says_why_above_the_buttons() {
     let missing = "0123456789abcdef0123456789abcdef01234567";
     record_run(
         &pages,
+        4,
         "implement",
-        3,
         "2026-10-13T11:10:00Z",
         Some(missing),
     )
     .await;
 
-    let (status, form) = add(&pages, "1/implement-3", "Ships gh.\n").await;
+    let (status, form) = add(&pages, "4", "Ships gh.\n").await;
 
     assert_eq!(status, 500);
     let (refused, whole) = placed(&form);
@@ -1312,11 +1293,11 @@ async fn add(pages: &Pages, run: &str, criteria: &str) -> (u16, Html) {
 async fn a_task_of_a_run_that_recorded_no_input_is_refused_saying_so() {
     let pages = with_runs().await;
 
-    let (status, form) = add(&pages, "1/implement-1", "Ships gh.\n").await;
+    let (status, form) = add(&pages, "2", "Ships gh.\n").await;
 
     assert_eq!(
         (status, new_task_form(&form).1),
-        (422, Some("Run 1/implement-1 recorded no input.".into()))
+        (422, Some("Run 2 recorded no input.".into()))
     );
     assert_eq!(tasks(&pages), ["1", "2"]);
 }
@@ -1325,10 +1306,10 @@ async fn a_task_of_a_run_that_recorded_no_input_is_refused_saying_so() {
 async fn a_task_of_a_run_whose_record_lacks_a_part_is_refused_naming_it() {
     let pages = with_runs().await;
     let head = committed(&pages).await;
-    record_run(&pages, "implement", 3, "2026-10-13T11:10:00Z", None).await;
+    record_run(&pages, 4, "implement", "2026-10-13T11:10:00Z", None).await;
     pages
         .input(
-            "1/implement-3",
+            "4",
             &json!({
                 "api_version": linewright_core::store::API_VERSION,
                 "start": "2026-10-13T11:10:00Z",
@@ -1338,14 +1319,11 @@ async fn a_task_of_a_run_whose_record_lacks_a_part_is_refused_naming_it() {
         )
         .await;
 
-    let (status, form) = add(&pages, "1/implement-3", "Ships gh.\n").await;
+    let (status, form) = add(&pages, "4", "Ships gh.\n").await;
 
     assert_eq!(
         (status, new_task_form(&form).1),
-        (
-            422,
-            Some("The record of run 1/implement-3 lacks properties.".into())
-        )
+        (422, Some("The record of run 4 lacks properties.".into()))
     );
     assert_eq!(tasks(&pages), ["1", "2"]);
 }
@@ -1356,7 +1334,7 @@ async fn before_the_first_poll_add_task_is_offered_and_a_task_refused() {
     pages.served.send_replace(None);
 
     let html = pages.page("/benchmarks/1").await;
-    let (status, form) = add(&pages, "1/implement-2", "Ships gh.\n").await;
+    let (status, form) = add(&pages, "3", "Ships gh.\n").await;
 
     let add = select(&html, "dialog#new-task button[type=submit]");
     assert!(add[0].attr("disabled").is_none(), "{}", add[0].html());
@@ -1405,14 +1383,14 @@ async fn the_benchmark_pages_stream_sends_the_runs_to_capture_as_they_change() {
     events.recv().await.unwrap();
     let head = committed(&pages).await;
 
-    record_run(&pages, "implement", 3, "2026-10-13T12:00:00Z", Some(&head)).await;
+    record_run(&pages, 4, "implement", "2026-10-13T12:00:00Z", Some(&head)).await;
 
     let runs = next_region(&mut events, "new-task-run").await;
     let offered: Vec<Option<&str>> = select(&runs, "select[name=run] option")
         .into_iter()
         .map(|option| option.attr("value"))
         .collect();
-    assert_eq!(offered, [Some("1/implement-3"), Some("1/implement-2")]);
+    assert_eq!(offered, [Some("4"), Some("3")]);
 }
 
 /// The region `id` of the next event of `events` that sends it.
@@ -1453,13 +1431,13 @@ async fn the_benchmark_pages_stream_offers_new_benchmark_run_once_it_has_a_task_
     );
 
     let head = committed(&pages).await;
-    record_run(&pages, "triage", 1, "2026-10-13T09:00:00Z", Some(&head)).await;
+    record_run(&pages, 6, "triage", "2026-10-13T09:00:00Z", Some(&head)).await;
     let ready = next_region(&mut events, "new-task-ready").await;
     keep_task(
         &pages.path(""),
         "triage-basics",
         "sorts",
-        "1/triage-1",
+        "6",
         "Sorts it.\n",
     )
     .await;
@@ -1485,7 +1463,7 @@ async fn the_benchmark_pages_stream_offers_new_benchmark_run_once_it_has_a_task_
 #[test_log::test(tokio::test)]
 async fn a_task_whose_criteria_do_not_read_says_so_in_secondary_text_after_faileds_icon() {
     let pages = with_benchmarks().await;
-    keep_task(&pages.path(""), "board", "blank", "1/implement-1", "  \n").await;
+    keep_task(&pages.path(""), "board", "blank", "2", "  \n").await;
 
     let html = pages.page("/benchmarks/1").await;
 
@@ -1540,7 +1518,7 @@ async fn a_name_holding_markup_shows_as_text_on_every_screen_and_names_no_id() {
     const CONFIGURATION: &str = "<script>numbat()</script>";
     let pages = with_benchmark_run().await;
     let head = committed(&pages).await;
-    record_run(&pages, "implement", 2, "2026-10-13T11:00:00Z", Some(&head)).await;
+    record_run(&pages, 3, "implement", "2026-10-13T11:00:00Z", Some(&head)).await;
     let pool = back_door(&pages.path("")).await;
     for (update, name) in [
         ("UPDATE benchmarks SET name = ? WHERE id = 1", BENCHMARK),
@@ -1561,7 +1539,7 @@ async fn a_name_holding_markup_shows_as_text_on_every_screen_and_names_no_id() {
         ("/tasks/1", &[BENCHMARK, TASK][..]),
         ("/benchmark-runs/1", &[BENCHMARK, TASK, CONFIGURATION][..]),
         ("/benchmark-runs/1/1/1/1/run", &[BENCHMARK, TASK][..]),
-        ("/runs/1/implement-2", &[BENCHMARK][..]),
+        ("/runs/3", &[BENCHMARK][..]),
     ] {
         let (status, body) = pages.get(path).await;
         assert_eq!(status, 200, "{path}: {body}");

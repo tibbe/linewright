@@ -73,7 +73,7 @@ async fn the_item_page_of_no_item_is_no_such_thing() {
 async fn the_item_page_shows_the_latest_ten_runs_and_links_to_all_of_them_on_the_runs_page() {
     let pages = with_the_thing(view()).await;
     for n in 1..=12 {
-        record_interrupted(&pages, 1, n, &format!("2026-10-01T{:02}:00:00Z", n - 1)).await;
+        record_unended(&pages, n, 1, &format!("2026-10-01T{:02}:00:00Z", n - 1)).await;
     }
 
     let html = pages.page("/items/1").await;
@@ -83,15 +83,15 @@ async fn the_item_page_shows_the_latest_ten_runs_and_links_to_all_of_them_on_the
     assert_eq!(
         shown[0],
         [
-            "interrupted",
-            "1/triage-12",
+            "cancelled",
+            "12",
             "triage",
             "2026-10-01 11:00:00 UTC",
             "",
             "View"
         ]
     );
-    assert_eq!(shown[9][1], "1/triage-3");
+    assert_eq!(shown[9][1], "3");
     assert_eq!(shown[10], ["left out: 2 earlier runs; show them all"]);
     let last = select(&html, "#runs tbody tr:last-child > td");
     assert_eq!(last[0].attr("colspan"), Some("6"));
@@ -109,8 +109,8 @@ async fn the_item_page_shows_the_latest_ten_runs_and_links_to_all_of_them_on_the
         views(&html, "#runs")[0],
         (
             "View".to_string(),
-            "View run 1/triage-12".to_string(),
-            "/runs/1/triage-12".to_string()
+            "View run 12".to_string(),
+            "/runs/12".to_string()
         )
     );
     assert_eq!(
@@ -155,7 +155,7 @@ async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_th
         .map(|(_, html)| text(select(&html, "#runs")[0]));
     assert_eq!(none.as_deref(), Some("No runs"));
 
-    record_interrupted(&pages, closed.0, 1, "2026-10-01T11:00:00Z").await;
+    record_unended(&pages, 1, closed.0, "2026-10-01T11:00:00Z").await;
     let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
@@ -169,8 +169,8 @@ async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_th
     assert_eq!(
         runs,
         [[
-            "interrupted",
-            &format!("{}/triage-1", closed.0),
+            "cancelled",
+            "1",
             "triage",
             "2026-10-01 11:00:00 UTC",
             "",
@@ -236,9 +236,9 @@ async fn the_item_page_lists_an_earlier_run_as_it_ended() {
         .record(&json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-01T12:00:00Z",
-            "end": {"at": "2026-10-01T12:01:00Z", "ending": "done"},
+            "ended_at": "2026-10-01T12:01:00Z", "outcome": "done",
             "sessions": [],
         }))
         .await;
@@ -249,7 +249,7 @@ async fn the_item_page_lists_an_earlier_run_as_it_ended() {
         runs_shown(&html),
         [[
             "done",
-            "1/triage-1",
+            "1",
             "triage",
             "2026-10-01 12:00:00 UTC",
             "1m",

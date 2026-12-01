@@ -269,12 +269,10 @@ async fn with_an_issue() -> World {
 /// directory.
 const SESSION: &str = "sessions/issue-1/20261013T100907Z-triage";
 
-/// #1's triage run under way in another process, as a release that ran
-/// stages left one: its record with no end, its lock held, and its
-/// session's transcript written as the agent produces it.
+/// #1's triage run under way in another process: its record working, and
+/// its session's transcript written as the agent produces it.
 struct RunUnderWay {
     work_dir: std::path::PathBuf,
-    lock: std::fs::File,
 }
 
 impl RunUnderWay {
@@ -286,9 +284,9 @@ impl RunUnderWay {
             &serde_json::json!({
                 "item": 1,
                 "stage": "triage",
-                "n": 1,
+                "id": 1,
                 "started_at": "2026-10-13T10:09:07Z",
-                "end": null,
+                "outcome": "working",
                 "sessions": [SESSION],
             }),
         )
@@ -310,11 +308,7 @@ impl RunUnderWay {
             ),
         )
         .unwrap();
-        let locks = work_dir.join("locks/runs/items/1");
-        std::fs::create_dir_all(&locks).unwrap();
-        let lock = std::fs::File::create(locks.join("triage-1.lock")).unwrap();
-        lock.try_lock().unwrap();
-        RunUnderWay { work_dir, lock }
+        RunUnderWay { work_dir }
     }
 
     /// The agent writes `output` to the session's transcript.
@@ -339,14 +333,12 @@ impl RunUnderWay {
         ));
         let pool = back_door(&self.work_dir).await;
         sqlx::query(
-            "UPDATE runs SET ended_at = '2026-10-13T10:12:08Z', ending = 'done' \
-             WHERE item = 1 AND stage = 'triage' AND n = 1",
+            "UPDATE runs SET ended_at = '2026-10-13T10:12:08Z', outcome = 'done' WHERE id = 1",
         )
         .execute(&pool)
         .await
         .unwrap();
         pool.close().await;
-        drop(self.lock);
     }
 }
 
@@ -531,7 +523,9 @@ async fn runs_gives_the_same_answer_with_serve_running_and_without() {
     let world = with_an_issue().await;
     world
         .run_recorded(
-            "1/triage-1",
+            1,
+            linewright_core::domain::Number(1),
+            "triage",
             &[linewright_core::domain::Number(1)],
             &["main"],
         )
@@ -565,25 +559,23 @@ async fn runs_gives_the_same_answer_with_serve_running_and_without() {
         assert_eq!(from_serve.stdout, from_records.stdout);
     }
     assert!(
-        read[0]
-            .stdout
-            .starts_with("1/triage-1: done — #1 triage, started "),
+        read[0].stdout.starts_with("1: done — #1 triage, started "),
         "{}",
         read[0].stdout
     );
 }
 
 #[test_log::test(tokio::test)]
-async fn a_run_whose_serve_died_is_listed_as_interrupted() {
+async fn a_run_whose_serve_died_is_listed_as_working_still() {
     let world = with_an_issue().await;
     keep_record(
         &world.work_dir,
         &serde_json::json!({
             "item": 1,
             "stage": "triage",
-            "n": 1,
+            "id": 1,
             "started_at": "2026-10-01T12:00:00Z",
-            "end": null,
+            "outcome": "working",
             "sessions": [],
         }),
     )
@@ -606,11 +598,10 @@ async fn a_run_whose_serve_died_is_listed_as_interrupted() {
     let output = lw(runtime_dir.path(), &args).await;
     let line = output.stdout.lines().next().unwrap_or_default();
     assert!(
-        line.starts_with("1/triage-1: interrupted — #1 triage, started 2026-10-01 12:00:"),
+        line.starts_with("1: working — #1 triage, started 2026-10-01 12:00:00 UTC, ran "),
         "{}",
         output.stdout
     );
-    assert!(line.ends_with(" UTC"), "no duration: {line}");
 }
 
 #[test_log::test(tokio::test)]
@@ -653,8 +644,8 @@ async fn logs_gives_the_same_answer_with_serve_running_and_without() {
     let ways: [&[&str]; 4] = [
         &["logs", "1"],
         &["logs", "1", "--verbose"],
-        &["logs", "--run", "1/triage-1", "--json"],
-        &["logs", "1", "--run", "1/triage-2"],
+        &["logs", "--run", "1", "--json"],
+        &["logs", "1", "--run", "2"],
     ];
     let commands: Vec<Vec<&str>> = ways
         .iter()
@@ -685,15 +676,15 @@ async fn logs_gives_the_same_answer_with_serve_running_and_without() {
     }
     assert_eq!(served[0].code, Some(0), "{}", served[0].stderr);
     assert!(
-        served[0].stdout.starts_with(
-            "run: 1/triage-1\nsession 1: started 2026-10-13 10:09:07 UTC\n 0:00  clone → 0s\n"
-        ),
+        served[0]
+            .stdout
+            .starts_with("run: 1\nsession 1: started 2026-10-13 10:09:07 UTC\n 0:00  clone → 0s\n"),
         "{}",
         served[0].stdout
     );
     assert_eq!(served[3].code, Some(4), "{}", served[3].stderr);
     assert!(
-        served[3].stderr.contains("there is no run 1/triage-2"),
+        served[3].stderr.contains("there is no run 2"),
         "{}",
         served[3].stderr
     );
@@ -817,7 +808,7 @@ async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_pr
 
     assert_eq!(
         so_far,
-        "run: 1/triage-1\n\
+        "run: 1\n\
          session 1: started 2026-10-13 10:09:07 UTC\n \
          0:00  clone → 0s\n \
          0:04  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit 0, 19 lines\n"
@@ -952,22 +943,22 @@ async fn the_api_streams_a_transcript_as_events_that_a_reader_resumes_by_event_i
         first,
         [
             event(
-                Some("1/triage-1:1.0.1"),
+                Some("1:1.0.1"),
                 "line",
-                r#"{"type":"run","run":"1/triage-1","sessions":1}"#
+                r#"{"type":"run","run":1,"sessions":1}"#
             ),
             event(
-                Some("1/triage-1:1.0.2"),
+                Some("1:1.0.2"),
                 "line",
                 r#"{"type":"session","session":1,"started_at":"2026-10-13T10:09:07Z"}"#
             ),
         ]
     );
-    assert_eq!(resumed[0].id.as_deref(), Some("1/triage-1:1.1.1"));
+    assert_eq!(resumed[0].id.as_deref(), Some("1:1.1.1"));
     assert_eq!([&first[..], &resumed[..]].concat(), whole);
     let (end, lines) = whole.split_last().unwrap();
     assert_eq!(lines.len(), 23);
-    assert_eq!(*end, event(None, "end", r#"{"run":"1/triage-1"}"#));
+    assert_eq!(*end, event(None, "end", r#"{"run":1}"#));
     answering.stop().await;
 }
 
@@ -1162,10 +1153,7 @@ async fn logs_follow_says_why_and_exits_1_when_serve_cannot_follow_the_run() {
     let (code, _, stderr) = follow.exits().await;
 
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("reading the record of 1/triage-1"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("reading the record of 1"), "{stderr}");
     agent.ends().await;
     answering.stop().await;
 }

@@ -1,182 +1,517 @@
+//! Linewright's record of its runs: each run by its number, what started
+//! it, the stages it went through, the journal of its actions, each worker's
+//! session, the files it started from and how it ended; and beside the runs,
+//! the events that wait and each schedule's last time.
+
 pub mod files;
 mod rows;
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
-use std::fs::{File, TryLockError};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::cost::{RunCost, SessionCost, SessionSpend};
+use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
-use crate::domain::{ItemKind, Number, Repo, Timestamp};
+use crate::domain::{Number, Repo, Timestamp};
 use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
-use crate::stage::AutomationName;
-use crate::stage::WorkKind;
 use crate::status::Paint;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
-use crate::workflow_run::AttemptId;
-use files::RunFiles;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum RunOf {
-    Work {
-        item: Number,
-        stage: WorkKind,
-    },
-    Automation {
-        /// Read also from `workflow`, its key in records written before
-        /// automations were renamed.
-        #[serde(alias = "workflow")]
-        automation: AutomationName,
-    },
-}
+/// A run's ID: a number that Linewright gives the run as it starts, from 1,
+/// which never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RunId(u64);
 
-impl RunOf {
-    pub fn item(&self) -> Option<Number> {
-        match self {
-            RunOf::Work { item, .. } => Some(*item),
-            RunOf::Automation { .. } => None,
-        }
+impl RunId {
+    /// The run ID `n`, `None` for 0, which no run has.
+    pub fn new(n: u64) -> Option<RunId> {
+        (n > 0).then_some(RunId(n))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+
+    /// As the database keeps it.
+    fn row(self) -> Result<i64> {
+        i64::try_from(self.0).with_context(|| format!("the run {self} is beyond the database"))
+    }
+
+    fn of_row(id: i64) -> Result<RunId> {
+        u64::try_from(id)
+            .ok()
+            .and_then(RunId::new)
+            .with_context(|| format!("{id} is not a run ID"))
     }
 }
 
-/// How an automation's run started: on its schedule, by hand, or by the
-/// attempt of a workflow run. Not part of which run it is, so kept off
-/// [`RunOf`] and [`RunId`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum StartedBy {
-    Schedule,
-    Hand,
-    WorkflowRun(AttemptId),
-}
-
-/// A run's ID with, of an automation's run, how it started; an item's run
-/// says nothing of it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(into = "StartedFields", try_from = "StartedFields")]
-pub struct Started {
-    id: RunId,
-    by: Option<StartedBy>,
-}
-
-impl Started {
-    /// An automation's run that says nothing of how it started, as those from
-    /// before runs did, reads as scheduled: runs by hand from then cannot be
-    /// told apart.
-    pub fn new(id: RunId, by: Option<StartedBy>) -> Result<Started, String> {
-        let by = match (&id.of, by) {
-            (RunOf::Work { .. }, None) => None,
-            (RunOf::Work { .. }, Some(_)) => {
-                return Err(format!(
-                    "the run {id} is an item's, which does not say how it started"
-                ));
-            }
-            (RunOf::Automation { .. }, by) => Some(by.unwrap_or(StartedBy::Schedule)),
-        };
-        Ok(Started { id, by })
-    }
-
-    pub fn id(&self) -> &RunId {
-        &self.id
-    }
-
-    /// `Some` for an automation's run, `None` for an item's.
-    pub fn by(&self) -> Option<StartedBy> {
-        self.by
-    }
-
-    pub fn by_hand(&self) -> bool {
-        self.by == Some(StartedBy::Hand)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct StartedFields {
-    run: RunId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    started_by: Option<StartedBy>,
-}
-
-impl From<Started> for StartedFields {
-    fn from(started: Started) -> StartedFields {
-        StartedFields {
-            run: started.id,
-            started_by: started.by,
-        }
-    }
-}
-
-impl TryFrom<StartedFields> for Started {
-    type Error = String;
-
-    fn try_from(fields: StartedFields) -> Result<Started, String> {
-        Started::new(fields.run, fields.started_by)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, schemars::JsonSchema)]
-#[schemars(with = "String")]
-pub struct RunId {
-    pub of: RunOf,
-    pub n: u32,
-}
-
+/// Only digits, as `Display` writes them: not 0, and with no leading 0;
+/// `"X" is not a run ID` otherwise.
 impl std::str::FromStr for RunId {
     type Err = String;
 
     fn from_str(id: &str) -> Result<RunId, String> {
-        let not_one = || format!("{id:?} is not a run ID");
-        let (head, tail) = id.rsplit_once('/').ok_or_else(not_one)?;
-        let (of, n) = match tail.rsplit_once('-') {
-            Some((stage, n)) => {
-                let item = head.parse().map(Number).map_err(|_| not_one())?;
-                let stage = stage.parse()?;
-                (RunOf::Work { item, stage }, n)
-            }
-            None => {
-                let automation = head.parse()?;
-                (RunOf::Automation { automation }, tail)
-            }
-        };
-        let n = n.parse().map_err(|_| not_one())?;
-        Ok(RunId { of, n })
+        let not_one = || not_a_run_id(id);
+        if id.starts_with('0') || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(not_one());
+        }
+        id.parse().ok().and_then(RunId::new).ok_or_else(not_one)
     }
 }
 
-impl Serialize for RunId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for RunId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<RunId, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(serde::de::Error::custom)
-    }
+/// Why `value` is refused as a run ID, the value as it was given.
+pub fn not_a_run_id(value: impl fmt::Display) -> String {
+    format!("\"{value}\" is not a run ID")
 }
 
 impl fmt::Display for RunId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.of {
-            RunOf::Work { item, stage } => write!(f, "{}/{}-{}", item.0, stage.name(), self.n),
-            RunOf::Automation { automation } => write!(f, "{automation}/{}", self.n),
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A number in JSON.
+impl Serialize for RunId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.0)
+    }
+}
+
+/// From a number, or from its text, such as a query string gives it.
+impl<'de> Deserialize<'de> for RunId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<RunId, D::Error> {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = RunId;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a run ID, a number from 1")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<RunId, E> {
+                RunId::new(n).ok_or_else(|| E::custom(not_a_run_id(n)))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, n: i64) -> Result<RunId, E> {
+                u64::try_from(n)
+                    .ok()
+                    .and_then(RunId::new)
+                    .ok_or_else(|| E::custom(not_a_run_id(n)))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, id: &str) -> Result<RunId, E> {
+                id.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl schemars::JsonSchema for RunId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RunId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A run ID: a number from 1.",
+            "type": "integer",
+            "minimum": 1,
+        })
+    }
+}
+
+/// How a run ended, or that it is in flight: working, or at a wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    Done,
+    Failed,
+    Cancelled,
+    Working,
+    Waiting,
+}
+
+impl Outcome {
+    pub const ALL: [Outcome; 5] = [
+        Outcome::Done,
+        Outcome::Failed,
+        Outcome::Cancelled,
+        Outcome::Working,
+        Outcome::Waiting,
+    ];
+
+    /// Its name, as in JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            Outcome::Done => "done",
+            Outcome::Failed => "failed",
+            Outcome::Cancelled => "cancelled",
+            Outcome::Working => "working",
+            Outcome::Waiting => "waiting",
+        }
+    }
+
+    /// The status it shows as.
+    pub fn status(self) -> Status {
+        match self {
+            Outcome::Done => Status::Done,
+            Outcome::Failed => Status::Failed,
+            Outcome::Cancelled => Status::Cancelled,
+            Outcome::Working => Status::InFlight,
+            Outcome::Waiting => Status::Paused,
+        }
+    }
+
+    /// Whether the run has not ended.
+    pub fn in_flight(self) -> bool {
+        matches!(self, Outcome::Working | Outcome::Waiting)
+    }
+
+    fn parse(name: &str) -> Result<Outcome> {
+        Outcome::ALL
+            .into_iter()
+            .find(|outcome| outcome.name() == name)
+            .with_context(|| format!("{name:?} is not a run's outcome"))
+    }
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The reason of each run that an earlier release kept as handed back or
+/// failed, which this release keeps as failed and discarded.
+pub const ENDED_BEFORE_RESUMING: &str = "it ended before runs could be resumed";
+
+/// Where a run stands: in flight, working or at a wait, or how it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Working,
+    Waiting,
+    Done {
+        at: Timestamp,
+    },
+    /// `at` is `None` for a run an earlier release kept that never ended.
+    Cancelled {
+        at: Option<Timestamp>,
+    },
+    Failed {
+        at: Timestamp,
+        reason: String,
+        discarded: bool,
+    },
+}
+
+impl State {
+    /// The state that a record's outcome, end, reason and whether it was
+    /// discarded make, or why they make none.
+    ///
+    /// # Errors
+    ///
+    /// When they do not go together, such as a reason for a run that did
+    /// not fail.
+    pub fn of_parts(
+        outcome: Outcome,
+        ended_at: Option<Timestamp>,
+        reason: Option<String>,
+        discarded: bool,
+    ) -> Result<State> {
+        let state = match (outcome, ended_at, reason, discarded) {
+            (Outcome::Working, None, None, false) => State::Working,
+            (Outcome::Waiting, None, None, false) => State::Waiting,
+            (Outcome::Done, Some(at), None, false) => State::Done { at },
+            (Outcome::Cancelled, at, None, false) => State::Cancelled { at },
+            (Outcome::Failed, Some(at), Some(reason), discarded) => State::Failed {
+                at,
+                reason,
+                discarded,
+            },
+            (outcome, ..) => {
+                anyhow::bail!("a {outcome} run's end, reason and discarding do not go together")
+            }
+        };
+        Ok(state)
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        match self {
+            State::Working => Outcome::Working,
+            State::Waiting => Outcome::Waiting,
+            State::Done { .. } => Outcome::Done,
+            State::Cancelled { .. } => Outcome::Cancelled,
+            State::Failed { .. } => Outcome::Failed,
+        }
+    }
+
+    /// When the run ended; `None` in flight, and for a run that ended at no
+    /// known time.
+    pub fn ended_at(&self) -> Option<Timestamp> {
+        match self {
+            State::Working | State::Waiting => None,
+            State::Done { at } | State::Failed { at, .. } => Some(*at),
+            State::Cancelled { at } => *at,
+        }
+    }
+
+    /// Why the run failed.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            State::Failed { reason, .. } => Some(reason),
+            State::Working | State::Waiting | State::Done { .. } | State::Cancelled { .. } => None,
+        }
+    }
+
+    /// Whether the failed run was discarded.
+    pub fn discarded(&self) -> bool {
+        matches!(
+            self,
+            State::Failed {
+                discarded: true,
+                ..
+            }
+        )
+    }
+}
+
+/// What started a run: the event, or the time of a schedule, as its JSON
+/// gives it, and the entry of the pipeline's `on` that it fitted, from 1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StartedBy {
+    pub event: serde_json::Value,
+    pub entry: NonZeroU32,
+}
+
+impl StartedBy {
+    /// The event's name, such as `workitem.labeled` or `schedule`, as its
+    /// JSON gives it.
+    pub fn event_name(&self) -> Option<&str> {
+        self.event["event"].as_str()
+    }
+}
+
+/// The files a run started from, as the database keeps them once for every
+/// run that started from the same: by their paths under `.linewright/`.
+pub type Files = BTreeMap<String, String>;
+
+/// Where the database keeps the files of a run.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(transparent)]
+pub struct FilesId(i64);
+
+/// What a run begins with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Begin {
+    pub started_by: StartedBy,
+    pub item: Option<Number>,
+    pub pull: Option<Number>,
+    pub branch: Option<String>,
+    pub files: FilesId,
+    pub at: Timestamp,
+}
+
+/// Where a run in flight is: the stage, its round, and whether it waits
+/// there or works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Position {
+    pub stage: String,
+    /// From 1; 1 outside a loop.
+    pub round: NonZeroU32,
+    pub waiting: bool,
+}
+
+/// One time that a run came to a stage, by its place among them, from 1.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(transparent)]
+pub struct Visit(NonZeroU32);
+
+impl Visit {
+    pub fn new(n: u32) -> Option<Visit> {
+        NonZeroU32::new(n).map(Visit)
+    }
+
+    pub fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+/// An issue or a pull request that the actions of a stage made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Output {
+    Issue(u64),
+    PullRequest(u64),
+}
+
+impl Output {
+    pub fn number(self) -> Number {
+        match self {
+            Output::Issue(n) | Output::PullRequest(n) => Number(n),
         }
     }
 }
 
+/// A stage that a run came to, as the record keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StageVisit {
+    pub stage: String,
+    pub round: NonZeroU32,
+    /// Whether the stage is a wait.
+    pub wait: bool,
+    /// The stage's outcome, by its name in the pipeline; `None` until it
+    /// ends, and for the stage of a run an earlier release kept.
+    pub outcome: Option<String>,
+    /// What the actions of its outcome made, in order.
+    pub outputs: Vec<Output>,
+    pub started_at: Timestamp,
+    pub ended_at: Option<Timestamp>,
+    /// What its turns cost; `None` where the harness gave no figures.
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    pub cost: Option<Figures>,
+}
+
+/// An action of a run: the action of `do` at `action`, from 0, after the
+/// outcome of `visit`, or after the entry of `on` where `visit` is `None`,
+/// for the entry at `entry`, from 0, of the list that it reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ActionKey {
+    pub run: RunId,
+    pub visit: Option<Visit>,
+    pub action: u32,
+    pub entry: u32,
+}
+
+/// An action as the journal keeps it: what it was to write, as it began, and
+/// what it wrote, once it was done.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Journalled {
+    pub key: ActionKey,
+    pub intent: serde_json::Value,
+    pub begun_at: Timestamp,
+    /// `None` while it is in doubt: begun, and not known to be done.
+    pub written: Option<(serde_json::Value, Timestamp)>,
+}
+
+/// A worker's session in a run, as the record keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkerSession {
+    pub worker: String,
+    /// The harness's own ID of the session, which resumes it.
+    pub harness: String,
+    /// Where its record is.
+    pub record: PathBuf,
+    /// The time that its timeout has counted across its stages.
+    pub counted: Duration,
+    /// What it ran with, and where each setting came from.
+    pub ran: Ran,
+    pub cost: Option<SessionCost>,
+}
+
+/// A run in flight, as the record has it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InFlight {
+    pub id: RunId,
+    pub started_by: Option<StartedBy>,
+    pub item: Option<Number>,
+    pub pull: Option<Number>,
+    pub branch: Option<String>,
+    pub files: Option<FilesId>,
+    /// Its stage, the time it came to it, and the stage's visit; `None`
+    /// before its first.
+    pub at: Option<(Visit, Position, Timestamp)>,
+}
+
+impl InFlight {
+    /// `run`, which is in flight, as the runs in flight give it.
+    fn of(run: Recorded) -> Result<InFlight> {
+        let visits = u32::try_from(run.stages.len()).context("a run came to too many stages")?;
+        let at = match (run.stages.last(), Visit::new(visits)) {
+            (Some(last), Some(visit)) => Some((
+                visit,
+                Position {
+                    stage: last.stage.clone(),
+                    round: last.round,
+                    waiting: last.wait,
+                },
+                last.started_at,
+            )),
+            _ => None,
+        };
+        Ok(InFlight {
+            id: run.id,
+            started_by: run.started_by,
+            item: run.item,
+            pull: run.pull,
+            branch: run.branch,
+            files: run.files,
+            at,
+        })
+    }
+}
+
+/// Where the record keeps an event that waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WaitingEventId(i64);
+
+/// An event that waits to be handled, as the record keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaitingEvent {
+    pub id: WaitingEventId,
+    pub item: Option<Number>,
+    pub at: Timestamp,
+    pub event: serde_json::Value,
+}
+
+/// Why a failed run cannot be resumed or discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotFailed {
+    #[error("there is no such run")]
+    NoSuchRun,
+    #[error("the run is not failed")]
+    NotFailed,
+    #[error("the run was discarded")]
+    Discarded,
+}
+
+/// How a trial's run ended, as benchmark runs keep it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Ending {
@@ -186,6 +521,60 @@ pub enum Ending {
     #[serde(alias = "usage-limit")]
     Cancelled,
     Failed,
+}
+
+/// The outcome of a trial's run, as benchmark runs keep it, by its name in
+/// JSON: the outcomes of runs before runs walked a pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum OutcomeName {
+    Ended(Ending),
+    Unended(Unended),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unended {
+    InFlight,
+    Interrupted,
+}
+
+impl OutcomeName {
+    /// Whether the run failed at its work, as opposed to being stopped.
+    pub fn failed(self) -> bool {
+        matches!(
+            self,
+            OutcomeName::Ended(Ending::Failed | Ending::HandedBack)
+        )
+    }
+
+    /// Its words.
+    pub fn word(self) -> &'static str {
+        match self {
+            OutcomeName::Ended(ending) => match ending {
+                Ending::Done => "done",
+                Ending::HandedBack => "handed back",
+                Ending::Cancelled => "cancelled",
+                Ending::Failed => "failed",
+            },
+            OutcomeName::Unended(Unended::InFlight) => "in flight",
+            OutcomeName::Unended(Unended::Interrupted) => "interrupted",
+        }
+    }
+
+    /// The status it shows as.
+    pub fn status(self) -> Status {
+        match self {
+            OutcomeName::Ended(ending) => match ending {
+                Ending::Done => Status::Done,
+                Ending::Failed => Status::Failed,
+                Ending::HandedBack => Status::Waiting,
+                Ending::Cancelled => Status::Cancelled,
+            },
+            OutcomeName::Unended(Unended::InFlight) => Status::InFlight,
+            OutcomeName::Unended(Unended::Interrupted) => Status::Cancelled,
+        }
+    }
 }
 
 /// Why a session ended unexpectedly, other than its agent giving up.
@@ -231,6 +620,8 @@ impl fmt::Display for UnexpectedEnd {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionEntry {
     pub dir: PathBuf,
+    /// Its worker; `None` for a session of a run an earlier release kept.
+    pub worker: Option<String>,
     /// `None` for a session recorded before Linewright kept what it ran
     /// with.
     pub kept: Option<SessionKept>,
@@ -246,7 +637,11 @@ impl SessionEntry {
 
 impl From<PathBuf> for SessionEntry {
     fn from(dir: PathBuf) -> SessionEntry {
-        SessionEntry { dir, kept: None }
+        SessionEntry {
+            dir,
+            worker: None,
+            kept: None,
+        }
     }
 }
 
@@ -436,15 +831,11 @@ impl Ran {
     }
 }
 
-/// The work directory's store of runs, in its database.
+/// The work directory's record of runs, in its database.
 #[derive(Clone)]
 pub struct Runs {
     db: Database,
 }
-
-/// The directory of a work directory under which a run in flight holds its
-/// lock, at the path of its record in the file form of runs.
-const LOCKS: &str = "locks";
 
 impl Runs {
     pub fn new(db: Database) -> Runs {
@@ -460,30 +851,177 @@ impl Runs {
         &self.db
     }
 
+    /// Keeps `files`, once whatever how many runs start from them.
+    pub async fn keep_files(&self, files: &Files) -> Result<FilesId> {
+        rows::keep_files(self.db.pool(), files).await
+    }
+
+    /// The files kept as `id`.
+    pub async fn files(&self, id: FilesId) -> Result<Option<Files>> {
+        rows::files(self.db.pool(), id).await
+    }
+
+    /// Records a run that begins, working, at no stage yet, and gives it its
+    /// ID.
+    pub async fn begin(&self, begin: &Begin) -> Result<RunId> {
+        rows::begin(self.db.pool(), begin).await
+    }
+
+    /// Records that run `run` came to `position` at `at`.
+    pub async fn at(&self, run: RunId, position: &Position, at: Timestamp) -> Result<Visit> {
+        rows::at(self.db.pool(), run, position, at).await
+    }
+
+    /// Records that the stage of `visit` ended at `at` with `outcome`, the
+    /// actions of which made `outputs`, its turns having cost `cost`.
+    pub async fn stage_ended(
+        &self,
+        run: RunId,
+        visit: Visit,
+        outcome: &str,
+        outputs: &[Output],
+        cost: Option<&Figures>,
+        at: Timestamp,
+    ) -> Result<()> {
+        rows::stage_ended(self.db.pool(), run, visit, outcome, outputs, cost, at).await
+    }
+
+    /// Records that run `run` holds the pull request `pull`.
+    pub async fn hold_pull(&self, run: RunId, pull: Number) -> Result<()> {
+        rows::hold_pull(self.db.pool(), run, pull).await
+    }
+
+    /// Records, before its write, that the action `key` begins to write
+    /// `intent`.
+    pub async fn action_begun(
+        &self,
+        key: &ActionKey,
+        intent: &serde_json::Value,
+        at: Timestamp,
+    ) -> Result<()> {
+        rows::action_begun(self.db.pool(), key, intent, at).await
+    }
+
+    /// Records that the action `key` is done, having written `written`.
+    pub async fn action_done(
+        &self,
+        key: &ActionKey,
+        written: &serde_json::Value,
+        at: Timestamp,
+    ) -> Result<()> {
+        rows::action_done(self.db.pool(), key, written, at).await
+    }
+
+    /// The journal of run `run`'s actions, in the order of their keys.
+    pub async fn actions(&self, run: RunId) -> Result<Vec<Journalled>> {
+        rows::actions(self.db.pool(), run).await
+    }
+
+    /// Keeps `session` as its worker's session in run `run`, in place of
+    /// the one kept so far.
+    pub async fn keep_session(&self, run: RunId, session: &WorkerSession) -> Result<()> {
+        rows::keep_session(self.db.pool(), self.work_dir(), run, session).await
+    }
+
+    /// The session of `worker` in run `run`, if it has one.
+    pub async fn session(&self, run: RunId, worker: &str) -> Result<Option<WorkerSession>> {
+        rows::session(self.db.pool(), self.work_dir(), run, worker).await
+    }
+
+    /// Records that run `run` ended done at `at`.
+    pub async fn done(&self, run: RunId, at: Timestamp) -> Result<()> {
+        rows::end(self.db.pool(), run, Outcome::Done, None, at).await
+    }
+
+    /// Records that run `run` failed at `at`, for `reason`.
+    pub async fn fail(&self, run: RunId, reason: &impl fmt::Display, at: Timestamp) -> Result<()> {
+        rows::end(
+            self.db.pool(),
+            run,
+            Outcome::Failed,
+            Some(&reason.to_string()),
+            at,
+        )
+        .await
+    }
+
+    /// Records that run `run` was cancelled at `at`.
+    pub async fn cancel(&self, run: RunId, at: Timestamp) -> Result<()> {
+        rows::end(self.db.pool(), run, Outcome::Cancelled, None, at).await
+    }
+
+    /// Records that the failed run `run` goes on, working, or waiting where
+    /// it failed at a wait.
+    pub async fn resume(&self, run: RunId) -> Result<Result<(), NotFailed>> {
+        rows::resume(self.db.pool(), run).await
+    }
+
+    /// Records that the failed run `run` was discarded.
+    pub async fn discard(&self, run: RunId) -> Result<Result<(), NotFailed>> {
+        rows::discard(self.db.pool(), run).await
+    }
+
+    /// The runs in flight, by ID.
+    pub async fn in_flight(&self) -> Result<Vec<InFlight>> {
+        rows::in_flight(self.db.pool(), self.work_dir()).await
+    }
+
+    /// Keeps `event`, on `item`, which happened at `at`, as an event that
+    /// waits.
+    pub async fn wait_event(
+        &self,
+        item: Option<Number>,
+        at: Timestamp,
+        event: &serde_json::Value,
+    ) -> Result<WaitingEventId> {
+        rows::wait_event(self.db.pool(), item, at, event).await
+    }
+
+    /// The events that wait, in the order in which they happened.
+    pub async fn waiting_events(&self) -> Result<Vec<WaitingEvent>> {
+        rows::waiting_events(self.db.pool()).await
+    }
+
+    /// Forgets the event that waits as `id`, once it is handled.
+    pub async fn event_handled(&self, id: WaitingEventId) -> Result<()> {
+        rows::event_handled(self.db.pool(), id).await
+    }
+
+    /// Records `at` as the last time of `schedule`, a cron expression.
+    pub async fn schedule_ran(&self, schedule: &str, at: Timestamp) -> Result<()> {
+        rows::schedule_ran(self.db.pool(), schedule, at).await
+    }
+
+    /// The last time of each schedule, by its cron expression.
+    pub async fn schedules(&self) -> Result<BTreeMap<String, Timestamp>> {
+        rows::schedules(self.db.pool()).await
+    }
+
+    /// The runs `query` asks for, newest first, and how many of them its
+    /// limit left out.
+    pub async fn list(&self, query: &Query) -> Result<(Vec<Recorded>, usize)> {
+        rows::list(self.db.pool(), self.work_dir(), query).await
+    }
+
     /// The input run `id` recorded at its start, `None` when it recorded
     /// none.
-    pub async fn read_input(&self, id: &RunId) -> Result<Option<Input>> {
+    pub async fn read_input(&self, id: RunId) -> Result<Option<Input>> {
         rows::read_input(self.db.pool(), id).await
     }
 
     /// A record that does not read is logged and taken as missing.
-    pub async fn read_run(&self, id: &RunId) -> Option<Recorded> {
-        self.try_read_run(id)
+    pub async fn read_run(&self, id: RunId) -> Option<Recorded> {
+        self.get(id)
             .await
             .inspect_err(|e| warn!(run = %id, error = format!("{e:#}"), "ignoring a run's record"))
             .ok()
             .flatten()
     }
 
-    /// `None` if the run has no record; a record that does not read fails.
-    /// A run with no end reads as in flight if its lock was held as its
-    /// record was read: a run records its end before it lets go of its lock.
-    pub async fn try_read_run(&self, id: &RunId) -> Result<Option<Recorded>> {
-        let held_before = self.is_held(id);
-        rows::read_one(self.db.pool(), self.work_dir(), id, |id| {
-            held_before || self.is_held(id)
-        })
-        .await
+    /// Run `id`, `None` if it is not kept; a record that does not read
+    /// fails.
+    pub async fn get(&self, id: RunId) -> Result<Option<Recorded>> {
+        rows::get(self.db.pool(), self.work_dir(), id).await
     }
 
     /// As [`Runs::read`], with a failure to read logged and taken as no
@@ -495,41 +1033,15 @@ impl Runs {
         })
     }
 
+    /// Every run, newest first.
     pub async fn read(&self) -> Result<Vec<Recorded>> {
-        rows::read_all(self.db.pool(), self.work_dir(), |id| self.is_held(id)).await
+        Ok(self.list(&Query::default()).await?.0)
     }
 
-    /// Whether the lock of run `id` is held, by this process or another.
-    fn is_held(&self, id: &RunId) -> bool {
-        is_locked(&lock_path(self.work_dir(), id))
-    }
-}
-
-/// Where the lock of run `id` is in `work_dir`.
-fn lock_path(work_dir: &Path, id: &RunId) -> PathBuf {
-    RunFiles::new(&work_dir.join(LOCKS))
-        .record_path(id)
-        .with_extension("lock")
-}
-
-/// Whether the lock at `path` is held, by this process or another.
-fn is_locked(path: &Path) -> bool {
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
-    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
-}
-
-fn describe_of(of: &RunOf) -> Phrase {
-    match of {
-        RunOf::Work { item, stage } => {
-            let named = match stage.item_kind() {
-                ItemKind::PullRequest => Phrase::default().pull_request(*item),
-                ItemKind::Issue => Phrase::default().issue(*item),
-            };
-            named.text(format!(" {}", stage.name()))
-        }
-        RunOf::Automation { automation } => format!("automation {automation}").into(),
+    /// The names of the stages that runs went through, in the order of the
+    /// names.
+    pub async fn stages(&self) -> Result<Vec<String>> {
+        rows::stages(self.db.pool()).await
     }
 }
 
@@ -537,59 +1049,68 @@ fn describe_of(of: &RunOf) -> Phrase {
 /// sessions of its runs.
 pub(crate) const SESSIONS: &str = "sessions";
 
+/// A run, as the record keeps it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recorded {
     pub id: RunId,
-    /// Set with `id`, from a [`Started`], so that the two agree.
-    started_by: Option<StartedBy>,
     pub started_at: Timestamp,
+    /// `None` for a run that an earlier release kept.
+    pub started_by: Option<StartedBy>,
+    pub item: Option<Number>,
+    pub pull: Option<Number>,
+    pub branch: Option<String>,
+    pub files: Option<FilesId>,
     pub state: State,
+    /// The stages it came to, in order.
+    pub stages: Vec<StageVisit>,
     /// In the order it started them.
     pub sessions: Vec<SessionEntry>,
-    /// For a rework, when it last read the feedback it answered.
-    pub answered_until: Option<Timestamp>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    Ended { at: Timestamp, ending: Ending },
-    InFlight,
-    Interrupted,
-}
-
-impl State {
-    /// Whether the run ended with an outcome that does not show as
-    /// cancelled.
-    pub fn ended_not_cancelled(self) -> bool {
-        match self {
-            State::Ended { ending, .. } => OutcomeName::Ended(ending).status() != Status::Cancelled,
-            State::InFlight | State::Interrupted => false,
-        }
-    }
 }
 
 impl Recorded {
-    pub fn new(
-        started: Started,
-        started_at: Timestamp,
-        state: State,
-        sessions: Vec<SessionEntry>,
-        answered_until: Option<Timestamp>,
-    ) -> Recorded {
+    /// A run with no item, no stage and no session, that started at
+    /// `started_at` and stands as `state`.
+    pub fn new(id: RunId, started_at: Timestamp, state: State) -> Recorded {
         Recorded {
-            id: started.id,
-            started_by: started.by,
+            id,
             started_at,
+            started_by: None,
+            item: None,
+            pull: None,
+            branch: None,
+            files: None,
             state,
-            sessions,
-            answered_until,
+            stages: vec![],
+            sessions: vec![],
         }
     }
 
-    pub fn started(&self) -> Started {
-        Started {
-            id: self.id.clone(),
-            by: self.started_by,
+    pub fn outcome(&self) -> Outcome {
+        self.state.outcome()
+    }
+
+    /// Whether it held `item`: its item, or its pull request.
+    pub fn held(&self, item: Number) -> bool {
+        self.item == Some(item) || self.pull == Some(item)
+    }
+
+    /// The stage it is at, or for a run that ended, the last it was at.
+    pub fn stage(&self) -> Option<&str> {
+        self.stages.last().map(|visit| visit.stage.as_str())
+    }
+
+    /// Whether it went through `stage`.
+    pub fn went_through(&self, stage: &str) -> bool {
+        self.stages.iter().any(|visit| visit.stage == stage)
+    }
+
+    /// The time from its start to its end, or for a run in flight, as of
+    /// `now`; `None` for a run that ended at no known time.
+    pub fn duration(&self, now: Timestamp) -> Option<TimeDelta> {
+        match (self.outcome().in_flight(), self.state.ended_at()) {
+            (true, _) => Some(now - self.started_at),
+            (false, Some(ended_at)) => Some(ended_at - self.started_at),
+            (false, None) => None,
         }
     }
 
@@ -597,229 +1118,6 @@ impl Recorded {
     /// cost kept counts as one with no figures.
     pub fn cost(&self) -> RunCost {
         cost_of(&self.sessions)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Query {
-    pub item: Option<Number>,
-    pub stage: Option<WorkKind>,
-    pub since: Option<Timestamp>,
-    pub limit: Option<usize>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct Listing {
-    /// Newest first.
-    pub runs: Vec<Run>,
-    pub left_out: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(into = "RunAnswer", try_from = "RunAnswer")]
-pub struct Run {
-    pub id: RunId,
-    /// Set with `id`, from a [`Started`], so that the two agree.
-    started_by: Option<StartedBy>,
-    pub started_at: Timestamp,
-    pub outcome: Outcome,
-    /// What each of its sessions ran with, in a list of one item's runs:
-    /// `None` for a session recorded before Linewright kept it.
-    pub sessions: Option<Vec<Option<Ran>>>,
-}
-
-impl Run {
-    pub fn started(&self) -> Started {
-        Started {
-            id: self.id.clone(),
-            by: self.started_by,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Ended { ending: Ending, seconds: i64 },
-    InFlight { seconds: i64 },
-    Interrupted,
-}
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-struct RunAnswer {
-    id: String,
-    #[serde(flatten)]
-    of: RunOf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    started_by: Option<StartedBy>,
-    started_at: Timestamp,
-    duration_seconds: Option<i64>,
-    outcome: OutcomeName,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sessions: Option<Vec<Option<Ran>>>,
-}
-
-/// A run's outcome by its name in JSON.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum OutcomeName {
-    Ended(Ending),
-    Unended(Unended),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Unended {
-    InFlight,
-    Interrupted,
-}
-
-impl OutcomeName {
-    /// Whether the run failed at its work, as opposed to being stopped.
-    pub fn failed(self) -> bool {
-        matches!(
-            self,
-            OutcomeName::Ended(Ending::Failed | Ending::HandedBack)
-        )
-    }
-
-    /// Its words.
-    pub fn word(self) -> &'static str {
-        match self {
-            OutcomeName::Ended(ending) => match ending {
-                Ending::Done => "done",
-                Ending::HandedBack => "handed back",
-                Ending::Cancelled => "cancelled",
-                Ending::Failed => "failed",
-            },
-            OutcomeName::Unended(Unended::InFlight) => "in flight",
-            OutcomeName::Unended(Unended::Interrupted) => "interrupted",
-        }
-    }
-
-    /// The status it shows as.
-    pub fn status(self) -> Status {
-        match self {
-            OutcomeName::Ended(ending) => match ending {
-                Ending::Done => Status::Done,
-                Ending::Failed => Status::Failed,
-                Ending::HandedBack => Status::Waiting,
-                Ending::Cancelled => Status::Cancelled,
-            },
-            OutcomeName::Unended(Unended::InFlight) => Status::InFlight,
-            OutcomeName::Unended(Unended::Interrupted) => Status::Cancelled,
-        }
-    }
-}
-
-impl From<Run> for RunAnswer {
-    fn from(run: Run) -> RunAnswer {
-        let duration_seconds = run.outcome.duration_seconds();
-        RunAnswer {
-            id: run.id.to_string(),
-            of: run.id.of,
-            started_by: run.started_by,
-            started_at: run.started_at,
-            duration_seconds,
-            outcome: run.outcome.name(),
-            sessions: run.sessions,
-        }
-    }
-}
-
-impl TryFrom<RunAnswer> for Run {
-    type Error = String;
-
-    fn try_from(answer: RunAnswer) -> Result<Run, String> {
-        let id: RunId = answer.id.parse()?;
-        if id.of != answer.of {
-            return Err(format!("the run {id} is not of what the answer says"));
-        }
-        let Started { id, by: started_by } = Started::new(id, answer.started_by)?;
-        let outcome = match (answer.outcome, answer.duration_seconds) {
-            (OutcomeName::Ended(ending), Some(seconds)) => Outcome::Ended { ending, seconds },
-            (OutcomeName::Unended(Unended::InFlight), Some(seconds)) => {
-                Outcome::InFlight { seconds }
-            }
-            (OutcomeName::Unended(Unended::Interrupted), None) => Outcome::Interrupted,
-            _ => {
-                return Err(format!(
-                    "the run {id} has a duration only if it is not interrupted"
-                ));
-            }
-        };
-        Ok(Run {
-            id,
-            started_by,
-            started_at: answer.started_at,
-            outcome,
-            sessions: answer.sessions,
-        })
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0} has no runs")]
-pub struct NoRuns(pub Number);
-
-pub fn of_item(recorded: &[Recorded], number: Number) -> Vec<Recorded> {
-    recorded
-        .iter()
-        .filter(|run| run.id.of.item() == Some(number))
-        .cloned()
-        .collect()
-}
-
-/// Asking for an item's runs when it has none is an error, however the rest
-/// of the query narrows them.
-pub fn list(recorded: Vec<Recorded>, query: &Query, now: Timestamp) -> Result<Listing, NoRuns> {
-    let mut runs: Vec<Recorded> = match query.item {
-        Some(number) => {
-            let of_item = of_item(&recorded, number);
-            if of_item.is_empty() {
-                return Err(NoRuns(number));
-            }
-            of_item
-        }
-        None => recorded,
-    };
-    runs.retain(|run| {
-        query
-            .stage
-            .is_none_or(|wanted| matches!(run.id.of, RunOf::Work { stage, .. } if stage == wanted))
-            && query.since.is_none_or(|since| run.started_at >= since)
-    });
-    sort_newest_first(&mut runs);
-    let left_out = query
-        .limit
-        .map_or(0, |limit| runs.len().saturating_sub(limit));
-    runs.truncate(runs.len() - left_out);
-    let with_sessions = query.item.is_some();
-    Ok(Listing {
-        runs: runs
-            .into_iter()
-            .map(|run| {
-                let sessions = with_sessions.then(|| run.ran());
-                run.listed(now, sessions)
-            })
-            .collect(),
-        left_out,
-    })
-}
-
-pub(crate) fn sort_newest_first(runs: &mut [Recorded]) {
-    runs.sort_by(newest_first);
-}
-
-fn newest_first(a: &Recorded, b: &Recorded) -> Ordering {
-    (b.started_at, b.id.n)
-        .cmp(&(a.started_at, a.id.n))
-        .then_with(|| b.id.to_string().cmp(&a.id.to_string()))
-}
-
-impl Recorded {
-    /// As a list of runs shows it, without its sessions.
-    pub(crate) fn at(self, now: Timestamp) -> Run {
-        self.listed(now, None)
     }
 
     /// What each of its sessions ran with, `None` for one recorded before
@@ -831,35 +1129,160 @@ impl Recorded {
             .collect()
     }
 
-    fn listed(self, now: Timestamp, sessions: Option<Vec<Option<Ran>>>) -> Run {
-        let seconds = |until: Timestamp| (until - self.started_at).num_seconds();
-        let outcome = match self.state {
-            State::Ended { at, ending } => Outcome::Ended {
-                ending,
-                seconds: seconds(at),
-            },
-            State::InFlight => Outcome::InFlight {
-                seconds: seconds(now),
-            },
-            State::Interrupted => Outcome::Interrupted,
-        };
+    /// As a list of runs shows it, as of `now`, with its sessions where
+    /// `sessions`.
+    pub fn listed(self, now: Timestamp, sessions: bool) -> Run {
+        let duration_seconds = self.duration(now).map(|span| span.num_seconds());
+        let stage = self.stage().map(str::to_owned);
         Run {
             id: self.id,
-            started_by: self.started_by,
+            outcome: self.state.outcome(),
+            discarded: self.state.discarded(),
+            reason: self.state.reason().map(str::to_owned),
+            item: self.item,
+            pull: self.pull,
+            stage,
             started_at: self.started_at,
-            outcome,
-            sessions,
+            duration_seconds,
+            stages: self.stages.into_iter().map(StageListed::from).collect(),
+            sessions: sessions.then(|| {
+                self.sessions
+                    .into_iter()
+                    .map(|session| SessionListed {
+                        worker: session.worker,
+                        ran: session.kept.map(|kept| kept.ran),
+                    })
+                    .collect()
+            }),
         }
     }
 }
 
+/// What a list of runs narrows to: the runs that held an item, that went
+/// through a stage and that started since a time, at most a number of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Query {
+    pub item: Option<Number>,
+    pub stage: Option<String>,
+    pub since: Option<Timestamp>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Listing {
+    /// Newest first.
+    pub runs: Vec<Run>,
+    pub left_out: usize,
+}
+
+/// A run as a list of runs gives it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Run {
+    pub id: RunId,
+    pub outcome: Outcome,
+    /// Whether the failed run was discarded.
+    pub discarded: bool,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub item: Option<Number>,
+    pub pull: Option<Number>,
+    /// The stage it is at, or that it was last at.
+    pub stage: Option<String>,
+    pub started_at: Timestamp,
+    /// From its start to its end, waits included, or so far; `None` for a
+    /// run that ended at no known time.
+    pub duration_seconds: Option<i64>,
+    /// The stages it went through, in order.
+    pub stages: Vec<StageListed>,
+    /// Its sessions, in a list of one item's runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<Vec<SessionListed>>,
+}
+
+/// A session as a list of one item's runs gives it: its worker, what it ran
+/// with and where each setting came from, and its cost.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SessionListed {
+    /// `None` for a session of a run an earlier release kept.
+    pub worker: Option<String>,
+    /// `None` for a session recorded before Linewright kept it.
+    #[serde(flatten)]
+    pub ran: Option<Ran>,
+}
+
+/// A stage that a run came to, as a list of runs gives it: without what it
+/// cost, which no list of runs shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StageListed {
+    pub stage: String,
+    pub round: NonZeroU32,
+    pub wait: bool,
+    pub outcome: Option<String>,
+    pub outputs: Vec<Output>,
+    pub started_at: Timestamp,
+    pub ended_at: Option<Timestamp>,
+}
+
+impl From<StageVisit> for StageListed {
+    fn from(visit: StageVisit) -> StageListed {
+        StageListed {
+            stage: visit.stage,
+            round: visit.round,
+            wait: visit.wait,
+            outcome: visit.outcome,
+            outputs: visit.outputs,
+            started_at: visit.started_at,
+            ended_at: visit.ended_at,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} has no runs")]
+pub struct NoRuns(pub Number);
+
+/// The runs `query` asks for of `runs`, as of `now`. Asking for an item's
+/// runs when it has none is an error, however the rest of the query narrows
+/// them.
+///
+/// # Errors
+///
+/// [`ListError::NoRuns`] as above, and when the runs cannot be read.
+pub async fn list(runs: &Runs, query: &Query, now: Timestamp) -> Result<Listing, ListError> {
+    if let Some(item) = query.item {
+        let held = Query {
+            item: Some(item),
+            limit: Some(1),
+            ..Query::default()
+        };
+        if runs.list(&held).await?.0.is_empty() {
+            return Err(NoRuns(item).into());
+        }
+    }
+    let (recorded, left_out) = runs.list(query).await?;
+    let sessions = query.item.is_some();
+    Ok(Listing {
+        runs: recorded
+            .into_iter()
+            .map(|run| run.listed(now, sessions))
+            .collect(),
+        left_out,
+    })
+}
+
+/// `listing` as `lw runs` writes it, coloured where `colour`.
 pub fn render(listing: &Listing, colour: bool) -> String {
     let paint = Paint(colour);
     let mut text = String::new();
     for run in &listing.runs {
         let _ = writeln!(text, "{}", render_run(run, paint));
-        for (i, ran) in run.sessions.iter().flatten().enumerate() {
-            let _ = writeln!(text, "  session {}: {}", i + 1, describe_ran(ran.as_ref()));
+        for (i, session) in run.sessions.iter().flatten().enumerate() {
+            let worker = session
+                .worker
+                .clone()
+                .unwrap_or_else(|| format!("session {}", i + 1));
+            let _ = writeln!(text, " {worker}: {}", describe_ran(session.ran.as_ref()));
         }
     }
     if listing.left_out > 0 {
@@ -917,79 +1340,46 @@ pub fn earlier_runs(left_out: usize) -> String {
     format!("{left_out} earlier {runs}")
 }
 
-impl Outcome {
-    /// How long the run ran, or has run so far; `None` for an interrupted
-    /// run, which ran for no known time.
-    pub(crate) fn duration_seconds(self) -> Option<i64> {
-        match self {
-            Outcome::Ended { seconds, .. } | Outcome::InFlight { seconds } => Some(seconds),
-            Outcome::Interrupted => None,
-        }
-    }
-
-    pub fn word(self) -> &'static str {
-        self.name().word()
-    }
-
-    /// Its name in JSON.
-    pub(crate) fn name(self) -> OutcomeName {
-        match self {
-            Outcome::Ended { ending, .. } => OutcomeName::Ended(ending),
-            Outcome::InFlight { .. } => OutcomeName::Unended(Unended::InFlight),
-            Outcome::Interrupted => OutcomeName::Unended(Unended::Interrupted),
-        }
-    }
-
-    /// The status it shows as.
-    pub fn status(self) -> Status {
-        self.name().status()
-    }
-}
-
+/// A run's line: "ID: OUTCOME — WHERE, started TIME, ran DURATION", its
+/// outcome red where it failed and bold where it works.
 pub(crate) fn render_run(run: &Run, paint: Paint) -> String {
-    let word = run.outcome.word();
+    let word = run.outcome.name();
     let outcome = match run.outcome {
-        Outcome::Ended { ending, .. } => match ending {
-            Ending::Done | Ending::Cancelled => word.into(),
-            Ending::Failed => paint.red(word),
-            Ending::HandedBack => paint.yellow(word),
-        },
-        Outcome::InFlight { .. } => paint.bold(word),
-        Outcome::Interrupted => paint.yellow(word),
+        Outcome::Failed => paint.red(word),
+        Outcome::Working => paint.bold(word),
+        Outcome::Done | Outcome::Cancelled | Outcome::Waiting => word.into(),
     };
-    format!("{}: {outcome} — {}", paint.bold(&run.id), describe_run(run))
+    format!("{}: {outcome} — {}", run.id, describe_run(run))
 }
 
-/// What a run is of, whether by hand, when it started and how long it ran,
-/// after its outcome.
-pub(crate) fn describe_run(run: &Run) -> Phrase {
-    let phrase =
-        describe_of(&run.id.of).then(describe_start(run.started().by_hand(), run.started_at));
+/// Where a run is, when it started and how long it ran, after its outcome.
+pub fn describe_run(run: &Run) -> Phrase {
+    let phrase = describe_where(run).text(", started ").time(run.started_at);
     match duration(run) {
         Some(duration) => phrase.text(", ran ").then(duration),
         None => phrase,
     }
 }
 
-/// How long a run ran, running on while it is in flight; `None` for an
-/// interrupted run, which ran for no known time.
-pub fn duration(run: &Run) -> Option<Phrase> {
-    match run.outcome {
-        Outcome::Ended { seconds, .. } => {
-            Some(Phrase::default().span(TimeDelta::seconds(seconds), None))
-        }
-        Outcome::InFlight { seconds } => {
-            Some(Phrase::default().span(TimeDelta::seconds(seconds), Some(run.started_at)))
-        }
-        Outcome::Interrupted => None,
+/// The run's item, or "no item", then its stage where it has one.
+pub fn describe_where(run: &Run) -> Phrase {
+    let item = match run.item {
+        Some(item) if run.pull == Some(item) => Phrase::default().pull_request(item),
+        Some(item) => Phrase::default().issue(item),
+        None => "no item".into(),
+    };
+    match &run.stage {
+        Some(stage) => item.text(format!(" {stage}")),
+        None => item,
     }
 }
 
-/// Whether a run was by hand and when it started, after what it is of or its
-/// ID.
-pub fn describe_start(by_hand: bool, started_at: Timestamp) -> Phrase {
-    let by_hand = if by_hand { " by hand" } else { "" };
-    Phrase::from(by_hand).text(", started ").time(started_at)
+/// How long a run ran, running on while it is in flight; `None` for a run
+/// that ended at no known time.
+pub fn duration(run: &Run) -> Option<Phrase> {
+    let span = TimeDelta::seconds(run.duration_seconds?);
+    let since = run.outcome.in_flight().then_some(run.started_at);
+    Some(Phrase::default().span(span, since))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1007,11 +1397,16 @@ pub async fn answer(
     query: &Query,
     now: Timestamp,
 ) -> Result<Listing, ListError> {
-    let recorded = match runs {
-        Some(runs) => runs.read().await?,
-        None => vec![],
-    };
-    Ok(list(recorded, query, now)?)
+    match runs {
+        Some(runs) => list(runs, query, now).await,
+        None => match query.item {
+            Some(item) => Err(NoRuns(item).into()),
+            None => Ok(Listing {
+                runs: vec![],
+                left_out: 0,
+            }),
+        },
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1060,176 +1455,579 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use crate::cost::{Spend, Tokens, Usd};
+    use crate::testing::at;
+    use crate::testing::runs::{begun, labeled, ran};
 
-    fn at(time: &str) -> Timestamp {
-        time.parse().unwrap()
-    }
-
-    /// Keeps `record` in the database of `runs`, as a run left it.
-    async fn keep(runs: &Runs, record: serde_json::Value) {
-        crate::testing::keep_record(runs.database().work_dir(), &record).await;
-    }
-
-    /// Each outcome, by its name in JSON, and the status it shows as.
-    #[test_log::test]
-    fn each_outcome_shows_as_the_status_the_ending_table_gives_it() {
-        let shown: Vec<(&str, Status)> = [
-            "done",
-            "handed-back",
-            "cancelled",
-            "failed",
-            "in-flight",
-            "interrupted",
-        ]
-        .into_iter()
-        .map(|name| {
-            let outcome: OutcomeName = serde_json::from_value(name.into()).unwrap();
-            (name, outcome.status())
-        })
-        .collect();
-
-        assert_eq!(
-            shown,
-            [
-                ("done", Status::Done),
-                ("handed-back", Status::Waiting),
-                ("cancelled", Status::Cancelled),
-                ("failed", Status::Failed),
-                ("in-flight", Status::InFlight),
-                ("interrupted", Status::Cancelled),
-            ]
-        );
-    }
-
-    /// A run kept as ended for the usage limit reads as cancelled.
-    #[test_log::test]
-    fn an_outcome_kept_as_usage_limit_reads_as_cancelled() {
-        let outcome: OutcomeName = serde_json::from_value("usage-limit".into()).unwrap();
-
-        assert_eq!(outcome, OutcomeName::Ended(Ending::Cancelled));
-        assert_eq!(outcome.word(), "cancelled");
-    }
-
-    fn ended(item: u64, stage: &str, n: u32) -> serde_json::Value {
-        serde_json::json!({
-            "item": item,
-            "stage": stage,
-            "n": n,
-            "started_at": "2026-10-14T12:00:00Z",
-            "end": {"at": "2026-10-14T12:01:00Z", "ending": "done"},
-            "sessions": [],
-        })
-    }
-
-    /// The runs of the database of `work_dir`.
     async fn runs_in(work_dir: &Path) -> Runs {
-        let db = Database::open(work_dir)
-            .await
-            .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
-        Runs::new(db)
+        Runs::new(
+            Database::open(work_dir)
+                .await
+                .unwrap_or_else(|e| panic!("opening the database: {e:#}")),
+        )
+    }
+
+    fn position(stage: &str, round: u32, waiting: bool) -> Position {
+        Position {
+            stage: stage.to_owned(),
+            round: NonZeroU32::new(round).unwrap(),
+            waiting,
+        }
+    }
+
+    fn figures() -> Figures {
+        Figures(BTreeMap::from([(
+            "claude-opus-5-5".to_owned(),
+            Spend {
+                tokens: Some(Tokens {
+                    input: 1,
+                    output: 2,
+                    cache_write: 3,
+                    cache_read: 4,
+                }),
+                usd: Usd::new(0.25),
+            },
+        )]))
+    }
+
+    #[test_log::test]
+    fn a_run_id_is_a_number_from_1_and_nothing_else() {
+        assert_eq!("1234".parse::<RunId>().map(RunId::get), Ok(1234));
+        for not_one in [
+            "43/implement-1",
+            "abc",
+            "0",
+            "",
+            "+5",
+            "-1",
+            " 5",
+            "5x",
+            "012",
+            "a\"b",
+        ] {
+            assert_eq!(
+                not_one.parse::<RunId>(),
+                Err(format!("\"{not_one}\" is not a run ID")),
+            );
+        }
+        assert_eq!(
+            serde_json::from_value::<RunId>(serde_json::json!("12")).unwrap(),
+            RunId(12)
+        );
+        assert_eq!(
+            serde_json::to_value(RunId(12)).unwrap(),
+            serde_json::json!(12)
+        );
+        assert!(serde_json::from_value::<RunId>(serde_json::json!(0)).is_err());
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_runs_cost_counts_a_session_recorded_before_costs_were_kept_as_one_with_no_figures() {
+    async fn the_record_keeps_each_part_of_a_run_across_a_reopen() {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
-        let ran = |cost: Option<serde_json::Value>| {
-            let mut session = serde_json::json!({
-                "dir": "sessions/1/triage-1",
-                "model": "opus",
-                "reported_model": "claude-opus-5-5",
-                "effort": null,
-                "layers": {"settings": {}, "briefs": {}},
-            });
-            if let Some(cost) = cost {
-                session["cost"] = cost;
-            }
-            session
-        };
-        let mut record = ended(1, "triage", 1);
-        record["sessions"] = serde_json::json!([
-            ran(Some(serde_json::json!({
-                "seconds": 30.0,
-                "models": {"claude-haiku-5-5": {
-                    "tokens": {"input": 1, "output": 2, "cache_write": 3, "cache_read": 4},
-                    "usd": 0.5,
-                }},
-            }))),
-            ran(None),
+        let files = Files::from([
+            ("pipeline.yaml".to_owned(), "on: []\n".to_owned()),
+            ("prompts/design.md".to_owned(), "Design it.\n".to_owned()),
         ]);
-        keep(&runs, record).await;
-
-        let recorded = runs.read().await.unwrap();
-
-        let [run] = &recorded[..] else {
-            panic!("one run: {recorded:#?}");
+        let kept = runs.keep_files(&files).await.unwrap();
+        assert_eq!(runs.keep_files(&files).await.unwrap(), kept, "kept once");
+        let run = runs
+            .begin(&Begin {
+                started_by: labeled("ready-for-agent"),
+                item: Some(Number(42)),
+                pull: None,
+                branch: Some("linewright/42-gadgets".to_owned()),
+                files: kept,
+                at: at("2026-10-14T12:00:00Z"),
+            })
+            .await
+            .unwrap();
+        let design = runs
+            .at(
+                run,
+                &position("design", 1, false),
+                at("2026-10-14T12:00:01Z"),
+            )
+            .await
+            .unwrap();
+        let start_key = ActionKey {
+            run,
+            visit: None,
+            action: 0,
+            entry: 0,
         };
+        runs.action_begun(
+            &start_key,
+            &serde_json::json!({"assign": "linewright"}),
+            at("2026-10-14T12:00:00Z"),
+        )
+        .await
+        .unwrap();
+        runs.action_done(
+            &start_key,
+            &serde_json::json!({"assigned": true}),
+            at("2026-10-14T12:00:01Z"),
+        )
+        .await
+        .unwrap();
+        let filing = |entry| ActionKey {
+            run,
+            visit: Some(design),
+            action: 1,
+            entry,
+        };
+        for entry in 0..2 {
+            runs.action_begun(
+                &filing(entry),
+                &serde_json::json!({"title": entry}),
+                at("2026-10-14T12:10:00Z"),
+            )
+            .await
+            .unwrap();
+        }
+        runs.action_done(
+            &filing(0),
+            &serde_json::json!({"issue": 43}),
+            at("2026-10-14T12:10:01Z"),
+        )
+        .await
+        .unwrap();
+        runs.stage_ended(
+            run,
+            design,
+            "cut",
+            &[Output::Issue(43), Output::Issue(44)],
+            Some(&figures()),
+            at("2026-10-14T12:10:02Z"),
+        )
+        .await
+        .unwrap();
+        let checks = runs
+            .at(
+                run,
+                &position("checks", 2, true),
+                at("2026-10-14T12:20:00Z"),
+            )
+            .await
+            .unwrap();
+        runs.hold_pull(run, Number(50)).await.unwrap();
+        let session = WorkerSession {
+            worker: "designer".to_owned(),
+            harness: "0b0e0f3c".to_owned(),
+            record: work_dir.path().join("sessions/issue-42/designer"),
+            counted: Duration::from_secs(600),
+            ran: ran(Some("opus"), Some("claude-opus-5-5"), Some(Effort::High)),
+            cost: Some(SessionCost {
+                time: Some(Duration::from_secs(600)),
+                spend: Some(figures()),
+            }),
+        };
+        runs.keep_session(run, &session).await.unwrap();
+        let mut later = session.clone();
+        later.counted = Duration::from_mins(15);
+        runs.keep_session(run, &later).await.unwrap();
+        let waiting = runs
+            .wait_event(
+                Some(Number(42)),
+                at("2026-10-14T12:30:00Z"),
+                &serde_json::json!({"event": "workitem.commented"}),
+            )
+            .await
+            .unwrap();
+        runs.wait_event(
+            None,
+            at("2026-10-14T12:31:00Z"),
+            &serde_json::json!({"event": "workflow-run.completed"}),
+        )
+        .await
+        .unwrap();
+        runs.schedule_ran("0 6 * * 1", at("2026-10-12T06:00:00Z"))
+            .await
+            .unwrap();
+        runs.schedule_ran("0 6 * * 1", at("2026-10-19T06:00:00Z"))
+            .await
+            .unwrap();
+        drop(runs);
+
+        let reopened = runs_in(work_dir.path()).await;
+
+        assert_eq!(reopened.files(kept).await.unwrap(), Some(files));
+        let recorded = reopened.get(run).await.unwrap().unwrap();
         assert_eq!(
-            run.cost(),
-            RunCost {
-                time: None,
-                spend: None,
-            }
+            (
+                recorded.started_by.clone(),
+                recorded.item,
+                recorded.pull,
+                recorded.branch.as_deref(),
+                recorded.files,
+                recorded.state.clone(),
+            ),
+            (
+                Some(labeled("ready-for-agent")),
+                Some(Number(42)),
+                Some(Number(50)),
+                Some("linewright/42-gadgets"),
+                Some(kept),
+                State::Waiting,
+            )
+        );
+        assert_eq!(
+            recorded.stages,
+            [
+                StageVisit {
+                    stage: "design".to_owned(),
+                    round: NonZeroU32::MIN,
+                    wait: false,
+                    outcome: Some("cut".to_owned()),
+                    outputs: vec![Output::Issue(43), Output::Issue(44)],
+                    started_at: at("2026-10-14T12:00:01Z"),
+                    ended_at: Some(at("2026-10-14T12:10:02Z")),
+                    cost: Some(figures()),
+                },
+                StageVisit {
+                    stage: "checks".to_owned(),
+                    round: NonZeroU32::new(2).unwrap(),
+                    wait: true,
+                    outcome: None,
+                    outputs: vec![],
+                    started_at: at("2026-10-14T12:20:00Z"),
+                    ended_at: None,
+                    cost: None,
+                },
+            ]
+        );
+        assert_eq!(
+            reopened.session(run, "designer").await.unwrap(),
+            Some(later)
+        );
+        assert_eq!(reopened.session(run, "builder").await.unwrap(), None);
+        assert_eq!(recorded.sessions.len(), 1, "a worker has one session");
+        let actions: Vec<_> = reopened
+            .actions(run)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|action| {
+                (
+                    action.key,
+                    action.intent,
+                    action.written.map(|(written, _)| written),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                (
+                    start_key,
+                    serde_json::json!({"assign": "linewright"}),
+                    Some(serde_json::json!({"assigned": true}))
+                ),
+                (
+                    filing(0),
+                    serde_json::json!({"title": 0}),
+                    Some(serde_json::json!({"issue": 43}))
+                ),
+                (filing(1), serde_json::json!({"title": 1}), None),
+            ]
+        );
+        assert_eq!(
+            reopened.in_flight().await.unwrap(),
+            [InFlight {
+                id: run,
+                started_by: Some(labeled("ready-for-agent")),
+                item: Some(Number(42)),
+                pull: Some(Number(50)),
+                branch: Some("linewright/42-gadgets".to_owned()),
+                files: Some(kept),
+                at: Some((
+                    checks,
+                    position("checks", 2, true),
+                    at("2026-10-14T12:20:00Z")
+                )),
+            }]
+        );
+        let events: Vec<_> = reopened
+            .waiting_events()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|event| (event.item, event.event["event"].clone()))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (Some(Number(42)), serde_json::json!("workitem.commented")),
+                (None, serde_json::json!("workflow-run.completed")),
+            ]
+        );
+        reopened.event_handled(waiting).await.unwrap();
+        assert_eq!(reopened.waiting_events().await.unwrap().len(), 1);
+        assert_eq!(
+            reopened.schedules().await.unwrap(),
+            BTreeMap::from([("0 6 * * 1".to_owned(), at("2026-10-19T06:00:00Z"))])
         );
     }
 
-    #[test_log::test]
-    fn a_run_written_as_files_is_its_record_at_its_place_and_one_with_no_end_is_written_with_none()
-    {
-        let out = tempfile::tempdir().unwrap();
-        let session = out.path().join("sessions/7/implement-2");
-        let handed_back = Recorded::new(
-            Started::new("7/implement-2".parse().unwrap(), None).unwrap(),
-            at("2026-10-15T09:00:00Z"),
-            State::Ended {
-                at: at("2026-10-15T09:05:00Z"),
-                ending: Ending::HandedBack,
-            },
-            vec![session.into()],
-            None,
-        );
-        let in_flight = |state| {
-            Recorded::new(
-                Started::new("team/weekly.md/3".parse().unwrap(), Some(StartedBy::Hand)).unwrap(),
-                at("2026-10-15T10:00:00Z"),
-                state,
-                vec![],
-                None,
-            )
-        };
-        let files = RunFiles::new(out.path());
-
-        files.write(&handed_back).unwrap();
-        files.write(&in_flight(State::InFlight)).unwrap();
-
-        let written = |path: &str| -> serde_json::Value {
-            serde_json::from_str(&std::fs::read_to_string(out.path().join(path)).unwrap()).unwrap()
-        };
+    #[test_log::test(tokio::test)]
+    async fn a_failed_run_resumes_where_it_failed_until_it_is_discarded() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
+        runs.at(
+            run,
+            &position("checks", 1, true),
+            at("2026-10-14T12:01:00Z"),
+        )
+        .await
+        .unwrap();
+        runs.fail(
+            run,
+            &"the checks did not finish within 6h: no check has appeared",
+            at("2026-10-14T18:01:00Z"),
+        )
+        .await
+        .unwrap();
+        let failed = runs.get(run).await.unwrap().unwrap();
         assert_eq!(
+            failed.state,
+            State::Failed {
+                at: at("2026-10-14T18:01:00Z"),
+                reason: "the checks did not finish within 6h: no check has appeared".to_owned(),
+                discarded: false,
+            }
+        );
+        assert_eq!(
+            failed.stages[0].ended_at,
+            Some(at("2026-10-14T18:01:00Z")),
+            "a run that ends ends its stage"
+        );
+        assert_eq!(
+            runs.discard(RunId(99)).await.unwrap(),
+            Err(NotFailed::NoSuchRun)
+        );
+
+        assert_eq!(runs.resume(run).await.unwrap(), Ok(()));
+        let resumed = runs.get(run).await.unwrap().unwrap();
+        assert_eq!(resumed.state, State::Waiting);
+        assert_eq!(runs.resume(run).await.unwrap(), Err(NotFailed::NotFailed));
+
+        runs.fail(run, &"again", at("2026-10-15T12:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(runs.discard(run).await.unwrap(), Ok(()));
+        drop(runs);
+        let reopened = runs_in(work_dir.path()).await;
+        let discarded = reopened.get(run).await.unwrap().unwrap();
+        assert_eq!(
+            discarded.state,
+            State::Failed {
+                at: at("2026-10-15T12:00:00Z"),
+                reason: "again".to_owned(),
+                discarded: true,
+            }
+        );
+        assert_eq!(
+            reopened.resume(run).await.unwrap(),
+            Err(NotFailed::Discarded)
+        );
+        assert_eq!(
+            reopened.discard(run).await.unwrap(),
+            Err(NotFailed::Discarded)
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn only_a_run_in_flight_moves_on_or_ends() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let done = begun(&runs, Some(1), "2026-10-14T12:00:00Z").await;
+        let cancelled = begun(&runs, Some(2), "2026-10-14T12:00:00Z").await;
+        runs.done(done, at("2026-10-14T12:05:00Z")).await.unwrap();
+        runs.cancel(cancelled, at("2026-10-14T12:06:00Z"))
+            .await
+            .unwrap();
+
+        assert!(runs.cancel(done, at("2026-10-14T12:07:00Z")).await.is_err());
+        assert!(
+            runs.at(
+                cancelled,
+                &position("design", 1, false),
+                at("2026-10-14T12:07:00Z")
+            )
+            .await
+            .is_err()
+        );
+        let outcomes: Vec<_> = runs
+            .read()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|run| (run.id, run.state))
+            .collect();
+        assert_eq!(
+            outcomes,
             [
-                written("runs/items/7/implement-2.json"),
-                written("runs/automations/team%2Fweekly.md/3.json"),
-            ],
-            [
-                serde_json::json!({
-                    "item": 7,
-                    "stage": "implement",
-                    "n": 2,
-                    "started_at": "2026-10-15T09:00:00Z",
-                    "end": {"at": "2026-10-15T09:05:00Z", "ending": "handed-back"},
-                    "sessions": ["sessions/7/implement-2"],
-                }),
-                serde_json::json!({
-                    "automation": "team/weekly.md",
-                    "n": 3,
-                    "started_by": "hand",
-                    "started_at": "2026-10-15T10:00:00Z",
-                    "end": null,
-                    "sessions": [],
-                }),
+                (
+                    cancelled,
+                    State::Cancelled {
+                        at: Some(at("2026-10-14T12:06:00Z"))
+                    }
+                ),
+                (
+                    done,
+                    State::Done {
+                        at: at("2026-10-14T12:05:00Z")
+                    }
+                ),
             ]
         );
+        assert_eq!(runs.in_flight().await.unwrap(), []);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_query_keeps_the_runs_that_held_an_item_went_through_a_stage_and_started_since() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let mut ids = vec![];
+        for (item, stages, start) in [
+            (1, &["design", "implement"][..], "2026-10-14T08:00:00Z"),
+            (2, &["triage"], "2026-10-14T09:00:00Z"),
+            (1, &["rework"], "2026-10-14T10:00:00Z"),
+            (3, &["implement"], "2026-10-14T11:00:00Z"),
+        ] {
+            let run = begun(&runs, Some(item), start).await;
+            for stage in stages {
+                runs.at(run, &position(stage, 1, false), at(start))
+                    .await
+                    .unwrap();
+            }
+            ids.push(run);
+        }
+        runs.hold_pull(ids[3], Number(1)).await.unwrap();
+        let listed = async |query: Query| -> (Vec<RunId>, usize) {
+            let (runs, left_out) = runs.list(&query).await.unwrap();
+            (runs.into_iter().map(|run| run.id).collect(), left_out)
+        };
+
+        assert_eq!(
+            listed(Query::default()).await,
+            (vec![ids[3], ids[2], ids[1], ids[0]], 0)
+        );
+        assert_eq!(
+            listed(Query {
+                item: Some(Number(1)),
+                ..Query::default()
+            })
+            .await,
+            (vec![ids[3], ids[2], ids[0]], 0)
+        );
+        assert_eq!(
+            listed(Query {
+                stage: Some("implement".to_owned()),
+                ..Query::default()
+            })
+            .await,
+            (vec![ids[3], ids[0]], 0)
+        );
+        assert_eq!(
+            listed(Query {
+                since: Some(at("2026-10-14T09:00:00Z")),
+                ..Query::default()
+            })
+            .await,
+            (vec![ids[3], ids[2], ids[1]], 0)
+        );
+        assert_eq!(
+            listed(Query {
+                limit: Some(1),
+                ..Query::default()
+            })
+            .await,
+            (vec![ids[3]], 3)
+        );
+        assert_eq!(
+            runs.stages().await.unwrap(),
+            ["design", "implement", "rework", "triage"]
+        );
+    }
+}
+
+/// The back door that tests keep runs through writes what the record's front
+/// door leaves, field for field.
+#[cfg(test)]
+mod back_door {
+    use super::*;
+    use crate::testing::runs::{begun, labeled};
+    use crate::testing::{at, keep_record};
+
+    #[test_log::test(tokio::test)]
+    async fn a_run_kept_through_the_back_door_reads_as_one_the_record_kept() {
+        let front = tempfile::tempdir().unwrap();
+        let back = tempfile::tempdir().unwrap();
+        let runs = Runs::new(Database::open(front.path()).await.unwrap());
+        let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
+        let position = Position {
+            stage: "design".to_owned(),
+            round: NonZeroU32::MIN,
+            waiting: false,
+        };
+        let visit = runs
+            .at(run, &position, at("2026-10-14T12:00:01Z"))
+            .await
+            .unwrap();
+        runs.stage_ended(
+            run,
+            visit,
+            "cut",
+            &[Output::Issue(8)],
+            None,
+            at("2026-10-14T12:10:00Z"),
+        )
+        .await
+        .unwrap();
+        runs.at(run, &position, at("2026-10-14T12:10:01Z"))
+            .await
+            .unwrap();
+        runs.fail(run, &"it timed out after 30m", at("2026-10-14T12:40:00Z"))
+            .await
+            .unwrap();
+        let back_runs = Runs::new(Database::open(back.path()).await.unwrap());
+        keep_record(
+            back.path(),
+            &serde_json::json!({
+                "id": 1,
+                "started_by": labeled("ready-for-agent"),
+                "item": 7,
+                "branch": "linewright/7",
+                "started_at": "2026-10-14T12:00:00Z",
+                "outcome": "failed",
+                "reason": "it timed out after 30m",
+                "ended_at": "2026-10-14T12:40:00Z",
+                "stages": [
+                    {
+                        "stage": "design",
+                        "outcome": "cut",
+                        "outputs": [{"issue": 8}],
+                        "started_at": "2026-10-14T12:00:01Z",
+                        "ended_at": "2026-10-14T12:10:00Z",
+                    },
+                    {
+                        "stage": "design",
+                        "started_at": "2026-10-14T12:10:01Z",
+                        "ended_at": "2026-10-14T12:40:00Z",
+                    },
+                ],
+                "sessions": [],
+            }),
+        )
+        .await;
+
+        let mut through_the_front = runs.get(run).await.unwrap().unwrap();
+        let through_the_back = back_runs.get(run).await.unwrap().unwrap();
+
+        through_the_front.files = None;
+        assert_eq!(through_the_back, through_the_front);
     }
 }

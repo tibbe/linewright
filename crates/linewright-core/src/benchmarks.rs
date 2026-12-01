@@ -32,7 +32,7 @@ use sqlx::SqliteConnection;
 use crate::database::Database;
 use crate::name::{self, Name};
 use crate::runs::RunId;
-use crate::task::{self, CaptureError, Criteria, TaskFacts, TaskRefusal, TaskStage};
+use crate::task::{self, CaptureError, CapturedFrom, Criteria, TaskFacts, TaskRefusal, TaskStage};
 
 /// An ID that Linewright gives: a positive number, the next of its counter.
 macro_rules! given_id {
@@ -168,7 +168,7 @@ pub struct TaskEntry {
     pub id: TaskId,
     pub name: Name,
     /// The run it was captured from.
-    pub run: RunId,
+    pub run: CapturedFrom,
     /// Its criteria, or why they do not read, such as once a person
     /// emptied them.
     pub criteria: Result<Criteria, TaskRefusal>,
@@ -181,7 +181,7 @@ pub struct TaskShown {
     pub name: Name,
     pub benchmark: Benchmark,
     /// The run it was captured from.
-    pub run: RunId,
+    pub run: CapturedFrom,
     /// Its stage, item and start, or why they do not read.
     pub facts: Result<TaskFacts, TaskRefusal>,
     /// Its criteria, or why they do not read.
@@ -829,7 +829,7 @@ pub struct BenchmarkAnswer {
 pub struct TaskAnswer {
     pub id: TaskId,
     pub name: Name,
-    pub run: RunId,
+    pub run: CapturedFrom,
     #[serde(flatten)]
     pub criteria: CriteriaAnswer,
 }

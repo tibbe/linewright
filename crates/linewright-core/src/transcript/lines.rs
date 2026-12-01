@@ -15,7 +15,7 @@ use super::{
 };
 use crate::domain::Timestamp;
 use crate::phrase::Phrase;
-use crate::runs::Started;
+use crate::runs::RunId;
 use crate::status::Paint;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,8 +45,7 @@ pub enum Line {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Header {
     Run {
-        #[serde(flatten)]
-        run: Started,
+        run: RunId,
         sessions: usize,
     },
     Session {
@@ -700,7 +699,7 @@ fn keyed_lines(
     let mut lines = vec![(
         "run".to_string(),
         Line::Header(Header::Run {
-            run: transcript.run.clone(),
+            run: transcript.run,
             sessions: transcript.sessions.len(),
         }),
     )];
@@ -985,7 +984,7 @@ pub struct FollowedLine {
 /// A run's transcript followed as lines. The lines shown only ever grow, the
 /// same whatever pieces the records are read in.
 pub struct Follower {
-    run: Started,
+    run: RunId,
     verbosity: Verbosity,
     feed: Feed,
     numbering: Numbering,
@@ -994,7 +993,7 @@ pub struct Follower {
 }
 
 impl Follower {
-    pub fn new(run: Started, verbosity: Verbosity, after: Option<After>) -> Follower {
+    pub fn new(run: RunId, verbosity: Verbosity, after: Option<After>) -> Follower {
         Follower {
             run,
             verbosity,
@@ -1028,7 +1027,7 @@ impl Follower {
 
 /// The lines a [`Follower`] makes of one read.
 struct LineLayout<'a> {
-    run: &'a Started,
+    run: &'a RunId,
     verbosity: Verbosity,
     numbering: &'a mut Numbering,
     stampers: &'a mut Vec<Stamper>,
@@ -1046,7 +1045,7 @@ impl LineLayout<'_> {
 impl Layout for LineLayout<'_> {
     fn began(&mut self, sessions: usize) {
         let header = Header::Run {
-            run: self.run.clone(),
+            run: *self.run,
             sessions,
         };
         self.made(START, Line::Header(header));
@@ -1144,14 +1143,13 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
         Line::Header(header) => {
             let _ = match header {
                 Header::Run { run, sessions } => {
-                    let by_hand = if run.by_hand() { ", by hand" } else { "" };
-                    let run = paint.bold(run.id());
+                    let run = paint.bold(run);
                     let none = if *sessions == 0 {
                         " (it started no session)"
                     } else {
                         ""
                     };
-                    writeln!(shown, "run: {run}{by_hand}{none}")
+                    writeln!(shown, "run: {run}{none}")
                 }
                 Header::Session {
                     session,

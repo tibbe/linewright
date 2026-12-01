@@ -14,7 +14,7 @@ use crate::runs::{self, Run};
 const RUNS_SHOWN: usize = 10;
 
 /// An item as its screen shows it: its facts, and its runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ItemScreen {
     #[serde(flatten)]
     pub facts: ItemFactsScreen,
@@ -38,7 +38,7 @@ pub struct ItemFactsScreen {
 
 /// An item's latest runs, newest first, as `runs N` lists them, with how
 /// many earlier ones were left out.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
 pub struct ItemRuns {
     pub runs: Vec<Run>,
     pub left_out: usize,
@@ -79,14 +79,11 @@ pub async fn item_runs(_: &Permit<Read>, sources: &Sources, number: Number) -> I
         limit: Some(RUNS_SHOWN),
         ..runs::Query::default()
     };
-    runs::list(
-        api::recorded_or_none(sources).await,
-        &query,
-        sources.clock.now(),
-    )
-    .map(|listing| ItemRuns {
-        runs: listing.runs,
-        left_out: listing.left_out,
-    })
-    .unwrap_or_default()
+    runs::list(&sources.runs, &query, sources.clock.now())
+        .await
+        .map(|listing| ItemRuns {
+            runs: listing.runs,
+            left_out: listing.left_out,
+        })
+        .unwrap_or_default()
 }

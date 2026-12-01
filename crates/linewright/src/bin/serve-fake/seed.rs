@@ -228,7 +228,7 @@ pub async fn benchmarks(store: &LocalStore, work_dir: &Path) -> Result<()> {
     let runs = Runs::new(db.clone());
     let benchmarks = Benchmarks::new(db);
     let first = run_of(&BOARD_TASKS[0])?;
-    if runs.try_read_run(&first).await?.is_some() {
+    if runs.get(first).await?.is_some() {
         return Ok(());
     }
     let wanted = Wanted {
@@ -608,20 +608,33 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
     let session = format!("sessions/issue-{}/20260301T160005Z-design", TASKS_ISSUE.0);
     let mut session_entry = json!({"dir": session});
     extend(&mut session_entry, &ran())?;
-    let record = json!({
-        "item": TASKS_ISSUE.0,
-        "stage": "design",
-        "n": task.n,
+    let (outcome, discarded) = outcome_of(serde_json::to_value(ending)?.as_str().unwrap_or(""));
+    let mut record = json!({
+        "id": run,
         "started_at": "2026-03-01T16:00:05Z",
-        "end": {"at": "2026-03-01T16:09:40Z", "ending": ending},
+        "item": TASKS_ISSUE.0,
+        "pull": null,
+        "outcome": outcome,
+        "discarded": discarded,
+        "ended_at": "2026-03-01T16:09:40Z",
+        "stages": [{
+            "stage": "design",
+            "round": 1,
+            "wait": false,
+            "outcome": null,
+            "outputs": [],
+            "started_at": "2026-03-01T16:00:05Z",
+            "ended_at": "2026-03-01T16:09:40Z",
+            "cost": null,
+        }],
         "sessions": [session_entry],
     });
+    if discarded {
+        record["reason"] = json!(linewright_core::runs::ENDED_BEFORE_RESUMING);
+    }
     let files = [
         (linewright_core::trial::TASK.to_string(), format!("{run}\n")),
-        (
-            format!("runs/items/{}/design-{}.json", TASKS_ISSUE.0, task.n),
-            record.to_string(),
-        ),
+        (format!("runs/{run}.json"), record.to_string()),
         (
             format!("{session}/output.jsonl"),
             transcript("2026-03-01T16:00:05Z", said),
@@ -722,9 +735,54 @@ fn extend(object: &mut Value, more: &Value) -> Result<()> {
 
 /// The ID of the run `task` is captured from.
 fn run_of(task: &SeedTask) -> Result<RunId> {
-    format!("{}/design-{}", TASKS_ISSUE.0, task.n)
-        .parse()
-        .map_err(anyhow::Error::msg)
+    RunId::new(task.n.into()).context("a run's ID is 1 or more")
+}
+
+/// The outcome, and whether the run was discarded, that an earlier release's
+/// `ending` is kept as.
+fn outcome_of(ending: &str) -> (&'static str, bool) {
+    match ending {
+        "done" => ("done", false),
+        "handed-back" | "failed" => ("failed", true),
+        _ => ("cancelled", false),
+    }
+}
+
+/// Records in `pool` the run `id` on [`TASKS_ISSUE`] at `stage`, which an
+/// earlier release ran from `started_at` to `ended_at` and kept as `ending`.
+async fn insert_run(
+    pool: &sqlx::SqlitePool,
+    id: i64,
+    stage: &str,
+    started_at: &str,
+    ended_at: &str,
+    ending: &str,
+) -> Result<()> {
+    let (outcome, discarded) = outcome_of(ending);
+    sqlx::query(
+        "INSERT INTO runs (id, started_at, item, outcome, discarded, ended_at, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(started_at)
+    .bind(i64::try_from(TASKS_ISSUE.0)?)
+    .bind(outcome)
+    .bind(discarded)
+    .bind(ended_at)
+    .bind(discarded.then_some(linewright_core::runs::ENDED_BEFORE_RESUMING))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, ended_at)
+         VALUES (?, 1, ?, 1, 0, ?, ?)",
+    )
+    .bind(id)
+    .bind(stage)
+    .bind(started_at)
+    .bind(ended_at)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Records the run `task` is captured from, started at `start`, with
@@ -735,16 +793,15 @@ async fn record_run(work_dir: &Path, task: &SeedTask, start: Timestamp, input: &
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
     let text = |at: Timestamp| at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
-    let row: i64 = sqlx::query_scalar(
-        "INSERT INTO runs (kind, item, stage, n, started_at, ended_at, ending)
-         VALUES ('item', ?, 'design', ?, ?, ?, ?) RETURNING id",
+    let row = i64::from(task.n);
+    insert_run(
+        &pool,
+        row,
+        "design",
+        &text(start),
+        &text(start + chrono::TimeDelta::minutes(20)),
+        task.ending,
     )
-    .bind(i64::try_from(TASKS_ISSUE.0)?)
-    .bind(task.n)
-    .bind(text(start))
-    .bind(text(start + chrono::TimeDelta::minutes(20)))
-    .bind(task.ending)
-    .fetch_one(&pool)
     .await?;
     sqlx::query("INSERT INTO run_inputs (run, input) VALUES (?, ?)")
         .bind(row)
@@ -810,17 +867,15 @@ impl DesignRun {
             .filename(work_dir.join("linewright.db"))
             .foreign_keys(true);
         let pool = sqlx::SqlitePool::connect_with(options).await?;
-        let row: i64 = sqlx::query_scalar(
-            "INSERT INTO runs (kind, item, stage, n, started_at, ended_at, ending)
-             VALUES ('item', ?, 'design', ?, ?, ?, ?)
-             RETURNING id",
+        let row = i64::from(self.n);
+        insert_run(
+            &pool,
+            row,
+            "design",
+            self.started_at,
+            self.ended_at,
+            self.ending,
         )
-        .bind(i64::try_from(TASKS_ISSUE.0)?)
-        .bind(self.n)
-        .bind(self.started_at)
-        .bind(self.ended_at)
-        .bind(self.ending)
-        .fetch_one(&pool)
         .await?;
         sqlx::query("INSERT INTO sessions (run, seq, dir) VALUES (?, 0, ?)")
             .bind(row)
@@ -923,6 +978,10 @@ pub async fn waited_run(work_dir: &Path) -> Result<()> {
 /// more than one page.
 const EARLIER_RUNS: i64 = 60;
 
+/// The ID before the first of the earlier runs, after those of the other
+/// runs the seed records.
+const EARLIER_RUNS_FROM: i64 = 100;
+
 /// Records the earlier triage runs of the tasks' issue, each done in a minute,
 /// an hour apart up to the day before the clock starts.
 ///
@@ -938,15 +997,14 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
         let (day, hour) = (25 + n / 24, n % 24);
         let started = format!("2026-02-{day:02}T{hour:02}:00:00Z");
         let ended = format!("2026-02-{day:02}T{hour:02}:01:00Z");
-        sqlx::query(
-            "INSERT INTO runs (kind, item, stage, n, started_at, ended_at, ending)
-             VALUES ('item', ?, 'triage', ?, ?, ?, 'done')",
+        insert_run(
+            &pool,
+            EARLIER_RUNS_FROM + n,
+            "triage",
+            &started,
+            &ended,
+            "done",
         )
-        .bind(i64::try_from(TASKS_ISSUE.0)?)
-        .bind(n)
-        .bind(started)
-        .bind(ended)
-        .execute(&pool)
         .await?;
     }
     pool.close().await;

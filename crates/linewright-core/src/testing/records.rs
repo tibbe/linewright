@@ -10,7 +10,7 @@ use crate::database::Database;
 use crate::domain::{Number, Timestamp};
 use crate::ending::Ends;
 use crate::input::Input;
-use crate::runs::{RepoWorkDir, RunId, Runs};
+use crate::runs::{RepoWorkDir, Runs};
 use crate::status::Serving;
 use crate::store::Store;
 use crate::store::local::LocalStore;
@@ -53,22 +53,24 @@ pub async fn work_dir_keeping(
     (base, work_dir)
 }
 
-/// The record of the run of `stage` on `item` numbered `n`, started at
-/// 2026-10-14 12:00 and, if `ending` is given, ended so a minute later,
-/// whose sessions are `sessions`.
+/// The record of the run `id` of `stage` on `item`, started at 2026-10-14
+/// 12:00 with the outcome `outcome`, ended a minute later where the outcome
+/// is an end, and working where it is `None`, whose sessions are `sessions`.
 pub fn item_run_record(
+    id: u64,
     item: u64,
     stage: &str,
-    n: u32,
-    ending: Option<&str>,
+    outcome: Option<&str>,
     sessions: &serde_json::Value,
 ) -> String {
+    let ended_at = outcome.map(|_| "2026-10-14T12:01:00Z");
     serde_json::json!({
+        "id": id,
         "item": item,
         "stage": stage,
-        "n": n,
         "started_at": "2026-10-14T12:00:00Z",
-        "end": ending.map(|ending| serde_json::json!({"at": "2026-10-14T12:01:00Z", "ending": ending})),
+        "outcome": outcome.unwrap_or("working"),
+        "ended_at": ended_at,
         "sessions": sessions,
     })
     .to_string()
@@ -96,81 +98,128 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
 
 /// Keeps `record`, a run's record in the form a run's record file has, in
 /// the database of `work_dir` as Linewright keeps it, in place of any
-/// record of the same run: as the run would have kept it.
+/// record of the same run. `outcome` is `done` where it is left out, and
+/// `stage` stands for one stage, from the run's start to its end, with no
+/// outcome, as a run that an earlier release kept has. A run's stage is in
+/// its first round and no wait where its record leaves them out.
 pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let unusable = |what: &str| -> ! { panic!("the record's {what}: {record}") };
-    let text = |key: &str| record[key].as_str().map(str::to_owned);
-    let n = record["n"].as_i64().unwrap_or_else(|| unusable("n"));
-    let (kind, item, stage, started_by) = match record["automation"].as_str() {
-        Some(_) => (
-            "automation",
-            None,
-            None,
-            Some(text("started_by").unwrap_or_else(|| "schedule".into())),
-        ),
-        None => ("item", record["item"].as_i64(), text("stage"), None),
-    };
+    let id = record["id"].as_i64().unwrap_or_else(|| unusable("id"));
+    let started_at = record["started_at"]
+        .as_str()
+        .unwrap_or_else(|| unusable("started_at"));
+    let outcome = record["outcome"].as_str().unwrap_or("done");
+    let ended_at = record["ended_at"].as_str();
     let pool = back_door(work_dir).await;
     let mut tx = pool
         .begin()
         .await
         .unwrap_or_else(|e| panic!("keeping a run's record: {e}"));
+    sqlx::query("DELETE FROM runs WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|e| panic!("removing a run's record: {e}"));
+    let started_by = &record["started_by"];
     sqlx::query(
-        "DELETE FROM runs WHERE kind = ? AND item IS ? AND stage IS ? AND automation IS ? AND n = ?",
+        "INSERT INTO runs
+            (id, started_at, event, entry, item, pull, branch, outcome, discarded, ended_at, reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(kind)
-    .bind(item)
-    .bind(&stage)
-    .bind(record["automation"].as_str())
-    .bind(n)
+    .bind(id)
+    .bind(started_at)
+    .bind((!started_by.is_null()).then(|| started_by["event"].to_string()))
+    .bind(started_by["entry"].as_i64())
+    .bind(record["item"].as_i64())
+    .bind(record["pull"].as_i64())
+    .bind(record["branch"].as_str())
+    .bind(outcome)
+    .bind(record["discarded"].as_bool().unwrap_or(false))
+    .bind(ended_at)
+    .bind(
+        record["reason"]
+            .as_str()
+            .or((outcome == "failed").then_some("it failed")),
+    )
     .execute(&mut *tx)
     .await
-    .unwrap_or_else(|e| panic!("removing a run's record: {e}"));
-    let end = &record["end"];
-    let row: i64 = sqlx::query_scalar(
-        "INSERT INTO runs
-            (kind, item, stage, automation, n, started_by, started_at, ended_at, ending, answered_until)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        RETURNING id",
-    )
-    .bind(kind)
-    .bind(item)
-    .bind(&stage)
-    .bind(record["automation"].as_str())
-    .bind(n)
-    .bind(started_by)
-    .bind(text("started_at"))
-    .bind(end["at"].as_str())
-    .bind(end["ending"].as_str())
-    .bind(text("answered_until"))
-    .fetch_one(&mut *tx)
-    .await
     .unwrap_or_else(|e| panic!("keeping a run's record: {e}"));
+    let stages = match (&record["stages"], record["stage"].as_str()) {
+        (serde_json::Value::Array(stages), _) => stages.clone(),
+        (_, Some(stage)) => vec![serde_json::json!({
+            "stage": stage,
+            "started_at": started_at,
+            "ended_at": ended_at,
+        })],
+        _ => vec![],
+    };
+    for (visit, stage) in stages.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO run_stages
+                (run, visit, stage, round, wait, outcome, started_at, ended_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(i64::try_from(visit + 1).unwrap())
+        .bind(stage["stage"].as_str().unwrap_or_else(|| unusable("stage")))
+        .bind(stage["round"].as_i64().unwrap_or(1))
+        .bind(stage["wait"].as_bool().unwrap_or(false))
+        .bind(stage["outcome"].as_str())
+        .bind(stage["started_at"].as_str().unwrap_or(started_at))
+        .bind(stage["ended_at"].as_str())
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a run's stage: {e}"));
+        let outputs = stage["outputs"].as_array().cloned().unwrap_or_default();
+        for (seq, output) in outputs.iter().enumerate() {
+            let (kind, number) = match (output["issue"].as_i64(), output["pull_request"].as_i64()) {
+                (Some(number), None) => ("issue", number),
+                (None, Some(number)) => ("pull-request", number),
+                _ => unusable("stage's outputs"),
+            };
+            sqlx::query(
+                "INSERT INTO run_outputs (run, visit, seq, kind, number) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(i64::try_from(visit + 1).unwrap())
+            .bind(i64::try_from(seq).unwrap())
+            .bind(kind)
+            .bind(number)
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|e| panic!("keeping a stage's output: {e}"));
+        }
+    }
     let sessions = record["sessions"]
         .as_array()
         .unwrap_or_else(|| unusable("sessions"));
     for (seq, session) in sessions.iter().enumerate() {
-        let (dir, ran) = match session.as_str() {
-            Some(dir) => (dir.to_owned(), None),
+        let (dir, worker, ran) = match session.as_str() {
+            Some(dir) => (dir.to_owned(), None, None),
             None => {
                 let mut ran = session.clone();
-                let dir = ran
-                    .as_object_mut()
-                    .and_then(|ran| ran.remove("dir"))
+                let ran_fields = ran.as_object_mut().unwrap_or_else(|| unusable("session"));
+                let dir = ran_fields
+                    .remove("dir")
                     .unwrap_or_else(|| unusable("session's directory"));
+                let worker = ran_fields
+                    .remove("worker")
+                    .and_then(|worker| worker.as_str().map(str::to_owned));
                 (
                     dir.as_str()
                         .unwrap_or_else(|| unusable("session's directory"))
                         .to_owned(),
+                    worker,
                     Some(ran.to_string()),
                 )
             }
         };
-        sqlx::query("INSERT INTO sessions (run, seq, dir, ran) VALUES (?, ?, ?, ?)")
-            .bind(row)
+        sqlx::query("INSERT INTO sessions (run, seq, dir, ran, worker) VALUES (?, ?, ?, ?, ?)")
+            .bind(id)
             .bind(i64::try_from(seq).unwrap_or_else(|_| unusable("sessions")))
             .bind(dir)
             .bind(ran)
+            .bind(worker)
             .execute(&mut *tx)
             .await
             .unwrap_or_else(|e| panic!("keeping a session's record: {e}"));
@@ -185,22 +234,14 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
 /// `work_dir`, recorded.
 pub async fn keep_input(work_dir: &Path, id: &str, input: &serde_json::Value) {
     let id: crate::runs::RunId = id.parse().unwrap_or_else(|e| panic!("the run {id}: {e}"));
-    let crate::runs::RunOf::Work { item, stage } = id.of else {
-        panic!("only an item's run records its input");
-    };
     let input = input.to_string();
     let pool = back_door(work_dir).await;
-    sqlx::query(
-        "INSERT OR REPLACE INTO run_inputs (run, input)
-        SELECT id, ? FROM runs WHERE kind = 'item' AND item = ? AND stage = ? AND n = ?",
-    )
-    .bind(input)
-    .bind(i64::try_from(item.0).unwrap_or_else(|e| panic!("#{item}: {e}")))
-    .bind(stage.name())
-    .bind(i64::from(id.n))
-    .execute(&pool)
-    .await
-    .unwrap_or_else(|e| panic!("keeping a run's input: {e}"));
+    sqlx::query("INSERT OR REPLACE INTO run_inputs (run, input) VALUES (?, ?)")
+        .bind(i64::try_from(id.get()).unwrap())
+        .bind(input)
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a run's input: {e}"));
     pool.close().await;
 }
 
@@ -239,28 +280,6 @@ pub async fn recorded_input(
                 .unwrap_or_else(|e| read("properties", e)),
         ),
     }
-}
-
-/// How deep a run's record file is under its work directory, as
-/// `runs/items/N/<stage>-<n>.json` or `runs/automations/NAME/<n>.json`.
-const RECORD_DEPTH: usize = 4;
-
-/// Holds the lock of the run whose record file would be `record`, under
-/// `runs/` in a work directory, as its process does while the run is in
-/// flight, until it is dropped.
-pub fn lock_of(record: &Path) -> std::fs::File {
-    let work_dir = record
-        .ancestors()
-        .nth(RECORD_DEPTH)
-        .unwrap_or_else(|| panic!("{} is no run's record", record.display()));
-    let lock = work_dir
-        .join("locks")
-        .join(record.strip_prefix(work_dir).unwrap())
-        .with_extension("lock");
-    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
-    let lock = std::fs::File::create(lock).unwrap();
-    lock.try_lock().unwrap();
-    lock
 }
 
 /// `events` as a session's output holds them, one to a line.
@@ -542,8 +561,8 @@ pub async fn keep_task(
     id
 }
 
-/// Writes into `dir`, made if missing, what a capture of the run `run`
-/// leaves of its task, had the run started at `start` and been given
+/// Writes into `dir`, made if missing, what a capture of the run `run`, the
+/// ID and the stage, on the first of `items` leaves of its task, had the run started at `start` and been given
 /// `items` and `branches`: its `task.json`, `items.json` and
 /// `properties.json`, from [`recorded_input`]; its `repository.git`,
 /// holding the heads, fetched from `store`; and its `criteria.md`, holding
@@ -551,20 +570,21 @@ pub async fn keep_task(
 ///
 /// # Panics
 ///
-/// When `run` names no triage, design or implement run, when writing
+/// When `run` is no run ID, when writing
 /// the directory or fetching the heads into it fails, or as
 /// [`recorded_input`] does.
 pub async fn keep_task_dir(
     dir: &Path,
     store: &LocalStore,
-    run: &str,
+    (run, stage): (&str, &str),
     start: Timestamp,
     items: &[Number],
     branches: &[&str],
     criteria: &str,
 ) {
     let input = recorded_input(store, items, branches, start).await;
-    let (_, task) = task_file(run, &serde_json::json!(input.start));
+    let item = *items.first().expect("a task has its item");
+    let task = task_file(run, stage, item, &serde_json::json!(input.start));
     std::fs::create_dir_all(dir)
         .unwrap_or_else(|e| panic!("making the task's directory {}: {e}", dir.display()));
     let files = [
@@ -586,17 +606,19 @@ pub async fn keep_task_dir(
 }
 
 /// Writes into the directory of the task `id` of `work_dir` what a capture of
-/// the run `run`, started at `start`, leaves of its facts: its `task.json`,
+/// the run `run` of `stage`, started at `start`, leaves of its facts: its `task.json`,
 /// and its `items.json` holding the run's item with its issue `issue`, as
 /// GitHub gave it.
 pub fn keep_task_facts(
     work_dir: &Path,
     id: i64,
     run: &str,
+    stage: &str,
     start: &str,
     issue: &serde_json::Value,
 ) {
-    let (item, task) = task_file(run, &serde_json::json!(start));
+    let item = Number(issue["number"].as_u64().expect("the issue has its number"));
+    let task = task_file(run, stage, item, &serde_json::json!(start));
     let dir = work_dir.join("tasks").join(id.to_string());
     let items = serde_json::json!([{
         "number": item.0,
@@ -608,26 +630,18 @@ pub fn keep_task_facts(
     }
 }
 
-/// The item of the run `run` and the `task.json` a capture of it leaves,
-/// had it started at `start`, with the current
+/// The `task.json` that a capture of the run `run` of `stage` on `item`
+/// leaves, had it started at `start`, with the current
 /// [`API_VERSION`](crate::store::API_VERSION).
-///
-/// # Panics
-///
-/// When `run` names no triage, design or implement run.
-fn task_file(run: &str, start: &serde_json::Value) -> (Number, serde_json::Value) {
-    let id: RunId = run.parse().unwrap_or_else(|e| panic!("the run {run}: {e}"));
-    let Some((stage, item)) = crate::task::capturable_stage(&id.of) else {
-        panic!("only a triage, design or implement run is captured");
-    };
-    let task = serde_json::json!({
-        "stage": stage.name(),
+fn task_file(run: &str, stage: &str, item: Number, start: &serde_json::Value) -> serde_json::Value {
+    let run: crate::runs::RunId = run.parse().unwrap_or_else(|e| panic!("the run {run}: {e}"));
+    serde_json::json!({
+        "stage": stage,
         "item": item,
         "start": start,
         "run": run,
         "api_version": crate::store::API_VERSION,
-    });
-    (item, task)
+    })
 }
 
 /// `value` as a capture writes a task's JSON file: pretty, ending in a

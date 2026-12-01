@@ -7,8 +7,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::benchmarks::{Benchmark, BenchmarkId, Benchmarks, ChosenBenchmark, KeptTask};
@@ -16,7 +16,7 @@ use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
 use crate::input::Input;
 use crate::name::Name;
-use crate::runs::{RunId, RunOf, Runs};
+use crate::runs::{Recorded, RunId, Runs};
 use crate::stage::WorkKind;
 use crate::store::{Properties, RecordedItem, RecordedProperties, Store, properties};
 
@@ -93,16 +93,82 @@ impl fmt::Display for TaskPart {
     }
 }
 
+/// The run a task was captured from: by its ID or, for a run whose record
+/// an earlier release did not keep in the database, by the ID it had then,
+/// such as `7/implement-2`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(try_from = "CapturedFromRead", untagged)]
+pub enum CapturedFrom {
+    Run(RunId),
+    Before(String),
+}
+
+/// What a task's `run` holds: a number, or text.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+enum CapturedFromRead {
+    Number(u64),
+    Text(String),
+}
+
+impl TryFrom<CapturedFromRead> for CapturedFrom {
+    type Error = String;
+
+    fn try_from(read: CapturedFromRead) -> Result<CapturedFrom, String> {
+        match read {
+            CapturedFromRead::Number(n) => RunId::new(n)
+                .map(CapturedFrom::Run)
+                .ok_or_else(|| crate::runs::not_a_run_id(n)),
+            CapturedFromRead::Text(text) => text.parse(),
+        }
+    }
+}
+
+impl CapturedFrom {
+    /// The run, where it is kept.
+    pub fn run(&self) -> Option<RunId> {
+        match self {
+            CapturedFrom::Run(run) => Some(*run),
+            CapturedFrom::Before(_) => None,
+        }
+    }
+}
+
+/// A run ID, or else an earlier ID: one that holds a `/`.
+impl std::str::FromStr for CapturedFrom {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<CapturedFrom, String> {
+        match text.parse() {
+            Ok(run) => Ok(CapturedFrom::Run(run)),
+            Err(_) if text.contains('/') => Ok(CapturedFrom::Before(text.to_owned())),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl fmt::Display for CapturedFrom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CapturedFrom::Run(run) => write!(f, "{run}"),
+            CapturedFrom::Before(id) => f.write_str(id),
+        }
+    }
+}
+
+impl From<RunId> for CapturedFrom {
+    fn from(run: RunId) -> CapturedFrom {
+        CapturedFrom::Run(run)
+    }
+}
+
 /// Why a run was not captured.
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("there is no run {0}")]
     NoSuchRun(RunId),
-    #[error(
-        "the run {0} is {kind}: only a triage, design or implement run can be captured",
-        kind = Uncapturable(&.0.of)
-    )]
-    NotCapturable(RunId),
+    #[error("the run {run} is {what}: only a triage, design or implement run can be captured")]
+    NotCapturable { run: RunId, what: String },
     #[error("the run {0} recorded no input, so it cannot be captured")]
     NoInput(RunId),
     #[error("the run {run}'s record lacks the {part}, so it cannot be captured")]
@@ -142,7 +208,7 @@ impl CaptureError {
     pub fn refusal(&self) -> Refusal {
         match self {
             CaptureError::NoSuchRun(_) | CaptureError::NoSuchBenchmark(_) => Refusal::NoSuch,
-            CaptureError::NotCapturable(_)
+            CaptureError::NotCapturable { .. }
             | CaptureError::NoInput(_)
             | CaptureError::Lacks { .. }
             | CaptureError::Taken { .. }
@@ -158,7 +224,7 @@ impl CaptureError {
             CaptureError::Failed(e) => format!("{e:#}"),
             CaptureError::NoSuchRun(_)
             | CaptureError::NoSuchBenchmark(_)
-            | CaptureError::NotCapturable(_)
+            | CaptureError::NotCapturable { .. }
             | CaptureError::NoInput(_)
             | CaptureError::Lacks { .. }
             | CaptureError::Taken { .. }
@@ -169,14 +235,11 @@ impl CaptureError {
 }
 
 /// What a run that cannot be captured is of, as in "a rework run".
-struct Uncapturable<'a>(&'a RunOf);
-
-impl fmt::Display for Uncapturable<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            RunOf::Work { stage, .. } => write!(f, "a {} run", stage.name()),
-            RunOf::Automation { .. } => f.write_str("an automation's run"),
-        }
+fn uncapturable(run: &Recorded) -> String {
+    match (run.stage(), run.item) {
+        (_, None) => "a run without an item".to_owned(),
+        (Some(stage), Some(_)) => format!("a {stage} run"),
+        (None, Some(_)) => "a run that came to no stage".to_owned(),
     }
 }
 
@@ -190,13 +253,18 @@ struct TaskFile<'a> {
     api_version: &'a str,
 }
 
-/// The stage and item of a run of `of`, when it can be captured: a triage,
-/// design or implement run.
-pub fn capturable_stage(of: &RunOf) -> Option<(TaskStage, Number)> {
-    match of {
-        RunOf::Work { item, stage } => TaskStage::try_from(*stage).ok().map(|stage| (stage, *item)),
-        RunOf::Automation { .. } => None,
-    }
+/// The stage and item of `run`, when it can be captured: a run on an item
+/// that went through triage, design or implement, the first of them that it
+/// went through.
+pub fn capturable_stage(run: &Recorded) -> Option<(TaskStage, Number)> {
+    let item = run.item?;
+    run.stages
+        .iter()
+        .find_map(|visit| {
+            let kind = visit.stage.parse::<WorkKind>().ok()?;
+            TaskStage::try_from(kind).ok()
+        })
+        .map(|stage| (stage, item))
 }
 
 /// A run that can be captured: a triage, design or implement run that
@@ -231,11 +299,13 @@ impl CapturableRun {
 
 /// `run`, of those `runs` keeps, if it can be captured, or why not.
 pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, CaptureError> {
-    if runs.try_read_run(run).await?.is_none() {
-        return Err(CaptureError::NoSuchRun(run.clone()));
-    }
-    let (stage, item) =
-        capturable_stage(&run.of).ok_or_else(|| CaptureError::NotCapturable(run.clone()))?;
+    let Some(recorded) = runs.get(*run).await? else {
+        return Err(CaptureError::NoSuchRun(*run));
+    };
+    let (stage, item) = capturable_stage(&recorded).ok_or_else(|| CaptureError::NotCapturable {
+        run: *run,
+        what: uncapturable(&recorded),
+    })?;
     let Input {
         api_version,
         start,
@@ -243,15 +313,15 @@ pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, C
         heads,
         properties,
     } = runs
-        .read_input(run)
+        .read_input(*run)
         .await?
-        .ok_or_else(|| CaptureError::NoInput(run.clone()))?;
+        .ok_or(CaptureError::NoInput(*run))?;
     let properties = properties.ok_or_else(|| CaptureError::Lacks {
-        run: run.clone(),
+        run: *run,
         part: TaskPart::Properties,
     })?;
     Ok(CapturableRun {
-        run: run.clone(),
+        run: *run,
         stage,
         item,
         input: WholeInput {
@@ -476,7 +546,7 @@ pub struct Task {
     stage: TaskStage,
     item: Number,
     start: Timestamp,
-    run: RunId,
+    run: CapturedFrom,
     items: Vec<TaskItem>,
     properties: Properties,
     heads: BTreeMap<String, CommitId>,
@@ -548,7 +618,7 @@ impl Task {
     }
 
     /// The run the task was captured from.
-    pub fn run(&self) -> &RunId {
+    pub fn run(&self) -> &CapturedFrom {
         &self.run
     }
 
@@ -709,7 +779,7 @@ struct TaskFileRead {
     stage: TaskStage,
     item: Number,
     start: Timestamp,
-    run: RunId,
+    run: CapturedFrom,
 }
 
 fn read_task_file(dir: &Path) -> Result<TaskFileRead, TaskRefusal> {
@@ -725,9 +795,7 @@ fn read_task_file(dir: &Path) -> Result<TaskFileRead, TaskRefusal> {
         stage,
         item: task_field(&file, TaskPart::Item, "item")?,
         start: task_field(&file, TaskPart::Start, "start")?,
-        run: task_field::<String>(&file, TaskPart::Run, "run")?
-            .parse()
-            .map_err(|e| refusal(TaskPart::Run, format!("{TASK_FILE}'s run: {e}")))?,
+        run: task_field(&file, TaskPart::Run, "run")?,
     })
 }
 
@@ -946,18 +1014,50 @@ mod tests {
     }
 
     #[test_log::test]
-    fn only_a_triage_design_or_implement_run_is_captured() {
-        let stage_of = |id: &str| capturable_stage(&id.parse::<RunId>().unwrap().of);
+    fn only_a_run_on_an_item_through_triage_design_or_implement_is_captured() {
+        let stage_of = |item: Option<u64>, stages: &[&str]| {
+            let mut run = Recorded::new(
+                RunId::new(1).unwrap(),
+                "2026-10-14T12:00:00Z".parse().unwrap(),
+                crate::runs::State::Cancelled { at: None },
+            );
+            run.item = item.map(Number);
+            run.stages = stages
+                .iter()
+                .map(|stage| crate::runs::StageVisit {
+                    stage: (*stage).to_owned(),
+                    round: std::num::NonZeroU32::MIN,
+                    wait: false,
+                    outcome: None,
+                    outputs: vec![],
+                    started_at: run.started_at,
+                    ended_at: None,
+                    cost: None,
+                })
+                .collect();
+            capturable_stage(&run)
+        };
 
-        assert_eq!(stage_of("4/triage-1"), Some((TaskStage::Triage, Number(4))));
-        assert_eq!(stage_of("4/design-2"), Some((TaskStage::Design, Number(4))));
         assert_eq!(
-            stage_of("4/implement-1"),
+            stage_of(Some(4), &["triage"]),
+            Some((TaskStage::Triage, Number(4)))
+        );
+        assert_eq!(
+            stage_of(Some(4), &["design", "implement"]),
+            Some((TaskStage::Design, Number(4)))
+        );
+        assert_eq!(
+            stage_of(Some(4), &["checks", "implement"]),
             Some((TaskStage::Implement, Number(4)))
         );
-        for id in ["9/rework-1", "9/fix-ci-1", "9/update-1", "hourly.md/1"] {
-            assert_eq!(stage_of(id), None, "{id}");
+        assert_eq!(
+            stage_of(Some(4), &["update", "implement"]),
+            Some((TaskStage::Implement, Number(4)))
+        );
+        for stages in [&["rework"][..], &["fix-ci"], &["update"], &[]] {
+            assert_eq!(stage_of(Some(9), stages), None, "{stages:?}");
         }
+        assert_eq!(stage_of(None, &["triage"]), None);
     }
 
     fn onto(log: &str, commits: u64) -> Result<String, String> {

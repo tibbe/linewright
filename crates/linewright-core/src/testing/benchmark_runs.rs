@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::benchmarks::{BenchmarkRunId, BenchmarkRunRecord, BenchmarkRuns, Benchmarks};
 use crate::factory::Factory;
 use crate::name::Name;
+use crate::runs::RunId;
 use crate::task::{self, BenchmarkChoice, Criteria};
 use crate::testing::{Answer, REPO, Serving, World, at, runs_in};
 use crate::trial::Configuration;
@@ -42,15 +43,16 @@ pub async fn with_benchmark(max_trials: usize) -> (World, tempfile::TempDir) {
             .open_issue("reporter", title, "It crashes.", &["needs-triage"]);
         (task, issue)
     });
-    for (_, issue) in issues {
-        let run = format!("{}/triage-1", issue.0);
-        world.run_recorded(&run, &[issue], &["main"]).await;
+    for (id, (_, issue)) in (1..).zip(issues) {
+        world
+            .run_recorded(id, issue, "triage", &[issue], &["main"])
+            .await;
     }
     let runs = runs_in(&repo).await;
     let benchmarks = Benchmarks::new(runs.database().clone());
     let mut choice = BenchmarkChoice::New("triage".parse().unwrap());
-    for (task, issue) in issues {
-        let run = format!("{}/triage-1", issue.0).parse().unwrap();
+    for (id, (task, issue)) in (1..).zip(issues) {
+        let run = RunId::new(id).unwrap();
         let name: Name = task.parse().unwrap();
         let capturable = task::capturable(&runs, &benchmarks, &run, &name, &choice)
             .await
