@@ -1623,6 +1623,7 @@ impl Pipelines {
                         visit,
                         result: recorded.result,
                         ended: recorded.stage_outcome.is_some(),
+                        cost: recorded.stage_cost,
                     }),
                     clone: recorded.clone,
                     taken: recorded.taken.clone(),

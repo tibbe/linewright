@@ -481,6 +481,8 @@ pub struct InFlight {
     /// The outcome of its stage, once the stage has ended: its actions are
     /// done.
     pub stage_outcome: Option<String>,
+    /// What the turns of its stage cost, as far as the record keeps it.
+    pub stage_cost: Option<Figures>,
     /// The result of its stage, once accepted: the actions of its outcome
     /// read it.
     pub result: Option<serde_json::Value>,
@@ -522,6 +524,7 @@ impl InFlight {
             branch: run.branch,
             files: run.files,
             stage_outcome: run.stages.last().and_then(|last| last.outcome.clone()),
+            stage_cost: run.stages.last().and_then(|last| last.cost.clone()),
             at,
             result: beside.result,
             clone: beside.clone,
@@ -943,6 +946,12 @@ impl Runs {
         at: Timestamp,
     ) -> Result<()> {
         rows::stage_ended(self.db.pool(), run, visit, outcome, outputs, cost, at).await
+    }
+
+    /// Records that the turns of the stage of `visit` have cost `cost`,
+    /// `None` where that is not known.
+    pub async fn stage_cost(&self, run: RunId, visit: Visit, cost: Option<&Figures>) -> Result<()> {
+        rows::stage_cost(self.db.pool(), run, visit, cost).await
     }
 
     /// Records that run `run` holds the pull request `pull`.
@@ -2009,6 +2018,7 @@ mod tests {
                     at("2026-10-14T12:20:00Z")
                 )),
                 stage_outcome: None,
+                stage_cost: None,
                 result: None,
                 clone: Some("stage-design-AbC123".to_owned()),
                 taken: Some(CommitId::from("0123abcd")),
