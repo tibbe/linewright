@@ -59,20 +59,6 @@ fn operations(advance: &Advance) -> Vec<Operation> {
     actions(advance).iter().map(Action::operation).collect()
 }
 
-fn labels_added(advance: &Advance) -> Vec<String> {
-    actions(advance)
-        .iter()
-        .filter_map(|action| {
-            if let Action::LabelAdd(labels) = action {
-                Some(labels.iter().cloned())
-            } else {
-                None
-            }
-        })
-        .flatten()
-        .collect()
-}
-
 fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserved {
     PullObserved {
         checks: checks
@@ -88,41 +74,20 @@ fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserv
 }
 
 #[test_log::test]
-fn a_started_run_does_its_entrys_actions_then_works_at_its_entrys_stage() {
+fn a_started_run_does_no_actions_then_works_at_its_entrys_stage() {
     let started = run(At::Acting(After::Entry), false);
 
-    let acts = next(&started, Happened::Started);
-
-    assert!(
-        matches!(
-            acts,
-            Advance::Act {
-                after: After::Entry,
-                ..
-            }
-        ),
-        "{acts:?}"
+    assert_eq!(
+        next(&started, Happened::Started),
+        Advance::Act {
+            after: After::Entry,
+            actions: vec![],
+        }
     );
-    assert_eq!(operations(&acts), [Operation::WorkitemLabelAdd]);
-    assert_eq!(labels_added(&acts), ["seen"]);
     assert_eq!(
         next(&started, Happened::ActionsDone),
         Advance::Work(position("design", 1))
     );
-}
-
-#[test_log::test]
-fn a_run_whose_entry_names_no_stage_is_done_after_its_actions() {
-    let merged = RunState {
-        entry: entry(4),
-        ..run(At::Acting(After::Entry), true)
-    };
-
-    assert_eq!(
-        operations(&next(&merged, Happened::Started)),
-        [Operation::WorkitemLabelAdd]
-    );
-    assert_eq!(next(&merged, Happened::ActionsDone), Advance::Done);
 }
 
 #[test_log::test]
@@ -265,14 +230,6 @@ fn a_restarted_run_goes_on_where_it_was() {
             actions: vec![Action::BranchPush, Action::PrCreate { draft: true }],
         },
         "the outcome's actions are done again, which does those not done"
-    );
-    assert_eq!(
-        operations(&next(
-            &run(At::Acting(After::Entry), false),
-            Happened::Restarted
-        )),
-        [Operation::WorkitemLabelAdd],
-        "the entry's actions too"
     );
     assert_eq!(
         next(&run(waiting("ci", 1), true), Happened::Restarted),

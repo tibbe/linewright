@@ -212,9 +212,11 @@ struct Added {
     by: Option<Login>,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Serialize)]
 struct Closing {
     at: Timestamp,
+    /// Who closed it: `None` where the store names no one.
+    by: Option<Login>,
     /// The pull request whose merge closed the issue.
     merged_by: Option<Number>,
     reason: IssueCloseReason,
@@ -223,7 +225,7 @@ struct Closing {
 impl IssueRecord {
     /// Its closing, while it is closed.
     fn issue_closing(&self) -> Option<IssueClosing> {
-        self.closing.map(|closing| IssueClosing {
+        self.closing.as_ref().map(|closing| IssueClosing {
             at: closing.at,
             merged_by: closing.merged_by,
             reason: Some(closing.reason),
@@ -283,6 +285,8 @@ struct PullRecord {
     checks: BTreeMap<String, Vec<CheckRecord>>,
     merge: Option<MergeRecord>,
     files: Vec<String>,
+    /// Who closed it without a merge: `None` where the store names no one.
+    closed_by: Option<Login>,
 }
 
 impl LocalStore {
@@ -572,10 +576,21 @@ impl LocalStore {
     }
 
     pub fn close_issue_as(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
+        self.close_issue_by(None, issue, reason)
+    }
+
+    /// `actor`, or where `None` an account the store names no more, closes
+    /// the issue for `reason`.
+    pub fn close_issue_by(
+        &self,
+        actor: Option<&str>,
+        issue: Number,
+        reason: IssueCloseReason,
+    ) -> Result<()> {
         let now = self.now();
         self.state()
             .issue_written(issue, now)?
-            .close(now, None, reason);
+            .close(now, actor.map(Login::new), None, reason);
         Ok(())
     }
 
@@ -711,9 +726,10 @@ impl LocalStore {
         if record.base_ref != state.default_branch {
             return Ok(());
         }
+        let merger = record.merge.as_ref().and_then(|merge| merge.by.clone());
         for issue in closing_references(&record.body) {
             if let Ok(issue) = state.issue_written(issue, now) {
-                issue.close(now, Some(pr), IssueCloseReason::Completed);
+                issue.close(now, merger.clone(), Some(pr), IssueCloseReason::Completed);
             }
         }
         Ok(())
@@ -910,8 +926,17 @@ impl LocalStore {
     }
 
     pub fn close_pull_as(&self, pr: Number) -> Result<()> {
+        self.close_pull_by(None, pr)
+    }
+
+    /// `actor`, or where `None` an account the store names no more, closes
+    /// the pull request without a merge.
+    pub fn close_pull_by(&self, actor: Option<&str>, pr: Number) -> Result<()> {
         let now = self.now();
-        self.state().pull_written(pr, now)?.state = PullState::Closed { at: now };
+        let mut state = self.state();
+        let record = state.pull_written(pr, now)?;
+        record.state = PullState::Closed { at: now };
+        record.closed_by = actor.map(Login::new);
         Ok(())
     }
 
@@ -1207,7 +1232,7 @@ impl LocalStore {
     /// Pull request #`number` as [`Store::changes`] reads it.
     async fn store_pull(&self, number: Number) -> Result<StorePull> {
         let pull = self.pull_view(number).await?;
-        let (url, merged_by, files, merge_state_pending) = {
+        let (url, merged_by, files, merge_state_pending, closed_by) = {
             let state = self.state();
             let record = state.pull(number)?;
             (
@@ -1215,7 +1240,19 @@ impl LocalStore {
                 record.merge.as_ref().and_then(|merge| merge.by.clone()),
                 record.files.clone(),
                 record.merge_state_pending,
+                record.closed_by.clone(),
             )
+        };
+        let base_commit = self.rev(&pull.base_ref).await.ok();
+        let paths = match (&pull.state, &base_commit) {
+            (PullState::Merged { .. }, _) | (_, None) => files,
+            (PullState::Open { .. } | PullState::Closed { .. }, Some(base)) => {
+                self.changed_paths(base, &pull.head_sha).await?
+            }
+        };
+        let timeline = match pull.state {
+            PullState::Closed { at } => vec![Happened::Closed { by: closed_by, at }],
+            PullState::Open { .. } | PullState::Merged { .. } => vec![],
         };
         let draft = matches!(pull.state, PullState::Open { draft: true });
         let (mergeable, merge_state) = match (&pull.mergeability, draft) {
@@ -1271,11 +1308,7 @@ impl LocalStore {
             })
             .collect();
         let merged = match pull.state {
-            PullState::Merged { at } => Some(changes::Merged {
-                at,
-                by: merged_by,
-                paths: files,
-            }),
+            PullState::Merged { at } => Some(changes::Merged { at, by: merged_by }),
             PullState::Open { .. } | PullState::Closed { .. } => None,
         };
         Ok(StorePull {
@@ -1300,11 +1333,32 @@ impl LocalStore {
             created_at: pull.created_at,
             updated_at: pull.updated_at,
             assignees: pull.assignees,
+            labels: pull.labels,
+            head_commit: pull.head_sha,
+            base_commit,
+            paths,
+            timeline,
             merged,
             mergeable,
             merge_state,
             checks: pull.checks,
         })
+    }
+
+    /// The paths of the files that `head` changes from where it forked from
+    /// `base`.
+    async fn changed_paths(&self, base: &str, head: &str) -> Result<Vec<String>> {
+        if head.is_empty() {
+            return Ok(vec![]);
+        }
+        let repo = self.repository();
+        let fork = git::git(&repo, &["merge-base", base, head]).await?;
+        let changed = git::git(&repo, &["diff", "--name-only", "-z", fork.trim(), head]).await?;
+        Ok(changed
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_string)
+            .collect())
     }
 
     /// How `head` merges into the default branch by git alone: `Behind`
@@ -1465,6 +1519,7 @@ impl State {
                             IssueState::Open => None,
                             IssueState::Closed { at, reason } => Some(Closing {
                                 at,
+                                by: None,
                                 merged_by: None,
                                 reason,
                             }),
@@ -1591,7 +1646,7 @@ impl State {
     fn store_issue(&self, record: &IssueRecord) -> StoreIssue {
         let issue = self.issue_view(record);
         let url = self.item_url(ItemKind::Issue, issue.number);
-        let timeline = issue
+        let mut timeline = issue
             .events
             .iter()
             .filter_map(|event| match event {
@@ -1614,7 +1669,12 @@ impl State {
                 | IssueEvent::Reopened { .. }
                 | IssueEvent::Commented { .. } => None,
             })
-            .collect();
+            .chain(record.closing.as_ref().map(|closing| Happened::Closed {
+                by: closing.by.clone(),
+                at: closing.at,
+            }))
+            .collect::<Vec<_>>();
+        timeline.sort_by_key(Happened::at);
         StoreIssue {
             json: IssueJson {
                 number: issue.number,
@@ -1652,7 +1712,7 @@ impl State {
                         number: *number,
                         author: sub_issue.issue.author.clone(),
                         added_by: by.clone(),
-                        state: match sub_issue.closing {
+                        state: match &sub_issue.closing {
                             None => SubIssueState::Open,
                             Some(closing) => SubIssueState::Closed {
                                 at: Some(closing.at),
@@ -1781,7 +1841,12 @@ impl State {
         resource.extend([
             (
                 "state_reason".into(),
-                json!(record.closing.map(|closing| state_reason(closing.reason))),
+                json!(
+                    record
+                        .closing
+                        .as_ref()
+                        .map(|closing| state_reason(closing.reason))
+                ),
             ),
             (
                 "type".into(),
@@ -2131,7 +2196,7 @@ impl IssueRecord {
             open: self.is_open(),
             created_at: issue.created_at,
             updated_at: issue.updated_at,
-            closed_at: self.closing.map(|closing| closing.at),
+            closed_at: self.closing.as_ref().map(|closing| closing.at),
         }
     }
 
@@ -2139,9 +2204,16 @@ impl IssueRecord {
         self.closing.is_none()
     }
 
-    fn close(&mut self, at: Timestamp, merged_by: Option<Number>, reason: IssueCloseReason) {
+    fn close(
+        &mut self,
+        at: Timestamp,
+        by: Option<Login>,
+        merged_by: Option<Number>,
+        reason: IssueCloseReason,
+    ) {
         self.closing = Some(Closing {
             at,
+            by,
             merged_by,
             reason,
         });
@@ -2292,6 +2364,7 @@ impl PullRecord {
             checks: BTreeMap::new(),
             merge: None,
             files: vec![],
+            closed_by: None,
         }
     }
 }
@@ -2947,7 +3020,8 @@ impl Store for LocalStore {
     }
 
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
-        self.close_issue_as(issue, reason)
+        let linewright = self.state().linewright.clone();
+        self.close_issue_by(Some(linewright.as_str()), issue, reason)
     }
 
     async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()> {
@@ -3006,7 +3080,8 @@ impl Store for LocalStore {
     }
 
     async fn close_pull(&self, pr: Number) -> Result<()> {
-        self.close_pull_as(pr)
+        let linewright = self.state().linewright.clone();
+        self.close_pull_by(Some(linewright.as_str()), pr)
     }
 
     async fn request_review(&self, pr: Number, reviewers: &[Login]) -> Result<()> {

@@ -2,6 +2,7 @@
 //! read fresh.
 
 use anyhow::{Context, Result, bail, ensure};
+use linewright_core::domain::IssueCloseReason;
 use linewright_core::domain::{Login, Number, Timestamp};
 use linewright_core::store::NewIssue;
 use linewright_core::store::changes::{
@@ -18,6 +19,8 @@ contracts![
     an_issue_unchanged_since_the_cursor_is_not_read,
     without_a_cursor_only_linewrights_open_pull_requests_are_read,
     a_watched_pull_request_is_read_though_it_did_not_change,
+    an_issue_closed_is_read_with_who_closed_it,
+    a_pull_request_is_read_with_its_labels_commits_paths_and_who_closed_it,
     a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_changed,
     a_pull_request_that_comes_to_conflict_is_read_conflicting,
     an_item_is_read_by_its_number_and_none_for_a_number_the_store_lacks,
@@ -254,6 +257,96 @@ async fn a_watched_pull_request_is_read_though_it_did_not_change(sandbox: Sandbo
     Ok(())
 }
 
+async fn an_issue_closed_is_read_with_who_closed_it(sandbox: Sandbox) -> Result<()> {
+    let cursor = cursor_now();
+    let number = sandbox
+        .store()
+        .create_issue(NewIssue {
+            title: sandbox.unique("closed"),
+            body: "Closed by a contract.".into(),
+            labels: vec![],
+        })
+        .await?;
+    sandbox
+        .store()
+        .close_issue(number, IssueCloseReason::Completed)
+        .await?;
+    let linewright = linewright(&sandbox).await?;
+
+    let issue = sandbox
+        .eventually(async || {
+            let changes = sandbox
+                .store()
+                .changes(Some(cursor), &Watched::default())
+                .await?;
+            let issue = issue_in(&changes, number)
+                .filter(|issue| issue.json.state == IssueState::Closed)
+                .with_context(|| format!("{number} is not read closed"))?
+                .clone();
+            ensure!(
+                issue
+                    .timeline
+                    .iter()
+                    .any(|h| matches!(h, Happened::Closed { .. })),
+                "no closing in {:?}",
+                issue.timeline
+            );
+            Ok(issue)
+        })
+        .await?;
+
+    let closing = issue
+        .timeline
+        .iter()
+        .find(|h| matches!(h, Happened::Closed { .. }))
+        .context("no closing")?;
+    equal("who closed it", &closing.by(), &Some(&linewright))?;
+    ensure!(
+        issue.created_at <= closing.at(),
+        "closed before it was created"
+    );
+    Ok(())
+}
+
+async fn a_pull_request_is_read_with_its_labels_commits_paths_and_who_closed_it(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let cursor = cursor_now();
+    let path = file(&sandbox, "read-whole");
+    let Opened { branch, pr } = opened(&sandbox, "read-whole").await?;
+    let label = sandbox.new_label("pulled", "Made by a contract").await?;
+    sandbox.store().add_label(pr, &label).await?;
+    sandbox.store().close_pull(pr).await?;
+    let linewright = linewright(&sandbox).await?;
+
+    let pull = sandbox
+        .eventually(async || {
+            let changes = sandbox
+                .store()
+                .changes(Some(cursor), &Watched::default())
+                .await?;
+            let pull = pull_in(&changes, pr)
+                .filter(|pull| pull.json.state == PullState::Closed && !pull.labels.is_empty())
+                .with_context(|| format!("{pr} is not read closed and labeled"))?
+                .clone();
+            ensure!(!pull.timeline.is_empty(), "no closing of {pr}");
+            Ok(pull)
+        })
+        .await?;
+
+    equal("the labels", &pull.labels, &vec![label])?;
+    equal("the head commit", &pull.head_commit, &branch.head)?;
+    ensure!(pull.base_commit.is_some(), "no commit of the base");
+    equal("the paths", &pull.paths, &vec![path])?;
+    let closing = pull.timeline.last().context("no closing")?;
+    ensure!(
+        matches!(closing, Happened::Closed { .. }),
+        "the timeline is {:?}",
+        pull.timeline
+    );
+    equal("who closed it", &closing.by(), &Some(&linewright))
+}
+
 async fn a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_changed(
     sandbox: Sandbox,
 ) -> Result<()> {
@@ -285,10 +378,10 @@ async fn a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_chang
                 .with_context(|| format!("{pr} is not read merged"))
         })
         .await?;
-    let merged = pull.merged.context("not merged")?;
+    let merged = pull.merged.clone().context("not merged")?;
     equal("the state", &pull.json.state, &PullState::Merged)?;
     equal("who merged it", &merged.by, &Some(linewright))?;
-    equal("the paths", &merged.paths, &vec![path])?;
+    equal("the paths", &pull.paths, &vec![path])?;
     ensure!(merged.at <= pull.updated_at, "updated before it merged");
     Ok(())
 }

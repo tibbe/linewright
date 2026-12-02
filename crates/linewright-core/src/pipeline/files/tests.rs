@@ -8,7 +8,7 @@ use crate::testing::VARIABLES;
 /// `p.md` and takes `r.json`, with `next` as given.
 fn pipeline_with_next(next: &str) -> String {
     format!(
-        "workers:\n  w: {{}}\non:\n  - event: workitem.labeled\n    then: a\nstages:\n  a:\n    \
+        "workers:\n  w: {{}}\non:\n  - event: issue_labeled\n    then: a\nstages:\n  a:\n    \
          worker: w\n    prompt: p.md\n    result: r.json\n    next:\n{next}"
     )
 }

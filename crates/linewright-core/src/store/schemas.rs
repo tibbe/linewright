@@ -188,8 +188,8 @@ mod tests {
     #[test_log::test]
     fn formats_are_checked() {
         assert!(!valid(
-            &json!({"$ref": "linewright:event#/definitions/schedule"}),
-            &json!({"event": "schedule", "schedule": "0 6 * * 1", "time": "Monday"})
+            &json!({"$ref": "linewright:event#/definitions/cron_fired"}),
+            &json!({"event": "cron_fired", "schedule": "0 6 * * 1", "time": "Monday"})
         ));
     }
 

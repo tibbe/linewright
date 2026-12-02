@@ -91,6 +91,7 @@ async fn serve() -> Result<()> {
     seed::waited_run(&config.work_dir.join(seed::REPO)).await?;
     seed::walked_runs(&config.work_dir.join(seed::REPO)).await?;
     seed::earlier_runs(&config.work_dir.join(seed::REPO)).await?;
+    seed::itemless_runs(&config.work_dir.join(seed::REPO)).await?;
     seed::seen_before(&config.work_dir.join(seed::REPO)).await?;
     seed::close_done(&store)?;
     seed::board_runs(&store, &config.work_dir.join(seed::REPO)).await?;

@@ -29,7 +29,7 @@ use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harness};
-use crate::pipeline::{Files, FilesRead, Pipeline, Problem, StageName, Starter};
+use crate::pipeline::{Files, FilesRead, Pipeline, Problem, StageName, Trigger};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, OnlyStage, Shell, Stop, Stopping};
 use crate::runs::files::RunFiles;
@@ -39,12 +39,14 @@ use crate::runs::{
 
 use crate::domain::Number;
 use crate::session::{Cancellation, Sessions};
-use crate::store::filters::{EventName, Facts};
+use crate::store::events::{Actor, EventFacts, ItemState};
+use crate::store::filters::{EventName, Facts, ItemFacts};
 use crate::store::json::EventJson;
 use crate::store::local::LocalStore;
 use crate::store::{RepoSettings, Store};
 use crate::task::{
-    CapturedFrom, Target, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState, TaskRefusal,
+    CapturedFrom, IssueState, Target, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState,
+    TaskRefusal,
 };
 use crate::usage_limit::UsageLimitWaits;
 use crate::winding_up::WindingUp;
@@ -620,9 +622,7 @@ fn starting(task: &Task, pipeline: &Pipeline) -> Result<Starting, Refused> {
                 event,
                 stage: None,
             }),
-            None => Err(Refused::NoEntry(
-                EventName::of(&event).map_or("schedule", EventName::name),
-            )),
+            None => Err(Refused::NoEntry(EventName::of(&event).name())),
         },
     }
 }
@@ -633,25 +633,49 @@ fn entry_of(task: &Task, pipeline: &Pipeline, event: &EventJson) -> Option<NonZe
     let item = task
         .item()
         .and_then(|n| task.items().iter().find(|item| item.number == n));
-    let changed = match item.map(|item| &item.kind) {
-        Some(TaskItemKind::Pull(TaskPull {
-            state: TaskPullState::Merged { merge, .. },
-            ..
-        })) => merge.files.clone(),
-        _ => vec![],
+    let linewright = &task.properties().identity.login;
+    let (state, base, paths) = match item.map(|item| &item.kind) {
+        Some(TaskItemKind::Issue(IssueState::Open)) => (Some(ItemState::Open), None, vec![]),
+        Some(TaskItemKind::Issue(IssueState::Closed { .. })) => {
+            (Some(ItemState::Closed), None, vec![])
+        }
+        Some(TaskItemKind::Pull(TaskPull { base, state, .. })) => match state {
+            TaskPullState::Open { .. } => (Some(ItemState::Open), Some(base.clone()), vec![]),
+            TaskPullState::Closed { .. } => (Some(ItemState::Closed), Some(base.clone()), vec![]),
+            TaskPullState::Merged { merge, .. } => (
+                Some(ItemState::Closed),
+                Some(base.clone()),
+                merge.files.clone(),
+            ),
+        },
+        None => (None, None, vec![]),
     };
-    let labels = item.map(|item| item.labels.clone()).unwrap_or_default();
+    let facts = EventFacts {
+        actor: event
+            .actor()
+            .map(|login| Actor::of(login.clone(), linewright)),
+        state,
+        base,
+        paths,
+        ..EventFacts::default()
+    };
     let facts = Facts {
-        labels: &labels,
-        changed: &changed,
+        json: event,
+        event: &facts,
+        item: item.map(|item| ItemFacts {
+            number: item.number,
+            labels: &item.labels,
+            assignees: &item.assignees,
+            author: &item.author,
+        }),
     };
     (1..).zip(pipeline.on()).find_map(|(n, entry)| {
-        let fits = match (entry.starter(), event) {
-            (Starter::Schedule(schedule), EventJson::Schedule { schedule: text, .. }) => {
+        let fits = match (entry.trigger(), event) {
+            (Trigger::Cron(schedule), EventJson::CronFired { schedule: text, .. }) => {
                 schedule.text() == text
             }
-            (Starter::Schedule(_), _) => false,
-            (Starter::Events(filters), json) => filters.iter().any(|f| f.fits(json, facts)),
+            (Trigger::Cron(_), _) => false,
+            (Trigger::Event(filter), _) => filter.fits(&facts),
         };
         fits.then(|| NonZeroU32::new(n)).flatten()
     })

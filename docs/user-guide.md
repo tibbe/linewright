@@ -46,8 +46,11 @@ is merged. A run keeps the files that it started with to its end.
 - The work becomes a draft pull request. When its checks fail, an agent fixes
   them, at most two times before the run fails, and once they pass the pull
   request is marked ready for review.
-- Feedback on the pull request, or a conflict with the default branch, has an
-  agent address it, and the checks are waited for again.
+- A review or a comment on the pull request, or a conflict with its base
+  branch, has an agent address it, and the checks are waited for again. It
+  cancels the run that holds the pull request.
+- The entries name Linewright's account `linewright-bot`, as the author of
+  its pull requests and as an assignee: put its login in its place.
 - Where an agent gives up, it says why in a comment, and labels the item
   `ready-for-human`.
 
@@ -59,17 +62,33 @@ any.
 ## What starts a run
 
 A run starts when something happens on GitHub that an entry of the pipeline's
-`on` names, such as `workitem.labeled` with the label `ready-for-agent`. The
-first entry that fits starts the run, and no other.
+`on` names, such as `issue_labeled` with a `filter` of the label
+`ready-for-agent`. The first entry whose event and filter fit starts the run,
+and no other.
+
+```yaml
+on:
+  - event: issue_labeled
+    filter:
+      labels: { in: [ready-for-agent], not_in: ["linewright:designed"] }
+    then: design
+```
 
 - **Only what happens.** What is already there when Linewright first sees the
   repository starts nothing: an issue that already has a label starts a run only
   when it gets the label again. A label added and removed before Linewright
   reads the issue starts nothing.
-- **Linewright's own changes** start no run, such as a label that a run adds,
-  but for a merge: a pull request that a run merges is `pr.merged` like any
-  other. An issue that a run files is opened with its labels, and those can
-  start runs.
+- **A filter.** Each key of an entry's `filter` is a list, which fits where one
+  of its values does, or a mapping of `in` and `not_in`, where `not_in` fits
+  where none does. On `issue_labeled`, `in` is the label added and `not_in` the
+  issue's labels. `states: [open]` leaves out closed items, which start runs
+  like open ones otherwise.
+- **Bots and Linewright's own changes.** A change that Linewright makes, such
+  as a label that a run adds, is an event like any other. `skip_bots` says
+  whose events an entry takes: `all`, the default, none of a bot's or
+  Linewright's, `self` none of Linewright's, and `none` every one. An issue
+  that a run files, with its labels, starts runs only where `skip_bots` is
+  `none`.
 - **The required label.** Where whoever runs Linewright set `require-label`, an
   event starts a run on an item only while the item has that label. A run that
   started goes on without it, and a run without an item starts either way.
@@ -78,12 +97,15 @@ first entry that fits starts the run, and no other.
   closed.
 - **One run at a time.** An issue or a pull request has at most one run in
   flight. A run holds its item and the pull request it opens. An event on an
-  item whose run is working waits until that run ends or comes to a wait.
-  An event that would start a run on an item whose run waits cancels the
-  waiting run and starts the new one: feedback on a pull request whose checks
-  are being waited for starts the stage for feedback.
-- **Runs without an item.** A schedule, or a workflow run completing, starts
-  a run that has no item, such as one that files issues for a weekly sweep.
+  item that a run holds does what its entry's `overlap` says: with `queue`, the
+  default, it waits until that run ends; with `skip` it starts nothing; with
+  `cancel` it cancels that run, as you would by stopping it, and starts its own
+  once that run has ended. A review whose entry cancels, on a pull request whose
+  checks are being waited for, starts the stage for feedback at once.
+- **Runs without an item.** `cron_fired`, or a workflow run completing that
+  GitHub links to no one pull request, starts a run that has no item, such as
+  one that files issues for a weekly sweep. Its entry's `overlap` says what a
+  time or a workflow run does while the entry's last run is in flight.
 
 ## Assignment
 
@@ -91,9 +113,8 @@ Linewright assigns itself to an item for as long as a run holds it, beside
 anyone else assigned. An item assigned to Linewright is one it is working on,
 or whose run waits, such as for checks.
 
-Assigning Linewright to an open issue yourself is an event,
-`workitem.assigned`, which starts a run where the pipeline has an entry for
-it.
+Assigning anyone to an issue is an event, `issue_assigned`, which starts a run
+where the pipeline has an entry for it.
 
 ## Stopping a run
 
@@ -203,18 +224,22 @@ claude.ai cannot.
 
 ## Recurring work
 
-For engineering. An entry of `on` can name a schedule, a cron expression in
-UTC, or `workflow-run.completed`, filtered by `workflows`, `branches` and
-`conclusions`. Its run has no item: it can file issues, which are worked like
-any others. For example, this entry has an agent look every Monday for bugs
-fixed without a regression test:
+For engineering. An entry of `on` can name `cron_fired`, with a `schedule`
+whose `cron` is a cron expression in UTC, or `workflow_run_completed`,
+filtered by `workflows`, `branches` and `conclusions`. A run of a schedule has
+no item: it can file issues, which are worked like any others. For example,
+this entry has an agent look every Monday for bugs fixed without a regression
+test:
 
 ```yaml
 on:
-  - schedule: "0 6 * * 1"
+  - event: cron_fired
+    schedule:
+      cron: "0 6 * * 1"
     then: missing-regression-tests
 ```
 
 A time of a schedule that passed while Linewright was not running starts one
 run when it runs again. See [Pipeline](specs/pipeline.md) and
-[Store](specs/store.md) for every event, action and wait a pipeline can use.
+[Store](specs/store.md) for every event, filter key, action and wait a
+pipeline can use.

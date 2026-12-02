@@ -8,9 +8,7 @@ use chrono::TimeDelta;
 use crate::domain::{Item, Login, Number, Timestamp};
 use crate::store::changes::{Changes, Cursor, Happened, ItemRead, StoreIssue, StorePull};
 use crate::store::filters::EventName;
-use crate::store::json::{
-    CommentJson, EventJson, NonEmpty, ReviewJson, ReviewState, ThreadJson, WorkflowRunJson,
-};
+use crate::store::json::{EventJson, PullState, ReviewState, WorkflowRunJson};
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
 /// How far before a read the next read starts: the store may show a change a
@@ -62,9 +60,17 @@ pub struct ItemObserved {
     /// the store stamps changes to the second, so another can come at the
     /// same time.
     pub at_through: BTreeSet<String>,
-    /// Whether it was in conflict with its base, for a pull request whose
-    /// conflict the store had worked out.
-    pub conflicting: Option<bool>,
+    /// For a pull request, each pair of its head commit and its base
+    /// branch's commit that Linewright saw in conflict.
+    pub conflicts: BTreeSet<Conflict>,
+}
+
+/// A pull request's head commit, and the commit of its base branch, that
+/// conflict.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct Conflict {
+    pub head: String,
+    pub base: String,
 }
 
 /// What [`observe`] derives events with, beside what it read.
@@ -93,7 +99,8 @@ pub enum Read {
 /// Something that happened in the store, which can start a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
-    /// The item that it is about: `None` for a workflow run.
+    /// The item that it is about: for a workflow run, the pull request that
+    /// the store links to it where it links exactly one.
     pub item: Option<Item>,
     /// When it happened, or for a conflict when Linewright saw it.
     pub at: Timestamp,
@@ -103,24 +110,28 @@ pub struct Event {
 
 impl Event {
     pub fn name(&self) -> EventName {
-        EventName::of(&self.json).expect("an event of the store is no schedule")
+        EventName::of(&self.json)
     }
 }
 
-/// What an event says beside its JSON: who caused it, and what of its item
-/// it is about.
+/// What an event says beside its JSON, that a filter reads: who caused it,
+/// and what of its item it is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EventFacts {
-    /// Who caused it: `None` for what no one did, such as a conflict or an
-    /// attempt of a workflow run.
+    /// Who caused it: `None` for what no one did, such as a conflict.
     pub actor: Option<Actor>,
     /// The state of its item when Linewright read the change: `None` for an
     /// event without an item.
     pub state: Option<ItemState>,
     /// The branch that its pull request is to merge into.
     pub base: Option<String>,
-    /// The paths of the files that its merged pull request changed.
+    /// The paths of the files that its pull request changes.
     pub paths: Vec<String>,
+    /// The text that it adds: the title and body of an item opened, or the
+    /// body of a comment or a review.
+    pub new_text: Option<String>,
+    /// The state of the review that it posts.
+    pub review_state: Option<ReviewState>,
 }
 
 impl EventFacts {
@@ -138,6 +149,16 @@ impl EventFacts {
 pub enum ItemState {
     Open,
     Closed,
+}
+
+impl ItemState {
+    pub fn from_name(name: &str) -> Option<ItemState> {
+        match name {
+            "open" => Some(ItemState::Open),
+            "closed" => Some(ItemState::Closed),
+            _ => None,
+        }
+    }
 }
 
 /// An account that caused an event.
@@ -213,26 +234,47 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
             through: before.map_or(sight.first_sight, |b| b.through),
             at_through: before.map(|b| &b.at_through),
         };
-        if seen.sight.is_some() {
-            let state = if item.is_open() {
-                ItemState::Open
-            } else {
-                ItemState::Closed
-            };
-            match &item {
-                ItemRead::Issue(issue) => {
+        let state = if item.is_open() {
+            ItemState::Open
+        } else {
+            ItemState::Closed
+        };
+        let mut conflicts = before.map(|b| b.conflicts.clone()).unwrap_or_default();
+        match &item {
+            ItemRead::Issue(issue) => {
+                if seen.sight.is_some() {
                     events.extend(issue_events(issue, state, &since, observing));
                 }
-                ItemRead::Pull(pull) => {
-                    let was_conflicting = before
-                        .and_then(|b| b.conflicting)
-                        .or((pull.created_at > sight.first_sight).then_some(false));
-                    events.extend(pull_events(pull, state, &since, was_conflicting, observing));
+            }
+            ItemRead::Pull(pull) => {
+                if seen.sight.is_some() {
+                    events.extend(pull_events(pull, state, &since, observing));
+                }
+                if let Some(conflict) = conflict(pull) {
+                    let seen_before = before.is_some() || pull.created_at > sight.first_sight;
+                    if seen.sight.is_some() && seen_before && !conflicts.contains(&conflict) {
+                        events.push(pull_event(
+                            pull,
+                            state,
+                            observing.now,
+                            None,
+                            EventJson::PullRequestConflicted,
+                            EventFacts::default(),
+                        ));
+                    }
+                    conflicts.insert(conflict);
                 }
             }
         }
-        let after = seen_again(&item, &since, before);
-        observed.items.insert(item.number(), after);
+        let (through, at_through) = seen_again(&item, &since);
+        observed.items.insert(
+            item.number(),
+            ItemObserved {
+                through,
+                at_through,
+                conflicts,
+            },
+        );
     }
     let remembered_since = sight.cursor.0 - ATTEMPTS_KEPT;
     for attempt in read.attempts {
@@ -242,7 +284,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
                 && attempt.completed_at >= before.cursor.0 - ATTEMPTS_KEPT
         });
         if is_new {
-            events.push(attempt_event(&attempt));
+            events.push(attempt_event(&attempt, observing.linewright));
         }
         observed.attempts.insert(attempt.id, attempt.completed_at);
     }
@@ -253,11 +295,27 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
     (observed, events)
 }
 
+/// The pair of `pull`'s head and its base's commit, where the store shows
+/// them in conflict.
+fn conflict(pull: &StorePull) -> Option<Conflict> {
+    if pull.json.state != PullState::Open || pull.conflicting() != Some(true) {
+        return None;
+    }
+    Some(Conflict {
+        head: pull.head_commit.clone(),
+        base: pull.base_commit.clone()?,
+    })
+}
+
 /// What tells a change to an item apart from its other changes made at the
 /// same time.
 struct ChangeKey;
 
 impl ChangeKey {
+    const CREATED: &str = "created";
+    const CLOSED: &str = "closed";
+    const MERGED: &str = "merged";
+
     fn labeled(label: &str) -> String {
         format!("labeled {label}")
     }
@@ -266,15 +324,21 @@ impl ChangeKey {
         format!("assigned {assignee}")
     }
 
-    fn comment(comment: &CommentJson) -> String {
-        format!("comment {}", comment.id)
+    fn comment(id: &str) -> String {
+        format!("comment {id}")
     }
 
-    fn review(review: &ReviewJson) -> String {
-        format!("review {}", review.id)
+    fn review(id: &str) -> String {
+        format!("review {id}")
     }
 
-    const MERGED: &str = "merged";
+    fn happened(happened: &Happened) -> String {
+        match happened {
+            Happened::Labeled { label, .. } => ChangeKey::labeled(label),
+            Happened::Assigned { assignee, .. } => ChangeKey::assigned(assignee),
+            Happened::Closed { .. } => ChangeKey::CLOSED.to_string(),
+        }
+    }
 }
 
 /// What Linewright saw of an item up to the read, or for an item it never
@@ -299,21 +363,33 @@ fn changes(item: &ItemRead) -> Vec<(Timestamp, String)> {
         ItemRead::Issue(issue) => issue
             .timeline
             .iter()
-            .map(|happened| match happened {
-                Happened::Labeled { label, at, .. } => (*at, ChangeKey::labeled(label)),
-                Happened::Assigned { assignee, at, .. } => (*at, ChangeKey::assigned(assignee)),
-            })
+            .map(|happened| (happened.at(), ChangeKey::happened(happened)))
+            .chain([(issue.created_at, ChangeKey::CREATED.to_string())])
             .chain(
                 issue
                     .json
                     .comments
                     .iter()
-                    .map(|c| (c.created_at, ChangeKey::comment(c))),
+                    .map(|c| (c.created_at, ChangeKey::comment(&c.id))),
             )
             .collect(),
-        ItemRead::Pull(pull) => Feedback::all(pull)
-            .authored()
-            .map(|(at, key, _)| (at, key))
+        ItemRead::Pull(pull) => pull
+            .timeline
+            .iter()
+            .map(|happened| (happened.at(), ChangeKey::happened(happened)))
+            .chain([(pull.created_at, ChangeKey::CREATED.to_string())])
+            .chain(
+                pull.json
+                    .comments
+                    .iter()
+                    .map(|c| (c.created_at, ChangeKey::comment(&c.id))),
+            )
+            .chain(
+                pull.json
+                    .reviews
+                    .iter()
+                    .map(|r| (r.created_at, ChangeKey::review(&r.id))),
+            )
             .chain(
                 pull.merged
                     .as_ref()
@@ -323,13 +399,9 @@ fn changes(item: &ItemRead) -> Vec<(Timestamp, String)> {
     }
 }
 
-/// What Linewright has seen of `item`, which it saw up to `since`, and last saw
-/// as `before`.
-fn seen_again(
-    item: &ItemRead,
-    since: &SeenItem<'_>,
-    before: Option<&ItemObserved>,
-) -> ItemObserved {
+/// What Linewright has seen of `item`, which it saw up to `since`: the time
+/// of its latest change, and the keys of the changes made then.
+fn seen_again(item: &ItemRead, since: &SeenItem<'_>) -> (Timestamp, BTreeSet<String>) {
     let changes = changes(item);
     let through = changes
         .iter()
@@ -347,38 +419,21 @@ fn seen_again(
             .filter(|(at, _)| *at == through)
             .map(|(_, key)| key),
     );
-    let conflicting = match item {
-        ItemRead::Issue(_) => None,
-        ItemRead::Pull(pull) => pull
-            .conflicting()
-            .or_else(|| before.and_then(|b| b.conflicting)),
-    };
-    ItemObserved {
-        through,
-        at_through,
-        conflicting,
-    }
+    (through, at_through)
 }
 
 fn login(by: Option<&Login>) -> Login {
     by.cloned().unwrap_or_else(|| Login::new(GHOST))
 }
 
-/// The latest of `timeline`'s changes that `matching` picks: who made it, and
-/// when.
-fn latest(
-    timeline: &[Happened],
-    matching: impl Fn(&Happened) -> bool,
-) -> Option<(&Happened, Option<&Login>, Timestamp)> {
-    timeline
-        .iter()
-        .rev()
-        .find(|happened| matching(happened))
-        .map(|happened| match happened {
-            Happened::Labeled { by, at, .. } | Happened::Assigned { by, at, .. } => {
-                (happened, by.as_ref(), *at)
-            }
-        })
+/// The latest of `timeline`'s changes that `matching` picks.
+fn latest(timeline: &[Happened], matching: impl Fn(&Happened) -> bool) -> Option<&Happened> {
+    timeline.iter().rev().find(|happened| matching(happened))
+}
+
+/// The title and body of an item, as the text that opening it adds.
+fn opened_text(title: &str, body: &str) -> String {
+    format!("{title}\n\n{body}")
 }
 
 fn issue_events(
@@ -389,200 +444,204 @@ fn issue_events(
 ) -> Vec<Event> {
     let json = &issue.json;
     let linewright = observing.linewright;
-    let event = |at, by: Login, event| Event {
+    let event = |at, by: Login, new_text: Option<String>, event| Event {
         item: Some(Item::Issue(json.number)),
         at,
         json: event,
         facts: EventFacts {
             actor: Some(Actor::of(by, linewright)),
             state: Some(state),
+            new_text,
             ..EventFacts::default()
         },
     };
     let mut events = vec![];
+    if since.is_new(issue.created_at, ChangeKey::CREATED) {
+        events.push(event(
+            issue.created_at,
+            json.author.clone(),
+            Some(opened_text(&json.title, &json.body)),
+            EventJson::IssueCreated {
+                actor: json.author.clone(),
+            },
+        ));
+    }
     for label in &json.labels {
         let labeling = latest(&issue.timeline, |happened| {
             matches!(happened, Happened::Labeled { label: given, .. }
                 if given.eq_ignore_ascii_case(label))
         });
-        let Some((Happened::Labeled { label: given, .. }, by, at)) = labeling else {
+        let Some(happened) = labeling else {
             continue;
         };
-        if since.is_new(at, &ChangeKey::labeled(given)) {
+        if since.is_new(happened.at(), &ChangeKey::happened(happened)) {
+            let by = login(happened.by());
             events.push(event(
-                at,
-                login(by),
-                EventJson::WorkitemLabeled {
+                happened.at(),
+                by.clone(),
+                None,
+                EventJson::IssueLabeled {
                     label: label.clone(),
-                    actor: login(by),
+                    actor: by,
                 },
             ));
         }
     }
-    if issue.assignees.contains(linewright) {
+    for assignee in &issue.assignees {
         let assignment = latest(
             &issue.timeline,
-            |happened| matches!(happened, Happened::Assigned { assignee, .. } if assignee == linewright),
+            |happened| matches!(happened, Happened::Assigned { assignee: given, .. } if given == assignee),
         );
-        if let Some((_, by, at)) = assignment
-            && since.is_new(at, &ChangeKey::assigned(linewright))
+        if let Some(happened) = assignment
+            && since.is_new(happened.at(), &ChangeKey::happened(happened))
         {
+            let by = login(happened.by());
             events.push(event(
-                at,
-                login(by),
-                EventJson::WorkitemAssigned { actor: login(by) },
+                happened.at(),
+                by.clone(),
+                None,
+                EventJson::IssueAssigned { actor: by },
             ));
         }
     }
     for comment in &json.comments {
-        if since.is_new(comment.created_at, &ChangeKey::comment(comment)) {
+        if since.is_new(comment.created_at, &ChangeKey::comment(&comment.id)) {
             events.push(event(
                 comment.created_at,
                 comment.author.clone(),
-                EventJson::WorkitemCommented {
-                    comment: comment.clone(),
+                Some(comment.body.clone()),
+                EventJson::IssueCommented {
+                    actor: comment.author.clone(),
                 },
             ));
         }
     }
+    if state == ItemState::Closed
+        && let Some(closing) = latest(&issue.timeline, |h| matches!(h, Happened::Closed { .. }))
+        && since.is_new(closing.at(), ChangeKey::CLOSED)
+    {
+        let by = login(closing.by());
+        events.push(event(
+            closing.at(),
+            by.clone(),
+            None,
+            EventJson::IssueClosed { actor: by },
+        ));
+    }
     events
+}
+
+/// The event `json` on `pull`, in `state`, at `at`, that `by` caused, with
+/// `facts` beside the pull request's own.
+fn pull_event(
+    pull: &StorePull,
+    state: ItemState,
+    at: Timestamp,
+    by: Option<Actor>,
+    json: EventJson,
+    facts: EventFacts,
+) -> Event {
+    Event {
+        item: Some(Item::Pull(pull.json.number)),
+        at,
+        json,
+        facts: EventFacts {
+            actor: by,
+            state: Some(state),
+            base: Some(pull.json.base.clone()),
+            paths: pull.paths.clone(),
+            ..facts
+        },
+    }
 }
 
 fn pull_events(
     pull: &StorePull,
     state: ItemState,
     since: &SeenItem<'_>,
-    was_conflicting: Option<bool>,
     observing: Observing<'_>,
 ) -> Vec<Event> {
     let json = &pull.json;
-    let linewright = observing.linewright;
-    let event = |at, by: Option<Login>, event, paths| Event {
-        item: Some(Item::Pull(json.number)),
-        at,
-        json: event,
-        facts: EventFacts {
-            actor: by.map(|by| Actor::of(by, linewright)),
-            state: Some(state),
-            base: Some(json.base.clone()),
-            paths,
-        },
-    };
+    let actor = |by: &Login| Some(Actor::of(by.clone(), observing.linewright));
+    let event = |at, by: &Login, event, facts| pull_event(pull, state, at, actor(by), event, facts);
     let mut events = vec![];
+    if since.is_new(pull.created_at, ChangeKey::CREATED) {
+        events.push(event(
+            pull.created_at,
+            &json.author,
+            EventJson::PullRequestOpened {
+                actor: json.author.clone(),
+            },
+            EventFacts {
+                new_text: Some(opened_text(&json.title, &json.body)),
+                ..EventFacts::default()
+            },
+        ));
+    }
+    for comment in &json.comments {
+        if since.is_new(comment.created_at, &ChangeKey::comment(&comment.id)) {
+            events.push(event(
+                comment.created_at,
+                &comment.author,
+                EventJson::PullRequestCommented {
+                    actor: comment.author.clone(),
+                },
+                EventFacts {
+                    new_text: Some(comment.body.clone()),
+                    ..EventFacts::default()
+                },
+            ));
+        }
+    }
+    for review in &json.reviews {
+        if since.is_new(review.created_at, &ChangeKey::review(&review.id)) {
+            events.push(event(
+                review.created_at,
+                &review.author,
+                EventJson::PullRequestReviewSubmitted {
+                    actor: review.author.clone(),
+                },
+                EventFacts {
+                    new_text: Some(review.body.clone()),
+                    review_state: Some(review.state),
+                    ..EventFacts::default()
+                },
+            ));
+        }
+    }
     if let Some(merged) = &pull.merged
         && since.is_new(merged.at, ChangeKey::MERGED)
     {
         let by = login(merged.by.as_ref());
         events.push(event(
             merged.at,
-            Some(by.clone()),
-            EventJson::PrMerged { actor: by },
-            merged.paths.clone(),
+            &by,
+            EventJson::PullRequestMerged { actor: by.clone() },
+            EventFacts::default(),
         ));
     }
-    let all = Feedback::all(pull);
-    let latest_new_by = |by: &dyn Fn(&Login) -> bool| {
-        all.authored()
-            .filter(|(at, key, author)| since.is_new(*at, key) && by(author))
-            .max_by_key(|(at, _, _)| *at)
-            .map(|(at, _, author)| (at, author.clone()))
-    };
-    let others = |author: &Login| author != linewright;
-    let linewrights = |author: &Login| author == linewright;
-    if let Some((at, by)) = latest_new_by(&others).or_else(|| latest_new_by(&linewrights)) {
-        let others = all.retain(others);
+    if json.state == PullState::Closed
+        && let Some(closing) = latest(&pull.timeline, |h| matches!(h, Happened::Closed { .. }))
+        && since.is_new(closing.at(), ChangeKey::CLOSED)
+    {
+        let by = login(closing.by());
         events.push(event(
-            at,
-            Some(by),
-            EventJson::PrFeedback {
-                comments: others.comments,
-                reviews: others.reviews,
-                threads: others.threads,
-            },
-            vec![],
+            closing.at(),
+            &by,
+            EventJson::PullRequestClosed { actor: by.clone() },
+            EventFacts::default(),
         ));
-    }
-    if was_conflicting == Some(false) && pull.conflicting() == Some(true) {
-        events.push(event(observing.now, None, EventJson::PrConflict, vec![]));
     }
     events
 }
 
-/// The comments, reviews and threads' comments of a pull request.
-struct Feedback {
-    comments: Vec<CommentJson>,
-    reviews: Vec<ReviewJson>,
-    threads: Vec<ThreadJson>,
-}
-
-impl Feedback {
-    /// All of them, a review that only approves aside.
-    fn all(pull: &StorePull) -> Feedback {
-        let json = &pull.json;
-        Feedback {
-            comments: json.comments.clone(),
-            reviews: json
-                .reviews
-                .iter()
-                .filter(|r| !(r.state == ReviewState::Approved && r.body.trim().is_empty()))
-                .cloned()
-                .collect(),
-            threads: json.threads.clone(),
-        }
-    }
-
-    /// Those that `keep` keeps, given who wrote each: a thread with its
-    /// comments that it keeps, if any.
-    fn retain(&self, keep: impl Fn(&Login) -> bool) -> Feedback {
-        let kept = |c: &&CommentJson| keep(&c.author);
-        Feedback {
-            comments: self.comments.iter().filter(kept).cloned().collect(),
-            reviews: self
-                .reviews
-                .iter()
-                .filter(|r| keep(&r.author))
-                .cloned()
-                .collect(),
-            threads: self
-                .threads
-                .iter()
-                .filter_map(|t| {
-                    let comments = t.comments.iter().filter(kept).cloned().collect();
-                    Some(ThreadJson {
-                        comments: NonEmpty::from_vec(comments)?,
-                        ..t.clone()
-                    })
-                })
-                .collect(),
-        }
-    }
-
-    /// Each comment and review, with when it was made, its key and who made
-    /// it.
-    fn authored(&self) -> impl Iterator<Item = (Timestamp, String, &Login)> + '_ {
-        self.comments
-            .iter()
-            .map(authored_comment)
-            .chain(
-                self.reviews
-                    .iter()
-                    .map(|r| (r.created_at, ChangeKey::review(r), &r.author)),
-            )
-            .chain(
-                self.threads
-                    .iter()
-                    .flat_map(|t| t.comments.iter().map(authored_comment)),
-            )
-    }
-}
-
-fn authored_comment(c: &CommentJson) -> (Timestamp, String, &Login) {
-    (c.created_at, ChangeKey::comment(c), &c.author)
-}
-
-fn attempt_event(attempt: &CompletedAttempt) -> Event {
+fn attempt_event(attempt: &CompletedAttempt, linewright: &Login) -> Event {
+    let pull = match attempt.pulls.as_slice() {
+        [one] => Some(Item::Pull(*one)),
+        _ => None,
+    };
     Event {
-        item: None,
+        item: pull,
         at: attempt.completed_at,
         json: EventJson::WorkflowRunCompleted(WorkflowRunJson {
             workflow: attempt.workflow.clone(),
@@ -591,8 +650,12 @@ fn attempt_event(attempt: &CompletedAttempt) -> Event {
             commit: attempt.commit.clone(),
             url: attempt.link.clone(),
             branch: attempt.branch.clone(),
+            actor: attempt.actor.clone(),
         }),
-        facts: EventFacts::default(),
+        facts: EventFacts {
+            actor: Some(Actor::of(attempt.actor.clone(), linewright)),
+            ..EventFacts::default()
+        },
     }
 }
 
@@ -606,11 +669,15 @@ mod tests {
     use super::*;
     use crate::domain::{Check, CheckState};
     use crate::store::changes::{MergeState, Mergeable, Merged};
-    use crate::store::json::{IssueJson, IssueState, PullJson, PullState, ReviewJson};
+    use crate::store::json::{
+        CommentJson, IssueJson, IssueState, NonEmpty, PullJson, ReviewJson, ThreadJson,
+    };
     use crate::store::schemas;
     use crate::workflow_run::{AttemptConclusion, Conclusion, WorkflowRunId};
 
     const LINEWRIGHT: &str = "linewright";
+    const HEAD: &str = "5ff00348cb5a392276a772be09ca518186fc4e3e";
+    const BASE: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn at(hour: u32, minute: u32) -> Timestamp {
         chrono::Utc
@@ -707,6 +774,11 @@ mod tests {
             created_at: at(9, 0),
             updated_at: at(9, 0),
             assignees: vec![login(LINEWRIGHT)],
+            labels: vec![],
+            head_commit: HEAD.into(),
+            base_commit: Some(BASE.into()),
+            paths: vec!["docs/specs/store.md".into(), "src/export.rs".into()],
+            timeline: vec![],
             merged: None,
             mergeable: Mergeable::Mergeable,
             merge_state: MergeState::Clean,
@@ -771,6 +843,8 @@ mod tests {
             branch: Some("main".into()),
             commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
             link: format!("https://github.com/owner/widgets/actions/runs/{run}/attempts/{attempt}"),
+            actor: login("alice"),
+            pulls: vec![],
         }
     }
 
@@ -856,7 +930,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_label_given_after_first_sight_is_workitem_labeled_with_its_label_and_actor() {
+    fn a_label_given_after_first_sight_is_issue_labeled_with_its_label_and_actor() {
         let mut linewright = Linewright::first_sight(items(vec![issue_read(issue())]));
         let read = labeled(issue(), "ready-for-agent", "alice", at(10, 2));
 
@@ -864,7 +938,7 @@ mod tests {
 
         assert_eq!(
             jsons(&events),
-            [json!({"event": "workitem.labeled", "label": "ready-for-agent", "actor": "alice"})]
+            [json!({"event": "issue_labeled", "label": "ready-for-agent", "actor": "alice"})]
         );
         assert_eq!(events[0].item, Some(Item::Issue(Number(42))));
         assert_eq!(events[0].at, at(10, 2));
@@ -895,7 +969,7 @@ mod tests {
 
         assert_eq!(
             jsons(&first),
-            [json!({"event": "workitem.labeled", "label": "ready-for-agent", "actor": "alice"})]
+            [json!({"event": "issue_labeled", "label": "ready-for-agent", "actor": "alice"})]
         );
         assert_eq!(again, []);
     }
@@ -914,7 +988,7 @@ mod tests {
 
         assert_eq!(
             jsons(&events),
-            [json!({"event": "workitem.labeled", "label": "needs-triage", "actor": "alice"})]
+            [json!({"event": "issue_labeled", "label": "needs-triage", "actor": "alice"})]
         );
     }
 
@@ -933,7 +1007,7 @@ mod tests {
 
         assert_eq!(
             jsons(&events),
-            [json!({"event": "workitem.labeled", "label": "ready-for-agent", "actor": "bob"})]
+            [json!({"event": "issue_labeled", "label": "ready-for-agent", "actor": "bob"})]
         );
     }
 
@@ -959,9 +1033,9 @@ mod tests {
         assert_eq!(
             names,
             [
-                EventName::WorkitemLabeled,
-                EventName::WorkitemAssigned,
-                EventName::WorkitemCommented,
+                EventName::IssueLabeled,
+                EventName::IssueAssigned,
+                EventName::IssueCommented,
             ]
         );
         assert_eq!(
@@ -981,10 +1055,32 @@ mod tests {
     }
 
     #[test_log::test]
-    fn linewright_assigned_is_workitem_assigned_with_who_assigned_it_and_another_is_none() {
+    fn an_issue_opened_after_first_sight_is_issue_created_by_its_author_with_its_text() {
+        let mut linewright = Linewright::first_sight(items(vec![]));
+        let mut opened = labeled(issue(), "needs-triage", "alice", at(10, 2));
+        opened.created_at = at(10, 2);
+
+        let events = linewright.poll(at(10, 5), items(vec![issue_read(opened)]));
+
+        assert_eq!(
+            jsons(&events),
+            [
+                json!({"event": "issue_created", "actor": "alice"}),
+                json!({"event": "issue_labeled", "label": "needs-triage", "actor": "alice"}),
+            ]
+        );
+        assert_eq!(
+            events[0].facts.new_text.as_deref(),
+            Some("Export fails\n\nExporting a large report fails.")
+        );
+        assert_eq!(events[0].facts.state, Some(ItemState::Open));
+    }
+
+    #[test_log::test]
+    fn an_assignment_of_any_account_is_issue_assigned_with_who_assigned_it() {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let by_alice = assigned(issue(), LINEWRIGHT, "alice", at(10, 2));
-        let mut someone_else = assigned(issue(), "bob", "alice", at(10, 2));
+        let mut someone_else = assigned(issue(), "bob", "carol", at(10, 3));
         someone_else.json.number = Number(44);
 
         let events = linewright.poll(
@@ -994,10 +1090,13 @@ mod tests {
 
         assert_eq!(
             jsons(&events),
-            [json!({"event": "workitem.assigned", "actor": "alice"})]
+            [
+                json!({"event": "issue_assigned", "actor": "alice"}),
+                json!({"event": "issue_assigned", "actor": "carol"}),
+            ]
         );
         assert_eq!(events[0].item, Some(Item::Issue(Number(42))));
-        assert_eq!(actors(&events), [Some(("alice", ActorKind::Person))]);
+        assert_eq!(events[1].item, Some(Item::Issue(Number(44))));
     }
 
     #[test_log::test]
@@ -1012,7 +1111,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn each_new_comment_is_workitem_commented_with_its_author_as_actor() {
+    fn each_new_comment_is_issue_commented_by_its_author_with_its_body() {
         let old = commented(issue(), "1", "bob", at(9, 0));
         let mut linewright = Linewright::first_sight(items(vec![issue_read(old.clone())]));
         let read = commented(old, "2", LINEWRIGHT, at(10, 1));
@@ -1021,15 +1120,13 @@ mod tests {
         let events = linewright.poll(at(10, 5), items(vec![issue_read(read)]));
 
         assert_eq!(
-            jsons(&events)[1],
-            json!({"event": "workitem.commented", "comment": {
-                "id": "3",
-                "url": "https://github.com/owner/widgets/issues/42#issuecomment-3",
-                "author": "carol",
-                "body": "Comment 3.",
-                "created_at": "2026-12-01T10:02:00Z",
-            }})
+            jsons(&events),
+            [
+                json!({"event": "issue_commented", "actor": "linewright"}),
+                json!({"event": "issue_commented", "actor": "carol"}),
+            ]
         );
+        assert_eq!(events[1].facts.new_text.as_deref(), Some("Comment 3."));
         assert_eq!(
             actors(&events),
             [
@@ -1037,6 +1134,39 @@ mod tests {
                 Some(("carol", ActorKind::Person)),
             ]
         );
+    }
+
+    fn closed(mut issue: StoreIssue, by: &str, time: Timestamp) -> StoreIssue {
+        issue.json.state = IssueState::Closed;
+        issue.timeline.push(Happened::Closed {
+            by: Some(login(by)),
+            at: time,
+        });
+        issue.updated_at = issue.updated_at.max(time);
+        issue
+    }
+
+    #[test_log::test]
+    fn an_issue_closed_is_issue_closed_by_who_closed_it_and_one_opened_again_is_none() {
+        let mut linewright = Linewright::first_sight(items(vec![]));
+        let mut reopened = closed(issue(), "bob", at(10, 1));
+        reopened.json.number = Number(43);
+        reopened.json.state = IssueState::Open;
+
+        let events = linewright.poll(
+            at(10, 5),
+            items(vec![
+                issue_read(closed(issue(), "alice", at(10, 2))),
+                issue_read(reopened),
+            ]),
+        );
+
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "issue_closed", "actor": "alice"})]
+        );
+        assert_eq!(events[0].item, Some(Item::Issue(Number(42))));
+        assert_eq!(events[0].facts.state, Some(ItemState::Closed));
     }
 
     #[test_log::test]
@@ -1049,10 +1179,7 @@ mod tests {
         let events = linewright.poll(at(10, 5), items(vec![issue_read(closed)]));
 
         let names: Vec<EventName> = events.iter().map(Event::name).collect();
-        assert_eq!(
-            names,
-            [EventName::WorkitemCommented, EventName::WorkitemLabeled]
-        );
+        assert_eq!(names, [EventName::IssueCommented, EventName::IssueLabeled]);
         assert_eq!(
             actors(&events),
             [
@@ -1069,14 +1196,13 @@ mod tests {
         pull.merged = Some(Merged {
             at: time,
             by: Some(login(by)),
-            paths: vec!["docs/specs/store.md".into(), "src/export.rs".into()],
         });
         pull.updated_at = time;
         pull
     }
 
     #[test_log::test]
-    fn a_merge_is_pr_merged_with_its_base_its_paths_and_who_merged_it() {
+    fn a_merge_is_pull_request_merged_with_its_base_its_paths_and_who_merged_it() {
         let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
         let mut peoples = merged(pull(), "alice", at(10, 2));
         peoples.json.number = Number(51);
@@ -1097,33 +1223,60 @@ mod tests {
         assert_eq!(
             jsons(&events),
             [
-                json!({"event": "pr.merged", "actor": "linewright"}),
-                json!({"event": "pr.merged", "actor": "alice"}),
-                json!({"event": "pr.merged", "actor": "alice"}),
+                json!({"event": "pull_request_merged", "actor": "linewright"}),
+                json!({"event": "pull_request_merged", "actor": "alice"}),
+                json!({"event": "pull_request_merged", "actor": "alice"}),
             ]
         );
         assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
         assert_eq!(
-            actors(&events)[..2],
-            [
-                Some((LINEWRIGHT, ActorKind::Linewright)),
-                Some(("alice", ActorKind::Person)),
-            ]
-        );
-        assert_eq!(
             events[1].facts.paths,
             ["docs/specs/store.md", "src/export.rs"]
         );
+        assert_eq!(events[1].facts.state, Some(ItemState::Closed));
         let bases: Vec<Option<&str>> = events.iter().map(|e| e.facts.base.as_deref()).collect();
         assert_eq!(bases, [Some("main"), Some("main"), Some("release")]);
     }
 
     #[test_log::test]
-    fn new_feedback_is_pr_feedback_with_the_feedback_of_others_than_linewright() {
+    fn a_pull_request_opened_is_pull_request_opened_and_one_closed_is_pull_request_closed() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let mut opened = pull();
+        opened.json.number = Number(51);
+        opened.json.author = login("alice");
+        opened.created_at = at(10, 1);
+        let mut closed = pull();
+        closed.json.state = PullState::Closed;
+        closed.timeline = vec![Happened::Closed {
+            by: Some(login("bob")),
+            at: at(10, 2),
+        }];
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(opened), pull_read(closed)]));
+
+        assert_eq!(
+            jsons(&events),
+            [
+                json!({"event": "pull_request_opened", "actor": "alice"}),
+                json!({"event": "pull_request_closed", "actor": "bob"}),
+            ]
+        );
+        assert_eq!(
+            events[0].facts.new_text.as_deref(),
+            Some("Stream the export\n\nIt streams the report.")
+        );
+        assert_eq!(
+            events[0].facts.paths,
+            ["docs/specs/store.md", "src/export.rs"]
+        );
+        assert_eq!(events[1].facts.state, Some(ItemState::Closed));
+    }
+
+    #[test_log::test]
+    fn each_new_comment_and_review_on_a_pull_request_is_an_event_of_its_own() {
         let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
         let mut read = pull();
         read.json.comments.push(comment("2", LINEWRIGHT, at(10, 1)));
-        read.json.comments.push(comment("3", "bob", at(10, 2)));
         read.json.reviews = vec![
             review(
                 "R1",
@@ -1132,115 +1285,38 @@ mod tests {
                 "A few things.",
                 at(10, 3),
             ),
-            review("R2", "dave", ReviewState::Approved, "", at(10, 3)),
+            review("R2", "dave", ReviewState::Approved, "", at(10, 4)),
         ];
-        read.json.threads = vec![thread(
-            "T1",
-            vec![
-                comment("4", "carol", at(10, 3)),
-                comment("5", LINEWRIGHT, at(10, 4)),
-            ],
-        )];
+        read.json.threads = vec![thread("T1", vec![comment("4", "carol", at(10, 3))])];
         read.updated_at = at(10, 4);
 
         let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
 
         assert_eq!(
             jsons(&events),
-            [json!({
-                "event": "pr.feedback",
-                "comments": [{
-                    "id": "3",
-                    "url": "https://github.com/owner/widgets/issues/42#issuecomment-3",
-                    "author": "bob",
-                    "body": "Comment 3.",
-                    "created_at": "2026-12-01T10:02:00Z",
-                }],
-                "reviews": [{
-                    "id": "R1",
-                    "author": "carol",
-                    "state": "changes_requested",
-                    "body": "A few things.",
-                    "created_at": "2026-12-01T10:03:00Z",
-                }],
-                "threads": [{
-                    "id": "T1",
-                    "path": "src/export.rs",
-                    "line": 12,
-                    "outdated": false,
-                    "comments": [{
-                        "id": "4",
-                        "url": "https://github.com/owner/widgets/issues/42#issuecomment-4",
-                        "author": "carol",
-                        "body": "Comment 4.",
-                        "created_at": "2026-12-01T10:03:00Z",
-                    }],
-                }],
-            })]
+            [
+                json!({"event": "pull_request_commented", "actor": "linewright"}),
+                json!({"event": "pull_request_review_submitted", "actor": "carol"}),
+                json!({"event": "pull_request_review_submitted", "actor": "dave"}),
+            ],
+            "a comment of a review is no comment of its own"
         );
-        assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
-        assert_eq!(actors(&events), [Some(("carol", ActorKind::Person))]);
-    }
-
-    #[test_log::test]
-    fn new_feedback_of_linewrights_alone_is_pr_feedback_with_linewright_as_its_actor() {
-        let mut before = pull();
-        before.json.comments = vec![comment("1", "bob", at(9, 30))];
-        let mut linewright = Linewright::first_sight(items(vec![pull_read(before.clone())]));
-        let mut read = before;
-        read.json.comments.push(comment("2", LINEWRIGHT, at(10, 2)));
-
-        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
-
-        assert_eq!(actors(&events), [Some((LINEWRIGHT, ActorKind::Linewright))]);
-        let EventJson::PrFeedback { comments, .. } = &events[0].json else {
-            panic!("{events:?}");
-        };
-        let ids: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["1"]);
-    }
-
-    #[test_log::test]
-    fn feedback_carries_what_no_run_that_ended_done_was_given_though_it_came_earlier() {
-        let mut before = pull();
-        before.json.comments = vec![comment("1", "bob", at(9, 30))];
-        let mut linewright = Linewright::first_sight(items(vec![pull_read(before.clone())]));
-        let mut read = before;
-        read.json.comments.push(comment("2", "bob", at(10, 2)));
-
-        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
-
-        let EventJson::PrFeedback { comments, .. } = &events[0].json else {
-            panic!("{events:?}");
-        };
-        let ids: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["1", "2"]);
-    }
-
-    #[test_log::test]
-    fn an_approval_alone_is_no_event_and_feedback_on_someone_elses_closed_pull_request_is_one() {
-        let mut linewright = Linewright::first_sight(items(vec![]));
-        let mut approved = pull();
-        approved.json.reviews = vec![review("R1", "carol", ReviewState::Approved, "", at(10, 2))];
-        let mut peoples = pull();
-        peoples.json.number = Number(51);
-        peoples.json.author = login("alice");
-        peoples.json.state = PullState::Closed;
-        peoples.json.comments = vec![comment("1", "bob", at(10, 2))];
-
-        let events = linewright.poll(
-            at(10, 5),
-            items(vec![pull_read(approved), pull_read(peoples)]),
+        assert_eq!(events[0].facts.new_text.as_deref(), Some("Comment 2."));
+        let reviews: Vec<(Option<ReviewState>, Option<&str>)> = events[1..]
+            .iter()
+            .map(|e| (e.facts.review_state, e.facts.new_text.as_deref()))
+            .collect();
+        assert_eq!(
+            reviews,
+            [
+                (Some(ReviewState::ChangesRequested), Some("A few things.")),
+                (Some(ReviewState::Approved), Some("")),
+            ]
         );
-
-        assert_eq!(events.len(), 1, "{events:?}");
-        assert_eq!(events[0].name(), EventName::PrFeedback);
-        assert_eq!(events[0].item, Some(Item::Pull(Number(51))));
-        assert_eq!(actors(&events), [Some(("bob", ActorKind::Person))]);
     }
 
     #[test_log::test]
-    fn a_pull_request_that_comes_to_conflict_is_pr_conflict_though_it_was_not_updated() {
+    fn a_pull_request_that_comes_to_conflict_is_pull_request_conflicted_once_for_the_pair() {
         let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
         let mut unknown = pull();
         unknown.mergeable = Mergeable::Unknown;
@@ -1253,11 +1329,38 @@ mod tests {
         let events = linewright.poll(at(10, 6), items(vec![pull_read(conflicting(pull()))]));
         let again = linewright.poll(at(10, 7), items(vec![pull_read(conflicting(pull()))]));
 
-        assert_eq!(jsons(&events), [json!({"event": "pr.conflict"})]);
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "pull_request_conflicted"})]
+        );
         assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
         assert_eq!(events[0].at, at(10, 6));
         assert_eq!(actors(&events), [None]);
         assert_eq!(again, []);
+    }
+
+    #[test_log::test]
+    fn a_new_head_or_base_that_conflicts_again_is_pull_request_conflicted_again() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        linewright.poll(at(10, 1), items(vec![pull_read(conflicting(pull()))]));
+        let mut new_head = conflicting(pull());
+        new_head.head_commit = "1111111111111111111111111111111111111111".into();
+        let mut new_base = new_head.clone();
+        new_base.base_commit = Some("2222222222222222222222222222222222222222".into());
+
+        let on_head = linewright.poll(at(10, 2), items(vec![pull_read(new_head.clone())]));
+        let on_base = linewright.poll(at(10, 3), items(vec![pull_read(new_base)]));
+        let back = linewright.poll(at(10, 4), items(vec![pull_read(new_head)]));
+
+        assert_eq!(
+            jsons(&on_head),
+            [json!({"event": "pull_request_conflicted"})]
+        );
+        assert_eq!(
+            jsons(&on_base),
+            [json!({"event": "pull_request_conflicted"})]
+        );
+        assert_eq!(back, [], "a pair seen in conflict is none again");
     }
 
     #[test_log::test]
@@ -1270,7 +1373,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_completed_attempt_is_workflow_run_completed_with_its_attempt_and_branch_once() {
+    fn a_completed_attempt_is_workflow_run_completed_with_its_attempt_branch_and_actor_once() {
         let mut linewright = Linewright::first_sight(Changes {
             items: vec![],
             attempts: vec![attempt(7, 1, at(9, 0))],
@@ -1286,17 +1389,39 @@ mod tests {
         assert_eq!(
             jsons(&events),
             [json!({
-                "event": "workflow-run.completed",
+                "event": "workflow_run_completed",
                 "workflow": "CI",
                 "attempt": 2,
                 "conclusion": "failure",
                 "commit": "5ff00348cb5a392276a772be09ca518186fc4e3e",
                 "url": "https://github.com/owner/widgets/actions/runs/7/attempts/2",
                 "branch": "main",
+                "actor": "alice",
             })]
         );
         assert_eq!(events[0].item, None);
+        assert_eq!(actors(&events), [Some(("alice", ActorKind::Person))]);
         assert_eq!(again, []);
+    }
+
+    #[test_log::test]
+    fn a_workflow_run_is_about_its_pull_request_where_the_store_links_exactly_one() {
+        let mut linewright = Linewright::first_sight(items(vec![]));
+        let mut one = attempt(7, 1, at(10, 1));
+        one.pulls = vec![Number(50)];
+        let mut two = attempt(8, 1, at(10, 2));
+        two.pulls = vec![Number(50), Number(51)];
+
+        let events = linewright.poll(
+            at(10, 5),
+            Changes {
+                items: vec![],
+                attempts: vec![one, two],
+            },
+        );
+
+        let items: Vec<Option<Item>> = events.iter().map(|e| e.item).collect();
+        assert_eq!(items, [Some(Item::Pull(Number(50))), None]);
     }
 
     #[test_log::test]
@@ -1309,16 +1434,15 @@ mod tests {
         let events = linewright.poll(at(10, 4), items(vec![issue_read(second.clone())]));
         let again = linewright.poll(at(10, 5), items(vec![issue_read(second)]));
 
-        let EventJson::WorkitemCommented { comment } = &events[0].json else {
-            panic!("{events:?}");
-        };
-        assert_eq!((events.len(), comment.id.as_str()), (1, "2"));
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "issue_commented", "actor": "carol"})]
+        );
         assert_eq!(again, []);
     }
 
     #[test_log::test]
-    fn a_new_pull_request_whose_conflict_was_unknown_at_first_gives_pr_conflict_when_it_conflicts()
-    {
+    fn a_new_pull_request_whose_conflict_was_unknown_at_first_is_conflicted_when_it_conflicts() {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let mut opened = pull();
         opened.created_at = at(10, 1);
@@ -1329,18 +1453,24 @@ mod tests {
 
         let events = linewright.poll(at(10, 3), items(vec![pull_read(conflicting(opened))]));
 
-        assert_eq!(jsons(&events), [json!({"event": "pr.conflict"})]);
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "pull_request_conflicted"})]
+        );
     }
 
     #[test_log::test]
-    fn a_pull_request_into_another_branch_than_the_default_gives_pr_conflict_with_its_base() {
+    fn a_pull_request_into_another_branch_than_the_default_is_conflicted_with_its_base() {
         let mut elsewhere = pull();
         elsewhere.json.base = "release".into();
         let mut linewright = Linewright::first_sight(items(vec![pull_read(elsewhere.clone())]));
 
         let events = linewright.poll(at(10, 6), items(vec![pull_read(conflicting(elsewhere))]));
 
-        assert_eq!(jsons(&events), [json!({"event": "pr.conflict"})]);
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "pull_request_conflicted"})]
+        );
         assert_eq!(events[0].facts.base.as_deref(), Some("release"));
     }
 
@@ -1383,9 +1513,6 @@ mod tests {
         );
 
         let names: Vec<EventName> = events.iter().map(Event::name).collect();
-        assert_eq!(
-            names,
-            [EventName::WorkitemLabeled, EventName::WorkitemCommented]
-        );
+        assert_eq!(names, [EventName::IssueLabeled, EventName::IssueCommented]);
     }
 }

@@ -1768,6 +1768,32 @@ struct RestWorkflowRun {
     repository: RestRepository,
     /// The repository of the commit it ran on: another for a fork's.
     head_repository: Option<RestRepository>,
+    /// Who caused this attempt.
+    triggering_actor: Option<RestUser>,
+    /// Who caused the first attempt.
+    actor: Option<RestUser>,
+    /// The pull requests whose head the run ran on, those of other
+    /// repositories among them.
+    #[serde(default)]
+    pull_requests: Vec<RestRunPull>,
+}
+
+/// A pull request that GitHub links to a workflow run
+/// (<https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run>).
+#[derive(Deserialize)]
+struct RestRunPull {
+    number: u64,
+    base: RestRunPullBase,
+}
+
+#[derive(Deserialize)]
+struct RestRunPullBase {
+    repo: RestRepositoryId,
+}
+
+#[derive(Deserialize)]
+struct RestRepositoryId {
+    id: u64,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -1780,6 +1806,7 @@ enum RunStatus {
 
 #[derive(Deserialize, PartialEq)]
 struct RestRepository {
+    id: u64,
     full_name: String,
 }
 
@@ -1822,6 +1849,20 @@ impl RestWorkflowRun {
                 "https://github.com/{}/actions/runs/{}/attempts/{}",
                 self.repository.full_name, id.run, id.attempt
             ),
+            actor: Login::new(
+                self.triggering_actor
+                    .as_ref()
+                    .or(self.actor.as_ref())
+                    .map_or(linewright_core::store::events::GHOST, |actor| {
+                        actor.login.as_str()
+                    }),
+            ),
+            pulls: run
+                .pull_requests
+                .iter()
+                .filter(|pull| pull.base.repo.id == run.repository.id)
+                .map(|pull| Number(pull.number))
+                .collect(),
         })
     }
 }
@@ -5959,6 +6000,29 @@ mod tests {
                 .filter(|(uri, _)| uri.split('?').next() == Some(path))
                 .cloned()
                 .collect()
+        }
+
+        #[test_log::test]
+        fn a_completed_run_is_read_with_who_caused_it_and_the_pull_requests_of_its_repository() {
+            let recorded: serde_json::Value =
+                serde_json::from_str(include_str!("fixtures/workflow-run-of-a-pull-request.json"))
+                    .unwrap();
+            let mut of_another = recorded.clone();
+            of_another["pull_requests"][0]["base"]["repo"]["id"] = serde_json::json!(1);
+            let read = |value: serde_json::Value| {
+                let run: RestWorkflowRun = serde_json::from_value(value).unwrap();
+                run.completed(&run).unwrap()
+            };
+
+            let attempt = read(recorded);
+            assert_eq!(attempt.actor, Login::new("tibbe"));
+            assert_eq!(attempt.pulls, [Number(1874)]);
+            assert_eq!(attempt.branch.as_deref(), Some("cutover-pipeline"));
+            assert_eq!(
+                read(of_another).pulls,
+                [],
+                "a pull request of another repository whose head the run ran on is none of its"
+            );
         }
 
         #[test_log::test(tokio::test)]

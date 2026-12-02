@@ -27,8 +27,9 @@ const PIPELINE: &str = "\
 workers:
   builder: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: design
 stages:
   design:
@@ -201,7 +202,7 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
         turns[0].prompt
     );
     assert!(
-        turns[0].prompt.contains("\"event\": \"workitem.labeled\""),
+        turns[0].prompt.contains("\"event\": \"issue_labeled\""),
         "{}",
         turns[0].prompt
     );

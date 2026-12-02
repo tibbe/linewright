@@ -14,14 +14,35 @@
         "headRefName": "contract-built-on-a527b76b",
         "baseRefName": "main",
         "mergedAt": null,
+        "headRefOid": "7ca5bba58cae78ce6fadec46d6bc7e0f0afbdab8",
+        "baseRef": {
+          "target": {
+            "oid": "68b749bdf65c7874f8fb0b18015c757ba3a43abb"
+          }
+        },
         "mergeable": "CONFLICTING",
         "mergeStateStatus": "DIRTY",
         "author": {
           "__typename": "User",
           "login": "tibbe-bot"
         },
+        "labels": {
+          "nodes": []
+        },
         "assignees": {
           "nodes": []
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "ClosedEvent",
+              "createdAt": "2026-12-01T05:04:15Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            }
+          ]
         },
         "mergedBy": null,
         "files": {

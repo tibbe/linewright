@@ -43,21 +43,20 @@ impl ObservedRecord {
             items: BTreeMap::new(),
             attempts: BTreeMap::new(),
         };
-        for row in
-            sqlx::query("SELECT number, through, at_through, conflicting FROM observed_items")
-                .fetch_all(pool)
-                .await
-                .with_context(reading)?
+        for row in sqlx::query("SELECT number, through, at_through, conflicts FROM observed_items")
+            .fetch_all(pool)
+            .await
+            .with_context(reading)?
         {
             let number: i64 = row.try_get("number")?;
-            let conflicting: Option<i64> = row.try_get("conflicting")?;
             observed.items.insert(
                 Number(u64::try_from(number).context("an item's number is below 1")?),
                 ItemObserved {
                     through: parse_time(row.try_get("through")?)?,
                     at_through: serde_json::from_str(row.try_get("at_through")?)
                         .context("reading the changes seen at an item's latest")?,
-                    conflicting: conflicting.map(|c| c == 1),
+                    conflicts: serde_json::from_str(row.try_get("conflicts")?)
+                        .context("reading the conflicts seen of a pull request")?,
                 },
             );
         }
@@ -112,15 +111,15 @@ impl ObservedRecord {
                 continue;
             }
             sqlx::query(
-                "INSERT INTO observed_items (number, through, at_through, conflicting)
+                "INSERT INTO observed_items (number, through, at_through, conflicts)
                     VALUES (?, ?, ?, ?)
                     ON CONFLICT (number) DO UPDATE SET through = excluded.through,
-                        at_through = excluded.at_through, conflicting = excluded.conflicting",
+                        at_through = excluded.at_through, conflicts = excluded.conflicts",
             )
             .bind(i64::try_from(number.0).context("an item's number is beyond the database")?)
             .bind(time_text(item.through))
             .bind(serde_json::to_string(&item.at_through).context("writing JSON for the database")?)
-            .bind(item.conflicting.map(i64::from))
+            .bind(serde_json::to_string(&item.conflicts).context("writing JSON for the database")?)
             .execute(&mut *tx)
             .await
             .with_context(keeping)?;
@@ -163,6 +162,7 @@ mod tests {
     use chrono::TimeZone as _;
 
     use super::*;
+    use crate::store::events::Conflict;
 
     fn at(hour: u32, minute: u32) -> crate::domain::Timestamp {
         chrono::Utc
@@ -193,7 +193,7 @@ mod tests {
                     ItemObserved {
                         through: at(9, 30),
                         at_through: ["comment IC_1".to_string()].into(),
-                        conflicting: None,
+                        conflicts: [].into(),
                     },
                 ),
                 (
@@ -201,7 +201,7 @@ mod tests {
                     ItemObserved {
                         through: at(9, 0),
                         at_through: [].into(),
-                        conflicting: Some(false),
+                        conflicts: [].into(),
                     },
                 ),
             ]
@@ -218,7 +218,11 @@ mod tests {
             ItemObserved {
                 through: at(10, 2),
                 at_through: ["merged".to_string(), "review R1".to_string()].into(),
-                conflicting: Some(true),
+                conflicts: [Conflict {
+                    head: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
+                    base: "0123456789abcdef0123456789abcdef01234567".into(),
+                }]
+                .into(),
             },
         );
         second.attempts = [(attempt(7, 2), at(10, 1))].into();

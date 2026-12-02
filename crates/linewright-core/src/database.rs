@@ -109,7 +109,15 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(RESTARTS),
     Migration::Sql(BENCHMARK_TARGETS),
     Migration::Sql(STAGE_COSTS),
+    Migration::Sql(OBSERVED_CONFLICTS),
 ];
+
+/// What Linewright saw of each pull request's conflicts: a JSON list of
+/// objects of `head` and `base`, the commits of each pair that it saw in
+/// conflict.
+const OBSERVED_CONFLICTS: &str =
+    "ALTER TABLE observed_items ADD COLUMN conflicts TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE observed_items DROP COLUMN conflicting;";
 
 /// What each agent stage of a trial's run cost: a JSON list of objects of
 /// `stage` and `money`, in its pipeline file's order, NULL where the trial

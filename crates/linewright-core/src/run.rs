@@ -15,7 +15,7 @@ use tracing::{info, warn};
 
 use crate::attachments;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
-use crate::domain::{Item, Login, Number, label};
+use crate::domain::{Item, Number, label};
 use crate::engine::{
     ActionError, Advance, After, At, FailReason, Happened, Position, RunState, advance,
 };
@@ -256,7 +256,7 @@ pub(crate) enum Driven {
     Failed,
     Cancelled,
     /// At a wait, which a later step ends, to go on from what it holds.
-    Waiting(Parked),
+    Waiting(Box<Parked>),
     /// Stopped by [`Stop::Exit`], in flight, its clone kept.
     Stopped,
 }
@@ -542,13 +542,13 @@ impl Run<'_> {
                     self.state.at = At::Waiting { position, deadline };
                     self.let_clone_go().await?;
                     info!(run = %self.id(), at = ?self.state.at, "the run waits");
-                    return Ok(Driven::Waiting(Parked {
+                    return Ok(Driven::Waiting(Box::new(Parked {
                         files: Arc::clone(&self.files),
                         event: self.event.clone(),
                         branch: self.branch.clone(),
                         visit,
                         taken: self.taken.clone(),
-                    }));
+                    })));
                 }
                 Advance::Done => {
                     self.shell.runs.done(self.id(), self.now()).await?;
@@ -1112,36 +1112,12 @@ impl Run<'_> {
             },
             None => vec![],
         };
-        let feedback_from = match &self.event {
-            EventJson::PrFeedback {
-                comments,
-                reviews,
-                threads,
-            } => {
-                let mut from: Vec<Login> = Vec::new();
-                let authors = comments
-                    .iter()
-                    .map(|c| &c.author)
-                    .chain(reviews.iter().map(|r| &r.author))
-                    .chain(
-                        threads
-                            .iter()
-                            .flat_map(|t| t.comments.iter().map(|c| &c.author)),
-                    );
-                for author in authors {
-                    if !from.contains(author) {
-                        from.push(author.clone());
-                    }
-                }
-                from
-            }
-            EventJson::WorkitemLabeled { .. }
-            | EventJson::WorkitemAssigned { .. }
-            | EventJson::WorkitemCommented { .. }
-            | EventJson::PrMerged { .. }
-            | EventJson::PrConflict
-            | EventJson::WorkflowRunCompleted(_)
-            | EventJson::Schedule { .. } => vec![],
+        let feedback_from = if let EventJson::PullRequestCommented { actor }
+        | EventJson::PullRequestReviewSubmitted { actor } = &self.event
+        {
+            vec![actor.clone()]
+        } else {
+            vec![]
         };
         Ok(RunFacts {
             item,

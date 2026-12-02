@@ -84,8 +84,9 @@ const PIPELINE: &str = "\
 workers:
   builder: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: design
 stages:
   design:
@@ -417,7 +418,7 @@ const WITHOUT_IMPLEMENT: &str = "\
 workers:
   builder: {}
 on:
-  - event: workitem.assigned
+  - event: issue_assigned
     then: design
 stages:
   design:
@@ -469,7 +470,7 @@ async fn each_task_that_linewright_cannot_run_is_refused_with_its_reason() {
     );
     assert_eq!(
         refused(&whole, &without_implement).await,
-        "its event, `workitem.labeled`, fits no entry of the pipeline's `on`"
+        "its event, `issue_labeled`, fits no entry of the pipeline's `on`"
     );
     assert_eq!(
         refused(&whole, &FilesRead::new([])).await,

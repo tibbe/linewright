@@ -14,11 +14,30 @@
         "headRefName": "fix-cycle-size-hint",
         "baseRefName": "main",
         "mergedAt": null,
+        "headRefOid": "b0822539142d5d7fd33773b5628ad5f0cbd0bab3",
+        "baseRef": {
+          "target": {
+            "oid": "701bd4f5996f63654abb452e6c2886580d2c552e"
+          }
+        },
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "author": {
           "__typename": "User",
           "login": "bardiharborow"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "S-waiting-on-review"
+            },
+            {
+              "name": "A-iterators"
+            },
+            {
+              "name": "T-libs"
+            }
+          ]
         },
         "assignees": {
           "nodes": [
@@ -26,6 +45,9 @@
               "login": "maxdexh"
             }
           ]
+        },
+        "timelineItems": {
+          "nodes": []
         },
         "mergedBy": null,
         "files": {
@@ -212,11 +234,33 @@
         "headRefName": "destruct-trait-bounds",
         "baseRefName": "main",
         "mergedAt": null,
+        "headRefOid": "d5fa482abd39e315412c2461947a8f60218a61d4",
+        "baseRef": {
+          "target": {
+            "oid": "701bd4f5996f63654abb452e6c2886580d2c552e"
+          }
+        },
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "BLOCKED",
         "author": {
           "__typename": "User",
           "login": "GuillaumeGomez"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "T-rustdoc"
+            },
+            {
+              "name": "S-waiting-on-author"
+            },
+            {
+              "name": "PG-const-traits"
+            },
+            {
+              "name": "T-rustdoc-frontend"
+            }
+          ]
         },
         "assignees": {
           "nodes": [
@@ -224,6 +268,9 @@
               "login": "oli-obk"
             }
           ]
+        },
+        "timelineItems": {
+          "nodes": []
         },
         "mergedBy": null,
         "files": {

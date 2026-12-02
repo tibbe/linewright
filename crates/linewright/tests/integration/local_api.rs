@@ -1716,8 +1716,9 @@ const DESIGNING: &str = "\
 workers:
   designer: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: design
 stages:
   design:

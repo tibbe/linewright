@@ -37,7 +37,7 @@ fn repo() -> RepoFacts {
 /// The action that `text` names in a stage's `do`, as a pipeline reads it.
 fn action(text: &str) -> Action {
     let pipeline = check_pipeline(Some(&format!(
-        "workers:\n  w: {{}}\non:\n  - event: workitem.labeled\n    then: s\nstages:\n  s:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done:\n        do:\n          - {text}\n"
+        "workers:\n  w: {{}}\non:\n  - event: issue_labeled\n    then: s\nstages:\n  s:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done:\n        do:\n          - {text}\n"
     )))
     .unwrap_or_else(|problems| panic!("{problems:?}"));
     let crate::pipeline::Stage::Agent(stage) = pipeline.stages().iter().next().unwrap().1 else {

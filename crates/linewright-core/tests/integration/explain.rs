@@ -73,7 +73,7 @@ fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) ->
 /// `run`, keeping what it goes on from, so that it can be resumed.
 fn goes_on_from(mut run: Recorded) -> Recorded {
     run.started_by = Some(StartedBy {
-        event: serde_json::json!({ "event": "workitem.labeled" }),
+        event: serde_json::json!({ "event": "issue_labeled" }),
         entry: NonZeroU32::MIN,
     });
     run.files = Some(serde_json::from_value(serde_json::json!(1)).unwrap());

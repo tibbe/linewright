@@ -286,7 +286,7 @@ pub async fn keep_input(work_dir: &Path, id: &str, input: &serde_json::Value) {
 /// `ready-for-agent` added to their item by `maintainer`.
 pub fn labeled_event() -> serde_json::Value {
     serde_json::json!({
-        "event": "workitem.labeled",
+        "event": "issue_labeled",
         "label": "ready-for-agent",
         "actor": "maintainer",
     })

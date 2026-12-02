@@ -48,19 +48,25 @@ const ITEM_FIELDS: Fragment = Fragment {
     assignees(first: 100) { nodes { login } }
     parent { number }
     comments(last: 100) { nodes { id url author { __typename login } body createdAt publishedAt } }
-    timelineItems(last: 100, itemTypes: [LABELED_EVENT, ASSIGNED_EVENT]) {
+    timelineItems(last: 100, itemTypes: [LABELED_EVENT, ASSIGNED_EVENT, CLOSED_EVENT]) {
       nodes {
         __typename
         ... on LabeledEvent { createdAt actor { __typename login } label { name } }
         ... on AssignedEvent { createdAt actor { __typename login } assignee { __typename ... on Actor { login } } }
+        ... on ClosedEvent { createdAt actor { __typename login } }
       }
     }
   }
   ... on PullRequest {
     number url state isDraft title body createdAt updatedAt headRefName baseRefName mergedAt
+    headRefOid baseRef { target { oid } }
     mergeable mergeStateStatus
     author { __typename login }
+    labels(first: 100) { nodes { name } }
     assignees(first: 100) { nodes { login } }
+    timelineItems(last: 100, itemTypes: [CLOSED_EVENT]) {
+      nodes { __typename ... on ClosedEvent { createdAt actor { __typename login } } }
+    }
     mergedBy { __typename login }
     files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path } }
     comments(last: 100) { nodes { id url author { __typename login } body createdAt publishedAt } }
@@ -203,6 +209,53 @@ enum GqlHappened {
     Labeled(GqlLabeling),
     #[serde(rename = "AssignedEvent")]
     Assigned(GqlAssigned),
+    #[serde(rename = "ClosedEvent")]
+    Closed(GqlClosed),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlClosed {
+    created_at: Timestamp,
+    actor: Option<Actor>,
+}
+
+impl GqlHappened {
+    fn read(self) -> Option<Happened> {
+        Some(match self {
+            GqlHappened::Labeled(labeling) => Happened::Labeled {
+                label: labeling.label.name,
+                by: actor_login(labeling.actor),
+                at: labeling.created_at,
+            },
+            GqlHappened::Assigned(assigned) => Happened::Assigned {
+                assignee: assignee(assigned.assignee)?,
+                by: actor_login(assigned.actor),
+                at: assigned.created_at,
+            },
+            GqlHappened::Closed(closed) => Happened::Closed {
+                by: actor_login(closed.actor),
+                at: closed.created_at,
+            },
+        })
+    }
+}
+
+/// The oldest first of `nodes`.
+fn timeline(nodes: Vec<GqlHappened>) -> Vec<Happened> {
+    let mut timeline: Vec<Happened> = nodes.into_iter().filter_map(GqlHappened::read).collect();
+    timeline.sort_by_key(Happened::at);
+    timeline
+}
+
+#[derive(Deserialize)]
+struct GqlRef {
+    target: GqlTarget,
+}
+
+#[derive(Deserialize)]
+struct GqlTarget {
+    oid: String,
 }
 
 #[derive(Deserialize)]
@@ -219,10 +272,15 @@ pub(super) struct GqlStorePull {
     head_ref_name: String,
     base_ref_name: String,
     merged_at: Option<Timestamp>,
+    head_ref_oid: String,
+    /// `None` where the base branch is gone.
+    base_ref: Option<GqlRef>,
     mergeable: GqlMergeable,
     merge_state_status: GqlMergeState,
     author: Option<Actor>,
+    labels: Nodes<Name>,
     assignees: Nodes<LoginNode>,
+    timeline_items: Nodes<GqlHappened>,
     merged_by: Option<Actor>,
     files: Option<Page<PathNode>>,
     comments: Nodes<GqlStoreComment>,
@@ -259,8 +317,8 @@ struct GqlStoreThread {
 }
 
 impl GqlItem {
-    /// The item, with the paths of a merged pull request's files those of
-    /// the first page.
+    /// The item, with the paths of a pull request's files those of the first
+    /// page.
     pub(super) fn read(self) -> ItemRead {
         match self {
             GqlItem::Issue(issue) => ItemRead::Issue(Box::new(issue.read())),
@@ -271,24 +329,7 @@ impl GqlItem {
 
 impl GqlStoreIssue {
     fn read(self) -> StoreIssue {
-        let mut timeline: Vec<Happened> = self
-            .timeline_items
-            .nodes
-            .into_iter()
-            .filter_map(|happened| match happened {
-                GqlHappened::Labeled(labeling) => Some(Happened::Labeled {
-                    label: labeling.label.name,
-                    by: actor_login(labeling.actor),
-                    at: labeling.created_at,
-                }),
-                GqlHappened::Assigned(assigned) => Some(Happened::Assigned {
-                    assignee: assignee(assigned.assignee)?,
-                    by: actor_login(assigned.actor),
-                    at: assigned.created_at,
-                }),
-            })
-            .collect();
-        timeline.sort_by_key(Happened::at);
+        let timeline = timeline(self.timeline_items.nodes);
         StoreIssue {
             json: IssueJson {
                 number: Number(self.number),
@@ -341,7 +382,6 @@ impl GqlStorePull {
         let merged = self.merged_at.map(|at| Merged {
             at,
             by: actor_login(self.merged_by),
-            paths,
         });
         let mergeable = match self.mergeable {
             GqlMergeable::Mergeable => Mergeable::Mergeable,
@@ -426,6 +466,11 @@ impl GqlStorePull {
                 .into_iter()
                 .map(|a| Login::new(a.login))
                 .collect(),
+            labels: self.labels.nodes.into_iter().map(|l| l.name).collect(),
+            head_commit: self.head_ref_oid,
+            base_commit: self.base_ref.map(|r| r.target.oid),
+            paths,
+            timeline: timeline(self.timeline_items.nodes),
             merged,
             mergeable,
             merge_state,
@@ -579,16 +624,14 @@ impl GitHub {
             .await?;
         try_join_all(items.into_iter().map(|item| async move {
             let more = match &item {
-                GqlItem::PullRequest(pull) if pull.merged_at.is_some() => {
+                GqlItem::PullRequest(pull) => {
                     pull.more_files().map(|after| (Number(pull.number), after))
                 }
-                GqlItem::Issue(_) | GqlItem::PullRequest(_) => None,
+                GqlItem::Issue(_) => None,
             };
             let mut read = item.read();
-            if let (Some((number, after)), ItemRead::Pull(pull)) = (more, &mut read)
-                && let Some(merged) = &mut pull.merged
-            {
-                merged.paths.extend(self.files_after(number, after).await?);
+            if let (Some((number, after)), ItemRead::Pull(pull)) = (more, &mut read) {
+                pull.paths.extend(self.files_after(number, after).await?);
             }
             anyhow::Ok(read)
         }))
@@ -721,7 +764,15 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(issue(&items[&1808]).json.state, json::IssueState::Closed);
+        let closed = issue(&items[&1808]);
+        assert_eq!(closed.json.state, json::IssueState::Closed);
+        assert_eq!(
+            closed.timeline.last(),
+            Some(&Happened::Closed {
+                by: Some(Login::new("tibbe-bot")),
+                at: at("2026-12-01T15:48:04Z"),
+            })
+        );
     }
 
     #[test_log::test]
@@ -758,11 +809,12 @@ mod tests {
         let merged = read.merged.as_ref().unwrap();
         assert_eq!(merged.at, at("2026-12-01T15:48:01Z"));
         assert_eq!(merged.by, Some(Login::new("tibbe-bot")));
-        assert_eq!(merged.paths.len(), 82);
+        assert_eq!(read.paths.len(), 82);
         assert_eq!(
-            merged.paths[0],
+            read.paths[0],
             "crates/linewright-core/src/actions/capture.rs"
         );
+        assert_eq!(read.head_commit, "778a8ac2480217b2b7a345024a077b2d2b29dc5f");
         assert_eq!(
             read.json.reviews,
             [ReviewJson {
@@ -835,6 +887,15 @@ mod tests {
         );
         assert_eq!(open.merge_state, MergeState::Blocked);
         assert_eq!(open.mergeable, Mergeable::Mergeable);
+        assert_eq!(
+            open.labels,
+            [
+                "T-rustdoc",
+                "S-waiting-on-author",
+                "PG-const-traits",
+                "T-rustdoc-frontend"
+            ]
+        );
         assert_eq!(resolved.json.threads, []);
         assert_eq!(
             resolved.json.reviews[0].state,
@@ -856,6 +917,18 @@ mod tests {
         assert_eq!(read.mergeable, Mergeable::Conflicting);
         assert_eq!(read.merge_state, MergeState::Dirty);
         assert_eq!(read.conflicting(), Some(true));
+        assert_eq!(read.head_commit, "7ca5bba58cae78ce6fadec46d6bc7e0f0afbdab8");
+        assert_eq!(
+            read.base_commit.as_deref(),
+            Some("68b749bdf65c7874f8fb0b18015c757ba3a43abb")
+        );
+        assert_eq!(
+            read.timeline,
+            [Happened::Closed {
+                by: Some(Login::new("tibbe-bot")),
+                at: at("2026-12-01T05:04:15Z"),
+            }]
+        );
     }
 
     #[test_log::test]
@@ -978,10 +1051,10 @@ mod tests {
             .items
             .iter()
             .find(|i| i.number() == Number(1827))
-            .map(|i| pull(i).merged.clone().unwrap())
+            .map(|i| pull(i).paths.clone())
             .unwrap();
-        assert_eq!(merged_1827.paths.len(), 307);
-        assert_eq!(merged_1827.paths.last().unwrap(), "linewright.yaml");
+        assert_eq!(merged_1827.len(), 307);
+        assert_eq!(merged_1827.last().unwrap(), "linewright.yaml");
         assert_eq!(changes.attempts, []);
         let mut kinds: Vec<String> = sent
             .0
