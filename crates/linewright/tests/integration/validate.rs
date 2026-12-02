@@ -118,7 +118,7 @@ async fn validate_help_says_what_it_checks_and_what_dir_is() {
 #[test_log::test(tokio::test)]
 async fn validate_passes_the_pipeline_to_start_from() {
     let work_dir = tempfile::tempdir().unwrap();
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pipeline");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/default/.linewright");
 
     let ran = lw_in(work_dir.path(), &["validate", example.to_str().unwrap()]).await;
 

@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The result of work on a pull request",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `done`: the work is done; `blocked`: a spec gap that only a maintainer can answer blocks the work; `gave-up`: the work cannot be done",
+      "enum": [
+        "done",
+        "blocked",
+        "gave-up"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

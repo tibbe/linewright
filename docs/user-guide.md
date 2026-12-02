@@ -34,7 +34,8 @@ merged are the pipeline's, and differ from one repository to the next. A change
 to the pipeline is a pull request like any other, and Linewright uses it once it
 is merged. A run keeps the files that it started with to its end.
 
-[`examples/pipeline/`](../examples/pipeline/) is a pipeline to start from:
+[`examples/default/`](../examples/default/) is a pipeline to start from, with
+the skills its prompts call:
 
 - An issue labeled `needs-triage` is triaged. Triage asks the people it
   mentions for what is missing (`needs-info`), hands the issue to a person
@@ -44,17 +45,22 @@ is merged. A run keeps the files that it started with to its end.
   to Linewright, is designed: built as one piece, or cut into issues that are
   each worked the same way. An issue that also has `linewright:designed` is
   built without designing it again.
-- A merged pull request that changes `docs/specs/` is designed, and cut into
-  issues that bring the code in step with it.
-- The work becomes a pull request, ready for review. When its checks fail,
-  an agent fixes them, at most two times before the run fails.
+- A merged pull request that changes `docs/specs/` or `GLOSSARY.md` is
+  designed. The design files an issue titled "Spec change: TITLE", built as
+  one piece or cut into issues that bring the code in step with it.
+- The work becomes a draft pull request. When its checks fail, an agent fixes
+  them, at most two times before the run fails. Once they pass, an agent
+  marks the pull request ready for review, and merges it once GitHub allows
+  the merge, after it rebases the branch where it is behind the default
+  branch.
 - A review or a comment on the pull request, or a conflict with its base
-  branch, has an agent address it, and the checks are waited for again. It
-  cancels the run that holds the pull request.
+  branch, has an agent address it, and the checks are waited for again. A
+  review or a comment cancels the run that holds the pull request.
 - The entries name Linewright's account `linewright-bot`, as the author of
   its pull requests and as an assignee: put its login in its place.
-- Where an agent gives up, it says why in a comment, and labels the item
-  `ready-for-human`.
+- Where an agent gives up or is blocked, it says why in a comment, and the
+  item is labeled `ready-for-human`. So is a pull request whose checks still
+  fail after the fixes, or after its branch was brought up to date.
 
 `lw validate` checks the pipeline in `.linewright/` as `serve` would, without
 `serve` or the network. Run it before you merge a change to it, or in the

@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A triage session's result",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `ready-for-agent`: the issue goes on to design; `needs-info`: the issue needs a fact that someone must give; `ready-for-human`: a maintainer must decide",
+      "enum": [
+        "ready-for-agent",
+        "needs-info",
+        "ready-for-human"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

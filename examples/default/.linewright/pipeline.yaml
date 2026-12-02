@@ -1,0 +1,285 @@
+workers:
+  triage: {}
+  design:
+    effort: high
+  implement: {}
+  fix-ci: {}
+  rework: {}
+  update: {}
+  land:
+    model: claude-sonnet-5-5
+    effort: low
+  close-parents:
+    model: claude-sonnet-5-5
+    effort: low
+
+on:
+  - event: cron_fired
+    schedule: { cron: "0 4 * * *" }
+    then: close-parents
+  - event: pull_request_merged
+    filter:
+      base_branches: [main]
+      paths: ["docs/specs/**", "GLOSSARY.md"]
+      skip_bots: none
+    then: design-spec-change
+  - event: issue_labeled
+    filter:
+      labels: [needs-triage]
+      states: [open]
+    then: triage
+  - event: issue_assigned
+    filter:
+      assignees: [linewright-bot]
+      labels: [needs-triage]
+      states: [open]
+    then: triage
+  - event: issue_commented
+    filter:
+      labels: [needs-info]
+      states: [open]
+    then: triage
+  - event: issue_labeled
+    filter:
+      labels: { in: [ready-for-agent], not_in: ["linewright:designed"] }
+      states: [open]
+      skip_bots: none
+    then: design
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
+      states: [open]
+      skip_bots: none
+    then: implement
+  - event: issue_assigned
+    filter:
+      assignees: [linewright-bot]
+      labels: { in: [ready-for-agent], not_in: ["linewright:designed"] }
+      states: [open]
+    then: design
+  - event: issue_assigned
+    filter:
+      assignees: [linewright-bot]
+      labels: [ready-for-agent]
+      states: [open]
+    then: implement
+  - event: pull_request_review_submitted
+    filter:
+      authors: [linewright-bot]
+      review_states: [changes_requested, commented]
+      states: [open]
+      skip_bots: self
+    overlap: cancel
+    then: rework
+  - event: pull_request_commented
+    filter:
+      authors: [linewright-bot]
+      states: [open]
+      skip_bots: self
+    overlap: cancel
+    then: rework
+  - event: pull_request_conflicted
+    filter:
+      authors: [linewright-bot]
+      states: [open]
+    then: update
+
+stages:
+  triage:
+    worker: triage
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    can:
+      add_comment: {}
+      set_issue_type: {}
+      assign_to_user: {}
+      add_labels: { allowed: [needs-info, ready-for-human] }
+      remove_labels: { allowed: [needs-triage, needs-info] }
+    next:
+      ready-for-agent:
+        then: design
+      needs-info: {}
+      ready-for-human: {}
+
+  design:
+    worker: design
+    prompt: prompts/design.md
+    result: results/design.schema.json
+    can:
+      add_comment: {}
+      create_issue: { max: 20 }
+      link_sub_issue: { max: 20 }
+      add_labels: { allowed: [ready-for-human] }
+      remove_labels: { allowed: [ready-for-agent] }
+    next:
+      designed:
+        then: implement
+      cut: {}
+      nothing-to-build: {}
+      blocked: {}
+      gave-up: {}
+
+  design-spec-change:
+    worker: design
+    prompt: prompts/design.md
+    result: results/spec-change.schema.json
+    can:
+      add_comment: {}
+      create_issue: { max: 21 }
+      link_sub_issue: { max: 20, target: "*" }
+      add_labels: { allowed: [ready-for-human] }
+    next:
+      cut: {}
+      nothing-to-build: {}
+      blocked: {}
+      gave-up: {}
+
+  implement:
+    worker: implement
+    prompt: prompts/implement.md
+    result: results/implement.schema.json
+    can:
+      create_pull_request: { draft: true, if-no-changes: error }
+      create_issue: { max: 10 }
+      add_comment: {}
+      add_labels: { allowed: [ready-for-human] }
+      remove_labels: { allowed: [ready-for-agent] }
+    next:
+      done:
+        then: checks
+      blocked: {}
+      gave-up: {}
+
+  checks:
+    wait: checks
+    deadline: 6h
+    next:
+      passed:
+        then: ready
+      failed:
+        then: fix-checks
+
+  fix-checks:
+    loop: 2
+    start: fix-ci
+    then: ready
+    stages:
+      fix-ci:
+        worker: fix-ci
+        prompt: prompts/fix-ci.md
+        result: results/pull-request.schema.json
+        can:
+          push_to_pull_request_branch: {}
+          update_pull_request: {}
+          create_issue: { max: 10 }
+          add_comment: {}
+          add_labels: { allowed: [ready-for-human] }
+        next:
+          done:
+            then: checks-again
+          blocked:
+            then: end
+          gave-up:
+            then: end
+      checks-again:
+        wait: checks
+        deadline: 6h
+        next:
+          passed:
+            then: end
+          failed:
+            then: fix-ci
+
+  ready:
+    worker: land
+    prompt: prompts/ready.md
+    result: results/ready.schema.json
+    can:
+      mark_pull_request_as_ready_for_review: {}
+      add_comment: {}
+      add_labels: { allowed: [ready-for-human] }
+    next:
+      ready:
+        then: merge
+      needs-a-person: {}
+
+  merge:
+    loop: 5
+    start: merge-allowed
+    stages:
+      merge-allowed:
+        wait: merge-allowed
+        deadline: 7d
+        next:
+          allowed:
+            then: land
+          behind:
+            then: land
+      land:
+        worker: land
+        prompt: prompts/land.md
+        result: results/land.schema.json
+        can:
+          merge_pull_request: { allowed-base-branches: [main] }
+          push_to_pull_request_branch: {}
+          add_comment: {}
+          add_labels: { allowed: [ready-for-human] }
+        next:
+          merged:
+            then: end
+          updated:
+            then: checks-after-update
+          needs-a-person:
+            then: end
+      checks-after-update:
+        wait: checks
+        deadline: 6h
+        next:
+          passed:
+            then: merge-allowed
+          failed:
+            then: land
+
+  rework:
+    worker: rework
+    prompt: prompts/rework.md
+    result: results/pull-request.schema.json
+    can:
+      push_to_pull_request_branch: {}
+      reply_to_pull_request_review_comment: { max: 50 }
+      resolve_pull_request_review_thread: { max: 50 }
+      update_pull_request: {}
+      add_reviewer: {}
+      add_comment: {}
+      create_issue: { max: 10 }
+      add_labels: { allowed: [ready-for-human] }
+    next:
+      done:
+        then: checks
+      blocked: {}
+      gave-up: {}
+
+  update:
+    worker: update
+    prompt: prompts/update.md
+    result: results/pull-request.schema.json
+    can:
+      push_to_pull_request_branch: {}
+      update_pull_request: {}
+      add_comment: {}
+      create_issue: { max: 10 }
+      add_labels: { allowed: [ready-for-human] }
+    next:
+      done:
+        then: checks
+      blocked: {}
+      gave-up: {}
+
+  close-parents:
+    worker: close-parents
+    prompt: prompts/close-parents.md
+    result: results/done.schema.json
+    can:
+      close_issue: { target: "*", max: 20 }
+    next:
+      done: {}

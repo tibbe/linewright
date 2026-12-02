@@ -180,7 +180,7 @@ The repository tells Linewright what to do in `.linewright/` on its default
 branch: its pipeline in `pipeline.yaml`, with the prompts and result schemas
 that it names, and its settings in `config.yaml`. Any other file there, but
 for a hidden one, is a problem.
-[`examples/pipeline/`](../examples/pipeline/) is a pipeline to start from,
+[`examples/default/`](../examples/default/) is a pipeline to start from,
 and the [user guide](user-guide.md#the-pipeline) says what it does.
 
 A run reads the files as it starts, and works from them to its end, whatever
