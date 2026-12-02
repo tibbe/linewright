@@ -640,10 +640,10 @@ pub trait Store: Send + Sync {
     /// Has the store bring the pull request's branch up to date with the
     /// default branch by `method`, as Linewright: rebased onto it, or with it
     /// merged in, and returns the branch's head once the store has made the
-    /// update: a store that makes it in the background waits for it, and
-    /// fails where it does not land in time. Does nothing where the branch
-    /// already holds the default branch's head. Fails where the branch does
-    /// not update without a conflict.
+    /// update and its reads of the pull request show it: a store that makes
+    /// it in the background waits for it, and fails where it does not land in
+    /// time. Does nothing where the branch already holds the default branch's
+    /// head. Fails where the branch does not update without a conflict.
     async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<CommitId>;
     /// The open pull request from `branch` of the repository, whoever opened
     /// it: `None` where there is none.
