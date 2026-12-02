@@ -330,7 +330,6 @@ impl Starting {
             environments: self.environments,
             trial_environments: self.trial_environments,
             trial_linewright_env: self.trial_linewright_env,
-            merge_method: config.merge_method,
             work_dir,
             database,
             session_token: self.sessions.token,

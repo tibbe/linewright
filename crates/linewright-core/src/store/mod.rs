@@ -15,7 +15,7 @@ pub mod schemas;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -73,8 +73,6 @@ impl Categories {
 pub struct RepoSettings {
     pub repo: Repo,
     pub default_branch: String,
-    /// The `merge-method` setting, or its default.
-    pub merge_method: MergeMethod,
     pub allowed_merge_methods: MergeMethods,
     /// The default branch requires linear history, which refuses merge
     /// commits.
@@ -83,7 +81,7 @@ pub struct RepoSettings {
 }
 
 impl RepoSettings {
-    /// The settings GitHub gives, with the default merge method.
+    /// The settings GitHub gives.
     pub fn new(
         repo: Repo,
         default_branch: String,
@@ -91,65 +89,13 @@ impl RepoSettings {
         allowed_merge_methods: MergeMethods,
         categories: Categories,
     ) -> Self {
-        let mut settings = RepoSettings {
+        RepoSettings {
             repo,
             default_branch,
-            merge_method: MergeMethod::Merge,
             allowed_merge_methods,
             linear_history,
             categories,
-        };
-        if let Some(&first) = settings.usable_merge_methods().first() {
-            settings.merge_method = first;
         }
-        settings
-    }
-
-    /// The settings with the `merge-method` setting applied over the
-    /// default, refused where the repository cannot merge by it.
-    pub fn configured(mut self, merge_method: Option<MergeMethod>) -> Result<RepoSettings> {
-        let usable = self.usable_merge_methods();
-        if usable.is_empty() {
-            if self.linear_history && self.allowed_merge_methods.contains(MergeMethod::Merge) {
-                bail!(
-                    "the repository requires linear history and allows only merge commits, so \
-                     it allows no merge method: allow rebase or squash merging in its settings"
-                );
-            }
-            bail!(
-                "the repository allows no merge method: allow merge, rebase or squash merging \
-                 in its settings"
-            );
-        }
-        if let Some(method) = merge_method {
-            self.merge_method = method;
-        }
-        let method = self.merge_method;
-        if !usable.contains(&method) {
-            let allows: MergeMethods = usable.into_iter().collect();
-            if self.allowed_merge_methods.contains(method) {
-                bail!(
-                    "the repository requires linear history, so it doesn't allow the merge \
-                     method `{method}`: it allows {allows}; set `merge-method` to a method it \
-                     allows"
-                );
-            }
-            bail!(
-                "the repository doesn't allow the merge method `{method}`: it allows {allows}; \
-                 set `merge-method` to a method it allows"
-            );
-        }
-        Ok(self)
-    }
-
-    /// The merge methods the repository can merge by, in the order of the
-    /// default: those it allows, a merge commit only without linear history.
-    fn usable_merge_methods(&self) -> Vec<MergeMethod> {
-        MergeMethod::ALL
-            .into_iter()
-            .filter(|&method| self.allowed_merge_methods.contains(method))
-            .filter(|&method| !(self.linear_history && method == MergeMethod::Merge))
-            .collect()
     }
 }
 

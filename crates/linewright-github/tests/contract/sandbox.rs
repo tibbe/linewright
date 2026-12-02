@@ -354,9 +354,16 @@ impl Sandbox {
         Ok(self.store().settings().await?.default_branch)
     }
 
-    /// The method Linewright merges with, one the repository allows.
+    /// A method that the repository allows to merge with: the first of
+    /// merge, rebase and squash that it allows, a merge commit only where
+    /// it does not require linear history.
     pub async fn merge_method(&self) -> Result<MergeMethod> {
-        Ok(self.store().settings().await?.merge_method)
+        let settings = self.store().settings().await?;
+        MergeMethod::ALL
+            .into_iter()
+            .filter(|&method| settings.allowed_merge_methods.contains(method))
+            .find(|&method| !(settings.linear_history && method == MergeMethod::Merge))
+            .context("the sandbox allows no merge method")
     }
 
     /// A fresh clone of the default branch, committing as Linewright.

@@ -12,7 +12,7 @@ use crate::access::providers::{
     Providers, SignUpDomains, SignUpOrgs,
 };
 use crate::benchmarks::{BenchmarkId, BenchmarkRunId, ConfigurationId, Repetitions, TaskId};
-use crate::domain::{MergeMethod, Number, Repo, Timestamp};
+use crate::domain::{Number, Repo, Timestamp};
 use crate::drain::Timeout;
 use crate::harness::Variables;
 use crate::host::PublicUrl;
@@ -546,9 +546,6 @@ pub struct Settings {
     /// How long to wait for CI to appear [default: 2m]
     #[arg(long, global = true)]
     pub ci_grace: Option<String>,
-    /// `merge`, `squash` or `rebase` [default: from the repository's settings]
-    #[arg(long, global = true)]
-    pub merge_method: Option<String>,
     /// Start work only on issues carrying this label [default: every issue]
     #[arg(long, global = true)]
     pub require_label: Option<String>,
@@ -583,8 +580,6 @@ pub struct Config {
     pub secrets: VariableNames,
     pub result_retries: u32,
     pub ci_grace: TimeDelta,
-    /// `None` follows the repository's settings.
-    pub merge_method: Option<MergeMethod>,
     pub require_label: Option<String>,
     pub log_format: LogFormat,
 }
@@ -617,7 +612,6 @@ impl Settings {
             (SETUP_TIMEOUT, &self.setup_timeout),
             ("result-retries", &self.result_retries),
             ("ci-grace", &self.ci_grace),
-            ("merge-method", &self.merge_method),
             ("require-label", &self.require_label),
             ("log-format", &self.log_format),
         ]
@@ -702,7 +696,7 @@ const SETUP_TIMEOUT: &str = "setup.timeout";
 
 /// The operator's settings, each with its form. A setting whose name holds
 /// a dot is a key of the mapping named before the dot.
-const SETTINGS: [(&str, Form); 29] = [
+const SETTINGS: [(&str, Form); 28] = [
     ("repo", VALUE),
     ("poll-interval", VALUE),
     ("webhook-address", VALUE),
@@ -731,7 +725,6 @@ const SETTINGS: [(&str, Form); 29] = [
     (SETUP_TIMEOUT, VALUE),
     ("result-retries", VALUE),
     ("ci-grace", VALUE),
-    ("merge-method", VALUE),
     ("require-label", VALUE),
     ("log-format", VALUE),
 ];
@@ -1124,17 +1117,6 @@ impl Config {
                 .parse::<u32>()
                 .map_err(|e| not_one(key, &value, e.into()))
         };
-        let parse_merge_method = |name: String| {
-            name.parse::<MergeMethod>().map_err(|()| {
-                wrong(
-                    "merge-method",
-                    format!(
-                        "the setting `merge-method` is {name:?}: it is `merge`, `squash` or `rebase`"
-                    ),
-                )
-            })
-        };
-        let merge_method = get("merge-method").map(parse_merge_method).transpose()?;
         let log_format = match get("log-format").as_deref() {
             None if on_terminal => LogFormat::Text,
             None => LogFormat::Json,
@@ -1429,7 +1411,6 @@ impl Config {
             secrets,
             result_retries: number("result-retries", "1")?,
             ci_grace: delta("ci-grace", "2m")?,
-            merge_method,
             require_label: get("require-label"),
             log_format,
         })

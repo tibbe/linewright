@@ -94,8 +94,6 @@ impl FromIterator<(Property, Value)> for RecordedProperties {
 /// What the recorded properties say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Properties {
-    /// With the default merge method, before the `merge-method` setting
-    /// ([`RepoSettings::configured`]).
     pub settings: RepoSettings,
     pub identity: Identity,
     /// Linewright's account can push to the repository.
@@ -340,7 +338,6 @@ mod tests {
                 settings: RepoSettings {
                     repo: "tibbe/linewright".parse().unwrap(),
                     default_branch: "main".into(),
-                    merge_method: MergeMethod::Rebase,
                     allowed_merge_methods: MergeMethods::from_iter([MergeMethod::Rebase]),
                     linear_history: true,
                     categories: Categories::IssueTypes(vec![
