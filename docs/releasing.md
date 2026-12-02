@@ -14,3 +14,12 @@ A release is a `vX.Y.Z` tag on `main`. Pushing it runs
 The workflow refuses a tag that is not `v` followed by the version in
 `Cargo.toml`. If it fails, re-run it; if the fix needs a commit, release that
 as the next patch version.
+
+## A release that removes stored data
+
+A release keeps what earlier releases stored, but where it changes what a
+stored thing is, it removes the records that the change leaves without meaning
+(`docs/specs/architecture.md`). Such a release is a major one: it raises the
+major version, or the minor version before 1.0. Its release notes say what it
+removes, and that the operator drains `serve` before upgrading, so that no run
+is in flight.
