@@ -947,6 +947,7 @@ mod tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
+            timer: Arc::new(crate::timer::Tokio),
             runs_listed: Arc::default(),
         }
     }

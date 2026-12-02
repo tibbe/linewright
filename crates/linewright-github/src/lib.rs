@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 mod changes;
 mod job_log;
 pub mod rate_limit;
+mod timer;
 use linewright_core::domain::{
     Assignment, Check, CheckFailure, CheckLog, CheckState, ClosedItem, ClosedKind, ClosingPull,
     Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling, Linked, Login,
@@ -34,6 +35,7 @@ use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_l
 use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, WorkflowRunId,
 };
+use timer::Timer;
 
 const API: &str = "https://api.github.com";
 
@@ -53,6 +55,8 @@ pub struct GitHub {
     /// The repository's numeric id, read once.
     repository_id: Arc<tokio::sync::OnceCell<u64>>,
     sending: Arc<Sending>,
+    /// What every wait of the store waits by.
+    timer: Arc<dyn Timer>,
     runs_listed: Arc<RunsListed>,
 }
 
@@ -81,10 +85,10 @@ impl Default for Sending {
 }
 
 impl Sending {
-    /// Holds back every request for `wait` from now, or longer when a
-    /// limit given before lasts longer.
-    fn limit_for(&self, wait: std::time::Duration) {
-        let until = tokio::time::Instant::now() + wait;
+    /// Holds back every request for `wait` from now, by `timer`, or longer
+    /// when a limit given before lasts longer.
+    fn limit_for(&self, timer: &dyn Timer, wait: std::time::Duration) {
+        let until = timer.now() + wait;
         let mut limited = self
             .limited_until
             .lock()
@@ -92,14 +96,14 @@ impl Sending {
         *limited = Some(limited.map_or(until, |before| before.max(until)));
     }
 
-    /// Once the rate limits given so far are waited out.
-    async fn limits_waited_out(&self) {
+    /// Once the rate limits given so far are waited out, by `timer`.
+    async fn limits_waited_out(&self, timer: &dyn Timer) {
         let until = *self
             .limited_until
             .lock()
             .expect("the rate limit is readable");
         if let Some(until) = until {
-            tokio::time::sleep_until(until).await;
+            timer.sleep_until(until).await;
         }
     }
 }
@@ -301,13 +305,14 @@ impl Answer {
 }
 
 /// The answer to `request`, which `send` makes as `sending` lets it, made
-/// again once each rate limit is waited out, at most
+/// again once each rate limit is waited out by `timer`, at most
 /// [`rate_limit::RETRIES`] times: a rate limit still in force after them
 /// fails it. A rate limit holds back every request of `sending` until it is
 /// waited out.
 async fn waiting_out_rate_limits<F, Fut>(
     request: &str,
     sending: &Sending,
+    timer: &dyn Timer,
     mut send: F,
 ) -> Result<Answer>
 where
@@ -316,7 +321,7 @@ where
 {
     let mut retries = 0;
     loop {
-        sending.limits_waited_out().await;
+        sending.limits_waited_out(timer).await;
         let answer = {
             let _in_flight = sending.in_flight.acquire().await?;
             send().await?
@@ -332,7 +337,7 @@ where
             None => return Ok(answer),
             Some(wait) if retries < rate_limit::RETRIES => {
                 tracing::warn!(request, wait = %humantime::format_duration(wait), "rate limited");
-                sending.limit_for(wait);
+                sending.limit_for(timer, wait);
                 retries += 1;
             }
             Some(_) => {
@@ -366,11 +371,16 @@ fn retryable(error: &anyhow::Error) -> bool {
 }
 
 /// What `attempt`, the requests of `request`, gives, attempted once more
-/// when it fails as a retry could end differently ([`retryable`]). GitHub
-/// may have made what a write asked for though its answer was lost, so before
-/// the second attempt `look` looks for it, and what it finds stands in for
-/// that attempt.
-async fn retried_once<T, A, AFut, L, LFut>(request: &str, mut attempt: A, look: L) -> Result<T>
+/// [`RETRY_WAIT`] by `timer` after it fails as a retry could end differently
+/// ([`retryable`]). GitHub may have made what a write asked for though its
+/// answer was lost, so before the second attempt `look` looks for it, and
+/// what it finds stands in for that attempt.
+async fn retried_once<T, A, AFut, L, LFut>(
+    request: &str,
+    timer: &dyn Timer,
+    mut attempt: A,
+    look: L,
+) -> Result<T>
 where
     A: FnMut() -> AFut,
     AFut: Future<Output = Result<T>>,
@@ -382,7 +392,7 @@ where
         done => return done,
     };
     tracing::warn!(request, error = format!("{first:#}"), "retrying");
-    tokio::time::sleep(RETRY_WAIT).await;
+    timer.sleep(RETRY_WAIT).await;
     let found = look().await.with_context(|| {
         format!("{request} failed ({first:#}), and looking for what it made failed")
     })?;
@@ -623,7 +633,7 @@ const UPDATE_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(1)
 const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The head of pull request `pr` once it is no longer `from`, as `read`
-/// gives it about every [`UPDATE_READ_EVERY`]. GitHub updates a pull
+/// gives it about every [`UPDATE_READ_EVERY`] by `timer`. GitHub updates a pull
 /// request's branch in the background, and answers the update with the head
 /// before it lands
 /// (<https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch>
@@ -633,20 +643,21 @@ const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 async fn head_once_moved_from<R, RFut>(
     pr: Number,
     from: &git::CommitId,
+    timer: &dyn Timer,
     mut read: R,
 ) -> Result<git::CommitId>
 where
     R: FnMut() -> RFut,
     RFut: Future<Output = Result<git::CommitId>>,
 {
-    let start = tokio::time::Instant::now();
+    let start = timer.now();
     loop {
-        tokio::time::sleep(UPDATE_READ_EVERY).await;
+        timer.sleep(UPDATE_READ_EVERY).await;
         let head = read().await?;
         if head != *from {
             return Ok(head);
         }
-        if start.elapsed() >= UPDATE_WAIT {
+        if timer.now() - start >= UPDATE_WAIT {
             bail!(
                 "GitHub did not move the head of #{} from {from} within {}s",
                 pr.0,
@@ -747,6 +758,7 @@ impl GitHub {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
+            timer: Arc::new(timer::Tokio),
             runs_listed: Arc::default(),
         };
         github.viewer = github
@@ -823,7 +835,7 @@ impl GitHub {
         request: &str,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
-        waiting_out_rate_limits(request, &self.sending, || async {
+        waiting_out_rate_limits(request, &self.sending, &*self.timer, || async {
             let response = build().send().await.with_context(|| request.to_string())?;
             Answer::read(response).await
         })
@@ -849,6 +861,7 @@ impl GitHub {
     ) -> Result<Answer> {
         retried_once(
             request,
+            &*self.timer,
             || async {
                 let answer = self.answer_to(request, &build).await?;
                 if answer.status.is_server_error() {
@@ -885,6 +898,7 @@ impl GitHub {
     ) -> Result<T> {
         retried_once(
             &format!("{method} {path}"),
+            &*self.timer,
             || self.rest_once(method.clone(), path, body.clone()),
             finds_nothing,
         )
@@ -1101,6 +1115,7 @@ impl GitHub {
     {
         retried_once(
             &format!("POST {path}"),
+            &*self.timer,
             || self.rest_once(Method::POST, path, Some(body.clone())),
             look,
         )
@@ -3789,7 +3804,7 @@ impl Store for GitHub {
             .await
             .with_context(|| format!("reading {}", file.display()))?;
         let request = format!("POST {ATTACHMENTS}");
-        let answer = waiting_out_rate_limits(&request, &self.sending, || async {
+        let answer = waiting_out_rate_limits(&request, &self.sending, &*self.timer, || async {
             let upload = self.attach_request(repository_id, name, content_type, bytes.clone());
             Answer::read(upload.send().await.with_context(|| request.clone())?).await
         })
@@ -4108,6 +4123,7 @@ impl Store for GitHub {
         let since = since_sent();
         retried_once(
             "POST /graphql addPullRequestReviewThreadReply",
+            &*self.timer,
             || async {
                 self.graphql_once::<Value>(
                     "mutation($thread: ID!, $body: String!) {
@@ -4156,7 +4172,7 @@ impl Store for GitHub {
             json!({"id": pull.id, "head": pull.head_ref_oid, "method": method}),
         )
         .await?;
-        let head = head_once_moved_from(pr, &pull.head_ref_oid, || async {
+        let head = head_once_moved_from(pr, &pull.head_ref_oid, &*self.timer, || async {
             Ok(self.pull_branches(pr).await?.head_ref_oid)
         })
         .await?;
@@ -5564,6 +5580,7 @@ mod tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
+            timer: Arc::new(timer::Tokio),
             runs_listed: Arc::default(),
         }
     }
@@ -5683,7 +5700,7 @@ mod tests {
         .into_iter();
         let mut sent = 0;
 
-        let answered = waiting_out_rate_limits(UPLOAD, &Sending::default(), || {
+        let answered = waiting_out_rate_limits(UPLOAD, &Sending::default(), &timer::Tokio, || {
             sent += 1;
             std::future::ready(Ok(answers.next().expect("an answer left")))
         })
@@ -5714,13 +5731,13 @@ mod tests {
             answer(201, &[], include_str!("fixtures/attachment-uploaded.json")),
         ]
         .into_iter();
-        let limited = waiting_out_rate_limits(UPLOAD, &sending, || {
+        let limited = waiting_out_rate_limits(UPLOAD, &sending, &timer::Tokio, || {
             std::future::ready(Ok(answers.next().expect("an answer left")))
         });
         let mut sent_at = None;
         let after = async {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            waiting_out_rate_limits(UPLOAD, &sending, || {
+            waiting_out_rate_limits(UPLOAD, &sending, &timer::Tokio, || {
                 sent_at = Some(start.elapsed());
                 std::future::ready(Ok(answer(
                     201,
@@ -6097,6 +6114,7 @@ mod retry_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
+            timer: Arc::new(timer::Tokio),
             runs_listed: Arc::default(),
         }
     }
@@ -6117,6 +6135,7 @@ mod retry_tests {
 
         let made = retried_once(
             CREATE,
+            &timer::Tokio,
             || {
                 sent.set(sent.get() + 1);
                 std::future::ready(tries.next().expect("a try left"))
@@ -6137,6 +6156,7 @@ mod retry_tests {
 
         let made = retried_once(
             CREATE,
+            &timer::Tokio,
             || std::future::ready(tries.next().expect("a try left")),
             || async { Ok(None) },
         )
@@ -6153,6 +6173,7 @@ mod retry_tests {
 
         let made = retried_once(
             CREATE,
+            &timer::Tokio,
             || std::future::ready(tries.next().expect("a try left")),
             finds_nothing,
         )
@@ -6168,6 +6189,7 @@ mod retry_tests {
 
         let made: Result<Number> = retried_once(
             CREATE,
+            &timer::Tokio,
             || std::future::ready(tries.next().expect("a try left")),
             || async {
                 looked.set(true);
@@ -6190,6 +6212,7 @@ mod retry_tests {
 
         let made: Result<Number> = retried_once(
             CREATE,
+            &timer::Tokio,
             || std::future::ready(tries.next().expect("a try left")),
             finds_nothing,
         )
@@ -6213,6 +6236,7 @@ mod retry_tests {
 
         let made: Result<Number> = retried_once(
             CREATE,
+            &timer::Tokio,
             || std::future::ready(tries.next().expect("a try left")),
             || async { Err(answered(500)) },
         )
@@ -6628,6 +6652,7 @@ mod update_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
+            timer: Arc::new(timer::Tokio),
             runs_listed: Arc::default(),
         };
         (github, sent)
@@ -6687,14 +6712,19 @@ mod update_tests {
     async fn a_read_that_fails_ends_the_wait_with_its_error() {
         let reads = std::cell::Cell::new(0);
 
-        let moved = head_once_moved_from(Number(1845), &git::CommitId::from(BEFORE), || {
-            reads.set(reads.get() + 1);
-            std::future::ready(if reads.get() < 2 {
-                Ok(git::CommitId::from(BEFORE))
-            } else {
-                Err(anyhow::anyhow!("GraphQL errors: rate limited"))
-            })
-        })
+        let moved = head_once_moved_from(
+            Number(1845),
+            &git::CommitId::from(BEFORE),
+            &timer::Tokio,
+            || {
+                reads.set(reads.get() + 1);
+                std::future::ready(if reads.get() < 2 {
+                    Ok(git::CommitId::from(BEFORE))
+                } else {
+                    Err(anyhow::anyhow!("GraphQL errors: rate limited"))
+                })
+            },
+        )
         .await;
 
         let error = format!("{:#}", moved.unwrap_err());
@@ -6866,6 +6896,7 @@ mod recording_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
+            timer: Arc::new(timer::Tokio),
             runs_listed: Arc::default(),
         }
     }
