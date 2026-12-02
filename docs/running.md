@@ -52,9 +52,6 @@ Some settings shape every run, whatever the pipeline:
 - `ci-grace` (2m unless set) is how long a wait for `checks` gives a pull
   request's checks to appear after its last push. Where none has appeared by
   then, the wait ends as `passed`.
-- `merge-method` is how `pr.merge` merges, and how `pr.update-branch` brings a
-  branch up to date: by default, the first of merge, rebase and squash that the
-  repository allows, and merge only where it does not require linear history.
 
 ### Session settings
 

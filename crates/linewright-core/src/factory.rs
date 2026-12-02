@@ -20,7 +20,7 @@ use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
 use crate::database::Database;
-use crate::domain::{IssueRead, Item, ItemKind, Login, MergeMethod, Number, Timestamp, label};
+use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
     self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Openness, Position,
@@ -87,8 +87,6 @@ pub struct FactoryConfig {
     /// are given what their settings let through, their `gh` reaching
     /// GitHub through a gate.
     pub trial_linewright_env: LinewrightEnv,
-    /// `None` follows the repository's settings.
-    pub merge_method: Option<MergeMethod>,
     pub work_dir: PathBuf,
     /// The database of `work_dir`.
     pub database: Database,
@@ -389,12 +387,10 @@ impl Factory {
         let settings = store
             .settings()
             .await
-            .context("reading the repository's settings")?
-            .configured(config.merge_method)?;
+            .context("reading the repository's settings")?;
         info!(
             account = %identity.login,
             default_branch = %settings.default_branch,
-            merge_method = %settings.merge_method,
             "started"
         );
         let usage_limit = UsageLimitWaits::default();

@@ -186,7 +186,6 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         environments: Environments::default(),
         trial_environments: Environments::default(),
         trial_linewright_env: crate::run::LinewrightEnv::default(),
-        merge_method: None,
         work_dir: work_dir.to_path_buf(),
         database,
         session_token: SessionToken::Separate("session-token".into()),

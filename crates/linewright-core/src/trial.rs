@@ -988,10 +988,7 @@ impl Setting {
             .context("seeding the model of GitHub from the task")?;
         let store: Arc<dyn Store> = Arc::new(seeded);
         let properties = task.properties();
-        let mut settings = properties.settings.clone();
-        if let Some(method) = config.merge_method {
-            settings.merge_method = method;
-        }
+        let settings = properties.settings.clone();
         let repo = RepoLayer::read(store.as_ref(), &settings.default_branch)
             .await
             .context("reading Linewright's files in the task")?;

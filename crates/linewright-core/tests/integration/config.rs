@@ -4,7 +4,6 @@ use std::time::Duration;
 use clap::{CommandFactory, Parser};
 use linewright_core::access::providers::Providers;
 use linewright_core::config::{Cli, Config, LogFormat, ResolveError};
-use linewright_core::domain::MergeMethod;
 use linewright_core::layer::{Layer, Sourced};
 use linewright_core::pipeline::{WorkerSettings, check_pipeline};
 use linewright_core::session_env::{PassEnv, SessionEnv, SetEnv};
@@ -478,7 +477,6 @@ fn defaults_follow_the_spec() {
     assert_eq!(session(&with_model).effort.value, Effort::Medium);
     assert_eq!(config.result_retries, 1);
     assert_eq!(config.ci_grace, chrono::TimeDelta::minutes(2));
-    assert_eq!(config.merge_method, None);
     assert_eq!(config.log_format, LogFormat::Json, "not a terminal");
     assert!(config.work_dir.ends_with("linewright"));
     assert_eq!(config.session_env, SessionEnv::default());
@@ -616,36 +614,11 @@ fn the_earlier_update_branch_key_is_an_unknown_setting() {
 }
 
 #[test_log::test]
-fn the_merge_method_follows_the_repository_unless_set() {
-    let merge_method =
-        |args: &[&str], env: &[(&str, &str)], file| resolve(args, env, file).unwrap().merge_method;
+fn merge_method_is_no_setting() {
+    let error = resolve(&[], &[], Some("merge-method: squash\n")).unwrap_err();
 
-    assert_eq!(merge_method(&[], &[], None), None);
-    assert_eq!(
-        merge_method(&["--merge-method", "squash"], &[], None),
-        Some(MergeMethod::Squash)
-    );
-    assert_eq!(
-        merge_method(
-            &[],
-            &[("LINEWRIGHT_MERGE_METHOD", "rebase")],
-            Some("merge-method: merge\n"),
-        ),
-        Some(MergeMethod::Rebase)
-    );
-    assert_eq!(
-        merge_method(&[], &[], Some("merge-method: merge\n")),
-        Some(MergeMethod::Merge)
-    );
-}
-
-#[test_log::test]
-fn a_bad_merge_method_is_an_error_naming_the_setting() {
-    assert!(
-        resolve(&[], &[("LINEWRIGHT_MERGE_METHOD", "fast-forward")], None)
-            .unwrap_err()
-            .contains("merge-method")
-    );
+    assert!(error.contains("`merge-method`"), "{error}");
+    assert!(Cli::try_parse_from(["lw", "--merge-method", "squash", "status"]).is_err());
 }
 
 #[test_log::test]
@@ -1601,11 +1574,9 @@ fn a_ui_address_that_is_not_a_host_and_port_is_an_error_naming_the_setting() {
 }
 
 #[test_log::test]
-fn a_malformed_merge_method_or_a_webhook_address_with_webhooks_off_is_an_error_naming_it() {
-    let merge_method = resolve(&["--merge-method", "fast-forward"], &[], None).unwrap_err();
+fn a_webhook_address_with_webhooks_off_is_an_error_naming_it() {
     let webhook_address = resolve(&["--webhook-address", "8080"], &[], None).unwrap_err();
 
-    assert!(merge_method.contains("\"fast-forward\""), "{merge_method}");
     assert!(webhook_address.contains("\"8080\""), "{webhook_address}");
 }
 
