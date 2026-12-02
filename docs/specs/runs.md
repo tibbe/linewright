@@ -53,15 +53,15 @@ fixed, and that the run now waits for the checks again.
 
 ## A run
 
-A run starts when something happens that the pipeline's `on` has an entry
-for, such as an issue getting a label
-([What starts a run](pipeline.md#what-starts-a-run)). It does the entry's
-actions, begins at the stage that the entry names, and goes from stage to
-stage as the pipeline says. It ends when no stage follows.
+A run starts when something happens that the pipeline's `on` has an entry for,
+such as an issue getting a label
+([What starts a run](pipeline.md#what-starts-a-run)). It begins at the stage
+that the entry names, and goes from stage to stage as the pipeline says. It ends
+when no stage follows.
 
 - **Its item.** The issue or pull request that the event was about. The run
-  works on that item to its end. A run that a schedule or a workflow run
-  started has no item.
+  works on that item to its end. A run whose event has no item has none
+  ([Events](store.md#events)).
 - **Its pull request.** A run that opens a pull request works on that pull
   request too. Where the run's item is a pull request, that item is its pull
   request.
@@ -76,18 +76,20 @@ An issue or a pull request has at most one run in flight.
 - **What a run holds.** A run holds its item and its pull request, from its
   start to its end. For example, a run that started on issue #43 and opened
   pull request #50 holds both.
-- **An event while the run works.** When something happens to an item that a
-  working run holds, such as a new comment, the event waits until that run
-  ends or comes to a wait. Then Linewright handles the event as if it had
-  just happened. If several events wait, it handles them in the order in
-  which they happened.
-- **An event while the run waits.** When an event would start a run on an
-  item that a waiting run holds, Linewright cancels the waiting run and
-  starts the new one. For example, a review that asks for changes on #50
-  cancels the run that waits for #50's checks, and starts the stage that the
-  pipeline gives for feedback.
-- **Runs without an item.** The runs that one entry of `on` starts without
-  an item go one at a time, in the order of their events.
+- **An event on an item that a run holds.** Where an entry of `on` would start a
+  run on an item that a run in flight holds, the entry's `overlap` says what
+  happens ([What starts a run](pipeline.md#what-starts-a-run)):
+
+  | `overlap` | What happens |
+  | --- | --- |
+  | `queue` | The event waits until the run that holds the item ends. Then Linewright handles it as if it had just happened. Where several events wait, it handles them in the order in which they happened. |
+  | `skip` | Linewright drops the event. |
+  | `cancel` | Linewright cancels the run that holds the item, as a person who stops it would ([Ending](#ending)), and starts the new run. |
+
+- **Runs without an item.** A run without an item is held by the entry of
+  `on` that started it, in the same way. For example, a time of a schedule
+  that comes while the entry's last run is in flight follows the entry's
+  `overlap`.
 
 ## Where a run works
 
@@ -129,9 +131,8 @@ An agent stage goes through these steps:
    ([Maintenance](#maintenance)).
 3. Linewright sends the stage's prompt ([Contract](#contract)) to the session
    of the stage's worker ([Workers](pipeline.md#workers)).
-4. The agent ends the stage with a result. Linewright does the actions that
-   the pipeline gives for the result's outcome
-   ([Actions](pipeline.md#actions)).
+4. The agent ends the stage with a result. Linewright makes the outputs that
+   the result asks for ([Outputs](store.md#outputs)).
 
 - **1a. Linewright cannot make the clone.** The stage ends as an
   infrastructure failure ([Ending](#ending)).
@@ -199,24 +200,24 @@ the result. The prompt says what the agent does in between.
 
   | File | Linewright sends it | Its placeholders |
   | --- | --- | --- |
-  | [`prompts/parts/facts.md`](prompts/parts/facts.md) | as `{{facts}}` | `{{repo}}`: the repository, as OWNER/NAME. `{{default_branch}}`: its default branch. `{{merge_method}}`: the merge method, `merge`, `rebase` or `squash` ([Operations](store.md#operations)). `{{attachments}}`: `attachments.md`, filled in |
+  | [`prompts/parts/facts.md`](prompts/parts/facts.md) | as `{{facts}}` | `{{repo}}`: the repository, as OWNER/NAME. `{{default_branch}}`: its default branch. `{{attachments}}`: `attachments.md`, filled in |
   | [`prompts/parts/attachments.md`](prompts/parts/attachments.md) | in `facts.md` | `{{directory}}`: the session's attachments directory. `{{kinds}}`: the extensions of the kinds that Linewright attaches ([Attachments](#attachments)). `{{videos}}`: those of videos. Each list in the order of [Attachments](#attachments), each extension in backticks, joined by ", " |
   | [`prompts/follow-ups/result-error.md`](prompts/follow-ups/result-error.md) | with a result that it sends back | `{{error}}`: each reason that the result failed for, joined by "; " |
   | [`prompts/follow-ups/usage-limit-reset.md`](prompts/follow-ups/usage-limit-reset.md) | to a session that carries on after the usage limit ([Usage limit](#usage-limit)) | |
   | [`prompts/parts/no-json-object.md`](prompts/parts/no-json-object.md) | as the reason when the result holds no JSON object | |
   | [`prompts/parts/no-outcome.md`](prompts/parts/no-outcome.md) | as the reason when the result has no `outcome` | `{{outcomes}}`: the outcomes that the schema allows, as a list ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)) |
   | [`prompts/parts/unknown-outcome.md`](prompts/parts/unknown-outcome.md) | as the reason when the result's `outcome` is not one that the schema allows | `{{outcome}}`: the `outcome`. `{{outcomes}}`: as in `no-outcome.md` |
-  | [`prompts/parts/unknown-type.md`](prompts/parts/unknown-type.md), [`prompts/parts/no-types.md`](prompts/parts/no-types.md) | as the reason when a `type` is not one of the repository's issue types: the first where it has some, the second where it has none | `{{type}}`: the `type`. `{{types}}`: the repository's issue types, each in backticks, joined by ", " |
-  | [`prompts/parts/parent-not-an-issue.md`](prompts/parts/parent-not-an-issue.md) | as the reason when an issue's `parent` is `item` and the run's item is not an issue | `{{id}}`: the issue's `id` |
-  | [`prompts/parts/unknown-parent.md`](prompts/parts/unknown-parent.md) | as the reason when an issue's `parent` is the `id` of no earlier issue of the list | `{{id}}`: the `parent` |
-  | [`prompts/parts/unknown-blocker.md`](prompts/parts/unknown-blocker.md) | as the reason when an id in `blocked_by` is the `id` of no other issue of the list | `{{id}}`: that id |
-  | [`prompts/parts/duplicate-id.md`](prompts/parts/duplicate-id.md) | as the reason when two issues of the list have the same `id` | `{{id}}`: the `id` |
-  | [`prompts/parts/blocking-cycle.md`](prompts/parts/blocking-cycle.md) | as the reason when the issues' `blocked_by` make a cycle | `{{ids}}`: the ids of the cycle, in its order, each in backticks, joined by ", " |
-  | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a reply's `thread` is no thread of the pull request | `{{thread}}`: the `thread` |
+  | [`prompts/parts/too-many-outputs.md`](prompts/parts/too-many-outputs.md) | as the reason when the result asks for more of an output than its `max` | `{{output}}`: the output's `type`. `{{count}}`: how many the result asks for. `{{max}}`: its `max` |
+  | [`prompts/parts/duplicate-id.md`](prompts/parts/duplicate-id.md) | as the reason when two outputs have the same `output_id`, or the same `temporary_id` | `{{key}}`: `output_id` or `temporary_id`. `{{id}}`: its value |
+  | [`prompts/parts/unknown-id.md`](prompts/parts/unknown-id.md) | as the reason when an output names a `temporary_id` that no `create_issue` of the result has | `{{id}}`: that `temporary_id` |
+  | [`prompts/parts/unknown-dependency.md`](prompts/parts/unknown-dependency.md) | as the reason when a `depends-on` names an `output_id` that no earlier output has | `{{id}}`: that `output_id` |
+  | [`prompts/parts/unknown-type.md`](prompts/parts/unknown-type.md), [`prompts/parts/no-types.md`](prompts/parts/no-types.md) | as the reason when an `issue_type` is not one of the repository's issue types: the first where it has some, the second where it has none | `{{type}}`: the `issue_type`. `{{types}}`: the repository's issue types, each in backticks, joined by ", " |
+  | [`prompts/parts/unknown-review-comment.md`](prompts/parts/unknown-review-comment.md) | as the reason when a `comment_id` is no review comment of the pull request | `{{id}}`: the `comment_id` |
+  | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a `thread_id` is no thread of the pull request | `{{thread}}`: the `thread_id` |
   | [`prompts/parts/held-credential.md`](prompts/parts/held-credential.md) | as the reason when the work to push holds a secret ([Secrets](operation.md#secrets)) | `{{commit}}`: the commit that adds it. `{{variable}}`: the variable whose value it is. `{{file}}`: the file it is in |
   | [`prompts/parts/pushed-secret.md`](prompts/parts/pushed-secret.md) | as the reason when GitHub refuses a push over a secret | `{{secrets}}`: each secret that GitHub found, as `pushed-secret-found.md`, joined by "; " |
   | [`prompts/parts/pushed-secret-found.md`](prompts/parts/pushed-secret-found.md) | in `pushed-secret.md` | `{{kind}}`: the kind of secret, as GitHub names it. `{{commit}}`: the commit. `{{path}}`: the file |
-  | [`prompts/parts/pushed-over.md`](prompts/parts/pushed-over.md) | as the reason when the store refuses a push that would remove commits that someone else pushed ([Operations](store.md#operations)) | `{{commits}}`: those commits, each as its ID in backticks, joined by ", " |
+  | [`prompts/parts/pushed-over.md`](prompts/parts/pushed-over.md) | as the reason when the store refuses a push that would remove commits that someone else pushed ([Outputs](store.md#outputs)) | `{{commits}}`: those commits, each as its ID in backticks, joined by ", " |
   | [`prompts/parts/attachment-invalid-url.md`](prompts/parts/attachment-invalid-url.md) | as the reason when a reference to an attachment is not a valid URL string, or has a host, a query or a fragment ([Attachments](#attachments)) | `{{file}}`: the reference, as written |
   | [`prompts/parts/attachment-outside.md`](prompts/parts/attachment-outside.md) | as the reason when the path is not in the attachments directory | `{{file}}`: the path |
   | [`prompts/parts/attachment-not-a-file.md`](prompts/parts/attachment-not-a-file.md) | as the reason when the path is in the directory but is not a regular file there | `{{file}}`: the path |
@@ -230,17 +231,17 @@ the result. The prompt says what the agent does in between.
 - **The result schema.** Linewright gives each session the result schema of
   its stage ([Results](pipeline.md#results)).
 - **The result.** The agent ends the stage with a JSON object.
-- **Checked first.** Before it does any action of the outcome, Linewright
-  checks the result against the schema. It also checks what the actions
-  read, where it can before it writes, such as that each thread of a reply
-  exists and that the work to push holds no secret
-  ([Secrets](operation.md#secrets)).
+- **Checked first.** Before it makes any output of the result, Linewright
+  checks the result against the schema. It also checks what the outputs
+  give, where it can before it writes, such as that each `max` holds, that
+  each review comment of a reply exists and that the work to push holds no
+  secret ([Secrets](operation.md#secrets)).
 - **A result that Linewright cannot use.** A result that fails a check goes back
-  to the session with the reason. So does a result with an action that the store
+  to the session with the reason. So does a result with an output that the store
   refuses for a reason that the session can fix, such as a push that GitHub
   refuses over a secret. Where the result does not match its schema, each
   message of the schema's validator is a reason. The agent answers again, and
-  Linewright starts the actions of the new result from the first. Linewright
+  Linewright makes the outputs of the new result from the first. Linewright
   sends a result back at most `result-retries` times for a stage. After that the
   run fails ([Ending](#ending)).
 - **The reasons that a result fails its schema.** The reasons are those of the
@@ -358,18 +359,18 @@ A run goes from one outcome to the next as this table says.
 | working | a stage ends, and a wait follows | waiting | as under [Where a run works](#where-a-run-works) |
 | working | a stage ends, and no stage follows | done | as under [Where a run works](#where-a-run-works) |
 | working | the run cannot go on | failed | as under "A run that fails" below |
-| working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)) | cancelled | as under "Stopping" below |
+| working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)), or an entry whose `overlap` is `cancel` starts a run on its item | cancelled | as under "Stopping" below |
 | waiting | what the run waits for happens, and an agent stage follows | working | as under [Where a run works](#where-a-run-works) |
 | waiting | what the run waits for happens, and a wait follows | waiting | |
 | waiting | what the run waits for happens, and no stage follows | done | |
 | waiting | the wait's deadline passes | failed | as under "A run that fails" below |
-| waiting | a person stops the run, or an event starts a run on its item ([One run at a time](#one-run-at-a-time)) | cancelled | |
+| waiting | a person stops the run, or an entry whose `overlap` is `cancel` starts a run on its item ([One run at a time](#one-run-at-a-time)) | cancelled | |
 | failed | a person resumes the run | working, or waiting where it failed at a wait | as under [A failed run](#a-failed-run) |
 | failed | a person discards the run, or closes its item | failed | as under [A failed run](#a-failed-run) |
 
 - **A run that fails.** A run fails when a session ends unexpectedly, a wait
-  passes its deadline, a loop runs out of rounds, an action fails, the run lacks
-  the pull request that an operation or a wait needs, or a resumed run has files
+  passes its deadline, a loop runs out of rounds, an output fails, the run lacks
+  the pull request that an output or a wait needs, or a resumed run has files
   that Linewright cannot use again. Linewright records the reason with the run.
   If the run has an item, Linewright also comments on the item and adds the
   `ready-for-human` label to it. The reason is worded as in the first row of
@@ -385,8 +386,8 @@ A run goes from one outcome to the next as this table says.
   | a wait for `checks` passed its deadline | "the checks did not finish within DEADLINE: CHECKS", where CHECKS names the checks that are still running |
   | a wait for `merge-allowed` passed its deadline | "the merge was not allowed within DEADLINE: WHY", where WHY is what the store requires |
   | a loop ran out of rounds | "the loop `NAME` did not end in ROUNDS rounds" |
-  | an operation or a wait needed a pull request, and the run has none | "`NAME` needs a pull request, and the run has none", where NAME is the operation, or the stage of the wait |
-  | an action failed, and again on the retry if it was retried ([Retries](#ending)) | "`OPERATION` failed: ERROR", where ERROR is what the store gives |
+  | an output or a wait needed a pull request, and the run has none | "`NAME` needs a pull request, and the run has none", where NAME is the output's `type`, or the stage of the wait |
+  | outputs failed, each again on its retry if it was retried ([Retries](#ending)) | "outputs failed: LIST", where LIST is each output that failed, as "`TYPE`: ERROR", joined by "; ". ERROR is what the store gives, or "`ID` did not succeed" for an output that depends on the output `ID` |
   | a push was refused over a secret, and no stage's result applies | "a push was refused over a secret where no stage's result is applied" |
   | a run was resumed, and Linewright cannot use its kept files again ([Linewright's files](repository.md#linewrights-files)) | "Linewright cannot use the run's files again: PROBLEMS", where PROBLEMS is each problem of the files as "FILE: PROBLEM" ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)), joined by "; " |
 
@@ -417,22 +418,22 @@ A run goes from one outcome to the next as this table says.
 
   | A failure that a retry cannot change | The reason ends with |
   | --- | --- |
-  | a push that GitHub refuses because Linewright's token lacks a permission | "`branch.push` failed: GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where REASON is GitHub's reason, which names the permission |
+  | a push that GitHub refuses because Linewright's token lacks a permission | "`TYPE` failed: GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where TYPE is the output that pushed and REASON is GitHub's reason, which names the permission |
   | an attachment that GitHub refuses over Linewright's token | "GitHub refused Linewright's token the upload of the attachment `NAME` (REASON). Linewright's token needs write access to the repository, in a classic or fine-grained personal access token, to attach files to what it posts", where REASON is GitHub's reason |
-- **Stopping.** If a person stops a run while Linewright is doing the
-  actions of an outcome, Linewright finishes those actions first. A
-  cancelled run does no action after that.
+- **Stopping.** If a run is stopped while Linewright makes the outputs of a
+  result, Linewright makes the rest of them first. A cancelled run makes no
+  output after that.
 - **Restarts.** A restart ends no run. A run that was waiting goes on
   waiting. A run that was working starts the stage it was at again, in the
   run's clone. If an earlier stage of the run already used the session of
   that stage's worker, the stage goes on in that session. If not, it starts
   a new session, which takes the place of the one that the restart ended.
-  If Linewright stopped partway through the actions of an outcome, it does
-  the ones that are left, and does none twice.
+  If Linewright stopped partway through the outputs of a result, it makes
+  the ones that are left, and makes none twice.
 - **Kept.** Linewright keeps every run across restarts. For the run, it
   keeps the outcome, the stages that the run went through with the outcome
-  of each, and what the actions wrote to the store, such as the issues that it
-  filed. For each session, it keeps the transcript, the attachments
+  of each, and what the outputs wrote to the store, such as the issues that
+  they filed. For each session, it keeps the transcript, the attachments
   directory, the cost ([Cost](#cost)), and the model and effort, as the
   harness reports them or else as they were set. It also keeps where each
   setting came from: the worker, the repository, the operator or
@@ -454,8 +455,9 @@ can have the same run go on from where it failed, or discard it.
   and in its worker's session, and the session gets its full
   `session-timeout` again. A wait gets its full deadline again. A loop counts
   its rounds again, with the round in which the run failed as its first.
-  Where the run failed at an action, the stage's agent does not
-  work again: Linewright does the actions that were not done.
+  Where the run failed at its outputs, the stage's agent does not work
+  again: Linewright makes the outputs that failed, and those that depended
+  on them, again.
 - **Files that Linewright cannot use again.** A resumed run whose kept files
   Linewright cannot use again fails again. Its reason names the files'
   errors ([Ending](#ending)).
@@ -725,8 +727,9 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
   - State: the [status badge](components.md#status-badge) of the run's
     outcome ([Ending](#ending)).
   - Line: the run's item, an
-    [item name in text](components.md#item-name-in-text). For a run without
-    an item, it is what started the run: "schedule" or "workflow run".
+    [item name in text](components.md#item-name-in-text). For a run without an
+    item, it is what started the run: "schedule" for `cron_fired`, "workflow
+    run", "check suite", "commit status" or "push".
 - **Why the run failed.** A failed run has a
   [notice](components.md#notice) that shows as failed:
   - Text: "Run failed: REASON", where REASON is the reason
@@ -742,7 +745,7 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
   | -------- | ------------------------------------------------------------------------ |
   | Stage    | the stage's name                                                         |
   | Outcome  | the stage's outcome, by its name in the pipeline                         |
-  | Outputs  | each issue and pull request that the actions of the outcome made, each an [item name](components.md#item-name), one under another, `gap-1` apart, in the order in which they were made; empty where they made none |
+  | Outputs  | each issue and pull request that the outputs of its result made, each an [item name](components.md#item-name), one under another, `gap-1` apart, in the order in which they were made; empty where they made none |
   | Started  | when the run came to the stage                                           |
   | Duration | how long the run was at the stage, or has been so far                    |
 

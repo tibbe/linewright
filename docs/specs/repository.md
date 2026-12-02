@@ -38,7 +38,7 @@ it.
   posts ([Attachments](runs.md#attachments)). Everything Linewright does
   on GitHub carries that identity, so a maintainer can review its PRs and
   see its work as assignments. Where the pipeline merges
-  ([Operations](store.md#operations)), the account must not be able to
+  ([Outputs](store.md#outputs)), the account must not be able to
   bypass the default branch's rules (no admin rights, not on a ruleset's
   bypass list), or the reviews they require are skipped.
 - **The token for sessions.** Optional
@@ -59,8 +59,7 @@ repository and about Linewright's account in the repository.
 | Property                                                                            | Decides                                                                |
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | the repository's name and its default branch                                        | where the work is, as a prompt says ([Contract](runs.md#contract))     |
-| its issue types                                                                     | the types that an issue can be given ([Operations](store.md#operations)) |
-| the merge methods it allows, and whether its default branch requires linear history | the merge method ([Configuration](operation.md#configuration))         |
+| its issue types                                                                     | the types that an issue can be given ([Outputs](store.md#outputs)) |
 | Linewright's account                                                                | which work on GitHub is Linewright's ([Requirements](#requirements))   |
 
 ## Linewright's files
@@ -104,11 +103,10 @@ itself, whatever the pipeline.
   started goes on without it. Linewright adds the label to every issue and
   pull request that a run creates. A run without an item starts either way.
   Unset, an event starts a run on any item.
-- **A label that the repository does not have.** Linewright creates a missing
-  label the first time that it adds it, if the label is `ready-for-human`, the
-  required label or one that the pipeline file names. It adds any other label,
-  such as one that an agent chose for an issue to file, only if the repository
-  already has it, and leaves it out if not.
+- **A label that the repository does not have.** Linewright creates
+  `ready-for-human` or the required label the first time that it adds it. A
+  label that an output gives is under
+  [How Linewright makes the writes](store.md#how-linewright-makes-the-writes).
 
 ## Assignment
 
@@ -116,8 +114,8 @@ Linewright assigns itself to an item for as long as a run holds it
 ([One run at a time](runs.md#one-run-at-a-time)), beside any other assignee,
 so that people see in GitHub that it is working on the item.
 
-- **A person assigns Linewright.** An assignment to an open issue is an
-  event, which can start a run
+- **A person assigns Linewright.** An assignment to an issue is an event,
+  `issue_assigned`, which can start a run
   ([What starts a run](pipeline.md#what-starts-a-run)).
 
 ## Stopping a run
@@ -140,8 +138,8 @@ run, and the agent of that run then reads it.
 
 - **Linewright's own comments.** Linewright comments in its own words when a
   run fails ([Ending](runs.md#ending)). Every other comment of a run
-  is an action of the pipeline, in the agent's words
-  ([Operations](store.md#operations)).
+  is an output that an agent asked for, in the agent's words
+  ([Outputs](store.md#outputs)).
 - **Contents.** Linewright's own comments contain only what belongs to the
   repository: no run IDs, hosts or links to the factory.
 
@@ -152,9 +150,6 @@ Linewright exits with an error at startup when it cannot work.
 - **Checks.** Linewright checks that:
   - the token can push to the repository;
   - the token for sessions, when set, can read it;
-  - the repository allows the merge method, a merge commit only where it does
-    not require linear history
-    ([Configuration](operation.md#configuration));
   - with webhooks on, `serve` can listen on `webhook-address`;
   - every setting's value is one it takes, and every setting of a feature that
     is off is at its default ([Configuration](operation.md#configuration));

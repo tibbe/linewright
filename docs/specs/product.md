@@ -48,7 +48,7 @@ pipeline of agent sessions that the repository defines.
 - **Agents judge, the pipeline decides, Linewright writes.** An agent says
   what it concluded, in a result of a known shape, and the pipeline says
   what follows. Linewright makes the writes that a result asks for, from a
-  fixed set of operations ([Store](store.md)).
+  fixed set of outputs ([Store](store.md)).
 - **People work with it in GitHub.** Work starts from what people already do
   there, and stops when they close an item or unassign Linewright. An item
   that Linewright works on is assigned to it.
