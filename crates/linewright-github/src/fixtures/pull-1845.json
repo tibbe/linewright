@@ -1,13 +1,6 @@
 {
-  "base": {
-    "ref": "main",
-    "sha": "d5247a03198f7c12e69540e448909945b50c29ce"
-  },
-  "head": {
-    "ref": "1811-check-a-pipeline-s-other-files-session-s",
-    "sha": "31859654f564891332c6299a483b8e11c0be1484"
-  },
-  "node_id": "PR_kwDOU_pihc8AAAABTS-8RQ",
-  "number": 1845,
-  "state": "closed"
+  "id": "PR_kwDOU_pihc8AAAABTS-8RQ",
+  "baseRefName": "main",
+  "headRefName": "1811-check-a-pipeline-s-other-files-session-s",
+  "headRefOid": "31859654f564891332c6299a483b8e11c0be1484"
 }

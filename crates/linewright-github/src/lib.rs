@@ -657,19 +657,14 @@ where
 }
 
 /// A pull request's branches, as GitHub gives them
-/// (<https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request>).
+/// (<https://docs.github.com/en/graphql/reference/objects#pullrequest>).
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PullBranches {
-    node_id: String,
-    head: BranchTip,
-    base: BranchTip,
-}
-
-#[derive(Deserialize)]
-struct BranchTip {
-    #[serde(rename = "ref")]
-    name: String,
-    sha: git::CommitId,
+    id: String,
+    base_ref_name: String,
+    head_ref_name: String,
+    head_ref_oid: git::CommitId,
 }
 
 /// Whether `listed` holds the issue whose id is `id`.
@@ -1315,6 +1310,26 @@ impl GitHub {
         Ok(data.map(|d| d.repository.pull_request))
     }
 
+    /// The pull request's branches, with the head [`Store::pull`] gives.
+    async fn pull_branches(&self, number: Number) -> Result<PullBranches> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OfPull {
+            pull_request: PullBranches,
+        }
+        let data: RepoData<OfPull> = self
+            .graphql(
+                "query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) { id baseRefName headRefName headRefOid }
+                  }
+                }",
+                json!({"owner": self.owner, "name": self.name, "number": number.0}),
+            )
+            .await?;
+        Ok(data.repository.pull_request)
+    }
+
     async fn gql_merged(&self, number: Number) -> Result<Option<GqlMerged>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -1485,16 +1500,6 @@ impl GitHub {
             )
             .await?;
         Ok(node.node_id)
-    }
-
-    /// <https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request>
-    async fn pull_branches(&self, pr: Number) -> Result<PullBranches> {
-        self.rest(
-            Method::GET,
-            &self.repo_path(&format!("/pulls/{}", pr.0)),
-            None,
-        )
-        .await
     }
 
     /// The page of runs listed at `url`, read again only when it changed:
@@ -4129,14 +4134,14 @@ impl Store for GitHub {
                 Method::GET,
                 &self.repo_path(&format!(
                     "/compare/{}...{}",
-                    percent_encode(&pull.base.name),
-                    pull.head.sha
+                    percent_encode(&pull.base_ref_name),
+                    pull.head_ref_oid
                 )),
                 None,
             )
             .await?;
         if compared.holds_the_base() {
-            return Ok(pull.head.sha);
+            return Ok(pull.head_ref_oid);
         }
         let method = match method {
             UpdateMethod::Rebase => "REBASE",
@@ -4148,14 +4153,14 @@ impl Store for GitHub {
                 clientMutationId
               }
             }",
-            json!({"id": pull.node_id, "head": pull.head.sha, "method": method}),
+            json!({"id": pull.id, "head": pull.head_ref_oid, "method": method}),
         )
         .await?;
-        let head = head_once_moved_from(pr, &pull.head.sha, || async {
-            Ok(self.pull_branches(pr).await?.head.sha)
+        let head = head_once_moved_from(pr, &pull.head_ref_oid, || async {
+            Ok(self.pull_branches(pr).await?.head_ref_oid)
         })
         .await?;
-        tracing::debug!(pr = pr.0, branch = pull.head.name, %head, "branch updated");
+        tracing::debug!(pr = pr.0, branch = pull.head_ref_name, %head, "branch updated");
         Ok(head)
     }
 
@@ -6494,8 +6499,8 @@ mod retry_tests {
         assert_eq!(open_of(&[]), None);
     }
 
-    /// `fixtures/pull-1845.json` is what GitHub returned for
-    /// <https://github.com/tibbe/linewright/pull/1845>, and
+    /// `fixtures/pull-1845.json` is the `pullRequest` GitHub's GraphQL API
+    /// returned for <https://github.com/tibbe/linewright/pull/1845>, and
     /// `fixtures/compare-behind.json` and `fixtures/compare-ahead.json` for
     /// the comparison of its head with `main` and with its head's parent,
     /// each cut here to the fields read.
@@ -6505,7 +6510,11 @@ mod retry_tests {
             serde_json::from_str(include_str!("fixtures/pull-1845.json")).unwrap();
         let compared = |text: &str| serde_json::from_str::<Compared>(text).unwrap();
 
-        assert_eq!(pull.base.name, "main");
+        assert_eq!(pull.base_ref_name, "main");
+        assert_eq!(
+            pull.head_ref_oid,
+            git::CommitId::from("31859654f564891332c6299a483b8e11c0be1484")
+        );
         assert!(!compared(include_str!("fixtures/compare-behind.json")).holds_the_base());
         assert!(compared(include_str!("fixtures/compare-ahead.json")).holds_the_base());
     }
@@ -6542,11 +6551,11 @@ mod update_tests {
     const BEFORE: &str = "31859654f564891332c6299a483b8e11c0be1484";
     const AFTER: &str = "4ce0ed0f2a89eadbbce1b9638739bcefbe99cf8d";
 
-    /// What a fake GitHub was sent: the variables of each GraphQL request,
-    /// and how many times it read the pull request.
+    /// What a fake GitHub was sent: the variables of each update of the
+    /// branch, and how many times it read the pull request.
     #[derive(Default)]
     struct Sent {
-        graphql: Vec<Value>,
+        updates: Vec<Value>,
         pull_reads: usize,
     }
 
@@ -6572,19 +6581,8 @@ mod update_tests {
             move |method: HttpMethod, uri: Uri, body: String| {
                 let sent = sent.clone();
                 async move {
-                    let pull = include_str!("fixtures/pull-1845.json");
                     let mut sent = sent.lock().unwrap();
                     match (method, uri.path()) {
-                        (HttpMethod::GET, "/repos/tibbe/linewright/pulls/1845") => {
-                            sent.pull_reads += 1;
-                            let updates = sent.graphql.len();
-                            let after_reads = sent.pull_reads - 1;
-                            if updates > 0 && after_reads > reads_before_the_move {
-                                (Status::OK, pull.replace(BEFORE, AFTER))
-                            } else {
-                                (Status::OK, pull.to_string())
-                            }
-                        }
                         (HttpMethod::GET, path)
                             if path
                                 == format!("/repos/tibbe/linewright/compare/main...{BEFORE}") =>
@@ -6593,12 +6591,25 @@ mod update_tests {
                         }
                         (HttpMethod::POST, "/graphql") => {
                             let request: Value = serde_json::from_str(&body).unwrap();
-                            sent.graphql.push(request["variables"].clone());
-                            (
-                                Status::OK,
-                                json!({"data": {"updatePullRequestBranch": {"clientMutationId": null}}})
-                                    .to_string(),
-                            )
+                            let query = request["query"].as_str().unwrap_or_default();
+                            if query.contains("updatePullRequestBranch") {
+                                sent.updates.push(request["variables"].clone());
+                                let answer = json!({"data": {"updatePullRequestBranch": {"clientMutationId": null}}});
+                                return (Status::OK, answer.to_string());
+                            }
+                            sent.pull_reads += 1;
+                            let after_reads = sent.pull_reads - 1;
+                            let pull = include_str!("fixtures/pull-1845.json");
+                            let pull = if !sent.updates.is_empty()
+                                && after_reads > reads_before_the_move
+                            {
+                                pull.replace(BEFORE, AFTER)
+                            } else {
+                                pull.to_string()
+                            };
+                            let pull: Value = serde_json::from_str(&pull).unwrap();
+                            let answer = json!({"data": {"repository": {"pullRequest": pull}}});
+                            (Status::OK, answer.to_string())
                         }
                         _ => (Status::NOT_FOUND, "{}".to_string()),
                     }
@@ -6634,7 +6645,7 @@ mod update_tests {
         assert_eq!(head, git::CommitId::from(AFTER));
         let sent = sent.lock().unwrap();
         assert_eq!(
-            sent.graphql,
+            sent.updates,
             [json!({"id": "PR_kwDOU_pihc8AAAABTS-8RQ", "head": BEFORE, "method": "REBASE"})]
         );
     }
@@ -6669,7 +6680,26 @@ mod update_tests {
             .unwrap();
 
         assert_eq!(head, git::CommitId::from(BEFORE));
-        assert_eq!(sent.lock().unwrap().graphql, Vec::<Value>::new());
+        assert_eq!(sent.lock().unwrap().updates, Vec::<Value>::new());
+    }
+
+    #[test_log::test(tokio::test(start_paused = true))]
+    async fn a_read_that_fails_ends_the_wait_with_its_error() {
+        let reads = std::cell::Cell::new(0);
+
+        let moved = head_once_moved_from(Number(1845), &git::CommitId::from(BEFORE), || {
+            reads.set(reads.get() + 1);
+            std::future::ready(if reads.get() < 2 {
+                Ok(git::CommitId::from(BEFORE))
+            } else {
+                Err(anyhow::anyhow!("GraphQL errors: rate limited"))
+            })
+        })
+        .await;
+
+        let error = format!("{:#}", moved.unwrap_err());
+        assert!(error.contains("GraphQL errors: rate limited"), "{error}");
+        assert_eq!(reads.get(), 2);
     }
 }
 
