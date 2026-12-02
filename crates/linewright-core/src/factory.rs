@@ -23,14 +23,14 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, MergeMethod, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Openness, Position,
-    PullObserved, Ready, RunState, Start, Waited,
+    self, After, Answered, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Openness,
+    Position, PullObserved, Ready, RunState, Start, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
 use crate::harness::Harness;
 use crate::holds::{Drain, InForce, Memory};
-use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName, Starter};
+use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
 use crate::runs::{Begin, InFlight, Query, RunId, Runs, StartedBy};
@@ -41,9 +41,8 @@ use crate::session_env::SessionEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
-use crate::store::events::{self, ATTEMPTS_KEPT, Answered, Event, Observed, Observing, Read};
+use crate::store::events::{self, ATTEMPTS_KEPT, Actor, Event, Observed, Observing, Read};
 use crate::store::filters::EventName;
-use crate::store::filters::Facts;
 use crate::store::json::{EventJson, IssueState, PullState};
 use crate::store::observed::ObservedRecord;
 use crate::store::operations::{self, Write};
@@ -628,7 +627,7 @@ impl Factory {
     /// it, and keeps the events.
     async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
         for item in &read.items {
-            self.pipeline.saw(item);
+            self.pipeline.saw(item, &self.linewright);
             self.changed.insert(item.number());
         }
         self.pipeline
@@ -640,8 +639,6 @@ impl Factory {
             read,
             Observing {
                 linewright: &self.linewright,
-                default_branch: &self.settings.default_branch,
-                answered: &Answered::default(),
                 now: self.clock.now(),
                 read: scope,
             },
@@ -663,6 +660,7 @@ impl Factory {
                 item: event.item.map(Item::number),
                 schedule: None,
                 at: event.at,
+                facts: event.facts.clone(),
             }));
         self.events.extend(events);
         Ok(())
@@ -1105,7 +1103,7 @@ fn take_no_more(asked: &mut tokio::sync::mpsc::UnboundedReceiver<crate::api::Fai
 
 impl Pipelines {
     /// Takes in what the store shows of `item` now.
-    fn saw(&mut self, item: &ItemRead) {
+    fn saw(&mut self, item: &ItemRead, linewright: &Login) {
         let (observed, start) = match item {
             ItemRead::Issue(issue) => (
                 engine::ItemObserved {
@@ -1113,7 +1111,8 @@ impl Pipelines {
                     open: issue.json.state == IssueState::Open,
                     labels: issue.json.labels.clone(),
                     open_blockers: vec![],
-                    changed: vec![],
+                    author: Actor::of(issue.json.author.clone(), linewright),
+                    opened_at: issue.created_at,
                 },
                 StartFacts::Issue {
                     title: issue.json.title.clone(),
@@ -1125,11 +1124,8 @@ impl Pipelines {
                     open: pull.json.state == PullState::Open,
                     labels: vec![],
                     open_blockers: vec![],
-                    changed: pull
-                        .merged
-                        .as_ref()
-                        .map(|merged| merged.paths.clone())
-                        .unwrap_or_default(),
+                    author: Actor::of(pull.json.author.clone(), linewright),
+                    opened_at: pull.created_at,
                 },
                 StartFacts::Pull {
                     head: pull.json.head.clone(),
@@ -1140,18 +1136,17 @@ impl Pipelines {
         self.starts.insert(item.number(), start);
     }
 
-    /// Whether `event` fits the event and filters of an entry of
-    /// `pipeline`'s `on`, as its item was last read.
+    /// Whether `event` may start a run, as its item was last read.
+    fn may_start(&self, event: &engine::Event) -> bool {
+        let item = event.item.and_then(|n| self.items.get(&n));
+        engine::may_start(event, item, &self.shell.sessions.default_branch)
+    }
+
+    /// Whether `event` starts a run of an entry of `pipeline`'s `on`, as its
+    /// item was last read.
     fn fits_an_entry(&self, pipeline: &Pipeline, event: &engine::Event) -> bool {
         let item = event.item.and_then(|n| self.items.get(&n));
-        let facts = item.map_or_else(Facts::default, |item| Facts {
-            labels: &item.labels,
-            changed: &item.changed,
-        });
-        pipeline.on().iter().any(|entry| match entry.starter() {
-            Starter::Events(filters) => filters.iter().any(|f| f.fits(&event.json, facts)),
-            Starter::Schedule(_) => false,
-        })
+        engine::first_entry(pipeline, event, item, &self.shell.sessions.default_branch).is_some()
     }
 
     /// How many runs work.
@@ -1220,11 +1215,16 @@ impl Pipelines {
         }
         self.end_waits(now, reads).await;
         let Some(files) = self.files.clone() else {
-            self.waiting
-                .extend(self.new.drain(..).map(|event| engine::Waits {
+            let new = std::mem::take(&mut self.new);
+            let held = new
+                .into_iter()
+                .filter(|event| self.may_start(event))
+                .map(|event| engine::Waits {
                     event,
                     why: engine::Why::Hold(Hold::Files),
-                }));
+                })
+                .collect::<Vec<_>>();
+            self.waiting.extend(held);
             return Ok(());
         };
         let waiting: Vec<engine::Event> = self.waiting.iter().map(|w| w.event.clone()).collect();
@@ -1262,6 +1262,8 @@ impl Pipelines {
             observed: &self.items,
             holds,
             require_label: self.require_label.as_deref(),
+            default_branch: &self.shell.sessions.default_branch,
+            answered: &Answered::default(),
             max_runs: self.max_runs,
             schedules: &self.schedules,
             now,

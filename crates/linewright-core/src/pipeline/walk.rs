@@ -9,8 +9,8 @@ use std::time::Duration;
 use super::names::{END, shape};
 use super::operations::{ActionFault, Operation, Settings};
 use super::{
-    Action, AgentStage, Entry, FilePath, Follow, Inner, LoopStage, Next, Outcome, Pipeline,
-    Schedule, Stage, StageName, Stages, Starter, Then, WaitFor, WaitStage, WorkerName,
+    Action, AgentStage, Entry, FilePath, Follow, Inner, LoopStage, Next, Outcome, Overlap,
+    Pipeline, Schedule, Stage, StageName, Stages, Starter, Then, WaitFor, WaitStage, WorkerName,
     WorkerSettings, Workers,
 };
 use crate::config;
@@ -148,6 +148,7 @@ impl Draft {
                 Some(Entry {
                     starter: entry.starter?,
                     follow: entry.follow.follow,
+                    overlap: Overlap::default(),
                 })
             })
             .collect::<Option<_>>()?;

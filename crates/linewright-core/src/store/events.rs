@@ -7,10 +7,9 @@ use chrono::TimeDelta;
 
 use crate::domain::{Item, Login, Number, Timestamp};
 use crate::store::changes::{Changes, Cursor, Happened, ItemRead, StoreIssue, StorePull};
-use crate::store::filters::{EventName, Facts};
+use crate::store::filters::EventName;
 use crate::store::json::{
-    CommentJson, EventJson, IssueState, NonEmpty, PullState, ReviewJson, ReviewState, ThreadJson,
-    WorkflowRunJson,
+    CommentJson, EventJson, NonEmpty, ReviewJson, ReviewState, ThreadJson, WorkflowRunJson,
 };
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -21,11 +20,6 @@ pub const OVERLAP: TimeDelta = TimeDelta::minutes(2);
 /// How long before the cursor a workflow run's attempt that completed is
 /// remembered once seen, so that one read again is not an event again.
 pub const ATTEMPTS_KEPT: TimeDelta = TimeDelta::days(1);
-
-/// How long after Linewright opened an issue a label of its own is one that
-/// the issue was opened with: the store may stamp the labels a moment after
-/// the issue.
-pub const OPENED_WITH: TimeDelta = TimeDelta::seconds(10);
 
 /// Who GitHub gives as the actor of what a deleted account did
 /// (<https://docs.github.com/en/site-policy/other-site-policies/github-username-policy>).
@@ -73,17 +67,11 @@ pub struct ItemObserved {
     pub conflicting: Option<bool>,
 }
 
-/// The feedback that runs that ended done were given: for each pull request,
-/// the time of the latest feedback given. Feedback up to it is not new.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Answered(pub BTreeMap<Number, Timestamp>);
-
 /// What [`observe`] derives events with, beside what it read.
 #[derive(Clone, Copy, Debug)]
 pub struct Observing<'a> {
+    /// Linewright's own account.
     pub linewright: &'a Login,
-    pub default_branch: &'a str,
-    pub answered: &'a Answered,
     /// When the read of what changed began, by Linewright's clock.
     pub now: Timestamp,
     pub read: Read,
@@ -110,23 +98,85 @@ pub struct Event {
     /// When it happened, or for a conflict when Linewright saw it.
     pub at: Timestamp,
     pub json: EventJson,
-    /// The labels of the issue that it is about.
-    pub labels: Vec<String>,
-    /// The paths of the files that the merged pull request changed.
-    pub paths: Vec<String>,
+    pub facts: EventFacts,
 }
 
 impl Event {
     pub fn name(&self) -> EventName {
         EventName::of(&self.json).expect("an event of the store is no schedule")
     }
+}
 
-    /// What a filter reads of it.
-    pub fn facts(&self) -> Facts<'_> {
-        Facts {
-            labels: &self.labels,
-            changed: &self.paths,
-        }
+/// What an event says beside its JSON: who caused it, and what of its item
+/// it is about.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventFacts {
+    /// Who caused it: `None` for what no one did, such as a conflict or an
+    /// attempt of a workflow run.
+    pub actor: Option<Actor>,
+    /// The state of its item when Linewright read the change: `None` for an
+    /// event without an item.
+    pub state: Option<ItemState>,
+    /// The branch that its pull request is to merge into.
+    pub base: Option<String>,
+    /// The paths of the files that its merged pull request changed.
+    pub paths: Vec<String>,
+}
+
+impl EventFacts {
+    /// Whether Linewright's own account caused it.
+    pub fn by_linewright(&self) -> bool {
+        self.actor
+            .as_ref()
+            .is_some_and(|actor| actor.kind == ActorKind::Linewright)
+    }
+}
+
+/// Whether an item is open: an issue not closed, a pull request neither
+/// merged nor closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemState {
+    Open,
+    Closed,
+}
+
+/// An account that caused an event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Actor {
+    login: Login,
+    kind: ActorKind,
+}
+
+/// The kind of account that caused an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorKind {
+    /// Linewright's own account, whatever its type.
+    Linewright,
+    /// An account whose type the store gives as a bot, which its login shows
+    /// ([`Login::is_bot`]).
+    Bot,
+    Person,
+}
+
+impl Actor {
+    /// The account `login`, given that Linewright's own is `linewright`.
+    pub fn of(login: Login, linewright: &Login) -> Actor {
+        let kind = if login == *linewright {
+            ActorKind::Linewright
+        } else if login.is_bot() {
+            ActorKind::Bot
+        } else {
+            ActorKind::Person
+        };
+        Actor { login, kind }
+    }
+
+    pub fn login(&self) -> &Login {
+        &self.login
+    }
+
+    pub fn kind(&self) -> ActorKind {
+        self.kind
     }
 }
 
@@ -137,9 +187,8 @@ impl Event {
 /// An event counts when it happened after Linewright last saw its item, and
 /// what it did still holds: so what is there when Linewright first sees the
 /// repository is no event, a change undone before the read is none, and a
-/// change read twice is one. A change of Linewright's own, other than a merge
-/// and the labels of an issue that it opened, is none. An event on a closed
-/// item is none, other than a merge.
+/// change read twice is one. Every such change is an event, whoever made it
+/// and whatever the state of its item.
 pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Observed, Vec<Event>) {
     let sight = match (seen.sight, observing.read) {
         (Some(sight), Read::Named) => sight,
@@ -165,13 +214,20 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
             at_through: before.map(|b| &b.at_through),
         };
         if seen.sight.is_some() {
+            let state = if item.is_open() {
+                ItemState::Open
+            } else {
+                ItemState::Closed
+            };
             match &item {
-                ItemRead::Issue(issue) => events.extend(issue_events(issue, &since, observing)),
+                ItemRead::Issue(issue) => {
+                    events.extend(issue_events(issue, state, &since, observing));
+                }
                 ItemRead::Pull(pull) => {
                     let was_conflicting = before
                         .and_then(|b| b.conflicting)
                         .or((pull.created_at > sight.first_sight).then_some(false));
-                    events.extend(pull_events(pull, &since, was_conflicting, observing));
+                    events.extend(pull_events(pull, state, &since, was_conflicting, observing));
                 }
             }
         }
@@ -256,7 +312,8 @@ fn changes(item: &ItemRead) -> Vec<(Timestamp, String)> {
             )
             .collect(),
         ItemRead::Pull(pull) => Feedback::all(pull)
-            .changes()
+            .authored()
+            .map(|(at, key, _)| (at, key))
             .chain(
                 pull.merged
                     .as_ref()
@@ -303,7 +360,7 @@ fn seen_again(
     }
 }
 
-fn actor(by: Option<&Login>) -> Login {
+fn login(by: Option<&Login>) -> Login {
     by.cloned().unwrap_or_else(|| Login::new(GHOST))
 }
 
@@ -324,20 +381,24 @@ fn latest(
         })
 }
 
-fn issue_events(issue: &StoreIssue, since: &SeenItem<'_>, observing: Observing<'_>) -> Vec<Event> {
+fn issue_events(
+    issue: &StoreIssue,
+    state: ItemState,
+    since: &SeenItem<'_>,
+    observing: Observing<'_>,
+) -> Vec<Event> {
     let json = &issue.json;
-    if json.state != IssueState::Open {
-        return vec![];
-    }
     let linewright = observing.linewright;
-    let event = |at, event| Event {
+    let event = |at, by: Login, event| Event {
         item: Some(Item::Issue(json.number)),
         at,
         json: event,
-        labels: json.labels.clone(),
-        paths: vec![],
+        facts: EventFacts {
+            actor: Some(Actor::of(by, linewright)),
+            state: Some(state),
+            ..EventFacts::default()
+        },
     };
-    let opened_by_linewright = json.author == *linewright;
     let mut events = vec![];
     for label in &json.labels {
         let labeling = latest(&issue.timeline, |happened| {
@@ -347,14 +408,13 @@ fn issue_events(issue: &StoreIssue, since: &SeenItem<'_>, observing: Observing<'
         let Some((Happened::Labeled { label: given, .. }, by, at)) = labeling else {
             continue;
         };
-        let opened_with = opened_by_linewright && at <= issue.created_at + OPENED_WITH;
-        let own = by == Some(linewright) && !opened_with;
-        if since.is_new(at, &ChangeKey::labeled(given)) && !own {
+        if since.is_new(at, &ChangeKey::labeled(given)) {
             events.push(event(
                 at,
+                login(by),
                 EventJson::WorkitemLabeled {
                     label: label.clone(),
-                    actor: actor(by),
+                    actor: login(by),
                 },
             ));
         }
@@ -366,17 +426,19 @@ fn issue_events(issue: &StoreIssue, since: &SeenItem<'_>, observing: Observing<'
         );
         if let Some((_, by, at)) = assignment
             && since.is_new(at, &ChangeKey::assigned(linewright))
-            && by != Some(linewright)
         {
-            events.push(event(at, EventJson::WorkitemAssigned { actor: actor(by) }));
+            events.push(event(
+                at,
+                login(by),
+                EventJson::WorkitemAssigned { actor: login(by) },
+            ));
         }
     }
     for comment in &json.comments {
-        if since.is_new(comment.created_at, &ChangeKey::comment(comment))
-            && comment.author != *linewright
-        {
+        if since.is_new(comment.created_at, &ChangeKey::comment(comment)) {
             events.push(event(
                 comment.created_at,
+                comment.author.clone(),
                 EventJson::WorkitemCommented {
                     comment: comment.clone(),
                 },
@@ -388,60 +450,60 @@ fn issue_events(issue: &StoreIssue, since: &SeenItem<'_>, observing: Observing<'
 
 fn pull_events(
     pull: &StorePull,
+    state: ItemState,
     since: &SeenItem<'_>,
     was_conflicting: Option<bool>,
     observing: Observing<'_>,
 ) -> Vec<Event> {
     let json = &pull.json;
-    let event = |at, event, paths| Event {
+    let linewright = observing.linewright;
+    let event = |at, by: Option<Login>, event, paths| Event {
         item: Some(Item::Pull(json.number)),
         at,
         json: event,
-        labels: vec![],
-        paths,
+        facts: EventFacts {
+            actor: by.map(|by| Actor::of(by, linewright)),
+            state: Some(state),
+            base: Some(json.base.clone()),
+            paths,
+        },
     };
-    if json.base != observing.default_branch {
-        return vec![];
-    }
-    if let Some(merged) = &pull.merged {
-        if since.is_new(merged.at, ChangeKey::MERGED) {
-            return vec![event(
-                merged.at,
-                EventJson::PrMerged {
-                    actor: actor(merged.by.as_ref()),
-                },
-                merged.paths.clone(),
-            )];
-        }
-        return vec![];
-    }
-    if json.state != PullState::Open || json.author != *observing.linewright {
-        return vec![];
-    }
     let mut events = vec![];
-    let feedback = Feedback::all(pull).retain(|author, _, _| author != observing.linewright);
-    let latest_new = feedback
-        .changes()
-        .filter(|(at, key)| since.is_new(*at, key))
-        .map(|(at, _)| at)
-        .max();
-    let answered = observing.answered.0.get(&json.number).copied();
-    let new = feedback.retain(|_, at, _| answered.is_none_or(|answered| at > answered));
-    if let Some(latest) = latest_new
-        && !new.is_empty()
+    if let Some(merged) = &pull.merged
+        && since.is_new(merged.at, ChangeKey::MERGED)
     {
+        let by = login(merged.by.as_ref());
         events.push(event(
-            latest,
+            merged.at,
+            Some(by.clone()),
+            EventJson::PrMerged { actor: by },
+            merged.paths.clone(),
+        ));
+    }
+    let all = Feedback::all(pull);
+    let latest_new_by = |by: &dyn Fn(&Login) -> bool| {
+        all.authored()
+            .filter(|(at, key, author)| since.is_new(*at, key) && by(author))
+            .max_by_key(|(at, _, _)| *at)
+            .map(|(at, _, author)| (at, author.clone()))
+    };
+    let others = |author: &Login| author != linewright;
+    let linewrights = |author: &Login| author == linewright;
+    if let Some((at, by)) = latest_new_by(&others).or_else(|| latest_new_by(&linewrights)) {
+        let others = all.retain(others);
+        events.push(event(
+            at,
+            Some(by),
             EventJson::PrFeedback {
-                comments: new.comments,
-                reviews: new.reviews,
-                threads: new.threads,
+                comments: others.comments,
+                reviews: others.reviews,
+                threads: others.threads,
             },
             vec![],
         ));
     }
     if was_conflicting == Some(false) && pull.conflicting() == Some(true) {
-        events.push(event(observing.now, EventJson::PrConflict, vec![]));
+        events.push(event(observing.now, None, EventJson::PrConflict, vec![]));
     }
     events
 }
@@ -469,52 +531,53 @@ impl Feedback {
         }
     }
 
-    /// Those that `keep` keeps, given who wrote each and when, and its key:
-    /// a thread with its comments that it keeps, if any.
-    fn retain(self, keep: impl Fn(&Login, Timestamp, &str) -> bool) -> Feedback {
-        let kept = |c: &CommentJson| keep(&c.author, c.created_at, &ChangeKey::comment(c));
+    /// Those that `keep` keeps, given who wrote each: a thread with its
+    /// comments that it keeps, if any.
+    fn retain(&self, keep: impl Fn(&Login) -> bool) -> Feedback {
+        let kept = |c: &&CommentJson| keep(&c.author);
         Feedback {
-            comments: self.comments.into_iter().filter(|c| kept(c)).collect(),
+            comments: self.comments.iter().filter(kept).cloned().collect(),
             reviews: self
                 .reviews
-                .into_iter()
-                .filter(|r| keep(&r.author, r.created_at, &ChangeKey::review(r)))
+                .iter()
+                .filter(|r| keep(&r.author))
+                .cloned()
                 .collect(),
             threads: self
                 .threads
-                .into_iter()
+                .iter()
                 .filter_map(|t| {
-                    let comments = t.comments.iter().filter(|c| kept(c)).cloned().collect();
+                    let comments = t.comments.iter().filter(kept).cloned().collect();
                     Some(ThreadJson {
                         comments: NonEmpty::from_vec(comments)?,
-                        ..t
+                        ..t.clone()
                     })
                 })
                 .collect(),
         }
     }
 
-    /// Each comment and review, with when it was made.
-    fn changes(&self) -> impl Iterator<Item = (Timestamp, String)> + '_ {
-        let comment = |c: &CommentJson| (c.created_at, ChangeKey::comment(c));
+    /// Each comment and review, with when it was made, its key and who made
+    /// it.
+    fn authored(&self) -> impl Iterator<Item = (Timestamp, String, &Login)> + '_ {
         self.comments
             .iter()
-            .map(comment)
+            .map(authored_comment)
             .chain(
                 self.reviews
                     .iter()
-                    .map(|r| (r.created_at, ChangeKey::review(r))),
+                    .map(|r| (r.created_at, ChangeKey::review(r), &r.author)),
             )
             .chain(
                 self.threads
                     .iter()
-                    .flat_map(move |t| t.comments.iter().map(comment)),
+                    .flat_map(|t| t.comments.iter().map(authored_comment)),
             )
     }
+}
 
-    fn is_empty(&self) -> bool {
-        self.comments.is_empty() && self.reviews.is_empty() && self.threads.is_empty()
-    }
+fn authored_comment(c: &CommentJson) -> (Timestamp, String, &Login) {
+    (c.created_at, ChangeKey::comment(c), &c.author)
 }
 
 fn attempt_event(attempt: &CompletedAttempt) -> Event {
@@ -529,8 +592,7 @@ fn attempt_event(attempt: &CompletedAttempt) -> Event {
             url: attempt.link.clone(),
             branch: attempt.branch.clone(),
         }),
-        labels: vec![],
-        paths: vec![],
+        facts: EventFacts::default(),
     }
 }
 
@@ -544,7 +606,7 @@ mod tests {
     use super::*;
     use crate::domain::{Check, CheckState};
     use crate::store::changes::{MergeState, Mergeable, Merged};
-    use crate::store::json::{IssueJson, PullJson, ReviewJson};
+    use crate::store::json::{IssueJson, IssueState, PullJson, PullState, ReviewJson};
     use crate::store::schemas;
     use crate::workflow_run::{AttemptConclusion, Conclusion, WorkflowRunId};
 
@@ -716,14 +778,12 @@ mod tests {
     /// another.
     struct Linewright {
         seen: Observed,
-        answered: Answered,
     }
 
     impl Linewright {
         fn new() -> Linewright {
             Linewright {
                 seen: Observed::default(),
-                answered: Answered::default(),
             }
         }
 
@@ -742,8 +802,6 @@ mod tests {
                 read,
                 Observing {
                     linewright: &linewright,
-                    default_branch: "main",
-                    answered: &self.answered,
                     now,
                     read: Read::SinceCursor,
                 },
@@ -765,6 +823,18 @@ mod tests {
             .map(|e| e.to_string())
             .collect();
         assert!(errors.is_empty(), "{errors:?}\n{value}");
+    }
+
+    fn actors(events: &[Event]) -> Vec<Option<(&str, ActorKind)>> {
+        events
+            .iter()
+            .map(|e| {
+                e.facts
+                    .actor
+                    .as_ref()
+                    .map(|actor| (actor.login().as_str(), actor.kind()))
+            })
+            .collect()
     }
 
     fn jsons(events: &[Event]) -> Vec<serde_json::Value> {
@@ -798,7 +868,7 @@ mod tests {
         );
         assert_eq!(events[0].item, Some(Item::Issue(Number(42))));
         assert_eq!(events[0].at, at(10, 2));
-        assert_eq!(events[0].labels, ["ready-for-agent"]);
+        assert_eq!(actors(&events), [Some(("alice", ActorKind::Person))]);
     }
 
     #[test_log::test]
@@ -839,7 +909,6 @@ mod tests {
 
         let mut restarted = Linewright {
             seen: before_restart,
-            answered: Answered::default(),
         };
         let events = restarted.poll(at(15, 0), items(vec![issue_read(during_downtime)]));
 
@@ -869,59 +938,58 @@ mod tests {
     }
 
     #[test_log::test]
-    fn linewrights_own_label_is_no_event_but_those_an_issue_it_opened_was_opened_with_are() {
+    fn linewrights_own_changes_are_events_with_linewright_as_their_actor() {
         let mut linewright = Linewright::first_sight(items(vec![]));
-        let labeled_by_linewright = labeled(issue(), "ready-for-human", LINEWRIGHT, at(10, 2));
-        let mut filed = issue();
-        filed.json.number = Number(43);
-        filed.json.author = login(LINEWRIGHT);
-        filed.created_at = at(10, 3);
-        let filed = labeled(
-            filed,
-            "ready-for-agent",
-            LINEWRIGHT,
-            at(10, 3) + TimeDelta::seconds(2),
-        );
-        let mut later = issue();
-        later.json.number = Number(44);
-        later.json.author = login(LINEWRIGHT);
-        later.created_at = at(10, 1);
-        let later = labeled(later, "ready-for-human", LINEWRIGHT, at(10, 3));
+        let labeled_by_linewright = labeled(issue(), "ready-for-human", LINEWRIGHT, at(10, 1));
+        let mut assigned_itself = assigned(issue(), LINEWRIGHT, LINEWRIGHT, at(10, 2));
+        assigned_itself.json.number = Number(43);
+        let mut commented_itself = commented(issue(), "1", LINEWRIGHT, at(10, 3));
+        commented_itself.json.number = Number(44);
 
         let events = linewright.poll(
             at(10, 5),
             items(vec![
                 issue_read(labeled_by_linewright),
-                issue_read(filed),
-                issue_read(later),
+                issue_read(assigned_itself),
+                issue_read(commented_itself),
             ]),
         );
 
+        let names: Vec<EventName> = events.iter().map(Event::name).collect();
         assert_eq!(
-            jsons(&events),
+            names,
             [
-                json!({"event": "workitem.labeled", "label": "ready-for-agent", "actor": "linewright"})
+                EventName::WorkitemLabeled,
+                EventName::WorkitemAssigned,
+                EventName::WorkitemCommented,
             ]
         );
-        assert_eq!(events[0].item, Some(Item::Issue(Number(43))));
+        assert_eq!(
+            actors(&events),
+            [Some((LINEWRIGHT, ActorKind::Linewright)); 3]
+        );
     }
 
     #[test_log::test]
-    fn linewright_assigned_by_a_person_is_workitem_assigned_and_by_itself_is_none() {
+    fn a_change_by_a_bot_has_a_bot_as_its_actor() {
+        let mut linewright = Linewright::first_sight(items(vec![]));
+        let read = labeled(issue(), "dependencies", "renovate[bot]", at(10, 2));
+
+        let events = linewright.poll(at(10, 5), items(vec![issue_read(read)]));
+
+        assert_eq!(actors(&events), [Some(("renovate[bot]", ActorKind::Bot))]);
+    }
+
+    #[test_log::test]
+    fn linewright_assigned_is_workitem_assigned_with_who_assigned_it_and_another_is_none() {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let by_alice = assigned(issue(), LINEWRIGHT, "alice", at(10, 2));
-        let mut by_itself = assigned(issue(), LINEWRIGHT, LINEWRIGHT, at(10, 2));
-        by_itself.json.number = Number(43);
         let mut someone_else = assigned(issue(), "bob", "alice", at(10, 2));
         someone_else.json.number = Number(44);
 
         let events = linewright.poll(
             at(10, 5),
-            items(vec![
-                issue_read(by_alice),
-                issue_read(by_itself),
-                issue_read(someone_else),
-            ]),
+            items(vec![issue_read(by_alice), issue_read(someone_else)]),
         );
 
         assert_eq!(
@@ -929,6 +997,7 @@ mod tests {
             [json!({"event": "workitem.assigned", "actor": "alice"})]
         );
         assert_eq!(events[0].item, Some(Item::Issue(Number(42))));
+        assert_eq!(actors(&events), [Some(("alice", ActorKind::Person))]);
     }
 
     #[test_log::test]
@@ -943,7 +1012,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn each_new_comment_of_a_person_is_workitem_commented_and_linewrights_is_none() {
+    fn each_new_comment_is_workitem_commented_with_its_author_as_actor() {
         let old = commented(issue(), "1", "bob", at(9, 0));
         let mut linewright = Linewright::first_sight(items(vec![issue_read(old.clone())]));
         let read = commented(old, "2", LINEWRIGHT, at(10, 1));
@@ -952,19 +1021,26 @@ mod tests {
         let events = linewright.poll(at(10, 5), items(vec![issue_read(read)]));
 
         assert_eq!(
-            jsons(&events),
-            [json!({"event": "workitem.commented", "comment": {
+            jsons(&events)[1],
+            json!({"event": "workitem.commented", "comment": {
                 "id": "3",
                 "url": "https://github.com/owner/widgets/issues/42#issuecomment-3",
                 "author": "carol",
                 "body": "Comment 3.",
                 "created_at": "2026-12-01T10:02:00Z",
-            }})]
+            }})
+        );
+        assert_eq!(
+            actors(&events),
+            [
+                Some((LINEWRIGHT, ActorKind::Linewright)),
+                Some(("carol", ActorKind::Person)),
+            ]
         );
     }
 
     #[test_log::test]
-    fn a_change_to_a_closed_issue_is_no_event() {
+    fn a_change_to_a_closed_issue_is_an_event_with_who_made_it() {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let mut closed = commented(issue(), "1", "bob", at(10, 2));
         closed.json.state = IssueState::Closed;
@@ -972,7 +1048,20 @@ mod tests {
 
         let events = linewright.poll(at(10, 5), items(vec![issue_read(closed)]));
 
-        assert_eq!(events, []);
+        let names: Vec<EventName> = events.iter().map(Event::name).collect();
+        assert_eq!(
+            names,
+            [EventName::WorkitemCommented, EventName::WorkitemLabeled]
+        );
+        assert_eq!(
+            actors(&events),
+            [
+                Some(("bob", ActorKind::Person)),
+                Some(("alice", ActorKind::Person)),
+            ]
+        );
+        let states: Vec<Option<ItemState>> = events.iter().map(|e| e.facts.state).collect();
+        assert_eq!(states, [Some(ItemState::Closed); 2]);
     }
 
     fn merged(mut pull: StorePull, by: &str, time: Timestamp) -> StorePull {
@@ -987,7 +1076,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_merge_into_the_default_branch_is_pr_merged_with_its_paths_also_linewrights() {
+    fn a_merge_is_pr_merged_with_its_base_its_paths_and_who_merged_it() {
         let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
         let mut peoples = merged(pull(), "alice", at(10, 2));
         peoples.json.number = Number(51);
@@ -1010,19 +1099,29 @@ mod tests {
             [
                 json!({"event": "pr.merged", "actor": "linewright"}),
                 json!({"event": "pr.merged", "actor": "alice"}),
+                json!({"event": "pr.merged", "actor": "alice"}),
             ]
         );
         assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
-        assert_eq!(events[1].paths, ["docs/specs/store.md", "src/export.rs"]);
+        assert_eq!(
+            actors(&events)[..2],
+            [
+                Some((LINEWRIGHT, ActorKind::Linewright)),
+                Some(("alice", ActorKind::Person)),
+            ]
+        );
+        assert_eq!(
+            events[1].facts.paths,
+            ["docs/specs/store.md", "src/export.rs"]
+        );
+        let bases: Vec<Option<&str>> = events.iter().map(|e| e.facts.base.as_deref()).collect();
+        assert_eq!(bases, [Some("main"), Some("main"), Some("release")]);
     }
 
     #[test_log::test]
-    fn new_feedback_on_linewrights_pull_request_is_pr_feedback_with_what_is_new() {
-        let mut before = pull();
-        before.json.comments = vec![comment("1", "bob", at(9, 30))];
-        let mut linewright = Linewright::first_sight(items(vec![pull_read(before.clone())]));
-        linewright.answered.0.insert(Number(50), at(9, 30));
-        let mut read = before;
+    fn new_feedback_is_pr_feedback_with_the_feedback_of_others_than_linewright() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let mut read = pull();
         read.json.comments.push(comment("2", LINEWRIGHT, at(10, 1)));
         read.json.comments.push(comment("3", "bob", at(10, 2)));
         read.json.reviews = vec![
@@ -1080,6 +1179,25 @@ mod tests {
             })]
         );
         assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
+        assert_eq!(actors(&events), [Some(("carol", ActorKind::Person))]);
+    }
+
+    #[test_log::test]
+    fn new_feedback_of_linewrights_alone_is_pr_feedback_with_linewright_as_its_actor() {
+        let mut before = pull();
+        before.json.comments = vec![comment("1", "bob", at(9, 30))];
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(before.clone())]));
+        let mut read = before;
+        read.json.comments.push(comment("2", LINEWRIGHT, at(10, 2)));
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
+
+        assert_eq!(actors(&events), [Some((LINEWRIGHT, ActorKind::Linewright))]);
+        let EventJson::PrFeedback { comments, .. } = &events[0].json else {
+            panic!("{events:?}");
+        };
+        let ids: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["1"]);
     }
 
     #[test_log::test]
@@ -1100,13 +1218,14 @@ mod tests {
     }
 
     #[test_log::test]
-    fn an_approval_alone_and_feedback_on_someone_elses_pull_request_are_no_event() {
+    fn an_approval_alone_is_no_event_and_feedback_on_someone_elses_closed_pull_request_is_one() {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let mut approved = pull();
         approved.json.reviews = vec![review("R1", "carol", ReviewState::Approved, "", at(10, 2))];
         let mut peoples = pull();
         peoples.json.number = Number(51);
         peoples.json.author = login("alice");
+        peoples.json.state = PullState::Closed;
         peoples.json.comments = vec![comment("1", "bob", at(10, 2))];
 
         let events = linewright.poll(
@@ -1114,7 +1233,10 @@ mod tests {
             items(vec![pull_read(approved), pull_read(peoples)]),
         );
 
-        assert_eq!(events, []);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].name(), EventName::PrFeedback);
+        assert_eq!(events[0].item, Some(Item::Pull(Number(51))));
+        assert_eq!(actors(&events), [Some(("bob", ActorKind::Person))]);
     }
 
     #[test_log::test]
@@ -1134,6 +1256,7 @@ mod tests {
         assert_eq!(jsons(&events), [json!({"event": "pr.conflict"})]);
         assert_eq!(events[0].item, Some(Item::Pull(Number(50))));
         assert_eq!(events[0].at, at(10, 6));
+        assert_eq!(actors(&events), [None]);
         assert_eq!(again, []);
     }
 
@@ -1210,14 +1333,15 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_pull_request_into_another_branch_than_the_default_gives_no_pr_conflict() {
+    fn a_pull_request_into_another_branch_than_the_default_gives_pr_conflict_with_its_base() {
         let mut elsewhere = pull();
         elsewhere.json.base = "release".into();
         let mut linewright = Linewright::first_sight(items(vec![pull_read(elsewhere.clone())]));
 
         let events = linewright.poll(at(10, 6), items(vec![pull_read(conflicting(elsewhere))]));
 
-        assert_eq!(events, []);
+        assert_eq!(jsons(&events), [json!({"event": "pr.conflict"})]);
+        assert_eq!(events[0].facts.base.as_deref(), Some("release"));
     }
 
     #[test_log::test]
@@ -1236,8 +1360,6 @@ mod tests {
             ))]),
             Observing {
                 linewright: &linewright_login,
-                default_branch: "main",
-                answered: &linewright.answered,
                 now: at(10, 5),
                 read: Read::Named,
             },
