@@ -31,3 +31,46 @@ impl Timer for Tokio {
         tokio::time::sleep_until(at).await;
     }
 }
+
+/// A timer whose sleeps end at once, each moving its time on to where it
+/// ends, so only sleeps on it move it: never I/O, however long that takes.
+/// It refuses to sleep past `horizon` from where it started, failing the
+/// test that waits on it with a message saying the wait never stopped.
+#[cfg(test)]
+pub(crate) struct Skipping {
+    start: Instant,
+    now: std::sync::Mutex<Instant>,
+    horizon: std::time::Duration,
+}
+
+#[cfg(test)]
+impl Skipping {
+    /// A timer starting now, refusing to sleep past `horizon` from it.
+    pub(crate) fn new(horizon: std::time::Duration) -> Self {
+        let start = Instant::now();
+        Self {
+            start,
+            now: std::sync::Mutex::new(start),
+            horizon,
+        }
+    }
+}
+
+#[cfg(test)]
+#[async_trait]
+impl Timer for Skipping {
+    fn now(&self) -> Instant {
+        *self.now.lock().unwrap()
+    }
+
+    async fn sleep_until(&self, at: Instant) {
+        assert!(
+            at <= self.start + self.horizon,
+            "still waiting {:?} after the timer started, past its horizon of {:?}: the wait never stops",
+            at - self.start,
+            self.horizon
+        );
+        let mut now = self.now.lock().unwrap();
+        *now = (*now).max(at);
+    }
+}
