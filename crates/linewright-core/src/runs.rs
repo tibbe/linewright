@@ -1,5 +1,5 @@
 //! Linewright's record of its runs: each run by its number, what started
-//! it, the stages it went through, the journal of its actions, each worker's
+//! it, the stages it went through, the journal of its writes, each worker's
 //! session, the files it started from and how it ended; and beside the runs,
 //! the events that wait and each schedule's last time.
 
@@ -394,7 +394,7 @@ impl Visit {
     }
 }
 
-/// An issue or a pull request that the actions of a stage made.
+/// An issue or a pull request that the outputs of a stage's result made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Output {
@@ -420,7 +420,7 @@ pub struct StageVisit {
     /// The stage's outcome, by its name in the pipeline; `None` until it
     /// ends, and for the stage of a run an earlier release kept.
     pub outcome: Option<String>,
-    /// What the actions of its outcome made, in order.
+    /// What the outputs of its result made, in order.
     pub outputs: Vec<Output>,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
@@ -429,22 +429,57 @@ pub struct StageVisit {
     pub cost: Option<Figures>,
 }
 
-/// An action of a run: the action of `do` at `action`, from 0, after the
-/// outcome of `visit`, or after the entry of `on` where `visit` is `None`,
-/// for the entry at `entry`, from 0, of the list that it reads.
+/// A write of a run: the write at `write`, from 0, of the output at
+/// `output`, from 0 in the result's `outputs`, of the result of `visit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ActionKey {
+pub struct WriteKey {
     pub run: RunId,
-    pub visit: Option<Visit>,
-    pub action: u32,
-    pub entry: u32,
+    pub visit: Visit,
+    pub output: u32,
+    pub write: u32,
 }
 
-/// An action as the journal keeps it: what it was to write, as it began, and
+impl WriteKey {
+    pub fn output(&self) -> OutputKey {
+        OutputKey {
+            run: self.run,
+            visit: self.visit,
+            output: self.output,
+        }
+    }
+}
+
+/// An output of a run: the output at `output`, from 0 in the `outputs` of
+/// the result of `visit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OutputKey {
+    pub run: RunId,
+    pub visit: Visit,
+    pub output: u32,
+}
+
+/// How an output ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "end", rename_all = "kebab-case")]
+pub enum End {
+    /// It was made, with these warnings.
+    Done {
+        warnings: Vec<String>,
+    },
+    /// It was not made, for this reason, and has not failed.
+    Skipped {
+        why: String,
+    },
+    Failed {
+        error: crate::outputs::OutputError,
+    },
+}
+
+/// A write as the journal keeps it: what it was to write, as it began, and
 /// what it wrote, once it was done.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Journalled {
-    pub key: ActionKey,
+    pub key: WriteKey,
     pub intent: serde_json::Value,
     pub begun_at: Timestamp,
     /// `None` while it is in doubt: begun, and not known to be done.
@@ -478,13 +513,13 @@ pub struct InFlight {
     /// Its stage, the time it came to it, and the stage's visit; `None`
     /// before its first.
     pub at: Option<(Visit, Position, Timestamp)>,
-    /// The outcome of its stage, once the stage has ended: its actions are
-    /// done.
+    /// The outcome of its stage, once the stage has ended: its outputs are
+    /// made.
     pub stage_outcome: Option<String>,
     /// What the turns of its stage cost, as far as the record keeps it.
     pub stage_cost: Option<Figures>,
-    /// The result of its stage, once accepted: the actions of its outcome
-    /// read it.
+    /// The result of its stage, once accepted, whose outputs a restart
+    /// makes.
     pub result: Option<serde_json::Value>,
     /// Its clone, by its name under `clones`.
     pub clone: Option<String>,
@@ -934,7 +969,7 @@ impl Runs {
     }
 
     /// Records that the stage of `visit` ended at `at` with `outcome`, the
-    /// actions of which made `outputs`, its turns having cost `cost`, or
+    /// outputs of whose result made `outputs`, its turns having cost `cost`, or
     /// what [`Runs::accepted`] recorded where `cost` is `None`.
     pub async fn stage_ended(
         &self,
@@ -959,36 +994,37 @@ impl Runs {
         rows::hold_pull(self.db.pool(), run, pull).await
     }
 
-    /// Records, before its write, that the action `key` begins to write
+    /// Records, before it is made, that the write `key` begins to write
     /// `intent`.
-    pub async fn action_begun(
+    pub async fn write_begun(
         &self,
-        key: &ActionKey,
+        key: &WriteKey,
         intent: &serde_json::Value,
         at: Timestamp,
     ) -> Result<()> {
-        rows::action_begun(self.db.pool(), key, intent, at).await
+        rows::write_begun(self.db.pool(), key, intent, at).await
     }
 
-    /// Records that the action `key` is done, having written `written`.
-    pub async fn action_done(
+    /// Records that the write `key` is done, having written `written`.
+    pub async fn write_done(
         &self,
-        key: &ActionKey,
+        key: &WriteKey,
         written: &serde_json::Value,
         at: Timestamp,
     ) -> Result<()> {
-        rows::action_done(self.db.pool(), key, written, at).await
+        rows::write_done(self.db.pool(), key, written, at).await
     }
 
-    /// Forgets the journal of the actions after the outcome of `visit` of
-    /// run `run`, and its accepted result, which went back to its session:
-    /// those of the result that replaces it are journalled from the first.
-    pub async fn forget_actions(&self, run: RunId, visit: Visit) -> Result<()> {
-        rows::forget_actions(self.db.pool(), run, visit).await
+    /// Forgets the journal of the writes and the ends of the outputs of the
+    /// result of `visit` of run `run`, and that result, which went back to
+    /// its session: those of the result that replaces it are journalled
+    /// from the first.
+    pub async fn forget_writes(&self, run: RunId, visit: Visit) -> Result<()> {
+        rows::forget_writes(self.db.pool(), run, visit).await
     }
 
     /// Records that the stage of `visit` ended with `result`, accepted, its
-    /// turns having cost `cost`, before the actions of its outcome.
+    /// turns having cost `cost`, before the outputs of its result.
     pub async fn accepted(
         &self,
         run: RunId,
@@ -1023,9 +1059,31 @@ impl Runs {
         rows::clones(self.db.pool()).await
     }
 
-    /// The journal of run `run`'s actions, in the order of their keys.
-    pub async fn actions(&self, run: RunId) -> Result<Vec<Journalled>> {
-        rows::actions(self.db.pool(), run).await
+    /// The journal of run `run`'s writes, in the order of their keys.
+    pub async fn writes(&self, run: RunId) -> Result<Vec<Journalled>> {
+        rows::writes(self.db.pool(), run).await
+    }
+
+    /// Forgets the write `key`, begun, so that it is made again as if never
+    /// begun.
+    pub async fn forget_write(&self, key: &WriteKey) -> Result<()> {
+        rows::forget_write(self.db.pool(), key).await
+    }
+
+    /// Records that the output `key` ended as `end`.
+    pub async fn output_ended(&self, key: &OutputKey, end: &End) -> Result<()> {
+        rows::output_ended(self.db.pool(), key, end).await
+    }
+
+    /// The ends of run `run`'s outputs.
+    pub async fn ends(&self, run: RunId) -> Result<BTreeMap<OutputKey, End>> {
+        rows::ends(self.db.pool(), run).await
+    }
+
+    /// Forgets the ends of the outputs `outputs` of the result of `visit`,
+    /// so that they are made again.
+    pub async fn clear_ends(&self, run: RunId, visit: Visit, outputs: &[u32]) -> Result<()> {
+        rows::clear_ends(self.db.pool(), run, visit, outputs).await
     }
 
     /// Keeps `session` as its worker's session in run `run`, in place of
@@ -1705,7 +1763,7 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_stages_accepted_result_is_kept_until_it_goes_back_with_its_actions() {
+    async fn a_stages_accepted_result_is_kept_until_it_goes_back_with_its_writes_and_ends() {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
@@ -1718,31 +1776,35 @@ mod tests {
             .await
             .unwrap();
         let result = serde_json::json!({"outcome": "designed", "comment": "Stream it."});
-        let key = ActionKey {
+        let key = WriteKey {
             run,
-            visit: Some(design),
-            action: 0,
-            entry: 0,
+            visit: design,
+            output: 0,
+            write: 0,
         };
 
         runs.accepted(run, design, &result, Some(&figures()))
             .await
             .unwrap();
-        runs.action_begun(
+        runs.write_begun(
             &key,
             &serde_json::json!({"write": "comment"}),
             at("2026-10-14T12:01:00Z"),
         )
         .await
         .unwrap();
+        runs.output_ended(&key.output(), &End::Done { warnings: vec![] })
+            .await
+            .unwrap();
 
         let [in_flight] = &runs.in_flight().await.unwrap()[..] else {
             panic!("one run in flight");
         };
         assert_eq!(in_flight.result, Some(result));
-        runs.forget_actions(run, design).await.unwrap();
+        runs.forget_writes(run, design).await.unwrap();
         assert_eq!(runs.in_flight().await.unwrap()[0].result, None);
-        assert_eq!(runs.actions(run).await.unwrap(), []);
+        assert_eq!(runs.writes(run).await.unwrap(), []);
+        assert_eq!(runs.ends(run).await.unwrap(), BTreeMap::new());
         runs.stage_ended(
             run,
             design,
@@ -1814,34 +1876,45 @@ mod tests {
             )
             .await
             .unwrap();
-        let start_key = ActionKey {
+        let comment_key = WriteKey {
             run,
-            visit: None,
-            action: 0,
-            entry: 0,
+            visit: design,
+            output: 0,
+            write: 0,
         };
-        runs.action_begun(
-            &start_key,
+        runs.write_begun(
+            &comment_key,
             &serde_json::json!({"assign": "linewright"}),
             at("2026-10-14T12:00:00Z"),
         )
         .await
         .unwrap();
-        runs.action_done(
-            &start_key,
+        runs.write_done(
+            &comment_key,
             &serde_json::json!({"assigned": true}),
             at("2026-10-14T12:00:01Z"),
         )
         .await
         .unwrap();
-        let filing = |entry| ActionKey {
+        let filing = |write| WriteKey {
             run,
-            visit: Some(design),
-            action: 1,
-            entry,
+            visit: design,
+            output: 1,
+            write,
         };
+        let failed = End::Failed {
+            error: crate::outputs::OutputError::Store {
+                error: "HTTP 502".into(),
+            },
+        };
+        runs.output_ended(&comment_key.output(), &End::Done { warnings: vec![] })
+            .await
+            .unwrap();
+        runs.output_ended(&filing(0).output(), &failed)
+            .await
+            .unwrap();
         for entry in 0..2 {
-            runs.action_begun(
+            runs.write_begun(
                 &filing(entry),
                 &serde_json::json!({"title": entry}),
                 at("2026-10-14T12:10:00Z"),
@@ -1849,7 +1922,7 @@ mod tests {
             .await
             .unwrap();
         }
-        runs.action_done(
+        runs.write_done(
             &filing(0),
             &serde_json::json!({"issue": 43}),
             at("2026-10-14T12:10:01Z"),
@@ -1974,24 +2047,33 @@ mod tests {
         );
         assert_eq!(reopened.session(run, "builder").await.unwrap(), None);
         assert_eq!(recorded.sessions.len(), 1, "a worker has one session");
-        let actions: Vec<_> = reopened
-            .actions(run)
+        assert_eq!(
+            reopened.ends(run).await.unwrap(),
+            BTreeMap::from([
+                (comment_key.output(), End::Done { warnings: vec![] }),
+                (filing(0).output(), failed.clone()),
+            ])
+        );
+        reopened.clear_ends(run, design, &[1]).await.unwrap();
+        assert_eq!(reopened.ends(run).await.unwrap().len(), 1);
+        let writes: Vec<_> = reopened
+            .writes(run)
             .await
             .unwrap()
             .into_iter()
-            .map(|action| {
+            .map(|write| {
                 (
-                    action.key,
-                    action.intent,
-                    action.written.map(|(written, _)| written),
+                    write.key,
+                    write.intent,
+                    write.written.map(|(written, _)| written),
                 )
             })
             .collect();
         assert_eq!(
-            actions,
+            writes,
             [
                 (
-                    start_key,
+                    comment_key,
                     serde_json::json!({"assign": "linewright"}),
                     Some(serde_json::json!({"assigned": true}))
                 ),

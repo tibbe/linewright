@@ -8,12 +8,6 @@
       "properties": {
         "outcome": {
           "const": "done"
-        },
-        "replies": {
-          "description": "An answer to each thread addressed."
-        },
-        "comment": {
-          "description": "An answer to the feedback that is in no thread, such as a review's own text, naming the change. Left out where there is none."
         }
       },
       "required": [
@@ -26,14 +20,10 @@
       "properties": {
         "outcome": {
           "const": "gave-up"
-        },
-        "comment": {
-          "description": "Why."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     }
   ]

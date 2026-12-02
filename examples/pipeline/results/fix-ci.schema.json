@@ -20,14 +20,10 @@
       "properties": {
         "outcome": {
           "const": "gave-up"
-        },
-        "comment": {
-          "description": "What fails, and why it cannot be fixed."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     }
   ]

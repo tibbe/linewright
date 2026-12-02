@@ -13,18 +13,18 @@ already done, before it reaches new work.
   session settings of its sessions, such as `model`, `effort` and
   `session-timeout` ([Session settings](running.md#session-settings)).
 - **A prompt**: what a stage's agent is asked. It can use `{{facts}}`, the
-  repository, its default branch, its merge method and how to attach files,
+  repository, its default branch and how to attach files,
   `{{item}}`, the run's issue and pull request as JSON, and `{{event}}`, what
   started the run, as JSON. The agent reads anything else it needs from GitHub
   itself, such as a pull request's failing checks.
 - **A result schema**: the shapes of the result that ends a stage, a JSON
-  Schema (draft-07) with an `outcome` in each shape. A key that an action
-  reads, such as `comment` or `pull_request`, is defined by Linewright: the
-  schema says whether an outcome requires it, what it means in this stage, and
-  any limit of its own, such as `maxItems`.
+  Schema (draft-07) with an `outcome` in each shape. Linewright adds to each
+  shape the key `outputs`, the writes that the agent asks for, from the
+  stage's `can`, with the limits of their settings; a stage's schema does not
+  give it.
 
 `lw validate` checks a change before you try it. The store's events,
-operations and waits, and what each key holds, are under
+outputs and waits, and what each output's fields hold, are under
 [Store](specs/store.md); the rules of a pipeline, and each problem
 `lw validate` reports, are under [Pipeline](specs/pipeline.md).
 
@@ -107,8 +107,8 @@ $EDITOR tries/short/prompts/design.md
 lw benchmark-run launch 1 --configuration "Shorter design=tries/short" --repetitions 3
 ```
 
-- **A benchmark of a stage** runs that stage on each task, with the actions
-  of its outcome, also where the trial's pipeline would start another stage on
+- **A benchmark of a stage** runs that stage on each task, with the outputs
+  of its result, also where the trial's pipeline would start another stage on
   the task's event. It suits a change to one prompt or one worker.
 - **A benchmark of the whole pipeline** starts where `on` sends each task's
   event, and runs until the run ends or comes to a wait. It suits a change to

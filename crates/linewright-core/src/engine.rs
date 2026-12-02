@@ -17,7 +17,7 @@ pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
     Waits, Why, dispatch, first_entry, holder,
 };
-pub use reason::{ActionError, ChecksLack, FailReason, MergeLack};
+pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};
 pub use stop::{HeldRead, Openness, stopped};
 pub use wait::{PullObserved, wait_outcome};
 
@@ -72,7 +72,7 @@ impl RunState {
 /// Where a run is in its pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum At {
-    /// Doing the actions that follow `After`. A run starts here, after its
+    /// Making the outputs that follow `After`. A run starts here, after its
     /// entry.
     Acting(After),
     /// At an agent stage.
@@ -84,7 +84,7 @@ pub enum At {
     },
 }
 
-/// What a run's actions follow: the entry of `on` that started it, or an
+/// What a run's outputs follow: the entry of `on` that started it, or an
 /// outcome of a stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum After {

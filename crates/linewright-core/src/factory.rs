@@ -1913,7 +1913,7 @@ impl Pipelines {
     async fn closed_by(&self, run: RunId, number: Number) -> Result<bool> {
         let begun: Vec<Write> = self
             .runs
-            .actions(run)
+            .writes(run)
             .await?
             .into_iter()
             .filter_map(|journalled| serde_json::from_value(journalled.intent).ok())

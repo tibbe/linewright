@@ -46,6 +46,7 @@ pub mod layer;
 pub mod listening;
 pub mod logs;
 pub mod name;
+pub mod outputs;
 pub mod phrase;
 pub mod pipeline;
 pub mod prompts;

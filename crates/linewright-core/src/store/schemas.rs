@@ -15,10 +15,7 @@ pub(crate) const SCHEMAS: [(&str, &str); 5] = [
     ),
     (ITEM, include_str!("../../store/item.schema.json")),
     (EVENT, include_str!("../../store/event.schema.json")),
-    (
-        OPERATIONS,
-        include_str!("../../store/operations.schema.json"),
-    ),
+    (OUTPUTS, include_str!("../../store/outputs.schema.json")),
 ];
 
 /// The `$id` of the schema of an issue.
@@ -29,8 +26,8 @@ pub const PULL_REQUEST: &str = "linewright:pull-request";
 pub const ITEM: &str = "linewright:item";
 /// The `$id` of the schema of what started a run, `{{event}}`.
 pub const EVENT: &str = "linewright:event";
-/// The `$id` of the schema of what each operation reads from a result.
-pub const OPERATIONS: &str = "linewright:operations";
+/// The `$id` of the schema of what the agent gives for each output.
+pub const OUTPUTS: &str = "linewright:outputs";
 
 static PARSED: LazyLock<Vec<(&'static str, Value)>> = LazyLock::new(|| {
     SCHEMAS
@@ -86,69 +83,6 @@ pub fn validator(schema: &Value) -> Result<Validator, ValidationError<'static>> 
         .build(schema)
 }
 
-/// A key that an operation reads from a result, which the store's
-/// operations schema defines under its name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ResultKey {
-    Comment,
-    Issues,
-    Type,
-    Assignees,
-    PullRequest,
-    PullRequestBody,
-    Replies,
-}
-
-impl ResultKey {
-    pub const ALL: [ResultKey; 7] = [
-        ResultKey::Comment,
-        ResultKey::Issues,
-        ResultKey::Type,
-        ResultKey::Assignees,
-        ResultKey::PullRequest,
-        ResultKey::PullRequestBody,
-        ResultKey::Replies,
-    ];
-
-    /// The key's name in a result, such as `pull_request`.
-    pub fn name(self) -> &'static str {
-        match self {
-            ResultKey::Comment => "comment",
-            ResultKey::Issues => "issues",
-            ResultKey::Type => "type",
-            ResultKey::Assignees => "assignees",
-            ResultKey::PullRequest => "pull_request",
-            ResultKey::PullRequestBody => "pull_request_body",
-            ResultKey::Replies => "replies",
-        }
-    }
-
-    /// The key named `name`, or `None` where no operation reads it.
-    pub fn from_name(name: &str) -> Option<ResultKey> {
-        ResultKey::ALL.into_iter().find(|key| key.name() == name)
-    }
-
-    /// The key's definition in the operations schema. Its `$ref`s are
-    /// relative to that schema, which [`ResultKey::reference`] names.
-    pub fn definition(self) -> &'static Value {
-        schema(OPERATIONS)
-            .pointer(&format!("/definitions/{}", self.name()))
-            .expect("the operations schema defines each key that an operation reads")
-    }
-
-    /// A `$ref` to the key's definition through the registry, such as
-    /// `linewright:operations#/definitions/comment`.
-    pub fn reference(self) -> String {
-        format!("{OPERATIONS}#/definitions/{}", self.name())
-    }
-}
-
-impl std::fmt::Display for ResultKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -194,53 +128,17 @@ mod tests {
     }
 
     #[test_log::test]
-    fn each_key_that_an_operation_reads_has_its_definition() {
-        let reads = [
-            ("comment", json!("Looks good.")),
-            (
-                "issues",
-                json!([{"id": "a", "title": "Do A", "body": "", "blocked_by": ["b"]}]),
-            ),
-            ("type", json!("Bug")),
-            ("assignees", json!(["@alice", "bob"])),
-            (
-                "pull_request",
-                json!({"title": "Do A", "body": "It does A."}),
-            ),
-            ("pull_request_body", json!("It does A.")),
-            (
-                "replies",
-                json!([{"thread": "PRRT_1", "body": "Done.", "resolve": true}]),
-            ),
-        ];
+    fn the_outputs_schema_defines_each_output_by_its_name() {
+        let comment = json!({"$ref": "linewright:outputs#/definitions/add_comment"});
 
-        for (name, value) in reads {
-            let key = ResultKey::from_name(name).unwrap_or_else(|| panic!("{name}"));
-            assert_eq!(key.name(), name);
-            assert!(key.definition().is_object(), "{name}");
-            assert!(
-                valid(&json!({"$ref": key.reference()}), &value),
-                "{name}: {value}"
-            );
-        }
-        assert_eq!(ResultKey::from_name("summary"), None);
-    }
-
-    #[test_log::test]
-    fn a_definition_holds_its_keys_limits() {
-        let issue = json!({"$ref": ResultKey::Issues.reference()});
-
-        assert!(!valid(
-            &issue,
-            &json!([{"id": "Not An Id", "title": "Do A", "body": ""}])
+        assert!(valid(
+            &comment,
+            &json!({"type": "add_comment", "body": "Looks good."})
         ));
-        assert!(!valid(
-            &json!({"$ref": ResultKey::Assignees.reference()}),
-            &json!(["-alice"])
+        assert!(!valid(&comment, &json!({"type": "add_comment"})));
+        assert!(valid(
+            &json!({"$ref": "linewright:outputs#/definitions/create_issue"}),
+            &json!({"type": "create_issue", "title": "Do A", "body": "", "depends-on": "a"})
         ));
-        assert_eq!(
-            ResultKey::Comment.definition().get("type"),
-            Some(&json!("string"))
-        );
     }
 }

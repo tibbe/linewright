@@ -5,8 +5,9 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use crate::domain::Requirement;
+use crate::outputs::{OutputError, OutputName};
 use crate::phrase::Phrase;
-use crate::pipeline::{Operation, Problem, StageName};
+use crate::pipeline::{Problem, StageName};
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
 
@@ -24,31 +25,22 @@ pub enum FailReason {
     MergeDeadline { deadline: Duration, lack: MergeLack },
     /// The loop `name` would have started one round more than `rounds`.
     OutOfRounds { name: StageName, rounds: NonZeroU32 },
-    /// The operation or the wait `name` needed a pull request, and the run
+    /// The output or the wait `name` needed a pull request, and the run
     /// had none.
     NoPull { name: String },
-    /// An action failed, and again on the retry where it was retried.
-    ActionFailed {
-        operation: Operation,
-        error: ActionError,
-    },
+    /// Outputs failed, each again on its retry where it was retried.
+    OutputsFailed(NonEmpty<OutputFailed>),
     /// A push was refused over a secret, after no stage's result.
     SecretPushedOutsideAResult,
     /// A resumed run's kept files have these problems now.
     FilesUnusable { problems: Vec<Problem> },
 }
 
-/// What a failed action's store gave.
+/// An output that failed, with why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ActionError {
-    /// The store's error, as it gives it.
-    Store(String),
-    /// GitHub refused a push because Linewright's token lacks the
-    /// permission that `reason` names.
-    PushPermission { reason: String },
-    /// GitHub refused Linewright's token the upload of the attachment
-    /// `name`, for `reason`.
-    AttachmentRefused { name: String, reason: String },
+pub struct OutputFailed {
+    pub output: OutputName,
+    pub error: OutputError,
 }
 
 /// What a wait for `checks` lacked at its deadline.
@@ -88,8 +80,12 @@ impl fmt::Display for FailReason {
             FailReason::NoPull { name } => {
                 write!(f, "`{name}` needs a pull request, and the run has none")
             }
-            FailReason::ActionFailed { operation, error } => {
-                write!(f, "`{}` failed: {error}", operation.name())
+            FailReason::OutputsFailed(failed) => {
+                let each: Vec<String> = failed
+                    .iter()
+                    .map(|one| format!("`{}`: {}", one.output, one.error))
+                    .collect();
+                write!(f, "outputs failed: {}", each.join("; "))
             }
             FailReason::SecretPushedOutsideAResult => {
                 f.write_str("a push was refused over a secret where no stage's result is applied")
@@ -105,25 +101,6 @@ impl fmt::Display for FailReason {
                     problems.join("; ")
                 )
             }
-        }
-    }
-}
-
-impl fmt::Display for ActionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ActionError::Store(error) => f.write_str(error),
-            ActionError::PushPermission { reason } => write!(
-                f,
-                "GitHub refused the push for a missing permission: {reason}; grant Linewright's \
-                 token that permission, then resume the run"
-            ),
-            ActionError::AttachmentRefused { name, reason } => write!(
-                f,
-                "GitHub refused Linewright's token the upload of the attachment `{name}` \
-                 ({reason}). Linewright's token needs write access to the repository, in a \
-                 classic or fine-grained personal access token, to attach files to what it posts"
-            ),
         }
     }
 }

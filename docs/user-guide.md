@@ -22,9 +22,12 @@ things:
   `gave-up`. A wait pauses the run until the checks of its pull request
   finish, or until GitHub allows its merge. A loop repeats its own stages, up
   to a number of rounds.
-- **What follows each outcome**, under each stage's `next`: the actions that
-  Linewright does on GitHub, such as commenting or opening a pull request,
-  and the stage that comes next.
+- **What an agent can have written**, under an agent stage's `can`: the
+  outputs that its agent may ask for in its result, such as a comment or a
+  pull request, each with its settings, such as how many or which labels.
+  Linewright makes the writes that the result asks for.
+- **What follows each outcome**, under each stage's `next`: the stage that
+  comes next.
 
 Which labels start what, what each agent is asked and whether a pull request is
 merged are the pipeline's, and differ from one repository to the next. A change
@@ -33,8 +36,8 @@ is merged. A run keeps the files that it started with to its end.
 
 [`examples/pipeline/`](../examples/pipeline/) is a pipeline to start from:
 
-- An issue labeled `needs-triage` is triaged. Triage asks the people named in
-  `assignees` for what is missing (`needs-info`), hands the issue to a person
+- An issue labeled `needs-triage` is triaged. Triage asks the people it
+  mentions for what is missing (`needs-info`), hands the issue to a person
   (`ready-for-human`), or readies it and goes on to design it.
 - A reply to a `needs-info` issue triages it again.
 - An issue labeled `ready-for-agent`, or one with that label that you assign
@@ -43,9 +46,8 @@ is merged. A run keeps the files that it started with to its end.
   built without designing it again.
 - A merged pull request that changes `docs/specs/` is designed, and cut into
   issues that bring the code in step with it.
-- The work becomes a draft pull request. When its checks fail, an agent fixes
-  them, at most two times before the run fails, and once they pass the pull
-  request is marked ready for review.
+- The work becomes a pull request, ready for review. When its checks fail,
+  an agent fixes them, at most two times before the run fails.
 - A review or a comment on the pull request, or a conflict with its base
   branch, has an agent address it, and the checks are waited for again. It
   cancels the run that holds the pull request.
@@ -124,17 +126,18 @@ Stop a run on GitHub, in one of these ways:
 - merge or close the run's pull request;
 - unassign Linewright from the run's item or from its pull request.
 
-Linewright cancels the run. Where it was doing the actions of an outcome,
-such as pushing and opening a pull request, it finishes those first, and
-does nothing more after them.
+Linewright cancels the run. Where it was making the outputs of a result, such
+as pushing and opening a pull request, it makes the rest of them first, and
+writes nothing more after them.
 
 ## When a run fails
 
-A run fails when it cannot go on: an agent's session times out or ends
-without a result Linewright can use, a wait passes its deadline, a loop runs
-out of rounds, or a write to GitHub fails. Linewright then comments on the
-item, "The run failed:" and why, with the end of the session's log where
-there is one, and labels the item `ready-for-human`.
+A run fails when it cannot go on: an agent's session times out or ends without a
+result Linewright can use, a wait passes its deadline, a loop runs out of
+rounds, or an output fails. A failed output stops no other: the run fails once
+the result's outputs are made, naming each output that failed. Linewright then
+comments on the item, "The run failed:" and why, with the end of the session's
+log where there is one, and labels the item `ready-for-human`.
 
 A failed run is not lost: Linewright keeps its clone, with the work that was
 not pushed, its agents' sessions and the stages that it went through. Once
@@ -145,7 +148,8 @@ check that hangs, do one of these:
   the same run: it starts again at the stage where it failed, without
   repeating the stages before it. An agent goes on in its session with its
   full timeout again, a wait gets its full deadline, and where the run failed
-  at an action, Linewright does the actions that were not done.
+  at its outputs, Linewright makes again those that failed and those that
+  depended on them, and no other.
 - **Discard it**, with "Discard" on its Run screen, or `lw discard ID`.
   Linewright removes its clone and its unpushed work, and it can no longer
   be resumed. Closing its item discards it too.
@@ -191,7 +195,7 @@ Runs lists every run, newest first, and keeps those that held an item, went
 through a stage or started since a time. Run shows one: why it failed, if it
 did, and its stages, a row each time the run came to an agent stage or a wait,
 so a stage that a loop repeated has a row for each round, with each stage's
-outcome and the issues and pull requests that its actions made. Under them are
+outcome and the issues and pull requests that its outputs made. Under them are
 the agents' transcripts, which follow a run in flight. From Run, a person who
 may act resumes or discards a failed run, or captures a run as a task of a
 benchmark.
@@ -241,5 +245,8 @@ on:
 
 A time of a schedule that passed while Linewright was not running starts one
 run when it runs again. See [Pipeline](specs/pipeline.md) and
-[Store](specs/store.md) for every event, filter key, action and wait a
-pipeline can use.
+[Store](specs/store.md) for every event, filter key, output and wait a
+pipeline can use. Linewright makes these outputs so far: `create_issue`,
+`link_sub_issue`, `add_comment`, `add_labels`, `remove_labels`,
+`create_pull_request`, `push_to_pull_request_branch` and
+`mark_pull_request_as_ready_for_review`.

@@ -43,11 +43,10 @@ stages:
     worker: builder
     prompt: prompts/implement.md
     result: results/done.schema.json
+    can:
+      create_pull_request: { draft: true }
     next:
       done:
-        do:
-          - branch.push
-          - pr.create: { draft: true }
         then: fix-checks
   fix-checks:
     loop: 2
@@ -65,28 +64,27 @@ stages:
         worker: builder
         prompt: prompts/fix-ci.md
         result: results/done.schema.json
+        can:
+          push_to_pull_request_branch: {}
         next:
           done:
-            do:
-              - branch.push
             then: checks
     then: end
   rework:
     worker: builder
     prompt: prompts/rework.md
     result: results/done.schema.json
+    can:
+      push_to_pull_request_branch: {}
     next:
-      done:
-        do:
-          - branch.push
+      done: {}
 ";
 
 const DONE_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "done" },
-    "pull_request": { "description": "The pull request to open." }
+    "outcome": { "const": "done" }
   },
   "required": ["outcome"]
 }
@@ -153,17 +151,23 @@ fn scripted(world: &World) {
         commit_in(&call.spec.dir, "built\n");
         Ok(json!({
             "outcome": "done",
-            "pull_request": { "title": "Build it", "body": "Built." }
+            "outputs": [{ "type": "create_pull_request", "title": "Build it", "body": "Built." }]
         })
         .into())
     });
     world.harness.on_stage("fix-ci", |call| {
         commit_in(&call.spec.dir, "fixed\n");
-        Ok(json!({ "outcome": "done" }).into())
+        Ok(
+            json!({ "outcome": "done", "outputs": [{ "type": "push_to_pull_request_branch" }] })
+                .into(),
+        )
     });
     world.harness.on_stage("rework", |call| {
         commit_in(&call.spec.dir, "reworked\n");
-        Ok(json!({ "outcome": "done" }).into())
+        Ok(
+            json!({ "outcome": "done", "outputs": [{ "type": "push_to_pull_request_branch" }] })
+                .into(),
+        )
     });
 }
 
@@ -667,11 +671,10 @@ stages:
     worker: builder
     prompt: prompts/implement.md
     result: results/done.schema.json
+    can:
+      create_pull_request: { draft: false }
     next:
       done:
-        do:
-          - branch.push
-          - pr.create
         then: mergeable
   mergeable:
     wait: merge-allowed
@@ -730,13 +733,19 @@ async fn a_review_whose_entry_cancels_cancels_the_working_run_and_starts_its_own
     world.harness.on_stage("fix-ci", move |call| {
         fix_post.wait();
         commit_in(&call.spec.dir, "fixed\n");
-        Ok(json!({ "outcome": "done" }).into())
+        Ok(
+            json!({ "outcome": "done", "outputs": [{ "type": "push_to_pull_request_branch" }] })
+                .into(),
+        )
     });
     let (mut reworking, rework_post) = gate();
     world.harness.on_stage("rework", move |call| {
         rework_post.wait();
         commit_in(&call.spec.dir, "reworked\n");
-        Ok(json!({ "outcome": "done" }).into())
+        Ok(
+            json!({ "outcome": "done", "outputs": [{ "type": "push_to_pull_request_branch" }] })
+                .into(),
+        )
     });
     ask_for_work(&world, "Build the report");
     world.poll().await;

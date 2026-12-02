@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use super::*;
+use crate::outputs::{OutputName, SettingName, Settings};
 use crate::session_env::PassEnv;
 use crate::store::events::ItemState;
 use crate::store::filters::{EventName, FilterKey, KeyMatcher, SkipBots};
@@ -72,33 +73,29 @@ stages:
     worker: design
     prompt: prompts/design.md
     result: results/design.schema.json
+    can:
+      add_comment: {}
+      add_labels: { allowed: [ready-for-human] }
     next:
       designed:
-        do:
-          - comment
         then: implement
-      nothing-to-build:
-        do:
-          - comment
-          - workitem.label.add: [ready-for-human]
+      nothing-to-build: {}
   implement:
     worker: implement
     prompt: prompts/implement.md
     result: results/implement.schema.json
+    can:
+      create_pull_request: { draft: true, if-no-changes: error }
+      create_issue: { max: 5, labels: [ready-for-human] }
+      add_comment: {}
     next:
       done:
-        do:
-          - branch.push
-          - pr.create: { draft: true }
-          - workitem.create
         then: checks
   checks:
     wait: checks
     deadline: 6h
     next:
-      passed:
-        do:
-          - pr.ready
+      passed: {}
       failed:
         then: fix-checks
   fix-checks:
@@ -109,10 +106,10 @@ stages:
         worker: fix-ci
         prompt: prompts/fix-ci.md
         result: results/pull-request.schema.json
+        can:
+          push_to_pull_request_branch: {}
         next:
           done:
-            do:
-              - branch.push
             then: checks-again
       checks-again:
         wait: checks
@@ -126,10 +123,10 @@ stages:
     worker: scout
     prompt: prompts/missing-regression-tests.md
     result: results/issues.schema.json
+    can:
+      create_issue: {}
     next:
-      done:
-        do:
-          - workitem.create
+      done: {}
 "#;
 
 #[test_log::test]
@@ -189,16 +186,25 @@ fn the_specs_examples_check_with_no_problem() {
     else {
         panic!("implement is an agent stage");
     };
-    let done = implement.next().get("done").unwrap();
+    let can: Vec<OutputName> = implement.can().iter().map(Settings::output).collect();
     assert_eq!(
-        done.actions(),
+        can,
         [
-            Action::BranchPush,
-            Action::PrCreate { draft: true },
-            Action::WorkitemCreate
+            OutputName::CreatePullRequest,
+            OutputName::CreateIssue,
+            OutputName::AddComment
         ]
     );
-    assert_eq!(done.then(), &Then::Stage(StageName::new("checks").unwrap()));
+    let issues = implement.can().get(OutputName::CreateIssue).unwrap();
+    assert_eq!(issues.max(), 5);
+    assert_eq!(issues.texts(SettingName::Labels), ["ready-for-human"]);
+    let pull = implement.can().get(OutputName::CreatePullRequest).unwrap();
+    assert_eq!(pull.text(SettingName::IfNoChanges), Some("error"));
+    assert!(pull.flag(SettingName::Draft));
+    assert_eq!(
+        implement.next().get("done").unwrap(),
+        &Then::Stage(StageName::new("checks").unwrap())
+    );
 
     let Some(Stage::Wait(checks)) = pipeline.stages().get(&StageName::new("checks").unwrap())
     else {
@@ -206,7 +212,7 @@ fn the_specs_examples_check_with_no_problem() {
     };
     assert_eq!(checks.wait(), WaitFor::Checks);
     assert_eq!(checks.deadline(), Duration::from_hours(6));
-    assert_eq!(checks.next().get("passed").unwrap().then(), &Then::End);
+    assert_eq!(checks.next().get("passed").unwrap(), &Then::End);
 
     let Some(Stage::Loop(fix)) = pipeline
         .stages()
@@ -298,31 +304,50 @@ stages:
     worker: triage
     prompt: prompts/triage.md
     result: results/triage.schema.json
+    can:
+      add_comment: {}
+      add_labels:
+        allowed: [ready-for-agent, "needs-*"]
+        blocked: [needs-triage]
+        max-labels: 2
+        create-if-missing: true
+        required-labels: [needs-triage]
+      remove_labels: { max: 2, target: triggering }
     next:
-      ready:
-        do:
-          - comment
-          - workitem.type
-          - workitem.label.remove: [needs-triage]
-          - workitem.label.add: [ready-for-agent]
-      needs-info:
-        do: [comment, workitem.assign, workitem.label.add: [needs-info]]
-      duplicate:
-        do: [comment, workitem.close]
+      ready: {}
+      needs-info: {}
+      duplicate: {}
   build:
     worker: build
     prompt: prompts/build.md
     result: results/build.schema.json
+    can:
+      create_pull_request:
+        title-prefix: "[lw] "
+        labels: [agent]
+        draft: false
+        reviewers: [alice]
+        auto-close-issue: false
+        if-no-changes: ignore
+      create_issue:
+        max: 5
+        title-prefix: "Follow-up: "
+        labels: [follow-up]
+        assignees: [alice]
+        allowed-labels: [bug, feature]
+      link_sub_issue:
+        parent-required-labels: [epic]
+        parent-title-prefix: "Epic:"
+        sub-required-labels: [follow-up]
+        sub-title-prefix: "Follow-up:"
     next:
       done:
-        do: [branch.push, pr.create, workitem.create]
         then: checks
   checks:
     wait: checks
     deadline: 6h
     next:
       passed:
-        do: [pr.ready]
         then: merge
       failed:
         then: fix
@@ -334,12 +359,12 @@ stages:
         worker: build
         prompt: prompts/fix-ci.md
         result: results/fix-ci.schema.json
+        can:
+          push_to_pull_request_branch: { required-author: linewright, if-no-changes: error }
         next:
           done:
-            do: [branch.push]
             then: checks-again
-          gave-up:
-            do: [comment]
+          gave-up: {}
       checks-again:
         wait: checks
         deadline: 2h
@@ -353,62 +378,56 @@ stages:
     wait: merge-allowed
     deadline: 7d
     next:
-      allowed:
-        do: [pr.merge]
-      behind:
-        do: [pr.update-branch]
+      allowed: {}
+      behind: {}
   rework:
     worker: build
     prompt: prompts/rework.md
     result: results/rework.schema.json
+    can:
+      push_to_pull_request_branch: { required-title-prefix: "[lw]" }
+      mark_pull_request_as_ready_for_review: { target: 7 }
+      add_comment: { target: "*", allows-comment-ids: [IC_1] }
     next:
       done:
-        do: [branch.push, pr.edit-body, pr.thread.reply, pr.request-review]
         then: checks
-      rejected:
-        do: [pr.close]
+      rejected: {}
   release-notes:
     worker: watch
     prompt: prompts/release-notes.md
     result: results/release-notes.schema.json
     next:
-      written:
-        do: [comment]
+      written: {}
   watch:
     worker: watch
     prompt: prompts/watch.md
     result: results/watch.schema.json
+    can:
+      create_issue: {}
     next:
-      filed:
-        do: [workitem.create]
+      filed: {}
 "#;
 
 #[test_log::test]
-fn a_pipeline_of_every_kind_of_stage_event_filter_and_action_checks_with_no_problem() {
+fn a_pipeline_of_every_kind_of_stage_event_filter_and_output_checks_with_no_problem() {
     let pipeline = check(EVERY_KIND).unwrap();
 
-    let mut operations = Vec::new();
-    let mut collect = |next: &Next| {
-        for (_, follow) in next.iter() {
-            operations.extend(follow.actions().iter().map(Action::operation));
-        }
-    };
-    for (_, stage) in pipeline.stages().iter() {
-        match stage {
-            Stage::Agent(stage) => collect(stage.next()),
-            Stage::Wait(stage) => collect(stage.next()),
-            Stage::Loop(stage) => {
-                for (_, inner) in stage.stages().iter() {
-                    match inner {
-                        Inner::Agent(own) => collect(own.next()),
-                        Inner::Wait(own) => collect(own.next()),
-                    }
-                }
-            }
-        }
-    }
-    for operation in Operation::ALL {
-        assert!(operations.contains(&operation), "{operation}");
+    let outputs: Vec<OutputName> = pipeline
+        .agent_stages()
+        .iter()
+        .flat_map(|(_, stage)| stage.can().iter().map(Settings::output))
+        .collect();
+    for output in [
+        OutputName::CreateIssue,
+        OutputName::LinkSubIssue,
+        OutputName::AddComment,
+        OutputName::AddLabels,
+        OutputName::RemoveLabels,
+        OutputName::CreatePullRequest,
+        OutputName::PushToPullRequestBranch,
+        OutputName::MarkPullRequestAsReadyForReview,
+    ] {
+        assert!(outputs.contains(&output), "{output}");
     }
     let events: Vec<EventName> = pipeline.on().iter().map(Entry::event).collect();
     for event in EventName::ALL {
@@ -652,7 +671,7 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
          next: {}\n    deadline: 1h\n",
         &[
             "the stage `a` has the key `deadline`: an agent stage's keys are `worker`, `prompt`, \
-           `result` and `next`",
+           `result`, `can` and `next`",
         ],
     );
     assert_problems(
@@ -673,10 +692,7 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
     assert_problems(
         "workers:\n  w: {}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
          next:\n      done:\n        than: a\n",
-        &[
-            "the stage `a`'s outcome `done` has the key `than`: what follows an outcome is `do`, \
-           `then` or both",
-        ],
+        &["the stage `a`'s outcome `done` has the key `than`: what follows an outcome is `then`"],
     );
     assert_problems(
         &with_on("  - event: issue_labeled\n    labels: [x]\n    then: a\n"),
@@ -760,107 +776,265 @@ fn a_worker_whose_settings_do_not_hold_is_a_problem() {
 }
 
 #[test_log::test]
-fn do_that_is_not_a_list_of_actions_is_a_problem() {
+fn do_after_an_outcome_is_a_problem_as_next_only_routes() {
     assert_problems(
-        &doing_value("comment"),
-        &["the stage `a`'s outcome `done`'s `do` is not a list of actions"],
+        "workers:\n  w: {}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
+         next:\n      done:\n        do: [comment]\n",
+        &["the stage `a`'s outcome `done` has the key `do`: what follows an outcome is `then`"],
     );
 }
 
-/// A pipeline whose stage `a`'s outcome `done` does `value`.
-fn doing_value(value: &str) -> String {
+/// A pipeline whose stage `a`'s agent can ask for `can`, given as a
+/// mapping's lines under `can:`.
+fn asking(can: &str) -> String {
     format!(
         "workers:\n  w: {{}}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
-         next:\n      done:\n        do: {value}\n"
-    )
-}
-
-/// A pipeline whose stage `a`'s outcome `done` does `actions`.
-fn doing(actions: &str) -> String {
-    format!(
-        "workers:\n  w: {{}}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
-         next:\n      done:\n        do:\n{actions}"
+         can:\n{can}    next:\n      done: {{}}\n"
     )
 }
 
 #[test_log::test]
-fn an_action_that_is_not_an_operation_or_its_settings_is_a_problem() {
-    let place = "the stage `a`'s outcome `done`";
+fn a_name_in_can_that_is_no_output_is_a_problem() {
     assert_problems(
-        &doing("          - [comment]\n"),
-        &[&format!(
-            "{place} has an action that is not an operation's name, or the name with its settings"
-        )],
+        &asking("      comment: {}\n"),
+        &["the stage `a` can ask for `comment`, which is not an output"],
     );
+}
+
+#[test_log::test]
+fn an_output_that_linewright_does_not_make_yet_is_no_output() {
     assert_problems(
-        &doing("          - {comment: x, branch.push: y}\n"),
-        &[&format!(
-            "{place} has an action that is not an operation's name, or the name with its settings"
-        )],
+        &asking("      close_issue: {}\n"),
+        &["the stage `a` can ask for `close_issue`, which is not an output"],
     );
+}
+
+#[test_log::test]
+fn a_setting_that_the_output_does_not_take_is_a_problem_naming_its_settings() {
     assert_problems(
-        &doing("          - pr.creat\n"),
-        &[&format!(
-            "{place} does `pr.creat`, which is not an operation"
-        )],
-    );
-    assert_problems(
-        &doing("          - comment: {body: hi}\n"),
-        &[&format!(
-            "{place} gives `comment` settings, and it takes none"
-        )],
-    );
-    assert_problems(
-        &doing("          - workitem.label.add\n"),
-        &[&format!(
-            "{place} does `workitem.label.add` without its labels, such as \
-             `- workitem.label.add: [ready-for-human]`"
-        )],
+        &asking("      add_comment: { draft: true }\n"),
+        &[
+            "the stage `a` gives `add_comment` the setting `draft`, which it does not take: its \
+           settings are `max`, `target`, `required-labels`, `required-title-prefix` and \
+           `allows-comment-ids`",
+        ],
     );
     assert_problems(
-        &doing("          - workitem.label.remove: []\n"),
-        &[&format!(
-            "{place} does `workitem.label.remove` without its labels, such as \
-             `- workitem.label.remove: [ready-for-human]`"
-        )],
+        &asking("      create_pull_request: { target: \"*\" }\n"),
+        &[
+            "the stage `a` gives `create_pull_request` the setting `target`, which it does not \
+           take: its settings are `max`, `title-prefix`, `labels`, `draft`, `reviewers`, \
+           `auto-close-issue` and `if-no-changes`",
+        ],
     );
-    let pr_create = format!(
-        "{place} does `pr.create` with settings other than `draft`, which is `true` or `false`"
-    );
-    for settings in ["{draft: maybe}", "{title: x}", "[draft]", "yes"] {
-        assert_problems(
-            &doing(&format!("          - pr.create: {settings}\n")),
-            &[&pr_create],
-        );
+}
+
+#[test_log::test]
+fn a_value_that_a_setting_does_not_take_is_a_problem_saying_what_it_takes() {
+    let rows = [
+        (
+            "add_comment",
+            "max",
+            "0",
+            "0",
+            "it is a whole number, 1 or more",
+        ),
+        (
+            "add_labels",
+            "max-labels",
+            "many",
+            "many",
+            "it is a whole number, 1 or more",
+        ),
+        (
+            "add_comment",
+            "target",
+            "mine",
+            "mine",
+            "it is `triggering`, `\"*\"` or an item's number",
+        ),
+        (
+            "create_pull_request",
+            "draft",
+            "maybe",
+            "maybe",
+            "it is `true` or `false`",
+        ),
+        (
+            "update_pull_request",
+            "update-branch",
+            "yes",
+            "yes",
+            "it is `true` or `false`",
+        ),
+        (
+            "create_pull_request",
+            "auto-close-issue",
+            "1",
+            "1",
+            "it is `true` or `false`",
+        ),
+        (
+            "add_labels",
+            "create-if-missing",
+            "no",
+            "no",
+            "it is `true` or `false`",
+        ),
+        (
+            "close_issue",
+            "allow-body",
+            "[]",
+            "[]",
+            "it is `true` or `false`",
+        ),
+        (
+            "set_issue_status",
+            "allow-close",
+            "x",
+            "x",
+            "it is `true` or `false`",
+        ),
+        (
+            "set_issue_status",
+            "allow-reopen",
+            "x",
+            "x",
+            "it is `true` or `false`",
+        ),
+        ("update_issue", "title", "x", "x", "it is `true` or `false`"),
+        ("update_issue", "body", "x", "x", "it is `true` or `false`"),
+        (
+            "update_issue",
+            "status",
+            "x",
+            "x",
+            "it is `true` or `false`",
+        ),
+        (
+            "update_issue",
+            "operation",
+            "insert",
+            "insert",
+            "it is `replace`, `append`, `prepend` or `replace-island`",
+        ),
+        (
+            "create_pull_request",
+            "if-no-changes",
+            "fail",
+            "fail",
+            "it is `warn`, `error` or `ignore`",
+        ),
+        (
+            "close_issue",
+            "state-reason",
+            "wontfix",
+            "wontfix",
+            "it is `completed`, `not_planned` or `duplicate`",
+        ),
+        (
+            "create_pull_request_review_comment",
+            "side",
+            "BOTH",
+            "BOTH",
+            "it is `LEFT` or `RIGHT`",
+        ),
+        (
+            "submit_pull_request_review",
+            "allowed-events",
+            "[APPROVE, MERGE]",
+            "MERGE",
+            "it is a list of `COMMENT`, `APPROVE` and `REQUEST_CHANGES`",
+        ),
+        (
+            "hide_comment",
+            "allowed-reasons",
+            "[RUDE]",
+            "RUDE",
+            "it is a list of `SPAM`, `ABUSE`, `OFF_TOPIC`, `OUTDATED`, `RESOLVED` and \
+             `LOW_QUALITY`",
+        ),
+        ("create_issue", "title-prefix", "[a]", "[a]", "it is a text"),
+        (
+            "add_comment",
+            "required-title-prefix",
+            "{a: b}",
+            "{a: b}",
+            "it is a text",
+        ),
+        (
+            "push_to_pull_request_branch",
+            "required-author",
+            "[a]",
+            "[a]",
+            "it is a text",
+        ),
+        (
+            "close_pull_request",
+            "comment",
+            "[a]",
+            "[a]",
+            "it is a text",
+        ),
+        (
+            "create_issue",
+            "labels",
+            "bug",
+            "bug",
+            "it is a list of texts",
+        ),
+        (
+            "add_labels",
+            "allowed",
+            "[[a]]",
+            "[a]",
+            "it is a list of texts",
+        ),
+    ];
+    for (output, setting, given, shown, values) in rows {
+        let found = problems(&asking(&format!(
+            "      {output}: {{ {setting}: {given} }}\n"
+        )));
+        let expected =
+            format!("the stage `a` gives `{output}`'s `{setting}` the value `{shown}`: {values}");
+        assert!(found.contains(&expected), "{found:#?} lacks {expected}");
     }
-    let pipeline = check(&doing(
-        "          - branch.push\n          - pr.create: {draft: false}\n          - pr.create\n          - workitem.label.add: [a, b]\n",
+}
+
+#[test_log::test]
+fn merge_pull_request_without_allowed_base_branches_is_a_problem() {
+    assert_problems(
+        &asking("      merge_pull_request: {}\n"),
+        &["the stage `a` can ask for `merge_pull_request` without `allowed-base-branches`"],
+    );
+}
+
+#[test_log::test]
+fn the_settings_of_can_are_read_with_each_left_out_at_its_default() {
+    let pipeline = check(&asking(
+        "      add_comment: {}\n      add_labels: { max: 3, target: \"*\", create-if-missing: true }\n      \
+         push_to_pull_request_branch: { target: 12 }\n",
     ))
     .unwrap();
     let Some(Stage::Agent(a)) = pipeline.stages().get(&StageName::new("a").unwrap()) else {
         panic!("a is an agent stage");
     };
-    let actions = a.next().get("done").unwrap().actions();
-    assert_eq!(actions[1], Action::PrCreate { draft: false });
-    assert_eq!(actions[2], Action::PrCreate { draft: false });
-    let Action::LabelAdd(labels) = &actions[3] else {
-        panic!("{actions:?}");
-    };
-    assert_eq!(labels.iter().collect::<Vec<_>>(), ["a", "b"]);
-}
 
-#[test_log::test]
-fn an_operation_that_reads_a_key_where_there_is_no_result_is_a_problem() {
-    assert_problems(
-        &with_stages(
-            "  c:\n    wait: checks\n    deadline: 6h\n    next:\n      passed:\n        do: [pr.edit-body]\n      \
-             failed: {}\n",
-        ),
-        &[
-            "the stage `c`'s outcome `passed` does `pr.edit-body`, which reads \
-           `pull_request_body` from a result, and a wait has no result",
-        ],
+    let comment = a.can().get(OutputName::AddComment).unwrap();
+    assert_eq!(comment.max(), 1);
+    assert_eq!(comment.target(), crate::outputs::Target::Triggering);
+    let labels = a.can().get(OutputName::AddLabels).unwrap();
+    assert_eq!(labels.max(), 3);
+    assert_eq!(labels.target(), crate::outputs::Target::Any);
+    assert!(labels.flag(SettingName::CreateIfMissing));
+    assert_eq!(
+        a.can()
+            .get(OutputName::PushToPullRequestBranch)
+            .unwrap()
+            .target(),
+        crate::outputs::Target::Number(crate::domain::Number(12))
     );
+    assert_eq!(a.can().get(OutputName::CreateIssue), None);
 }
 
 /// The stage `c`, a wait for `wait` with `next`.
@@ -1276,33 +1450,44 @@ fn an_entry_without_then_is_a_problem() {
     );
 }
 
-/// A pipeline whose stage `a`'s outcome `done` does `actions`, and whose
-/// `on` starts at `a` from `starter`.
-fn started(starter: &str, actions: &str) -> String {
-    format!("{}on:\n  - {starter}\n    then: a\n", doing(actions))
+/// A pipeline whose stage `a`'s agent can ask for `can`, and whose `on`
+/// starts at `a` from `starter`.
+fn started(starter: &str, can: &str) -> String {
+    format!("{}on:\n  - {starter}\n    then: a\n", asking(can))
 }
 
 #[test_log::test]
-fn comment_in_a_stage_that_cron_fired_leads_to_has_no_item() {
+fn add_comment_in_a_stage_that_cron_fired_leads_to_has_no_item() {
     assert_problems(
         &started(
             "event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"",
-            "          - comment\n",
+            "      add_comment: {}\n",
         ),
         &[
-            "the stage `a`'s outcome `done` does `comment`, and entry 1 of `on` leads there: a \
-           run that `cron_fired` starts has no item",
+            "the stage `a` can ask for `add_comment`, and entry 1 of `on` leads there: a run \
+             that `cron_fired` starts has no item",
         ],
+    );
+    assert!(
+        check(&started(
+            "event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"",
+            "      add_comment: { target: \"*\" }\n      create_issue: {}\n",
+        ))
+        .is_ok(),
+        "an output whose agent gives the item, or that files one, needs none"
     );
 }
 
 #[test_log::test]
-fn branch_push_in_a_stage_that_a_merge_or_a_closing_leads_to_has_no_branch() {
+fn create_pull_request_in_a_stage_that_a_merge_or_a_closing_leads_to_has_no_branch() {
     for event in ["pull_request_merged", "pull_request_closed"] {
         assert_problems(
-            &started(&format!("event: {event}"), "          - branch.push\n"),
+            &started(
+                &format!("event: {event}"),
+                "      create_pull_request: {}\n",
+            ),
             &[&format!(
-                "the stage `a`'s outcome `done` does `branch.push`, and entry 1 of `on` leads \
+                "the stage `a` can ask for `create_pull_request`, and entry 1 of `on` leads \
                  there: a run that `{event}` starts has no branch"
             )],
         );
@@ -1310,28 +1495,43 @@ fn branch_push_in_a_stage_that_a_merge_or_a_closing_leads_to_has_no_branch() {
 }
 
 #[test_log::test]
-fn an_operation_on_a_pull_request_where_the_run_has_none_is_a_problem() {
+fn an_output_on_a_pull_request_where_the_run_has_none_is_a_problem() {
     assert_problems(
-        &started("event: workflow_run_completed", "          - pr.ready\n"),
+        &started(
+            "event: workflow_run_completed",
+            "      mark_pull_request_as_ready_for_review: {}\n",
+        ),
         &[
-            "the stage `a`'s outcome `done` does `pr.ready`, and entry 1 of `on` leads there: a \
-           run that `workflow_run_completed` starts has no pull request",
+            "the stage `a` can ask for `mark_pull_request_as_ready_for_review`, and entry 1 of \
+             `on` leads there: a run that `workflow_run_completed` starts has no pull request",
         ],
     );
-    assert!(check(&started("event: issue_labeled", "          - pr.ready\n")).is_ok());
+    assert!(
+        check(&started(
+            "event: issue_labeled",
+            "      mark_pull_request_as_ready_for_review: {}\n",
+        ))
+        .is_ok()
+    );
+    assert!(
+        check(&started(
+            "event: workflow_run_completed",
+            "      push_to_pull_request_branch: { target: 7 }\n",
+        ))
+        .is_ok()
+    );
 }
 
 #[test_log::test]
-fn an_operation_on_an_issue_where_the_item_is_a_pull_request_is_a_problem() {
+fn an_output_on_an_issue_where_the_item_is_a_pull_request_is_a_problem() {
     assert_problems(
         &started(
             "event: pull_request_commented",
-            "          - workitem.type\n",
+            "      link_sub_issue: {}\n",
         ),
         &[
-            "the stage `a`'s outcome `done` does `workitem.type`, and entry 1 of `on` leads \
-           there: the item of a run that `pull_request_commented` starts is a pull request, not \
-           an issue",
+            "the stage `a` can ask for `link_sub_issue`, and entry 1 of `on` leads there: the \
+             item of a run that `pull_request_commented` starts is a pull request, not an issue",
         ],
     );
 }
@@ -1353,16 +1553,17 @@ fn a_wait_for_a_pull_request_that_the_event_rules_out_is_a_problem() {
 #[test_log::test]
 fn the_paths_of_an_entry_go_through_loops_and_out_of_them() {
     let text = "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        \
-         worker: w\n        prompt: p.md\n        result: r.json\n        next:\n          done:\n            \
-         do: [branch.push]\n    then: after\n  after:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
-         next:\n      done:\n        do: [comment]\non:\n  - event: workflow_run_completed\n    then: l\n";
+         worker: w\n        prompt: p.md\n        result: r.json\n        can:\n          \
+         create_pull_request: {}\n        next:\n          done: {}\n    then: after\n  after:\n    \
+         worker: w\n    prompt: p.md\n    result: r.json\n    can:\n      add_comment: {}\n    next:\n      \
+         done: {}\non:\n  - event: workflow_run_completed\n    then: l\n";
     assert_problems(
         text,
         &[
-            "the stage `x`'s outcome `done` does `branch.push`, and entry 1 of `on` leads there: \
-             a run that `workflow_run_completed` starts has no branch",
-            "the stage `after`'s outcome `done` does `comment`, and entry 1 of `on` leads there: \
-             a run that `workflow_run_completed` starts has no item",
+            "the stage `x` can ask for `create_pull_request`, and entry 1 of `on` leads there: a \
+             run that `workflow_run_completed` starts has no branch",
+            "the stage `after` can ask for `add_comment`, and entry 1 of `on` leads there: a run \
+             that `workflow_run_completed` starts has no item",
         ],
     );
 }
@@ -1386,9 +1587,10 @@ stages:
     prompt: p.md
     result: r.json
     colour: red
+    can:
+      add_comment: {}
     next:
       done:
-        do: [comment]
         then: b
   b:
     wait: checks
@@ -1405,11 +1607,11 @@ stages:
              `xhigh` or `max`",
             "entry 1 of `on` names the event `issue_labled`, which is not an event",
             "the stage `a` has the key `colour`: an agent stage's keys are `worker`, `prompt`, \
-             `result` and `next`",
+             `result`, `can` and `next`",
             "the stage `b`'s `deadline` is `soon`, not a duration such as `6h`",
             "a path leads from the stage `a` back to it, by `b` and `a`: only a loop repeats stages",
-            "the stage `a`'s outcome `done` does `comment`, and entry 2 of `on` leads there: a \
-             run that `cron_fired` starts has no item",
+            "the stage `a` can ask for `add_comment`, and entry 2 of `on` leads there: a run \
+             that `cron_fired` starts has no item",
             "the stage `b` waits for `checks`, and entry 2 of `on` leads there: a run that \
              `cron_fired` starts has no pull request",
         ],
@@ -1462,12 +1664,12 @@ fn a_worker_named_in_a_misshapen_reference_is_not_said_to_be_named_by_no_stage()
 fn a_loop_with_problems_of_its_own_still_leads_an_entry_on_to_its_then() {
     assert_problems(
         "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    stages: {}\n    then: after\n  after:\n    \
-         worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done:\n        do: [comment]\n\
-         on:\n  - event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: l\n",
+         worker: w\n    prompt: p.md\n    result: r.json\n    can:\n      add_comment: {}\n    next:\n      \
+         done: {}\non:\n  - event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: l\n",
         &[
             "the stage `l` has no `start`",
-            "the stage `after`'s outcome `done` does `comment`, and entry 1 of `on` leads there: \
-             a run that `cron_fired` starts has no item",
+            "the stage `after` can ask for `add_comment`, and entry 1 of `on` leads there: a run \
+             that `cron_fired` starts has no item",
         ],
     );
 }

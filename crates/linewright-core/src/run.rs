@@ -17,17 +17,18 @@ use crate::attachments;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
 use crate::domain::{Item, Number, label};
 use crate::engine::{
-    ActionError, Advance, After, At, FailReason, Happened, Position, RunState, advance,
+    Advance, After, At, FailReason, Happened, OutputFailed, Position, RunState, advance,
 };
 use crate::git::CommitId;
 use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
 use crate::input;
-use crate::pipeline::{Action, AgentStage, Files, Inner, Operation, Outcome, Stage, StageName};
+use crate::outputs::{self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName};
+use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results;
 use crate::runs::{
-    self, ActionKey, Journalled, Output, Ran, RunId, Runs, SessionReports, UnexpectedEnd, Visit,
-    WorkerSession,
+    self, End, Journalled, Output, OutputKey, Ran, RunId, Runs, SessionReports, UnexpectedEnd,
+    Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
@@ -37,7 +38,7 @@ use crate::session_env::{Given, SessionEnv};
 use crate::store::changes::ItemRead;
 use crate::store::json::{EventJson, ItemJson};
 use crate::store::operations::{
-    self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Unplanned, Write, WriteError, Written,
+    self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Write, WriteError, Written,
 };
 use crate::store::{self, Store};
 use crate::work_settings::{Partial, SessionSettings, SessionWork};
@@ -61,7 +62,7 @@ pub(crate) struct Shell {
     pub records_input: bool,
     /// In a trial, the settings of its configuration, over the workers'.
     pub configuration: Option<Partial>,
-    /// The one stage that each run does, after whose outcome's actions it
+    /// The one stage that each run does, after whose result's outputs it
     /// is done, if it does one.
     pub only: Option<OnlyStage>,
 }
@@ -109,7 +110,7 @@ pub(crate) enum Whence {
     /// At its start.
     Start,
     /// At the agent stage at this position, which it starts with, its
-    /// entry's actions left out: a trial's run of one stage.
+    /// entry left out: a trial's run of one stage.
     AtStage(Position),
     /// Where a restart left it in flight, as the record kept it.
     Restart(Restored),
@@ -172,7 +173,7 @@ pub(crate) struct KeptStage {
     pub visit: Visit,
     /// Its result, once accepted.
     pub result: Option<Value>,
-    /// Whether it was recorded as ended, the actions of its outcome all
+    /// Whether it was recorded as ended, the outputs of its result all
     /// done.
     pub ended: bool,
     /// What its turns cost, as far as the record keeps it.
@@ -182,10 +183,10 @@ pub(crate) struct KeptStage {
 /// How a working run is stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
-    /// `serve` stops: the run's session ends, once the action in progress
+    /// `serve` stops: the run's session ends, once the output in progress
     /// is done, and the run stays in flight, to go on at the next start.
     Exit,
-    /// A person stopped it: once the actions in progress are done, it is
+    /// A person stopped it: once the outputs in progress are made, it is
     /// cancelled.
     Cancel,
 }
@@ -316,11 +317,12 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         clone: None,
         clone_kept,
         taken,
-        filed: std::collections::BTreeMap::new(),
+        filed: Vec::new(),
         stops,
         journal: std::collections::BTreeMap::new(),
         kept_stage: stage,
         full_timeout: false,
+        resumed: false,
     };
     let driven = run.go(first).await;
     if let Err(error) = &driven {
@@ -360,36 +362,58 @@ struct Run<'a> {
     /// The head of the run's branch in the store when the run last pushed it
     /// or took it.
     taken: Option<CommitId>,
-    /// The issues filed by the action in progress, by their `id`.
-    filed: std::collections::BTreeMap<String, Number>,
+    /// The issues filed by the outputs of the result being made.
+    filed: Vec<Number>,
     stops: Stops,
-    /// The journal of the actions begun before a restart and not yet done
+    /// The journal of the writes begun before a restart and not yet made
     /// again since.
-    journal: std::collections::BTreeMap<ActionKey, Journalled>,
+    journal: std::collections::BTreeMap<WriteKey, Journalled>,
     /// For a run that a restart left in flight, the stage that it was at,
     /// until that stage is taken up again.
     kept_stage: Option<KeptStage>,
     /// Whether the next session's timeout counts from nothing.
     full_timeout: bool,
+    /// Whether a person resumed the run, so that the outputs that failed,
+    /// and those that need them, are made again.
+    resumed: bool,
 }
 
-/// How an agent stage, with the actions of its outcome, went.
+/// How an agent stage, with the outputs of its result, went.
 enum StageWent {
-    /// Its actions are done.
+    /// Its outputs are made.
     Done,
     Failed(FailReason, Option<LogTail>),
-    /// A stop ended its session, or came before the next of its actions.
+    /// A stop ended its session, or came before the next of its outputs.
     Stopped,
 }
 
-/// How a list of actions went.
-enum Acted {
+/// What the outputs of a result share as they are made.
+struct InMaking<'a> {
+    asked: &'a Asked,
+    visit: Visit,
+    repo: RepoFacts,
+    made: Made,
+    /// Whether each output of the result, by its index, succeeded.
+    succeeded: Vec<bool>,
+    attachments: Option<&'a attachments::Dir>,
+}
+
+/// How making one output went.
+enum One {
+    /// It ended, having made these issues and pull requests.
+    Ended(End, Vec<Output>),
+    /// The store refused it for a reason that the session can fix.
+    SendBack(Reason),
+}
+
+/// How making the outputs of a result went.
+enum Making {
+    /// Each was made, or skipped, making these issues and pull requests.
     Done(Vec<Output>),
-    /// The writes of the action of `operation`, and of those after it,
-    /// cannot be made as the result gives them, for these reasons, which go
-    /// back to the session.
+    /// The result cannot be made as it is, for these reasons, which go back
+    /// to the session: they are those of `output` where one was refused.
     SendBack {
-        operation: Operation,
+        output: Option<OutputName>,
         reasons: Vec<Reason>,
     },
     Failed(FailReason),
@@ -429,6 +453,7 @@ impl Run<'_> {
             First::Resumed => {
                 info!(run = %self.id(), at = ?self.state.at, "the run goes on where it failed");
                 self.take_up_again().await?;
+                self.resumed = true;
                 if !matches!(self.state.at, At::Acting(After::Outcome { .. })) {
                     self.kept_stage = None;
                 }
@@ -444,7 +469,7 @@ impl Run<'_> {
         };
         loop {
             let stop = match (&step, self.stops.now()) {
-                (Advance::Act { .. } | Advance::Work(_) | Advance::Wait { .. }, stop)
+                (Advance::Make { .. } | Advance::Work(_) | Advance::Wait { .. }, stop)
                 | (Advance::Done, stop @ Some(Stop::Cancel)) => stop,
                 (Advance::Done | Advance::Fail(_) | Advance::Cancelled | Advance::Discard, _) => {
                     None
@@ -454,36 +479,46 @@ impl Run<'_> {
                 return self.stopped(stop).await;
             }
             step = match step {
-                Advance::Act { after, actions } => {
+                Advance::Make { after } => {
                     self.state.at = At::Acting(after.clone());
                     let kept = match &after {
                         After::Entry => None,
                         After::Outcome { .. } => Some(self.kept_stage.take().context(
-                            "an outcome's actions are done apart from its stage only after a restart",
+                            "an outcome's outputs are made apart from its stage only after a restart",
                         )?),
                     };
                     if kept.as_ref().is_some_and(|kept| kept.ended) {
-                        step = self.next(Happened::ActionsDone)?;
+                        step = self.next(Happened::OutputsMade)?;
                         continue;
                     }
-                    let (result, visit) = match &kept {
-                        Some(kept) => {
-                            (kept.result.clone().unwrap_or(Value::Null), Some(kept.visit))
+                    let files = Arc::clone(&self.files);
+                    let making = match (&after, &kept) {
+                        (After::Outcome { position, .. }, Some(kept)) => {
+                            match agent(&files, &position.stage) {
+                                Some(stage) => {
+                                    let result = kept.result.clone().unwrap_or(Value::Null);
+                                    let attachments = self.attachments_of(&after).await?;
+                                    self.make_outputs(
+                                        stage.can(),
+                                        &result,
+                                        kept.visit,
+                                        attachments.as_ref(),
+                                    )
+                                    .await?
+                                }
+                                None => Making::Done(vec![]),
+                            }
                         }
-                        None => (Value::Null, None),
+                        _ => Making::Done(vec![]),
                     };
-                    let attachments = self.attachments_of(&after).await?;
-                    let acted = self
-                        .act(&actions, &result, visit, attachments.as_ref())
-                        .await?;
-                    match acted {
-                        Acted::Done(outputs) => {
-                            if let (After::Outcome { outcome, .. }, Some(visit)) = (&after, visit) {
+                    match making {
+                        Making::Done(outputs) => {
+                            if let (After::Outcome { outcome, .. }, Some(kept)) = (&after, &kept) {
                                 self.shell
                                     .runs
                                     .stage_ended(
                                         self.id(),
-                                        visit,
+                                        kept.visit,
                                         outcome.as_str(),
                                         &outputs,
                                         None,
@@ -491,34 +526,43 @@ impl Run<'_> {
                                     )
                                     .await?;
                             }
-                            self.next(Happened::ActionsDone)?
+                            self.next(Happened::OutputsMade)?
                         }
-                        Acted::Stopped => return self.stopped_now().await,
-                        Acted::SendBack { operation, reasons } => {
+                        Making::Stopped => return self.stopped_now().await,
+                        Making::SendBack { output, reasons } => {
                             let secret = reasons.iter().any(|reason| {
                                 matches!(
                                     reason,
                                     Reason::HeldCredential(_) | Reason::PushedSecret(_)
                                 )
                             });
-                            let reason = if secret {
-                                FailReason::SecretPushedOutsideAResult
-                            } else {
-                                FailReason::ActionFailed {
-                                    operation,
-                                    error: ActionError::Store(texts(&reasons).join("; ")),
+                            let reason = match output {
+                                _ if secret => FailReason::SecretPushedOutsideAResult,
+                                Some(output) => {
+                                    FailReason::OutputsFailed(crate::store::json::NonEmpty::new(
+                                        OutputFailed {
+                                            output,
+                                            error: OutputError::Store {
+                                                error: texts(&reasons).join("; "),
+                                            },
+                                        },
+                                        vec![],
+                                    ))
                                 }
+                                None => FailReason::Session(UnexpectedEnd::NotAccepted {
+                                    why: texts(&reasons).join("; "),
+                                }),
                             };
                             self.next(Happened::Failed(reason))?
                         }
-                        Acted::Failed(reason) => self.next(Happened::Failed(reason))?,
+                        Making::Failed(reason) => self.next(Happened::Failed(reason))?,
                     }
                 }
                 Advance::Work(position) => {
                     self.state.at = At::Working(position.clone());
                     match self.agent_stage(&position).await? {
                         StageWent::Done if self.only_at(&position.stage).is_some() => Advance::Done,
-                        StageWent::Done => self.next(Happened::ActionsDone)?,
+                        StageWent::Done => self.next(Happened::OutputsMade)?,
                         StageWent::Failed(reason, tail) => {
                             return self.fail(&reason, tail.as_ref()).await;
                         }
@@ -578,7 +622,7 @@ impl Run<'_> {
             }
             Stop::Cancel => match self.next(Happened::Stopped)? {
                 Advance::Cancelled => self.cancelled().await,
-                other @ (Advance::Act { .. }
+                other @ (Advance::Make { .. }
                 | Advance::Work(_)
                 | Advance::Wait { .. }
                 | Advance::Done
@@ -628,13 +672,13 @@ impl Run<'_> {
     }
 
     /// Takes up again, after a restart, the run's clone and the journal of
-    /// its actions.
+    /// its writes.
     async fn restart(&mut self) -> Result<()> {
         info!(run = %self.id(), at = ?self.state.at, "the run goes on where a restart left it");
         self.take_up_again().await
     }
 
-    /// Takes up again the run's clone and the journal of its actions.
+    /// Takes up again the run's clone and the journal of its writes.
     async fn take_up_again(&mut self) -> Result<()> {
         if let Some(name) = self.clone_kept.clone() {
             self.clone = session::Workspace::reopen(&self.shell.sessions, &name).await?;
@@ -647,8 +691,8 @@ impl Run<'_> {
     }
 
     /// Records that the run's wait, which came as `visit`, ended with
-    /// `outcome`, before any action of the outcome, so that a restart does
-    /// those left, and takes up the journal of its actions.
+    /// `outcome`, before any output of the result, so that a restart makes
+    /// those left, and takes up the journal of its writes.
     async fn wait_ended(&mut self, outcome: &Outcome, visit: Visit) -> Result<()> {
         info!(run = %self.id(), outcome = %outcome, "the run's wait ends");
         self.shell
@@ -658,12 +702,12 @@ impl Run<'_> {
         self.read_journal().await
     }
 
-    /// Takes up the journal of the actions begun and not yet done again.
+    /// Takes up the journal of the writes begun and not yet made again.
     async fn read_journal(&mut self) -> Result<()> {
         self.journal = self
             .shell
             .runs
-            .actions(self.id())
+            .writes(self.id())
             .await?
             .into_iter()
             .map(|journalled| (journalled.key, journalled))
@@ -672,7 +716,7 @@ impl Run<'_> {
     }
 
     /// The attachments directory of the session whose stage's outcome
-    /// `after` is, for its actions; none for an entry's.
+    /// `after` is, for its outputs; none for an entry's.
     async fn attachments_of(&self, after: &After) -> Result<Option<attachments::Dir>> {
         let After::Outcome { position, .. } = after else {
             return Ok(None);
@@ -712,9 +756,9 @@ impl Run<'_> {
         Ok(Driven::Failed)
     }
 
-    /// The agent stage at `position`, with the actions of its outcome: its
+    /// The agent stage at `position`, with the outputs of its result: its
     /// worker's session sent the stage's prompt, its result checked and sent
-    /// back as the contract says, and the actions done.
+    /// back as the contract says, and the outputs made.
     async fn agent_stage(&mut self, position: &Position) -> Result<StageWent> {
         let files = Arc::clone(&self.files);
         let stage = agent(&files, &position.stage)
@@ -725,7 +769,7 @@ impl Run<'_> {
         let kept_cost = self.kept_stage.as_ref().and_then(|kept| kept.cost.clone());
         let visit = match self.kept_stage.take().map(|kept| kept.visit) {
             Some(visit) => {
-                self.shell.runs.forget_actions(self.id(), visit).await?;
+                self.shell.runs.forget_writes(self.id(), visit).await?;
                 self.journal.clear();
                 visit
             }
@@ -864,7 +908,7 @@ impl Run<'_> {
 
     /// Records `result` as the accepted result of the stage of `visit`,
     /// with what its turns spent and the worker's session as it is, before
-    /// any action of its outcome, so that a restart does those left.
+    /// any output of its result, so that a restart makes those left.
     async fn accepted(&self, visit: Visit, result: &Value, records: &StageRecords) -> Result<()> {
         self.shell
             .runs
@@ -886,7 +930,7 @@ impl Run<'_> {
 
     /// The worker's session at the stage `at`: started, or gone on in where
     /// `earlier` holds it, until a result of the stage's contract is
-    /// accepted and its outcome's actions are done, or it fails.
+    /// accepted and its outputs are made, or it fails.
     async fn converse(
         &mut self,
         at: &StageAt<'_>,
@@ -970,7 +1014,6 @@ impl Run<'_> {
                     &prompts::Facts {
                         repo: &repo.repo,
                         default_branch: &repo.default_branch,
-                        merge_method: repo.merge_method,
                         attachments,
                     },
                     &item,
@@ -1009,48 +1052,54 @@ impl Run<'_> {
                         );
                     }
                     let result = turn.result.clone().unwrap_or(Value::Null);
-                    let step = match self.next(Happened::StageEnded(outcome.clone())) {
-                        Ok(Advance::Act { after, actions }) => (after, actions),
-                        Ok(other) => {
-                            break Err(infra(anyhow!(
-                                "an outcome is followed by its actions, not {other:?}"
-                            )));
-                        }
-                        Err(error) => break Ok(Conversed::Broken(error)),
-                    };
-                    let (after, actions) = step;
-                    if let Err(error) = self.accepted(visit, &result, records).await {
-                        break Ok(Conversed::Broken(error));
-                    }
-                    if self.stops.now().is_some() {
-                        break Ok(Conversed::Stopped);
-                    }
-                    self.state.at = At::Acting(after);
-                    let acting = spec.waits.deadline().paused();
-                    let acted = self
-                        .act(&actions, &result, Some(visit), Some(&attachments))
-                        .await;
-                    drop(acting);
-                    let acted = match acted {
-                        Ok(acted) => acted,
-                        Err(error) => break Ok(Conversed::Broken(error)),
-                    };
-                    self.state.at = At::Working(position.clone());
-                    match acted {
-                        Acted::Done(outputs) => {
-                            self.state.at = At::Acting(After::Outcome {
-                                position: position.clone(),
-                                outcome: outcome.clone(),
-                            });
-                            break Ok(Conversed::Done { outcome, outputs });
-                        }
-                        Acted::Failed(reason) => break Ok(Conversed::Failed(reason)),
-                        Acted::Stopped => break Ok(Conversed::Stopped),
-                        Acted::SendBack { reasons, .. } => {
-                            if let Err(error) = shell.runs.forget_actions(self.id(), visit).await {
+                    match outputs::check(&result, stage.can()) {
+                        Err(reasons) => texts(&reasons),
+                        Ok(_) => {
+                            let after = match self.next(Happened::StageEnded(outcome.clone())) {
+                                Ok(Advance::Make { after }) => after,
+                                Ok(other) => {
+                                    break Err(infra(anyhow!(
+                                        "an outcome is followed by its outputs, not {other:?}"
+                                    )));
+                                }
+                                Err(error) => break Ok(Conversed::Broken(error)),
+                            };
+                            if let Err(error) = self.accepted(visit, &result, records).await {
                                 break Ok(Conversed::Broken(error));
                             }
-                            texts(&reasons)
+                            if self.stops.now().is_some() {
+                                break Ok(Conversed::Stopped);
+                            }
+                            self.state.at = At::Acting(after);
+                            let making = spec.waits.deadline().paused();
+                            let made = self
+                                .make_outputs(stage.can(), &result, visit, Some(&attachments))
+                                .await;
+                            drop(making);
+                            let made = match made {
+                                Ok(made) => made,
+                                Err(error) => break Ok(Conversed::Broken(error)),
+                            };
+                            self.state.at = At::Working(position.clone());
+                            match made {
+                                Making::Done(outputs) => {
+                                    self.state.at = At::Acting(After::Outcome {
+                                        position: position.clone(),
+                                        outcome: outcome.clone(),
+                                    });
+                                    break Ok(Conversed::Done { outcome, outputs });
+                                }
+                                Making::Failed(reason) => break Ok(Conversed::Failed(reason)),
+                                Making::Stopped => break Ok(Conversed::Stopped),
+                                Making::SendBack { reasons, .. } => {
+                                    if let Err(error) =
+                                        shell.runs.forget_writes(self.id(), visit).await
+                                    {
+                                        break Ok(Conversed::Broken(error));
+                                    }
+                                    texts(&reasons)
+                                }
+                            }
                         }
                     }
                 }
@@ -1095,7 +1144,7 @@ impl Run<'_> {
     }
 
     /// What the run's writes work on.
-    async fn facts(&self, attachments: Option<&attachments::Dir>) -> Result<RunFacts> {
+    fn facts(&self, attachments: Option<&attachments::Dir>) -> RunFacts {
         let item = self.state.item.map(|n| {
             if self.state.pull == Some(n) {
                 Item::Pull(n)
@@ -1103,134 +1152,281 @@ impl Run<'_> {
                 Item::Issue(n)
             }
         });
-        let pull_threads = match self.state.pull {
-            Some(pull) => match self.store().item(pull).await? {
-                Some(ItemRead::Pull(read)) => {
-                    read.json.threads.iter().map(|t| t.id.clone()).collect()
-                }
-                _ => vec![],
-            },
-            None => vec![],
-        };
-        let feedback_from = if let EventJson::PullRequestCommented { actor }
-        | EventJson::PullRequestReviewSubmitted { actor } = &self.event
-        {
-            vec![actor.clone()]
-        } else {
-            vec![]
-        };
-        Ok(RunFacts {
+        RunFacts {
             item,
             pull: self.state.pull,
             branch: self.branch.clone(),
-            threads: pull_threads,
-            feedback_from,
             clone: self.clone.as_ref().map(|ws| ws.dir.clone()),
             taken: self.taken.clone(),
             attachments: attachments.cloned(),
             secrets: self.shell.sessions.secrets.clone(),
             filed: self.filed.clone(),
-        })
+        }
     }
 
     fn repo_facts(&self) -> RepoFacts {
         RepoFacts {
             categories: self.shell.repo.categories.clone(),
-            merge_method: self.shell.repo.merge_method,
+            default_branch: self.shell.repo.default_branch.clone(),
             required_label: self.shell.required_label.clone(),
-            pipeline_labels: self.files.pipeline().labels(),
         }
     }
 
-    /// Does `actions`, in order, from `result`, the result of the stage of
-    /// `visit`, or of no stage: each write journalled before it is made and
-    /// once it is done. Before any write, every action's writes are planned,
-    /// and the reasons they cannot be made go back to the session. Once
-    /// `serve` stops, no action starts.
-    async fn act(
+    /// Makes the outputs that `result`, the result of the stage of `visit`
+    /// whose agent `can` ask for them, asks for, in order: each write
+    /// journalled before it is made and once it is done, and each output's
+    /// end recorded. An output whose end the record keeps is not made
+    /// again, but for a run that a person resumed, which makes again those
+    /// that failed and those that need them. A failure stops no other
+    /// output, and fails the run after the last. Once `serve` stops, no
+    /// output starts.
+    async fn make_outputs(
         &mut self,
-        actions: &[Action],
+        can: &Can,
         result: &Value,
-        visit: Option<Visit>,
+        visit: Visit,
         attachments: Option<&attachments::Dir>,
-    ) -> Result<Acted> {
+    ) -> Result<Making> {
+        let asked = match outputs::check(result, can) {
+            Ok(asked) => asked,
+            Err(reasons) => {
+                return Ok(Making::SendBack {
+                    output: None,
+                    reasons,
+                });
+            }
+        };
+        let mut ends: std::collections::BTreeMap<u32, End> = self
+            .shell
+            .runs
+            .ends(self.id())
+            .await?
+            .into_iter()
+            .filter(|(key, _)| key.visit == visit)
+            .map(|(key, end)| (key.output, end))
+            .collect();
+        if std::mem::take(&mut self.resumed) {
+            let failed: std::collections::BTreeSet<usize> = ends
+                .iter()
+                .filter(|(_, end)| matches!(end, End::Failed { .. }))
+                .filter_map(|(output, _)| usize::try_from(*output).ok())
+                .collect();
+            let again: Vec<u32> = asked
+                .with_dependents(&failed)
+                .into_iter()
+                .filter_map(|index| u32::try_from(index).ok())
+                .collect();
+            self.shell.runs.clear_ends(self.id(), visit, &again).await?;
+            for output in &again {
+                ends.remove(output);
+            }
+        }
         self.filed.clear();
-        let repo = self.repo_facts();
-        let before = self.facts(attachments).await?;
-        let mut refused: Option<Operation> = None;
-        let mut found = Vec::new();
-        for action in actions {
-            if let Err(Unplanned::SendBack(reasons)) =
-                operations::plan(action, result, &before, &repo)
-            {
-                refused.get_or_insert(action.operation());
-                found.extend(reasons);
-            }
-        }
-        if let Some(operation) = refused {
-            return Ok(Acted::SendBack {
-                operation,
-                reasons: found,
-            });
-        }
+        let mut making = InMaking {
+            asked: &asked,
+            visit,
+            repo: self.repo_facts(),
+            made: Made::default(),
+            succeeded: vec![false; asked.requested().len()],
+            attachments,
+        };
         let mut outputs = Vec::new();
-        for (index, action) in actions.iter().enumerate() {
+        let mut failures = Vec::new();
+        for &index in asked.order() {
             if self.stops.now() == Some(Stop::Exit) {
-                return Ok(Acted::Stopped);
+                return Ok(Making::Stopped);
             }
-            let facts = self.facts(attachments).await?;
-            let writes = match operations::plan(action, result, &facts, &repo) {
-                Ok(writes) => writes,
-                Err(Unplanned::SendBack(reasons)) => {
-                    return Ok(Acted::SendBack {
-                        operation: action.operation(),
-                        reasons,
-                    });
-                }
-                Err(Unplanned::Lacks(crate::pipeline::WorksOn::Pull)) => {
-                    return Ok(Acted::Failed(FailReason::NoPull {
-                        name: action.operation().name().to_string(),
-                    }));
-                }
-                Err(unplanned) => {
-                    return Ok(Acted::Failed(FailReason::ActionFailed {
-                        operation: action.operation(),
-                        error: ActionError::Store(unplanned.to_string()),
-                    }));
-                }
+            let name = asked.requested()[index].output.name();
+            let settings = can
+                .get(name)
+                .with_context(|| format!("the stage cannot ask for `{name}`"))?;
+            let key = OutputKey {
+                run: self.id(),
+                visit,
+                output: u32::try_from(index)?,
             };
-            for (entry, write) in writes.iter().enumerate() {
-                let key = ActionKey {
-                    run: self.id(),
-                    visit,
-                    action: u32::try_from(index)?,
-                    entry: u32::try_from(entry)?,
-                };
-                match self.write(&key, write, attachments).await? {
-                    Ok(written) => outputs.extend(self.wrote(&written).await?),
-                    Err(WriteError::SendBack(reason)) => {
-                        return Ok(Acted::SendBack {
-                            operation: action.operation(),
-                            reasons: vec![reason],
+            let kept = ends.get(&key.output).cloned();
+            let end = match kept {
+                Some(End::Done { .. }) | None => {
+                    let fresh = kept.is_none();
+                    let begun = self
+                        .journal
+                        .keys()
+                        .any(|write| write.visit == visit && write.output == key.output);
+                    match self
+                        .make_one(&mut making, index, settings, fresh && !begun)
+                        .await?
+                    {
+                        One::Ended(end, written) => {
+                            outputs.extend(written);
+                            if fresh {
+                                self.shell.runs.output_ended(&key, &end).await?;
+                            }
+                            kept.unwrap_or(end)
+                        }
+                        One::SendBack(reason) => {
+                            return Ok(Making::SendBack {
+                                output: Some(name),
+                                reasons: vec![reason],
+                            });
+                        }
+                    }
+                }
+                Some(end) => end,
+            };
+            match end {
+                End::Done { warnings } => {
+                    making.succeeded[index] = true;
+                    for warning in warnings {
+                        warn!(run = %self.id(), output = %name, warning, "an output was made with a warning");
+                    }
+                }
+                End::Skipped { why } => {
+                    info!(run = %self.id(), output = %name, why, "an output was skipped");
+                }
+                End::Failed { error } => failures.push(OutputFailed {
+                    output: name,
+                    error,
+                }),
+            }
+        }
+        let no_pull = OutputError::Lacks { needs: Needs::Pull };
+        if let Some(failed) = failures.iter().find(|failed| failed.error == no_pull) {
+            return Ok(Making::Failed(FailReason::NoPull {
+                name: failed.output.name().to_string(),
+            }));
+        }
+        Ok(match crate::store::json::NonEmpty::from_vec(failures) {
+            Some(failures) => Making::Failed(FailReason::OutputsFailed(failures)),
+            None => Making::Done(outputs),
+        })
+    }
+
+    /// Makes the output at `index` of what `making` makes, with `settings`:
+    /// where it is `unchecked`, none of its writes having begun, first
+    /// checking that each output that it needs succeeded, that its items fit
+    /// its settings and that the repository has the labels it gives. Its
+    /// writes already made are taken from the journal.
+    async fn make_one(
+        &mut self,
+        making: &mut InMaking<'_>,
+        index: usize,
+        settings: &outputs::Settings,
+        unchecked: bool,
+    ) -> Result<One> {
+        let InMaking {
+            asked,
+            visit,
+            attachments,
+            ..
+        } = *making;
+        let requested = &asked.requested()[index];
+        let failed = |error| Ok(One::Ended(End::Failed { error }, vec![]));
+        if unchecked && let Some(error) = asked.unmet(index, &making.succeeded) {
+            return failed(error);
+        }
+        let facts = self.facts(attachments);
+        if unchecked {
+            let required = match outputs::requirements(requested, settings, &facts, &making.made) {
+                Ok(required) => required,
+                Err(error) => return failed(error),
+            };
+            for one in required {
+                let shown = match self.store().item(one.item).await {
+                    Ok(Some(ItemRead::Issue(issue))) => ItemShown {
+                        labels: issue.json.labels.clone(),
+                        title: issue.json.title.clone(),
+                        author: issue.json.author.clone(),
+                    },
+                    Ok(Some(ItemRead::Pull(pull))) => ItemShown {
+                        labels: pull.labels.clone(),
+                        title: pull.json.title.clone(),
+                        author: pull.json.author.clone(),
+                    },
+                    Ok(None) => {
+                        return failed(OutputError::Store {
+                            error: format!("there is no item {}", one.item),
                         });
                     }
-                    Err(WriteError::Retry(error) | WriteError::Fail(error)) => {
-                        return Ok(Acted::Failed(FailReason::ActionFailed {
-                            operation: action.operation(),
-                            error: ActionError::Store(self.redacted(&error)),
-                        }));
+                    Err(error) => {
+                        return failed(OutputError::Store {
+                            error: self.redacted(&error),
+                        });
                     }
+                };
+                if let Some(why) = one.fits(&shown) {
+                    return Ok(One::Ended(End::Skipped { why }, vec![]));
                 }
             }
         }
-        Ok(Acted::Done(outputs))
+        let writes = match outputs::plan(requested, settings, &facts, &making.repo, &making.made) {
+            Ok(writes) => writes,
+            Err(error) => return failed(error),
+        };
+        if unchecked {
+            match operations::lacking_label(self.store(), &writes).await {
+                Ok(None) => {}
+                Ok(Some(label)) => {
+                    return failed(OutputError::Store {
+                        error: format!("the repository has no label `{label}`"),
+                    });
+                }
+                Err(error) => {
+                    return failed(OutputError::Store {
+                        error: self.redacted(&error),
+                    });
+                }
+            }
+        }
+        let made = &mut making.made;
+        let mut warnings = Vec::new();
+        let mut written_items = Vec::new();
+        for (at, write) in writes.iter().enumerate() {
+            let key = WriteKey {
+                run: self.id(),
+                visit,
+                output: u32::try_from(index)?,
+                write: u32::try_from(at)?,
+            };
+            match self.write(&key, write, attachments).await? {
+                Ok(Written::Unchanged { head }) => {
+                    if matches!(write, Write::Push { .. }) {
+                        self.took(head).await?;
+                    }
+                    match outputs::nothing_to_push(settings) {
+                        Ok(warning) => warnings.extend(warning),
+                        Err(error) => return failed(error),
+                    }
+                    break;
+                }
+                Ok(Written::Filed {
+                    number,
+                    warnings: links,
+                    ..
+                }) => {
+                    self.filed.push(number);
+                    made.record_filed(requested, number);
+                    warnings.extend(links);
+                    written_items.push(Output::Issue(number.0));
+                }
+                Ok(written) => written_items.extend(self.wrote(&written).await?),
+                Err(WriteError::SendBack(reason)) => return Ok(One::SendBack(reason)),
+                Err(WriteError::Retry(error) | WriteError::Fail(error)) => {
+                    return failed(OutputError::Store {
+                        error: self.redacted(&error),
+                    });
+                }
+            }
+        }
+        Ok(One::Ended(End::Done { warnings }, written_items))
     }
 
     /// Makes `write`, journalled as `key`, retried once where a retry could
-    /// change what the store gave.
+    /// change what the store gave. A push that found nothing to push is
+    /// forgotten, so that it is made again where the output is.
     async fn write(
         &mut self,
-        key: &ActionKey,
+        key: &WriteKey,
         write: &Write,
         attachments: Option<&attachments::Dir>,
     ) -> Result<Result<Written, WriteError>> {
@@ -1249,8 +1445,8 @@ impl Run<'_> {
                     .context("reading a write begun, as the journal keeps it")?;
                 info!(
                     run = %self.id(),
-                    action = key.action,
-                    entry = key.entry,
+                    output = key.output,
+                    write = key.write,
                     "a write begun before a restart is looked up first"
                 );
                 (begun, begun_at, Doubt::Begun { at: begun_at })
@@ -1259,37 +1455,38 @@ impl Run<'_> {
                 let begun_at = self.now();
                 self.shell
                     .runs
-                    .action_begun(key, &serde_json::to_value(write)?, begun_at)
+                    .write_begun(key, &serde_json::to_value(write)?, begun_at)
                     .await?;
                 (write.clone(), begun_at, Doubt::Fresh)
             }
         };
         let write = &write;
-        let facts = self.facts(attachments).await?;
+        let facts = self.facts(attachments);
         let mut done = operations::execute(self.store(), write, &facts, doubt).await;
         if let Err(WriteError::Retry(error)) = &done {
             warn!(run = %self.id(), error = format!("{error:#}"), "a write failed; retrying once");
             done = operations::execute(self.store(), write, &facts, Doubt::Begun { at: begun_at })
                 .await;
         }
-        if let Ok(written) = &done {
-            self.shell
-                .runs
-                .action_done(key, &serde_json::to_value(written)?, self.now())
-                .await?;
+        match &done {
+            Ok(Written::Unchanged { .. }) => self.shell.runs.forget_write(key).await?,
+            Ok(written) => {
+                self.shell
+                    .runs
+                    .write_done(key, &serde_json::to_value(written)?, self.now())
+                    .await?;
+            }
+            Err(_) => {}
         }
         Ok(done)
     }
 
     /// Takes in what a write made: the run's pull request, which it then
-    /// holds, its branch's head, or an issue filed.
+    /// holds, or its branch's head.
     async fn wrote(&mut self, written: &Written) -> Result<Option<Output>> {
         Ok(match written {
             Written::Done => None,
-            Written::Filed { id, number } => {
-                self.filed.insert(id.clone(), *number);
-                Some(Output::Issue(number.0))
-            }
+            Written::Filed { number, .. } => Some(Output::Issue(number.0)),
             Written::Opened { pull } => {
                 self.state.pull = Some(*pull);
                 self.shell.runs.hold_pull(self.id(), *pull).await?;
@@ -1298,7 +1495,7 @@ impl Run<'_> {
                 }
                 Some(Output::PullRequest(pull.0))
             }
-            Written::Pushed { head } => {
+            Written::Pushed { head } | Written::Unchanged { head } => {
                 self.took(head.clone()).await?;
                 None
             }
@@ -1428,7 +1625,7 @@ enum Conversed {
         outputs: Vec<Output>,
     },
     Failed(FailReason),
-    /// `serve` stopped partway through the outcome's actions.
+    /// `serve` stopped partway through the result's outputs.
     Stopped,
     /// It stopped on an error of its own record or of the store, which
     /// leaves the run where it was.

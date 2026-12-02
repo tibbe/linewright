@@ -27,7 +27,7 @@ pub struct HeldRead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Openness {
     Open,
-    /// Closed or merged by the run's own actions.
+    /// Closed or merged by the run's own writes.
     ClosedByTheRun,
     /// Closed or merged otherwise.
     Closed,

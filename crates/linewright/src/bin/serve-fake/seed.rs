@@ -62,19 +62,19 @@ stages:
     worker: sketcher
     prompt: prompts/sketch.md
     result: results/sketch.schema.json
+    can:
+      add_comment: {}
     next:
       sketched:
-        do:
-          - comment
         then: split
   split:
     worker: splitter
     prompt: prompts/split.md
     result: results/split.schema.json
+    can:
+      create_issue: { max: 5 }
     next:
-      split:
-        do:
-          - workitem.create
+      split: {}
 ";
 
 const SKETCH_PROMPT: &str = "Sketch how to build the issue.\n\n{{facts}}\n\n{{item}}\n";
@@ -85,10 +85,9 @@ const SKETCH_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "sketched" },
-    "comment": { "description": "The sketch." }
+    "outcome": { "const": "sketched" }
   },
-  "required": ["outcome", "comment"]
+  "required": ["outcome"]
 }
 "#;
 
@@ -96,10 +95,9 @@ const SPLIT_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "split" },
-    "issues": { "description": "The pieces." }
+    "outcome": { "const": "split" }
   },
-  "required": ["outcome", "issues"]
+  "required": ["outcome"]
 }
 "#;
 
@@ -1627,7 +1625,10 @@ fn sketching() -> Vec<Step> {
     );
     steps.push(finished(&json!({
         "outcome": "sketched",
-        "comment": "Add the session's duration to its heading, beside when it started.",
+        "outputs": [{
+            "type": "add_comment",
+            "body": "Add the session's duration to its heading, beside when it started.",
+        }],
     })));
     steps
 }
@@ -1639,9 +1640,9 @@ fn splitting() -> Vec<Step> {
     );
     steps.push(finished(&json!({
         "outcome": "split",
-        "issues": [
-            {"id": "figure", "title": "Work out a session's duration", "body": "From its start to its end."},
-            {"id": "place", "title": "Show the duration in the heading", "body": "Beside the start.", "blocked_by": ["figure"]},
+        "outputs": [
+            {"type": "create_issue", "temporary_id": "lw_figure", "title": "Work out a session's duration", "body": "From its start to its end."},
+            {"type": "create_issue", "title": "Show the duration in the heading", "body": "Beside the start.", "blocked_by": "lw_figure"},
         ],
     })));
     steps

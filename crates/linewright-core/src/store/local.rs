@@ -29,6 +29,7 @@ use crate::domain::{
     pull_events,
 };
 use crate::git::{self, Merged};
+use crate::outputs::{FieldValue, IssueField};
 use crate::task::{IssueState, Task, TaskItem, TaskItemKind, TaskPull, TaskPullState};
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -94,6 +95,8 @@ struct State {
     pause: Option<Pause>,
     /// Each completed attempt of a workflow run, by its id.
     attempts: BTreeMap<AttemptId, CompletedAttempt>,
+    /// The names of the issue fields that the repository has.
+    issue_fields: BTreeSet<String>,
 }
 
 /// A write of Linewright's that [`LocalStore::pause_after`] can pause a
@@ -116,6 +119,10 @@ pub enum Write {
     },
     Comment {
         number: Number,
+    },
+    /// The filing of an issue titled `title`.
+    CreateIssue {
+        title: String,
     },
     OpenPull {
         head: String,
@@ -199,6 +206,8 @@ struct IssueRecord {
     issue: Issue,
     /// Its issue type, by name.
     issue_type: Option<String>,
+    /// The values of its issue fields, by name.
+    fields: BTreeMap<String, FieldValue>,
     blocked_by: Vec<Number>,
     sub_issues: Vec<Added>,
     /// Set while the issue is closed.
@@ -404,6 +413,7 @@ impl LocalStore {
                 after_labeling: None,
                 pause: None,
                 attempts: BTreeMap::new(),
+                issue_fields: BTreeSet::new(),
             }),
         })
     }
@@ -516,6 +526,7 @@ impl LocalStore {
                         .collect(),
                 },
                 issue_type: None,
+                fields: BTreeMap::new(),
                 blocked_by: vec![],
                 sub_issues: vec![],
                 closing: None,
@@ -536,6 +547,16 @@ impl LocalStore {
             Written::Pull(pull) => pull.comments.push(comment),
         }
         Ok(())
+    }
+
+    /// Gives the repository the issue field `name`.
+    pub fn define_issue_field(&self, name: &str) {
+        self.state().issue_fields.insert(name.to_string());
+    }
+
+    /// The values of the issue #`number`'s fields, by name.
+    pub fn issue_fields(&self, number: Number) -> Result<BTreeMap<String, FieldValue>> {
+        Ok(self.state().issue_mut(number)?.fields.clone())
     }
 
     /// `actor` adds issue #`child` to #`parent`'s sub-issues, which moves
@@ -1505,6 +1526,7 @@ impl State {
                             closed_by: vec![],
                         },
                         issue_type: item.issue_type.clone(),
+                        fields: BTreeMap::new(),
                         blocked_by: item.blocked_by.clone(),
                         sub_issues: items
                             .iter()
@@ -3007,7 +3029,10 @@ impl Store for LocalStore {
             state.linewright.clone()
         };
         let labels: Vec<&str> = issue.labels.iter().map(String::as_str).collect();
-        Ok(self.open_issue(linewright.as_str(), &issue.title, &issue.body, &labels))
+        let number = self.open_issue(linewright.as_str(), &issue.title, &issue.body, &labels);
+        self.paused(Write::CreateIssue { title: issue.title })
+            .await?;
+        Ok(number)
     }
 
     async fn edit_body(&self, number: Number, body: &str) -> Result<()> {
@@ -3027,6 +3052,47 @@ impl Store for LocalStore {
     async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()> {
         let now = self.now();
         self.state().issue_written(issue, now)?.issue_type = Some(issue_type.into());
+        Ok(())
+    }
+
+    async fn set_issue_fields(&self, issue: Number, fields: &[IssueField]) -> Result<()> {
+        let now = self.now();
+        let mut state = self.state();
+        if let Some(missing) = fields
+            .iter()
+            .find(|field| !state.issue_fields.contains(&field.name))
+        {
+            bail!("the repository has no issue field `{}`", missing.name);
+        }
+        let record = state.issue_written(issue, now)?;
+        for field in fields {
+            record
+                .fields
+                .insert(field.name.clone(), field.value.clone());
+        }
+        Ok(())
+    }
+
+    async fn edit_comment(&self, id: &str, body: &str) -> Result<()> {
+        let (number, index) = id
+            .strip_prefix("IC_")
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(number, index)| Some((number.parse().ok()?, index.parse::<usize>().ok()?)))
+            .with_context(|| format!("there is no comment `{id}`"))?;
+        let now = self.now();
+        let mut state = self.state();
+        let count = match state.item_mut(Number(number))? {
+            Written::Issue(record) => record.issue.comments.len(),
+            Written::Pull(pull) => pull.comments.len(),
+        };
+        if !(1..=count).contains(&index) {
+            bail!("there is no comment `{id}`");
+        }
+        let comments = match state.item_written(Number(number), now)? {
+            Written::Issue(record) => &mut record.issue.comments,
+            Written::Pull(pull) => &mut pull.comments,
+        };
+        comments[index - 1].body = body.to_string();
         Ok(())
     }
 

@@ -1,0 +1,1053 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "linewright:outputs",
+  "title": "What the agent gives for each output",
+  "description": "Under the name of each output, the shape of one entry of a result's `outputs`. Linewright builds a stage's list from the outputs of its `can`.",
+  "definitions": {
+    "output_id": {
+      "description": "A name of the session's choosing for this output, unique in the result. A later output names it in `depends-on`.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "depends-on": {
+      "description": "The `output_id` of an earlier output, or a list of them. This output is tried only where each of them succeeded.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      ]
+    },
+    "create_issue": {
+      "description": "Create GitHub issues for bug tracking, feature requests, or task management.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "create_issue"
+        },
+        "title": {
+          "description": "The title.",
+          "type": "string"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string"
+        },
+        "labels": {
+          "description": "Label names.",
+          "type": [
+            "array",
+            "string"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "description": "Issue fields to set on the new issue, each with a `name` and a `value`.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            }
+          }
+        },
+        "blocked_by": {
+          "description": "The issues that block the new issue: one reference or a list, each a number or a `temporary_id`.",
+          "oneOf": [
+            {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            }
+          ]
+        },
+        "temporary_id": {
+          "description": "A name of the session's choosing for the issue that this output files.",
+          "type": "string",
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "update_issue": {
+      "description": "Modify existing issue properties (title, body, state, labels, assignees, milestone) or upsert issue artifacts.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "update_issue"
+        },
+        "status": {
+          "description": "The new state.",
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "title": {
+          "description": "The title.",
+          "type": "string"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "operation": {
+          "description": "Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote.",
+          "type": "string",
+          "enum": [
+            "replace",
+            "append",
+            "prepend",
+            "replace-island"
+          ]
+        },
+        "labels": {
+          "description": "Label names.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignees": {
+          "description": "Logins.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "milestone": {
+          "description": "The milestone's number, or null for none.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "close_issue": {
+      "description": "Close issues with closing comment explaining resolution.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "close_issue"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "duplicate_of": {
+          "description": "The issue that this one duplicates.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "state_reason": {
+          "description": "Why the issue is closed.",
+          "enum": [
+            "completed",
+            "not_planned",
+            "duplicate"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "link_sub_issue": {
+      "description": "Create native GitHub parent-child relationships between issues.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "link_sub_issue"
+        },
+        "parent_issue_number": {
+          "description": "The parent: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "sub_issue_number": {
+          "description": "The sub-issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "parent_issue_number",
+        "sub_issue_number"
+      ],
+      "additionalProperties": false
+    },
+    "add_comment": {
+      "description": "Add comments to existing issues, pull requests, or discussions.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_comment"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string",
+          "maxLength": 524288
+        },
+        "item_number": {
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": "number"
+        },
+        "comment_id": {
+          "description": "The comment's ID, as the session was given it.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "hide_comment": {
+      "description": "Hide (minimize) comments on issues, pull requests, or discussions.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "hide_comment"
+        },
+        "comment_id": {
+          "description": "The comment's ID, as the session was given it.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "The reason.",
+          "type": "string",
+          "enum": [
+            "SPAM",
+            "ABUSE",
+            "OFF_TOPIC",
+            "OUTDATED",
+            "RESOLVED",
+            "LOW_QUALITY"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "comment_id"
+      ],
+      "additionalProperties": false
+    },
+    "add_labels": {
+      "description": "Add labels to issues or pull requests.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_labels"
+        },
+        "labels": {
+          "description": "Label names.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "maxLength": 50
+          }
+        },
+        "item_number": {
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^(\\d+|#?lw_[A-Za-z0-9_]{3,12})$"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "labels"
+      ],
+      "additionalProperties": false
+    },
+    "remove_labels": {
+      "description": "Remove labels from issues or pull requests.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "remove_labels"
+        },
+        "labels": {
+          "description": "Label names.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "maxLength": 50
+          }
+        },
+        "item_number": {
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ],
+          "pattern": "^(\\d+|#?lw_[A-Za-z0-9_]{3,12})$"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "labels"
+      ],
+      "additionalProperties": false
+    },
+    "assign_milestone": {
+      "description": "Assign issues to repository milestones for release planning.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "assign_milestone"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "milestone_number": {
+          "description": "The milestone's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "milestone_title": {
+          "description": "The milestone's title.",
+          "type": "string"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "issue_number"
+      ],
+      "additionalProperties": false
+    },
+    "assign_to_user": {
+      "description": "Assign users to issues or pull requests.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "assign_to_user"
+        },
+        "issue_number": {
+          "description": "The issue's or the pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "assignees": {
+          "description": "Logins.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignee": {
+          "description": "One login.",
+          "type": "string"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "issue_number"
+      ],
+      "additionalProperties": false
+    },
+    "unassign_from_user": {
+      "description": "Remove user assignments from issues or pull requests.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "unassign_from_user"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "assignees": {
+          "description": "Logins.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignee": {
+          "description": "One login.",
+          "type": "string"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "set_issue_type": {
+      "description": "Set or clear the type of an issue.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "set_issue_type"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "issue_type": {
+          "description": "One of the repository's issue types, or empty for none.",
+          "type": "string"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "issue_type"
+      ],
+      "additionalProperties": false
+    },
+    "set_issue_status": {
+      "description": "Set a native GitHub issue planning status, distinct from open/closed",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "set_issue_status"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "status": {
+          "description": "The new state.",
+          "type": [
+            "string",
+            "integer"
+          ],
+          "minLength": 1,
+          "maxLength": 256,
+          "minimum": 1
+        },
+        "duplicate_of": {
+          "description": "The issue that this one duplicates.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "set_issue_field": {
+      "description": "Set one custom issue field value.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "set_issue_field"
+        },
+        "issue_number": {
+          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "field_name": {
+          "description": "The field's name.",
+          "type": "string"
+        },
+        "field_node_id": {
+          "description": "The field's ID.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The field's value.",
+          "type": "string"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "create_pull_request": {
+      "description": "Create pull requests to propose code changes.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "create_pull_request"
+        },
+        "title": {
+          "description": "The title.",
+          "type": "string"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string"
+        },
+        "labels": {
+          "description": "Label names.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "push_to_pull_request_branch": {
+      "description": "Push commits to pull request branch for automated code changes.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "push_to_pull_request_branch"
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "update_pull_request": {
+      "description": "Modify existing pull request title, body, state, base branch, or draft status.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "update_pull_request"
+        },
+        "title": {
+          "description": "The title.",
+          "type": "string"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string",
+          "maxLength": 65536
+        },
+        "operation": {
+          "description": "Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote.",
+          "type": "string",
+          "enum": [
+            "replace",
+            "append",
+            "prepend",
+            "replace-island"
+          ]
+        },
+        "update_branch": {
+          "description": "Whether to bring the branch up to date with its base.",
+          "type": "boolean"
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "mark_pull_request_as_ready_for_review": {
+      "description": "Convert draft pull request to ready-for-review status.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "mark_pull_request_as_ready_for_review"
+        },
+        "reason": {
+          "description": "The reason.",
+          "type": "string",
+          "maxLength": 65536
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "close_pull_request": {
+      "description": "Close pull requests WITHOUT merging, with closing comment.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "close_pull_request"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string",
+          "maxLength": 65536
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "merge_pull_request": {
+      "description": "Merge pull requests only when configured policy gates pass.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "merge_pull_request"
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "merge_method": {
+          "description": "How to merge.",
+          "type": "string",
+          "enum": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "add_reviewer": {
+      "description": "Add reviewers (users or teams) to pull requests.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_reviewer"
+        },
+        "reviewers": {
+          "description": "Logins.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "team_reviewers": {
+          "description": "Team slugs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "create_pull_request_review_comment": {
+      "description": "Create review comments on specific lines of code in pull requests.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "create_pull_request_review_comment"
+        },
+        "path": {
+          "description": "The file.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line, or the last line of several.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string",
+          "maxLength": 524288
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "start_line": {
+          "description": "The first line, for a comment on several lines.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "side": {
+          "description": "The side of the diff.",
+          "type": "string",
+          "enum": [
+            "LEFT",
+            "RIGHT"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "path",
+        "line",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "submit_pull_request_review": {
+      "description": "Submit formal pull request review with status (APPROVE, REQUEST_CHANGES, COMMENT).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "submit_pull_request_review"
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string",
+          "maxLength": 524288
+        },
+        "event": {
+          "description": "What the review concludes.",
+          "type": "string",
+          "enum": [
+            "APPROVE",
+            "REQUEST_CHANGES",
+            "COMMENT"
+          ]
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "reply_to_pull_request_review_comment": {
+      "description": "Reply to existing review comments on pull requests to acknowledge feedback or answer questions.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "reply_to_pull_request_review_comment"
+        },
+        "comment_id": {
+          "description": "The comment's ID, as the session was given it.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "body": {
+          "description": "The text, in Markdown.",
+          "type": "string",
+          "maxLength": 524288
+        },
+        "pull_request_number": {
+          "description": "The pull request's number.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "comment_id",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "resolve_pull_request_review_thread": {
+      "description": "Mark pull request review threads as resolved after addressing feedback.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "resolve_pull_request_review_thread"
+        },
+        "thread_id": {
+          "description": "The thread's ID, as the session was given it.",
+          "type": "string"
+        },
+        "output_id": {
+          "$ref": "#/definitions/output_id"
+        },
+        "depends-on": {
+          "$ref": "#/definitions/depends-on"
+        }
+      },
+      "required": [
+        "type",
+        "thread_id"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

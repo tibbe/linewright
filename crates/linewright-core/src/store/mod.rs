@@ -608,10 +608,20 @@ pub trait Store: Send + Sync {
     /// Unassigns `people` from the issue, as Linewright.
     async fn unassign_people(&self, issue: Number, people: &[Login]) -> Result<()>;
     async fn comment(&self, number: Number, body: &str) -> Result<()>;
+    /// Puts `body` in place of the text of the comment whose ID is `id`, as
+    /// a session is given it.
+    async fn edit_comment(&self, id: &str, body: &str) -> Result<()>;
     async fn create_issue(&self, issue: NewIssue) -> Result<Number>;
     async fn edit_body(&self, number: Number, body: &str) -> Result<()>;
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()>;
     async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()>;
+    /// Gives `issue` each of `fields`, by its name; an error where the
+    /// repository has no field of a name.
+    async fn set_issue_fields(
+        &self,
+        issue: Number,
+        fields: &[crate::outputs::IssueField],
+    ) -> Result<()>;
     /// Adds issue #`child` to #`parent`'s sub-issues, leaving both issues'
     /// time of last update where it was. Does nothing where #`child` is
     /// already one of them.

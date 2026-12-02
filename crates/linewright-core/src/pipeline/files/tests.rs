@@ -13,20 +13,30 @@ fn pipeline_with_next(next: &str) -> String {
     )
 }
 
-/// `pipeline_with_next` of `done`, doing `actions`.
-fn pipeline_doing(actions: &str) -> String {
-    pipeline_with_next(&format!("      done:\n        do: [{actions}]\n"))
+/// The pipeline of `pipeline_with_next` of `done`, whose stage's agent can
+/// ask for `can`, given as a mapping's lines under `can:`, or for no
+/// output where it is empty.
+fn pipeline_asking(can: &str) -> String {
+    let can = if can.is_empty() {
+        String::new()
+    } else {
+        format!("    can:\n{can}")
+    };
+    format!(
+        "workers:\n  w: {{}}\non:\n  - event: issue_labeled\n    then: a\nstages:\n  a:\n    \
+         worker: w\n    prompt: p.md\n    result: r.json\n{can}    next:\n      done: {{}}\n"
+    )
 }
 
 /// A schema of one shape, whose outcome is `done`.
 const DONE: &str =
     r#"{"type": "object", "properties": {"outcome": {"const": "done"}}, "required": ["outcome"]}"#;
 
-/// The files `files`, by path, beside `pipeline_doing("")` with the
+/// The files `files`, by path, beside `pipeline_asking("")` with the
 /// prompt `p.md` and the schema `DONE` at `r.json`, where `files` gives
 /// none of them.
 fn with(files: &[(&str, &str)]) -> FilesRead {
-    let pipeline = pipeline_doing("");
+    let pipeline = pipeline_asking("");
     let mut read: BTreeMap<String, Vec<u8>> = [
         (PIPELINE_FILE, pipeline.as_str()),
         ("p.md", "Do {{item}}."),
@@ -259,7 +269,7 @@ fn a_reference_outside_linewright_or_to_no_file_or_to_no_json_has_that_problem()
              not hold",
         ),
     ] {
-        let pipeline = pipeline_doing("").replace("r.json", "results/r.json");
+        let pipeline = pipeline_asking("").replace("r.json", "results/r.json");
         let schema = refers(reference);
         let mut files = vec![
             (PIPELINE_FILE, pipeline.as_str()),
@@ -302,44 +312,74 @@ fn a_file_that_a_schema_refers_to_is_one_of_the_pipelines_files_and_has_its_own_
 }
 
 #[test_log::test]
-fn a_key_that_an_action_reads_given_with_a_keyword_of_its_definition_has_that_problem() {
-    let schema = r#"{"type": "object", "properties": {"outcome": {"enum": ["done", "more"]},
-        "comment": {"description": "What it found.", "type": "string", "pattern": "x",
-                    "maxLength": 9},
-        "issues": {"maxItems": 2}},
-        "required": ["outcome"]}"#;
-    let next = "      done:\n        do: [comment]\n      more:\n        do: [comment, \
-                workitem.create]\n";
+fn a_result_schema_that_gives_outputs_has_that_problem() {
+    let root = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "outputs": {"type": "array"}}, "required": ["outcome"]}"#;
+    let shapes = r#"{"oneOf": [{"type": "object", "properties": {"outcome": {"const": "done"},
+        "outputs": {"type": "array"}}, "required": ["outcome"]}]}"#;
 
-    assert_eq!(
-        schema_problems(schema, next),
-        [
-            "r.json: gives the key `comment`, which an action of the outcome `done` and `more` \
-             reads, its `pattern` and `type`: Linewright defines them, and a stage's schema does \
-             not repeat that definition"
-        ]
-    );
+    for schema in [root, shapes] {
+        assert_eq!(
+            schema_problems(schema, "      done: {}\n"),
+            ["r.json: has the key `outputs`: Linewright defines it from the stage's `can`"]
+        );
+    }
+}
+
+/// The contract of the stage `a`, whose agent can ask for `can`, and
+/// whose result schema is `schema`.
+fn contract_of(can: &str, schema: &str) -> Contract {
+    let read = with(&[(PIPELINE_FILE, &pipeline_asking(can)), ("r.json", schema)]);
+    let files = check(&read, None).unwrap();
+    files
+        .contract(&StageName::new("a").unwrap())
+        .unwrap()
+        .clone()
+}
+
+/// What the validator of `contract` says of `result`: each message, or
+/// none.
+fn messages(contract: &Contract, result: &Value) -> Vec<String> {
+    contract
+        .validator()
+        .iter_errors(result)
+        .map(|error| error.to_string())
+        .collect()
 }
 
 #[test_log::test]
-fn a_contract_holds_the_definition_of_each_key_read_and_a_stages_own_limits() {
-    let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
-        "issues": {"description": "The tickets.", "maxItems": 1}},
-        "required": ["outcome"]}"#;
-    let read = with(&[
-        (PIPELINE_FILE, &pipeline_doing("workitem.create")),
-        ("r.json", schema),
-    ]);
-    let files = check(&read, None).unwrap();
-    let contract = files.contract(&StageName::new("a").unwrap()).unwrap();
-    let issue = |id: &str| json!({"id": id, "title": "Do it", "body": ""});
+fn a_contract_holds_the_outputs_that_can_allows_and_no_others() {
+    let contract = contract_of(
+        "      add_comment: {}\n      create_issue: { max: 2 }\n",
+        DONE,
+    );
+    let comment = json!({"type": "add_comment", "body": "Done."});
+    let issue =
+        json!({"type": "create_issue", "title": "Do it", "body": "", "temporary_id": "lw_abc"});
 
-    let one = json!({"outcome": "done", "issues": [issue("a")]});
-    let two = json!({"outcome": "done", "issues": [issue("a"), issue("b")]});
-    let no_title = json!({"outcome": "done", "issues": [{"id": "a", "body": ""}]});
-    assert!(contract.validator().is_valid(&one));
-    assert!(!contract.validator().is_valid(&two));
-    assert!(!contract.validator().is_valid(&no_title));
+    for (result, valid) in [
+        (json!({"outcome": "done"}), true),
+        (json!({"outcome": "done", "outputs": []}), true),
+        (
+            json!({"outcome": "done", "outputs": [comment, issue]}),
+            true,
+        ),
+        (
+            json!({"outcome": "done", "outputs": [{"type": "add_comment"}]}),
+            false,
+        ),
+        (
+            json!({"outcome": "done", "outputs": [{"type": "add_labels", "labels": ["x"]}]}),
+            false,
+        ),
+        (
+            json!({"outcome": "done", "outputs": [{"type": "create_issue", "title": "A",
+                "body": "", "temporary_id": "x"}]}),
+            false,
+        ),
+    ] {
+        assert_eq!(contract.validator().is_valid(&result), valid, "{result}");
+    }
 
     let bundled = contract.harness_schema();
     let refs = references(bundled);
@@ -348,11 +388,81 @@ fn a_contract_holds_the_definition_of_each_key_read_and_a_stages_own_limits() {
         refs.iter().all(|reference| reference.starts_with('#')),
         "{refs:?}"
     );
-    assert_eq!(bundled["type"], json!("object"));
     let alone = jsonschema::draft7::new(bundled).unwrap();
-    for (result, valid) in [(&one, true), (&two, false), (&no_title, false)] {
-        assert_eq!(alone.is_valid(result), valid, "{result}");
-    }
+    assert!(alone.is_valid(&json!({"outcome": "done", "outputs": [comment]})));
+    assert!(!alone.is_valid(&json!({"outcome": "done", "outputs": [{"type": "add_comment"}]})));
+}
+
+#[test_log::test]
+fn a_stage_that_can_ask_for_no_output_has_no_outputs_in_its_contract() {
+    let contract = contract_of("", DONE);
+
+    assert_eq!(contract.harness_schema()["properties"].get("outputs"), None);
+}
+
+#[test_log::test]
+fn the_settings_that_limit_what_the_agent_gives_are_in_the_contract() {
+    let contract = contract_of(
+        "      add_labels:\n        allowed: [\"area/*\", bug]\n        blocked: [area/secret]\n        \
+         max-labels: 2\n        target: \"*\"\n      create_issue: { allowed-labels: [bug, feature] }\n      \
+         add_comment: { target: \"*\", allows-comment-ids: [IC_1] }\n",
+        DONE,
+    );
+    let labels = |labels: Value| {
+        json!({"outcome": "done", "outputs": [{"type": "add_labels", "labels": labels,
+            "item_number": 7}]})
+    };
+
+    assert_eq!(
+        messages(&contract, &labels(json!(["area/ui", "bug"]))),
+        Vec::<String>::new()
+    );
+    assert_ne!(
+        messages(&contract, &labels(json!(["feature"]))),
+        Vec::<String>::new()
+    );
+    assert_ne!(
+        messages(&contract, &labels(json!(["area/secret"]))),
+        Vec::<String>::new()
+    );
+    assert_ne!(
+        messages(&contract, &labels(json!(["bug", "area/a", "area/b"]))),
+        Vec::<String>::new()
+    );
+    assert_ne!(
+        messages(
+            &contract,
+            &json!({"outcome": "done", "outputs": [{"type": "add_labels", "labels": ["bug"]}]})
+        ),
+        Vec::<String>::new(),
+        "the number is required where `target` is \"*\""
+    );
+    let issue = |given: Value| {
+        json!({"outcome": "done", "outputs": [{"type": "create_issue", "title": "A", "body": "",
+            "labels": given}]})
+    };
+    assert!(contract.validator().is_valid(&issue(json!(["bug"]))));
+    assert!(contract.validator().is_valid(&issue(json!("feature"))));
+    assert!(!contract.validator().is_valid(&issue(json!(["wontfix"]))));
+    assert!(!contract.validator().is_valid(&issue(json!("wontfix"))));
+    let comment = |id: Value| {
+        json!({"outcome": "done", "outputs": [{"type": "add_comment", "body": "B",
+            "item_number": 1, "comment_id": id}]})
+    };
+    assert!(contract.validator().is_valid(&comment(json!("IC_1"))));
+    assert!(!contract.validator().is_valid(&comment(json!("IC_2"))));
+}
+
+#[test_log::test]
+fn a_comment_id_is_no_field_of_add_comment_unless_target_is_any_item() {
+    let contract = contract_of("      add_comment: { allows-comment-ids: [IC_1] }\n", DONE);
+
+    assert!(
+        !contract
+            .validator()
+            .is_valid(&json!({"outcome": "done", "outputs": [
+            {"type": "add_comment", "body": "B", "comment_id": "IC_1"}]}))
+    );
 }
 
 /// Each `$ref` in `schema`.
@@ -383,7 +493,8 @@ fn a_bundled_schema_of_shapes_holds_the_files_it_refers_to() {
     let read = with(&[
         (
             PIPELINE_FILE,
-            &pipeline_with_next("      done:\n        do: [comment]\n      stuck: {}\n"),
+            &pipeline_asking("      add_comment: {}\n")
+                .replace("      done: {}\n", "      done: {}\n      stuck: {}\n"),
         ),
         ("r.json", schema),
         ("common.json", common),
@@ -394,18 +505,20 @@ fn a_bundled_schema_of_shapes_holds_the_files_it_refers_to() {
 
     for (result, valid) in [
         (
-            json!({"outcome": "done", "summary": "Fine", "comment": "Done."}),
+            json!({"outcome": "done", "summary": "Fine",
+                "outputs": [{"type": "add_comment", "body": "Done."}]}),
             true,
         ),
         (
-            json!({"outcome": "done", "summary": "No", "comment": "Done."}),
+            json!({"outcome": "done", "summary": "No",
+                "outputs": [{"type": "add_comment", "body": "Done."}]}),
             false,
         ),
         (
-            json!({"outcome": "done", "summary": "Fine", "comment": " "}),
+            json!({"outcome": "done", "summary": "Fine", "outputs": [{"type": "add_comment"}]}),
             false,
         ),
-        (json!({"outcome": "stuck", "comment": " "}), true),
+        (json!({"outcome": "stuck", "outputs": []}), true),
         (json!({"outcome": "other"}), false),
     ] {
         assert_eq!(contract.validator().is_valid(&result), valid, "{result}");
@@ -447,7 +560,7 @@ fn a_prompt_with_another_placeholder_has_that_problem() {
 
 #[test_log::test]
 fn a_prompt_or_a_result_schema_that_is_not_a_file_under_linewright_has_that_problem() {
-    let pipeline = pipeline_doing("")
+    let pipeline = pipeline_asking("")
         .replace("p.md", "../p.md")
         .replace("r.json", "results/r.json");
 
@@ -476,7 +589,7 @@ fn a_file_that_nothing_names_and_is_not_hidden_has_that_problem() {
 
 #[test_log::test]
 fn the_pipeline_files_problems_come_first_then_each_other_files() {
-    let pipeline = pipeline_doing("").replace("w: {}", "w: {colour: blue}");
+    let pipeline = pipeline_asking("").replace("w: {}", "w: {colour: blue}");
 
     assert_problems(
         &with(&[
@@ -615,7 +728,7 @@ fn operator() -> SessionEnv {
 fn the_repositorys_variables_are_checked_against_the_operators_where_they_are_known() {
     let config = "session-pass-env: [A, B_C, B_*, B*, C]\nsession-env:\n  SET: 2\n  OWN: 3\n";
     let pipeline =
-        pipeline_doing("").replace("w: {}", "w: {session-pass-env: [D], session-env: {SET: x}}");
+        pipeline_asking("").replace("w: {}", "w: {session-pass-env: [D], session-env: {SET: x}}");
     let read = with(&[(PIPELINE_FILE, &pipeline), ("config.yaml", config)]);
 
     assert_eq!(
@@ -668,7 +781,7 @@ fn a_shape_in_another_file_resolves_its_own_refs_in_that_file() {
         "done": {"type": "object", "required": ["outcome"],
                  "properties": {"outcome": {"$ref": "#/definitions/outcome"}}}}"##;
     let read = with(&[
-        (PIPELINE_FILE, &pipeline_doing("comment")),
+        (PIPELINE_FILE, &pipeline_asking("      add_comment: {}\n")),
         ("r.json", schema),
         ("shapes.json", shapes),
     ]);
@@ -676,15 +789,13 @@ fn a_shape_in_another_file_resolves_its_own_refs_in_that_file() {
     let files = check(&read, None).unwrap();
 
     let contract = files.contract(&StageName::new("a").unwrap()).unwrap();
-    assert!(
-        contract
-            .validator()
-            .is_valid(&json!({"outcome": "done", "comment": "Done."}))
-    );
+    assert!(contract.validator().is_valid(
+        &json!({"outcome": "done", "outputs": [{"type": "add_comment", "body": "Done."}]})
+    ));
     assert!(
         !contract
             .validator()
-            .is_valid(&json!({"outcome": "done", "comment": " "}))
+            .is_valid(&json!({"outcome": "done", "outputs": [{"type": "add_comment"}]}))
     );
 }
 
@@ -698,7 +809,7 @@ fn a_ref_into_a_shape_still_leads_there_in_the_contract() {
     let read = with(&[
         (
             PIPELINE_FILE,
-            &pipeline_with_next("      done:\n        do: [comment]\n      more: {}\n"),
+            &pipeline_with_next("      done: {}\n      more: {}\n"),
         ),
         ("r.json", schema),
     ]);

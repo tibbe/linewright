@@ -32,6 +32,7 @@ use linewright_core::domain::{
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
+use linewright_core::outputs::IssueField;
 use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, WorkflowRunId,
 };
@@ -4030,6 +4031,53 @@ impl Store for GitHub {
             Method::PATCH,
             &self.repo_path(&format!("/issues/{}", issue.0)),
             Some(json!({"state": "closed", "state_reason": reason})),
+        )
+        .await
+    }
+
+    /// <https://docs.github.com/en/graphql/reference/mutations#updateissuecomment>
+    async fn edit_comment(&self, id: &str, body: &str) -> Result<()> {
+        let _: Value = self
+            .graphql(
+                "mutation($id: ID!, $body: String!) {
+                    updateIssueComment(input: {id: $id, body: $body}) { issueComment { id } }
+                }",
+                json!({"id": id, "body": body}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The organization's issue fields
+    /// (<https://docs.github.com/en/rest/orgs/issue-fields#list-issue-fields-for-an-organization>),
+    /// none for a repository of a person, then the issue's values
+    /// (<https://docs.github.com/en/rest/issues/issue-field-values#add-issue-field-values-to-an-issue>).
+    async fn set_issue_fields(&self, issue: Number, fields: &[IssueField]) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Field {
+            id: u64,
+            name: String,
+        }
+        let path = format!("/orgs/{}/issue-fields?per_page=100", self.owner);
+        let answer = self.answer_retried(Method::GET, &path, None).await?;
+        let known: Vec<Field> = if answer.status == StatusCode::NOT_FOUND {
+            vec![]
+        } else if answer.status.is_success() {
+            serde_json::from_str(&answer.body).with_context(|| format!("decoding GET {path}"))?
+        } else {
+            return Err(answer.refusal(format!("GET {path}")).into());
+        };
+        let mut values = Vec::new();
+        for field in fields {
+            let Some(found) = known.iter().find(|known| known.name == field.name) else {
+                bail!("the repository has no issue field `{}`", field.name);
+            };
+            values.push(json!({"field_id": found.id, "value": field.value}));
+        }
+        self.rest_ok(
+            Method::POST,
+            &self.repo_path(&format!("/issues/{}/issue-field-values", issue.0)),
+            Some(json!({"issue_field_values": values})),
         )
         .await
     }

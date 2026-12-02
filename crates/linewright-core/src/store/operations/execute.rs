@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow};
 
 use super::{
-    Doubt, FileIssue, Label, Missing, OpenPull, ParentOf, Reason, RunFacts, Write, WriteError,
-    Written,
+    Doubt, FileIssue, Label, Missing, OpenPull, Reason, RunFacts, Write, WriteError, Written,
 };
 use crate::attachments::{self, Resolved};
 use crate::domain::{IssueCloseReason, Number, PullState, Timestamp};
@@ -26,7 +25,16 @@ pub async fn execute(
 ) -> Result<Written, WriteError> {
     match write {
         Write::Comment { on, body } => comment(store, *on, body, run, doubt).await,
+        Write::EditComment { comment, body } => {
+            let body = uploaded(store, body, run).await?;
+            retried(store.edit_comment(comment, &body).await)?;
+            Ok(Written::Done)
+        }
         Write::FileIssue(issue) => file(store, issue, run, doubt).await,
+        Write::LinkSubIssue { parent, sub } => {
+            retried(store.add_sub_issue(*parent, *sub).await)?;
+            Ok(Written::Done)
+        }
         Write::CloseIssue { issue } => {
             let read = retried(store.item(*issue).await)?;
             let open = match read {
@@ -47,9 +55,10 @@ pub async fn execute(
             Ok(Written::Done)
         }
         Write::AddLabel { on, label } => {
-            if to_add(store, label).await? {
-                retried(store.add_label(*on, &label.name).await)?;
+            if !to_add(store, label).await? {
+                return Err(lacks_label(&label.name));
             }
+            retried(store.add_label(*on, &label.name).await)?;
             Ok(Written::Done)
         }
         Write::RemoveLabel { on, label } => {
@@ -67,7 +76,22 @@ pub async fn execute(
             }
             Ok(Written::Done)
         }
-        Write::Push { branch } => push(store, branch, run).await,
+        Write::Push { branch, base } => push(store, branch, base.as_deref(), run, doubt).await,
+        Write::PushToPull { pull } => {
+            let read = retried(store.pull(*pull).await)?;
+            if !matches!(read.state, PullState::Open { .. }) {
+                return Err(WriteError::Fail(anyhow!(
+                    "the pull request {pull} is not open"
+                )));
+            }
+            match push(store, &read.head_ref, None, run, doubt).await? {
+                Written::Pushed { .. } => Ok(Written::Done),
+                other @ (Written::Done
+                | Written::Filed { .. }
+                | Written::Opened { .. }
+                | Written::Unchanged { .. }) => Ok(other),
+            }
+        }
         Write::OpenPull(pull) => open(store, pull, run, doubt).await,
         Write::EditBody { pull, body } => {
             let body = uploaded(store, body, run).await?;
@@ -110,6 +134,44 @@ pub async fn execute(
     }
 }
 
+/// The first label that `writes` give and the repository lacks, of those
+/// that are not created where missing.
+///
+/// # Errors
+///
+/// Where the store cannot say whether it has a label.
+pub async fn lacking_label(store: &dyn Store, writes: &[Write]) -> anyhow::Result<Option<String>> {
+    for write in writes {
+        let labels: &[Label] = match write {
+            Write::AddLabel { label, .. } => std::slice::from_ref(label),
+            Write::FileIssue(issue) => &issue.labels,
+            Write::OpenPull(pull) => &pull.labels,
+            Write::Comment { .. }
+            | Write::EditComment { .. }
+            | Write::LinkSubIssue { .. }
+            | Write::CloseIssue { .. }
+            | Write::ClosePull { .. }
+            | Write::RemoveLabel { .. }
+            | Write::SetType { .. }
+            | Write::Assign { .. }
+            | Write::Push { .. }
+            | Write::PushToPull { .. }
+            | Write::EditBody { .. }
+            | Write::UpdateBranch { .. }
+            | Write::Ready { .. }
+            | Write::Merge { .. }
+            | Write::Reply { .. }
+            | Write::RequestReview { .. } => &[],
+        };
+        for label in labels {
+            if label.missing == Missing::Fail && !store.label_exists(&label.name).await? {
+                return Ok(Some(label.name.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// `result`, with a failure of the store as one that a retry could change.
 fn retried<T>(result: anyhow::Result<T>) -> Result<T, WriteError> {
     result.map_err(WriteError::Retry)
@@ -140,26 +202,33 @@ async fn ready(store: &dyn Store, pull: Number) -> Result<(), WriteError> {
     Ok(())
 }
 
-/// Whether `label` is to be added: where the repository lacks it, only if
-/// it is created then.
+/// Whether `label` can be added: where the repository lacks it, only if it
+/// is created then.
 async fn to_add(store: &dyn Store, label: &Label) -> Result<bool, WriteError> {
     match label.missing {
         Missing::Create => Ok(true),
-        Missing::LeaveOut => retried(store.label_exists(&label.name).await),
+        Missing::Fail => retried(store.label_exists(&label.name).await),
     }
 }
 
-/// The names of `labels` to add.
+/// The names of `labels`, each of which can be added.
+///
+/// # Errors
+///
+/// A failure where the repository lacks one that is not created.
 async fn labels_to_add(store: &dyn Store, labels: &[Label]) -> Result<Vec<String>, WriteError> {
     let mut names = vec![];
     for label in labels {
-        if to_add(store, label).await? {
-            names.push(label.name.clone());
-        } else {
-            tracing::info!(label = label.name, "left out a label the repository lacks");
+        if !to_add(store, label).await? {
+            return Err(lacks_label(&label.name));
         }
+        names.push(label.name.clone());
     }
     Ok(names)
+}
+
+fn lacks_label(name: &str) -> WriteError {
+    WriteError::Fail(anyhow!("the repository has no label `{name}`"))
 }
 
 /// The Markdown `text` of a write, with the references to attachments that
@@ -293,27 +362,6 @@ async fn file(
     run: &RunFacts,
     doubt: Doubt,
 ) -> Result<Written, WriteError> {
-    let filed = |id: &str| {
-        run.filed
-            .get(id)
-            .copied()
-            .ok_or_else(|| WriteError::Fail(anyhow!("the issue `{id}` of the list was not filed")))
-    };
-    let parent = match &issue.parent {
-        None => None,
-        Some(ParentOf::Item(number)) => Some(*number),
-        Some(ParentOf::Filed(id)) => Some(filed(id)?),
-    };
-    let blocked_by = issue
-        .blocked_by
-        .iter()
-        .map(|id| filed(id))
-        .collect::<Result<Vec<_>, _>>()?;
-    let blocks = issue
-        .blocks
-        .iter()
-        .map(|id| filed(id))
-        .collect::<Result<Vec<_>, _>>()?;
     let markdown = Markdown::of(&issue.body, run)?;
     let found = match doubt {
         Doubt::Fresh => None,
@@ -323,7 +371,7 @@ async fn file(
                 .await,
         )?
         .into_iter()
-        .find(|number| !run.filed.values().any(|earlier| earlier == number)),
+        .find(|number| !run.filed.contains(number)),
     };
     let number = match found {
         Some(number) => number,
@@ -341,18 +389,33 @@ async fn file(
             )?
         }
     };
-    if let Some(parent) = parent {
-        retried(store.add_sub_issue(parent, number).await)?;
+    if !issue.assignees.is_empty() {
+        let refused = retried(store.assign_people(number, &issue.assignees).await)?;
+        if !refused.is_empty() {
+            tracing::warn!(issue = number.0, ?refused, "the store refused assignees");
+        }
     }
-    for blocker in blocked_by {
-        retried(store.add_blocked_by(number, blocker).await)?;
+    if !issue.fields.is_empty() {
+        retried(store.set_issue_fields(number, &issue.fields).await)?;
     }
-    for blocked in blocks {
-        retried(store.add_blocked_by(blocked, number).await)?;
+    let mut warnings = Vec::new();
+    let links = issue
+        .blocked_by
+        .iter()
+        .map(|blocker| (number, *blocker))
+        .chain(issue.blocks.iter().map(|blocked| (*blocked, number)));
+    for (blocked, blocker) in links {
+        if let Err(error) = store.add_blocked_by(blocked, blocker).await {
+            let warning =
+                format!("{blocked} could not be marked as blocked by {blocker}: {error:#}");
+            tracing::warn!(warning, "a link of a new issue failed");
+            warnings.push(warning);
+        }
     }
     Ok(Written::Filed {
-        id: issue.id.clone(),
+        temporary_id: issue.temporary_id.clone(),
         number,
+        warnings,
     })
 }
 
@@ -392,6 +455,9 @@ async fn open(
     for label in labels_to_add(store, &opened.labels).await? {
         retried(store.add_label(pull, &label).await)?;
     }
+    if !opened.reviewers.is_empty() {
+        retried(store.request_review(pull, &opened.reviewers).await)?;
+    }
     if !opened.draft {
         ready(store, pull).await?;
     }
@@ -430,8 +496,17 @@ async fn reply(
 
 /// Pushes the head of the run's clone to `branch`, so that the store's
 /// branch is the run's, refused where it holds a secret or would remove a
-/// commit that someone else pushed since the run took the branch.
-async fn push(store: &dyn Store, branch: &str, run: &RunFacts) -> Result<Written, WriteError> {
+/// commit that someone else pushed since the run took the branch. Where
+/// `base` is given, there is nothing to push where the run's branch holds
+/// no commit that the store's `base` lacks; else, for a push not in
+/// `doubt`, where the store's branch is already the run's.
+async fn push(
+    store: &dyn Store,
+    branch: &str,
+    base: Option<&str>,
+    run: &RunFacts,
+    doubt: Doubt,
+) -> Result<Written, WriteError> {
     let clone = run
         .clone
         .as_deref()
@@ -440,8 +515,24 @@ async fn push(store: &dyn Store, branch: &str, run: &RunFacts) -> Result<Written
     retried(store.fetch(clone).await)?;
     let heads = retried(store.heads(&[branch.to_string()]).await)?;
     let theirs = heads.get(branch);
+    if let Some(base) = base {
+        let remote = format!("refs/remotes/origin/{base}");
+        let ahead = retried(
+            git::git(
+                clone,
+                &["rev-list", "--count", head.as_str(), "--not", &remote],
+            )
+            .await,
+        )?;
+        if ahead.trim() == "0" {
+            return Ok(Written::Unchanged { head });
+        }
+    }
     if theirs == Some(&head) {
-        return Ok(Written::Pushed { head });
+        return Ok(match (base, doubt) {
+            (None, Doubt::Fresh) => Written::Unchanged { head },
+            (Some(_), _) | (None, Doubt::Begun { .. }) => Written::Pushed { head },
+        });
     }
     let additions = retried(git::additions(clone, head.as_str(), &["--remotes"]).await)?;
     if let Some(held) = run.secrets.held(&additions) {

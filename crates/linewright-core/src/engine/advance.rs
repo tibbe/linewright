@@ -4,8 +4,7 @@ use std::num::NonZeroU32;
 
 use crate::domain::Timestamp;
 use crate::pipeline::{
-    Action, AgentStage, Follow, Inner, LoopStage, Outcome, Pipeline, Stage, StageName, Then,
-    WaitFor, WaitStage,
+    AgentStage, Inner, LoopStage, Outcome, Pipeline, Stage, StageName, Then, WaitFor, WaitStage,
 };
 use crate::runs::RunId;
 
@@ -20,8 +19,8 @@ pub enum Happened {
     Started,
     /// Its agent stage ended with a result of this outcome.
     StageEnded(Outcome),
-    /// The actions that it was doing are done.
-    ActionsDone,
+    /// The outputs that it was making are made.
+    OutputsMade,
     /// What its wait waited for happened, with this outcome.
     WaitEnded(Outcome),
     /// Its wait's deadline passed, with its pull request as the store shows
@@ -43,11 +42,11 @@ pub enum Happened {
 /// A run's next step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Advance {
-    /// Do `actions`, in order, which follow `after`, then report
-    /// [`Happened::ActionsDone`]. A resumed run does those not done.
-    Act {
+    /// Make the outputs of the result that `after` ended with, then
+    /// report [`Happened::OutputsMade`]. A restarted run makes those not
+    /// made, and a resumed run those that failed and those that need them.
+    Make {
         after: After,
-        actions: Vec<Action>,
     },
     /// Work at the agent stage.
     Work(Position),
@@ -91,7 +90,7 @@ pub fn advance(
             other @ (Happened::Started
             | Happened::Stopped
             | Happened::StageEnded(_)
-            | Happened::ActionsDone
+            | Happened::OutputsMade
             | Happened::WaitEnded(_)
             | Happened::DeadlinePassed(_)
             | Happened::Failed(_)
@@ -99,7 +98,7 @@ pub fn advance(
         };
     }
     match (happened, &run.at) {
-        (Happened::Started, At::Acting(After::Entry)) => walk.entry_actions(),
+        (Happened::Started, At::Acting(After::Entry)) => walk.entry_outputs(),
         (Happened::StageEnded(outcome), At::Working(position)) => {
             let Located::Agent(..) = walk.locate(&position.stage)? else {
                 return Err(walk.mismatch(format!("`{}` is no agent stage", position.stage)));
@@ -110,7 +109,7 @@ pub fn advance(
             walk.wait(position)?;
             walk.act_on(position.clone(), outcome)
         }
-        (Happened::ActionsDone, At::Acting(after)) => walk.after_actions(after),
+        (Happened::OutputsMade, At::Acting(after)) => walk.after_outputs(after),
         (Happened::DeadlinePassed(pull), At::Waiting { position, .. }) => {
             let wait = walk.wait(position)?;
             if let Some(outcome) = finished(wait.wait(), &pull) {
@@ -188,14 +187,14 @@ pub struct Kept {
     pub waiting: bool,
     /// When the run came to it.
     pub since: Timestamp,
-    /// The outcome whose actions follow it, once its result was accepted or
+    /// The outcome whose outputs follow it, once its result was accepted or
     /// its wait ended.
     pub outcome: Option<Outcome>,
 }
 
 /// Where the run `run` was when Linewright stopped, by `pipeline`, from
 /// `kept`, the last stage that it came to, `None` before its first: at its
-/// entry's actions before its first stage, at a stage's outcome's actions
+/// entry's outputs before its first stage, at a stage's outcome's outputs
 /// once the stage's result was accepted or its wait ended, at a wait until
 /// its deadline, counted from when the run came to it, and else working at
 /// its stage.
@@ -294,17 +293,16 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// A run at its start: no actions, before the stage of its entry.
-    fn entry_actions(&self) -> Result<Advance, Mismatch> {
+    /// A run at its start: no outputs, before the stage of its entry.
+    fn entry_outputs(&self) -> Result<Advance, Mismatch> {
         self.entry()?;
-        Ok(Advance::Act {
+        Ok(Advance::Make {
             after: After::Entry,
-            actions: Vec::new(),
         })
     }
 
     /// What follows `outcome` of the agent stage or the wait at `position`.
-    fn follow(&self, position: &Position, outcome: &Outcome) -> Result<&'a Follow, Mismatch> {
+    fn follow(&self, position: &Position, outcome: &Outcome) -> Result<&'a Then, Mismatch> {
         let next = match self.locate(&position.stage)? {
             Located::Agent(stage, _) => stage.next(),
             Located::Wait(stage, _) => stage.next(),
@@ -349,18 +347,17 @@ impl<'a> Walk<'a> {
     }
 
     fn act_on(&self, position: Position, outcome: Outcome) -> Result<Advance, Mismatch> {
-        let actions = self.follow(&position, &outcome)?.actions().to_vec();
-        Ok(Advance::Act {
+        self.follow(&position, &outcome)?;
+        Ok(Advance::Make {
             after: After::Outcome { position, outcome },
-            actions,
         })
     }
 
-    fn after_actions(&self, after: &After) -> Result<Advance, Mismatch> {
+    fn after_outputs(&self, after: &After) -> Result<Advance, Mismatch> {
         match after {
             After::Entry => self.then(None, &self.entry()?),
             After::Outcome { position, outcome } => {
-                let then = self.follow(position, outcome)?.then();
+                let then = self.follow(position, outcome)?;
                 let scope = self.scope(position)?.map(|found| (found, position.round));
                 self.then(scope, then)
             }
@@ -425,11 +422,11 @@ impl<'a> Walk<'a> {
     }
 
     /// A run in flight, gone on with after a restart where it was: its
-    /// actions done again, which does those not done, its agent stage
+    /// outputs made again, which makes those not made, its agent stage
     /// worked again, and its wait waited out to the same deadline.
     fn restart(&self) -> Result<Advance, Mismatch> {
         match &self.run.at {
-            At::Acting(After::Entry) => self.entry_actions(),
+            At::Acting(After::Entry) => self.entry_outputs(),
             At::Acting(After::Outcome { position, outcome }) => {
                 self.act_on(position.clone(), outcome.clone())
             }
@@ -449,7 +446,7 @@ impl<'a> Walk<'a> {
     fn resume(&self) -> Result<Advance, Mismatch> {
         let again = |position: &Position| Position::first(position.stage.clone());
         match &self.run.at {
-            At::Acting(After::Entry) => self.entry_actions(),
+            At::Acting(After::Entry) => self.entry_outputs(),
             At::Acting(After::Outcome { position, outcome }) => {
                 self.act_on(again(position), outcome.clone())
             }

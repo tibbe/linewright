@@ -1,0 +1,601 @@
+//! The outputs that a result asks for, read from its `outputs` and checked
+//! for what only Linewright checks, before any of them is made.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+use super::names::OutputName;
+use super::plan::OutputError;
+use super::settings::Can;
+use crate::domain::Number;
+use crate::store::operations::Reason;
+
+/// A name that an output of a result gives itself, unique in the result.
+pub type OutputId = String;
+
+/// A name that a `create_issue` gives the issue it files, `lw_` and 3 to 8
+/// letters or digits.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct TemporaryId(String);
+
+impl TemporaryId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The id that `text` names: `lw_ID`, with or without a leading `#`,
+    /// where ID is 3 to 8 letters or digits.
+    pub fn named(text: &str) -> Option<TemporaryId> {
+        let id = text.strip_prefix('#').unwrap_or(text);
+        let rest = id.strip_prefix("lw_")?;
+        ((3..=8).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_alphanumeric()))
+            .then(|| TemporaryId(id.to_string()))
+    }
+}
+
+impl<'de> Deserialize<'de> for TemporaryId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<TemporaryId, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        TemporaryId::named(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "`{text}` is not `lw_` and 3 to 8 letters or digits"
+            ))
+        })
+    }
+}
+
+impl fmt::Display for TemporaryId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// An issue or a pull request as an output names it: its number, or the
+/// `temporary_id` of an issue that an output of the result files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemRef {
+    Number(Number),
+    Temporary(TemporaryId),
+}
+
+impl<'de> Deserialize<'de> for ItemRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ItemRef, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        item_ref(&value).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "{value} is neither an item's whole number nor a `temporary_id`"
+            ))
+        })
+    }
+}
+
+fn item_ref(value: &Value) -> Option<ItemRef> {
+    match value {
+        Value::Number(number) => number
+            .as_u64()
+            .filter(|n| *n > 0)
+            .map(|n| ItemRef::Number(Number(n))),
+        Value::String(text) => {
+            let digits = text.strip_prefix('#').unwrap_or(text);
+            match digits.parse::<u64>() {
+                Ok(n) if n > 0 => Some(ItemRef::Number(Number(n))),
+                _ => TemporaryId::named(text).map(ItemRef::Temporary),
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// An item's number, given as a number or as its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemNumber(pub Number);
+
+impl<'de> Deserialize<'de> for ItemNumber {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ItemNumber, D::Error> {
+        match ItemRef::deserialize(deserializer)? {
+            ItemRef::Number(number) => Ok(ItemNumber(number)),
+            ItemRef::Temporary(id) => Err(serde::de::Error::custom(format!(
+                "`{id}` is not an item's number"
+            ))),
+        }
+    }
+}
+
+/// One value or a list of them.
+fn one_or_many<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany<T> {
+        Many(Vec<T>),
+        One(T),
+    }
+    Ok(match Option::<OneOrMany<T>>::deserialize(deserializer)? {
+        None => vec![],
+        Some(OneOrMany::Many(many)) => many,
+        Some(OneOrMany::One(one)) => vec![one],
+    })
+}
+
+/// An output that a result asks for.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Requested {
+    #[serde(default)]
+    pub output_id: Option<OutputId>,
+    #[serde(default, rename = "depends-on", deserialize_with = "one_or_many")]
+    pub depends_on: Vec<OutputId>,
+    #[serde(flatten)]
+    pub output: Output,
+}
+
+/// An output with the fields that the agent gives it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Output {
+    CreateIssue(CreateIssue),
+    LinkSubIssue(LinkSubIssue),
+    AddComment(AddComment),
+    AddLabels(Labels),
+    RemoveLabels(Labels),
+    CreatePullRequest(CreatePullRequest),
+    PushToPullRequestBranch(PushToPullRequestBranch),
+    MarkPullRequestAsReadyForReview(MarkReady),
+}
+
+impl Output {
+    pub fn name(&self) -> OutputName {
+        match self {
+            Output::CreateIssue(_) => OutputName::CreateIssue,
+            Output::LinkSubIssue(_) => OutputName::LinkSubIssue,
+            Output::AddComment(_) => OutputName::AddComment,
+            Output::AddLabels(_) => OutputName::AddLabels,
+            Output::RemoveLabels(_) => OutputName::RemoveLabels,
+            Output::CreatePullRequest(_) => OutputName::CreatePullRequest,
+            Output::PushToPullRequestBranch(_) => OutputName::PushToPullRequestBranch,
+            Output::MarkPullRequestAsReadyForReview(_) => {
+                OutputName::MarkPullRequestAsReadyForReview
+            }
+        }
+    }
+
+    /// The `temporary_id` that it gives the issue it files.
+    pub fn temporary_id(&self) -> Option<&TemporaryId> {
+        match self {
+            Output::CreateIssue(issue) => issue.temporary_id.as_ref(),
+            Output::LinkSubIssue(_)
+            | Output::AddComment(_)
+            | Output::AddLabels(_)
+            | Output::RemoveLabels(_)
+            | Output::CreatePullRequest(_)
+            | Output::PushToPullRequestBranch(_)
+            | Output::MarkPullRequestAsReadyForReview(_) => None,
+        }
+    }
+
+    /// The `temporary_id`s of the issues that must be filed before it is
+    /// made: those of the items that it writes to, and those that its
+    /// texts name as `#ID`; none for a `create_issue`, which is filed where
+    /// it is, an issue of the result that it names being linked to it
+    /// later.
+    pub fn waits_for(&self) -> Vec<TemporaryId> {
+        let (refs, texts): (Vec<&ItemRef>, Vec<&str>) = match self {
+            Output::CreateIssue(_) | Output::PushToPullRequestBranch(_) => (vec![], vec![]),
+            Output::LinkSubIssue(link) => (
+                vec![&link.parent_issue_number, &link.sub_issue_number],
+                vec![],
+            ),
+            Output::AddLabels(labels) | Output::RemoveLabels(labels) => {
+                (labels.item_number.iter().collect(), vec![])
+            }
+            Output::AddComment(comment) => (vec![], vec![comment.body.as_str()]),
+            Output::CreatePullRequest(pull) => (vec![], vec![pull.body.as_str()]),
+            Output::MarkPullRequestAsReadyForReview(ready) => (vec![], vec![ready.reason.as_str()]),
+        };
+        let mut ids: Vec<TemporaryId> = refs
+            .into_iter()
+            .filter_map(|item| match item {
+                ItemRef::Temporary(id) => Some(id.clone()),
+                ItemRef::Number(_) => None,
+            })
+            .collect();
+        for text in texts {
+            for id in mentions(text) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// The `temporary_id`s that it names.
+    pub fn names(&self) -> Vec<TemporaryId> {
+        let mut ids = self.waits_for();
+        if let Output::CreateIssue(issue) = self {
+            let blockers = issue.blocked_by.iter().filter_map(|blocker| match blocker {
+                ItemRef::Temporary(id) => Some(id.clone()),
+                ItemRef::Number(_) => None,
+            });
+            for id in blockers.chain(mentions(&issue.body)) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+}
+
+/// The `temporary_id`s that `text` names as `#ID`, in order.
+fn mentions(text: &str) -> Vec<TemporaryId> {
+    let mut found = Vec::new();
+    for (_, id) in mentioned(text) {
+        if !found.contains(&id) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+/// Each `#ID` of a `temporary_id` in `text`, with where its `#` is: one
+/// that neither a letter or digit comes before nor a letter, digit or `_`
+/// after.
+fn mentioned(text: &str) -> Vec<(usize, TemporaryId)> {
+    text.match_indices("#lw_")
+        .filter_map(|(at, _)| {
+            let word: String = text[at + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            let boundary = !text[..at].ends_with(|c: char| c.is_ascii_alphanumeric());
+            TemporaryId::named(&word)
+                .filter(|_| boundary)
+                .map(|id| (at, id))
+        })
+        .collect()
+}
+
+/// `text` with each `#ID` of a `temporary_id` that `filed` has as the
+/// issue's number.
+pub(super) fn with_numbers(text: &str, filed: &BTreeMap<TemporaryId, Number>) -> String {
+    let mut written = String::new();
+    let mut from = 0;
+    for (at, id) in mentioned(text) {
+        if let Some(number) = filed.get(&id) {
+            written.push_str(&text[from..at]);
+            written.push_str(&number.to_string());
+            from = at + 1 + id.as_str().len();
+        }
+    }
+    written.push_str(&text[from..]);
+    written
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CreateIssue {
+    pub title: String,
+    pub body: String,
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub fields: Vec<IssueField>,
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub blocked_by: Vec<ItemRef>,
+    #[serde(default)]
+    pub temporary_id: Option<TemporaryId>,
+}
+
+/// A field of an issue, by its name, with the value to give it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueField {
+    pub name: String,
+    pub value: FieldValue,
+}
+
+/// A field's value: a text, or a number as JSON gives it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FieldValue {
+    Number(serde_json::Number),
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LinkSubIssue {
+    pub parent_issue_number: ItemRef,
+    pub sub_issue_number: ItemRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AddComment {
+    pub body: String,
+    #[serde(default)]
+    pub item_number: Option<ItemNumber>,
+    #[serde(default)]
+    pub comment_id: Option<CommentRef>,
+}
+
+/// A comment's ID, as the session was given it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentRef(pub String);
+
+impl<'de> Deserialize<'de> for CommentRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<CommentRef, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::String(text) => Ok(CommentRef(text)),
+            Value::Number(number) if number.as_u64().is_some() => {
+                Ok(CommentRef(number.to_string()))
+            }
+            other @ (Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_)) => Err(serde::de::Error::custom(format!(
+                "{other} is not a comment's ID"
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Labels {
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub item_number: Option<ItemRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CreatePullRequest {
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PushToPullRequestBranch {
+    #[serde(default)]
+    pub pull_request_number: Option<ItemNumber>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MarkReady {
+    pub reason: String,
+    #[serde(default)]
+    pub pull_request_number: Option<ItemNumber>,
+}
+
+/// The outputs that a result asks for, checked: each `output_id` and
+/// `temporary_id` unique, each `depends-on` naming an earlier output, each
+/// `temporary_id` named that of a `create_issue`, and each output within
+/// its `max`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    requested: Vec<Requested>,
+    order: Vec<usize>,
+}
+
+impl Asked {
+    /// The outputs, in the order of the result.
+    pub fn requested(&self) -> &[Requested] {
+        &self.requested
+    }
+
+    /// The indices of the outputs in the order to make them: that of the
+    /// result, but for an output that waits for the `temporary_id` of a
+    /// later `create_issue`, which comes after it, and those that depend on
+    /// such an output.
+    pub fn order(&self) -> &[usize] {
+        &self.order
+    }
+
+    /// The indices of the outputs that need the output at `index` to have
+    /// succeeded: those that name it in `depends-on`, and those that wait
+    /// for the `temporary_id` that it gives.
+    pub fn dependents(&self, index: usize) -> Vec<usize> {
+        let at = &self.requested[index];
+        (0..self.requested.len())
+            .filter(|&other| {
+                let other = &self.requested[other];
+                at.output_id
+                    .as_ref()
+                    .is_some_and(|id| other.depends_on.contains(id))
+                    || at
+                        .output
+                        .temporary_id()
+                        .is_some_and(|id| other.output.waits_for().contains(id))
+            })
+            .collect()
+    }
+
+    /// The indices of the outputs that the output at `index` needs to have
+    /// succeeded, by `depends-on` or by a `temporary_id` that it waits for.
+    pub fn prerequisites(&self, index: usize) -> Vec<usize> {
+        (0..self.requested.len())
+            .filter(|&other| self.dependents(other).contains(&index))
+            .collect()
+    }
+
+    /// Why the output at `index` fails without a try, where `succeeded`
+    /// says which outputs succeeded: the first output that it needs that
+    /// did not, by its `output_id`, or else by the `temporary_id` that it
+    /// waits for. `None` where each succeeded.
+    pub fn unmet(&self, index: usize, succeeded: &[bool]) -> Option<OutputError> {
+        let at = &self.requested[index];
+        let failed = |other: &Requested| {
+            self.requested
+                .iter()
+                .position(|one| std::ptr::eq(one, other))
+                .is_some_and(|other| !succeeded[other])
+        };
+        for id in &at.depends_on {
+            if let Some(other) = self
+                .requested
+                .iter()
+                .find(|one| one.output_id.as_ref() == Some(id))
+                && failed(other)
+            {
+                return Some(OutputError::DidNotSucceed { id: id.clone() });
+            }
+        }
+        for id in at.output.waits_for() {
+            if let Some(other) = self
+                .requested
+                .iter()
+                .find(|one| one.output.temporary_id() == Some(&id))
+                && failed(other)
+            {
+                return Some(OutputError::NotFiled { id });
+            }
+        }
+        None
+    }
+
+    /// Each output that the outputs at `failed` lead to through what needs
+    /// them, those included, in the order of the result.
+    pub fn with_dependents(&self, failed: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut reached = failed.clone();
+        let mut queue: Vec<usize> = failed.iter().copied().collect();
+        while let Some(index) = queue.pop() {
+            for next in self.dependents(index) {
+                if reached.insert(next) {
+                    queue.push(next);
+                }
+            }
+        }
+        reached
+    }
+}
+
+/// The outputs that `result`, which matched its stage's schema, asks for
+/// from those of `can`.
+///
+/// # Errors
+///
+/// Every reason that they fail what only Linewright checks, in the order
+/// of the result.
+pub fn check(result: &Value, can: &Can) -> Result<Asked, Vec<Reason>> {
+    let entries = match result.get("outputs") {
+        None => &[][..],
+        Some(Value::Array(entries)) => entries.as_slice(),
+        Some(other) => {
+            return Err(vec![Reason::Unreadable(format!(
+                "`outputs` is {other}, not a list"
+            ))]);
+        }
+    };
+    let mut reasons = Vec::new();
+    let mut requested = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        match Requested::deserialize(entry) {
+            Ok(read) => requested.push(read),
+            Err(error) => reasons.push(Reason::Unreadable(format!("`outputs[{index}]`: {error}"))),
+        }
+    }
+    if !reasons.is_empty() {
+        return Err(reasons);
+    }
+    let mut counts: BTreeMap<OutputName, u32> = BTreeMap::new();
+    for one in &requested {
+        *counts.entry(one.output.name()).or_default() += 1;
+    }
+    for settings in can.iter() {
+        let count = counts.get(&settings.output()).copied().unwrap_or_default();
+        if count > settings.max() {
+            reasons.push(Reason::TooManyOutputs {
+                output: settings.output().name().to_string(),
+                count,
+                max: settings.max(),
+            });
+        }
+    }
+    for (name, count) in &counts {
+        if can.get(*name).is_none() {
+            reasons.push(Reason::Unreadable(format!(
+                "it asks for {count} `{name}` outputs, which the stage cannot ask for"
+            )));
+        }
+    }
+    duplicates(
+        "output_id",
+        requested.iter().filter_map(|one| one.output_id.clone()),
+        &mut reasons,
+    );
+    duplicates(
+        "temporary_id",
+        requested
+            .iter()
+            .filter_map(|one| one.output.temporary_id().map(|id| id.as_str().to_string())),
+        &mut reasons,
+    );
+    let mut earlier: BTreeSet<&str> = BTreeSet::new();
+    for one in &requested {
+        for id in &one.depends_on {
+            if !earlier.contains(id.as_str()) {
+                reasons.push(Reason::UnknownDependency { id: id.clone() });
+            }
+        }
+        earlier.extend(one.output_id.as_deref());
+    }
+    let filed: BTreeSet<&TemporaryId> = requested
+        .iter()
+        .filter_map(|one| one.output.temporary_id())
+        .collect();
+    for one in &requested {
+        for id in one.output.names() {
+            if !filed.contains(&id) {
+                reasons.push(Reason::UnknownId {
+                    id: id.as_str().to_string(),
+                });
+            }
+        }
+    }
+    if !reasons.is_empty() {
+        return Err(reasons);
+    }
+    let mut asked = Asked {
+        requested,
+        order: vec![],
+    };
+    asked.order = order(&asked);
+    Ok(asked)
+}
+
+/// A reason for each value of `key` that two outputs share, once each.
+fn duplicates(key: &str, ids: impl Iterator<Item = String>, reasons: &mut Vec<Reason>) {
+    let mut seen = BTreeSet::new();
+    let mut given = BTreeSet::new();
+    for id in ids {
+        if !seen.insert(id.clone()) && given.insert(id.clone()) {
+            reasons.push(Reason::DuplicateId {
+                key: key.to_string(),
+                id,
+            });
+        }
+    }
+}
+
+/// The order in which to make `asked`'s outputs: each as early as the
+/// outputs that it needs allow, those of the result first where two can
+/// go. Outputs that need each other go in the order of the result.
+fn order(asked: &Asked) -> Vec<usize> {
+    let count = asked.requested.len();
+    let needed: Vec<Vec<usize>> = (0..count).map(|index| asked.prerequisites(index)).collect();
+    let mut done = vec![false; count];
+    let mut order = Vec::with_capacity(count);
+    while order.len() < count {
+        let next = (0..count)
+            .find(|&index| !done[index] && needed[index].iter().all(|&need| done[need]))
+            .or_else(|| (0..count).find(|&index| !done[index]))
+            .expect("an output is left");
+        done[next] = true;
+        order.push(next);
+    }
+    order
+}

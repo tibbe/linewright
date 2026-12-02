@@ -1,13 +1,8 @@
-//! The operations of the store, done from a stage's result: [`plan`] turns
-//! an action and a result into the writes that it makes, checking what it
-//! can before any of them, and [`execute`] does one write, at most once.
+//! The writes to the store that outputs plan, and [`execute`], which makes
+//! one write at most once.
 
 mod execute;
-mod plan;
-#[cfg(test)]
-mod tests;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -15,12 +10,11 @@ use serde::{Deserialize, Serialize};
 use crate::attachments::{self, Refusal};
 use crate::domain::{Item, Login, MergeMethod, Number, Timestamp, UpdateMethod};
 use crate::git::CommitId;
-use crate::pipeline::WorksOn;
+use crate::outputs::{IssueField, TemporaryId};
 use crate::secrets::{Held, Secrets};
 use crate::store::{Categories, FoundSecrets};
 
-pub use execute::execute;
-pub use plan::plan;
+pub use execute::{execute, lacking_label};
 
 /// What of a run its writes work on and with.
 #[derive(Clone, Debug, Default)]
@@ -31,10 +25,6 @@ pub struct RunFacts {
     pub pull: Option<Number>,
     /// The run's branch, where it has one.
     pub branch: Option<String>,
-    /// The IDs of the review threads of the run's pull request.
-    pub threads: Vec<String>,
-    /// The people whose feedback the run was given.
-    pub feedback_from: Vec<Login>,
     /// The run's clone, from which it pushes.
     pub clone: Option<PathBuf>,
     /// The head of the run's branch in the store when the run last pushed
@@ -43,40 +33,34 @@ pub struct RunFacts {
     /// The attachments directory of the session whose result is written.
     pub attachments: Option<attachments::Dir>,
     pub secrets: Secrets,
-    /// The issues that the action filed so far, by their `id`.
-    pub filed: BTreeMap<String, Number>,
+    /// The issues that the outputs of the result filed so far.
+    pub filed: Vec<Number>,
 }
 
 /// What of the repository decides a run's writes.
 #[derive(Clone, Debug)]
 pub struct RepoFacts {
     pub categories: Categories,
-    pub merge_method: MergeMethod,
+    pub default_branch: String,
     /// The required label, where `require-label` names one.
     pub required_label: Option<String>,
-    /// The labels that the pipeline file names.
-    pub pipeline_labels: Vec<String>,
 }
 
 impl RepoFacts {
-    /// What becomes of the label `name` where the repository lacks it:
-    /// created for `ready-for-human`, the required label and a label of the
-    /// pipeline file, and left out otherwise.
-    fn missing(&self, name: &str) -> Missing {
-        let creatable = name == crate::domain::label::READY_FOR_HUMAN
-            || self.required_label.as_deref() == Some(name)
-            || self.pipeline_labels.iter().any(|label| label == name);
-        if creatable {
-            Missing::Create
-        } else {
-            Missing::LeaveOut
-        }
-    }
-
-    fn label(&self, name: &str) -> Label {
+    /// The label `name`, which an output gives: created where the
+    /// repository lacks it if it is `ready-for-human` or the required
+    /// label, or `create` says so.
+    pub fn label(&self, name: &str, create: bool) -> Label {
+        let creatable = create
+            || name == crate::domain::label::READY_FOR_HUMAN
+            || self.required_label.as_deref() == Some(name);
         Label {
             name: name.to_string(),
-            missing: self.missing(name),
+            missing: if creatable {
+                Missing::Create
+            } else {
+                Missing::Fail
+            },
         }
     }
 }
@@ -93,7 +77,8 @@ pub struct Label {
 #[serde(rename_all = "kebab-case")]
 pub enum Missing {
     Create,
-    LeaveOut,
+    #[serde(alias = "leave-out")]
+    Fail,
 }
 
 /// One write to the store.
@@ -104,7 +89,18 @@ pub enum Write {
         on: Number,
         body: String,
     },
+    /// Puts `body` in place of the text of the comment `comment`, by its ID
+    /// as the session was given it.
+    EditComment {
+        comment: String,
+        body: String,
+    },
     FileIssue(FileIssue),
+    /// Makes the issue `sub` a sub-issue of `parent`.
+    LinkSubIssue {
+        parent: Number,
+        sub: Number,
+    },
     CloseIssue {
         issue: Number,
     },
@@ -127,8 +123,17 @@ pub enum Write {
         on: Number,
         person: Login,
     },
+    /// Makes the store's `branch` the run's. Where `base` is given, there
+    /// is nothing to push where the run's branch holds no commit that
+    /// `base` lacks; else where the store's branch is already the run's.
     Push {
         branch: String,
+        #[serde(default)]
+        base: Option<String>,
+    },
+    /// Makes the branch of the pull request `pull` the run's branch.
+    PushToPull {
+        pull: Number,
     },
     OpenPull(OpenPull),
     EditBody {
@@ -158,21 +163,24 @@ pub enum Write {
     },
 }
 
-/// An issue to file, with its links to the run's item and to the other
-/// issues of its list. Each link between two issues of the list is made
-/// as the later of the two is filed.
+/// An issue to file, with its links to the issues that block it, and to
+/// those filed earlier that it blocks. A link that fails leaves the issue,
+/// with a warning.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileIssue {
-    /// The `id` that the result gave it.
-    pub id: String,
+    #[serde(default)]
+    pub temporary_id: Option<TemporaryId>,
     pub title: String,
     pub body: String,
     pub labels: Vec<Label>,
-    pub parent: Option<ParentOf>,
-    /// The `id`s of the earlier issues of the list that block it.
-    pub blocked_by: Vec<String>,
-    /// The `id`s of the earlier issues of the list that it blocks.
-    pub blocks: Vec<String>,
+    #[serde(default)]
+    pub assignees: Vec<Login>,
+    #[serde(default)]
+    pub fields: Vec<IssueField>,
+    #[serde(default)]
+    pub blocked_by: Vec<Number>,
+    #[serde(default)]
+    pub blocks: Vec<Number>,
 }
 
 /// A pull request to open from the run's branch.
@@ -183,16 +191,9 @@ pub struct OpenPull {
     pub body: String,
     pub draft: bool,
     pub labels: Vec<Label>,
-}
-
-/// The issue that a filed issue is a sub-issue of.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ParentOf {
-    /// The run's item, an issue.
-    Item(Number),
-    /// An earlier issue of the list, by its `id`.
-    Filed(String),
+    /// The people asked for a review of it.
+    #[serde(default)]
+    pub reviewers: Vec<Login>,
 }
 
 /// Whether `writes`, those that a run began, closed or merged `item`, which
@@ -204,7 +205,10 @@ pub fn closed_by(writes: &[Write], item: Number) -> bool {
         Write::CloseIssue { issue } => *issue == item,
         Write::ClosePull { pull } => *pull == item,
         Write::Comment { .. }
+        | Write::EditComment { .. }
         | Write::FileIssue(_)
+        | Write::LinkSubIssue { .. }
+        | Write::PushToPull { .. }
         | Write::AddLabel { .. }
         | Write::RemoveLabel { .. }
         | Write::SetType { .. }
@@ -235,12 +239,22 @@ pub enum Written {
     /// It made nothing that a later write needs, or found the store already
     /// as it would have made it.
     Done,
-    /// The issue of the list with `id` is #`number`.
-    Filed { id: String, number: Number },
+    /// The issue #`number` was filed, with `temporary_id`, and these
+    /// warnings of links that failed.
+    Filed {
+        #[serde(default)]
+        temporary_id: Option<TemporaryId>,
+        number: Number,
+        #[serde(default)]
+        warnings: Vec<String>,
+    },
     /// The run's pull request is #`pull`.
     Opened { pull: Number },
     /// The store's branch is at `head`, which the run goes on from.
     Pushed { head: CommitId },
+    /// There was nothing to push: the store's branch, where there is one,
+    /// is at `head`.
+    Unchanged { head: CommitId },
 }
 
 /// Why a write was not made.
@@ -257,42 +271,33 @@ pub enum WriteError {
     Fail(anyhow::Error),
 }
 
-/// Why the writes of an action cannot be planned.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Unplanned {
-    /// The result asks for what cannot be written: it goes back to the
-    /// session with each reason.
-    #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
-    SendBack(Vec<Reason>),
-    /// The run lacks what the action works on, such as a pull request.
-    #[error("the run has no {0:?} to work on")]
-    Lacks(WorksOn),
-    /// The result's key does not hold what its definition says, which a
-    /// result checked against its schema always does.
-    #[error("the result's `{key}` cannot be read: {error}")]
-    Unreadable { key: &'static str, error: String },
-}
-
 /// Why Linewright sends a result back, each in the words of its part of
 /// `prompts/parts/` ([`crate::prompts::reason`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reason {
+    /// The result asks for more of `output` than its `max`.
+    TooManyOutputs {
+        output: String,
+        count: u32,
+        max: u32,
+    },
+    /// Two outputs have the `id` as their `key`, `output_id` or
+    /// `temporary_id`.
     DuplicateId {
+        key: String,
         id: String,
     },
-    ParentNotAnIssue {
+    /// A `temporary_id` that no `create_issue` of the result has.
+    UnknownId {
         id: String,
     },
-    UnknownParent {
+    /// A `depends-on` that names the `output_id` of no earlier output.
+    UnknownDependency {
         id: String,
     },
-    UnknownBlocker {
-        id: String,
-    },
-    /// The `id`s of a cycle, in its order.
-    BlockingCycle {
-        ids: Vec<String>,
-    },
+    /// What the outputs' types cannot hold, though the schema allows it,
+    /// in the words of the reader.
+    Unreadable(String),
     UnknownType {
         issue_type: String,
         types: Vec<String>,

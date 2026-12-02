@@ -2,7 +2,7 @@
 //! store: what it writes, that it does nothing more where the store is
 //! already as it would make it, and that a write in doubt is made once.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,10 +13,10 @@ use linewright_core::domain::{
     Item, Login, MergeMethod, MergeMethods, Number, PullState, ReviewState, UpdateMethod,
 };
 use linewright_core::git::{self, CommitId};
+use linewright_core::outputs::{FieldValue, IssueField};
 use linewright_core::store::local::{LocalStore, Seed};
 use linewright_core::store::operations::{
-    Doubt, FileIssue, Label, Missing, OpenPull, ParentOf, RunFacts, Write, WriteError, Written,
-    execute,
+    Doubt, FileIssue, Label, Missing, OpenPull, RunFacts, Write, WriteError, Written, execute,
 };
 use linewright_core::store::{Resource, Store};
 use linewright_core::testing::{FakeClock, LINEWRIGHT, REPO, secrets_of};
@@ -267,70 +267,214 @@ async fn a_comment_referring_to_a_file_outside_the_attachments_is_sent_back() {
 }
 
 #[test_log::test(tokio::test)]
-async fn issues_are_filed_with_their_labels_parent_and_blockers_once_also_in_doubt() {
+async fn issues_are_filed_with_their_labels_assignees_fields_and_blockers_once_also_in_doubt() {
     let repo = Repository::new().await;
     repo.store.create_label("bug");
+    repo.store.define_issue_field("Priority");
     let first = Write::FileIssue(FileIssue {
-        id: "first".into(),
+        temporary_id: None,
         title: "Stream the export".into(),
         body: "Stream it.".into(),
         labels: vec![
-            label("bug", Missing::LeaveOut),
-            label("wontfix", Missing::LeaveOut),
+            label("bug", Missing::Fail),
             label("linewright", Missing::Create),
         ],
-        parent: Some(ParentOf::Item(Number(1))),
-        blocked_by: vec![],
+        assignees: vec![Login::new("alice")],
+        fields: vec![IssueField {
+            name: "Priority".into(),
+            value: FieldValue::Text("High".into()),
+        }],
+        blocked_by: vec![Number(1)],
         blocks: vec![],
-    });
-    let second = Write::FileIssue(FileIssue {
-        id: "second".into(),
-        title: "Fix the export".into(),
-        body: "Fix it.".into(),
-        labels: vec![],
-        parent: Some(ParentOf::Filed("first".into())),
-        blocked_by: vec!["first".into()],
-        blocks: vec![],
-    });
-    let third = Write::FileIssue(FileIssue {
-        id: "third".into(),
-        title: "Document the export".into(),
-        body: String::new(),
-        labels: vec![],
-        parent: None,
-        blocked_by: vec![],
-        blocks: vec!["first".into()],
     });
 
     let mut run = on_issue();
-    let mut filed = vec![];
-    for write in [&first, &second, &third] {
-        let (made, again) = repo.twice_in_doubt(write, &run).await;
-        assert_eq!(made, again);
-        let Written::Filed { id, number } = made else {
-            panic!("not filed: {made:?}")
-        };
-        run.filed.insert(id, number);
-        filed.push(number);
-    }
+    let (made, again) = repo.twice_in_doubt(&first, &run).await;
+    assert_eq!(made, again);
+    let Written::Filed { number: a, .. } = made else {
+        panic!("not filed: {made:?}")
+    };
+    run.filed.push(a);
+    let second = Write::FileIssue(FileIssue {
+        temporary_id: None,
+        title: "Document the export".into(),
+        body: String::new(),
+        labels: vec![],
+        assignees: vec![],
+        fields: vec![],
+        blocked_by: vec![],
+        blocks: vec![a],
+    });
+    let (second_made, second_again) = repo.twice_in_doubt(&second, &run).await;
+    assert_eq!(second_made, second_again);
+    let Written::Filed { number: b, .. } = second_made else {
+        panic!("not filed: {second_made:?}")
+    };
 
-    for title in ["Stream the export", "Fix the export", "Document the export"] {
+    for title in ["Stream the export", "Document the export"] {
         assert_eq!(repo.issues_titled(title).len(), 1, "{title}");
     }
     let issue = |n: Number| repo.store.issue(n).unwrap();
-    let (a, b, c) = (filed[0], filed[1], filed[2]);
     assert_eq!(issue(a).labels, ["bug", "linewright"]);
-    assert!(repo.store.has_label("linewright"));
-    assert!(!repo.store.has_label("wontfix"));
-    let sub_issues =
-        |n: Number| -> Vec<Number> { issue(n).sub_issues.iter().map(|s| s.number).collect() };
-    assert_eq!(sub_issues(Number(1)), [a]);
-    assert_eq!(sub_issues(a), [b]);
+    assert_eq!(issue(a).assignees, [Login::new("alice")]);
+    assert_eq!(
+        repo.store.issue_fields(a).unwrap(),
+        BTreeMap::from([("Priority".to_string(), FieldValue::Text("High".into()))])
+    );
     let blockers =
         |n: Number| -> Vec<Number> { issue(n).blocked_by.iter().map(|l| l.number).collect() };
-    assert_eq!(blockers(a), [c]);
-    assert_eq!(blockers(b), [a]);
-    assert_eq!(blockers(c), Vec::<Number>::new());
+    assert_eq!(blockers(a), [Number(1), b]);
+    assert_eq!(blockers(b), Vec::<Number>::new());
+}
+
+#[test_log::test(tokio::test)]
+async fn an_issue_with_a_label_or_a_field_that_the_repository_lacks_fails() {
+    let repo = Repository::new().await;
+    let issue = |labels: Vec<Label>, fields: Vec<IssueField>| {
+        Write::FileIssue(FileIssue {
+            temporary_id: None,
+            title: "Stream the export".into(),
+            body: String::new(),
+            labels,
+            assignees: vec![],
+            fields,
+            blocked_by: vec![],
+            blocks: vec![],
+        })
+    };
+
+    let lacks_label = repo
+        .execute(
+            &issue(vec![label("wontfix", Missing::Fail)], vec![]),
+            &on_issue(),
+            Doubt::Fresh,
+        )
+        .await;
+    let lacks_field = repo
+        .execute(
+            &issue(
+                vec![],
+                vec![IssueField {
+                    name: "Size".into(),
+                    value: FieldValue::Text("L".into()),
+                }],
+            ),
+            &on_issue(),
+            Doubt::Fresh,
+        )
+        .await;
+
+    let Err(WriteError::Fail(error)) = lacks_label else {
+        panic!("{lacks_label:?}")
+    };
+    assert_eq!(error.to_string(), "the repository has no label `wontfix`");
+    assert_eq!(repo.issues_titled("Stream the export").len(), 1);
+    assert!(!repo.store.has_label("wontfix"));
+    let Err(WriteError::Retry(field_error)) = lacks_field else {
+        panic!("{lacks_field:?}")
+    };
+    assert_eq!(
+        field_error.to_string(),
+        "the repository has no issue field `Size`"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_link_of_a_new_issue_that_fails_leaves_the_issue_with_a_warning() {
+    let repo = Repository::new().await;
+    let write = Write::FileIssue(FileIssue {
+        temporary_id: Some(serde_json::from_value(serde_json::json!("lw_abc")).unwrap()),
+        title: "Stream the export".into(),
+        body: String::new(),
+        labels: vec![],
+        assignees: vec![],
+        fields: vec![],
+        blocked_by: vec![Number(99)],
+        blocks: vec![],
+    });
+
+    let written = repo
+        .execute(&write, &on_issue(), Doubt::Fresh)
+        .await
+        .unwrap();
+
+    let Written::Filed {
+        temporary_id,
+        number,
+        warnings,
+    } = written
+    else {
+        panic!("{written:?}")
+    };
+    assert_eq!(temporary_id.unwrap().as_str(), "lw_abc");
+    assert_eq!(repo.issues_titled("Stream the export"), [number]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with(&format!("{number} could not be marked as blocked by #99")),
+        "{warnings:?}"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn an_issue_is_made_a_sub_issue_of_another() {
+    let repo = Repository::new().await;
+    let sub = repo
+        .store
+        .open_issue("maintainer", "Fix the logout", "", &[]);
+
+    repo.execute(
+        &Write::LinkSubIssue {
+            parent: Number(1),
+            sub,
+        },
+        &on_issue(),
+        Doubt::Fresh,
+    )
+    .await
+    .unwrap();
+
+    let subs: Vec<Number> = repo
+        .store
+        .issue(Number(1))
+        .unwrap()
+        .sub_issues
+        .iter()
+        .map(|s| s.number)
+        .collect();
+    assert_eq!(subs, [sub]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_comment_is_edited_by_its_id() {
+    let repo = Repository::new().await;
+    repo.store
+        .comment(Number(1), "Working on it.")
+        .await
+        .unwrap();
+
+    repo.execute(
+        &Write::EditComment {
+            comment: "IC_1-1".into(),
+            body: "Done.".into(),
+        },
+        &on_issue(),
+        Doubt::Fresh,
+    )
+    .await
+    .unwrap();
+    let missing = repo
+        .execute(
+            &Write::EditComment {
+                comment: "IC_1-2".into(),
+                body: "Done.".into(),
+            },
+            &on_issue(),
+            Doubt::Fresh,
+        )
+        .await;
+
+    assert_eq!(repo.comments_on(Number(1)), ["Done."]);
+    assert!(missing.is_err(), "{missing:?}");
 }
 
 #[test_log::test(tokio::test)]
@@ -366,7 +510,7 @@ async fn closing_the_runs_issue_closes_it_and_a_closed_one_is_already_so() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_label_is_added_once_created_where_missing_or_left_out() {
+async fn a_label_is_added_once_created_where_missing_or_failing_where_missing() {
     let repo = Repository::new().await;
     let add = |name: &str, missing| Write::AddLabel {
         on: Number(1),
@@ -376,18 +520,24 @@ async fn a_label_is_added_once_created_where_missing_or_left_out() {
     for write in [
         add("ready-for-human", Missing::Create),
         add("ready-for-human", Missing::Create),
-        add("wontfix", Missing::LeaveOut),
     ] {
         repo.execute(&write, &on_issue(), Doubt::Fresh)
             .await
             .unwrap();
     }
+    let missing = repo
+        .execute(&add("wontfix", Missing::Fail), &on_issue(), Doubt::Fresh)
+        .await;
 
     assert_eq!(
         repo.store.issue(Number(1)).unwrap().labels,
         ["ready-for-human"]
     );
     assert!(!repo.store.has_label("wontfix"));
+    let Err(WriteError::Fail(error)) = missing else {
+        panic!("{missing:?}")
+    };
+    assert_eq!(error.to_string(), "the repository has no label `wontfix`");
 }
 
 #[test_log::test(tokio::test)]
@@ -477,6 +627,7 @@ async fn a_push_makes_the_stores_branch_the_runs_rewritten_commits_included() {
     };
     let write = Write::Push {
         branch: BRANCH.into(),
+        base: None,
     };
 
     let (first, again) = repo.twice_in_doubt(&write, &run).await;
@@ -514,6 +665,7 @@ async fn a_push_that_would_remove_a_commit_someone_else_pushed_is_refused() {
         .execute(
             &Write::Push {
                 branch: BRANCH.into(),
+                base: None,
             },
             &run,
             Doubt::Fresh,
@@ -551,6 +703,7 @@ async fn a_push_that_holds_a_secret_is_refused_before_it_is_made() {
         .execute(
             &Write::Push {
                 branch: BRANCH.into(),
+                base: None,
             },
             &run,
             Doubt::Fresh,
@@ -587,6 +740,7 @@ async fn a_push_githubs_push_protection_refuses_is_sent_back() {
         .execute(
             &Write::Push {
                 branch: BRANCH.into(),
+                base: None,
             },
             &run,
             Doubt::Fresh,
@@ -606,6 +760,7 @@ fn open_pull(draft: bool) -> Write {
         body: "Closes #1".into(),
         draft,
         labels: vec![label("linewright", Missing::Create)],
+        reviewers: vec![],
     })
 }
 
@@ -875,11 +1030,12 @@ async fn an_issue_in_doubt_that_was_not_filed_is_filed() {
     let repo = Repository::new().await;
     let began = repo.clock.now();
     let write = Write::FileIssue(FileIssue {
-        id: "only".into(),
+        temporary_id: None,
         title: "Stream the export".into(),
         body: String::new(),
         labels: vec![],
-        parent: None,
+        assignees: vec![],
+        fields: vec![],
         blocked_by: vec![],
         blocks: vec![],
     });
@@ -893,8 +1049,9 @@ async fn an_issue_in_doubt_that_was_not_filed_is_filed() {
     assert_eq!(
         written,
         Written::Filed {
-            id: "only".into(),
-            number: filed[0]
+            temporary_id: None,
+            number: filed[0],
+            warnings: vec![],
         }
     );
 }
@@ -937,32 +1094,28 @@ async fn a_comment_in_doubt_found_with_other_urls_for_its_attachments_is_not_pos
 }
 
 #[test_log::test(tokio::test)]
-async fn an_issue_in_doubt_titled_as_one_the_action_filed_already_is_filed() {
+async fn an_issue_in_doubt_titled_as_one_the_result_filed_already_is_filed() {
     let repo = Repository::new().await;
-    let issue = |id: &str| {
-        Write::FileIssue(FileIssue {
-            id: id.into(),
-            title: "Add a test".into(),
-            body: String::new(),
-            labels: vec![],
-            parent: None,
-            blocked_by: vec![],
-            blocks: vec![],
-        })
-    };
+    let issue = Write::FileIssue(FileIssue {
+        temporary_id: None,
+        title: "Add a test".into(),
+        body: String::new(),
+        labels: vec![],
+        assignees: vec![],
+        fields: vec![],
+        blocked_by: vec![],
+        blocks: vec![],
+    });
     let began = repo.clock.now();
     let mut run = on_issue();
-    let Written::Filed { id, number } = repo
-        .execute(&issue("first"), &run, Doubt::Fresh)
-        .await
-        .unwrap()
+    let Written::Filed { number, .. } = repo.execute(&issue, &run, Doubt::Fresh).await.unwrap()
     else {
         panic!("not filed")
     };
-    run.filed.insert(id, number);
+    run.filed.push(number);
 
     let second = repo
-        .execute(&issue("second"), &run, Doubt::Begun { at: began })
+        .execute(&issue, &run, Doubt::Begun { at: began })
         .await
         .unwrap();
 
@@ -971,8 +1124,9 @@ async fn an_issue_in_doubt_titled_as_one_the_action_filed_already_is_filed() {
     assert_eq!(
         second,
         Written::Filed {
-            id: "second".into(),
-            number: filed[1]
+            temporary_id: None,
+            number: filed[1],
+            warnings: vec![],
         }
     );
 }

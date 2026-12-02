@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::domain::Requirement;
-use crate::pipeline::{Operation, Problem};
+use crate::outputs::{OutputError, OutputName};
+use crate::pipeline::Problem;
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
 use crate::work_settings::TimeoutSetting;
@@ -108,55 +109,34 @@ fn a_loop_out_of_rounds_names_the_loop_and_its_rounds() {
 }
 
 #[test_log::test]
-fn a_run_without_the_pull_request_it_needs_names_the_operation_or_the_wait() {
+fn a_run_without_the_pull_request_it_needs_names_the_output_or_the_wait() {
     reads(
         &FailReason::NoPull {
-            name: "pr.merge".into(),
+            name: "push_to_pull_request_branch".into(),
         },
-        "`pr.merge` needs a pull request, and the run has none",
+        "`push_to_pull_request_branch` needs a pull request, and the run has none",
     );
 }
 
 #[test_log::test]
-fn a_failed_action_names_the_operation_and_the_stores_error() {
+fn failed_outputs_are_each_named_with_the_stores_error_or_the_output_they_depend_on() {
     reads(
-        &FailReason::ActionFailed {
-            operation: Operation::Comment,
-            error: ActionError::Store("HTTP 502 Bad Gateway".into()),
-        },
-        "`comment` failed: HTTP 502 Bad Gateway",
-    );
-}
-
-#[test_log::test]
-fn a_failure_that_a_retry_cannot_change_says_what_the_maintainer_can_do() {
-    reads(
-        &FailReason::ActionFailed {
-            operation: Operation::BranchPush,
-            error: ActionError::PushPermission {
-                reason: "refusing to allow a Personal Access Token to create or update workflow \
-                         `.github/workflows/ci.yml` without `workflow` scope"
-                    .into(),
+        &FailReason::OutputsFailed(NonEmpty::new(
+            OutputFailed {
+                output: OutputName::AddComment,
+                error: OutputError::Store {
+                    error: "HTTP 502 Bad Gateway".into(),
+                },
             },
-        },
-        "`branch.push` failed: GitHub refused the push for a missing permission: refusing to \
-         allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` \
-         without `workflow` scope; grant Linewright's token that permission, then resume the run",
-    );
-    let refused = FailReason::ActionFailed {
-        operation: Operation::Comment,
-        error: ActionError::AttachmentRefused {
-            name: "shot.png".into(),
-            reason: "403 Forbidden".into(),
-        },
-    };
-    assert!(
-        refused.to_string().ends_with(
-            "GitHub refused Linewright's token the upload of the attachment `shot.png` (403 \
-             Forbidden). Linewright's token needs write access to the repository, in a classic \
-             or fine-grained personal access token, to attach files to what it posts"
-        ),
-        "{refused}"
+            vec![OutputFailed {
+                output: OutputName::AddLabels,
+                error: OutputError::DidNotSucceed {
+                    id: "comment".into(),
+                },
+            }],
+        )),
+        "outputs failed: `add_comment`: HTTP 502 Bad Gateway; `add_labels`: `comment` did not \
+         succeed",
     );
 }
 

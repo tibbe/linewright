@@ -11,7 +11,8 @@ use serde_json::Value;
 
 use super::schema::{Checked, Schema};
 use super::walk::{Draft, KindDraft, NextDraft, StageDraft};
-use super::{FilePath, Operation, Outcome, PIPELINE_FILE, Pipeline, Problem, StageName, walk_file};
+use super::{FilePath, Outcome, PIPELINE_FILE, Pipeline, Problem, StageName, walk_file};
+use crate::outputs::Can;
 use crate::prompts::listed;
 use crate::session_env::SessionEnv;
 use crate::store::schemas;
@@ -115,8 +116,8 @@ impl Contract {
         &self.shapes
     }
 
-    /// The validator of the stage's schema with the definition of each key
-    /// that an action of an outcome reads.
+    /// The validator of the stage's schema with the `outputs` that its
+    /// `can` allows.
     pub fn validator(&self) -> &Validator {
         &self.validator
     }
@@ -237,12 +238,10 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
                 PIPELINE_FILE,
                 next_problems(stage.text, result.as_str(), &checked.outcomes(), next),
             ));
-            let reads = reads(next);
-            found.extend(checked.redefined_keys(&reads));
             contracted.push(Contracted {
                 stage: stage.name,
                 path,
-                reads,
+                can: stage.can,
             });
         }
     }
@@ -262,14 +261,14 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
         for Contracted {
             stage: name,
             path,
-            reads,
+            can,
         } in contracted
         {
             let checked = schemas[&path]
                 .checked
                 .as_ref()
                 .expect("a schema without problems is checked");
-            match contract(checked, &reads, read) {
+            match contract(checked, can, read) {
                 Ok(contract) => {
                     contracts.extend(name.map(|name| (name.clone(), contract)));
                 }
@@ -297,18 +296,14 @@ fn file_named(read: &FilesRead, path: &str) -> Option<String> {
     under(PIPELINE_FILE, path).filter(|path| read.get(path).is_some())
 }
 
-/// The contract of a stage whose result schema is `schema` and whose
-/// outcomes' actions read as `reads` gives.
+/// The contract of a stage whose result schema is `schema` and whose agent
+/// `can` ask for outputs.
 ///
 /// # Errors
 ///
 /// The problem of the schema where its validator cannot be built.
-fn contract(
-    schema: &Checked,
-    reads: &BTreeMap<String, Vec<Operation>>,
-    read: &FilesRead,
-) -> Result<Contract, String> {
-    let harness_schema = schema.contract(reads, read);
+fn contract(schema: &Checked, can: &Can, read: &FilesRead) -> Result<Contract, String> {
+    let harness_schema = schema.contract(can, read);
     let validator = schemas::validator(&harness_schema)
         .map_err(|error| format!("is not a JSON Schema: {error}"))?;
     Ok(Contract {
@@ -328,12 +323,12 @@ fn contract(
 }
 
 /// An agent stage whose contract is to be made, where the files have no
-/// problem: its name, the path of its result schema and the operations of
-/// each of its outcomes.
+/// problem: its name, the path of its result schema and the outputs that
+/// its agent can ask for.
 struct Contracted<'a> {
     stage: Option<&'a StageName>,
     path: String,
-    reads: BTreeMap<String, Vec<Operation>>,
+    can: &'a Can,
 }
 
 /// An agent stage as the pipeline file gives it.
@@ -342,6 +337,7 @@ struct AgentDraft<'a> {
     name: Option<&'a StageName>,
     prompt: Option<&'a FilePath>,
     result: Option<&'a FilePath>,
+    can: &'a Can,
     next: Option<&'a NextDraft>,
 }
 
@@ -353,6 +349,7 @@ fn agent_stages(stages: &[StageDraft]) -> Vec<AgentDraft<'_>> {
             KindDraft::Agent {
                 prompt,
                 result,
+                can,
                 next,
                 ..
             } => agents.push(AgentDraft {
@@ -360,6 +357,7 @@ fn agent_stages(stages: &[StageDraft]) -> Vec<AgentDraft<'_>> {
                 name: stage.name.as_ref(),
                 prompt: prompt.as_ref(),
                 result: result.as_ref(),
+                can,
                 next: next.as_ref(),
             }),
             KindDraft::Wait { .. } => {}
@@ -367,13 +365,6 @@ fn agent_stages(stages: &[StageDraft]) -> Vec<AgentDraft<'_>> {
         }
     }
     agents
-}
-
-/// The operations of each outcome of `next`.
-fn reads(next: &NextDraft) -> BTreeMap<String, Vec<Operation>> {
-    next.iter()
-        .map(|(outcome, follow)| (outcome.as_str().to_string(), follow.operations.clone()))
-        .collect()
 }
 
 /// The problems of the stage `stage`'s `next`, where its result schema at
