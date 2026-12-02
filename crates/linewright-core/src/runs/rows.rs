@@ -1,6 +1,6 @@
 //! The rows that keep the work directory's runs in its database: a run in
-//! `runs`, the stages it came to in `run_stages` with what their actions
-//! made in `run_outputs`, the journal of its actions in `run_actions`, its
+//! `runs`, the stages it came to in `run_stages` with what their outputs
+//! made in `run_outputs`, the journal of its writes in `run_writes`, its
 //! sessions in `sessions`, the files it started from in `run_files` and its
 //! input in `run_inputs`; beside them, the events that wait in
 //! `waiting_events` and each schedule's last time in `schedules`.
@@ -16,9 +16,9 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    ActionKey, Begin, Beside, Files, FilesId, InFlight, Journalled, NotFailed, Outcome, Output,
-    Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy, State,
-    Visit, WaitingEvent, WaitingEventId, WorkerSession,
+    Begin, Beside, End, Files, FilesId, InFlight, Journalled, NotFailed, Outcome, Output,
+    OutputKey, Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit,
+    StartedBy, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::{parse_time, time_text};
@@ -229,48 +229,53 @@ pub(super) async fn hold_pull(pool: &SqlitePool, run: RunId, pull: Number) -> Re
     Ok(())
 }
 
-/// The columns of `run_actions` that make `key`, in its order.
-fn key_columns(key: &ActionKey) -> Result<[i64; 4]> {
+/// The columns of `run_writes` that make `key`, in its order.
+fn key_columns(key: &WriteKey) -> Result<[i64; 4]> {
     Ok([
         key.run.row()?,
-        key.visit.map_or(0, |visit| i64::from(visit.get())),
-        i64::from(key.action),
-        i64::from(key.entry),
+        i64::from(key.visit.get()),
+        i64::from(key.output),
+        i64::from(key.write),
     ])
 }
 
-pub(super) async fn action_begun(
+pub(super) async fn write_begun(
     pool: &SqlitePool,
-    key: &ActionKey,
+    key: &WriteKey,
     intent: &serde_json::Value,
     at: Timestamp,
 ) -> Result<()> {
-    let [run, visit, action, entry] = key_columns(key)?;
+    let [run, visit, output, write] = key_columns(key)?;
     sqlx::query(
-        "INSERT INTO run_actions (run, visit, action, entry, intent, begun_at)
+        "INSERT INTO run_writes (run, visit, output, write, intent, begun_at)
             VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(run)
     .bind(visit)
-    .bind(action)
-    .bind(entry)
+    .bind(output)
+    .bind(write)
     .bind(json(intent)?)
     .bind(time_text(at))
     .execute(pool)
     .await
-    .with_context(|| format!("recording an action of the run {} that begins", key.run))?;
+    .with_context(|| format!("recording a write of the run {} that begins", key.run))?;
     Ok(())
 }
 
-pub(super) async fn forget_actions(pool: &SqlitePool, run: RunId, visit: Visit) -> Result<()> {
-    let forgetting = || format!("forgetting the actions of a stage of the run {run}");
+pub(super) async fn forget_writes(pool: &SqlitePool, run: RunId, visit: Visit) -> Result<()> {
+    let forgetting = || format!("forgetting the writes of a stage of the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(forgetting)?;
-    sqlx::query("DELETE FROM run_actions WHERE run = ? AND visit = ?")
-        .bind(run.row()?)
-        .bind(i64::from(visit.get()))
-        .execute(&mut *tx)
-        .await
-        .with_context(forgetting)?;
+    for forget in [
+        "DELETE FROM run_writes WHERE run = ? AND visit = ?",
+        "DELETE FROM run_output_ends WHERE run = ? AND visit = ?",
+    ] {
+        sqlx::query(forget)
+            .bind(run.row()?)
+            .bind(i64::from(visit.get()))
+            .execute(&mut *tx)
+            .await
+            .with_context(forgetting)?;
+    }
     sqlx::query("UPDATE run_stages SET result = NULL WHERE run = ? AND visit = ?")
         .bind(run.row()?)
         .bind(i64::from(visit.get()))
@@ -363,41 +368,41 @@ pub(super) async fn clones(pool: &SqlitePool) -> Result<Vec<String>> {
     .context("reading the clones of the runs")
 }
 
-pub(super) async fn action_done(
+pub(super) async fn write_done(
     pool: &SqlitePool,
-    key: &ActionKey,
+    key: &WriteKey,
     written: &serde_json::Value,
     at: Timestamp,
 ) -> Result<()> {
-    let [run, visit, action, entry] = key_columns(key)?;
+    let [run, visit, output, write] = key_columns(key)?;
     let updated = sqlx::query(
-        "UPDATE run_actions SET written = ?, done_at = ?
-            WHERE run = ? AND visit = ? AND action = ? AND entry = ? AND done_at IS NULL",
+        "UPDATE run_writes SET written = ?, done_at = ?
+            WHERE run = ? AND visit = ? AND output = ? AND write = ? AND done_at IS NULL",
     )
     .bind(json(written)?)
     .bind(time_text(at))
     .bind(run)
     .bind(visit)
-    .bind(action)
-    .bind(entry)
+    .bind(output)
+    .bind(write)
     .execute(pool)
     .await
-    .with_context(|| format!("recording an action of the run {} done", key.run))?;
+    .with_context(|| format!("recording a write of the run {} done", key.run))?;
     if updated.rows_affected() != 1 {
-        anyhow::bail!("the run {} has no such action begun and not done", key.run);
+        anyhow::bail!("the run {} has no such write begun and not done", key.run);
     }
     Ok(())
 }
 
-pub(super) async fn actions(pool: &SqlitePool, run: RunId) -> Result<Vec<Journalled>> {
+pub(super) async fn writes(pool: &SqlitePool, run: RunId) -> Result<Vec<Journalled>> {
     sqlx::query(
-        "SELECT visit, action, entry, intent, begun_at, written, done_at FROM run_actions
-            WHERE run = ? ORDER BY visit, action, entry",
+        "SELECT visit, output, write, intent, begun_at, written, done_at FROM run_writes
+            WHERE run = ? ORDER BY visit, output, write",
     )
     .bind(run.row()?)
     .fetch_all(pool)
     .await
-    .with_context(|| format!("reading the actions of the run {run}"))?
+    .with_context(|| format!("reading the writes of the run {run}"))?
     .iter()
     .map(|row| {
         let visit = u32::try_from(row.try_get::<i64, _>("visit")?)?;
@@ -409,11 +414,11 @@ pub(super) async fn actions(pool: &SqlitePool, run: RunId) -> Result<Vec<Journal
             _ => None,
         };
         Ok(Journalled {
-            key: ActionKey {
+            key: WriteKey {
                 run,
-                visit: Visit::new(visit),
-                action: u32::try_from(row.try_get::<i64, _>("action")?)?,
-                entry: u32::try_from(row.try_get::<i64, _>("entry")?)?,
+                visit: Visit::new(visit).context("a write of no visit")?,
+                output: u32::try_from(row.try_get::<i64, _>("output")?)?,
+                write: u32::try_from(row.try_get::<i64, _>("write")?)?,
             },
             intent: serde_json::from_str(row.try_get("intent")?)?,
             begun_at: parse_time(row.try_get("begun_at")?)?,
@@ -999,4 +1004,69 @@ fn session_entry(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {
         worker: row.try_get("worker")?,
         kept,
     })
+}
+
+pub(super) async fn output_ended(pool: &SqlitePool, key: &OutputKey, end: &End) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO run_output_ends (run, visit, output, end) VALUES (?, ?, ?, ?)
+            ON CONFLICT (run, visit, output) DO UPDATE SET end = excluded.end",
+    )
+    .bind(key.run.row()?)
+    .bind(i64::from(key.visit.get()))
+    .bind(i64::from(key.output))
+    .bind(serde_json::to_string(end)?)
+    .execute(pool)
+    .await
+    .with_context(|| format!("recording the end of an output of the run {}", key.run))?;
+    Ok(())
+}
+
+pub(super) async fn ends(pool: &SqlitePool, run: RunId) -> Result<BTreeMap<OutputKey, End>> {
+    sqlx::query("SELECT visit, output, end FROM run_output_ends WHERE run = ?")
+        .bind(run.row()?)
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("reading the ends of the outputs of the run {run}"))?
+        .iter()
+        .map(|row| {
+            let visit = u32::try_from(row.try_get::<i64, _>("visit")?)?;
+            let key = OutputKey {
+                run,
+                visit: Visit::new(visit).context("an output of no visit")?,
+                output: u32::try_from(row.try_get::<i64, _>("output")?)?,
+            };
+            Ok((key, serde_json::from_str(row.try_get("end")?)?))
+        })
+        .collect()
+}
+
+pub(super) async fn clear_ends(
+    pool: &SqlitePool,
+    run: RunId,
+    visit: Visit,
+    outputs: &[u32],
+) -> Result<()> {
+    for output in outputs {
+        sqlx::query("DELETE FROM run_output_ends WHERE run = ? AND visit = ? AND output = ?")
+            .bind(run.row()?)
+            .bind(i64::from(visit.get()))
+            .bind(i64::from(*output))
+            .execute(pool)
+            .await
+            .with_context(|| format!("clearing the ends of outputs of the run {run}"))?;
+    }
+    Ok(())
+}
+
+pub(super) async fn forget_write(pool: &SqlitePool, key: &WriteKey) -> Result<()> {
+    let [run, visit, output, write] = key_columns(key)?;
+    sqlx::query("DELETE FROM run_writes WHERE run = ? AND visit = ? AND output = ? AND write = ?")
+        .bind(run)
+        .bind(visit)
+        .bind(output)
+        .bind(write)
+        .execute(pool)
+        .await
+        .with_context(|| format!("forgetting a write of the run {}", key.run))?;
+    Ok(())
 }

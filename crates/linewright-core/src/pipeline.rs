@@ -4,7 +4,6 @@
 
 mod files;
 mod names;
-mod operations;
 mod paths;
 mod schema;
 #[cfg(test)]
@@ -18,10 +17,10 @@ use std::time::Duration;
 
 pub use files::{CONFIG_FILE, Contract, Files, FilesRead, check, lines};
 pub use names::{END, StageName, WorkerName};
-pub use operations::{Action, Labels, Operation, ResultKey, WorksOn};
 
+use crate::outputs::Can;
 use crate::session_env::PassEnv;
-use crate::store::filters::{EventName, Filter, FilterKey, KeyMatcher};
+use crate::store::filters::{EventName, Filter};
 use crate::work_settings::Partial;
 
 /// The path of the pipeline file under `.linewright/`.
@@ -103,51 +102,6 @@ impl Pipeline {
     /// The entries of `on`, in the file's order.
     pub fn on(&self) -> &[Entry] {
         &self.on
-    }
-
-    /// The labels that the file names: those of its entries' `labels`
-    /// filters, and those that its actions add or remove, each once, in
-    /// order.
-    pub fn labels(&self) -> Vec<String> {
-        let mut labels: Vec<String> = Vec::new();
-        let mut name = |label: &String| {
-            if !labels.contains(label) {
-                labels.push(label.clone());
-            }
-        };
-        for entry in &self.on {
-            if let Trigger::Event(filter) = &entry.trigger
-                && let Some(KeyMatcher::Labels(matcher)) = filter.get(FilterKey::Labels)
-            {
-                matcher.r#in().iter().for_each(&mut name);
-                matcher.not_in().iter().for_each(&mut name);
-            }
-        }
-        let mut follows: Vec<&Follow> = Vec::new();
-        for (_, stage) in self.stages.iter() {
-            match stage {
-                Stage::Agent(agent) => follows.extend(agent.next.iter().map(|(_, f)| f)),
-                Stage::Wait(wait) => follows.extend(wait.next.iter().map(|(_, f)| f)),
-                Stage::Loop(stage) => {
-                    for (_, inner) in stage.stages.iter() {
-                        match inner {
-                            Inner::Agent(agent) => {
-                                follows.extend(agent.next.iter().map(|(_, f)| f));
-                            }
-                            Inner::Wait(wait) => follows.extend(wait.next.iter().map(|(_, f)| f)),
-                        }
-                    }
-                }
-            }
-        }
-        for follow in follows {
-            for action in &follow.actions {
-                if let Action::LabelAdd(given) | Action::LabelRemove(given) = action {
-                    given.iter().for_each(&mut name);
-                }
-            }
-        }
-        labels
     }
 
     /// The stages outside a loop, in the file's order.
@@ -239,6 +193,7 @@ pub struct AgentStage {
     worker: WorkerName,
     prompt: FilePath,
     result: FilePath,
+    can: Can,
     next: Next,
 }
 
@@ -254,6 +209,11 @@ impl AgentStage {
 
     pub fn result(&self) -> &FilePath {
         &self.result
+    }
+
+    /// The outputs that its agent may ask for, with their settings.
+    pub fn can(&self) -> &Can {
+        &self.can
     }
 
     pub fn next(&self) -> &Next {
@@ -387,40 +347,20 @@ impl fmt::Display for Outcome {
     }
 }
 
-/// What follows each outcome of a stage, in the file's order, each
-/// outcome once.
+/// The stage that follows each outcome of a stage, in the file's order,
+/// each outcome once.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Next(Vec<(Outcome, Follow)>);
+pub struct Next(Vec<(Outcome, Then)>);
 
 impl Next {
-    pub fn iter(&self) -> impl Iterator<Item = (&Outcome, &Follow)> {
-        self.0.iter().map(|(outcome, follow)| (outcome, follow))
+    pub fn iter(&self) -> impl Iterator<Item = (&Outcome, &Then)> {
+        self.0.iter().map(|(outcome, then)| (outcome, then))
     }
 
-    pub fn get(&self, outcome: &str) -> Option<&Follow> {
+    pub fn get(&self, outcome: &str) -> Option<&Then> {
         self.0
             .iter()
-            .find_map(|(given, follow)| (given.as_str() == outcome).then_some(follow))
-    }
-}
-
-/// The actions that follow an outcome, or start a run, and the stage after
-/// them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Follow {
-    actions: Vec<Action>,
-    then: Then,
-}
-
-impl Follow {
-    /// In the order to do them.
-    pub fn actions(&self) -> &[Action] {
-        &self.actions
-    }
-
-    /// A stage of the same scope as the place that it follows, or the end.
-    pub fn then(&self) -> &Then {
-        &self.then
+            .find_map(|(given, then)| (given.as_str() == outcome).then_some(then))
     }
 }
 

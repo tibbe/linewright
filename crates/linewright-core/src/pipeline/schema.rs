@@ -1,15 +1,15 @@
 //! A stage's result schema among the pipeline's files: its shapes and their
 //! outcomes, the files that it refers to, and the contract of a stage that
-//! names it, with the definition of each key that the stage's actions read.
+//! names it, with the `outputs` that the stage's `can` allows.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use serde_json::{Map, Value, json};
 
+use super::Problem;
 use super::files::{FilesRead, under};
-use super::{Operation, Problem, ResultKey};
-use crate::prompts::listed;
+use crate::outputs::{self, Can};
 use crate::store::schemas::{self, SCHEMAS};
 
 /// A document that a schema's `$ref` can reach.
@@ -105,6 +105,16 @@ impl Schema {
         }
         let whole_refs = refs.problems.is_empty();
         match shapes(path, &value, read, whole_refs) {
+            Ok(shapes)
+                if whole_refs
+                    && (shapes.iter().any(|shape| has_outputs(&shape.value))
+                        || has_outputs(&value)) =>
+            {
+                schema.problems.push(own(
+                    "has the key `outputs`: Linewright defines it from the stage's `can`"
+                        .to_string(),
+                ));
+            }
             Ok(shapes) if whole_refs => {
                 schema.checked = Some(Checked {
                     path: path.to_string(),
@@ -138,122 +148,43 @@ impl Checked {
             .collect()
     }
 
-    /// The problems of a stage that names it, where `reads` gives the
-    /// operations of each of the stage's outcomes: each key that an action
-    /// reads that a shape gives with a keyword of the key's definition.
-    pub(super) fn redefined_keys(&self, reads: &BTreeMap<String, Vec<Operation>>) -> Vec<Problem> {
-        let mut problems = Vec::new();
-        for shape in &self.shapes {
-            for (key, outcomes) in keys_read(shape, reads) {
-                let Some(given) = shape
-                    .value
-                    .get("properties")
-                    .and_then(|properties| properties.get(key.name()))
-                    .and_then(Value::as_object)
-                else {
-                    continue;
-                };
-                let definition = key
-                    .definition()
-                    .as_object()
-                    .expect("a definition is an object");
-                let keywords: Vec<&str> = given
-                    .keys()
-                    .filter(|keyword| {
-                        *keyword != "description" && definition.contains_key(keyword.as_str())
-                    })
-                    .map(String::as_str)
-                    .collect();
-                if keywords.is_empty() {
-                    continue;
-                }
-                problems.push(Problem {
-                    file: self.path.clone(),
-                    text: format!(
-                        "gives the key `{key}`, which an action of the outcome {} reads, its {}: \
-                         Linewright defines them, and a stage's schema does not repeat that \
-                         definition",
-                        listed(&outcomes),
-                        listed(&keywords)
-                    ),
-                });
-            }
-        }
-        problems
-    }
-
-    /// The schema of a stage that names it, where `reads` gives the
-    /// operations of each outcome, with a `$ref` to the definition of each
-    /// key that an action of a shape's outcomes reads added to that shape's
-    /// key, beside what the shape gives it, bundled so that each `$ref` is
-    /// local and with `type: object` at its root.
-    pub(super) fn contract(
-        &self,
-        reads: &BTreeMap<String, Vec<Operation>>,
-        read: &FilesRead,
-    ) -> Value {
+    /// The schema of a stage that names it and whose agent `can` ask for
+    /// outputs, with the key `outputs` that `can` allows added to each
+    /// shape, bundled so that each `$ref` is local and with `type: object`
+    /// at its root.
+    pub(super) fn contract(&self, can: &Can, read: &FilesRead) -> Value {
         let mut merged = self.value.clone();
-        for shape in &self.shapes {
-            let keys: Vec<ResultKey> = keys_read(shape, reads).into_keys().collect();
-            if keys.is_empty() {
-                continue;
-            }
-            let at = match shape.index {
-                None => &mut merged,
-                Some(index) => &mut merged["oneOf"][index],
-            };
-            if at.get("$ref").is_some() {
-                let properties: Map<String, Value> = keys
-                    .iter()
-                    .map(|key| (key.name().to_string(), json!({ "$ref": key.reference() })))
-                    .collect();
-                *at = json!({ "allOf": [at.take(), { "properties": properties }] });
-                continue;
-            }
-            let properties = at
-                .as_object_mut()
-                .expect("a shape is an object")
-                .entry("properties")
-                .or_insert_with(|| json!({}))
-                .as_object_mut()
-                .expect("`properties` is a mapping in a JSON Schema");
-            for key in keys {
-                let definition = json!({ "$ref": key.reference() });
-                match properties.get_mut(key.name()) {
-                    None => {
-                        properties.insert(key.name().to_string(), definition);
-                    }
-                    Some(Value::Object(given)) if !given.contains_key("$ref") => {
-                        let all = given.entry("allOf").or_insert_with(|| json!([]));
-                        all.as_array_mut()
-                            .expect("`allOf` is a list in a JSON Schema")
-                            .push(definition);
-                    }
-                    Some(given) => *given = json!({ "allOf": [given.take(), definition] }),
+        if let Some(outputs) = outputs::schema(can) {
+            for shape in &self.shapes {
+                let at = match shape.index {
+                    None => &mut merged,
+                    Some(index) => &mut merged["oneOf"][index],
+                };
+                if at.get("$ref").is_some() {
+                    *at = json!({
+                        "allOf": [at.take(), { "properties": { "outputs": outputs.clone() } }]
+                    });
+                    continue;
                 }
+                at.as_object_mut()
+                    .expect("a shape is an object")
+                    .entry("properties")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .expect("`properties` is a mapping in a JSON Schema")
+                    .insert("outputs".to_string(), outputs.clone());
             }
         }
         bundle(merged, &self.path, read)
     }
 }
 
-/// Each key that an action of `shape`'s outcomes reads, with those outcomes.
-fn keys_read<'a>(
-    shape: &'a Shape,
-    reads: &BTreeMap<String, Vec<Operation>>,
-) -> BTreeMap<ResultKey, Vec<&'a str>> {
-    let mut keys: BTreeMap<ResultKey, Vec<&str>> = BTreeMap::new();
-    for outcome in &shape.outcomes {
-        for operation in reads.get(outcome).map(Vec::as_slice).unwrap_or_default() {
-            if let Some(key) = operation.reads() {
-                let outcomes = keys.entry(key).or_default();
-                if !outcomes.contains(&outcome.as_str()) {
-                    outcomes.push(outcome);
-                }
-            }
-        }
-    }
-    keys
+/// Whether `shape` gives the key `outputs`.
+fn has_outputs(shape: &Value) -> bool {
+    shape
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| properties.contains_key("outputs"))
 }
 
 /// The shapes of `root`, the schema at `path`, with their outcomes, where

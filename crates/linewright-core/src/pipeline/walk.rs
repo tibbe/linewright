@@ -7,14 +7,14 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use super::names::{END, shape};
-use super::operations::{ActionFault, Operation, Settings};
 use super::{
-    Action, AgentStage, Entry, FilePath, Follow, Inner, LoopStage, Next, Outcome, Overlap,
-    Pipeline, Schedule, Stage, StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName,
-    WorkerSettings, Workers,
+    AgentStage, Entry, FilePath, Inner, LoopStage, Next, Outcome, Overlap, Pipeline, Schedule,
+    Stage, StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName, WorkerSettings,
+    Workers,
 };
 use crate::config;
 use crate::domain::{Login, Number};
+use crate::outputs::{self, Can};
 use crate::prompts::listed;
 use crate::settings_file::{self, Mapping, Value};
 use crate::store::events::ItemState;
@@ -60,15 +60,8 @@ fn entry_place(number: usize) -> String {
     format!("entry {number} of `on`")
 }
 
-/// What follows an outcome or starts a run, with each operation that its
-/// `do` names, those of the actions with problems included.
-pub(super) struct FollowDraft {
-    pub(super) follow: Follow,
-    pub(super) operations: Vec<Operation>,
-}
-
-/// What follows each outcome, in the file's order.
-pub(super) type NextDraft = Vec<(Outcome, FollowDraft)>;
+/// The stage that follows each outcome, in the file's order.
+pub(super) type NextDraft = Vec<(Outcome, Then)>;
 
 /// A stage's `worker`, as the file gives it.
 pub(super) struct WorkerRef {
@@ -88,6 +81,7 @@ pub(super) enum KindDraft {
         worker: Option<WorkerRef>,
         prompt: Option<FilePath>,
         result: Option<FilePath>,
+        can: Can,
         next: Option<NextDraft>,
     },
     Wait {
@@ -110,27 +104,28 @@ impl KindDraft {
             worker: None,
             prompt: None,
             result: None,
+            can: Can::default(),
             next: None,
         }
     }
 
     /// What follows each outcome, of an agent stage or a wait; none for a
     /// loop.
-    pub(super) fn next(&self) -> impl Iterator<Item = (&Outcome, &FollowDraft)> {
+    pub(super) fn next(&self) -> impl Iterator<Item = (&Outcome, &Then)> {
         let next = match self {
             KindDraft::Agent { next, .. } | KindDraft::Wait { next, .. } => next.as_deref(),
             KindDraft::Loop { .. } => None,
         };
         next.unwrap_or_default()
             .iter()
-            .map(|(outcome, follow)| (outcome, follow))
+            .map(|(outcome, then)| (outcome, then))
     }
 
     /// Each `then` of the stage: of each outcome, or the loop's own.
     pub(super) fn thens(&self) -> Vec<&Then> {
         match self {
             KindDraft::Agent { .. } | KindDraft::Wait { .. } => {
-                self.next().map(|(_, follow)| &follow.follow.then).collect()
+                self.next().map(|(_, then)| then).collect()
             }
             KindDraft::Loop { then, .. } => vec![then],
         }
@@ -200,11 +195,13 @@ fn finish_inner(kind: KindDraft) -> Option<Inner> {
             worker,
             prompt,
             result,
+            can,
             next,
         } => Inner::Agent(AgentStage {
             worker: WorkerName::new(&worker?.text)?,
             prompt: prompt?,
             result: result?,
+            can,
             next: finish_next(next?),
         }),
         KindDraft::Wait {
@@ -221,11 +218,7 @@ fn finish_inner(kind: KindDraft) -> Option<Inner> {
 }
 
 fn finish_next(next: NextDraft) -> Next {
-    Next(
-        next.into_iter()
-            .map(|(outcome, follow)| (outcome, follow.follow))
-            .collect(),
-    )
+    Next(next)
 }
 
 /// The problems of the walk, each a text.
@@ -398,7 +391,8 @@ fn worker_settings(place: &str, given: Mapping, problems: &mut Problems) -> Work
 /// Where a stage is: outside a loop, or in the loop of this name.
 pub(super) type Scope<'a> = Option<&'a str>;
 
-const AGENT_KEYS: [&str; 4] = ["worker", "prompt", "result", "next"];
+const AGENT_KEYS: [&str; 5] = ["worker", "prompt", "result", "can", "next"];
+const AGENT_REQUIRED_KEYS: [&str; 4] = ["worker", "prompt", "result", "next"];
 const WAIT_KEYS: [&str; 3] = ["wait", "deadline", "next"];
 const LOOP_KEYS: [&str; 4] = ["loop", "start", "stages", "then"];
 const LOOP_REQUIRED_KEYS: [&str; 3] = ["loop", "start", "stages"];
@@ -455,7 +449,7 @@ fn walk_stage(
     let (takes, words): (&[&str], &str) = match kind {
         Kind::Agent => (
             &AGENT_KEYS,
-            "an agent stage's keys are `worker`, `prompt`, `result` and `next`",
+            "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`",
         ),
         Kind::Wait => (
             &WAIT_KEYS,
@@ -467,7 +461,7 @@ fn walk_stage(
         ),
     };
     let required: &[&str] = match kind {
-        Kind::Agent => &AGENT_KEYS,
+        Kind::Agent => &AGENT_REQUIRED_KEYS,
         Kind::Wait => &WAIT_KEYS,
         Kind::Loop => &LOOP_REQUIRED_KEYS,
     };
@@ -517,8 +511,13 @@ fn walk_stage(
             (KindDraft::Agent { result, .. }, "result") => {
                 *result = one(value, &of, problems).map(FilePath);
             }
+            (KindDraft::Agent { can, .. }, "can") => {
+                let (read, found) = outputs::can(name, value);
+                *can = read;
+                problems.extend(found);
+            }
             (KindDraft::Agent { next, .. }, "next") => {
-                *next = walk_next(name, value, None, problems);
+                *next = walk_next(name, value, problems);
             }
             (KindDraft::Wait { wait, .. }, "wait") => {
                 if let Some(text) = one(value, &of, problems) {
@@ -540,7 +539,7 @@ fn walk_stage(
                 }
             }
             (KindDraft::Wait { next, .. }, "next") => {
-                *next = walk_next(name, value, Some("a wait has no result"), problems);
+                *next = walk_next(name, value, problems);
             }
             (KindDraft::Loop { rounds, .. }, "loop") => {
                 if let Some(text) = one(value, &of, problems) {
@@ -596,14 +595,7 @@ fn walk_stage(
 }
 
 /// The `next` of the stage `stage`, `None` where it is not a mapping.
-/// `why`, for a stage without a result, is why an operation cannot read
-/// one.
-fn walk_next(
-    stage: &str,
-    value: Value,
-    why: Option<&str>,
-    problems: &mut Problems,
-) -> Option<NextDraft> {
+fn walk_next(stage: &str, value: Value, problems: &mut Problems) -> Option<NextDraft> {
     let Value::Mapping(outcomes) = value else {
         problems.push(not_a_mapping(&format!("the stage `{stage}`'s `next`")));
         return None;
@@ -611,55 +603,23 @@ fn walk_next(
     let mut next = Vec::new();
     for (outcome, given) in outcomes {
         let place = format!("the stage `{stage}`'s outcome `{outcome}`");
-        let mut follow = FollowGiven::default();
+        let mut then = Then::End;
         match given {
             Value::Mapping(keys) => {
                 for (key, entry) in keys {
                     match key.as_str() {
-                        "do" => follow.take_do(&place, entry, why, problems),
-                        "then" => follow.take_then(&place, entry, problems),
+                        "then" => then = walk_then(&place, entry, problems),
                         _ => problems.push(format!(
-                            "{place} has the key `{key}`: what follows an outcome is `do`, \
-                             `then` or both"
+                            "{place} has the key `{key}`: what follows an outcome is `then`"
                         )),
                     }
                 }
             }
             Value::Scalar(_) | Value::List(_) => problems.push(not_a_mapping(&place)),
         }
-        next.push((Outcome(outcome), follow.draft()));
+        next.push((Outcome(outcome), then));
     }
     Some(next)
-}
-
-/// `do` and `then`, as a place gives them.
-#[derive(Default)]
-struct FollowGiven {
-    actions: Option<(Vec<Action>, Vec<Operation>)>,
-    then: Option<Then>,
-}
-
-impl FollowGiven {
-    /// `why`, for a place without a result, is why an operation cannot
-    /// read one.
-    fn take_do(&mut self, place: &str, value: Value, why: Option<&str>, problems: &mut Problems) {
-        self.actions = Some(walk_actions(place, value, why, problems));
-    }
-
-    fn take_then(&mut self, place: &str, value: Value, problems: &mut Problems) {
-        self.then = Some(walk_then(place, value, problems));
-    }
-
-    fn draft(self) -> FollowDraft {
-        let (actions, operations) = self.actions.unwrap_or_default();
-        FollowDraft {
-            follow: Follow {
-                actions,
-                then: self.then.unwrap_or(Then::End),
-            },
-            operations,
-        }
-    }
 }
 
 /// The `then` of `place`, the end where it has a problem.
@@ -677,114 +637,6 @@ fn walk_then(place: &str, value: Value, problems: &mut Problems) -> Then {
             problems.push(fault.problem(&of, &text));
             Then::End
         }
-    }
-}
-
-fn walk_actions(
-    place: &str,
-    value: Value,
-    why: Option<&str>,
-    problems: &mut Problems,
-) -> (Vec<Action>, Vec<Operation>) {
-    let Value::List(entries) = value else {
-        problems.push(format!("{place}'s `do` is not a list of actions"));
-        return (Vec::new(), Vec::new());
-    };
-    let mut actions = Vec::new();
-    let mut operations = Vec::new();
-    for entry in entries {
-        let (name, settings) = match entry {
-            Value::Scalar(name) => (name, None),
-            Value::Mapping(mapping) if mapping.len() == 1 => {
-                let (name, settings) = mapping.into_iter().next().expect("it has one entry");
-                (name, Some(settings))
-            }
-            Value::Mapping(_) | Value::List(_) => {
-                problems.push(format!(
-                    "{place} has an action that is not an operation's name, or the name with \
-                     its settings"
-                ));
-                continue;
-            }
-        };
-        let Some(operation) = Operation::from_name(&name) else {
-            problems.push(format!("{place} does `{name}`, which is not an operation"));
-            continue;
-        };
-        operations.push(operation);
-        if let (Some(why), Some(key)) = (why, operation.reads()) {
-            problems.push(format!(
-                "{place} does `{operation}`, which reads `{}` from a result, and {why}",
-                key.name()
-            ));
-        }
-        let settings = match settings {
-            None => Settings::None,
-            Some(given) => settings_of(place, operation, given, problems),
-        };
-        match operation.action(&settings) {
-            Ok(action) => actions.push(action),
-            Err(ActionFault::TakesNone) => problems.push(format!(
-                "{place} gives `{operation}` settings, and it takes none"
-            )),
-            Err(ActionFault::WithoutLabels) => {
-                if !matches!(settings, Settings::Other) {
-                    problems.push(format!(
-                        "{place} does `{operation}` without its labels, such as \
-                         `- {operation}: [ready-for-human]`"
-                    ));
-                }
-            }
-            Err(ActionFault::PrCreateSettings) => problems.push(format!(
-                "{place} does `pr.create` with settings other than `draft`, which is `true` or \
-                 `false`"
-            )),
-        }
-    }
-    (actions, operations)
-}
-
-/// The settings `value` that an action gives `operation`.
-fn settings_of(
-    place: &str,
-    operation: Operation,
-    value: Value,
-    problems: &mut Problems,
-) -> Settings {
-    match operation {
-        Operation::WorkitemLabelAdd | Operation::WorkitemLabelRemove => {
-            match list(value, &format!("{place}'s `{operation}`"), problems) {
-                Some(labels) => Settings::Labels(labels),
-                None => Settings::Other,
-            }
-        }
-        Operation::PrCreate => match value {
-            Value::Mapping(settings) => {
-                let mut draft = None;
-                for (key, setting) in settings {
-                    draft = match (key.as_str(), setting) {
-                        ("draft", Value::Scalar(text)) if text == "true" => Some(true),
-                        ("draft", Value::Scalar(text)) if text == "false" => Some(false),
-                        _ => return Settings::Other,
-                    };
-                }
-                draft.map_or(Settings::None, Settings::Draft)
-            }
-            Value::Scalar(_) | Value::List(_) => Settings::Other,
-        },
-        Operation::Comment
-        | Operation::WorkitemCreate
-        | Operation::WorkitemClose
-        | Operation::WorkitemType
-        | Operation::WorkitemAssign
-        | Operation::BranchPush
-        | Operation::PrEditBody
-        | Operation::PrUpdateBranch
-        | Operation::PrReady
-        | Operation::PrMerge
-        | Operation::PrClose
-        | Operation::PrThreadReply
-        | Operation::PrRequestReview => Settings::Other,
     }
 }
 

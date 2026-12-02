@@ -8,14 +8,10 @@
       "properties": {
         "outcome": {
           "const": "done"
-        },
-        "pull_request": {
-          "description": "The pull request to open, its description ending with `Closes #N` for the issue."
         }
       },
       "required": [
-        "outcome",
-        "pull_request"
+        "outcome"
       ]
     },
     {
@@ -24,14 +20,10 @@
       "properties": {
         "outcome": {
           "const": "gave-up"
-        },
-        "comment": {
-          "description": "Why, and what a person must decide."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     }
   ]

@@ -448,6 +448,29 @@ impl Store for Journal {
         .await
     }
 
+    async fn set_issue_fields(
+        &self,
+        issue: Number,
+        fields: &[crate::outputs::IssueField],
+    ) -> Result<()> {
+        self.kept(
+            Entry::new(
+                "set-issue-fields",
+                json!({"issue": issue, "fields": fields}),
+            ),
+            self.inner.set_issue_fields(issue, fields),
+        )
+        .await
+    }
+
+    async fn edit_comment(&self, id: &str, body: &str) -> Result<()> {
+        self.kept(
+            Entry::new("edit-comment", json!({"comment": id, "body": body})),
+            self.inner.edit_comment(id, body),
+        )
+        .await
+    }
+
     async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()> {
         self.kept(
             Entry::new(

@@ -771,7 +771,6 @@ async fn session(
             &Facts {
                 repo: &repo.repo,
                 default_branch: &sessions.default_branch,
-                merge_method: repo.merge_method,
                 attachments,
             },
             &target,

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::attachments::{BadReference, Refusal};
-use crate::domain::{self, MergeMethod};
+use crate::domain;
 use crate::results::{Mismatch, ParseError};
 use crate::store::json::{self, EventJson, ItemJson};
 use crate::store::operations::Reason;
@@ -21,21 +21,21 @@ pub const FILES: &[(&str, &str)] = &[
     ("parts/attachment-refused.md", ATTACHMENT_REFUSED),
     ("parts/attachment-secret.md", ATTACHMENT_SECRET),
     ("parts/attachments.md", ATTACHMENTS),
-    ("parts/blocking-cycle.md", BLOCKING_CYCLE),
     ("parts/duplicate-id.md", DUPLICATE_ID),
     ("parts/facts.md", FACTS),
     ("parts/held-credential.md", HELD_CREDENTIAL),
     ("parts/no-json-object.md", NO_JSON_OBJECT),
     ("parts/no-outcome.md", NO_OUTCOME),
     ("parts/no-types.md", NO_TYPES),
-    ("parts/parent-not-an-issue.md", PARENT_NOT_AN_ISSUE),
     ("parts/pushed-over.md", PUSHED_OVER),
     ("parts/pushed-secret-found.md", PUSHED_SECRET_FOUND),
     ("parts/pushed-secret.md", PUSHED_SECRET),
+    ("parts/too-many-outputs.md", TOO_MANY_OUTPUTS),
     ("parts/trial-output.md", TRIAL_OUTPUT),
-    ("parts/unknown-blocker.md", UNKNOWN_BLOCKER),
+    ("parts/unknown-dependency.md", UNKNOWN_DEPENDENCY),
+    ("parts/unknown-id.md", UNKNOWN_ID),
     ("parts/unknown-outcome.md", UNKNOWN_OUTCOME),
-    ("parts/unknown-parent.md", UNKNOWN_PARENT),
+    ("parts/unknown-review-comment.md", UNKNOWN_REVIEW_COMMENT),
     ("parts/unknown-thread.md", UNKNOWN_THREAD),
     ("parts/unknown-type.md", UNKNOWN_TYPE),
     ("scorer.md", SCORER),
@@ -56,16 +56,16 @@ const ATTACHMENT_NOT_A_FILE: &str = include_str!("../prompts/parts/attachment-no
 const ATTACHMENT_OUTSIDE: &str = include_str!("../prompts/parts/attachment-outside.md");
 const ATTACHMENT_REFUSED: &str = include_str!("../prompts/parts/attachment-refused.md");
 const ATTACHMENT_SECRET: &str = include_str!("../prompts/parts/attachment-secret.md");
-const BLOCKING_CYCLE: &str = include_str!("../prompts/parts/blocking-cycle.md");
 const DUPLICATE_ID: &str = include_str!("../prompts/parts/duplicate-id.md");
 const HELD_CREDENTIAL: &str = include_str!("../prompts/parts/held-credential.md");
 const NO_TYPES: &str = include_str!("../prompts/parts/no-types.md");
-const PARENT_NOT_AN_ISSUE: &str = include_str!("../prompts/parts/parent-not-an-issue.md");
 const PUSHED_OVER: &str = include_str!("../prompts/parts/pushed-over.md");
 const PUSHED_SECRET: &str = include_str!("../prompts/parts/pushed-secret.md");
 const PUSHED_SECRET_FOUND: &str = include_str!("../prompts/parts/pushed-secret-found.md");
-const UNKNOWN_BLOCKER: &str = include_str!("../prompts/parts/unknown-blocker.md");
-const UNKNOWN_PARENT: &str = include_str!("../prompts/parts/unknown-parent.md");
+const TOO_MANY_OUTPUTS: &str = include_str!("../prompts/parts/too-many-outputs.md");
+const UNKNOWN_DEPENDENCY: &str = include_str!("../prompts/parts/unknown-dependency.md");
+const UNKNOWN_ID: &str = include_str!("../prompts/parts/unknown-id.md");
+const UNKNOWN_REVIEW_COMMENT: &str = include_str!("../prompts/parts/unknown-review-comment.md");
 const UNKNOWN_THREAD: &str = include_str!("../prompts/parts/unknown-thread.md");
 const UNKNOWN_TYPE: &str = include_str!("../prompts/parts/unknown-type.md");
 const SCORER: &str = include_str!("../prompts/scorer.md");
@@ -116,7 +116,6 @@ pub fn listed<S: AsRef<str>>(values: &[S]) -> String {
 pub struct Facts<'a> {
     pub repo: &'a domain::Repo,
     pub default_branch: &'a str,
-    pub merge_method: MergeMethod,
     /// The session's attachments directory.
     pub attachments: &'a Path,
 }
@@ -145,7 +144,6 @@ pub fn facts(facts: &Facts) -> String {
         &[
             ("repo", &facts.repo.to_string()),
             ("default_branch", facts.default_branch),
-            ("merge_method", &facts.merge_method.to_string()),
             ("attachments", attachments.trim_end()),
         ],
     )
@@ -209,11 +207,18 @@ fn coded<S: AsRef<str>>(values: &[S]) -> String {
 /// `reason`, in the words of its part.
 pub fn reason(reason: &Reason) -> String {
     match reason {
-        Reason::DuplicateId { id } => part(DUPLICATE_ID, &[("id", id)]),
-        Reason::ParentNotAnIssue { id } => part(PARENT_NOT_AN_ISSUE, &[("id", id)]),
-        Reason::UnknownParent { id } => part(UNKNOWN_PARENT, &[("id", id)]),
-        Reason::UnknownBlocker { id } => part(UNKNOWN_BLOCKER, &[("id", id)]),
-        Reason::BlockingCycle { ids } => part(BLOCKING_CYCLE, &[("ids", &coded(ids))]),
+        Reason::TooManyOutputs { output, count, max } => part(
+            TOO_MANY_OUTPUTS,
+            &[
+                ("output", output),
+                ("count", &count.to_string()),
+                ("max", &max.to_string()),
+            ],
+        ),
+        Reason::DuplicateId { key, id } => part(DUPLICATE_ID, &[("key", key), ("id", id)]),
+        Reason::UnknownId { id } => part(UNKNOWN_ID, &[("id", id)]),
+        Reason::UnknownDependency { id } => part(UNKNOWN_DEPENDENCY, &[("id", id)]),
+        Reason::Unreadable(why) => why.clone(),
         Reason::UnknownType { issue_type, types } => part(
             UNKNOWN_TYPE,
             &[("type", issue_type), ("types", &coded(types))],
@@ -353,13 +358,11 @@ mod tests {
         let facts = facts(&Facts {
             repo: &repo,
             default_branch: "main",
-            merge_method: MergeMethod::Squash,
             attachments: Path::new("/work/attachments"),
         });
 
         assert!(!facts.contains("{{"), "{facts}");
         assert!(facts.contains("- Repository: `owner/widgets`"), "{facts}");
-        assert!(facts.contains("- Merge method: `squash`"), "{facts}");
         assert!(facts.contains("`/work/attachments`"), "{facts}");
     }
 

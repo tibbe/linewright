@@ -2,7 +2,10 @@
 //!
 //! The sandbox is a personal repository, and those have no issue types
 //! (<https://docs.github.com/en/issues/tracking-your-work-with-issues/configuring-issues/managing-issue-types-in-an-organization>),
-//! so [`Store::set_issue_type`] has no contract.
+//! so [`Store::set_issue_type`] has no contract, and nor do issue fields,
+//! which are an organization's
+//! (<https://docs.github.com/en/rest/orgs/issue-fields>), but where the
+//! repository lacks them.
 //!
 //! [`Store::set_issue_type`]: linewright_core::store::Store::set_issue_type
 
@@ -11,6 +14,8 @@ use linewright_core::domain::{
     Assignment, ClosedKind, Issue, IssueCloseReason, IssueClosing, IssueEvent, Linked, Login,
     Number, SubIssue, SubIssueState,
 };
+use linewright_core::outputs::{FieldValue, IssueField};
+use linewright_core::store::changes::ItemRead;
 use linewright_core::store::{AnyItem, IssueRead, NewIssue};
 
 use crate::check::{contracts, equal};
@@ -23,6 +28,8 @@ contracts![
     a_removed_label_is_off_the_issue_with_its_removal_recorded,
     removing_a_label_the_issue_lacks_changes_nothing,
     a_comment_reads_back_as_linewrights,
+    a_comment_edited_by_its_id_reads_back_with_its_new_body,
+    an_issue_field_that_the_repository_lacks_is_refused,
     linewright_assigned_is_an_assignee_it_assigned_itself,
     linewright_unassigned_is_no_longer_an_assignee,
     linewright_assigned_among_the_people_is_not_refused,
@@ -240,6 +247,55 @@ async fn a_comment_reads_back_as_linewrights(sandbox: Sandbox) -> Result<()> {
             Ok(())
         }
         comments => bail!("the comments are {comments:?}"),
+    }
+}
+
+async fn a_comment_edited_by_its_id_reads_back_with_its_new_body(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "an edited comment").await?;
+    sandbox
+        .store()
+        .comment(number, "A contract's comment.")
+        .await?;
+    let id = match sandbox.store().item(number).await? {
+        Some(ItemRead::Issue(issue)) => match &issue.json.comments[..] {
+            [comment] => comment.id.clone(),
+            comments => bail!("the comments are {comments:?}"),
+        },
+        other => bail!("read {other:?}"),
+    };
+
+    sandbox.store().edit_comment(&id, "Edited.").await?;
+
+    sandbox
+        .eventually(async || {
+            let issue = held(&sandbox, number).await?;
+            let bodies: Vec<&str> = issue.comments.iter().map(|c| c.body.as_str()).collect();
+            equal("the comments", &bodies, &vec!["Edited."])
+        })
+        .await
+}
+
+async fn an_issue_field_that_the_repository_lacks_is_refused(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "an issue field").await?;
+
+    let set = sandbox
+        .store()
+        .set_issue_fields(
+            number,
+            &[IssueField {
+                name: "Contract size".into(),
+                value: FieldValue::Text("Large".into()),
+            }],
+        )
+        .await;
+
+    match set {
+        Ok(()) => bail!("the field was set"),
+        Err(error) => equal(
+            "the error",
+            error.to_string().as_str(),
+            "the repository has no issue field `Contract size`",
+        ),
     }
 }
 

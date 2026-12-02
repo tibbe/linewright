@@ -1,1 +1,1 @@
-two of the issues have the id `{{id}}`
+two of its outputs have the `{{key}}` `{{id}}`

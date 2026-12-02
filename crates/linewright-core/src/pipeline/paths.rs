@@ -1,13 +1,13 @@
 //! The problems of a pipeline that no one place shows: names that more than
 //! one stage has, workers and the stages that name them, where each `then`
-//! leads, paths back to a stage outside a loop, and the operations and waits
-//! that the starter of an entry of `on` rules out where its paths lead.
+//! leads, paths back to a stage outside a loop, and the outputs and waits
+//! that the event of an entry of `on` rules out where its paths lead.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::operations::Operation;
-use super::walk::{Draft, EntryDraft, FollowDraft, KindDraft, Scope, StageDraft};
-use super::{StageName, Then, WorksOn};
+use super::walk::{Draft, EntryDraft, KindDraft, Scope, StageDraft};
+use super::{StageName, Then};
+use crate::outputs::Needs;
 use crate::store::filters::{EventName, ItemOf};
 
 /// The problems that no one place of `draft` shows, each a text.
@@ -103,8 +103,8 @@ fn thens(stages: &[StageDraft], scope: Scope<'_>, index: &Index<'_>, problems: &
     for stage in stages {
         match &stage.kind {
             KindDraft::Agent { .. } | KindDraft::Wait { .. } => {
-                for (outcome, follow) in stage.kind.next() {
-                    if let Then::Stage(to) = &follow.follow.then {
+                for (outcome, then) in stage.kind.next() {
+                    if let Then::Stage(to) = then {
                         let from = format!("the stage `{}`'s outcome `{outcome}`", stage.text);
                         lead(&from, to.as_str(), scope, index, problems);
                     }
@@ -269,19 +269,19 @@ fn has(event: EventName) -> Has {
     }
 }
 
-/// Where a run that `event` starts lacks what an operation that works on
+/// Where a run that `event` starts lacks what an output that writes to
 /// `need` needs, the words that say what the run lacks.
-fn lack(event: EventName, need: WorksOn) -> Option<String> {
+fn lack(event: EventName, need: Needs) -> Option<String> {
     let has = has(event);
     let lacks = |what: &str| Some(format!("a run that `{event}` starts has no {what}"));
     match need {
-        WorksOn::Item | WorksOn::Issue if has.item.is_none() => lacks("item"),
-        WorksOn::Issue if has.item == Some(ItemIs::Pull) => Some(format!(
+        Needs::Item | Needs::Issue if has.item.is_none() => lacks("item"),
+        Needs::Issue if has.item == Some(ItemIs::Pull) => Some(format!(
             "the item of a run that `{event}` starts is a pull request, not an issue"
         )),
-        WorksOn::Branch if !has.branch => lacks("branch"),
-        WorksOn::Pull if !has.pull => lacks("pull request"),
-        WorksOn::Item | WorksOn::Issue | WorksOn::Branch | WorksOn::Pull => None,
+        Needs::Branch if !has.branch => lacks("branch"),
+        Needs::Pull if !has.pull => lacks("pull request"),
+        Needs::Item | Needs::Issue | Needs::Branch | Needs::Pull => None,
     }
 }
 
@@ -296,7 +296,7 @@ fn starts(entry: &EntryDraft, stages: &[StageDraft], problems: &mut Vec<String>)
         if let KindDraft::Wait {
             wait: Some(wait), ..
         } = &stage.kind
-            && let Some(lack) = lack(event, WorksOn::Pull)
+            && let Some(lack) = lack(event, Needs::Pull)
         {
             problems.push(format!(
                 "the stage `{}` waits for `{wait}`, and entry {number} of `on` leads there: \
@@ -304,26 +304,19 @@ fn starts(entry: &EntryDraft, stages: &[StageDraft], problems: &mut Vec<String>)
                 stage.text
             ));
         }
-        for (outcome, follow) in stage.kind.next() {
-            for (operation, lack) in lacks(follow, event) {
-                problems.push(format!(
-                    "the stage `{}`'s outcome `{outcome}` does `{operation}`, and entry \
-                     {number} of `on` leads there: {lack}",
-                    stage.text
-                ));
+        if let KindDraft::Agent { can, .. } = &stage.kind {
+            for settings in can.iter() {
+                let output = settings.output();
+                if let Some(lack) = output.needs(settings).and_then(|need| lack(event, need)) {
+                    problems.push(format!(
+                        "the stage `{}` can ask for `{output}`, and entry {number} of `on` leads \
+                         there: {lack}",
+                        stage.text
+                    ));
+                }
             }
         }
     }
-}
-
-/// Each operation of `follow` that a run that `event` starts cannot do,
-/// with the words that say what the run lacks.
-fn lacks(follow: &FollowDraft, event: EventName) -> Vec<(Operation, String)> {
-    follow
-        .operations
-        .iter()
-        .filter_map(|&operation| Some((operation, lack(event, operation.works_on()?)?)))
-        .collect()
 }
 
 /// Adds to `reached` each stage that a path of `then` from `from` reaches

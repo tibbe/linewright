@@ -1,5 +1,5 @@
 //! The repository's pipeline, run: an event that an entry of `on` fits
-//! starts a run, which goes through its agent stages and their actions to
+//! starts a run, which goes through its agent stages and their outputs to
 //! its end, goes on where it was after a restart, and is cancelled when a
 //! person stops it.
 
@@ -20,8 +20,8 @@ use linewright_core::testing::*;
 use linewright_core::transcript::SessionRecord;
 use serde_json::json;
 
-/// A pipeline of one worker, `builder`, whose `design` stage comments and
-/// files issues and leads to `implement`, which pushes and opens a pull
+/// A pipeline of one worker, `builder`, whose `design` stage can comment
+/// and file issues and leads to `implement`, which can open a pull
 /// request. An issue labeled `ready-for-agent` starts it.
 const PIPELINE: &str = "\
 workers:
@@ -36,32 +36,29 @@ stages:
     worker: builder
     prompt: prompts/design.md
     result: results/design.schema.json
+    can:
+      add_comment: {}
+      create_issue: { max: 2 }
     next:
       designed:
-        do:
-          - comment
-          - workitem.create
         then: implement
   implement:
     worker: builder
     prompt: prompts/implement.md
     result: results/implement.schema.json
+    can:
+      create_pull_request: { draft: true }
     next:
-      done:
-        do:
-          - branch.push
-          - pr.create: { draft: true }
+      done: {}
 ";
 
 const DESIGN_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "designed" },
-    "comment": { "description": "The design." },
-    "issues": { "description": "The tickets, if the work is cut." }
+    "outcome": { "const": "designed" }
   },
-  "required": ["outcome", "comment"]
+  "required": ["outcome"]
 }
 "#;
 
@@ -69,10 +66,9 @@ const IMPLEMENT_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "done" },
-    "pull_request": { "description": "The pull request to open." }
+    "outcome": { "const": "done" }
   },
-  "required": ["outcome", "pull_request"]
+  "required": ["outcome"]
 }
 "#;
 
@@ -124,10 +120,12 @@ fn ask_for_work(world: &World) -> Number {
 fn designed() -> serde_json::Value {
     json!({
         "outcome": "designed",
-        "comment": "Stream the report.",
-        "issues": [
-            { "id": "stream", "title": "Stream the report", "body": "Write it as it goes." },
-            { "id": "export", "title": "Export it", "body": "Then export.", "blocked_by": ["stream"] }
+        "outputs": [
+            { "type": "add_comment", "body": "Stream the report." },
+            { "type": "create_issue", "temporary_id": "lw_stream", "title": "Stream the report",
+              "body": "Write it as it goes." },
+            { "type": "create_issue", "title": "Export it", "body": "Then export.",
+              "blocked_by": "lw_stream" }
         ]
     })
 }
@@ -162,7 +160,9 @@ fn scripted_to_build(world: &World) {
         commit_in(&call.spec.dir);
         Ok(json!({
             "outcome": "done",
-            "pull_request": { "title": "Stream the report", "body": "It streams." }
+            "outputs": [
+                { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+            ]
         })
         .into())
     });
@@ -218,8 +218,19 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
     );
     assert_eq!(
         turns[0].result_schema["required"],
-        json!(["outcome", "comment"]),
+        json!(["outcome"]),
         "the stage's schema goes to the harness"
+    );
+    let shapes: Vec<&str> = turns[0].result_schema["properties"]["outputs"]["items"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|shape| shape["properties"]["type"]["const"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shapes,
+        ["add_comment", "create_issue"],
+        "with the outputs that its stage can ask for"
     );
 
     let runs = runs_of(&world).await;
@@ -260,7 +271,7 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
     );
 
     let journal: Vec<String> = runs
-        .actions(run(1))
+        .writes(run(1))
         .await
         .unwrap()
         .into_iter()
@@ -269,7 +280,7 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
     assert_eq!(
         journal,
         ["comment", "file-issue", "file-issue", "push", "open-pull"],
-        "the actions in the order of `do`, each write once"
+        "the outputs in the order of the result, each write once"
     );
 
     let issue_now = world.issue(issue);
@@ -280,7 +291,20 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
     );
     let read = world.store.pull_read(pull).await;
     assert_eq!(read.head_ref, "linewright/1-export-the-report");
-    assert!(read.body.contains("It streams."), "{}", read.body);
+    assert_eq!(read.body, format!("It streams.\n\nFixes {issue}"));
+    let [stream, export] = filed[..] else {
+        panic!("{filed:?}")
+    };
+    let export = world.issue(export.number());
+    assert_eq!(
+        export
+            .blocked_by
+            .iter()
+            .map(|b| b.number)
+            .collect::<Vec<_>>(),
+        [stream.number()],
+        "an issue blocked by the `temporary_id` of another is marked as blocked by it"
+    );
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
@@ -300,7 +324,9 @@ async fn an_event_on_an_item_that_a_working_run_holds_waits_and_starts_its_run_w
         commit_in(&call.spec.dir);
         Ok(json!({
             "outcome": "done",
-            "pull_request": { "title": "Stream the report", "body": "It streams." }
+            "outputs": [
+                { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+            ]
         })
         .into())
     });
@@ -344,9 +370,9 @@ async fn an_event_on_an_item_that_a_working_run_holds_waits_and_starts_its_run_w
 #[test_log::test(tokio::test)]
 async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_item() {
     let mut world = with_the_pipeline().await;
-    world
-        .harness
-        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    world.harness.on_stage("design", |_| {
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
+    });
     world
         .harness
         .reports_spend(TurnSpend::OfTurn(Figures(BTreeMap::from([(
@@ -364,11 +390,11 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     assert_eq!(turns.len(), 2, "the result goes back once: {turns:?}");
     assert_eq!(
         turns[1].prompt,
-        "Your final message could not be used: \"comment\" is a required property\n\nAnswer again with only the result JSON object.\n"
+        "Your final message could not be used: `/outputs`: \"none\" is not of type \"array\"\n\nAnswer again with only the result JSON object.\n"
     );
     let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
     assert_eq!(recorded.outcome(), Outcome::Failed);
-    let reason = "its result was not accepted: \"comment\" is a required property";
+    let reason = "its result was not accepted: `/outputs`: \"none\" is not of type \"array\"";
     assert_eq!(recorded.state.reason(), Some(reason));
     assert_eq!(
         stage_dollars(&recorded.stages[0]),
@@ -417,7 +443,7 @@ async fn a_stage_whose_result_went_back_once_costs_both_its_turns_and_a_later_st
     world.harness.on_stage("design", move |_| {
         if design_turns.fetch_add(1, Ordering::SeqCst) == 0 {
             designer.reports_spend(session_so_far(0.25));
-            Ok(json!({ "outcome": "designed" }).into())
+            Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
         } else {
             designer.reports_spend(session_so_far(0.75));
             Ok(designed().into())
@@ -429,7 +455,9 @@ async fn a_stage_whose_result_went_back_once_costs_both_its_turns_and_a_later_st
         commit_in(&call.spec.dir);
         Ok(json!({
             "outcome": "done",
-            "pull_request": { "title": "Stream the report", "body": "It streams." }
+            "outputs": [
+                { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+            ]
         })
         .into())
     });
@@ -496,7 +524,7 @@ async fn files_with_a_problem_leave_runs_on_the_last_good_files_and_status_names
         unusable,
         [
             ".linewright/pipeline.yaml: the stage `implement` has the key `extra`: an agent \
-          stage's keys are `worker`, `prompt`, `result` and `next`"
+          stage's keys are `worker`, `prompt`, `result`, `can` and `next`"
         ]
     );
 }
@@ -559,52 +587,79 @@ fn clone_dirs(world: &World) -> Vec<String> {
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_serve_killed_between_two_writes_of_an_outcome_does_the_writes_left_and_none_twice() {
-    let mut world = with_the_pipeline().await;
-    scripted_to_build(&world);
-    let issue = ask_for_work(&world);
-    let mut comment_landed = world.store.pause_after(Write::Comment { number: issue });
-    world.factory.cycle().await.unwrap();
-    comment_landed.reached().await;
+async fn a_serve_killed_at_any_write_of_a_results_outputs_makes_those_left_and_none_twice() {
+    for at in [
+        Write::Comment { number: Number(1) },
+        Write::CreateIssue {
+            title: "Stream the report".into(),
+        },
+        Write::CreateIssue {
+            title: "Export it".into(),
+        },
+        Write::OpenPull {
+            head: "linewright/1-export-the-report".into(),
+        },
+    ] {
+        let mut world = with_the_pipeline().await;
+        scripted_to_build(&world);
+        let issue = ask_for_work(&world);
+        let mut landed = world.store.pause_after(at.clone());
+        world.factory.cycle().await.unwrap();
+        landed.reached().await;
 
-    world.restart(|_| {}).await;
-    world.poll().await;
+        world.restart(|_| {}).await;
+        world.poll().await;
 
-    assert_eq!(
-        linewrights_comments(&world, issue, "Stream the report."),
-        1,
-        "the comment, landed but not recorded, is found and not posted again"
-    );
-    assert_eq!(filed(&world), ["Stream the report", "Export it"]);
-    let purposes: Vec<Purpose> = world
-        .harness
-        .turns()
-        .into_iter()
-        .map(|t| t.purpose)
-        .collect();
-    assert_eq!(
-        purposes,
-        [
-            Purpose::Stage("design".into()),
-            Purpose::Stage("implement".into())
-        ],
-        "the stage whose actions were left is not worked again"
-    );
-    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
-    assert_eq!(recorded.outcome(), Outcome::Done);
-    let stages: Vec<(&str, Option<&str>, usize)> = recorded
-        .stages
-        .iter()
-        .map(|s| (s.stage.as_str(), s.outcome.as_deref(), s.outputs.len()))
-        .collect();
-    assert_eq!(
-        stages,
-        [
-            ("design", Some("designed"), 2),
-            ("implement", Some("done"), 1)
-        ]
-    );
-    drop(comment_landed);
+        assert_eq!(
+            linewrights_comments(&world, issue, "Stream the report."),
+            1,
+            "{at:?}: the comment is posted once"
+        );
+        assert_eq!(
+            filed(&world),
+            ["Stream the report", "Export it"],
+            "{at:?}: each issue is filed once"
+        );
+        assert_eq!(world.store.pulls().len(), 1, "{at:?}: one pull request");
+        assert_eq!(
+            world
+                .store
+                .pushed_to("linewright/1-export-the-report")
+                .len(),
+            1,
+            "{at:?}: one push"
+        );
+        let purposes: Vec<Purpose> = world
+            .harness
+            .turns()
+            .into_iter()
+            .map(|t| t.purpose)
+            .collect();
+        assert_eq!(
+            purposes,
+            [
+                Purpose::Stage("design".into()),
+                Purpose::Stage("implement".into())
+            ],
+            "{at:?}: the stage whose outputs were left is not worked again"
+        );
+        let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+        assert_eq!(recorded.outcome(), Outcome::Done, "{at:?}");
+        let stages: Vec<(&str, Option<&str>, usize)> = recorded
+            .stages
+            .iter()
+            .map(|s| (s.stage.as_str(), s.outcome.as_deref(), s.outputs.len()))
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                ("design", Some("designed"), 2),
+                ("implement", Some("done"), 1)
+            ],
+            "{at:?}"
+        );
+        drop(landed);
+    }
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
@@ -632,7 +687,9 @@ async fn a_serve_stopped_while_a_stage_works_starts_it_again_in_the_workers_sess
             commit_in(&call.spec.dir);
             Ok(json!({
                 "outcome": "done",
-                "pull_request": { "title": "Stream the report", "body": "It streams." }
+                "outputs": [
+                    { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+                ]
             })
             .into())
         }
@@ -730,7 +787,7 @@ async fn a_serve_stopped_while_a_workers_first_stage_works_starts_it_again_in_a_
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_person_who_closes_the_item_while_the_run_does_its_actions_cancels_it_after_them() {
+async fn a_person_who_closes_the_item_while_the_run_makes_its_outputs_cancels_it_after_them() {
     let mut world = with_the_pipeline().await;
     scripted_to_build(&world);
     let issue = ask_for_work(&world);
@@ -750,7 +807,7 @@ async fn a_person_who_closes_the_item_while_the_run_does_its_actions_cancels_it_
     assert_eq!(
         filed(&world),
         ["Stream the report", "Export it"],
-        "the actions in progress are finished"
+        "the outputs in progress are made"
     );
     let purposes: Vec<Purpose> = world
         .harness
@@ -808,9 +865,9 @@ async fn a_person_who_unassigns_linewright_while_a_stage_works_cancels_the_run()
 #[test_log::test(tokio::test)]
 async fn at_start_a_failed_runs_clone_is_kept_and_a_clone_of_no_run_is_removed() {
     let mut world = with_the_pipeline().await;
-    world
-        .harness
-        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    world.harness.on_stage("design", |_| {
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
+    });
     ask_for_work(&world);
     world.poll().await;
     let runs = runs_of(&world).await;
@@ -853,7 +910,11 @@ async fn a_poll_reads_the_items_of_linewrights_work_for_the_board() {
                 .flat_map(move |column| lane.cards(column).iter().map(move |c| (c.number, column)))
         })
         .collect();
-    assert_eq!(cards, [(pull, linewright_core::board::Column::InReview)]);
+    assert_eq!(
+        cards,
+        [(issue, linewright_core::board::Column::InReview)],
+        "the pull request fixes the issue, whose card it is"
+    );
 }
 
 /// What `git push` reports when GitHub refuses the token write access.
@@ -888,7 +949,9 @@ async fn a_run_that_timed_out_resumed_goes_on_in_its_clone_and_its_session_and_e
         commit_in(&call.spec.dir);
         Ok(json!({
             "outcome": "done",
-            "pull_request": { "title": "Stream the report", "body": "It streams." }
+            "outputs": [
+                { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+            ]
         })
         .into())
     });
@@ -943,7 +1006,7 @@ async fn a_run_that_timed_out_resumed_goes_on_in_its_clone_and_its_session_and_e
 }
 
 #[test_log::test(tokio::test)]
-async fn a_run_that_failed_at_an_action_resumed_does_the_actions_left_and_no_agent_turn() {
+async fn a_run_that_failed_at_an_output_resumed_makes_it_again_and_no_agent_turn() {
     let mut world = with_the_pipeline().await;
     scripted_to_build(&world);
     world.store.refuse_pushes(PUSH_DENIED);
@@ -955,7 +1018,7 @@ async fn a_run_that_failed_at_an_action_resumed_does_the_actions_left_and_no_age
         recorded
             .state
             .reason()
-            .is_some_and(|reason| reason.starts_with("`branch.push` failed")),
+            .is_some_and(|reason| reason.starts_with("outputs failed: `create_pull_request`: ")),
         "{:?}",
         recorded.state.reason()
     );
@@ -991,16 +1054,16 @@ async fn a_run_that_failed_at_an_action_resumed_does_the_actions_left_and_no_age
     assert_eq!(
         linewrights_comments(&world, issue, "Stream the report."),
         1,
-        "the actions done before the failure are not done again"
+        "the outputs made before the failure are not made again"
     );
 }
 
 #[test_log::test(tokio::test)]
 async fn a_run_that_cannot_be_resumed_is_refused_saying_why() {
     let mut world = with_the_pipeline().await;
-    world
-        .harness
-        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    world.harness.on_stage("design", |_| {
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
+    });
     ask_for_work(&world);
     world.poll().await;
 
@@ -1030,7 +1093,7 @@ async fn a_failed_run_is_not_resumed_while_another_run_holds_its_item() {
         if turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
             post.wait();
         }
-        Ok(json!({ "outcome": "designed" }).into())
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
     });
     let issue = ask_for_work(&world);
     world.poll().await;
@@ -1055,9 +1118,9 @@ async fn a_failed_run_is_not_resumed_while_another_run_holds_its_item() {
 #[test_log::test(tokio::test)]
 async fn discarding_a_failed_run_removes_its_clone_and_so_does_closing_its_item() {
     let mut world = with_the_pipeline().await;
-    world
-        .harness
-        .on_stage("design", |_| Ok(json!({ "outcome": "designed" }).into()));
+    world.harness.on_stage("design", |_| {
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
+    });
     ask_for_work(&world);
     let second = world
         .store
@@ -1102,9 +1165,9 @@ async fn a_resumed_run_waiting_for_its_place_stays_failed_and_closing_its_item_d
             }),
             1 => {
                 post.wait();
-                Ok(json!({ "outcome": "designed" }).into())
+                Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
             }
-            _ => Ok(json!({ "outcome": "designed" }).into()),
+            _ => Ok(json!({ "outcome": "designed", "outputs": "none" }).into()),
         }
     });
     let first = ask_for_work(&world);

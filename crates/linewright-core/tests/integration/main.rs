@@ -30,6 +30,7 @@ mod local_store;
 mod logs;
 mod maintenance;
 mod operations;
+mod outputs;
 mod phrase;
 mod pipeline_runs;
 mod pipeline_waits;

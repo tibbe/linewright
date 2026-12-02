@@ -93,20 +93,19 @@ stages:
     worker: builder
     prompt: prompts/design.md
     result: results/design.schema.json
+    can:
+      add_comment: {}
     next:
       designed:
-        do:
-          - comment
         then: implement
   implement:
     worker: builder
     prompt: prompts/implement.md
     result: results/implement.schema.json
+    can:
+      create_pull_request: { draft: true }
     next:
       done:
-        do:
-          - branch.push
-          - pr.create: { draft: true }
         then: checks
   checks:
     wait: checks
@@ -122,10 +121,9 @@ const DESIGN_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "designed" },
-    "comment": { "description": "The design." }
+    "outcome": { "const": "designed" }
   },
-  "required": ["outcome", "comment"]
+  "required": ["outcome"]
 }
 "#;
 
@@ -133,10 +131,9 @@ const IMPLEMENT_SCHEMA: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "outcome": { "const": "done" },
-    "pull_request": { "description": "The pull request to open." }
+    "outcome": { "const": "done" }
   },
-  "required": ["outcome", "pull_request"]
+  "required": ["outcome"]
 }
 "#;
 
@@ -174,7 +171,11 @@ async fn with_the_pipeline() -> World {
 /// session's clone.
 fn scripted_to_build(harness: &ScriptedHarness) {
     harness.on_stage("design", |_| {
-        Ok(json!({ "outcome": "designed", "comment": "Stream the report." }).into())
+        Ok(json!({
+            "outcome": "designed",
+            "outputs": [{ "type": "add_comment", "body": "Stream the report." }]
+        })
+        .into())
     });
     harness.on_stage("implement", |call| {
         commit_in(
@@ -184,7 +185,9 @@ fn scripted_to_build(harness: &ScriptedHarness) {
         );
         Ok(json!({
             "outcome": "done",
-            "pull_request": { "title": "Stream the report", "body": "It streams." }
+            "outputs": [
+                { "type": "create_pull_request", "title": "Stream the report", "body": "It streams." }
+            ]
         })
         .into())
     });
@@ -425,10 +428,10 @@ stages:
     worker: builder
     prompt: prompts/design.md
     result: results/design.schema.json
+    can:
+      add_comment: {}
     next:
-      designed:
-        do:
-          - comment
+      designed: {}
 ";
 
 /// `read` with `pipeline` as its pipeline file, and without the files that

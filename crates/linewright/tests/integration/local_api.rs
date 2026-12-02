@@ -1725,17 +1725,17 @@ stages:
     worker: designer
     prompt: prompts/design.md
     result: results/design.schema.json
+    can:
+      add_comment: {}
     next:
-      designed:
-        do:
-          - comment
+      designed: {}
 ";
 
 const DESIGNED: &str = r#"{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "properties": { "outcome": { "const": "designed" }, "comment": {} },
-  "required": ["outcome", "comment"]
+  "properties": { "outcome": { "const": "designed" } },
+  "required": ["outcome"]
 }
 "#;
 
@@ -1774,7 +1774,11 @@ async fn resume_and_discard_print_what_serve_did_or_why_it_refused() {
                     log_tail: String::new(),
                 });
             }
-            Ok(serde_json::json!({ "outcome": "designed", "comment": "Done." }).into())
+            Ok(serde_json::json!({
+                "outcome": "designed",
+                "outputs": [{ "type": "add_comment", "body": "Done." }]
+            })
+            .into())
         }
     });
     world.poll().await;

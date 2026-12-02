@@ -8,14 +8,10 @@
       "properties": {
         "outcome": {
           "const": "build"
-        },
-        "comment": {
-          "description": "The design."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     },
     {
@@ -24,19 +20,10 @@
       "properties": {
         "outcome": {
           "const": "cut"
-        },
-        "comment": {
-          "description": "The design, and the issues in order, with why they are cut that way."
-        },
-        "issues": {
-          "description": "The pieces, in the order to build them.",
-          "minItems": 2
         }
       },
       "required": [
-        "outcome",
-        "comment",
-        "issues"
+        "outcome"
       ]
     },
     {
@@ -45,14 +32,10 @@
       "properties": {
         "outcome": {
           "const": "nothing-to-build"
-        },
-        "comment": {
-          "description": "Why."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     }
   ]

@@ -62,99 +62,80 @@ stages:
     worker: triage
     prompt: prompts/triage.md
     result: results/triage.schema.json
+    can:
+      add_comment: {}
+      add_labels:
+        allowed: [ready-for-agent, needs-info, ready-for-human]
+        create-if-missing: true
+        max: 1
+      remove_labels:
+        allowed: [needs-triage, needs-info]
+        max: 1
     next:
       ready:
-        do:
-          - comment
-          - workitem.label.remove: [needs-triage]
-          - workitem.label.remove: [needs-info]
-          - workitem.label.add: [ready-for-agent]
         then: design
-      needs-info:
-        do:
-          - comment
-          - workitem.label.remove: [needs-triage]
-          - workitem.label.add: [needs-info]
-          - workitem.assign
-      needs-a-person:
-        do:
-          - comment
-          - workitem.label.remove: [needs-triage]
-          - workitem.label.remove: [needs-info]
-          - workitem.label.add: [ready-for-human]
+      needs-info: {}
+      needs-a-person: {}
 
   design:
     worker: design
     prompt: prompts/design.md
     result: results/design.schema.json
+    can:
+      add_comment: {}
+      add_labels:
+        allowed: ["linewright:designed", ready-for-human]
+        create-if-missing: true
+      create_issue: { max: 10, labels: [ready-for-agent] }
+      link_sub_issue: { max: 10 }
     next:
       build:
-        do:
-          - comment
-          - workitem.label.add: ["linewright:designed"]
         then: implement
-      cut:
-        do:
-          - comment
-          - workitem.create
-          - workitem.label.add: ["linewright:designed"]
-      nothing-to-build:
-        do:
-          - comment
-          - workitem.label.add: [ready-for-human]
+      cut: {}
+      nothing-to-build: {}
 
   design-spec-change:
     worker: design
     prompt: prompts/design-spec-change.md
     result: results/design-spec-change.schema.json
+    can:
+      add_comment: {}
+      create_issue: { max: 10, labels: [ready-for-agent] }
     next:
-      cut:
-        do:
-          - comment
-          - workitem.create
-      nothing-to-build:
-        do:
-          - comment
+      cut: {}
+      nothing-to-build: {}
 
   implement:
     worker: build
     prompt: prompts/implement.md
     result: results/implement.schema.json
+    can:
+      create_pull_request: { draft: false, if-no-changes: error }
+      add_comment: {}
+      add_labels: { allowed: [ready-for-human], create-if-missing: true }
     next:
       done:
-        do:
-          - branch.push
-          - pr.create: { draft: true }
         then: checks
-      gave-up:
-        do:
-          - comment
-          - workitem.label.add: [ready-for-human]
+      gave-up: {}
 
   rework:
     worker: build
     prompt: prompts/rework.md
     result: results/rework.schema.json
+    can:
+      push_to_pull_request_branch: {}
+      add_comment: {}
+      add_labels: { allowed: [ready-for-human], create-if-missing: true }
     next:
       done:
-        do:
-          - branch.push
-          - comment
-          - pr.thread.reply
-          - pr.request-review
         then: checks
-      gave-up:
-        do:
-          - comment
-          - workitem.label.add: [ready-for-human]
+      gave-up: {}
 
   checks:
     wait: checks
     deadline: 6h
     next:
-      passed:
-        do:
-          - pr.ready
+      passed: {}
       failed:
         then: fix-checks
 
@@ -166,22 +147,19 @@ stages:
         worker: build
         prompt: prompts/fix-ci.md
         result: results/fix-ci.schema.json
+        can:
+          push_to_pull_request_branch: {}
+          add_comment: {}
+          add_labels: { allowed: [ready-for-human], create-if-missing: true }
         next:
           done:
-            do:
-              - branch.push
             then: checks-again
-          gave-up:
-            do:
-              - comment
-              - workitem.label.add: [ready-for-human]
+          gave-up: {}
       checks-again:
         wait: checks
         deadline: 6h
         next:
-          passed:
-            do:
-              - pr.ready
+          passed: {}
           failed:
             then: fix-ci
     then: end

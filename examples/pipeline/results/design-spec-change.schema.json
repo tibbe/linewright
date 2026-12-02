@@ -8,19 +8,10 @@
       "properties": {
         "outcome": {
           "const": "cut"
-        },
-        "issues": {
-          "description": "The issues that bring the code in step with the spec, in the order to build them.",
-          "minItems": 1
-        },
-        "comment": {
-          "description": "The design, and the issues in order, with why they are cut that way."
         }
       },
       "required": [
-        "outcome",
-        "issues",
-        "comment"
+        "outcome"
       ]
     },
     {
@@ -29,14 +20,10 @@
       "properties": {
         "outcome": {
           "const": "nothing-to-build"
-        },
-        "comment": {
-          "description": "Why there is nothing to build."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     }
   ]

@@ -110,7 +110,24 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(BENCHMARK_TARGETS),
     Migration::Sql(STAGE_COSTS),
     Migration::Sql(OBSERVED_CONFLICTS),
+    Migration::Sql(OUTPUT_ENDS),
 ];
+
+/// The journal of a run's writes, by the output's index in its result and
+/// the write's among the output's, and how each output of a run's result
+/// ended: `end` is a JSON object, done, skipped or failed. The writes of an
+/// entry of `on`, at visit 0, go: an entry makes none.
+const OUTPUT_ENDS: &str = "ALTER TABLE run_actions RENAME TO run_writes;
+    ALTER TABLE run_writes RENAME COLUMN action TO output;
+    ALTER TABLE run_writes RENAME COLUMN entry TO write;
+    DELETE FROM run_writes WHERE visit = 0;
+    CREATE TABLE run_output_ends (
+        run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+        visit INTEGER NOT NULL CHECK (visit > 0),
+        output INTEGER NOT NULL CHECK (output >= 0),
+        end TEXT NOT NULL,
+        PRIMARY KEY (run, visit, output)
+    ) STRICT;";
 
 /// What Linewright saw of each pull request's conflicts: a JSON list of
 /// objects of `head` and `base`, the commits of each pair that it saw in

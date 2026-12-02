@@ -8,14 +8,10 @@
       "properties": {
         "outcome": {
           "const": "ready"
-        },
-        "comment": {
-          "description": "The brief that the design starts from."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     },
     {
@@ -24,19 +20,10 @@
       "properties": {
         "outcome": {
           "const": "needs-info"
-        },
-        "comment": {
-          "description": "The question, naming the people asked."
-        },
-        "assignees": {
-          "description": "The people who can answer.",
-          "minItems": 1
         }
       },
       "required": [
-        "outcome",
-        "comment",
-        "assignees"
+        "outcome"
       ]
     },
     {
@@ -45,14 +32,10 @@
       "properties": {
         "outcome": {
           "const": "needs-a-person"
-        },
-        "comment": {
-          "description": "The facts, and a recommendation."
         }
       },
       "required": [
-        "outcome",
-        "comment"
+        "outcome"
       ]
     }
   ]

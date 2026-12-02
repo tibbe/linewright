@@ -2,7 +2,7 @@ use super::*;
 use std::time::Duration;
 
 use crate::domain::{Check, CheckState, Mergeability, Requirement};
-use crate::pipeline::{Action, Operation};
+
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
 
@@ -48,17 +48,6 @@ fn waiting(name: &str, n: u32) -> At {
     }
 }
 
-fn actions(advance: &Advance) -> &[Action] {
-    let Advance::Act { actions, .. } = advance else {
-        panic!("{advance:?} does no actions");
-    };
-    actions
-}
-
-fn operations(advance: &Advance) -> Vec<Operation> {
-    actions(advance).iter().map(Action::operation).collect()
-}
-
 fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserved {
     PullObserved {
         checks: checks
@@ -79,13 +68,12 @@ fn a_started_run_does_no_actions_then_works_at_its_entrys_stage() {
 
     assert_eq!(
         next(&started, Happened::Started),
-        Advance::Act {
+        Advance::Make {
             after: After::Entry,
-            actions: vec![],
         }
     );
     assert_eq!(
-        next(&started, Happened::ActionsDone),
+        next(&started, Happened::OutputsMade),
         Advance::Work(position("design", 1))
     );
 }
@@ -98,15 +86,14 @@ fn a_stage_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows
 
     assert_eq!(
         acts,
-        Advance::Act {
+        Advance::Make {
             after: after("design", 1, "designed"),
-            actions: vec![Action::Comment],
         }
     );
     assert_eq!(
         next(
             &run(acting("design", 1, "designed"), false),
-            Happened::ActionsDone
+            Happened::OutputsMade
         ),
         Advance::Work(position("implement", 1))
     );
@@ -117,7 +104,7 @@ fn a_stage_that_ends_with_a_wait_following_waits_until_its_deadline() {
     let implemented = run(acting("implement", 1, "done"), true);
 
     assert_eq!(
-        next(&implemented, Happened::ActionsDone),
+        next(&implemented, Happened::OutputsMade),
         Advance::Wait {
             position: position("ci", 1),
             deadline: at(18, 0),
@@ -130,13 +117,15 @@ fn a_stage_that_ends_with_no_stage_following_is_done() {
     let designing = run(At::Working(position("design", 1)), false);
 
     assert_eq!(
-        operations(&next(&designing, Happened::StageEnded(outcome("nothing")))),
-        [Operation::Comment, Operation::WorkitemLabelAdd]
+        next(&designing, Happened::StageEnded(outcome("nothing"))),
+        Advance::Make {
+            after: after("design", 1, "nothing"),
+        }
     );
     assert_eq!(
         next(
             &run(acting("design", 1, "nothing"), false),
-            Happened::ActionsDone
+            Happened::OutputsMade
         ),
         Advance::Done
     );
@@ -225,9 +214,8 @@ fn a_restarted_run_goes_on_where_it_was() {
             &run(acting("implement", 1, "done"), false),
             Happened::Restarted
         ),
-        Advance::Act {
+        Advance::Make {
             after: after("implement", 1, "done"),
-            actions: vec![Action::BranchPush, Action::PrCreate { draft: true }],
         },
         "the outcome's actions are done again, which does those not done"
     );
@@ -247,13 +235,12 @@ fn a_wait_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows(
 
     assert_eq!(
         next(&at_ci, Happened::WaitEnded(outcome("failed"))),
-        Advance::Act {
+        Advance::Make {
             after: after("ci", 1, "failed"),
-            actions: Vec::new(),
         }
     );
     assert_eq!(
-        next(&run(acting("ci", 1, "failed"), true), Happened::ActionsDone),
+        next(&run(acting("ci", 1, "failed"), true), Happened::OutputsMade),
         Advance::Work(position("fix", 1))
     );
 }
@@ -261,7 +248,7 @@ fn a_wait_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows(
 #[test_log::test]
 fn a_wait_that_ends_the_loop_goes_to_the_wait_that_follows_the_loop() {
     assert_eq!(
-        next(&run(acting("ci", 2, "passed"), true), Happened::ActionsDone),
+        next(&run(acting("ci", 2, "passed"), true), Happened::OutputsMade),
         Advance::Wait {
             position: position("ready", 1),
             deadline: at(13, 30),
@@ -274,13 +261,15 @@ fn a_wait_that_ends_with_no_stage_following_is_done_after_its_actions() {
     let ready = run(waiting("ready", 1), true);
 
     assert_eq!(
-        operations(&next(&ready, Happened::WaitEnded(outcome("allowed")))),
-        [Operation::PrMerge]
+        next(&ready, Happened::WaitEnded(outcome("allowed"))),
+        Advance::Make {
+            after: after("ready", 1, "allowed"),
+        }
     );
     assert_eq!(
         next(
             &run(acting("ready", 1, "allowed"), true),
-            Happened::ActionsDone
+            Happened::OutputsMade
         ),
         Advance::Done
     );
@@ -362,9 +351,8 @@ fn a_wait_whose_store_shows_what_it_waited_for_at_its_deadline_ends_as_it_would_
                 Mergeability::Unknown
             ))
         ),
-        Advance::Act {
+        Advance::Make {
             after: after("ci", 1, "failed"),
-            actions: Vec::new(),
         }
     );
 }
@@ -374,7 +362,7 @@ fn a_run_without_a_pull_request_fails_at_a_wait() {
     assert_eq!(
         next(
             &run(acting("implement", 1, "done"), false),
-            Happened::ActionsDone
+            Happened::OutputsMade
         ),
         Advance::Fail(FailReason::NoPull {
             name: "ci".to_string()
@@ -385,18 +373,18 @@ fn a_run_without_a_pull_request_fails_at_a_wait() {
 #[test_log::test]
 fn each_return_to_a_loops_start_is_a_round_and_one_round_too_many_fails_the_run() {
     assert_eq!(
-        next(&run(acting("fix", 1, "done"), true), Happened::ActionsDone),
+        next(&run(acting("fix", 1, "done"), true), Happened::OutputsMade),
         Advance::Wait {
             position: position("ci", 2),
             deadline: at(18, 0),
         }
     );
     assert_eq!(
-        next(&run(acting("ci", 2, "failed"), true), Happened::ActionsDone),
+        next(&run(acting("ci", 2, "failed"), true), Happened::OutputsMade),
         Advance::Work(position("fix", 2))
     );
     assert_eq!(
-        next(&run(acting("fix", 2, "done"), true), Happened::ActionsDone),
+        next(&run(acting("fix", 2, "done"), true), Happened::OutputsMade),
         Advance::Fail(FailReason::OutOfRounds {
             name: stage("checks"),
             rounds: round(2),
@@ -430,9 +418,8 @@ fn a_resumed_run_waits_again_at_the_wait_where_it_failed_with_its_full_deadline(
 fn a_resumed_run_that_failed_at_an_action_does_its_actions_not_its_stage() {
     assert_eq!(
         next(&failed(acting("implement", 1, "done")), Happened::Resumed),
-        Advance::Act {
+        Advance::Make {
             after: after("implement", 1, "done"),
-            actions: vec![Action::BranchPush, Action::PrCreate { draft: true }],
         }
     );
 }
@@ -441,12 +428,12 @@ fn a_resumed_run_that_failed_at_an_action_does_its_actions_not_its_stage() {
 fn a_resumed_loop_counts_its_rounds_again_from_the_round_in_which_it_failed() {
     let out_of_rounds = failed(acting("fix", 2, "done"));
 
-    let Advance::Act { after, .. } = next(&out_of_rounds, Happened::Resumed) else {
+    let Advance::Make { after, .. } = next(&out_of_rounds, Happened::Resumed) else {
         panic!("the resumed run does not act");
     };
     assert_eq!(after, self::after("fix", 1, "done"));
     assert_eq!(
-        next(&run(At::Acting(after), true), Happened::ActionsDone),
+        next(&run(At::Acting(after), true), Happened::OutputsMade),
         Advance::Wait {
             position: position("ci", 2),
             deadline: at(18, 0),
@@ -494,7 +481,7 @@ fn what_does_not_fit_where_the_run_is_is_a_mismatch() {
             run(At::Working(position("design", 1)), false),
             Happened::Resumed,
         ),
-        (failed(waiting("ci", 1)), Happened::ActionsDone),
+        (failed(waiting("ci", 1)), Happened::OutputsMade),
         (failed(waiting("ci", 1)), Happened::Stopped),
         (failed(waiting("ci", 1)), Happened::Restarted),
     ];

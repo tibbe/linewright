@@ -54,22 +54,14 @@ stages:
     result: r.json
     next:
       designed:
-        do:
-          - comment
         then: implement
-      nothing:
-        do:
-          - comment
-          - workitem.label.add: [ready-for-human]
+      nothing: {}
   implement:
     worker: w
     prompt: p.md
     result: r.json
     next:
       done:
-        do:
-          - branch.push
-          - pr.create: { draft: true }
         then: checks
   rework:
     worker: w
@@ -77,8 +69,6 @@ stages:
     result: r.json
     next:
       done:
-        do:
-          - branch.push
         then: checks
   checks:
     loop: 2
@@ -98,28 +88,20 @@ stages:
         result: r.json
         next:
           done:
-            do:
-              - branch.push
             then: ci
     then: ready
   ready:
     wait: merge-allowed
     deadline: 90m
     next:
-      allowed:
-        do:
-          - pr.merge
-      behind:
-        do:
-          - pr.update-branch
+      allowed: {}
+      behind: {}
   scout:
     worker: w
     prompt: p.md
     result: r.json
     next:
-      done:
-        do:
-          - workitem.create
+      done: {}
 "#;
 
 fn pipeline() -> Pipeline {
