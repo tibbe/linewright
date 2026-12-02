@@ -74,8 +74,9 @@ const TRIAGE_PIPELINE: [(&str, &str); 3] = [
         "workers:
   agent: {}
 on:
-  - event: workitem.labeled
-    labels: [needs-triage]
+  - event: issue_labeled
+    filter:
+      labels: [needs-triage]
     then: triage
 stages:
   triage:

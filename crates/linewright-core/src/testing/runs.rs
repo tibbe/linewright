@@ -24,11 +24,11 @@ pub fn ended_done(id: u64, start: &str, sessions: Vec<SessionEntry>) -> Recorded
     recorded
 }
 
-/// What started a run in a test: `workitem.labeled` with `label`, which the
+/// What started a run in a test: `issue_labeled` with `label`, which the
 /// first entry of `on` fitted.
 pub fn labeled(label: &str) -> StartedBy {
     StartedBy {
-        event: serde_json::json!({"event": "workitem.labeled", "label": label, "actor": "alice"}),
+        event: serde_json::json!({"event": "issue_labeled", "label": label, "actor": "alice"}),
         entry: NonZeroU32::MIN,
     }
 }

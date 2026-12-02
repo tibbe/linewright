@@ -107,12 +107,12 @@ pub struct StoreIssue {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub assignees: Vec<Login>,
-    /// Its labelings and assignments, oldest first: the latest hundred at
-    /// most.
+    /// Its labelings, assignments and closings, oldest first: the latest
+    /// hundred at most.
     pub timeline: Vec<Happened>,
 }
 
-/// A change to an issue that its timeline shows.
+/// A change to an item that its timeline shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happened {
     Labeled {
@@ -126,12 +126,26 @@ pub enum Happened {
         by: Option<Login>,
         at: Timestamp,
     },
+    /// Closed, for a pull request without a merge.
+    Closed { by: Option<Login>, at: Timestamp },
 }
 
 impl Happened {
     pub fn at(&self) -> Timestamp {
         match self {
-            Happened::Labeled { at, .. } | Happened::Assigned { at, .. } => *at,
+            Happened::Labeled { at, .. }
+            | Happened::Assigned { at, .. }
+            | Happened::Closed { at, .. } => *at,
+        }
+    }
+
+    /// Who made it: `None` where the store names no one, as for a deleted
+    /// account.
+    pub fn by(&self) -> Option<&Login> {
+        match self {
+            Happened::Labeled { by, .. }
+            | Happened::Assigned { by, .. }
+            | Happened::Closed { by, .. } => by.as_ref(),
         }
     }
 }
@@ -145,6 +159,16 @@ pub struct StorePull {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub assignees: Vec<Login>,
+    pub labels: Vec<String>,
+    /// The commit at the head of its branch.
+    pub head_commit: String,
+    /// The commit at the head of its base branch, `None` where the base
+    /// branch is gone.
+    pub base_commit: Option<String>,
+    /// The paths of the files that it changes.
+    pub paths: Vec<String>,
+    /// Its closings, oldest first: the latest hundred at most.
+    pub timeline: Vec<Happened>,
     /// `None` while it is not merged.
     pub merged: Option<Merged>,
     pub mergeable: Mergeable,
@@ -171,8 +195,6 @@ pub struct Merged {
     pub at: Timestamp,
     /// `None` where the store names no one.
     pub by: Option<Login>,
-    /// The paths of the files that it changed.
-    pub paths: Vec<String>,
 }
 
 /// Whether a pull request can be merged without a conflict

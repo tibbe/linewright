@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::session_env::PassEnv;
-use crate::store::filters::EventName;
+use crate::store::events::ItemState;
+use crate::store::filters::{EventName, FilterKey, KeyMatcher, SkipBots};
 use crate::work_settings::Effort;
 
 fn check(text: &str) -> Result<Pipeline, Vec<String>> {
@@ -51,13 +52,20 @@ workers:
   fix-ci: {}
   scout: {}
 on:
-  - event: [workitem.labeled, workitem.assigned]
-    labels: [ready-for-agent, "linewright:designed"]
-    then: implement
-  - event: [workitem.labeled, workitem.assigned]
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: { in: [ready-for-agent], not_in: ["linewright:designed"] }
     then: design
-  - schedule: "0 6 * * 1"
+  - event: pull_request_review_submitted
+    filter:
+      authors: [linewright-bot]
+      review_states: [changes_requested, commented]
+      skip_bots: self
+    overlap: cancel
+    then: implement
+  - event: cron_fired
+    schedule:
+      cron: "0 6 * * 1"
     then: missing-regression-tests
 stages:
   design:
@@ -144,18 +152,37 @@ fn the_specs_examples_check_with_no_problem() {
     assert_eq!(settings.model.as_ref().unwrap().as_str(), "opus");
     assert_eq!(settings.effort, Some(Effort::High));
 
-    let Starter::Events(events) = pipeline.on()[0].starter() else {
-        panic!("the first entry is of events");
-    };
-    let events: Vec<EventName> = events.iter().map(EventFilter::name).collect();
+    let events: Vec<EventName> = pipeline.on().iter().map(Entry::event).collect();
     assert_eq!(
         events,
-        [EventName::WorkitemLabeled, EventName::WorkitemAssigned]
+        [
+            EventName::IssueLabeled,
+            EventName::PullRequestReviewSubmitted,
+            EventName::CronFired
+        ]
     );
-    let Starter::Schedule(schedule) = pipeline.on()[2].starter() else {
+    let overlaps: Vec<Overlap> = pipeline.on().iter().map(Entry::overlap).collect();
+    assert_eq!(overlaps, [Overlap::Queue, Overlap::Cancel, Overlap::Queue]);
+    let Trigger::Event(review) = pipeline.on()[1].trigger() else {
+        panic!("the second entry is of an event");
+    };
+    assert_eq!(
+        review.get(FilterKey::SkipBots),
+        Some(&KeyMatcher::SkipBots(SkipBots::OnlySelf))
+    );
+    let Trigger::Event(labeled) = pipeline.on()[0].trigger() else {
+        panic!("the first entry is of an event");
+    };
+    assert_eq!(
+        labeled.get(FilterKey::SkipBots),
+        Some(&KeyMatcher::SkipBots(SkipBots::All)),
+        "`skip_bots` left out is `all`"
+    );
+    let Trigger::Cron(schedule) = pipeline.on()[2].trigger() else {
         panic!("the third entry is a schedule");
     };
     assert_eq!(schedule.text(), "0 6 * * 1");
+    assert_eq!(pipeline.on()[2].then().as_str(), "missing-regression-tests");
 
     let Some(Stage::Agent(implement)) =
         pipeline.stages().get(&StageName::new("implement").unwrap())
@@ -208,28 +235,63 @@ workers:
   build: {}
   watch: {}
 on:
-  - event: workitem.labeled
-    labels: [needs-triage]
+  - event: issue_created
+    filter:
+      labels: [needs-triage]
+      assignees: [alice]
+      authors: { not_in: [spammer] }
+      keywords: [crash]
+      states: [open]
+      skip_bots: none
     then: triage
-  - event: workitem.assigned
-    labels: [ready-for-agent]
-    do:
-      - workitem.label.remove: [needs-triage]
+  - event: issue_labeled
+    filter:
+      labels: { in: [needs-triage] }
+    then: triage
+  - event: issue_assigned
+    filter:
+      assignees: [linewright]
+    overlap: skip
     then: build
-  - event: workitem.commented
-    labels: [needs-info]
+  - event: issue_commented
+    filter:
+      labels: [needs-info]
     then: triage
-  - event: pr.merged
-    paths: ["docs/specs/**", "*.md"]
-    then: release-notes
-  - event: [pr.feedback, pr.conflict]
-    then: rework
-  - event: workflow-run.completed
-    workflows: [CI]
-    branches: [main]
-    conclusions: [failure, timed_out]
+  - event: issue_closed
+    filter:
+      states: [closed]
     then: watch
-  - schedule: "30 2 1 * *"
+  - event: pull_request_opened
+    filter:
+      base_branches: [main]
+      pr_numbers: [7, 8]
+      keywords: [WIP]
+    then: rework
+  - event: pull_request_closed
+    then: watch
+  - event: pull_request_merged
+    filter:
+      paths: ["docs/specs/**", "*.md"]
+    then: release-notes
+  - event: pull_request_commented
+    then: rework
+  - event: pull_request_review_submitted
+    filter:
+      mentioned: [linewright, acme/reviewers]
+      review_states: { not_in: [approved] }
+    overlap: cancel
+    then: rework
+  - event: pull_request_conflicted
+    then: rework
+  - event: workflow_run_completed
+    filter:
+      workflows: [CI]
+      branches: [main]
+      conclusions: [failure, timed_out]
+    then: watch
+  - event: cron_fired
+    schedule:
+      cron: "30 2 1 * *"
     then: watch
 stages:
   triage:
@@ -238,7 +300,11 @@ stages:
     result: results/triage.schema.json
     next:
       ready:
-        do: [comment, workitem.type, workitem.label.add: [ready-for-agent]]
+        do:
+          - comment
+          - workitem.type
+          - workitem.label.remove: [needs-triage]
+          - workitem.label.add: [ready-for-agent]
       needs-info:
         do: [comment, workitem.assign, workitem.label.add: [needs-info]]
       duplicate:
@@ -341,18 +407,10 @@ fn a_pipeline_of_every_kind_of_stage_event_filter_and_action_checks_with_no_prob
             }
         }
     }
-    for entry in pipeline.on() {
-        operations.extend(entry.follow().actions().iter().map(Action::operation));
-    }
     for operation in Operation::ALL {
         assert!(operations.contains(&operation), "{operation}");
     }
-    let mut events = Vec::new();
-    for entry in pipeline.on() {
-        if let Starter::Events(filters) = entry.starter() {
-            events.extend(filters.iter().map(EventFilter::name));
-        }
-    }
+    let events: Vec<EventName> = pipeline.on().iter().map(Entry::event).collect();
     for event in EventName::ALL {
         assert!(events.contains(&event), "{event}");
     }
@@ -379,7 +437,7 @@ fn a_pipeline_of_every_kind_of_stage_event_filter_and_action_checks_with_no_prob
 
 #[test_log::test]
 fn on_is_read_as_a_key_not_as_a_boolean_as_yaml_1_2_reads_it() {
-    let pipeline = check(&with_on("  - event: workitem.labeled\n    then: a\n")).unwrap();
+    let pipeline = check(&with_on("  - event: issue_labeled\n    then: a\n")).unwrap();
 
     assert_eq!(pipeline.on().len(), 1);
 }
@@ -531,12 +589,20 @@ fn a_value_of_the_wrong_shape_is_a_problem() {
         ],
     );
     assert_problems(
-        &with_on("  - event: workitem.labeled\n    labels: ready\n    then: a\n"),
-        &["entry 1 of `on`'s `labels` is not a list"],
+        &with_on("  - event: [issue_labeled]\n    then: a\n"),
+        &["entry 1 of `on`'s `event` is not one value"],
     );
     assert_problems(
-        &with_on("  - event: workitem.labeled\n    labels: [[a]]\n    then: a\n"),
+        &with_on("  - event: issue_labeled\n    filter: [labels]\n    then: a\n"),
+        &["entry 1 of `on`'s `filter` is not a mapping"],
+    );
+    assert_problems(
+        &with_on("  - event: issue_labeled\n    filter:\n      labels: [[a]]\n    then: a\n"),
         &["an entry of entry 1 of `on`'s `labels` is not one value"],
+    );
+    assert_problems(
+        &with_on("  - event: cron_fired\n    schedule: \"0 6 * * 1\"\n    then: a\n"),
+        &["entry 1 of `on`'s `schedule` is not a mapping"],
     );
     assert_problems(
         &format!("{}on: {{}}\n", with_stages("")),
@@ -613,10 +679,17 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
         ],
     );
     assert_problems(
-        &with_on("  - event: workitem.labeled\n    label: [x]\n    then: a\n"),
+        &with_on("  - event: issue_labeled\n    labels: [x]\n    then: a\n"),
         &[
-            "entry 1 of `on` has the key `label`: an entry's keys are `event` or `schedule`, the \
-           event's filters, `do` and `then`",
+            "entry 1 of `on` has the key `labels`: an entry's keys are `event`, `filter`, \
+           `schedule`, `overlap` and `then`",
+        ],
+    );
+    assert_problems(
+        &with_on("  - event: issue_labeled\n    do: [comment]\n    then: a\n"),
+        &[
+            "entry 1 of `on` has the key `do`: an entry's keys are `event`, `filter`, \
+           `schedule`, `overlap` and `then`",
         ],
     );
 }
@@ -689,9 +762,17 @@ fn a_worker_whose_settings_do_not_hold_is_a_problem() {
 #[test_log::test]
 fn do_that_is_not_a_list_of_actions_is_a_problem() {
     assert_problems(
-        &with_on("  - event: workitem.labeled\n    do: comment\n"),
-        &["entry 1 of `on`'s `do` is not a list of actions"],
+        &doing_value("comment"),
+        &["the stage `a`'s outcome `done`'s `do` is not a list of actions"],
     );
+}
+
+/// A pipeline whose stage `a`'s outcome `done` does `value`.
+fn doing_value(value: &str) -> String {
+    format!(
+        "workers:\n  w: {{}}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
+         next:\n      done:\n        do: {value}\n"
+    )
 }
 
 /// A pipeline whose stage `a`'s outcome `done` does `actions`.
@@ -778,13 +859,6 @@ fn an_operation_that_reads_a_key_where_there_is_no_result_is_a_problem() {
         &[
             "the stage `c`'s outcome `passed` does `pr.edit-body`, which reads \
            `pull_request_body` from a result, and a wait has no result",
-        ],
-    );
-    assert_problems(
-        &with_on("  - event: workitem.labeled\n    do: [comment]\n"),
-        &[
-            "entry 1 of `on` does `comment`, which reads `comment` from a result, and an entry \
-           of `on` has no result",
         ],
     );
 }
@@ -888,8 +962,12 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         &["the stage `b`'s outcome `done` leads to `nowhere`, which is not a stage"],
     );
     assert_problems(
-        &with_on("  - event: pr.conflict\n    then: nowhere\n"),
+        &with_on("  - event: pull_request_conflicted\n    then: nowhere\n"),
         &["entry 1 of `on` leads to `nowhere`, which is not a stage"],
+    );
+    assert_problems(
+        &with_on("  - event: pull_request_conflicted\n    then: end\n"),
+        &["entry 1 of `on` leads to `end`, which is not a stage"],
     );
     let in_loop = |then: &str| {
         with_stages(&format!(
@@ -961,45 +1039,203 @@ fn a_path_back_to_a_stage_outside_a_loop_is_a_problem() {
 }
 
 #[test_log::test]
-fn an_entry_of_on_with_both_event_and_schedule_or_neither_is_a_problem() {
-    assert_problems(
-        &with_on("  - event: pr.conflict\n    schedule: \"0 6 * * 1\"\n    then: a\n"),
-        &["entry 1 of `on` has both `event` and `schedule`"],
-    );
+fn an_entry_without_an_event_or_with_one_that_does_not_exist_is_a_problem() {
     assert_problems(
         &with_on("  - then: a\n"),
-        &["entry 1 of `on` has neither `event` nor `schedule`"],
+        &["entry 1 of `on` has no `event`"],
     );
-}
-
-#[test_log::test]
-fn an_entry_that_names_no_event_or_one_that_does_not_exist_is_a_problem() {
     assert_problems(
         &with_on("  - event: issue.labeled\n    then: a\n"),
         &["entry 1 of `on` names the event `issue.labeled`, which is not an event"],
     );
+}
+
+#[test_log::test]
+fn the_events_that_start_no_run_are_no_event() {
+    for event in [
+        "issue_mentioned",
+        "pull_request_ready",
+        "push",
+        "commit_status",
+    ] {
+        assert_problems(
+            &with_on(&format!("  - event: {event}\n    then: a\n")),
+            &[&format!(
+                "entry 1 of `on` names the event `{event}`, which is not an event"
+            )],
+        );
+    }
+}
+
+#[test_log::test]
+fn a_filter_key_that_the_event_does_not_take_is_a_problem_naming_its_keys() {
     assert_problems(
-        &with_on("  - event: []\n    then: a\n"),
-        &["entry 1 of `on` names no event"],
+        &with_on(
+            "  - event: pull_request_merged\n    filter:\n      keywords: [x]\n      colour: [red]\n    then: a\n",
+        ),
+        &[
+            "entry 1 of `on` has the filter key `keywords`, which `pull_request_merged` does not \
+           take: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, \
+           `labels`, `states` and `skip_bots`",
+            "entry 1 of `on` has the filter key `colour`, which `pull_request_merged` does not \
+           take: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, \
+           `labels`, `states` and `skip_bots`",
+        ],
+    );
+    assert_problems(
+        &with_on(
+            "  - event: pull_request_conflicted\n    filter:\n      skip_bots: none\n    then: a\n",
+        ),
+        &[
+            "entry 1 of `on` has the filter key `skip_bots`, which `pull_request_conflicted` does \
+           not take: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, \
+           `authors`, `labels` and `states`",
+        ],
     );
 }
 
 #[test_log::test]
-fn a_filter_that_the_event_or_a_schedule_does_not_take_is_a_problem() {
+fn a_filter_on_cron_fired_is_a_problem() {
     assert_problems(
-        &with_on("  - event: [workitem.labeled, pr.merged]\n    labels: [x]\n    then: a\n"),
-        &["entry 1 of `on` has the filter `labels`, which `pr.merged` does not take"],
-    );
-    assert_problems(
-        &with_on("  - schedule: \"0 6 * * 1\"\n    branches: [main]\n    then: a\n"),
-        &["entry 1 of `on` has the filter `branches`, which a schedule does not take"],
+        &with_on(
+            "  - event: cron_fired\n    filter: {}\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: a\n",
+        ),
+        &["entry 1 of `on` has a `filter`, which `cron_fired` does not take"],
     );
 }
 
 #[test_log::test]
-fn a_paths_entry_that_is_no_glob_is_a_problem() {
+fn a_schedule_with_a_key_other_than_cron_is_a_problem() {
+    assert_problems(
+        &with_on(
+            "  - event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"\n      timezone: UTC\n    then: a\n",
+        ),
+        &["entry 1 of `on`'s `schedule` has the key `timezone`: its key is `cron`"],
+    );
+}
+
+#[test_log::test]
+fn a_matcher_that_is_no_list_and_no_mapping_of_in_and_not_in_is_a_problem() {
+    for matcher in ["ready", "{ is: [ready] }", "{ in: ready }"] {
+        assert_problems(
+            &with_on(&format!(
+                "  - event: issue_labeled\n    filter:\n      labels: {matcher}\n    then: a\n"
+            )),
+            &[
+                "entry 1 of `on`'s `labels` is not a list, or a mapping with `in`, `not_in` or \
+               both",
+            ],
+        );
+    }
+}
+
+#[test_log::test]
+fn a_value_in_both_in_and_not_in_is_a_problem() {
+    assert_problems(
+        &with_on(
+            "  - event: issue_labeled\n    filter:\n      labels: { in: [a, b], not_in: [c, b] }\n    then: a\n",
+        ),
+        &["entry 1 of `on`'s `labels` has `b` in both `in` and `not_in`"],
+    );
+    assert_problems(
+        &with_on(
+            "  - event: issue_labeled\n    filter:\n      authors: { in: [Bob], not_in: [bob] }\n    then: a\n",
+        ),
+        &["entry 1 of `on`'s `authors` has `Bob` in both `in` and `not_in`"],
+    );
+    assert_problems(
+        &with_on(
+            "  - event: issue_labeled\n    filter:\n      labels: { in: [Bug], not_in: [bug] }\n    then: a\n",
+        ),
+        &["entry 1 of `on`'s `labels` has `Bug` in both `in` and `not_in`"],
+    );
+}
+
+#[test_log::test]
+fn a_value_that_the_key_does_not_take_is_a_problem_saying_what_it_takes() {
+    for (key, value, takes) in [
+        (
+            "review_states",
+            "dismissed",
+            "a review's state is `approved`, `changes_requested` or `commented`",
+        ),
+        ("states", "merged", "an item's state is `open` or `closed`"),
+        (
+            "pr_numbers",
+            "seven",
+            "a pull request's number is a whole number",
+        ),
+    ] {
+        let event = match key {
+            "review_states" => "pull_request_review_submitted",
+            _ => "pull_request_opened",
+        };
+        assert_problems(
+            &with_on(&format!(
+                "  - event: {event}\n    filter:\n      {key}: [{value}]\n    then: a\n"
+            )),
+            &[&format!(
+                "entry 1 of `on`'s `{key}` holds `{value}`: {takes}"
+            )],
+        );
+    }
+}
+
+#[test_log::test]
+fn a_skip_bots_or_overlap_that_is_none_of_its_values_is_a_problem() {
+    assert_problems(
+        &with_on("  - event: issue_labeled\n    filter:\n      skip_bots: humans\n    then: a\n"),
+        &["entry 1 of `on`'s `skip_bots` is `humans`: it is `all`, `self` or `none`"],
+    );
+    assert_problems(
+        &with_on("  - event: issue_labeled\n    overlap: wait\n    then: a\n"),
+        &["entry 1 of `on`'s `overlap` is `wait`: it is `queue`, `skip` or `cancel`"],
+    );
+}
+
+#[test_log::test]
+fn cron_fired_without_a_schedule_and_a_schedule_on_another_event_are_problems() {
+    assert_problems(
+        &with_on("  - event: cron_fired\n    then: a\n"),
+        &["entry 1 of `on` is for `cron_fired`, and has no `schedule`"],
+    );
+    assert_problems(
+        &with_on(
+            "  - event: issue_labeled\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: a\n",
+        ),
+        &["entry 1 of `on` has a `schedule`, which only `cron_fired` takes"],
+    );
+}
+
+#[test_log::test]
+fn the_filter_of_an_entry_is_read_into_its_keys() {
+    let pipeline = check(&with_on(
+        "  - event: pull_request_opened\n    filter:\n      states: { not_in: [closed] }\n      \
+         pr_numbers: [7]\n      skip_bots: none\n    then: a\n",
+    ))
+    .unwrap();
+    let Trigger::Event(filter) = pipeline.on()[0].trigger() else {
+        panic!("an event's entry");
+    };
+
+    assert_eq!(filter.event(), EventName::PullRequestOpened);
+    let Some(KeyMatcher::States(states)) = filter.get(FilterKey::States) else {
+        panic!("{filter:?}");
+    };
+    assert_eq!(
+        states,
+        &crate::store::filters::Matcher::new(vec![], vec![ItemState::Closed]).unwrap()
+    );
+    assert_eq!(
+        filter.get(FilterKey::SkipBots),
+        Some(&KeyMatcher::SkipBots(SkipBots::None))
+    );
+}
+
+#[test_log::test]
+fn a_paths_value_that_is_no_glob_is_a_problem() {
     let problems = problems(&with_on(
-        "  - event: pr.merged\n    paths: [\"docs/**\", \"src/[a-\"]\n    then: a\n",
+        "  - event: pull_request_merged\n    filter:\n      paths: { not_in: [\"docs/**\", \"src/[a-\"] }\n    then: a\n",
     ));
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
@@ -1011,28 +1247,21 @@ fn a_paths_entry_that_is_no_glob_is_a_problem() {
 }
 
 #[test_log::test]
-fn a_conclusion_that_github_does_not_give_is_a_problem() {
-    assert_problems(
-        &with_on(
-            "  - event: workflow-run.completed\n    conclusions: [failure, failed]\n    then: a\n",
-        ),
-        &[
-            "entry 1 of `on`'s `conclusions` holds `failed`, which is not a conclusion that GitHub \
-           gives a workflow run",
-        ],
-    );
-}
-
-#[test_log::test]
 fn a_schedule_that_is_no_cron_expression_of_five_fields_is_a_problem() {
-    for schedule in ["0 6 * *", "0 0 6 * * 1", "61 6 * * 1", "every monday"] {
+    for schedule in [
+        "0 6 * *",
+        "0 0 6 * * 1",
+        "61 6 * * 1",
+        "every monday",
+        "@weekly",
+    ] {
         let problems = problems(&with_on(&format!(
-            "  - schedule: \"{schedule}\"\n    then: a\n"
+            "  - event: cron_fired\n    schedule:\n      cron: \"{schedule}\"\n    then: a\n"
         )));
         assert_eq!(problems.len(), 1, "{schedule}: {problems:?}");
         assert!(
             problems[0].starts_with(&format!(
-                "entry 1 of `on`'s `schedule` is `{schedule}`, not a cron expression: "
+                "entry 1 of `on`'s `cron` is `{schedule}`, not a cron expression of five fields: "
             )),
             "{problems:?}"
         );
@@ -1040,10 +1269,10 @@ fn a_schedule_that_is_no_cron_expression_of_five_fields_is_a_problem() {
 }
 
 #[test_log::test]
-fn an_entry_that_starts_nothing_is_a_problem() {
+fn an_entry_without_then_is_a_problem() {
     assert_problems(
-        &with_on("  - event: pr.conflict\n"),
-        &["entry 1 of `on` starts nothing: it has neither `do` nor `then`"],
+        &with_on("  - event: pull_request_conflicted\n"),
+        &["entry 1 of `on` has no `then`"],
     );
 }
 
@@ -1054,66 +1283,55 @@ fn started(starter: &str, actions: &str) -> String {
 }
 
 #[test_log::test]
-fn comment_in_a_stage_that_a_schedule_leads_to_has_no_item() {
+fn comment_in_a_stage_that_cron_fired_leads_to_has_no_item() {
     assert_problems(
-        &started("schedule: \"0 6 * * 1\"", "          - comment\n"),
+        &started(
+            "event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"",
+            "          - comment\n",
+        ),
         &[
             "the stage `a`'s outcome `done` does `comment`, and entry 1 of `on` leads there: a \
-           run that a schedule starts has no item",
+           run that `cron_fired` starts has no item",
         ],
     );
 }
 
 #[test_log::test]
-fn branch_push_in_a_stage_that_pr_merged_leads_to_has_no_branch() {
-    assert_problems(
-        &started("event: pr.merged", "          - branch.push\n"),
-        &[
-            "the stage `a`'s outcome `done` does `branch.push`, and entry 1 of `on` leads there: \
-           a run that `pr.merged` starts has no branch",
-        ],
-    );
+fn branch_push_in_a_stage_that_a_merge_or_a_closing_leads_to_has_no_branch() {
+    for event in ["pull_request_merged", "pull_request_closed"] {
+        assert_problems(
+            &started(&format!("event: {event}"), "          - branch.push\n"),
+            &[&format!(
+                "the stage `a`'s outcome `done` does `branch.push`, and entry 1 of `on` leads \
+                 there: a run that `{event}` starts has no branch"
+            )],
+        );
+    }
 }
 
 #[test_log::test]
 fn an_operation_on_a_pull_request_where_the_run_has_none_is_a_problem() {
     assert_problems(
-        &started("event: workflow-run.completed", "          - pr.ready\n"),
+        &started("event: workflow_run_completed", "          - pr.ready\n"),
         &[
             "the stage `a`'s outcome `done` does `pr.ready`, and entry 1 of `on` leads there: a \
-           run that `workflow-run.completed` starts has no pull request",
+           run that `workflow_run_completed` starts has no pull request",
         ],
     );
-    assert!(
-        check(&started(
-            "event: workitem.labeled",
-            "          - pr.ready\n"
-        ))
-        .is_ok()
-    );
+    assert!(check(&started("event: issue_labeled", "          - pr.ready\n")).is_ok());
 }
 
 #[test_log::test]
 fn an_operation_on_an_issue_where_the_item_is_a_pull_request_is_a_problem() {
     assert_problems(
         &started(
-            "event: [pr.feedback, workitem.labeled]",
+            "event: pull_request_commented",
             "          - workitem.type\n",
         ),
         &[
             "the stage `a`'s outcome `done` does `workitem.type`, and entry 1 of `on` leads \
-           there: the item of a run that `pr.feedback` starts is a pull request, not an issue",
-        ],
-    );
-}
-
-#[test_log::test]
-fn an_operation_of_the_entry_itself_that_its_event_rules_out_is_a_problem() {
-    assert_problems(
-        &with_on("  - event: workflow-run.completed\n    do: [workitem.close]\n"),
-        &[
-            "entry 1 of `on` does `workitem.close`: a run that `workflow-run.completed` starts \
-           has no item",
+           there: the item of a run that `pull_request_commented` starts is a pull request, not \
+           an issue",
         ],
     );
 }
@@ -1122,12 +1340,12 @@ fn an_operation_of_the_entry_itself_that_its_event_rules_out_is_a_problem() {
 fn a_wait_for_a_pull_request_that_the_event_rules_out_is_a_problem() {
     assert_problems(
         &format!(
-            "{}  c:\n    wait: merge-allowed\n    deadline: 1d\n    next:\n      allowed: {{}}\n      behind: {{}}\non:\n  - schedule: \"0 * * * *\"\n    then: c\n",
+            "{}  c:\n    wait: merge-allowed\n    deadline: 1d\n    next:\n      allowed: {{}}\n      behind: {{}}\non:\n  - event: cron_fired\n    schedule:\n      cron: \"0 * * * *\"\n    then: c\n",
             with_stages("")
         ),
         &[
             "the stage `c` waits for `merge-allowed`, and entry 1 of `on` leads there: a run that \
-           a schedule starts has no pull request",
+           `cron_fired` starts has no pull request",
         ],
     );
 }
@@ -1137,14 +1355,14 @@ fn the_paths_of_an_entry_go_through_loops_and_out_of_them() {
     let text = "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        \
          worker: w\n        prompt: p.md\n        result: r.json\n        next:\n          done:\n            \
          do: [branch.push]\n    then: after\n  after:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
-         next:\n      done:\n        do: [comment]\non:\n  - event: workflow-run.completed\n    then: l\n";
+         next:\n      done:\n        do: [comment]\non:\n  - event: workflow_run_completed\n    then: l\n";
     assert_problems(
         text,
         &[
             "the stage `x`'s outcome `done` does `branch.push`, and entry 1 of `on` leads there: \
-             a run that `workflow-run.completed` starts has no branch",
+             a run that `workflow_run_completed` starts has no branch",
             "the stage `after`'s outcome `done` does `comment`, and entry 1 of `on` leads there: \
-             a run that `workflow-run.completed` starts has no item",
+             a run that `workflow_run_completed` starts has no item",
         ],
     );
 }
@@ -1156,9 +1374,11 @@ workers:
   w:
     effort: hard
 on:
-  - event: workitem.labled
+  - event: issue_labled
     then: b
-  - schedule: "0 6 * * 1"
+  - event: cron_fired
+    schedule:
+      cron: "0 6 * * 1"
     then: a
 stages:
   a:
@@ -1183,15 +1403,15 @@ stages:
         &[
             "the worker `w`: the setting `effort` is \"hard\": it is `low`, `medium`, `high`, \
              `xhigh` or `max`",
-            "entry 1 of `on` names the event `workitem.labled`, which is not an event",
+            "entry 1 of `on` names the event `issue_labled`, which is not an event",
             "the stage `a` has the key `colour`: an agent stage's keys are `worker`, `prompt`, \
              `result` and `next`",
             "the stage `b`'s `deadline` is `soon`, not a duration such as `6h`",
             "a path leads from the stage `a` back to it, by `b` and `a`: only a loop repeats stages",
             "the stage `a`'s outcome `done` does `comment`, and entry 2 of `on` leads there: a \
-             run that a schedule starts has no item",
-            "the stage `b` waits for `checks`, and entry 2 of `on` leads there: a run that a \
-             schedule starts has no pull request",
+             run that `cron_fired` starts has no item",
+            "the stage `b` waits for `checks`, and entry 2 of `on` leads there: a run that \
+             `cron_fired` starts has no pull request",
         ],
     );
 }
@@ -1243,11 +1463,11 @@ fn a_loop_with_problems_of_its_own_still_leads_an_entry_on_to_its_then() {
     assert_problems(
         "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    stages: {}\n    then: after\n  after:\n    \
          worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done:\n        do: [comment]\n\
-         on:\n  - schedule: \"0 6 * * 1\"\n    then: l\n",
+         on:\n  - event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: l\n",
         &[
             "the stage `l` has no `start`",
             "the stage `after`'s outcome `done` does `comment`, and entry 1 of `on` leads there: \
-             a run that a schedule starts has no item",
+             a run that `cron_fired` starts has no item",
         ],
     );
 }
@@ -1277,17 +1497,6 @@ fn each_path_back_through_other_stages_is_a_problem_of_its_own() {
 }
 
 #[test_log::test]
-fn an_action_with_problems_of_its_own_is_still_refused_where_the_event_rules_it_out() {
-    assert_problems(
-        &with_on("  - schedule: \"0 6 * * 1\"\n    do:\n      - pr.merge: {now: true}\n"),
-        &[
-            "entry 1 of `on` gives `pr.merge` settings, and it takes none",
-            "entry 1 of `on` does `pr.merge`: a run that a schedule starts has no pull request",
-        ],
-    );
-}
-
-#[test_log::test]
 fn a_stage_of_a_loop_that_shares_its_name_with_one_outside_leads_to_the_one_of_its_loop() {
     assert_problems(
         &with_stages(
@@ -1295,26 +1504,5 @@ fn a_stage_of_a_loop_that_shares_its_name_with_one_outside_leads_to_the_one_of_i
              deadline: 1h\n        next:\n          passed:\n            then: a\n          failed: {}\n",
         ),
         &["two stages are named `a`"],
-    );
-}
-
-#[test_log::test]
-fn a_schedule_beyond_five_fields_such_as_a_nickname_is_a_problem() {
-    assert_problems(
-        &with_on("  - schedule: \"@weekly\"\n    then: a\n"),
-        &[
-            "entry 1 of `on`'s `schedule` is `@weekly`, not a cron expression: it has 1 fields, \
-           not the five of minute, hour, day of the month, month and day of the week",
-        ],
-    );
-}
-
-#[test_log::test]
-fn an_entry_with_both_event_and_schedule_is_that_problem_alone() {
-    assert_problems(
-        &with_on(
-            "  - event: workitem.labeled\n    schedule: \"0 6 * * 1\"\n    labels: [x]\n    then: a\n",
-        ),
-        &["entry 1 of `on` has both `event` and `schedule`"],
     );
 }

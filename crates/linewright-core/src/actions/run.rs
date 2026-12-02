@@ -50,7 +50,7 @@ pub struct RunHeading {
     /// The stage it is at, or that it was last at.
     pub stage: Option<String>,
     /// What started it, for a run without an item: the event's name, such
-    /// as `schedule` or `workflow-run.completed`.
+    /// as `cron_fired` or `workflow_run_completed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     pub started_at: Timestamp,

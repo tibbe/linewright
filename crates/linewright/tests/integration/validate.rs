@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::programs::{lw_asking, lw_in};
 
-const PIPELINE: &str = "workers:\n  w: {}\non:\n  - event: workitem.labeled\n    then: a\n\
+const PIPELINE: &str = "workers:\n  w: {}\non:\n  - event: issue_labeled\n    then: a\n\
                         stages:\n  a:\n    worker: w\n    prompt: prompts/a.md\n    result: \
                         results/a.schema.json\n    next:\n      done:\n        do: [comment]\n";
 

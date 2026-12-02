@@ -2,48 +2,121 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "linewright:event",
   "title": "What started a run",
-  "description": "The value of `{{event}}`: one object, in the shape of the event or of a schedule.",
+  "description": "The value of `{{event}}`: one object, in the shape of the event.",
   "oneOf": [
     {
-      "$ref": "#/definitions/workitem.labeled"
+      "$ref": "#/definitions/issue_created"
     },
     {
-      "$ref": "#/definitions/workitem.assigned"
+      "$ref": "#/definitions/issue_labeled"
     },
     {
-      "$ref": "#/definitions/workitem.commented"
+      "$ref": "#/definitions/issue_assigned"
     },
     {
-      "$ref": "#/definitions/pr.merged"
+      "$ref": "#/definitions/issue_commented"
     },
     {
-      "$ref": "#/definitions/pr.feedback"
+      "$ref": "#/definitions/issue_mentioned"
     },
     {
-      "$ref": "#/definitions/pr.conflict"
+      "$ref": "#/definitions/issue_closed"
     },
     {
-      "$ref": "#/definitions/workflow-run.completed"
+      "$ref": "#/definitions/pull_request_opened"
     },
     {
-      "$ref": "#/definitions/schedule"
+      "$ref": "#/definitions/pull_request_ready"
+    },
+    {
+      "$ref": "#/definitions/pull_request_reopened"
+    },
+    {
+      "$ref": "#/definitions/pull_request_synchronized"
+    },
+    {
+      "$ref": "#/definitions/pull_request_labeled"
+    },
+    {
+      "$ref": "#/definitions/pull_request_closed"
+    },
+    {
+      "$ref": "#/definitions/pull_request_merged"
+    },
+    {
+      "$ref": "#/definitions/pull_request_enqueued"
+    },
+    {
+      "$ref": "#/definitions/pull_request_dequeued"
+    },
+    {
+      "$ref": "#/definitions/pull_request_assigned"
+    },
+    {
+      "$ref": "#/definitions/pull_request_commented"
+    },
+    {
+      "$ref": "#/definitions/pull_request_mentioned"
+    },
+    {
+      "$ref": "#/definitions/pull_request_review_requested"
+    },
+    {
+      "$ref": "#/definitions/pull_request_review_submitted"
+    },
+    {
+      "$ref": "#/definitions/pull_request_conflicted"
+    },
+    {
+      "$ref": "#/definitions/push"
+    },
+    {
+      "$ref": "#/definitions/check_suite_completed"
+    },
+    {
+      "$ref": "#/definitions/workflow_run_completed"
+    },
+    {
+      "$ref": "#/definitions/commit_status"
+    },
+    {
+      "$ref": "#/definitions/cron_fired"
     }
   ],
   "definitions": {
-    "workitem.labeled": {
+    "issue_created": {
+      "description": "An issue was opened.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "issue_created"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "issue_labeled": {
       "description": "An issue got a label, or was opened with one.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "workitem.labeled"
+          "const": "issue_labeled"
         },
         "label": {
-          "description": "The label's name.",
+          "description": "The name of the label that the event adds.",
           "type": "string",
           "pattern": "\\S"
         },
         "actor": {
-          "description": "The login of who did it.",
+          "description": "The login of who caused it.",
           "type": "string",
           "pattern": "\\S"
         }
@@ -55,15 +128,15 @@
       ],
       "additionalProperties": false
     },
-    "workitem.assigned": {
-      "description": "Linewright was assigned to an issue.",
+    "issue_assigned": {
+      "description": "An account was assigned to an issue.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "workitem.assigned"
+          "const": "issue_assigned"
         },
         "actor": {
-          "description": "The login of who did it.",
+          "description": "The login of who caused it.",
           "type": "string",
           "pattern": "\\S"
         }
@@ -74,33 +147,15 @@
       ],
       "additionalProperties": false
     },
-    "workitem.commented": {
+    "issue_commented": {
       "description": "A comment was posted on an issue.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "workitem.commented"
-        },
-        "comment": {
-          "$ref": "linewright:issue#/definitions/comment",
-          "description": "The comment."
-        }
-      },
-      "required": [
-        "event",
-        "comment"
-      ],
-      "additionalProperties": false
-    },
-    "pr.merged": {
-      "description": "A pull request was merged into the default branch.",
-      "type": "object",
-      "properties": {
-        "event": {
-          "const": "pr.merged"
+          "const": "issue_commented"
         },
         "actor": {
-          "description": "The login of who did it.",
+          "description": "The login of who caused it.",
           "type": "string",
           "pattern": "\\S"
         }
@@ -111,49 +166,322 @@
       ],
       "additionalProperties": false
     },
-    "pr.feedback": {
-      "description": "New feedback came on a pull request that Linewright opened.",
+    "issue_mentioned": {
+      "description": "An issue's text or a comment on it mentioned an account or a team.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "pr.feedback"
+          "const": "issue_mentioned"
         },
-        "comments": {
-          "description": "The new comments on the pull request, oldest first.",
-          "type": "array",
-          "items": {
-            "$ref": "linewright:issue#/definitions/comment"
-          }
-        },
-        "reviews": {
-          "description": "The new reviews, oldest first.",
-          "type": "array",
-          "items": {
-            "$ref": "linewright:pull-request#/definitions/review"
-          }
-        },
-        "threads": {
-          "description": "The review threads that hold new comments, each with its new comments only.",
-          "type": "array",
-          "items": {
-            "$ref": "linewright:pull-request#/definitions/thread"
-          }
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
         }
       },
       "required": [
         "event",
-        "comments",
-        "reviews",
-        "threads"
+        "actor"
       ],
       "additionalProperties": false
     },
-    "pr.conflict": {
-      "description": "A pull request that Linewright opened came to conflict with the default branch.",
+    "issue_closed": {
+      "description": "An issue was closed.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "pr.conflict"
+          "const": "issue_closed"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_opened": {
+      "description": "A pull request was opened.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_opened"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_ready": {
+      "description": "A draft pull request was marked ready for review.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_ready"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_reopened": {
+      "description": "A closed pull request was opened again.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_reopened"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_synchronized": {
+      "description": "Commits were pushed to a pull request's branch.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_synchronized"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_labeled": {
+      "description": "A pull request got a label.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_labeled"
+        },
+        "label": {
+          "description": "The name of the label that the event adds.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "label",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_closed": {
+      "description": "A pull request was closed without a merge.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_closed"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_merged": {
+      "description": "A pull request was merged.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_merged"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_enqueued": {
+      "description": "A pull request was added to the merge queue.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_enqueued"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_dequeued": {
+      "description": "A pull request was removed from the merge queue.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_dequeued"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_assigned": {
+      "description": "An account was assigned to a pull request.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_assigned"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_commented": {
+      "description": "A comment was posted on a pull request, outside a review.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_commented"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_mentioned": {
+      "description": "A pull request's text or a comment on it mentioned an account or a team.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_mentioned"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_review_requested": {
+      "description": "A review of a pull request was asked of an account or a team.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_review_requested"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_review_submitted": {
+      "description": "A review was posted on a pull request.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_review_submitted"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "pull_request_conflicted": {
+      "description": "A pull request came to conflict with its base branch.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "pull_request_conflicted"
         }
       },
       "required": [
@@ -161,12 +489,79 @@
       ],
       "additionalProperties": false
     },
-    "workflow-run.completed": {
+    "push": {
+      "description": "Commits were pushed to a branch.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "push"
+        },
+        "branch": {
+          "description": "The branch.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "description": "The branch's head commit after the push.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "branch",
+        "commit",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "check_suite_completed": {
+      "description": "A check suite completed.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "check_suite_completed"
+        },
+        "conclusion": {
+          "description": "The conclusion that the store gives it.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "description": "The commit that the check suite ran on.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "branch": {
+          "description": "Its head branch. Left out when it has none.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "conclusion",
+        "commit",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_run_completed": {
       "description": "An attempt of a workflow run completed.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "workflow-run.completed"
+          "const": "workflow_run_completed"
         },
         "workflow": {
           "description": "The name of the workflow run's workflow.",
@@ -197,6 +592,11 @@
           "description": "The workflow run's branch. Left out when it has none.",
           "type": "string",
           "pattern": "\\S"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
         }
       },
       "required": [
@@ -205,19 +605,59 @@
         "attempt",
         "conclusion",
         "commit",
-        "url"
+        "url",
+        "actor"
       ],
       "additionalProperties": false
     },
-    "schedule": {
+    "commit_status": {
+      "description": "A commit got a status.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "commit_status"
+        },
+        "state": {
+          "enum": [
+            "success",
+            "failure",
+            "error"
+          ]
+        },
+        "context": {
+          "description": "The status's name.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "description": "The commit.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "actor": {
+          "description": "The login of who caused it.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "event",
+        "state",
+        "context",
+        "commit",
+        "actor"
+      ],
+      "additionalProperties": false
+    },
+    "cron_fired": {
       "description": "A schedule of the pipeline came due.",
       "type": "object",
       "properties": {
         "event": {
-          "const": "schedule"
+          "const": "cron_fired"
         },
         "schedule": {
-          "description": "The cron expression of the entry.",
+          "description": "The cron expression of the entry's schedule.",
           "type": "string",
           "pattern": "\\S"
         },

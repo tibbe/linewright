@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
-use crate::domain::Timestamp;
+use crate::domain::{Login, Timestamp};
 use crate::store::Store;
 use crate::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
@@ -39,24 +39,28 @@ pub fn re_run_created() -> Timestamp {
 /// `-attempt-2` and `-attempt-3`.
 pub fn re_run_three_times() -> Vec<CompletedAttempt> {
     [
-        (1, "2026-11-13T16:45:52Z", Conclusion::Failure),
-        (2, "2026-11-13T17:09:39Z", Conclusion::Failure),
-        (3, "2026-11-13T17:25:43Z", Conclusion::Failure),
-        (4, "2026-11-13T17:36:21Z", Conclusion::Success),
+        (1, "2026-11-13T16:45:52Z", Conclusion::Failure, "tibbe-bot"),
+        (2, "2026-11-13T17:09:39Z", Conclusion::Failure, "tibbe"),
+        (3, "2026-11-13T17:25:43Z", Conclusion::Failure, "tibbe"),
+        (4, "2026-11-13T17:36:21Z", Conclusion::Success, "tibbe"),
     ]
     .into_iter()
-    .map(|(attempt, completed_at, conclusion)| CompletedAttempt {
-        id: id(43_463_419_555, attempt),
-        workflow: "CI".into(),
-        run_created_at: re_run_created(),
-        completed_at: at(completed_at),
-        conclusion: AttemptConclusion::Known(conclusion),
-        branch: Some("1177-spec-change-redact-what-linewright-produ".into()),
-        commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
-        link: format!(
-            "https://github.com/tibbe/linewright/actions/runs/43463419555/attempts/{attempt}"
-        ),
-    })
+    .map(
+        |(attempt, completed_at, conclusion, actor)| CompletedAttempt {
+            id: id(43_463_419_555, attempt),
+            workflow: "CI".into(),
+            run_created_at: re_run_created(),
+            completed_at: at(completed_at),
+            conclusion: AttemptConclusion::Known(conclusion),
+            branch: Some("1177-spec-change-redact-what-linewright-produ".into()),
+            commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
+            link: format!(
+                "https://github.com/tibbe/linewright/actions/runs/43463419555/attempts/{attempt}"
+            ),
+            actor: Login::new(actor),
+            pulls: vec![],
+        },
+    )
     .collect()
 }
 
@@ -73,6 +77,8 @@ pub fn fork_run_on_main() -> CompletedAttempt {
         branch: None,
         commit: "0025172d638509aa6924db959818ee5c834639a0".into(),
         link: "https://github.com/is-a-dev/register/actions/runs/44999410949/attempts/1".into(),
+        actor: Login::new("hostdomain708-sudo"),
+        pulls: vec![],
     }
 }
 

@@ -294,10 +294,12 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// A run at its start: no actions, before the stage of its entry.
     fn entry_actions(&self) -> Result<Advance, Mismatch> {
+        self.entry()?;
         Ok(Advance::Act {
             after: After::Entry,
-            actions: self.entry()?.actions().to_vec(),
+            actions: Vec::new(),
         })
     }
 
@@ -315,11 +317,12 @@ impl<'a> Walk<'a> {
         })
     }
 
-    fn entry(&self) -> Result<&'a Follow, Mismatch> {
+    /// The stage that the entry that started the run starts at.
+    fn entry(&self) -> Result<Then, Mismatch> {
         usize::try_from(self.run.entry.get() - 1)
             .ok()
             .and_then(|i| self.pipeline.on().get(i))
-            .map(crate::pipeline::Entry::follow)
+            .map(|entry| Then::Stage(entry.then().clone()))
             .ok_or_else(|| self.mismatch(format!("the pipeline has no entry {}", self.run.entry)))
     }
 
@@ -355,7 +358,7 @@ impl<'a> Walk<'a> {
 
     fn after_actions(&self, after: &After) -> Result<Advance, Mismatch> {
         match after {
-            After::Entry => self.then(None, self.entry()?.then()),
+            After::Entry => self.then(None, &self.entry()?),
             After::Outcome { position, outcome } => {
                 let then = self.follow(position, outcome)?.then();
                 let scope = self.scope(position)?.map(|found| (found, position.round));

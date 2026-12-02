@@ -186,8 +186,9 @@ const PIPELINE_FILES: [(&str, &str); 5] = [
         "workers:
   agent: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: triage
 stages:
   triage:

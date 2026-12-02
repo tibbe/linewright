@@ -53,8 +53,9 @@ workers:
   splitter:
     session-env: { FAKE_CLAUDE_STAGE: split }
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: sketch
 stages:
   sketch:
@@ -321,7 +322,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
         let id = runs
             .begin(&Begin {
                 started_by: StartedBy {
-                    event: json!({"event": "workitem.labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
+                    event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
                     entry: NonZeroU32::MIN,
                 },
                 item: Some(item),
@@ -418,7 +419,7 @@ pub async fn benchmarks(store: &LocalStore, work_dir: &Path) -> Result<()> {
     for task in &BOARD_TASKS {
         let start: Timestamp = task.started_at.parse()?;
         let event = json!({
-            "event": "workitem.labeled",
+            "event": "issue_labeled",
             "label": "ready-for-agent",
             "actor": "maintainer",
         });
@@ -1482,7 +1483,7 @@ async fn resumable(work_dir: &Path, id: i64) -> Result<()> {
             files = (SELECT MAX(id) FROM run_files) WHERE id = ?",
     )
     .bind(
-        json!({"event": "workitem.labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER})
+        json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER})
             .to_string(),
     )
     .bind("linewright/4")
@@ -1519,6 +1520,58 @@ const EARLIER_RUNS: i64 = 60;
 /// The ID before the first of the earlier runs, after those of the other
 /// runs the seed records.
 const EARLIER_RUNS_FROM: i64 = 100;
+
+/// The IDs of the runs without an item: one that a schedule started, and one
+/// that a workflow run started.
+const ITEMLESS_RUNS: [i64; 2] = [98, 99];
+
+/// Records the runs without an item, [`ITEMLESS_RUNS`], each done in a
+/// minute the morning before the clock starts.
+///
+/// # Errors
+///
+/// When the database cannot be written.
+pub async fn itemless_runs(work_dir: &Path) -> Result<()> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let events = [
+        (
+            json!({"event": "cron_fired", "schedule": "0 7 * * *", "time": "2026-03-01T07:00:00Z"}),
+            "2026-03-01T07:00:00Z",
+            "2026-03-01T07:01:00Z",
+        ),
+        (
+            json!({
+                "event": "workflow_run_completed",
+                "workflow": "CI",
+                "attempt": 1,
+                "conclusion": "failure",
+                "commit": "5ff00348cb5a392276a772be09ca518186fc4e3e",
+                "url": "https://github.com/acme/widgets/actions/runs/7/attempts/1",
+                "branch": DEFAULT_BRANCH,
+                "actor": MAINTAINER,
+            }),
+            "2026-03-01T07:30:00Z",
+            "2026-03-01T07:31:00Z",
+        ),
+    ];
+    for (id, (event, started_at, ended_at)) in ITEMLESS_RUNS.into_iter().zip(events) {
+        sqlx::query(
+            "INSERT INTO runs (id, started_at, item, outcome, ended_at, event, entry)
+             VALUES (?, ?, NULL, 'done', ?, ?, 1)",
+        )
+        .bind(id)
+        .bind(started_at)
+        .bind(ended_at)
+        .bind(event.to_string())
+        .execute(&pool)
+        .await?;
+    }
+    pool.close().await;
+    Ok(())
+}
 
 /// Records the earlier triage runs of the tasks' issue, each done in a minute,
 /// an hour apart up to the day before the clock starts.

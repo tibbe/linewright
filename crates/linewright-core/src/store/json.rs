@@ -138,6 +138,19 @@ pub enum ReviewState {
     Commented,
 }
 
+impl ReviewState {
+    /// The state named `name`, as a filter gives it, such as
+    /// `changes_requested`.
+    pub fn from_name(name: &str) -> Option<ReviewState> {
+        match name {
+            "approved" => Some(ReviewState::Approved),
+            "changes_requested" => Some(ReviewState::ChangesRequested),
+            "commented" => Some(ReviewState::Commented),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewJson {
     pub id: String,
@@ -160,36 +173,72 @@ pub struct ThreadJson {
     pub comments: NonEmpty<CommentJson>,
 }
 
-/// What started a run: an event of the store, or a time of a schedule.
+/// What started a run, as `{{event}}` gives it: the event's name, who
+/// caused it, and what identifies the event's commit, workflow run or
+/// schedule.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "event")]
+#[serde(tag = "event", rename_all = "snake_case")]
 pub enum EventJson {
-    #[serde(rename = "workitem.labeled")]
-    WorkitemLabeled { label: String, actor: Login },
-    #[serde(rename = "workitem.assigned")]
-    WorkitemAssigned { actor: Login },
-    #[serde(rename = "workitem.commented")]
-    WorkitemCommented { comment: CommentJson },
-    #[serde(rename = "pr.merged")]
-    PrMerged { actor: Login },
-    /// The feedback that is new: threads with their new comments only.
-    #[serde(rename = "pr.feedback")]
-    PrFeedback {
-        comments: Vec<CommentJson>,
-        reviews: Vec<ReviewJson>,
-        threads: Vec<ThreadJson>,
+    IssueCreated {
+        actor: Login,
     },
-    #[serde(rename = "pr.conflict")]
-    PrConflict,
-    #[serde(rename = "workflow-run.completed")]
+    IssueLabeled {
+        /// The label that the event adds.
+        label: String,
+        actor: Login,
+    },
+    IssueAssigned {
+        actor: Login,
+    },
+    IssueCommented {
+        actor: Login,
+    },
+    IssueClosed {
+        actor: Login,
+    },
+    PullRequestOpened {
+        actor: Login,
+    },
+    PullRequestClosed {
+        actor: Login,
+    },
+    PullRequestMerged {
+        actor: Login,
+    },
+    PullRequestCommented {
+        actor: Login,
+    },
+    PullRequestReviewSubmitted {
+        actor: Login,
+    },
+    PullRequestConflicted,
     WorkflowRunCompleted(WorkflowRunJson),
-    #[serde(rename = "schedule")]
-    Schedule {
+    CronFired {
         /// The entry's cron expression.
         schedule: String,
         /// The time that the schedule gave.
         time: Timestamp,
     },
+}
+
+impl EventJson {
+    /// Who caused it: `None` for a conflict and a time of a schedule.
+    pub fn actor(&self) -> Option<&Login> {
+        match self {
+            EventJson::IssueCreated { actor }
+            | EventJson::IssueLabeled { actor, .. }
+            | EventJson::IssueAssigned { actor }
+            | EventJson::IssueCommented { actor }
+            | EventJson::IssueClosed { actor }
+            | EventJson::PullRequestOpened { actor }
+            | EventJson::PullRequestClosed { actor }
+            | EventJson::PullRequestMerged { actor }
+            | EventJson::PullRequestCommented { actor }
+            | EventJson::PullRequestReviewSubmitted { actor }
+            | EventJson::WorkflowRunCompleted(WorkflowRunJson { actor, .. }) => Some(actor),
+            EventJson::PullRequestConflicted | EventJson::CronFired { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +251,8 @@ pub struct WorkflowRunJson {
     /// `None` for a workflow run of a fork's commit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Who caused the attempt.
+    pub actor: Login,
 }
 
 #[cfg(test)]
@@ -599,33 +650,33 @@ mod tests {
                 commit: "0123456789abcdef0123456789abcdef01234567".into(),
                 url: "https://github.com/owner/widgets/actions/runs/7/attempts/2".into(),
                 branch: branch.map(str::to_string),
+                actor: Login::new("dependabot[bot]"),
             })
         };
         vec![
-            EventJson::WorkitemLabeled {
+            EventJson::IssueLabeled {
                 label: "ready-for-agent".into(),
                 actor: alice(),
             },
-            EventJson::WorkitemAssigned { actor: alice() },
-            EventJson::WorkitemCommented {
-                comment: comment("4", "bob", "Here are the steps.", at(13, 0)),
-            },
-            EventJson::PrMerged { actor: alice() },
-            EventJson::PrFeedback {
-                comments: vec![comment("5", "carol", "Rename it.", at(14, 0))],
-                reviews: vec![review("R3", ReviewState::Commented, "")],
-                threads: vec![thread("T3", Some(3))],
-            },
-            EventJson::PrConflict,
+            EventJson::IssueCreated { actor: alice() },
+            EventJson::IssueAssigned { actor: alice() },
+            EventJson::IssueCommented { actor: alice() },
+            EventJson::IssueClosed { actor: alice() },
+            EventJson::PullRequestConflicted,
             run(
                 Some("main"),
                 AttemptConclusion::Known(Conclusion::StartupFailure),
             ),
             run(None, AttemptConclusion::Other("unheard_of".into())),
-            EventJson::Schedule {
+            EventJson::CronFired {
                 schedule: "0 6 * * 1".into(),
                 time: at(6, 0),
             },
+            EventJson::PullRequestOpened { actor: alice() },
+            EventJson::PullRequestClosed { actor: alice() },
+            EventJson::PullRequestMerged { actor: alice() },
+            EventJson::PullRequestCommented { actor: alice() },
+            EventJson::PullRequestReviewSubmitted { actor: alice() },
         ]
     }
 
@@ -655,25 +706,33 @@ mod tests {
 
         assert_eq!(
             rendered[0],
-            "{\n  \"event\": \"workitem.labeled\",\n  \"label\": \"ready-for-agent\",\n  \"actor\": \"alice\"\n}"
+            "{\n  \"event\": \"issue_labeled\",\n  \"label\": \"ready-for-agent\",\n  \"actor\": \"alice\"\n}"
         );
-        assert_eq!(rendered[5], "{\n  \"event\": \"pr.conflict\"\n}");
+        assert_eq!(
+            rendered[3],
+            "{\n  \"event\": \"issue_commented\",\n  \"actor\": \"alice\"\n}"
+        );
+        assert_eq!(
+            rendered[5],
+            "{\n  \"event\": \"pull_request_conflicted\"\n}"
+        );
         assert_eq!(
             rendered[6],
             r#"{
-  "event": "workflow-run.completed",
+  "event": "workflow_run_completed",
   "workflow": "CI",
   "attempt": 2,
   "conclusion": "startup_failure",
   "commit": "0123456789abcdef0123456789abcdef01234567",
   "url": "https://github.com/owner/widgets/actions/runs/7/attempts/2",
-  "branch": "main"
+  "branch": "main",
+  "actor": "dependabot[bot]"
 }"#
         );
         assert!(!rendered[7].contains("branch"), "{}", rendered[7]);
         assert_eq!(
             rendered[8],
-            "{\n  \"event\": \"schedule\",\n  \"schedule\": \"0 6 * * 1\",\n  \"time\": \"2026-12-01T06:00:00Z\"\n}"
+            "{\n  \"event\": \"cron_fired\",\n  \"schedule\": \"0 6 * * 1\",\n  \"time\": \"2026-12-01T06:00:00Z\"\n}"
         );
     }
 }

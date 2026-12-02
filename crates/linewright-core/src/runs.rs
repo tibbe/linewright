@@ -318,7 +318,7 @@ pub struct StartedBy {
 }
 
 impl StartedBy {
-    /// The event's name, such as `workitem.labeled` or `schedule`, as its
+    /// The event's name, such as `issue_labeled` or `cron_fired`, as its
     /// JSON gives it.
     pub fn event_name(&self) -> Option<&str> {
         self.event["event"].as_str()
@@ -1898,14 +1898,14 @@ mod tests {
             .wait_event(
                 Some(Number(42)),
                 at("2026-10-14T12:30:00Z"),
-                &serde_json::json!({"event": "workitem.commented"}),
+                &serde_json::json!({"event": "issue_commented"}),
             )
             .await
             .unwrap();
         runs.wait_event(
             None,
             at("2026-10-14T12:31:00Z"),
-            &serde_json::json!({"event": "workflow-run.completed"}),
+            &serde_json::json!({"event": "workflow_run_completed"}),
         )
         .await
         .unwrap();
@@ -2034,8 +2034,8 @@ mod tests {
         assert_eq!(
             events,
             [
-                (Some(Number(42)), serde_json::json!("workitem.commented")),
-                (None, serde_json::json!("workflow-run.completed")),
+                (Some(Number(42)), serde_json::json!("issue_commented")),
+                (None, serde_json::json!("workflow_run_completed")),
             ]
         );
         reopened.event_handled(waiting).await.unwrap();

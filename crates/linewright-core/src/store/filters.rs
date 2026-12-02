@@ -1,44 +1,75 @@
-//! The store's events by name, with the filters that each takes, and
-//! whether an event fits them.
+//! The store's events by name, with the filter keys that each takes, and
+//! whether an event fits an entry's filter.
 
-use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobMatcher};
 
-use crate::store::json::{EventJson, NonEmpty};
-use crate::workflow_run::{AttemptConclusion, Conclusion};
+use crate::domain::{Login, Number};
+use crate::store::events::{ActorKind, EventFacts, ItemState};
+use crate::store::json::{EventJson, NonEmpty, ReviewState, WorkflowRunJson};
+use crate::workflow_run::AttemptConclusion;
 
-/// An event of the store, by its name in a pipeline.
+/// An event of the store that starts runs, by its name in a pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EventName {
-    WorkitemLabeled,
-    WorkitemAssigned,
-    WorkitemCommented,
-    PrMerged,
-    PrFeedback,
-    PrConflict,
+    IssueCreated,
+    IssueLabeled,
+    IssueAssigned,
+    IssueCommented,
+    IssueClosed,
+    PullRequestOpened,
+    PullRequestClosed,
+    PullRequestMerged,
+    PullRequestConflicted,
+    PullRequestCommented,
+    PullRequestReviewSubmitted,
     WorkflowRunCompleted,
+    CronFired,
+}
+
+/// What the run that an event starts has as its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemOf {
+    Issue,
+    Pull,
+    /// The pull request that the store links to it, where it links exactly
+    /// one.
+    LinkedPull,
+    None,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 7] = [
-        EventName::WorkitemLabeled,
-        EventName::WorkitemAssigned,
-        EventName::WorkitemCommented,
-        EventName::PrMerged,
-        EventName::PrFeedback,
-        EventName::PrConflict,
+    pub const ALL: [EventName; 13] = [
+        EventName::IssueCreated,
+        EventName::IssueLabeled,
+        EventName::IssueAssigned,
+        EventName::IssueCommented,
+        EventName::IssueClosed,
+        EventName::PullRequestOpened,
+        EventName::PullRequestClosed,
+        EventName::PullRequestMerged,
+        EventName::PullRequestConflicted,
+        EventName::PullRequestCommented,
+        EventName::PullRequestReviewSubmitted,
         EventName::WorkflowRunCompleted,
+        EventName::CronFired,
     ];
 
-    /// Its name, such as `workitem.labeled`.
+    /// Its name, such as `issue_labeled`.
     pub fn name(self) -> &'static str {
         match self {
-            EventName::WorkitemLabeled => "workitem.labeled",
-            EventName::WorkitemAssigned => "workitem.assigned",
-            EventName::WorkitemCommented => "workitem.commented",
-            EventName::PrMerged => "pr.merged",
-            EventName::PrFeedback => "pr.feedback",
-            EventName::PrConflict => "pr.conflict",
-            EventName::WorkflowRunCompleted => "workflow-run.completed",
+            EventName::IssueCreated => "issue_created",
+            EventName::IssueLabeled => "issue_labeled",
+            EventName::IssueAssigned => "issue_assigned",
+            EventName::IssueCommented => "issue_commented",
+            EventName::IssueClosed => "issue_closed",
+            EventName::PullRequestOpened => "pull_request_opened",
+            EventName::PullRequestClosed => "pull_request_closed",
+            EventName::PullRequestMerged => "pull_request_merged",
+            EventName::PullRequestConflicted => "pull_request_conflicted",
+            EventName::PullRequestCommented => "pull_request_commented",
+            EventName::PullRequestReviewSubmitted => "pull_request_review_submitted",
+            EventName::WorkflowRunCompleted => "workflow_run_completed",
+            EventName::CronFired => "cron_fired",
         }
     }
 
@@ -49,34 +80,103 @@ impl EventName {
             .find(|event| event.name() == name)
     }
 
-    /// The filters that the event takes.
-    pub fn filters(self) -> &'static [FilterName] {
+    /// The filter keys that the event takes, in the order of the store's
+    /// table of events.
+    pub fn keys(self) -> &'static [FilterKey] {
+        use FilterKey::{
+            Assignees, Authors, BaseBranches, Branches, Conclusions, Keywords, Labels, Mentioned,
+            Paths, PrNumbers, ReviewStates, SkipBots, States, Workflows,
+        };
         match self {
-            EventName::WorkitemLabeled
-            | EventName::WorkitemAssigned
-            | EventName::WorkitemCommented => &[FilterName::Labels],
-            EventName::PrMerged => &[FilterName::Paths],
-            EventName::PrFeedback | EventName::PrConflict => &[],
-            EventName::WorkflowRunCompleted => &[
-                FilterName::Workflows,
-                FilterName::Branches,
-                FilterName::Conclusions,
+            EventName::IssueCreated => &[Labels, Assignees, Authors, Keywords, States, SkipBots],
+            EventName::IssueLabeled | EventName::IssueAssigned | EventName::IssueClosed => {
+                &[Labels, Assignees, Authors, States, SkipBots]
+            }
+            EventName::IssueCommented | EventName::PullRequestCommented => {
+                &[Labels, Authors, Keywords, States, SkipBots]
+            }
+            EventName::PullRequestOpened => &[
+                BaseBranches,
+                PrNumbers,
+                Paths,
+                Assignees,
+                Authors,
+                Labels,
+                Keywords,
+                States,
+                SkipBots,
             ],
+            EventName::PullRequestClosed | EventName::PullRequestMerged => &[
+                BaseBranches,
+                PrNumbers,
+                Paths,
+                Assignees,
+                Authors,
+                Labels,
+                States,
+                SkipBots,
+            ],
+            EventName::PullRequestConflicted => &[
+                BaseBranches,
+                PrNumbers,
+                Paths,
+                Assignees,
+                Authors,
+                Labels,
+                States,
+            ],
+            EventName::PullRequestReviewSubmitted => &[
+                Mentioned,
+                Labels,
+                ReviewStates,
+                Authors,
+                Keywords,
+                States,
+                SkipBots,
+            ],
+            EventName::WorkflowRunCompleted => {
+                &[Conclusions, Branches, Workflows, Labels, Authors, SkipBots]
+            }
+            EventName::CronFired => &[],
         }
     }
 
-    /// The name of `event`, or `None` for a time of a schedule.
-    pub fn of(event: &EventJson) -> Option<EventName> {
-        Some(match event {
-            EventJson::WorkitemLabeled { .. } => EventName::WorkitemLabeled,
-            EventJson::WorkitemAssigned { .. } => EventName::WorkitemAssigned,
-            EventJson::WorkitemCommented { .. } => EventName::WorkitemCommented,
-            EventJson::PrMerged { .. } => EventName::PrMerged,
-            EventJson::PrFeedback { .. } => EventName::PrFeedback,
-            EventJson::PrConflict => EventName::PrConflict,
+    /// What the run that it starts has as its item.
+    pub fn item(self) -> ItemOf {
+        match self {
+            EventName::IssueCreated
+            | EventName::IssueLabeled
+            | EventName::IssueAssigned
+            | EventName::IssueCommented
+            | EventName::IssueClosed => ItemOf::Issue,
+            EventName::PullRequestOpened
+            | EventName::PullRequestClosed
+            | EventName::PullRequestMerged
+            | EventName::PullRequestConflicted
+            | EventName::PullRequestCommented
+            | EventName::PullRequestReviewSubmitted => ItemOf::Pull,
+            EventName::WorkflowRunCompleted => ItemOf::LinkedPull,
+            EventName::CronFired => ItemOf::None,
+        }
+    }
+
+    /// The name of `event`.
+    pub fn of(event: &EventJson) -> EventName {
+        match event {
+            EventJson::IssueCreated { .. } => EventName::IssueCreated,
+            EventJson::IssueLabeled { .. } => EventName::IssueLabeled,
+            EventJson::IssueAssigned { .. } => EventName::IssueAssigned,
+            EventJson::IssueCommented { .. } => EventName::IssueCommented,
+            EventJson::IssueClosed { .. } => EventName::IssueClosed,
+            EventJson::PullRequestOpened { .. } => EventName::PullRequestOpened,
+            EventJson::PullRequestClosed { .. } => EventName::PullRequestClosed,
+            EventJson::PullRequestMerged { .. } => EventName::PullRequestMerged,
+            EventJson::PullRequestConflicted => EventName::PullRequestConflicted,
+            EventJson::PullRequestCommented { .. } => EventName::PullRequestCommented,
+            EventJson::PullRequestReviewSubmitted { .. } => EventName::PullRequestReviewSubmitted,
             EventJson::WorkflowRunCompleted(_) => EventName::WorkflowRunCompleted,
-            EventJson::Schedule { .. } => return None,
-        })
+            EventJson::CronFired { .. } => EventName::CronFired,
+        }
     }
 }
 
@@ -86,53 +186,151 @@ impl std::fmt::Display for EventName {
     }
 }
 
-/// A filter of an event, by its key in an entry of `on`.
+/// A key of an entry's filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FilterName {
+pub enum FilterKey {
     Labels,
-    Paths,
-    Workflows,
+    Assignees,
+    Authors,
+    Mentioned,
+    Keywords,
+    ReviewStates,
+    BaseBranches,
     Branches,
+    Paths,
+    PrNumbers,
+    Workflows,
     Conclusions,
+    States,
+    SkipBots,
 }
 
-impl FilterName {
-    pub const ALL: [FilterName; 5] = [
-        FilterName::Labels,
-        FilterName::Paths,
-        FilterName::Workflows,
-        FilterName::Branches,
-        FilterName::Conclusions,
+impl FilterKey {
+    pub const ALL: [FilterKey; 14] = [
+        FilterKey::Labels,
+        FilterKey::Assignees,
+        FilterKey::Authors,
+        FilterKey::Mentioned,
+        FilterKey::Keywords,
+        FilterKey::ReviewStates,
+        FilterKey::BaseBranches,
+        FilterKey::Branches,
+        FilterKey::Paths,
+        FilterKey::PrNumbers,
+        FilterKey::Workflows,
+        FilterKey::Conclusions,
+        FilterKey::States,
+        FilterKey::SkipBots,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            FilterName::Labels => "labels",
-            FilterName::Paths => "paths",
-            FilterName::Workflows => "workflows",
-            FilterName::Branches => "branches",
-            FilterName::Conclusions => "conclusions",
+            FilterKey::Labels => "labels",
+            FilterKey::Assignees => "assignees",
+            FilterKey::Authors => "authors",
+            FilterKey::Mentioned => "mentioned",
+            FilterKey::Keywords => "keywords",
+            FilterKey::ReviewStates => "review_states",
+            FilterKey::BaseBranches => "base_branches",
+            FilterKey::Branches => "branches",
+            FilterKey::Paths => "paths",
+            FilterKey::PrNumbers => "pr_numbers",
+            FilterKey::Workflows => "workflows",
+            FilterKey::Conclusions => "conclusions",
+            FilterKey::States => "states",
+            FilterKey::SkipBots => "skip_bots",
         }
     }
 
-    /// The filter named `name`, or `None` where no event takes one so named.
-    pub fn from_name(name: &str) -> Option<FilterName> {
-        FilterName::ALL.into_iter().find(|f| f.name() == name)
+    /// The key named `name`, or `None` where no event takes one so named.
+    pub fn from_name(name: &str) -> Option<FilterKey> {
+        FilterKey::ALL.into_iter().find(|key| key.name() == name)
     }
 }
 
-impl std::fmt::Display for FilterName {
+impl std::fmt::Display for FilterKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
     }
 }
 
-/// Globs of paths in the repository, where `*` matches within one part of a
-/// path and `**` across parts.
+/// What a filter key must match: `in` where one of its values fits, and
+/// `not_in` where none of its values fits. No value is in both. Both empty,
+/// it matches everything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Matcher<T> {
+    r#in: Vec<T>,
+    not_in: Vec<T>,
+}
+
+impl<T: PartialEq> Matcher<T> {
+    /// The matcher of `in` and `not_in`.
+    ///
+    /// # Errors
+    ///
+    /// The first value of `in` that `not_in` also holds.
+    pub fn new(r#in: Vec<T>, not_in: Vec<T>) -> Result<Matcher<T>, T> {
+        if let Some(i) = r#in.iter().position(|value| not_in.contains(value)) {
+            return Err(r#in.into_iter().nth(i).expect("the index is in the list"));
+        }
+        Ok(Matcher { r#in, not_in })
+    }
+}
+
+impl<T> Matcher<T> {
+    pub fn is_empty(&self) -> bool {
+        self.r#in.is_empty() && self.not_in.is_empty()
+    }
+
+    pub fn r#in(&self) -> &[T] {
+        &self.r#in
+    }
+
+    pub fn not_in(&self) -> &[T] {
+        &self.not_in
+    }
+
+    /// Whether it matches, where `fits` says whether a value fits: `in` and
+    /// `not_in` each against the same facts.
+    fn matches(&self, fits: impl Fn(&T) -> bool) -> bool {
+        self.matches_apart(&fits, &fits)
+    }
+
+    /// Whether it matches, `in` by `in_fits` and `not_in` by `not_in_fits`.
+    fn matches_apart(
+        &self,
+        in_fits: impl Fn(&T) -> bool,
+        not_in_fits: impl Fn(&T) -> bool,
+    ) -> bool {
+        (self.r#in.is_empty() || self.r#in.iter().any(in_fits))
+            && !self.not_in.iter().any(not_in_fits)
+    }
+
+    /// Whether it matches facts that may be missing, where no value fits
+    /// them.
+    fn matches_some<F>(&self, facts: Option<F>, fits: impl Fn(&F, &T) -> bool) -> bool {
+        match facts {
+            None => self.r#in.is_empty(),
+            Some(facts) => self.matches(|value| fits(&facts, value)),
+        }
+    }
+
+    /// Whether it matches the facts of an item that may be missing: a
+    /// matcher that is not empty matches nothing where it is.
+    fn matches_of_item<F>(&self, facts: Option<F>, fits: impl Fn(&F, &T) -> bool) -> bool {
+        match facts {
+            None => self.is_empty(),
+            Some(facts) => self.matches(|value| fits(&facts, value)),
+        }
+    }
+}
+
+/// A glob of paths in the repository, from its root, where `*` matches
+/// within one part of a path and `**` across parts.
 #[derive(Clone, Debug)]
-pub struct Globs {
-    patterns: Vec<String>,
-    set: GlobSet,
+pub struct PathGlob {
+    pattern: String,
+    matcher: GlobMatcher,
 }
 
 /// A pattern that is not a glob, with the parser's error.
@@ -143,216 +341,316 @@ pub struct GlobError {
     pub error: String,
 }
 
-impl Globs {
-    /// The globs of `patterns`.
+impl PathGlob {
+    /// The glob of `pattern`.
     ///
     /// # Errors
     ///
-    /// The first pattern that is not a glob.
-    pub fn new(patterns: Vec<String>) -> Result<Globs, GlobError> {
-        let mut set = GlobSetBuilder::new();
-        for pattern in &patterns {
-            set.add(glob(pattern)?);
-        }
-        let set = set.build().map_err(|e| GlobError {
-            pattern: patterns.join(", "),
-            error: e.kind().to_string(),
-        })?;
-        Ok(Globs { patterns, set })
+    /// Where `pattern` is not a glob.
+    pub fn new(pattern: &str) -> Result<PathGlob, GlobError> {
+        GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+            .map(|glob| PathGlob {
+                pattern: pattern.to_string(),
+                matcher: glob.compile_matcher(),
+            })
+            .map_err(|e| GlobError {
+                pattern: pattern.to_string(),
+                error: e.kind().to_string(),
+            })
     }
 
-    pub fn patterns(&self) -> &[String] {
-        &self.patterns
+    pub fn pattern(&self) -> &str {
+        &self.pattern
     }
 
-    /// Whether one of the globs matches `path`.
     pub fn matches(&self, path: &str) -> bool {
-        self.set.is_match(path)
+        self.matcher.is_match(path)
     }
 }
 
-fn glob(pattern: &str) -> Result<Glob, GlobError> {
-    GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .build()
-        .map_err(|e| GlobError {
-            pattern: pattern.to_string(),
-            error: e.kind().to_string(),
-        })
-}
-
-impl PartialEq for Globs {
-    fn eq(&self, other: &Globs) -> bool {
-        self.patterns == other.patterns
+impl PartialEq for PathGlob {
+    fn eq(&self, other: &PathGlob) -> bool {
+        self.pattern == other.pattern
     }
 }
 
-impl Eq for Globs {}
+impl Eq for PathGlob {}
 
-/// The filters of an entry of `on`, each `None` where the entry leaves it
-/// out.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Filters {
-    pub labels: Option<Vec<String>>,
-    pub paths: Option<Globs>,
-    pub workflows: Option<Vec<String>>,
-    pub branches: Option<Vec<String>>,
-    pub conclusions: Option<Vec<Conclusion>>,
+/// Which events of bots `skip_bots` keeps from fitting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkipBots {
+    /// Those of a bot or of Linewright's own account.
+    #[default]
+    All,
+    /// Those of Linewright's own account.
+    OnlySelf,
+    None,
 }
 
-impl Filters {
-    fn given(&self) -> impl Iterator<Item = FilterName> {
-        [
-            (FilterName::Labels, self.labels.is_some()),
-            (FilterName::Paths, self.paths.is_some()),
-            (FilterName::Workflows, self.workflows.is_some()),
-            (FilterName::Branches, self.branches.is_some()),
-            (FilterName::Conclusions, self.conclusions.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(name, given)| given.then_some(name))
+impl SkipBots {
+    pub fn from_name(name: &str) -> Option<SkipBots> {
+        match name {
+            "all" => Some(SkipBots::All),
+            "self" => Some(SkipBots::OnlySelf),
+            "none" => Some(SkipBots::None),
+            _ => None,
+        }
+    }
+
+    /// Whether an event that `by` caused fits: `None` for what no one did.
+    fn fits(self, by: Option<ActorKind>) -> bool {
+        match (self, by) {
+            (SkipBots::None, _) | (_, None) => true,
+            (SkipBots::All, Some(kind)) => kind == ActorKind::Person,
+            (SkipBots::OnlySelf, Some(kind)) => kind != ActorKind::Linewright,
+        }
     }
 }
 
-/// An event by its name, with the filters that the event takes.
+/// A filter key with what it must match.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EventFilter {
-    WorkitemLabeled {
-        labels: Option<Vec<String>>,
-    },
-    WorkitemAssigned {
-        labels: Option<Vec<String>>,
-    },
-    WorkitemCommented {
-        labels: Option<Vec<String>>,
-    },
-    PrMerged {
-        paths: Option<Globs>,
-    },
-    PrFeedback,
-    PrConflict,
-    WorkflowRunCompleted {
-        workflows: Option<Vec<String>>,
-        branches: Option<Vec<String>>,
-        conclusions: Option<Vec<Conclusion>>,
-    },
+pub enum KeyMatcher {
+    Labels(Matcher<String>),
+    Assignees(Matcher<Login>),
+    Authors(Matcher<Login>),
+    Mentioned(Matcher<String>),
+    Keywords(Matcher<String>),
+    ReviewStates(Matcher<ReviewState>),
+    BaseBranches(Matcher<String>),
+    Branches(Matcher<String>),
+    Paths(Matcher<PathGlob>),
+    PrNumbers(Matcher<Number>),
+    Workflows(Matcher<String>),
+    Conclusions(Matcher<String>),
+    States(Matcher<ItemState>),
+    SkipBots(SkipBots),
 }
 
-/// What the store shows of an event's item, beyond the event itself, that a
-/// filter reads.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Facts<'a> {
-    /// The labels of the issue that the event is about.
-    pub labels: &'a [String],
-    /// The paths of the files that the merged pull request changed.
-    pub changed: &'a [String],
-}
-
-impl EventFilter {
-    /// The event `name` with `filters`.
-    ///
-    /// # Errors
-    ///
-    /// The filters given that `name` does not take, in [`FilterName::ALL`]'s
-    /// order.
-    pub fn new(name: EventName, filters: Filters) -> Result<EventFilter, NonEmpty<FilterName>> {
-        let refused: Vec<FilterName> = filters
-            .given()
-            .filter(|filter| !name.filters().contains(filter))
-            .collect();
-        if let Some(refused) = NonEmpty::from_vec(refused) {
-            return Err(refused);
-        }
-        let Filters {
-            labels,
-            paths,
-            workflows,
-            branches,
-            conclusions,
-        } = filters;
-        Ok(match name {
-            EventName::WorkitemLabeled => EventFilter::WorkitemLabeled { labels },
-            EventName::WorkitemAssigned => EventFilter::WorkitemAssigned { labels },
-            EventName::WorkitemCommented => EventFilter::WorkitemCommented { labels },
-            EventName::PrMerged => EventFilter::PrMerged { paths },
-            EventName::PrFeedback => EventFilter::PrFeedback,
-            EventName::PrConflict => EventFilter::PrConflict,
-            EventName::WorkflowRunCompleted => EventFilter::WorkflowRunCompleted {
-                workflows,
-                branches,
-                conclusions,
-            },
-        })
-    }
-
-    pub fn name(&self) -> EventName {
+impl KeyMatcher {
+    pub fn key(&self) -> FilterKey {
         match self {
-            EventFilter::WorkitemLabeled { .. } => EventName::WorkitemLabeled,
-            EventFilter::WorkitemAssigned { .. } => EventName::WorkitemAssigned,
-            EventFilter::WorkitemCommented { .. } => EventName::WorkitemCommented,
-            EventFilter::PrMerged { .. } => EventName::PrMerged,
-            EventFilter::PrFeedback => EventName::PrFeedback,
-            EventFilter::PrConflict => EventName::PrConflict,
-            EventFilter::WorkflowRunCompleted { .. } => EventName::WorkflowRunCompleted,
+            KeyMatcher::Labels(_) => FilterKey::Labels,
+            KeyMatcher::Assignees(_) => FilterKey::Assignees,
+            KeyMatcher::Authors(_) => FilterKey::Authors,
+            KeyMatcher::Mentioned(_) => FilterKey::Mentioned,
+            KeyMatcher::Keywords(_) => FilterKey::Keywords,
+            KeyMatcher::ReviewStates(_) => FilterKey::ReviewStates,
+            KeyMatcher::BaseBranches(_) => FilterKey::BaseBranches,
+            KeyMatcher::Branches(_) => FilterKey::Branches,
+            KeyMatcher::Paths(_) => FilterKey::Paths,
+            KeyMatcher::PrNumbers(_) => FilterKey::PrNumbers,
+            KeyMatcher::Workflows(_) => FilterKey::Workflows,
+            KeyMatcher::Conclusions(_) => FilterKey::Conclusions,
+            KeyMatcher::States(_) => FilterKey::States,
+            KeyMatcher::SkipBots(_) => FilterKey::SkipBots,
         }
     }
 
-    /// Whether `event`, about an item that the store shows as `facts`, is
-    /// this event and fits each of its filters. A filter left out fits
-    /// everything.
-    pub fn fits(&self, event: &EventJson, facts: Facts<'_>) -> bool {
-        if EventName::of(event) != Some(self.name()) {
-            return false;
-        }
+    fn fits(&self, facts: &Facts<'_>) -> bool {
+        let event = facts.event;
+        let item = facts.item;
         match self {
-            EventFilter::WorkitemLabeled { labels } => {
-                let EventJson::WorkitemLabeled { label, .. } = event else {
-                    return false;
+            KeyMatcher::Labels(matcher) => {
+                let item_labels = item.map(|item| item.labels);
+                let has = |labels: &&[String], label: &String| {
+                    labels.iter().any(|had| had.eq_ignore_ascii_case(label))
                 };
-                labels.as_ref().is_none_or(|labels| {
-                    has_each(labels, std::slice::from_ref(label)) && has_each(facts.labels, labels)
+                match added_label(facts.json) {
+                    Some(added) => matcher.matches_apart(
+                        |label| added.eq_ignore_ascii_case(label),
+                        |label| item_labels.is_some_and(|labels| has(&labels, label)),
+                    ),
+                    None => matcher.matches_of_item(item_labels, has),
+                }
+            }
+            KeyMatcher::Assignees(matcher) => matcher
+                .matches_of_item(item.map(|item| item.assignees), |assignees, login| {
+                    assignees.contains(login)
+                }),
+            KeyMatcher::Authors(matcher) => matcher
+                .matches_of_item(item.map(|item| item.author), |author, login| {
+                    *author == login
+                }),
+            KeyMatcher::Mentioned(matcher) => {
+                let mentioned = event.new_text.as_deref().map(mentions);
+                matcher.matches_some(mentioned, |mentioned, name| {
+                    mentioned.iter().any(|m| m.eq_ignore_ascii_case(name))
                 })
             }
-            EventFilter::WorkitemAssigned { labels }
-            | EventFilter::WorkitemCommented { labels } => labels
-                .as_ref()
-                .is_none_or(|labels| has_each(facts.labels, labels)),
-            EventFilter::PrMerged { paths } => paths
-                .as_ref()
-                .is_none_or(|globs| facts.changed.iter().any(|path| globs.matches(path))),
-            EventFilter::PrFeedback | EventFilter::PrConflict => true,
-            EventFilter::WorkflowRunCompleted {
-                workflows,
-                branches,
-                conclusions,
-            } => {
-                let EventJson::WorkflowRunCompleted(run) = event else {
-                    return false;
-                };
-                one_of(workflows.as_deref(), Some(&run.workflow))
-                    && one_of(branches.as_deref(), run.branch.as_ref())
-                    && one_of(
-                        conclusions.as_deref(),
-                        match &run.conclusion {
-                            AttemptConclusion::Known(conclusion) => Some(conclusion),
-                            AttemptConclusion::Other(_) => None,
-                        },
-                    )
+            KeyMatcher::Keywords(matcher) => {
+                let text = event.new_text.as_deref().map(str::to_lowercase);
+                matcher.matches_some(text, |text, keyword| text.contains(&keyword.to_lowercase()))
+            }
+            KeyMatcher::ReviewStates(matcher) => {
+                matcher.matches_some(event.review_state, |state, given| state == given)
+            }
+            KeyMatcher::BaseBranches(matcher) => {
+                matcher.matches_some(event.base.as_ref(), |base, given| *base == given)
+            }
+            KeyMatcher::Branches(matcher) => {
+                let branch = workflow_run(facts.json).and_then(|run| run.branch.as_ref());
+                matcher.matches_some(branch, |branch, given| *branch == given)
+            }
+            KeyMatcher::Paths(matcher) => {
+                matcher.matches(|glob| event.paths.iter().any(|path| glob.matches(path)))
+            }
+            KeyMatcher::PrNumbers(matcher) => {
+                matcher.matches_of_item(item.map(|item| item.number), |n, given| n == given)
+            }
+            KeyMatcher::Workflows(matcher) => {
+                let workflow = workflow_run(facts.json).map(|run| &run.workflow);
+                matcher.matches_some(workflow, |workflow, given| *workflow == given)
+            }
+            KeyMatcher::Conclusions(matcher) => {
+                let conclusion = workflow_run(facts.json).map(|run| match &run.conclusion {
+                    AttemptConclusion::Known(known) => known.wire(),
+                    AttemptConclusion::Other(other) => other.as_str(),
+                });
+                matcher.matches_some(conclusion, |conclusion, given| conclusion == given)
+            }
+            KeyMatcher::States(matcher) => {
+                matcher.matches_some(event.state, |state, given| state == given)
+            }
+            KeyMatcher::SkipBots(skip) => {
+                skip.fits(event.actor.as_ref().map(crate::store::events::Actor::kind))
             }
         }
     }
 }
 
-/// Whether `has` holds each label of `each`, matching names regardless of
-/// case, as GitHub does
-/// (<https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels>).
-fn has_each(has: &[String], each: &[String]) -> bool {
-    each.iter()
-        .all(|label| has.iter().any(|had| had.eq_ignore_ascii_case(label)))
+/// The label that a label event adds.
+fn added_label(event: &EventJson) -> Option<&str> {
+    if let EventJson::IssueLabeled { label, .. } = event {
+        Some(label)
+    } else {
+        None
+    }
 }
 
-fn one_of<T: PartialEq>(filter: Option<&[T]>, value: Option<&T>) -> bool {
-    filter.is_none_or(|values| value.is_some_and(|value| values.contains(value)))
+/// The workflow run of `event`, where it is one's.
+fn workflow_run(event: &EventJson) -> Option<&WorkflowRunJson> {
+    if let EventJson::WorkflowRunCompleted(run) = event {
+        Some(run)
+    } else {
+        None
+    }
+}
+
+/// The accounts and teams that `text` mentions, as `login` or `org/team`.
+fn mentions(text: &str) -> Vec<String> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut found = Vec::new();
+    let mut before: Option<char> = None;
+    for (i, c) in text.char_indices() {
+        if c == '@' && !before.is_some_and(|b| word(b) || b == '`') {
+            let after = &text[i + 1..];
+            let login_len = after
+                .find(|after_c: char| !(after_c.is_ascii_alphanumeric() || after_c == '-'))
+                .unwrap_or(after.len());
+            if login_len > 0 {
+                let mut name = after[..login_len].to_string();
+                let tail = &after[login_len..];
+                if let Some(team) = tail.strip_prefix('/') {
+                    let team_len = team.find(|in_team| !word(in_team)).unwrap_or(team.len());
+                    if team_len > 0 {
+                        name = format!("{name}/{}", &team[..team_len]);
+                    }
+                }
+                found.push(name);
+            }
+        }
+        before = Some(c);
+    }
+    found
+}
+
+/// Why there is no filter of an event with keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FilterError {
+    /// The event is `cron_fired`.
+    CronFired,
+    /// The event does not take these keys.
+    Refused(NonEmpty<FilterKey>),
+}
+
+/// An entry's filter, for an event but `cron_fired`: the keys that its event
+/// takes, each at most once.
+/// `skip_bots` left out is `all`, for an event that takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filter {
+    event: EventName,
+    keys: Vec<KeyMatcher>,
+}
+
+impl Filter {
+    /// The filter of `event` with `keys`, a later key in place of an earlier
+    /// one of the same name.
+    ///
+    /// # Errors
+    ///
+    /// [`FilterError::CronFired`] for `cron_fired`, which a schedule starts
+    /// and no filter fits, or else the keys given that `event` does not
+    /// take, in the order given.
+    pub fn new(event: EventName, keys: Vec<KeyMatcher>) -> Result<Filter, FilterError> {
+        if event == EventName::CronFired {
+            return Err(FilterError::CronFired);
+        }
+        let refused: Vec<FilterKey> = keys
+            .iter()
+            .map(KeyMatcher::key)
+            .filter(|key| !event.keys().contains(key))
+            .collect();
+        if let Some(refused) = NonEmpty::from_vec(refused) {
+            return Err(FilterError::Refused(refused));
+        }
+        let mut kept: Vec<KeyMatcher> = Vec::new();
+        for key in keys {
+            kept.retain(|had| had.key() != key.key());
+            kept.push(key);
+        }
+        if event.keys().contains(&FilterKey::SkipBots)
+            && !kept.iter().any(|key| key.key() == FilterKey::SkipBots)
+        {
+            kept.push(KeyMatcher::SkipBots(SkipBots::default()));
+        }
+        Ok(Filter { event, keys: kept })
+    }
+
+    pub fn event(&self) -> EventName {
+        self.event
+    }
+
+    /// The matcher of `key`, where the filter has one.
+    pub fn get(&self, key: FilterKey) -> Option<&KeyMatcher> {
+        self.keys.iter().find(|matcher| matcher.key() == key)
+    }
+
+    /// Whether the event of `facts` is this filter's event, and every key
+    /// matches it.
+    pub fn fits(&self, facts: &Facts<'_>) -> bool {
+        EventName::of(facts.json) == self.event && self.keys.iter().all(|key| key.fits(facts))
+    }
+}
+
+/// What a filter reads: the event, and its item as the store shows it now.
+#[derive(Clone, Copy, Debug)]
+pub struct Facts<'a> {
+    pub json: &'a EventJson,
+    pub event: &'a EventFacts,
+    /// `None` for an event without an item.
+    pub item: Option<ItemFacts<'a>>,
+}
+
+/// What the store shows of an event's item that a filter reads.
+#[derive(Clone, Copy, Debug)]
+pub struct ItemFacts<'a> {
+    pub number: Number,
+    pub labels: &'a [String],
+    pub assignees: &'a [Login],
+    /// Who opened it.
+    pub author: &'a Login,
 }
 
 #[cfg(test)]
@@ -360,298 +658,546 @@ mod tests {
     use std::num::NonZeroU32;
 
     use super::*;
-    use crate::domain::{Login, Timestamp};
-    use crate::store::json::{CommentJson, WorkflowRunJson};
+    use crate::store::events::Actor;
+    use crate::store::json::WorkflowRunJson;
+    use crate::workflow_run::Conclusion;
 
-    fn strings(values: &[&str]) -> Vec<String> {
-        values
-            .iter()
-            .map(std::string::ToString::to_string)
-            .collect()
+    const LINEWRIGHT: &str = "linewright";
+
+    fn texts(values: &[&str]) -> Vec<String> {
+        values.iter().map(ToString::to_string).collect()
+    }
+
+    fn matcher(r#in: &[&str], not_in: &[&str]) -> Matcher<String> {
+        Matcher::new(texts(r#in), texts(not_in)).unwrap()
+    }
+
+    fn by(login: &str) -> Actor {
+        Actor::of(Login::new(login), &Login::new(LINEWRIGHT))
+    }
+
+    /// An event by `actor` on an item left open.
+    fn facts(actor: &str) -> EventFacts {
+        EventFacts {
+            actor: Some(by(actor)),
+            state: Some(ItemState::Open),
+            ..EventFacts::default()
+        }
+    }
+
+    /// Issue #42, opened by alice, with `labels`.
+    struct Item {
+        labels: Vec<String>,
+        assignees: Vec<Login>,
+        author: Login,
+    }
+
+    fn item(labels: &[&str]) -> Item {
+        Item {
+            labels: texts(labels),
+            assignees: vec![Login::new("bob")],
+            author: Login::new("alice"),
+        }
+    }
+
+    fn fits(filter: &Filter, json: &EventJson, event: &EventFacts, item: Option<&Item>) -> bool {
+        filter.fits(&Facts {
+            json,
+            event,
+            item: item.map(|item| ItemFacts {
+                number: Number(42),
+                labels: &item.labels,
+                assignees: &item.assignees,
+                author: &item.author,
+            }),
+        })
+    }
+
+    fn filter(event: EventName, keys: Vec<KeyMatcher>) -> Filter {
+        Filter::new(event, keys).unwrap()
     }
 
     fn labeled(label: &str) -> EventJson {
-        EventJson::WorkitemLabeled {
+        EventJson::IssueLabeled {
             label: label.into(),
             actor: Login::new("alice"),
         }
     }
 
-    fn with_labels(labels: &[String]) -> Facts<'_> {
-        Facts {
-            labels,
-            changed: &[],
-        }
-    }
-
-    fn filter(name: EventName, filters: Filters) -> EventFilter {
-        EventFilter::new(name, filters).unwrap()
-    }
-
-    fn labels(values: &[&str]) -> Filters {
-        Filters {
-            labels: Some(strings(values)),
-            ..Filters::default()
+    fn commented() -> EventJson {
+        EventJson::IssueCommented {
+            actor: Login::new("alice"),
         }
     }
 
     #[test_log::test]
-    fn the_events_are_known_by_their_names() {
+    fn the_events_are_known_by_their_names_and_no_other_name_is_an_event() {
         let names: Vec<&str> = EventName::ALL.iter().map(|e| e.name()).collect();
         assert_eq!(
             names,
             [
-                "workitem.labeled",
-                "workitem.assigned",
-                "workitem.commented",
-                "pr.merged",
-                "pr.feedback",
-                "pr.conflict",
-                "workflow-run.completed"
+                "issue_created",
+                "issue_labeled",
+                "issue_assigned",
+                "issue_commented",
+                "issue_closed",
+                "pull_request_opened",
+                "pull_request_closed",
+                "pull_request_merged",
+                "pull_request_conflicted",
+                "pull_request_commented",
+                "pull_request_review_submitted",
+                "workflow_run_completed",
+                "cron_fired",
             ]
         );
         for name in names {
             assert_eq!(EventName::from_name(name).unwrap().name(), name);
         }
-        assert_eq!(EventName::from_name("schedule"), None);
-        assert_eq!(EventName::from_name("issue.labeled"), None);
-    }
-
-    #[test_log::test]
-    fn an_event_takes_only_its_own_filters() {
-        assert_eq!(
-            EventFilter::new(
-                EventName::PrFeedback,
-                Filters {
-                    labels: Some(vec![]),
-                    workflows: Some(vec![]),
-                    ..Filters::default()
-                }
-            ),
-            Err(NonEmpty::new(
-                FilterName::Labels,
-                vec![FilterName::Workflows]
-            ))
-        );
-        assert_eq!(
-            EventFilter::new(
-                EventName::WorkitemAssigned,
-                Filters {
-                    paths: Some(Globs::new(strings(&["docs/**"])).unwrap()),
-                    ..Filters::default()
-                }
-            ),
-            Err(NonEmpty::new(FilterName::Paths, vec![]))
-        );
-        assert_eq!(
-            EventFilter::new(
-                EventName::WorkflowRunCompleted,
-                Filters {
-                    conclusions: Some(vec![Conclusion::Failure]),
-                    ..Filters::default()
-                }
-            )
-            .map(|f| f.name()),
-            Ok(EventName::WorkflowRunCompleted)
-        );
-    }
-
-    #[test_log::test]
-    fn workitem_labeled_fits_where_the_issue_has_each_label_and_the_one_given_is_among_them() {
-        let entry = filter(
-            EventName::WorkitemLabeled,
-            labels(&["ready-for-agent", "linewright:designed"]),
-        );
-        let both = strings(&["bug", "ready-for-agent", "linewright:designed"]);
-        let one = strings(&["ready-for-agent"]);
-
-        assert!(entry.fits(&labeled("ready-for-agent"), with_labels(&both)));
-        assert!(entry.fits(&labeled("linewright:designed"), with_labels(&both)));
-        assert!(!entry.fits(&labeled("bug"), with_labels(&both)));
-        assert!(!entry.fits(&labeled("ready-for-agent"), with_labels(&one)));
-    }
-
-    #[test_log::test]
-    fn a_label_fits_whatever_the_case_of_its_name() {
-        let entry = filter(EventName::WorkitemLabeled, labels(&["Ready-For-Agent"]));
-        let has = strings(&["ready-for-agent"]);
-
-        assert!(entry.fits(&labeled("ready-for-agent"), with_labels(&has)));
-        assert!(
-            filter(EventName::WorkitemAssigned, labels(&["NEEDS-INFO"])).fits(
-                &EventJson::WorkitemAssigned {
-                    actor: Login::new("alice")
-                },
-                with_labels(&strings(&["needs-info"]))
-            )
-        );
-    }
-
-    #[test_log::test]
-    fn workitem_assigned_and_commented_fit_where_the_issue_has_each_label() {
-        let comment = EventJson::WorkitemCommented {
-            comment: CommentJson {
-                id: "IC_1".into(),
-                url: "https://github.com/owner/widgets/issues/1#issuecomment-1".into(),
-                author: Login::new("alice"),
-                body: "Here are the steps.".into(),
-                created_at: Timestamp::default(),
-            },
-        };
-        let assigned = EventJson::WorkitemAssigned {
-            actor: Login::new("alice"),
-        };
-        let has = strings(&["needs-info", "bug"]);
-        let lacks = strings(&["bug"]);
-
-        for (name, event) in [
-            (EventName::WorkitemCommented, &comment),
-            (EventName::WorkitemAssigned, &assigned),
+        for other in [
+            "issue_mentioned",
+            "pull_request_labeled",
+            "push",
+            "commit_status",
         ] {
-            let entry = filter(name, labels(&["needs-info"]));
-            assert!(entry.fits(event, with_labels(&has)), "{name}");
-            assert!(!entry.fits(event, with_labels(&lacks)), "{name}");
+            assert_eq!(EventName::from_name(other), None, "{other}");
         }
     }
 
     #[test_log::test]
-    fn pr_merged_fits_where_it_changed_a_file_that_a_glob_matches() {
-        let entry = filter(
-            EventName::PrMerged,
-            Filters {
-                paths: Some(Globs::new(strings(&["specs/**", "*.md"])).unwrap()),
-                ..Filters::default()
-            },
+    fn an_event_takes_the_keys_of_its_row_and_no_other() {
+        assert_eq!(
+            Filter::new(
+                EventName::PullRequestConflicted,
+                vec![
+                    KeyMatcher::Keywords(matcher(&["x"], &[])),
+                    KeyMatcher::SkipBots(SkipBots::None),
+                    KeyMatcher::Labels(matcher(&["x"], &[])),
+                ]
+            ),
+            Err(FilterError::Refused(NonEmpty::new(
+                FilterKey::Keywords,
+                vec![FilterKey::SkipBots]
+            )))
         );
-        let merged = EventJson::PrMerged {
-            actor: Login::new("alice"),
-        };
-        let fits = |changed: &[&str]| {
-            let changed = strings(changed);
-            entry.fits(
-                &merged,
-                Facts {
-                    labels: &[],
-                    changed: &changed,
-                },
-            )
-        };
-
-        assert!(fits(&["src/main.rs", "specs/store/item.schema.json"]));
-        assert!(fits(&["README.md"]));
-        assert!(!fits(&["docs/README.md"]));
-        assert!(!fits(&["src/main.rs"]));
-        assert!(!fits(&[]));
+        assert_eq!(
+            Filter::new(EventName::CronFired, vec![]),
+            Err(FilterError::CronFired)
+        );
+        assert_eq!(
+            EventName::IssueCommented.keys(),
+            [
+                FilterKey::Labels,
+                FilterKey::Authors,
+                FilterKey::Keywords,
+                FilterKey::States,
+                FilterKey::SkipBots
+            ]
+        );
+        assert_eq!(EventName::CronFired.keys(), []);
     }
 
     #[test_log::test]
-    fn a_pattern_that_is_not_a_glob_is_refused_with_the_parsers_error() {
-        let error = Globs::new(strings(&["docs/**", "src/[a-"])).unwrap_err();
-
-        assert_eq!(error.pattern, "src/[a-");
-        assert!(
-            error.error.contains("unclosed character class"),
-            "{error:?}"
+    fn a_value_in_both_in_and_not_in_is_refused() {
+        assert_eq!(
+            Matcher::new(texts(&["a", "b"]), texts(&["c", "b"])),
+            Err("b".to_string())
         );
     }
 
-    fn completed(workflow: &str, branch: Option<&str>, conclusion: AttemptConclusion) -> EventJson {
+    #[test_log::test]
+    fn in_fits_where_one_value_fits_and_not_in_where_none_does() {
+        let any_of = filter(
+            EventName::IssueCommented,
+            vec![KeyMatcher::Labels(matcher(&["bug", "needs-info"], &[]))],
+        );
+        let none_of = filter(
+            EventName::IssueCommented,
+            vec![KeyMatcher::Labels(matcher(&[], &["wontfix", "duplicate"]))],
+        );
+        let event = facts("alice");
+
+        assert!(fits(
+            &any_of,
+            &commented(),
+            &event,
+            Some(&item(&["needs-info"]))
+        ));
+        assert!(!fits(
+            &any_of,
+            &commented(),
+            &event,
+            Some(&item(&["question"]))
+        ));
+        assert!(fits(&none_of, &commented(), &event, Some(&item(&["bug"]))));
+        assert!(!fits(
+            &none_of,
+            &commented(),
+            &event,
+            Some(&item(&["bug", "Duplicate"]))
+        ));
+    }
+
+    #[test_log::test]
+    fn a_key_left_out_or_empty_fits_everything() {
+        let empty = filter(
+            EventName::IssueCommented,
+            vec![
+                KeyMatcher::Labels(matcher(&[], &[])),
+                KeyMatcher::Keywords(matcher(&[], &[])),
+            ],
+        );
+
+        assert!(fits(
+            &empty,
+            &commented(),
+            &facts("alice"),
+            Some(&item(&[]))
+        ));
+        assert!(fits(
+            &filter(EventName::IssueCommented, vec![]),
+            &commented(),
+            &facts("alice"),
+            Some(&item(&["anything"]))
+        ));
+    }
+
+    #[test_log::test]
+    fn on_a_label_event_in_fits_the_label_added_and_not_in_the_items_labels() {
+        let entry = filter(
+            EventName::IssueLabeled,
+            vec![KeyMatcher::Labels(matcher(
+                &["ready-for-agent"],
+                &["linewright:designed"],
+            ))],
+        );
+        let event = facts("alice");
+
+        assert!(fits(
+            &entry,
+            &labeled("Ready-For-Agent"),
+            &event,
+            Some(&item(&["bug", "ready-for-agent"]))
+        ));
+        assert!(
+            !fits(
+                &entry,
+                &labeled("bug"),
+                &event,
+                Some(&item(&["bug", "ready-for-agent"]))
+            ),
+            "the item has `ready-for-agent`, but `bug` is the label added"
+        );
+        assert!(!fits(
+            &entry,
+            &labeled("ready-for-agent"),
+            &event,
+            Some(&item(&["ready-for-agent", "linewright:designed"]))
+        ));
+    }
+
+    #[test_log::test]
+    fn skip_bots_is_all_by_default_and_self_or_none_lets_more_through() {
+        let skip = |given: Option<SkipBots>| {
+            filter(
+                EventName::IssueLabeled,
+                given.map(KeyMatcher::SkipBots).into_iter().collect(),
+            )
+        };
+        let has = item(&["ready-for-agent"]);
+        let fit = |entry: &Filter, actor: &str| {
+            fits(
+                entry,
+                &labeled("ready-for-agent"),
+                &facts(actor),
+                Some(&has),
+            )
+        };
+
+        let all = skip(None);
+        assert!(fit(&all, "alice"));
+        assert!(!fit(&all, "renovate[bot]"));
+        assert!(!fit(&all, LINEWRIGHT), "a label that Linewright adds");
+        let only_self = skip(Some(SkipBots::OnlySelf));
+        assert!(fit(&only_self, "renovate[bot]"));
+        assert!(!fit(&only_self, LINEWRIGHT));
+        let none = skip(Some(SkipBots::None));
+        assert!(fit(&none, LINEWRIGHT));
+        assert!(fit(&none, "renovate[bot]"));
+    }
+
+    #[test_log::test]
+    fn an_event_that_no_one_caused_fits_whatever_skip_bots() {
+        let entry = filter(EventName::PullRequestConflicted, vec![]);
+
+        assert!(fits(
+            &entry,
+            &EventJson::PullRequestConflicted,
+            &EventFacts::default(),
+            Some(&item(&[]))
+        ));
+    }
+
+    #[test_log::test]
+    fn states_fits_the_items_state_after_the_event() {
+        let open_only = filter(
+            EventName::IssueClosed,
+            vec![KeyMatcher::States(
+                Matcher::new(vec![ItemState::Open], vec![]).unwrap(),
+            )],
+        );
+        let closed_only = filter(
+            EventName::IssueClosed,
+            vec![KeyMatcher::States(
+                Matcher::new(vec![ItemState::Closed], vec![]).unwrap(),
+            )],
+        );
+        let closing = EventJson::IssueClosed {
+            actor: Login::new("alice"),
+        };
+        let closed = EventFacts {
+            state: Some(ItemState::Closed),
+            ..facts("alice")
+        };
+
+        assert!(!fits(&open_only, &closing, &closed, Some(&item(&[]))));
+        assert!(fits(&closed_only, &closing, &closed, Some(&item(&[]))));
+        assert!(
+            fits(
+                &filter(EventName::IssueClosed, vec![]),
+                &closing,
+                &closed,
+                Some(&item(&[]))
+            ),
+            "a closed issue starts a run where `states` is left out"
+        );
+    }
+
+    #[test_log::test]
+    fn keywords_fit_the_new_text_whatever_its_case_and_mentioned_its_mentions() {
+        let keywords = filter(
+            EventName::IssueCommented,
+            vec![KeyMatcher::Keywords(matcher(&["Stack Trace"], &[]))],
+        );
+        let mentioned = filter(
+            EventName::PullRequestReviewSubmitted,
+            vec![KeyMatcher::Mentioned(matcher(
+                &["linewright", "acme/Reviewers"],
+                &[],
+            ))],
+        );
+        let saying = |text: &str| EventFacts {
+            new_text: Some(text.into()),
+            ..facts("alice")
+        };
+        let review = EventJson::PullRequestReviewSubmitted {
+            actor: Login::new("alice"),
+        };
+        let has = item(&[]);
+
+        assert!(fits(
+            &keywords,
+            &commented(),
+            &saying("Here is the STACK TRACE."),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &keywords,
+            &commented(),
+            &saying("It crashes."),
+            Some(&has)
+        ));
+        assert!(fits(
+            &mentioned,
+            &review,
+            &saying("Over to @Linewright."),
+            Some(&has)
+        ));
+        assert!(fits(
+            &mentioned,
+            &review,
+            &saying("cc @acme/reviewers, please"),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &mentioned,
+            &review,
+            &saying("mail me@linewright.dev"),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &mentioned,
+            &review,
+            &saying("@linewright-bot"),
+            Some(&has)
+        ));
+    }
+
+    #[test_log::test]
+    fn the_keys_of_a_pull_request_fit_its_base_number_paths_and_review() {
+        let entry = filter(
+            EventName::PullRequestReviewSubmitted,
+            vec![KeyMatcher::ReviewStates(
+                Matcher::new(vec![], vec![ReviewState::Approved]).unwrap(),
+            )],
+        );
+        let review = EventJson::PullRequestReviewSubmitted {
+            actor: Login::new("alice"),
+        };
+        let reviewed = |state| EventFacts {
+            review_state: Some(state),
+            ..facts("alice")
+        };
+        let has = item(&[]);
+        assert!(fits(
+            &entry,
+            &review,
+            &reviewed(ReviewState::Commented),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &entry,
+            &review,
+            &reviewed(ReviewState::Approved),
+            Some(&has)
+        ));
+
+        let opened = EventJson::PullRequestOpened {
+            actor: Login::new("alice"),
+        };
+        let into_main = filter(
+            EventName::PullRequestOpened,
+            vec![
+                KeyMatcher::BaseBranches(matcher(&["main"], &[])),
+                KeyMatcher::PrNumbers(Matcher::new(vec![Number(42)], vec![]).unwrap()),
+                KeyMatcher::Paths(
+                    Matcher::new(
+                        vec![PathGlob::new("docs/**").unwrap()],
+                        vec![PathGlob::new("docs/drafts/*").unwrap()],
+                    )
+                    .unwrap(),
+                ),
+            ],
+        );
+        let into = |base: &str, paths: &[&str]| EventFacts {
+            base: Some(base.into()),
+            paths: texts(paths),
+            ..facts("alice")
+        };
+        assert!(fits(
+            &into_main,
+            &opened,
+            &into("main", &["docs/specs/store.md"]),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &into_main,
+            &opened,
+            &into("release", &["docs/a.md"]),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &into_main,
+            &opened,
+            &into("main", &["src/main.rs"]),
+            Some(&has)
+        ));
+        assert!(!fits(
+            &into_main,
+            &opened,
+            &into("main", &["docs/a.md", "docs/drafts/b.md"]),
+            Some(&has)
+        ));
+    }
+
+    fn completed(branch: Option<&str>, conclusion: AttemptConclusion) -> EventJson {
         EventJson::WorkflowRunCompleted(WorkflowRunJson {
-            workflow: workflow.into(),
+            workflow: "CI".into(),
             attempt: NonZeroU32::MIN,
             conclusion,
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
             url: "https://github.com/owner/widgets/actions/runs/1/attempts/1".into(),
             branch: branch.map(str::to_string),
+            actor: Login::new("alice"),
         })
     }
 
     #[test_log::test]
-    fn workflow_run_completed_fits_each_filter_by_one_of_its_values() {
+    fn a_workflow_run_fits_its_workflow_branch_and_conclusion_and_its_pull_requests_labels() {
         let entry = filter(
             EventName::WorkflowRunCompleted,
-            Filters {
-                workflows: Some(strings(&["CI", "Nightly"])),
-                branches: Some(strings(&["main"])),
-                conclusions: Some(vec![Conclusion::Failure, Conclusion::TimedOut]),
-                ..Filters::default()
-            },
+            vec![
+                KeyMatcher::Workflows(matcher(&["CI"], &[])),
+                KeyMatcher::Branches(matcher(&[], &["release"])),
+                KeyMatcher::Conclusions(matcher(&["failure", "deferred"], &[])),
+            ],
         );
         let failure = AttemptConclusion::Known(Conclusion::Failure);
-        let fits = |event: EventJson| entry.fits(&event, Facts::default());
+        let event = facts("alice");
 
-        assert!(fits(completed("CI", Some("main"), failure.clone())));
-        assert!(fits(completed(
-            "Nightly",
-            Some("main"),
-            AttemptConclusion::Known(Conclusion::TimedOut)
-        )));
-        assert!(!fits(completed("Lint", Some("main"), failure.clone())));
-        assert!(!fits(completed("CI", Some("dev"), failure.clone())));
-        assert!(!fits(completed("CI", None, failure)));
-        assert!(!fits(completed(
-            "CI",
-            Some("main"),
-            AttemptConclusion::Known(Conclusion::Success)
-        )));
-        assert!(!fits(completed(
-            "CI",
-            Some("main"),
-            AttemptConclusion::Other("unheard_of".into())
-        )));
-    }
+        assert!(fits(
+            &entry,
+            &completed(Some("main"), failure.clone()),
+            &event,
+            None
+        ));
+        assert!(fits(
+            &entry,
+            &completed(None, AttemptConclusion::Other("deferred".into())),
+            &event,
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &completed(Some("release"), failure.clone()),
+            &event,
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &completed(Some("main"), AttemptConclusion::Known(Conclusion::Success)),
+            &event,
+            None
+        ));
 
-    #[test_log::test]
-    fn an_omitted_filter_fits_everything() {
-        let none: &[String] = &[];
-        let anything = strings(&["anything"]);
-        assert!(
-            filter(EventName::WorkitemLabeled, Filters::default())
-                .fits(&labeled("anything"), with_labels(&anything))
+        let labeled_pull = filter(
+            EventName::WorkflowRunCompleted,
+            vec![KeyMatcher::Labels(matcher(&[], &["skip-ci-agent"]))],
         );
-        assert!(
-            filter(EventName::WorkitemAssigned, Filters::default()).fits(
-                &EventJson::WorkitemAssigned {
-                    actor: Login::new("alice")
-                },
-                with_labels(none)
-            )
-        );
-        assert!(filter(EventName::PrMerged, Filters::default()).fits(
-            &EventJson::PrMerged {
-                actor: Login::new("alice")
-            },
-            Facts::default()
+        let run = completed(Some("main"), failure);
+        assert!(fits(&labeled_pull, &run, &event, Some(&item(&["bug"]))));
+        assert!(!fits(
+            &labeled_pull,
+            &run,
+            &event,
+            Some(&item(&["skip-ci-agent"]))
         ));
         assert!(
-            filter(EventName::WorkflowRunCompleted, Filters::default()).fits(
-                &completed("Lint", None, AttemptConclusion::Other("unheard_of".into())),
-                Facts::default()
-            )
-        );
-        assert!(
-            filter(EventName::PrConflict, Filters::default())
-                .fits(&EventJson::PrConflict, Facts::default())
+            !fits(&labeled_pull, &run, &event, None),
+            "without a pull request, `labels` matches nothing"
         );
     }
 
     #[test_log::test]
-    fn an_event_fits_no_filter_of_another_event_nor_does_a_schedule() {
-        let schedule = EventJson::Schedule {
-            schedule: "0 6 * * 1".into(),
-            time: Timestamp::default(),
-        };
-        for name in EventName::ALL {
-            let entry = filter(name, Filters::default());
-            assert!(!entry.fits(&schedule, Facts::default()), "{name}");
-        }
+    fn an_event_fits_no_filter_of_another_event() {
+        let entry = filter(EventName::IssueAssigned, vec![]);
+
+        assert!(!fits(
+            &entry,
+            &labeled("bug"),
+            &facts("alice"),
+            Some(&item(&[]))
+        ));
+    }
+
+    #[test_log::test]
+    fn a_pattern_that_is_not_a_glob_is_refused_with_the_parsers_error() {
+        let error = PathGlob::new("src/[a-").unwrap_err();
+
+        assert_eq!(error.pattern, "src/[a-");
         assert!(
-            !filter(EventName::PrFeedback, Filters::default())
-                .fits(&EventJson::PrConflict, Facts::default())
-        );
-        assert!(
-            !filter(EventName::WorkitemAssigned, Filters::default())
-                .fits(&labeled("bug"), Facts::default())
+            error.error.contains("unclosed character class"),
+            "{error:?}"
         );
     }
 }

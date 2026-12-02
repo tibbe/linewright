@@ -5,25 +5,56 @@ workers:
   build: {}
 
 on:
-  - event: workitem.labeled
-    labels: [needs-triage]
+  - event: issue_labeled
+    filter:
+      labels: [needs-triage]
     then: triage
-  - event: workitem.commented
-    labels: [needs-info]
-    do:
-      - workitem.label.remove: [needs-info]
-      - workitem.label.add: [needs-triage]
+  - event: issue_commented
+    filter:
+      labels: [needs-info]
     then: triage
-  - event: [workitem.labeled, workitem.assigned]
-    labels: [ready-for-agent, "linewright:designed"]
-    then: implement
-  - event: [workitem.labeled, workitem.assigned]
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: { in: [ready-for-agent], not_in: ["linewright:designed"] }
+      skip_bots: none
+    overlap: skip
     then: design
-  - event: pr.merged
-    paths: ["docs/specs/**"]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
+    then: implement
+  - event: issue_assigned
+    filter:
+      assignees: [linewright-bot]
+      labels: { in: [ready-for-agent], not_in: ["linewright:designed"] }
+    then: design
+  - event: issue_assigned
+    filter:
+      assignees: [linewright-bot]
+      labels: [ready-for-agent]
+    then: implement
+  - event: pull_request_merged
+    filter:
+      paths: ["docs/specs/**"]
+      skip_bots: none
     then: design-spec-change
-  - event: [pr.feedback, pr.conflict]
+  - event: pull_request_review_submitted
+    filter:
+      authors: [linewright-bot]
+      skip_bots: self
+    overlap: cancel
+    then: rework
+  - event: pull_request_commented
+    filter:
+      authors: [linewright-bot]
+      skip_bots: self
+    overlap: cancel
+    then: rework
+  - event: pull_request_conflicted
+    filter:
+      authors: [linewright-bot]
+      states: [open]
+    overlap: cancel
     then: rework
 
 stages:
@@ -36,6 +67,7 @@ stages:
         do:
           - comment
           - workitem.label.remove: [needs-triage]
+          - workitem.label.remove: [needs-info]
           - workitem.label.add: [ready-for-agent]
         then: design
       needs-info:
@@ -48,6 +80,7 @@ stages:
         do:
           - comment
           - workitem.label.remove: [needs-triage]
+          - workitem.label.remove: [needs-info]
           - workitem.label.add: [ready-for-human]
 
   design:

@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::Timestamp;
+use crate::domain::{Login, Number, Timestamp};
 
 /// GitHub's id of a workflow run, which its re-runs keep.
 #[derive(
@@ -134,6 +134,10 @@ pub struct CompletedAttempt {
     /// The attempt's page on GitHub,
     /// `https://github.com/OWNER/REPO/actions/runs/ID/attempts/N`.
     pub link: String,
+    /// Who caused the attempt.
+    pub actor: Login,
+    /// The pull requests that the store links to the workflow run.
+    pub pulls: Vec<Number>,
 }
 
 #[cfg(test)]

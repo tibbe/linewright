@@ -625,9 +625,11 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
     let pages = Pages::of(view()).await.holding("Ship gh");
     let by = |event: &str| json!({"event": {"event": event}, "entry": 1});
     for (id, started_by) in [
-        (1, by("schedule")),
-        (2, by("workflow-run.completed")),
+        (1, by("cron_fired")),
+        (2, by("workflow_run_completed")),
         (3, serde_json::Value::Null),
+        (4, by("schedule")),
+        (5, by("workflow-run.completed")),
     ] {
         pages
             .record(&json!({
@@ -642,7 +644,7 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
     }
 
     let mut lines: Vec<(Vec<String>, Vec<String>)> = vec![];
-    for id in [1, 2, 3] {
+    for id in [1, 2, 3, 4, 5] {
         let html = pages.page(&format!("/runs/{id}")).await;
         let line = select(&html, "#heading .line")
             .into_iter()
@@ -663,7 +665,16 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
                 vec!["workflow run".to_string()]
             ),
             (vec!["Run 3 (it started no session)".to_string()], vec![]),
-        ]
+            (
+                vec!["Run 4 (it started no session)".to_string()],
+                vec!["schedule".to_string()]
+            ),
+            (
+                vec!["Run 5 (it started no session)".to_string()],
+                vec!["workflow run".to_string()]
+            ),
+        ],
+        "a run that an earlier release kept names what started it in the names it gave them"
     );
     let html = pages.page("/runs/1").await;
     assert_eq!(text(select(&html, "#stages")[0]), "No stages");
@@ -1706,7 +1717,7 @@ async fn through_the_pipeline(outcome: &str) -> Pages {
             "outcome": outcome,
             "reason": (outcome == "failed").then_some("the harness stopped without a result"),
             "started_by": {
-                "event": { "event": "workitem.labeled", "label": "ready-for-agent", "actor": "alice" },
+                "event": { "event": "issue_labeled", "label": "ready-for-agent", "actor": "alice" },
                 "entry": 1,
             },
             "files": { "pipeline.yaml": "workers: {}\non: []\nstages: {}\n" },

@@ -23,8 +23,8 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, MergeMethod, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, Answered, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Openness,
-    Position, PullObserved, Ready, RunState, Start, Waited,
+    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Openness, Position,
+    PullObserved, Ready, RunState, Start, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -41,7 +41,7 @@ use crate::session_env::SessionEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
-use crate::store::events::{self, ATTEMPTS_KEPT, Actor, Event, Observed, Observing, Read};
+use crate::store::events::{self, ATTEMPTS_KEPT, Event, Observed, Observing, Read};
 use crate::store::filters::EventName;
 use crate::store::json::{EventJson, IssueState, PullState};
 use crate::store::observed::ObservedRecord;
@@ -219,6 +219,9 @@ struct Pipelines {
     /// Each item that a run in flight holds and that the store has shown
     /// Linewright assigned to since the run took it, with the run.
     assigned: BTreeSet<(RunId, Number)>,
+    /// The items that each run in flight holds that were open when it took
+    /// them, or that the store showed open since, with the run.
+    opened: BTreeSet<(RunId, Number)>,
     /// The waiting runs, each with what it goes on from.
     waits: BTreeMap<RunId, Waiter>,
     /// The failed runs that a person resumed, until they go on.
@@ -481,6 +484,7 @@ impl Factory {
             stopping: BTreeMap::new(),
             restarts: Vec::new(),
             assigned: BTreeSet::new(),
+            opened: BTreeSet::new(),
             waits: BTreeMap::new(),
             resumes: BTreeMap::new(),
             ci_grace: config.ci_grace,
@@ -627,7 +631,7 @@ impl Factory {
     /// it, and keeps the events.
     async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
         for item in &read.items {
-            self.pipeline.saw(item, &self.linewright);
+            self.pipeline.saw(item);
             self.changed.insert(item.number());
         }
         self.pipeline
@@ -645,6 +649,7 @@ impl Factory {
         );
         self.observed_record.keep(&self.observed, &observed).await?;
         self.observed = observed;
+        self.read_linked(&events).await;
         for event in &events {
             info!(
                 event = %event.name(),
@@ -664,6 +669,25 @@ impl Factory {
             }));
         self.events.extend(events);
         Ok(())
+    }
+
+    /// Reads each item of `events` that the read of what changed lacks: the
+    /// pull request that the store links to a workflow run.
+    async fn read_linked(&mut self, events: &[events::Event]) {
+        let unread: BTreeSet<Number> = events
+            .iter()
+            .filter_map(|event| event.item.map(Item::number))
+            .filter(|n| !self.changed.contains(n))
+            .collect();
+        for n in unread {
+            match self.store.item(n).await {
+                Ok(Some(item)) => self.pipeline.saw(&item),
+                Ok(None) => {}
+                Err(error) => {
+                    warn!(item = %n, error = format!("{error:#}"), "reading an event's item");
+                }
+            }
+        }
     }
 
     /// The holds in force over the runs.
@@ -1046,6 +1070,16 @@ impl Factory {
         self.pipeline.discard(id).await
     }
 
+    /// Waits for the drive of a run to end, and takes in its end: `false`
+    /// where no run's drive is going.
+    pub async fn next_run_end(&mut self) -> bool {
+        let Some(drove) = self.pipeline.running.join_next().await else {
+            return false;
+        };
+        self.run_ended(drove).await;
+        true
+    }
+
     /// Waits until no run works, no trial or scorer is in flight and no
     /// build is in progress.
     pub async fn settle(&mut self) {
@@ -1103,16 +1137,16 @@ fn take_no_more(asked: &mut tokio::sync::mpsc::UnboundedReceiver<crate::api::Fai
 
 impl Pipelines {
     /// Takes in what the store shows of `item` now.
-    fn saw(&mut self, item: &ItemRead, linewright: &Login) {
+    fn saw(&mut self, item: &ItemRead) {
         let (observed, start) = match item {
             ItemRead::Issue(issue) => (
                 engine::ItemObserved {
                     kind: ItemKind::Issue,
                     open: issue.json.state == IssueState::Open,
                     labels: issue.json.labels.clone(),
+                    assignees: issue.assignees.clone(),
                     open_blockers: vec![],
-                    author: Actor::of(issue.json.author.clone(), linewright),
-                    opened_at: issue.created_at,
+                    author: issue.json.author.clone(),
                 },
                 StartFacts::Issue {
                     title: issue.json.title.clone(),
@@ -1122,10 +1156,10 @@ impl Pipelines {
                 engine::ItemObserved {
                     kind: ItemKind::PullRequest,
                     open: pull.json.state == PullState::Open,
-                    labels: vec![],
+                    labels: pull.labels.clone(),
+                    assignees: pull.assignees.clone(),
                     open_blockers: vec![],
-                    author: Actor::of(pull.json.author.clone(), linewright),
-                    opened_at: pull.created_at,
+                    author: pull.json.author.clone(),
                 },
                 StartFacts::Pull {
                     head: pull.json.head.clone(),
@@ -1136,17 +1170,11 @@ impl Pipelines {
         self.starts.insert(item.number(), start);
     }
 
-    /// Whether `event` may start a run, as its item was last read.
-    fn may_start(&self, event: &engine::Event) -> bool {
-        let item = event.item.and_then(|n| self.items.get(&n));
-        engine::may_start(event, item, &self.shell.sessions.default_branch)
-    }
-
     /// Whether `event` starts a run of an entry of `pipeline`'s `on`, as its
     /// item was last read.
     fn fits_an_entry(&self, pipeline: &Pipeline, event: &engine::Event) -> bool {
-        let item = event.item.and_then(|n| self.items.get(&n));
-        engine::first_entry(pipeline, event, item, &self.shell.sessions.default_branch).is_some()
+        let item = event.item.and_then(|n| Some((n, self.items.get(&n)?)));
+        engine::first_entry(pipeline, event, item).is_some()
     }
 
     /// How many runs work.
@@ -1154,9 +1182,8 @@ impl Pipelines {
         self.running.len()
     }
 
-    /// Reads what a run's start reads beyond what changed of each open item
-    /// that an event is about: the open issues that block an issue, and a
-    /// pull request's labels.
+    /// Reads what a run's start reads beyond what changed of each open issue
+    /// that an event is about: the open issues that block it.
     async fn read_start_facts(
         &mut self,
         pipeline: &Pipeline,
@@ -1175,14 +1202,6 @@ impl Pipelines {
                 .get(&n)
                 .is_some_and(|item| item.kind == ItemKind::PullRequest)
             {
-                let labels = store
-                    .pull(n)
-                    .await
-                    .with_context(|| format!("reading the labels of {n}"))?
-                    .labels;
-                if let Some(item) = self.items.get_mut(&n) {
-                    item.labels = labels;
-                }
                 continue;
             }
             let blockers = match store
@@ -1218,7 +1237,6 @@ impl Pipelines {
             let new = std::mem::take(&mut self.new);
             let held = new
                 .into_iter()
-                .filter(|event| self.may_start(event))
                 .map(|event| engine::Waits {
                     event,
                     why: engine::Why::Hold(Hold::Files),
@@ -1262,8 +1280,6 @@ impl Pipelines {
             observed: &self.items,
             holds,
             require_label: self.require_label.as_deref(),
-            default_branch: &self.shell.sessions.default_branch,
-            answered: &Answered::default(),
             max_runs: self.max_runs,
             schedules: &self.schedules,
             now,
@@ -1277,8 +1293,17 @@ impl Pipelines {
             }
         }
         for id in dispatched.cancel {
+            if let Some(stopping) = self.stopping.get(&id) {
+                info!(
+                    run = %id,
+                    "an event on its item cancels the run: it is cancelled once the actions in progress are done, then the event starts its run"
+                );
+                stopping.stop(Stop::Cancel);
+                continue;
+            }
+            self.restarts.retain(|restart| restart.state.id != id);
             if self.cancel_undriven(id, now).await? {
-                info!(run = %id, "the waiting run is cancelled for a run on its item");
+                info!(run = %id, "a run on its item cancels the run");
             }
         }
         let mut starts = dispatched.start.into_iter();
@@ -1355,7 +1380,7 @@ impl Pipelines {
         info!(
             run = %id,
             item = start.item.map(|n| n.to_string()),
-            event = EventName::of(&start.event.json).map_or("schedule", EventName::name),
+            event = EventName::of(&start.event.json).name(),
             "a run starts"
         );
         let state = RunState {
@@ -1381,6 +1406,11 @@ impl Pipelines {
             }
             if let Err(error) = store.remove_label(item, label::READY_FOR_HUMAN).await {
                 warn!(run = %id, error = format!("{error:#}"), "removing `ready-for-human`");
+            }
+        }
+        for held in state.held() {
+            if self.items.get(&held).is_some_and(|item| item.open) {
+                self.opened.insert((id, held));
             }
         }
         self.in_flight.insert(id, state.clone());
@@ -1517,6 +1547,7 @@ impl Pipelines {
             TakenUp::Usable(taken) => taken,
         };
         let state = taken.begun.state.clone();
+        self.take_as_opened(&state, &taken.begun.event);
         self.in_flight.insert(id, state.clone());
         if state.waiting() {
             let visit = taken.visit.context("a waiting run came to its wait")?;
@@ -1716,6 +1747,7 @@ impl Pipelines {
         }
         let mut state = resumed.state;
         state.failed = false;
+        self.take_as_opened(&state, &resumed.begun.event);
         self.in_flight.insert(id, state);
         info!(run = %id, "the resumed run goes on");
         self.spawn(resumed.begun);
@@ -1839,6 +1871,10 @@ impl Pipelines {
             if assigned {
                 self.assigned.insert((run.id, number));
             }
+            if item.is_open() {
+                self.opened.insert((run.id, number));
+            }
+            let was_open = self.opened.contains(&(run.id, number));
             let open = if item.is_open() {
                 Openness::Open
             } else if self.closed_by(run.id, number).await? {
@@ -1852,6 +1888,7 @@ impl Pipelines {
                     open,
                     assigned,
                     was_assigned,
+                    was_open,
                 },
             );
         }
@@ -1943,11 +1980,27 @@ impl Pipelines {
         Ok(Some(run::branch_name(issue, title)))
     }
 
+    /// Takes what `run`, taken up again, holds as open when the run took it,
+    /// but the item that `event`, which started it, closed: the store shows
+    /// no more whether it was.
+    fn take_as_opened(&mut self, run: &RunState, event: &EventJson) {
+        let closed_by_its_event = matches!(
+            EventName::of(event),
+            EventName::IssueClosed | EventName::PullRequestClosed | EventName::PullRequestMerged
+        );
+        for held in run.held() {
+            if !(closed_by_its_event && run.item == Some(held)) {
+                self.opened.insert((run.id, held));
+            }
+        }
+    }
+
     /// Forgets the run `id`, which is no longer in flight.
     fn forget(&mut self, id: RunId) {
         self.in_flight.remove(&id);
         self.waits.remove(&id);
         self.assigned.retain(|(held_by, _)| *held_by != id);
+        self.opened.retain(|(held_by, _)| *held_by != id);
     }
 
     /// Takes in the end of a run's drive at `now`. A run whose drive
@@ -1974,7 +2027,7 @@ impl Pipelines {
                 self.waits.insert(
                     id,
                     Waiter {
-                        parked,
+                        parked: *parked,
                         ended: None,
                     },
                 );

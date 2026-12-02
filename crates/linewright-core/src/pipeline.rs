@@ -21,8 +21,7 @@ pub use names::{END, StageName, WorkerName};
 pub use operations::{Action, Labels, Operation, ResultKey, WorksOn};
 
 use crate::session_env::PassEnv;
-use crate::store::filters::EventFilter;
-use crate::store::json::NonEmpty;
+use crate::store::filters::{EventName, Filter, FilterKey, KeyMatcher};
 use crate::work_settings::Partial;
 
 /// The path of the pipeline file under `.linewright/`.
@@ -106,8 +105,9 @@ impl Pipeline {
         &self.on
     }
 
-    /// The labels that the file names: those that its actions add or remove,
-    /// and those of its entries' `labels` filters, each once, in order.
+    /// The labels that the file names: those of its entries' `labels`
+    /// filters, and those that its actions add or remove, each once, in
+    /// order.
     pub fn labels(&self) -> Vec<String> {
         let mut labels: Vec<String> = Vec::new();
         let mut name = |label: &String| {
@@ -115,26 +115,15 @@ impl Pipeline {
                 labels.push(label.clone());
             }
         };
-        let mut follows: Vec<&Follow> = Vec::new();
         for entry in &self.on {
-            if let Starter::Events(filters) = &entry.starter {
-                for filter in filters.iter() {
-                    if let EventFilter::WorkitemLabeled {
-                        labels: Some(given),
-                    }
-                    | EventFilter::WorkitemAssigned {
-                        labels: Some(given),
-                    }
-                    | EventFilter::WorkitemCommented {
-                        labels: Some(given),
-                    } = filter
-                    {
-                        given.iter().for_each(&mut name);
-                    }
-                }
+            if let Trigger::Event(filter) = &entry.trigger
+                && let Some(KeyMatcher::Labels(matcher)) = filter.get(FilterKey::Labels)
+            {
+                matcher.r#in().iter().for_each(&mut name);
+                matcher.not_in().iter().for_each(&mut name);
             }
-            follows.push(&entry.follow);
         }
+        let mut follows: Vec<&Follow> = Vec::new();
         for (_, stage) in self.stages.iter() {
             match stage {
                 Stage::Agent(agent) => follows.extend(agent.next.iter().map(|(_, f)| f)),
@@ -442,45 +431,69 @@ pub enum Then {
     End,
 }
 
-/// An entry of `on`: what starts a run, and what the run does first.
+/// An entry of `on`: what starts a run, what its event does on an item that
+/// a run in flight holds, and the stage that the run starts at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    starter: Starter,
-    follow: Follow,
+    trigger: Trigger,
     overlap: Overlap,
+    then: StageName,
 }
 
 impl Entry {
-    pub fn starter(&self) -> &Starter {
-        &self.starter
+    pub fn trigger(&self) -> &Trigger {
+        &self.trigger
     }
 
-    /// What its event does on an item that a run in flight holds.
     pub fn overlap(&self) -> Overlap {
         self.overlap
     }
 
-    /// The entry's actions, which read nothing, and its stage.
-    pub fn follow(&self) -> &Follow {
-        &self.follow
+    /// The stage that the run starts at.
+    pub fn then(&self) -> &StageName {
+        &self.then
+    }
+
+    /// The event that starts its runs.
+    pub fn event(&self) -> EventName {
+        match &self.trigger {
+            Trigger::Event(filter) => filter.event(),
+            Trigger::Cron(_) => EventName::CronFired,
+        }
     }
 }
 
-/// What an entry's event does on an item that a run in flight holds.
+/// What an entry's event does where the run that it would start finds its
+/// item, or for a run without an item its entry, held by a run in flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overlap {
-    /// The event waits while the run works, and cancels the run while it
-    /// waits.
+    /// It waits until that run ends.
     #[default]
-    WaitOrCancelWaiting,
+    Queue,
+    /// It is dropped.
+    Skip,
+    /// It cancels that run, and starts its own.
+    Cancel,
+}
+
+impl Overlap {
+    pub fn from_name(name: &str) -> Option<Overlap> {
+        match name {
+            "queue" => Some(Overlap::Queue),
+            "skip" => Some(Overlap::Skip),
+            "cancel" => Some(Overlap::Cancel),
+            _ => None,
+        }
+    }
 }
 
 /// What starts the runs of an entry of `on`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Starter {
-    /// Each of the events, with the entry's filters.
-    Events(NonEmpty<EventFilter>),
-    Schedule(Schedule),
+pub enum Trigger {
+    /// An event of the store, with the entry's filter.
+    Event(Filter),
+    /// `cron_fired`, at the times of a schedule.
+    Cron(Schedule),
 }
 
 /// A schedule: a cron expression of five fields, in UTC.

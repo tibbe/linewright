@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::operations::Operation;
 use super::walk::{Draft, EntryDraft, FollowDraft, KindDraft, Scope, StageDraft};
 use super::{StageName, Then, WorksOn};
-use crate::store::filters::EventName;
+use crate::store::filters::{EventName, ItemOf};
 
 /// The problems that no one place of `draft` shows, each a text.
 pub(super) fn check(draft: &Draft) -> Vec<String> {
@@ -18,7 +18,7 @@ pub(super) fn check(draft: &Draft) -> Vec<String> {
     workers(draft, &mut problems);
     thens(&draft.stages, None, &index, &mut problems);
     for entry in &draft.on {
-        if let Then::Stage(to) = &entry.follow.follow.then {
+        if let Some(to) = &entry.then {
             lead(&entry.place(), to.as_str(), None, &index, &mut problems);
         }
     }
@@ -229,27 +229,12 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
-/// What starts a run of an entry of `on`.
-#[derive(Clone, Copy)]
-enum StartedBy {
-    Event(EventName),
-    Schedule,
-}
-
-/// What a run has from its start, by what started it.
+/// What a run has from its start, by the event that started it.
 struct Has {
     item: Option<ItemIs>,
     branch: bool,
     /// Whether it has a pull request, or may open one.
     pull: bool,
-}
-
-impl Has {
-    const NOTHING: Has = Has {
-        item: None,
-        branch: false,
-        pull: false,
-    };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -258,99 +243,86 @@ enum ItemIs {
     Pull,
 }
 
-impl StartedBy {
-    fn has(self) -> Has {
-        let StartedBy::Event(event) = self else {
-            return Has::NOTHING;
-        };
-        match event {
-            EventName::WorkitemLabeled
-            | EventName::WorkitemAssigned
-            | EventName::WorkitemCommented => Has {
-                item: Some(ItemIs::Issue),
-                branch: true,
-                pull: true,
-            },
-            EventName::PrMerged => Has {
-                item: Some(ItemIs::Pull),
-                branch: false,
-                pull: true,
-            },
-            EventName::PrFeedback | EventName::PrConflict => Has {
-                item: Some(ItemIs::Pull),
-                branch: true,
-                pull: true,
-            },
-            EventName::WorkflowRunCompleted => Has::NOTHING,
-        }
+/// What a run that `event` starts has. A run whose item the store may not
+/// link has no item, as far as a check of the files goes.
+fn has(event: EventName) -> Has {
+    let closed = matches!(
+        event,
+        EventName::PullRequestMerged | EventName::PullRequestClosed
+    );
+    match event.item() {
+        ItemOf::Issue => Has {
+            item: Some(ItemIs::Issue),
+            branch: true,
+            pull: true,
+        },
+        ItemOf::Pull => Has {
+            item: Some(ItemIs::Pull),
+            branch: !closed,
+            pull: true,
+        },
+        ItemOf::LinkedPull | ItemOf::None => Has {
+            item: None,
+            branch: false,
+            pull: false,
+        },
     }
+}
 
-    /// Where a run that it starts lacks what an operation that works on
-    /// `need` needs, the words that say what the run lacks.
-    fn lack(self, need: WorksOn) -> Option<String> {
-        let has = self.has();
-        let starter = match self {
-            StartedBy::Event(event) => format!("`{event}`"),
-            StartedBy::Schedule => "a schedule".to_string(),
-        };
-        let lacks = |what: &str| Some(format!("a run that {starter} starts has no {what}"));
-        match need {
-            WorksOn::Item | WorksOn::Issue if has.item.is_none() => lacks("item"),
-            WorksOn::Issue if has.item == Some(ItemIs::Pull) => Some(format!(
-                "the item of a run that {starter} starts is a pull request, not an issue"
-            )),
-            WorksOn::Branch if !has.branch => lacks("branch"),
-            WorksOn::Pull if !has.pull => lacks("pull request"),
-            WorksOn::Item | WorksOn::Issue | WorksOn::Branch | WorksOn::Pull => None,
-        }
+/// Where a run that `event` starts lacks what an operation that works on
+/// `need` needs, the words that say what the run lacks.
+fn lack(event: EventName, need: WorksOn) -> Option<String> {
+    let has = has(event);
+    let lacks = |what: &str| Some(format!("a run that `{event}` starts has no {what}"));
+    match need {
+        WorksOn::Item | WorksOn::Issue if has.item.is_none() => lacks("item"),
+        WorksOn::Issue if has.item == Some(ItemIs::Pull) => Some(format!(
+            "the item of a run that `{event}` starts is a pull request, not an issue"
+        )),
+        WorksOn::Branch if !has.branch => lacks("branch"),
+        WorksOn::Pull if !has.pull => lacks("pull request"),
+        WorksOn::Item | WorksOn::Issue | WorksOn::Branch | WorksOn::Pull => None,
     }
 }
 
 fn starts(entry: &EntryDraft, stages: &[StageDraft], problems: &mut Vec<String>) {
-    let started_by: Vec<StartedBy> = match (entry.schedule, entry.events.as_slice()) {
-        (true, []) => vec![StartedBy::Schedule],
-        (false, events) => events.iter().copied().map(StartedBy::Event).collect(),
-        (true, _) => Vec::new(),
+    let (Some(event), Some(then)) = (entry.event, &entry.then) else {
+        return;
     };
     let mut reached = Vec::new();
-    reach(&entry.follow.follow.then, stages, &mut reached);
+    reach(&Then::Stage(then.clone()), stages, &mut reached);
     let number = entry.number;
-    for starter in started_by {
-        for (operation, lack) in lacks(&entry.follow, starter) {
-            problems.push(format!("{} does `{operation}`: {lack}", entry.place()));
+    for stage in &reached {
+        if let KindDraft::Wait {
+            wait: Some(wait), ..
+        } = &stage.kind
+            && let Some(lack) = lack(event, WorksOn::Pull)
+        {
+            problems.push(format!(
+                "the stage `{}` waits for `{wait}`, and entry {number} of `on` leads there: \
+                 {lack}",
+                stage.text
+            ));
         }
-        for stage in &reached {
-            if let KindDraft::Wait {
-                wait: Some(wait), ..
-            } = &stage.kind
-                && let Some(lack) = starter.lack(WorksOn::Pull)
-            {
+        for (outcome, follow) in stage.kind.next() {
+            for (operation, lack) in lacks(follow, event) {
                 problems.push(format!(
-                    "the stage `{}` waits for `{wait}`, and entry {number} of `on` leads there: \
-                     {lack}",
+                    "the stage `{}`'s outcome `{outcome}` does `{operation}`, and entry \
+                     {number} of `on` leads there: {lack}",
                     stage.text
                 ));
-            }
-            for (outcome, follow) in stage.kind.next() {
-                for (operation, lack) in lacks(follow, starter) {
-                    problems.push(format!(
-                        "the stage `{}`'s outcome `{outcome}` does `{operation}`, and entry \
-                         {number} of `on` leads there: {lack}",
-                        stage.text
-                    ));
-                }
             }
         }
     }
 }
 
-/// Each operation of `follow` that a run that `starter` starts cannot do,
+/// Each operation of `follow` that a run that `event` starts cannot do,
 /// with the words that say what the run lacks.
-fn lacks(follow: &FollowDraft, starter: StartedBy) -> Vec<(Operation, String)> {
+fn lacks(follow: &FollowDraft, event: EventName) -> Vec<(Operation, String)> {
     follow
         .operations
         .iter()
-        .filter_map(|&operation| Some((operation, starter.lack(operation.works_on()?)?)))
+        .filter_map(|&operation| Some((operation, lack(event, operation.works_on()?)?)))
         .collect()
 }
 

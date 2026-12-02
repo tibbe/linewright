@@ -10,9 +10,12 @@ use std::process::Command;
 use chrono::TimeDelta;
 use linewright_core::clock::Clock;
 use linewright_core::database::Database;
-use linewright_core::domain::{CheckState, Login, Number, Requirement, ReviewState};
+use linewright_core::domain::{
+    CheckState, IssueCloseReason, Login, Number, Requirement, ReviewState,
+};
 use linewright_core::harness::{Purpose, SessionRef};
 use linewright_core::runs::{Outcome, RunId, Runs};
+use linewright_core::store::Store;
 use linewright_core::testing::*;
 use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
@@ -22,15 +25,18 @@ use serde_json::json;
 /// A pipeline of one worker, `builder`: an issue labeled
 /// `ready-for-agent` starts `implement`, which opens a pull request; then
 /// the loop `fix-checks` waits for its checks and has `fix-ci` fix them, two
-/// rounds at most. Feedback on the pull request starts `rework`.
+/// rounds at most. A review of the pull request starts `rework`, cancelling
+/// the run that holds it.
 const PIPELINE: &str = "\
 workers:
   builder: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: implement
-  - event: pr.feedback
+  - event: pull_request_review_submitted
+    overlap: cancel
     then: rework
 stages:
   implement:
@@ -422,7 +428,7 @@ async fn a_review_that_asks_for_changes_on_a_waiting_runs_pull_request_cancels_i
     assert_eq!(second.item, Some(pull));
     assert_eq!(
         second.started_by.as_ref().and_then(|by| by.event_name()),
-        Some("pr.feedback")
+        Some("pull_request_review_submitted")
     );
     assert_eq!(
         second
@@ -449,10 +455,13 @@ const SWEEPING: &str = "\
 workers:
   sweeper: {}
 on:
-  - schedule: \"0 6 * * 1\"
+  - event: cron_fired
+    schedule:
+      cron: \"0 6 * * 1\"
     then: sweep
-  - event: workflow-run.completed
-    workflows: [CI]
+  - event: workflow_run_completed
+    filter:
+      workflows: [CI]
     then: sweep
 stages:
   sweep:
@@ -516,7 +525,7 @@ async fn a_schedule_missed_while_linewright_was_down_starts_one_run_without_an_i
     );
     assert!(turns[0].prompt.contains("ITEM {}\n"), "{}", turns[0].prompt);
     assert!(
-        turns[0].prompt.contains("\"event\": \"schedule\""),
+        turns[0].prompt.contains("\"event\": \"cron_fired\""),
         "{}",
         turns[0].prompt
     );
@@ -547,6 +556,8 @@ fn ci_failed(run: u64, at: linewright_core::domain::Timestamp) -> CompletedAttem
         branch: Some("main".into()),
         commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
         link: format!("https://github.com/acme/widgets/actions/runs/{run}/attempts/1"),
+        actor: Login::new("alice"),
+        pulls: vec![],
     }
 }
 
@@ -647,8 +658,9 @@ const MERGING: &str = "\
 workers:
   builder: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
     then: implement
 stages:
   implement:
@@ -711,13 +723,19 @@ async fn a_wait_for_merge_allowed_past_its_deadline_says_what_github_requires() 
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_run_that_goes_on_after_its_wait_works_and_an_event_on_its_pull_request_waits_for_it() {
+async fn a_review_whose_entry_cancels_cancels_the_working_run_and_starts_its_own_once_it_ends() {
     let mut world = with(PIPELINE, &[], 4).await;
     scripted(&world);
-    let (mut gate, post) = gate();
+    let (mut fixing, fix_post) = gate();
     world.harness.on_stage("fix-ci", move |call| {
-        post.wait();
+        fix_post.wait();
         commit_in(&call.spec.dir, "fixed\n");
+        Ok(json!({ "outcome": "done" }).into())
+    });
+    let (mut reworking, rework_post) = gate();
+    world.harness.on_stage("rework", move |call| {
+        rework_post.wait();
+        commit_in(&call.spec.dir, "reworked\n");
         Ok(json!({ "outcome": "done" }).into())
     });
     ask_for_work(&world, "Build the report");
@@ -726,7 +744,7 @@ async fn a_run_that_goes_on_after_its_wait_works_and_an_event_on_its_pull_reques
     world.clock.advance(TimeDelta::minutes(1));
     fail_checks(&world, pull).await;
     world.factory.cycle().await.unwrap();
-    gate.begun().await;
+    fixing.begun().await;
 
     world.clock.advance(TimeDelta::minutes(1));
     world
@@ -741,16 +759,124 @@ async fn a_run_that_goes_on_after_its_wait_works_and_an_event_on_its_pull_reques
         .unwrap();
     world.factory.cycle().await.unwrap();
 
-    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Working);
     assert!(
         runs_of(&world).await.get(run(2)).await.unwrap().is_none(),
-        "the feedback waits while fix-ci works"
+        "the review waits while the run it cancels ends"
     );
+    fixing.release();
+    assert!(world.factory.next_run_end().await);
+    assert_eq!(
+        recorded(&world, 1).await.outcome(),
+        Outcome::Cancelled,
+        "the run that fix-ci worked in is cancelled as a person would stop it"
+    );
+
+    world.factory.cycle().await.unwrap();
+    reworking.begun().await;
+    let second = recorded(&world, 2).await;
+    assert_eq!(
+        second.started_by.unwrap().event_name(),
+        Some("pull_request_review_submitted")
+    );
+    assert_eq!(second.item, Some(pull));
+    assert!(
+        Store::pull(&*world.store, pull)
+            .await
+            .unwrap()
+            .assignees
+            .contains(&Login::new(LINEWRIGHT)),
+        "the new run holds the pull request"
+    );
+    reworking.release();
+    world.factory.settle().await;
+}
+
+/// A pipeline whose `implement` starts when an issue is closed, as a pull
+/// request is merged into the default branch: an entry that only a closed
+/// item fits.
+const ON_CLOSING: &str = "\
+workers:
+  builder: {}
+on:
+  - event: issue_closed
+    filter:
+      states: [closed]
+    then: implement
+stages:
+  implement:
+    worker: builder
+    prompt: prompts/implement.md
+    result: results/done.schema.json
+    next:
+      done: {}
+";
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_run_that_a_closed_issue_starts_works_on_it_and_is_not_taken_as_stopped() {
+    let mut world = World::new().await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/pipeline.yaml", ON_CLOSING),
+                (
+                    ".linewright/prompts/implement.md",
+                    "Build it.\n\n{{item}}\n",
+                ),
+                (".linewright/results/done.schema.json", DONE_SCHEMA),
+            ],
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let issue = ask_for_work(&world, "Follow up on the export");
+    world.poll().await;
+    let (mut gate, post) = gate();
+    world.harness.on_stage("implement", move |_| {
+        post.wait();
+        Ok(json!({ "outcome": "done" }).into())
+    });
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .close_issue_by(Some("alice"), issue, IssueCloseReason::Completed)
+        .unwrap();
+
+    world.factory.cycle().await.unwrap();
+    gate.begun().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.cycle().await.unwrap();
     gate.release();
     world.factory.settle().await;
+
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.item, Some(issue));
     assert_eq!(
-        recorded(&world, 2).await.started_by.unwrap().event_name(),
-        Some("pr.feedback"),
-        "and starts its run once the first comes to its wait"
+        the_run.outcome(),
+        Outcome::Done,
+        "the issue was closed before the run took it"
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_person_who_closes_the_item_of_a_run_taken_up_after_a_restart_stops_it() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
+
+    world.restart(|_| {}).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .close_issue_by(Some("alice"), issue, IssueCloseReason::NotPlanned)
+        .unwrap();
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Cancelled);
 }

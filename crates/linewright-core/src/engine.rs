@@ -14,8 +14,8 @@ use std::num::NonZeroU32;
 
 pub use advance::{Advance, Happened, Kept, Mismatch, Waited, advance, at_restart, waited};
 pub use dispatch::{
-    Answered, Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey,
-    Start, Waits, Why, dispatch, first_entry, holder, may_start,
+    Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
+    Waits, Why, dispatch, first_entry, holder,
 };
 pub use reason::{ActionError, ChecksLack, FailReason, MergeLack};
 pub use stop::{HeldRead, Openness, stopped};
@@ -32,8 +32,9 @@ use crate::store::json::EventJson;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub json: EventJson,
-    /// The issue or pull request that it is about; `None` for a workflow
-    /// run and a schedule.
+    /// The issue or pull request that it is about; `None` for a time of a
+    /// schedule, and a workflow run that the store links to no one pull
+    /// request.
     pub item: Option<Number>,
     /// For a time of a schedule, the entry of `on`, from 1, whose schedule
     /// it is; `None` for an event of the store.

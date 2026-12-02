@@ -10,15 +10,19 @@ use super::names::{END, shape};
 use super::operations::{ActionFault, Operation, Settings};
 use super::{
     Action, AgentStage, Entry, FilePath, Follow, Inner, LoopStage, Next, Outcome, Overlap,
-    Pipeline, Schedule, Stage, StageName, Stages, Starter, Then, WaitFor, WaitStage, WorkerName,
+    Pipeline, Schedule, Stage, StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName,
     WorkerSettings, Workers,
 };
 use crate::config;
+use crate::domain::{Login, Number};
+use crate::prompts::listed;
 use crate::settings_file::{self, Mapping, Value};
-use crate::store::filters::{EventFilter, EventName, FilterName, Filters, Globs};
-use crate::store::json::NonEmpty;
+use crate::store::events::ItemState;
+use crate::store::filters::{
+    EventName, Filter, FilterKey, KeyMatcher, Matcher, PathGlob, SkipBots,
+};
+use crate::store::json::ReviewState;
 use crate::work_settings::{Partial, SessionSetting};
-use crate::workflow_run::Conclusion;
 
 /// The pipeline as the file gives it, with what could be read of each
 /// place.
@@ -37,12 +41,12 @@ pub(super) struct WorkerDraft {
 pub(super) struct EntryDraft {
     /// Its number in `on`, from 1.
     pub(super) number: usize,
-    /// The events that it names that exist.
-    pub(super) events: Vec<EventName>,
-    /// Whether it gives a schedule.
-    pub(super) schedule: bool,
-    starter: Option<Starter>,
-    pub(super) follow: FollowDraft,
+    /// The event that it names, where it exists.
+    pub(super) event: Option<EventName>,
+    trigger: Option<Trigger>,
+    overlap: Overlap,
+    /// `None` where it gives none, or not a stage's name.
+    pub(super) then: Option<StageName>,
 }
 
 impl EntryDraft {
@@ -146,9 +150,9 @@ impl Draft {
             .into_iter()
             .map(|entry| {
                 Some(Entry {
-                    starter: entry.starter?,
-                    follow: entry.follow.follow,
-                    overlap: Overlap::default(),
+                    trigger: entry.trigger?,
+                    overlap: entry.overlap,
+                    then: entry.then?,
                 })
             })
             .collect::<Option<_>>()?;
@@ -646,10 +650,6 @@ impl FollowGiven {
         self.then = Some(walk_then(place, value, problems));
     }
 
-    fn given(&self) -> bool {
-        self.actions.is_some() || self.then.is_some()
-    }
-
     fn draft(self) -> FollowDraft {
         let (actions, operations) = self.actions.unwrap_or_default();
         FollowDraft {
@@ -792,183 +792,341 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
     let place = entry_place(number);
     let mut entry = EntryDraft {
         number,
-        events: Vec::new(),
-        schedule: false,
-        starter: None,
-        follow: FollowGiven::default().draft(),
+        event: None,
+        trigger: None,
+        overlap: Overlap::default(),
+        then: None,
     };
     let Value::Mapping(keys) = given_entry else {
         problems.push(not_a_mapping(&place));
         return entry;
     };
-    let mut follow = FollowGiven::default();
-    let mut event_given = false;
-    let mut schedule = None;
-    let mut filters = Filters::default();
-    let mut given = Vec::new();
     let mut whole = true;
+    let mut given: Vec<(String, Value)> = Vec::new();
     for (key, value) in keys {
-        let of = format!("{place}'s `{key}`");
         match key.as_str() {
-            "do" => {
-                follow.take_do(
-                    &place,
-                    value,
-                    Some("an entry of `on` has no result"),
-                    problems,
-                );
-                continue;
-            }
-            "then" => {
-                follow.take_then(&place, value, problems);
-                continue;
-            }
-            _ => {}
-        }
-        if let Some(filter) = FilterName::from_name(&key) {
-            given.push(filter);
-            whole &= walk_filter(&of, filter, value, &mut filters, problems);
-            continue;
-        }
-        match key.as_str() {
-            "event" => {
-                event_given = true;
-                let names = match value {
-                    Value::Scalar(name) => Some(vec![name]),
-                    list_value @ Value::List(_) => list(list_value, &of, problems),
-                    Value::Mapping(_) => {
-                        problems.push(not_a_list(&of));
-                        None
-                    }
-                };
-                let Some(names) = names else {
-                    whole = false;
-                    continue;
-                };
-                if names.is_empty() {
-                    problems.push(format!("{place} names no event"));
-                    whole = false;
-                }
-                for name in names {
-                    match EventName::from_name(&name) {
-                        Some(event) => entry.events.push(event),
-                        None => {
-                            problems.push(format!(
-                                "{place} names the event `{name}`, which is not an event"
-                            ));
-                            whole = false;
-                        }
-                    }
-                }
-            }
-            "schedule" => {
-                entry.schedule = true;
-                if let Some(text) = one(value, &of, problems) {
-                    match Schedule::new(&text) {
-                        Ok(read) => schedule = Some(read),
-                        Err(error) => problems
-                            .push(format!("{of} is `{text}`, not a cron expression: {error}")),
-                    }
-                }
-            }
+            "event" | "filter" | "schedule" | "overlap" | "then" => given.push((key, value)),
             key => problems.push(format!(
-                "{place} has the key `{key}`: an entry's keys are `event` or `schedule`, the \
-                 event's filters, `do` and `then`"
+                "{place} has the key `{key}`: an entry's keys are `event`, `filter`, \
+                 `schedule`, `overlap` and `then`"
             )),
         }
     }
-    if event_given && entry.schedule {
-        problems.push(format!("{place} has both `event` and `schedule`"));
-    } else if !event_given && !entry.schedule {
-        problems.push(format!("{place} has neither `event` nor `schedule`"));
-    }
-    if entry.schedule && !event_given {
-        for filter in &given {
-            problems.push(format!(
-                "{place} has the filter `{filter}`, which a schedule does not take"
-            ));
+    let take = |name: &str, entries: &mut Vec<(String, Value)>| {
+        let i = entries.iter().position(|(key, _)| key == name)?;
+        Some(entries.remove(i).1)
+    };
+    let event_given = take("event", &mut given);
+    let filter_given = take("filter", &mut given);
+    let schedule_given = take("schedule", &mut given);
+    let overlap_given = take("overlap", &mut given);
+    let then_given = take("then", &mut given);
+
+    match event_given {
+        None => {
+            problems.push(format!("{place} has no `event`"));
+            whole = false;
         }
+        Some(value) => match one(value, &format!("{place}'s `event`"), problems) {
+            Some(name) => match EventName::from_name(&name) {
+                Some(event) => entry.event = Some(event),
+                None => {
+                    problems.push(format!(
+                        "{place} names the event `{name}`, which is not an event"
+                    ));
+                    whole = false;
+                }
+            },
+            None => whole = false,
+        },
     }
-    let mut events = Vec::new();
-    for &event in &entry.events {
-        for filter in FilterName::ALL {
-            if given.contains(&filter) && !event.filters().contains(&filter) {
-                problems.push(format!(
-                    "{place} has the filter `{filter}`, which `{event}` does not take"
-                ));
-                whole = false;
+    let filter = match (filter_given, entry.event) {
+        (Some(_), Some(EventName::CronFired)) => {
+            problems.push(format!(
+                "{place} has a `filter`, which `cron_fired` does not take"
+            ));
+            None
+        }
+        (Some(value), event) => walk_filter(&place, event, value, problems),
+        (None, Some(event)) => Filter::new(event, Vec::new()).ok(),
+        (None, None) => None,
+    };
+    let schedule = match (schedule_given, entry.event) {
+        (None, Some(EventName::CronFired)) => {
+            problems.push(format!(
+                "{place} is for `cron_fired`, and has no `schedule`"
+            ));
+            None
+        }
+        (None, _) => None,
+        (Some(_), Some(event)) if event != EventName::CronFired => {
+            problems.push(format!(
+                "{place} has a `schedule`, which only `cron_fired` takes"
+            ));
+            None
+        }
+        (Some(value), _) => walk_schedule(&place, value, problems),
+    };
+    if let Some(value) = overlap_given {
+        let of = format!("{place}'s `overlap`");
+        if let Some(text) = one(value, &of, problems) {
+            match Overlap::from_name(&text) {
+                Some(overlap) => entry.overlap = overlap,
+                None => problems.push(format!(
+                    "{of} is `{text}`: it is `queue`, `skip` or `cancel`"
+                )),
             }
         }
-        if let Ok(filter) = EventFilter::new(event, filters.clone()) {
-            events.push(filter);
-        }
     }
-    if !follow.given() {
-        problems.push(format!(
-            "{place} starts nothing: it has neither `do` nor `then`"
-        ));
+    match then_given.map(|value| walk_then(&place, value, problems)) {
+        Some(Then::Stage(stage)) => entry.then = Some(stage),
+        Some(Then::End) => problems.push(format!("{place} leads to `{END}`, which is not a stage")),
+        None => problems.push(format!("{place} has no `then`")),
     }
-    entry.follow = follow.draft();
-    entry.starter = match (event_given, schedule) {
-        (false, Some(schedule)) => Some(Starter::Schedule(schedule)),
-        (true, None) if whole => NonEmpty::from_vec(events).map(Starter::Events),
-        (true | false, _) => None,
+    entry.trigger = match (entry.event, filter, schedule) {
+        (Some(EventName::CronFired), _, Some(schedule)) if whole => Some(Trigger::Cron(schedule)),
+        (Some(_), Some(filter), None) if whole => Some(Trigger::Event(filter)),
+        _ => None,
     };
     entry
 }
 
-/// Reads the filter `filter`, the value `of`, into `filters`,
-/// and says whether it was read whole.
-fn walk_filter(
-    of: &str,
-    filter: FilterName,
-    value: Value,
-    filters: &mut Filters,
-    problems: &mut Problems,
-) -> bool {
-    let Some(values) = list(value, of, problems) else {
-        return false;
+/// The `schedule` of `place`, `None` where it has a problem.
+fn walk_schedule(place: &str, value: Value, problems: &mut Problems) -> Option<Schedule> {
+    let of = format!("{place}'s `schedule`");
+    let Value::Mapping(keys) = value else {
+        problems.push(not_a_mapping(&of));
+        return None;
     };
-    match filter {
-        FilterName::Labels => filters.labels = Some(values),
-        FilterName::Workflows => filters.workflows = Some(values),
-        FilterName::Branches => filters.branches = Some(values),
-        FilterName::Paths => {
-            let mut whole = true;
-            for pattern in &values {
-                if let Err(error) = Globs::new(vec![pattern.clone()]) {
-                    problems.push(format!(
-                        "{of} holds `{pattern}`, which is not a glob: {error}"
-                    ));
-                    whole = false;
-                }
-            }
-            if !whole {
-                return false;
-            }
-            filters.paths = Globs::new(values).ok();
-            return filters.paths.is_some();
+    let mut schedule = None;
+    let mut cron_given = false;
+    let mut whole = true;
+    for (key, given) in keys {
+        if key != "cron" {
+            problems.push(format!("{of} has the key `{key}`: its key is `cron`"));
+            whole = false;
+            continue;
         }
-        FilterName::Conclusions => {
-            let mut conclusions = Vec::new();
+        cron_given = true;
+        let of_cron = format!("{place}'s `cron`");
+        if let Some(text) = one(given, &of_cron, problems) {
+            match Schedule::new(&text) {
+                Ok(read) => schedule = Some(read),
+                Err(error) => problems.push(format!(
+                    "{of_cron} is `{text}`, not a cron expression of five fields: {error}"
+                )),
+            }
+        }
+    }
+    if !cron_given {
+        problems.push(format!("{of} has no `cron`"));
+    }
+    schedule.filter(|_| whole)
+}
+
+/// The `filter` of `place`, for `event` where it names one that exists,
+/// `None` where it has a problem.
+fn walk_filter(
+    place: &str,
+    event: Option<EventName>,
+    value: Value,
+    problems: &mut Problems,
+) -> Option<Filter> {
+    let Value::Mapping(keys) = value else {
+        problems.push(not_a_mapping(&format!("{place}'s `filter`")));
+        return None;
+    };
+    let mut matchers = Vec::new();
+    let mut whole = true;
+    for (name, given) in keys {
+        let key = FilterKey::from_name(&name);
+        let taken = match (event, key) {
+            (Some(event), Some(key)) => event.keys().contains(&key),
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        if !taken {
+            let event = event.expect("a key is refused for an event");
+            let taken_keys: Vec<&str> = event.keys().iter().map(|k| k.name()).collect();
+            problems.push(format!(
+                "{place} has the filter key `{name}`, which `{event}` does not take: its keys \
+                 are {}",
+                listed(&taken_keys)
+            ));
+            whole = false;
+            continue;
+        }
+        let Some(key) = key else {
+            continue;
+        };
+        match walk_key(place, key, given, problems) {
+            Some(matcher) => matchers.push(matcher),
+            None => whole = false,
+        }
+    }
+    let event = event?;
+    if !whole {
+        return None;
+    }
+    Filter::new(event, matchers).ok()
+}
+
+/// The matcher of the filter key `key` of `place`'s filter, `None` where it
+/// has a problem.
+fn walk_key(
+    place: &str,
+    key: FilterKey,
+    value: Value,
+    problems: &mut Problems,
+) -> Option<KeyMatcher> {
+    let of = format!("{place}'s `{key}`");
+    if key == FilterKey::SkipBots {
+        let text = one(value, &of, problems)?;
+        return match SkipBots::from_name(&text) {
+            Some(skip) => Some(KeyMatcher::SkipBots(skip)),
+            None => {
+                problems.push(format!("{of} is `{text}`: it is `all`, `self` or `none`"));
+                None
+            }
+        };
+    }
+    let (in_texts, not_in_texts) = matcher_texts(&of, value, problems)?;
+    if matches!(key, FilterKey::Labels | FilterKey::Keywords)
+        && let Some(both) = in_texts.iter().find(|text| {
+            not_in_texts
+                .iter()
+                .any(|not| not.eq_ignore_ascii_case(text))
+        })
+    {
+        problems.push(format!("{of} has `{both}` in both `in` and `not_in`"));
+        return None;
+    }
+    let texts = Sides {
+        of: of.clone(),
+        r#in: in_texts,
+        not_in: not_in_texts,
+    };
+    let of = of.as_str();
+    let takes = |what: &'static str| move |text: &str| format!("{of} holds `{text}`: {what}");
+    Some(match key {
+        FilterKey::Labels => KeyMatcher::Labels(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::Assignees => KeyMatcher::Assignees(texts.read(problems, |t| Ok(Login::new(t)))?),
+        FilterKey::Authors => KeyMatcher::Authors(texts.read(problems, |t| Ok(Login::new(t)))?),
+        FilterKey::Mentioned => KeyMatcher::Mentioned(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::Keywords => KeyMatcher::Keywords(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::BaseBranches => {
+            KeyMatcher::BaseBranches(texts.read(problems, |t| Ok(t.to_string()))?)
+        }
+        FilterKey::Branches => KeyMatcher::Branches(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::Workflows => KeyMatcher::Workflows(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::Conclusions => {
+            KeyMatcher::Conclusions(texts.read(problems, |t| Ok(t.to_string()))?)
+        }
+        FilterKey::ReviewStates => {
+            let problem =
+                takes("a review's state is `approved`, `changes_requested` or `commented`");
+            KeyMatcher::ReviewStates(texts.read(problems, |t| {
+                ReviewState::from_name(t).ok_or_else(|| problem(t))
+            })?)
+        }
+        FilterKey::States => {
+            let problem = takes("an item's state is `open` or `closed`");
+            KeyMatcher::States(texts.read(problems, |t| {
+                ItemState::from_name(t).ok_or_else(|| problem(t))
+            })?)
+        }
+        FilterKey::PrNumbers => {
+            let problem = takes("a pull request's number is a whole number");
+            KeyMatcher::PrNumbers(
+                texts.read(problems, |t| t.parse().map(Number).map_err(|_| problem(t)))?,
+            )
+        }
+        FilterKey::Paths => KeyMatcher::Paths(texts.read(problems, |t| {
+            PathGlob::new(t)
+                .map_err(|error| format!("{of} holds `{t}`, which is not a glob: {error}"))
+        })?),
+        FilterKey::SkipBots => unreachable!("`skip_bots` is read above"),
+    })
+}
+
+/// The texts of the `in` and `not_in` of the matcher `of`.
+struct Sides {
+    of: String,
+    r#in: Vec<String>,
+    not_in: Vec<String>,
+}
+
+impl Sides {
+    /// The matcher of the values that `read` reads from the texts, `None`
+    /// where it refuses one, with each refusal's problem, or where a value
+    /// is in both `in` and `not_in`, with that problem.
+    fn read<T: PartialEq>(
+        &self,
+        problems: &mut Problems,
+        read: impl Fn(&str) -> Result<T, String>,
+    ) -> Option<Matcher<T>> {
+        let mut side = |texts: &[String]| {
+            let mut values = Vec::new();
             let mut whole = true;
-            for text in values {
-                match Conclusion::from_wire(&text) {
-                    Some(conclusion) => conclusions.push(conclusion),
-                    None => {
-                        problems.push(format!(
-                            "{of} holds `{text}`, which is not a conclusion that GitHub gives a \
-                             workflow run"
-                        ));
+            for text in texts {
+                match read(text) {
+                    Ok(value) => values.push(value),
+                    Err(problem) => {
+                        problems.push(problem);
                         whole = false;
                     }
                 }
             }
-            if !whole {
-                return false;
+            whole.then_some(values)
+        };
+        let r#in = side(&self.r#in);
+        let not_in = side(&self.not_in);
+        let (r#in, not_in) = (r#in?, not_in?);
+        let both = r#in.iter().position(|value| not_in.contains(value));
+        if let Some(i) = both {
+            problems.push(format!(
+                "{} has `{}` in both `in` and `not_in`",
+                self.of, self.r#in[i]
+            ));
+            return None;
+        }
+        Matcher::new(r#in, not_in).ok()
+    }
+}
+
+/// The texts of `in` and `not_in` of the matcher `of`: a list is short for
+/// `in`.
+fn matcher_texts(
+    of: &str,
+    value: Value,
+    problems: &mut Problems,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let not_a_matcher = || format!("{of} is not a list, or a mapping with `in`, `not_in` or both");
+    match value {
+        list_value @ Value::List(_) => Some((list(list_value, of, problems)?, Vec::new())),
+        Value::Mapping(keys) => {
+            let mut r#in = Vec::new();
+            let mut not_in = Vec::new();
+            for (key, side_value) in keys {
+                let side = match key.as_str() {
+                    "in" => &mut r#in,
+                    "not_in" => &mut not_in,
+                    _ => {
+                        problems.push(not_a_matcher());
+                        return None;
+                    }
+                };
+                let Value::List(_) = side_value else {
+                    problems.push(not_a_matcher());
+                    return None;
+                };
+                *side = list(side_value, &format!("{of}'s `{key}`"), problems)?;
             }
-            filters.conclusions = Some(conclusions);
+            Some((r#in, not_in))
+        }
+        Value::Scalar(_) => {
+            problems.push(not_a_matcher());
+            None
         }
     }
-    true
 }

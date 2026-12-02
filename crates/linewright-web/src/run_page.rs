@@ -1534,13 +1534,17 @@ async fn failed_run_write(
 }
 
 /// The run's item, under its heading, or for a run without one, what started
-/// it: "schedule" or "workflow run". A run that an earlier release kept
-/// without an item has no line.
+/// it: "schedule" for `cron_fired` and "workflow run" for
+/// `workflow_run_completed`, or for a run that an earlier release kept, the
+/// names it gave them, `schedule` and `workflow-run.completed`. A run that
+/// an earlier release kept without what started it has no line.
 fn item_line(sources: &Sources, heading: &RunHeading) -> Option<Html> {
     match (heading.item, heading.event.as_deref()) {
         (Some(item), _) => Some(names::titled_item(&sources.work_dir.repo, item)),
-        (None, Some("schedule")) => Some(html::escape("schedule")),
-        (None, Some("workflow-run.completed")) => Some(html::escape("workflow run")),
+        (None, Some("cron_fired" | "schedule")) => Some(html::escape("schedule")),
+        (None, Some("workflow_run_completed" | "workflow-run.completed")) => {
+            Some(html::escape("workflow run"))
+        }
         (None, _) => None,
     }
 }

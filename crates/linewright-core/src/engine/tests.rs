@@ -15,30 +15,37 @@ use crate::store::events::{Actor, ItemState};
 
 /// A pipeline with every kind of stage: an issue is designed, then
 /// implemented; its pull request's checks are fixed in a loop of two
-/// rounds, and it merges once allowed. Feedback is reworked, merged docs
-/// are labeled, and failed workflows and a weekly schedule are scouted.
+/// rounds, and it merges once allowed. A review is reworked, cancelling the
+/// run on its pull request; merged docs, failed workflows, which skip while
+/// one is scouted, and a weekly schedule are scouted.
 const PIPELINE: &str = r#"
 workers:
   w: {}
 on:
-  - event: workitem.labeled
-    labels: [ready-for-agent, "linewright:designed"]
+  - event: issue_labeled
+    filter:
+      labels: { in: [ready-for-agent], not_in: [needs-design] }
     then: implement
-  - event: workitem.labeled
-    labels: [ready-for-agent]
-    do:
-      - workitem.label.add: [seen]
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
+      states: [open]
     then: design
-  - event: pr.feedback
+  - event: pull_request_review_submitted
+    overlap: cancel
     then: rework
-  - event: pr.merged
-    paths: ["docs/**"]
-    do:
-      - workitem.label.add: [docs]
-  - event: workflow-run.completed
-    conclusions: [failure]
+  - event: pull_request_merged
+    filter:
+      paths: ["docs/**"]
     then: scout
-  - schedule: "0 6 * * 1"
+  - event: workflow_run_completed
+    filter:
+      conclusions: [failure]
+    overlap: skip
+    then: scout
+  - event: cron_fired
+    schedule:
+      cron: "0 6 * * 1"
     then: scout
 stages:
   design:
@@ -159,7 +166,7 @@ fn outcome(name: &str) -> Outcome {
 
 fn labeled(item: u64, label: &str, when: Timestamp) -> Event {
     Event {
-        json: EventJson::WorkitemLabeled {
+        json: EventJson::IssueLabeled {
             label: label.into(),
             actor: Login::new("alice"),
         },

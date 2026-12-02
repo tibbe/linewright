@@ -1,6 +1,6 @@
 # Your task
 
-The pull request below has new feedback, or conflicts with the default branch. Address it on the branch that is checked out, and commit the work. Linewright pushes it.
+The pull request below has new feedback, or conflicts with its base branch. Address it on the branch that is checked out, and commit the work. Linewright pushes it.
 
 {{facts}}
 
@@ -18,7 +18,7 @@ The pull request below has new feedback, or conflicts with the default branch. A
 
 ## Steps
 
-1. For feedback, read each new comment, review and thread in the event. For a conflict, bring the branch up to date with the default branch and resolve the conflict.
+1. For feedback, read the review or the comment that started this run, by the event's `actor`, and the pull request's open threads. For a conflict, bring the branch up to date with its base branch and resolve the conflict.
 2. Make the changes that the feedback asks for, and run the repository's checks.
 3. Commit the work.
 4. Answer:

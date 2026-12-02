@@ -19,6 +19,7 @@ fn open() -> HeldRead {
         open: Openness::Open,
         assigned: true,
         was_assigned: true,
+        was_open: true,
     }
 }
 
@@ -66,6 +67,19 @@ fn linewright_never_shown_assigned_is_not_unassigned() {
     };
 
     assert_eq!(stopped(&[on_7_with_8(1)], &read(&[(8, never_shown)])), []);
+}
+
+#[test_log::test]
+fn an_item_closed_before_the_run_took_it_stops_nothing() {
+    let closed_all_along = HeldRead {
+        was_open: false,
+        ..closed()
+    };
+
+    assert_eq!(
+        stopped(&[on_7_with_8(1)], &read(&[(7, closed_all_along)])),
+        []
+    );
 }
 
 #[test_log::test]
