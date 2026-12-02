@@ -447,6 +447,7 @@ pub enum Then {
 pub struct Entry {
     starter: Starter,
     follow: Follow,
+    overlap: Overlap,
 }
 
 impl Entry {
@@ -454,10 +455,24 @@ impl Entry {
         &self.starter
     }
 
+    /// What its event does on an item that a run in flight holds.
+    pub fn overlap(&self) -> Overlap {
+        self.overlap
+    }
+
     /// The entry's actions, which read nothing, and its stage.
     pub fn follow(&self) -> &Follow {
         &self.follow
     }
+}
+
+/// What an entry's event does on an item that a run in flight holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Overlap {
+    /// The event waits while the run works, and cancels the run while it
+    /// waits.
+    #[default]
+    WaitOrCancelWaiting,
 }
 
 /// What starts the runs of an entry of `on`.

@@ -11,6 +11,7 @@ use chrono::TimeZone as _;
 use super::*;
 use crate::domain::Login;
 use crate::pipeline::{Pipeline, check_pipeline};
+use crate::store::events::{Actor, ItemState};
 
 /// A pipeline with every kind of stage: an issue is designed, then
 /// implemented; its pull request's checks are fixed in a loop of two
@@ -165,5 +166,10 @@ fn labeled(item: u64, label: &str, when: Timestamp) -> Event {
         item: Some(Number(item)),
         schedule: None,
         at: when,
+        facts: EventFacts {
+            actor: Some(Actor::of(Login::new("alice"), &Login::new("linewright"))),
+            state: Some(ItemState::Open),
+            ..EventFacts::default()
+        },
     }
 }

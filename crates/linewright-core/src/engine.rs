@@ -14,8 +14,8 @@ use std::num::NonZeroU32;
 
 pub use advance::{Advance, Happened, Kept, Mismatch, Waited, advance, at_restart, waited};
 pub use dispatch::{
-    Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
-    Waits, Why, dispatch, holder,
+    Answered, Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey,
+    Start, Waits, Why, dispatch, first_entry, holder, may_start,
 };
 pub use reason::{ActionError, ChecksLack, FailReason, MergeLack};
 pub use stop::{HeldRead, Openness, stopped};
@@ -24,6 +24,7 @@ pub use wait::{PullObserved, wait_outcome};
 use crate::domain::{Number, Timestamp};
 use crate::pipeline::{Outcome, StageName};
 use crate::runs::RunId;
+use crate::store::events::EventFacts;
 use crate::store::json::EventJson;
 
 /// Something that happened in the store, or a time of a schedule, as a
@@ -38,6 +39,7 @@ pub struct Event {
     /// it is; `None` for an event of the store.
     pub schedule: Option<NonZeroU32>,
     pub at: Timestamp,
+    pub facts: EventFacts,
 }
 
 /// A run, as far as what happens next to it goes.
