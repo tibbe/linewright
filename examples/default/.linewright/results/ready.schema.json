@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The result of readying a pull request",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `ready`: the checks pass, and the pull request is ready for review; `needs-a-person`: the pull request needs a person",
+      "enum": [
+        "ready",
+        "needs-a-person"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

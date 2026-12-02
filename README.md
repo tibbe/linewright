@@ -14,7 +14,7 @@ pull request is ready for you.
 - **Your pipeline.** `.linewright/pipeline.yaml` names the stages, what
   follows each of them and what starts work, with a prompt and a result
   schema for each agent stage. Start from the one in
-  [`examples/pipeline/`](examples/pipeline/), and change it to fit your
+  [`examples/default/`](examples/default/), and change it to fit your
   project.
 - **Agents judge, the pipeline decides, Linewright writes.** An agent ends its
   stage with a result, such as `done` or `gave-up`, and the pipeline says
@@ -43,13 +43,14 @@ Download `lw` from the
 [latest release](https://github.com/tibbe/linewright/releases/latest), or build
 it from source with `cargo install --path crates/linewright`.
 
-Give your repository a pipeline: copy
-[`examples/pipeline/`](examples/pipeline/) to `.linewright/` in it, check it,
-and merge it into the default branch.
+Give your repository a pipeline: copy what
+[`examples/default/`](examples/default/) holds into it, `.linewright/` and the
+skills in `.claude/skills/`. In `.linewright/pipeline.yaml`, put the login of
+Linewright's GitHub account in place of `linewright-bot`. Then check it, and
+merge it into the default branch.
 
 ```sh
-mkdir -p .linewright
-cp -r path/to/linewright/examples/pipeline/. .linewright/
+cp -r path/to/linewright/examples/default/. .
 lw validate
 ```
 
