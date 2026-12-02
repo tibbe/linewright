@@ -616,34 +616,43 @@ impl Compared {
     }
 }
 
-/// What GitHub answers `updatePullRequestBranch` with
-/// (<https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Updated {
-    update_pull_request_branch: UpdatedBranch,
-}
+/// How often [`head_once_moved_from`] reads a pull request's head.
+const UPDATE_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdatedBranch {
-    pull_request: UpdatedHead,
-}
+/// How long [`head_once_moved_from`] waits for a pull request's head to move.
+const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdatedHead {
-    head_ref_oid: String,
-}
-
-impl Updated {
-    fn head(&self) -> git::CommitId {
-        git::CommitId::from(
-            self.update_pull_request_branch
-                .pull_request
-                .head_ref_oid
-                .as_str(),
-        )
+/// The head of pull request `pr` once it is no longer `from`, as `read`
+/// gives it about every [`UPDATE_READ_EVERY`]. GitHub updates a pull
+/// request's branch in the background, and answers the update with the head
+/// before it lands
+/// (<https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch>
+/// answers 202 Accepted; <https://github.com/cli/cli/issues/8953>). Fails
+/// where `read` fails, or where the head is still `from` after
+/// [`UPDATE_WAIT`].
+async fn head_once_moved_from<R, RFut>(
+    pr: Number,
+    from: &git::CommitId,
+    mut read: R,
+) -> Result<git::CommitId>
+where
+    R: FnMut() -> RFut,
+    RFut: Future<Output = Result<git::CommitId>>,
+{
+    let start = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(UPDATE_READ_EVERY).await;
+        let head = read().await?;
+        if head != *from {
+            return Ok(head);
+        }
+        if start.elapsed() >= UPDATE_WAIT {
+            bail!(
+                "GitHub did not move the head of #{} from {from} within {}s",
+                pr.0,
+                UPDATE_WAIT.as_secs()
+            );
+        }
     }
 }
 
@@ -660,7 +669,7 @@ struct PullBranches {
 struct BranchTip {
     #[serde(rename = "ref")]
     name: String,
-    sha: String,
+    sha: git::CommitId,
 }
 
 /// Whether `listed` holds the issue whose id is `id`.
@@ -1476,6 +1485,16 @@ impl GitHub {
             )
             .await?;
         Ok(node.node_id)
+    }
+
+    /// <https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request>
+    async fn pull_branches(&self, pr: Number) -> Result<PullBranches> {
+        self.rest(
+            Method::GET,
+            &self.repo_path(&format!("/pulls/{}", pr.0)),
+            None,
+        )
+        .await
     }
 
     /// The page of runs listed at `url`, read again only when it changed:
@@ -4104,13 +4123,7 @@ impl Store for GitHub {
 
     /// <https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>
     async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<git::CommitId> {
-        let pull: PullBranches = self
-            .rest(
-                Method::GET,
-                &self.repo_path(&format!("/pulls/{}", pr.0)),
-                None,
-            )
-            .await?;
+        let pull = self.pull_branches(pr).await?;
         let compared: Compared = self
             .rest(
                 Method::GET,
@@ -4123,24 +4136,27 @@ impl Store for GitHub {
             )
             .await?;
         if compared.holds_the_base() {
-            return Ok(git::CommitId::from(pull.head.sha.as_str()));
+            return Ok(pull.head.sha);
         }
         let method = match method {
             UpdateMethod::Rebase => "REBASE",
             UpdateMethod::Merge => "MERGE",
         };
-        let updated: Updated = self
-            .graphql(
-                "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
-                  updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method}) {
-                    pullRequest { headRefOid }
-                  }
-                }",
-                json!({"id": pull.node_id, "head": pull.head.sha, "method": method}),
-            )
-            .await?;
-        tracing::debug!(pr = pr.0, branch = pull.head.name, "branch updated");
-        Ok(updated.head())
+        self.graphql_once::<Value>(
+            "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
+              updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method}) {
+                clientMutationId
+              }
+            }",
+            json!({"id": pull.node_id, "head": pull.head.sha, "method": method}),
+        )
+        .await?;
+        let head = head_once_moved_from(pr, &pull.head.sha, || async {
+            Ok(self.pull_branches(pr).await?.head.sha)
+        })
+        .await?;
+        tracing::debug!(pr = pr.0, branch = pull.head.name, %head, "branch updated");
+        Ok(head)
     }
 
     /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
@@ -6511,6 +6527,149 @@ mod retry_tests {
         assert!(linked_already(&sub_issues(), issue_903_id));
         assert!(!linked_already(&sub_issues(), issue_743_id));
         assert!(linked_already(&blocked_by, issue_743_id));
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use axum::http::{Method as HttpMethod, StatusCode as Status, Uri};
+
+    use super::*;
+
+    const BEFORE: &str = "31859654f564891332c6299a483b8e11c0be1484";
+    const AFTER: &str = "4ce0ed0f2a89eadbbce1b9638739bcefbe99cf8d";
+
+    /// What a fake GitHub was sent: the variables of each GraphQL request,
+    /// and how many times it read the pull request.
+    #[derive(Default)]
+    struct Sent {
+        graphql: Vec<Value>,
+        pull_reads: usize,
+    }
+
+    /// A GitHub store on tibbe/linewright, served by a fake GitHub holding
+    /// <https://github.com/tibbe/linewright/pull/1845> as
+    /// `fixtures/pull-1845.json` records it, compared with `main` as
+    /// `compared` (a recorded comparison). After an update it gives the pull
+    /// request's head as [`BEFORE`] for `reads_before_the_move` reads, and as
+    /// [`AFTER`] from then on. It answers `updatePullRequestBranch` as GitHub
+    /// documents it
+    /// (<https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>).
+    async fn serving(
+        compared: &'static str,
+        reads_before_the_move: usize,
+    ) -> (GitHub, Arc<Mutex<Sent>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("serving GitHub: {e}"));
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let sent = Arc::new(Mutex::new(Sent::default()));
+        let app = axum::Router::new().fallback({
+            let sent = sent.clone();
+            move |method: HttpMethod, uri: Uri, body: String| {
+                let sent = sent.clone();
+                async move {
+                    let pull = include_str!("fixtures/pull-1845.json");
+                    let mut sent = sent.lock().unwrap();
+                    match (method, uri.path()) {
+                        (HttpMethod::GET, "/repos/tibbe/linewright/pulls/1845") => {
+                            sent.pull_reads += 1;
+                            let updates = sent.graphql.len();
+                            let after_reads = sent.pull_reads - 1;
+                            if updates > 0 && after_reads > reads_before_the_move {
+                                (Status::OK, pull.replace(BEFORE, AFTER))
+                            } else {
+                                (Status::OK, pull.to_string())
+                            }
+                        }
+                        (HttpMethod::GET, path)
+                            if path
+                                == format!("/repos/tibbe/linewright/compare/main...{BEFORE}") =>
+                        {
+                            (Status::OK, compared.to_string())
+                        }
+                        (HttpMethod::POST, "/graphql") => {
+                            let request: Value = serde_json::from_str(&body).unwrap();
+                            sent.graphql.push(request["variables"].clone());
+                            (
+                                Status::OK,
+                                json!({"data": {"updatePullRequestBranch": {"clientMutationId": null}}})
+                                    .to_string(),
+                            )
+                        }
+                        _ => (Status::NOT_FOUND, "{}".to_string()),
+                    }
+                }
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let github = GitHub {
+            http: reqwest::Client::new(),
+            api: base,
+            token: "token".into(),
+            owner: "tibbe".into(),
+            name: "linewright".into(),
+            viewer: Viewer {
+                login: "tibbe-bot".into(),
+            },
+            repository_id: Arc::default(),
+            sending: Arc::default(),
+            runs_listed: Arc::default(),
+        };
+        (github, sent)
+    }
+
+    #[test_log::test(tokio::test(start_paused = true))]
+    async fn a_branch_behind_gives_the_head_once_github_moves_it() {
+        let (github, sent) = serving(include_str!("fixtures/compare-behind.json"), 2).await;
+
+        let head = github
+            .update_branch(Number(1845), UpdateMethod::Rebase)
+            .await
+            .unwrap();
+
+        assert_eq!(head, git::CommitId::from(AFTER));
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            sent.graphql,
+            [json!({"id": "PR_kwDOU_pihc8AAAABTS-8RQ", "head": BEFORE, "method": "REBASE"})]
+        );
+    }
+
+    #[test_log::test(tokio::test(start_paused = true))]
+    async fn a_branch_behind_whose_head_github_never_moves_fails_at_the_limit() {
+        let (github, _) = serving(include_str!("fixtures/compare-behind.json"), usize::MAX).await;
+        let start = tokio::time::Instant::now();
+
+        let updated = github
+            .update_branch(Number(1845), UpdateMethod::Merge)
+            .await;
+
+        assert_eq!(
+            format!("{:#}", updated.unwrap_err()),
+            format!("GitHub did not move the head of #1845 from {BEFORE} within 60s")
+        );
+        let waited = start.elapsed();
+        assert!(
+            waited >= Duration::from_secs(60) && waited < Duration::from_secs(65),
+            "{waited:?}"
+        );
+    }
+
+    #[test_log::test(tokio::test(start_paused = true))]
+    async fn a_branch_up_to_date_gives_its_head_sending_no_update() {
+        let (github, sent) = serving(include_str!("fixtures/compare-ahead.json"), 0).await;
+
+        let head = github
+            .update_branch(Number(1845), UpdateMethod::Rebase)
+            .await
+            .unwrap();
+
+        assert_eq!(head, git::CommitId::from(BEFORE));
+        assert_eq!(sent.lock().unwrap().graphql, Vec::<Value>::new());
     }
 }
 
