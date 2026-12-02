@@ -6575,12 +6575,25 @@ mod update_tests {
     const BEFORE: &str = "31859654f564891332c6299a483b8e11c0be1484";
     const AFTER: &str = "4ce0ed0f2a89eadbbce1b9638739bcefbe99cf8d";
 
+    /// How far the store's timer sleeps, from where it starts, before it
+    /// fails the test, saying the wait never stops.
+    const HORIZON: Duration = Duration::from_secs(300);
+
+    /// How many reads of the pull request after an update the fake GitHub
+    /// answers before it refuses them, saying the wait never stops: one every
+    /// [`UPDATE_READ_EVERY`] up to [`HORIZON`].
+    const READS_UP_TO_THE_HORIZON: u64 = HORIZON.as_secs() / UPDATE_READ_EVERY.as_secs();
+
     /// What a fake GitHub was sent: the variables of each update of the
-    /// branch, and how many times it read the pull request.
+    /// branch, when by the store's timer it got the first of them, how
+    /// many times it read the pull request, and when by the timer it read it
+    /// after that update.
     #[derive(Default)]
     struct Sent {
         updates: Vec<Value>,
+        updated_at: Option<tokio::time::Instant>,
         pull_reads: usize,
+        pull_reads_after_update: Vec<tokio::time::Instant>,
     }
 
     /// A GitHub store on tibbe/linewright, served by a fake GitHub holding
@@ -6591,10 +6604,14 @@ mod update_tests {
     /// [`AFTER`] from then on. It answers `updatePullRequestBranch` as GitHub
     /// documents it
     /// (<https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>).
+    /// The store waits by the [`timer::Skipping`] it gives too, so only the
+    /// store's own sleeps move the time, never the I/O. Past
+    /// [`READS_UP_TO_THE_HORIZON`] reads after an update, it refuses them.
     async fn serving(
         compared: &'static str,
         reads_before_the_move: usize,
-    ) -> (GitHub, Arc<Mutex<Sent>>) {
+    ) -> (GitHub, Arc<Mutex<Sent>>, Arc<timer::Skipping>) {
+        let timer = Arc::new(timer::Skipping::new(HORIZON));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|e| panic!("serving GitHub: {e}"));
@@ -6602,8 +6619,10 @@ mod update_tests {
         let sent = Arc::new(Mutex::new(Sent::default()));
         let app = axum::Router::new().fallback({
             let sent = sent.clone();
+            let timer = timer.clone();
             move |method: HttpMethod, uri: Uri, body: String| {
                 let sent = sent.clone();
+                let timer = timer.clone();
                 async move {
                     let mut sent = sent.lock().unwrap();
                     match (method, uri.path()) {
@@ -6618,13 +6637,24 @@ mod update_tests {
                             let query = request["query"].as_str().unwrap_or_default();
                             if query.contains("updatePullRequestBranch") {
                                 sent.updates.push(request["variables"].clone());
+                                sent.updated_at.get_or_insert(timer.now());
                                 let answer = json!({"data": {"updatePullRequestBranch": {"clientMutationId": null}}});
                                 return (Status::OK, answer.to_string());
                             }
                             sent.pull_reads += 1;
+                            if sent.updated_at.is_some() {
+                                sent.pull_reads_after_update.push(timer.now());
+                            }
+                            if sent.pull_reads_after_update.len() as u64 > READS_UP_TO_THE_HORIZON {
+                                let refusal = format!(
+                                    "read {} times after the update, more than one every {UPDATE_READ_EVERY:?} up to the horizon of {HORIZON:?}: the wait never stops",
+                                    sent.pull_reads_after_update.len()
+                                );
+                                return (Status::BAD_REQUEST, refusal);
+                            }
                             let after_reads = sent.pull_reads - 1;
                             let pull = include_str!("fixtures/pull-1845.json");
-                            let pull = if !sent.updates.is_empty()
+                            let pull = if sent.updated_at.is_some()
                                 && after_reads > reads_before_the_move
                             {
                                 pull.replace(BEFORE, AFTER)
@@ -6652,15 +6682,15 @@ mod update_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(timer::Tokio),
+            timer: timer.clone(),
             runs_listed: Arc::default(),
         };
-        (github, sent)
+        (github, sent, timer)
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_branch_behind_gives_the_head_once_github_moves_it() {
-        let (github, sent) = serving(include_str!("fixtures/compare-behind.json"), 2).await;
+        let (github, sent, timer) = serving(include_str!("fixtures/compare-behind.json"), 2).await;
 
         let head = github
             .update_branch(Number(1845), UpdateMethod::Rebase)
@@ -6673,12 +6703,24 @@ mod update_tests {
             sent.updates,
             [json!({"id": "PR_kwDOU_pihc8AAAABTS-8RQ", "head": BEFORE, "method": "REBASE"})]
         );
+        let updated_at = sent.updated_at.unwrap();
+        let read_after: Vec<Duration> = sent
+            .pull_reads_after_update
+            .iter()
+            .map(|read_at| *read_at - updated_at)
+            .collect();
+        assert_eq!(
+            read_after,
+            [1, 2, 3].map(Duration::from_secs),
+            "the pull request read after the update"
+        );
+        assert_eq!(timer.now() - updated_at, Duration::from_secs(3));
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_branch_behind_whose_head_github_never_moves_fails_at_the_limit() {
-        let (github, _) = serving(include_str!("fixtures/compare-behind.json"), usize::MAX).await;
-        let start = tokio::time::Instant::now();
+        let (github, sent, timer) =
+            serving(include_str!("fixtures/compare-behind.json"), usize::MAX).await;
 
         let updated = github
             .update_branch(Number(1845), UpdateMethod::Merge)
@@ -6688,16 +6730,22 @@ mod update_tests {
             format!("{:#}", updated.unwrap_err()),
             format!("GitHub did not move the head of #1845 from {BEFORE} within 60s")
         );
-        let waited = start.elapsed();
+        let sent = sent.lock().unwrap();
+        let waited = timer.now() - sent.updated_at.unwrap();
         assert!(
-            waited >= Duration::from_secs(60) && waited < Duration::from_secs(65),
-            "{waited:?}"
+            waited >= Duration::from_secs(60) && waited < Duration::from_secs(61),
+            "gave up {waited:?} after the update"
+        );
+        assert!(
+            (60..=61).contains(&sent.pull_reads_after_update.len()),
+            "read the pull request {} times after the update",
+            sent.pull_reads_after_update.len()
         );
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_branch_up_to_date_gives_its_head_sending_no_update() {
-        let (github, sent) = serving(include_str!("fixtures/compare-ahead.json"), 0).await;
+        let (github, sent, _) = serving(include_str!("fixtures/compare-ahead.json"), 0).await;
 
         let head = github
             .update_branch(Number(1845), UpdateMethod::Rebase)
