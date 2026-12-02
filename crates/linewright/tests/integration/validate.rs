@@ -125,3 +125,14 @@ async fn validate_passes_the_pipeline_to_start_from() {
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
 }
+
+#[test_log::test(tokio::test)]
+async fn validate_passes_linewrights_own_pipeline() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.linewright");
+
+    let ran = lw_in(work_dir.path(), &["validate", own.to_str().unwrap()]).await;
+
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert_eq!(ran.stdout, "");
+}
