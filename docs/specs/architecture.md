@@ -126,8 +126,8 @@ and only Linewright writes to the store.
    there, and puts its attachments in its attachments directory
    ([Attachments](runs.md#attachments)).
 3. The session ends the stage with a result ([Contract](runs.md#contract)).
-4. Linewright checks the result, and does the actions of its outcome through
-   the store ([Actions](pipeline.md#actions)).
+4. Linewright checks the result, and makes the outputs that it asks for
+   through the store ([Outputs](store.md#outputs)).
 
 ## Enforcement
 

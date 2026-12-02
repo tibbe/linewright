@@ -1,22 +1,22 @@
 # Store
 
 Someone who writes a pipeline needs to know what it can be built from: what
-can start a run, what a run can do and what a run can wait for. This area is
-that list. A pipeline's names do not say GitHub. They name things that happen
-where the work lives, such as an issue getting a label, and things to do
-there, such as opening a pull request. Linewright calls that place the store:
+can start a run, what an agent can have written and what a run can wait for.
+This area is that list. A pipeline's names do not say GitHub. They name things
+that happen where the work lives, such as an issue getting a label, and things
+to write there, such as a pull request. Linewright calls that place the store:
 the issues, pull requests, branches and checks of the repository.
 
 For example, a maintainer wants triage to run again when a reporter answers a
-question. They find the event for a new comment on an issue,
-`workitem.commented`, and see that it can be limited to the issues that hold
-a label. They add an entry for it to their pipeline's `on`.
+question. They find the event for a new comment on an issue, `issue_commented`,
+and see that its `labels` filter limits it to the issues that have a label.
+They add an entry for it to their pipeline's `on`.
 
 ## User Stories
 
-1. As a maintainer, I want one list of what can start a run, what a run can
-   write and what it can wait for, so that I know what a pipeline can be built
-   from.
+1. As a maintainer, I want one list of what can start a run, what an agent
+   can have written and what a run can wait for, so that I know what a
+   pipeline can be built from.
 2. As a maintainer, I want to know what an agent is told about the event that
    started its run, so that I can write its prompt.
 3. As an operator, I want a pipeline's names not to say GitHub, so that a
@@ -25,8 +25,7 @@ a label. They add an entry for it to their pipeline's `on`.
 ## Items
 
 An item is an issue or a pull request: what a run is about
-([A run](runs.md#a-run)). In the name of an event, `workitem` means an issue
-and `pr` means a pull request.
+([A run](runs.md#a-run)).
 
 Each of these is a JSON object, and its schema defines it. The schemas are
 Linewright's own, and a repository does not copy them.
@@ -42,22 +41,88 @@ Linewright's own, and a repository does not copy them.
 An event is something that happens in the store and can start a run
 ([What starts a run](pipeline.md#what-starts-a-run)).
 
-| Event | Happens when | Filters | The run's item |
+| Event | Happens when | Filter keys | The run's item |
 | --- | --- | --- | --- |
-| `workitem.labeled` | an issue gets a label, or is opened with one | `labels`: the issue has each of them, and the one given is among them | the issue |
-| `workitem.assigned` | Linewright is assigned to an issue | `labels`: the issue has each of them | the issue |
-| `workitem.commented` | a comment is posted on an issue | `labels`: the issue has each of them | the issue |
-| `pr.merged` | a pull request is merged into the default branch | `paths`: it changed a file that matches one of the globs | the pull request |
-| `pr.feedback` | an account other than Linewright's comments on, or reviews, a pull request that Linewright opened; a review that only approves is not feedback |  | the pull request |
-| `pr.conflict` | a pull request that Linewright opened comes to conflict with the default branch |  | the pull request |
-| `workflow-run.completed` | an attempt of a workflow run completes | `workflows`, `branches`, `conclusions` | none |
+| `issue_created` | an issue is opened | `labels`, `assignees`, `authors`, `keywords`, `states`, `skip_bots` | the issue |
+| `issue_labeled` | an issue gets a label, or is opened with one | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the issue |
+| `issue_assigned` | an account is assigned to an issue | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the issue |
+| `issue_commented` | a comment is posted on an issue | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the issue |
+| `issue_mentioned` | an issue's text or a comment on it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the issue |
+| `issue_closed` | an issue is closed | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the issue |
+| `pull_request_opened` | a pull request is opened | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `keywords`, `states`, `skip_bots` | the pull request |
+| `pull_request_ready` | a draft pull request is marked ready for review | as `pull_request_opened` | the pull request |
+| `pull_request_reopened` | a closed pull request is opened again | as `pull_request_opened` | the pull request |
+| `pull_request_synchronized` | commits are pushed to a pull request's branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states`, `skip_bots` | the pull request |
+| `pull_request_labeled` | a pull request gets a label | as `pull_request_synchronized` | the pull request |
+| `pull_request_closed` | a pull request is closed | as `pull_request_synchronized` | the pull request |
+| `pull_request_merged` | a pull request is merged | as `pull_request_synchronized` | the pull request |
+| `pull_request_enqueued` | a pull request is added to the merge queue | as `pull_request_synchronized` | the pull request |
+| `pull_request_dequeued` | a pull request is removed from the merge queue | as `pull_request_synchronized` | the pull request |
+| `pull_request_conflicted` | a pull request comes to conflict with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | the pull request |
+| `pull_request_assigned` | an account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the pull request |
+| `pull_request_commented` | a comment is posted on a pull request | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
+| `pull_request_mentioned` | a pull request's text or a comment on it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
+| `pull_request_review_requested` | a review of a pull request is asked of an account or a team | `reviewers`, `reviewer_teams`, `authors`, `states`, `skip_bots` | the pull request |
+| `pull_request_review_submitted` | a review is posted on a pull request | `mentioned`, `labels`, `review_states`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
+| `push` | commits are pushed to a branch | `branches`, `paths`, `skip_bots` | none |
+| `check_suite_completed` | a check suite completes | `conclusions`, `branches`, `labels`, `authors`, `skip_bots` | its pull request, where it has one |
+| `workflow_run_completed` | an attempt of a workflow run completes | `conclusions`, `branches`, `workflows`, `labels`, `authors`, `skip_bots` | its pull request, where it has one |
+| `commit_status` | a commit gets a status of success, failure or error | `states`, `contexts`, `skip_bots` | none |
+| `cron_fired` | a time of the entry's schedule comes ([What starts a run](pipeline.md#what-starts-a-run)) | none | none |
 
-- **A closed item.** An event on a closed issue or a closed pull request
-  starts no run. The merge of a pull request is an event of its own,
-  `pr.merged`.
-- **What an event carries.** What started a run is a JSON object: an event,
-  or a time of a schedule.
-  [`store/event.schema.json`](store/event.schema.json) defines each.
+- **A filter.** An entry's `filter` maps filter keys to what each must
+  match. An event fits the entry where every key matches. A key that the
+  filter leaves out matches everything, and so does an empty list or an
+  empty mapping.
+- **A matcher.** A key's value is a list, or a mapping with `in`, `not_in` or
+  both, each a list. A list is short for `in`. `in` matches where one of its
+  values fits, and `not_in` where none of its values fits. No value is in both.
+
+  | Filter key | Its values | Fits |
+  | --- | --- | --- |
+  | `labels` | label names | a label that the item has |
+  | `assignees` | logins | an account that the item is assigned to |
+  | `authors` | logins | the account that opened the item |
+  | `mentioned` | logins, and team slugs as ORG/TEAM | an account or a team that the new text mentions |
+  | `reviewers` | logins | an account that the review is asked of |
+  | `reviewer_teams` | team slugs | a team that the review is asked of |
+  | `keywords` | texts | a text that the new text holds, whatever its case |
+  | `review_states` | `approved`, `changes_requested`, `commented` | the review's state |
+  | `base_branches` | branch names | the branch that the pull request is to merge into |
+  | `branches` | branch names | the branch that was pushed, or the head branch of the check suite or workflow run |
+  | `paths` | globs, from the root of the repository | a file that the pull request or the push changes |
+  | `pr_numbers` | whole numbers | the pull request's number |
+  | `workflows` | workflow names | the workflow run's workflow |
+  | `conclusions` | the conclusions that GitHub gives, such as `success`, `failure` or `cancelled` | the conclusion of the check suite or of the attempt |
+  | `states`, on `commit_status` | `success`, `failure`, `error` | the status, whatever its case |
+  | `states`, on any other event | `open`, `closed` | the item's state after the event |
+  | `contexts` | status names, such as `ci/build` | the status's name, whatever its case |
+
+- **`labels` on a label event.** On `issue_labeled` and
+  `pull_request_labeled`, `in` fits the label that the event adds, and
+  `not_in` fits the labels that the item has.
+- **The new text.** For `keywords` and `mentioned`: the title and body of an
+  item that is opened, the body of a comment, or the body of a review.
+- **`skip_bots`.** One value, not a matcher. `all`, the default, fits no
+  event that a bot or Linewright's own account causes. `self` fits no event
+  that Linewright's own account causes. `none` fits them all.
+- **Linewright's own writes.** A change that Linewright's own account makes
+  is an event like any other, such as a label that an output adds or a pull
+  request that an output merges. An entry's `skip_bots` says whether it
+  starts a run.
+- **The pull request of a check suite or a workflow run.** It has one where
+  the store links exactly one pull request to it.
+  `labels` and `authors` are of that pull request, and match nothing where
+  there is none.
+- **A conflict.** `pull_request_conflicted` happens once for each pair of a
+  head commit of the pull request and a commit of its base branch that
+  conflict.
+- **What an event carries.** What started a run is a JSON object: the
+  event's name and who caused it, with the label for a label event. An event
+  about a commit, a check suite, a workflow run or a schedule also carries
+  what identifies it, such as the commit.
+  [`store/event.schema.json`](store/event.schema.json) defines each. The
+  agent reads the rest from the run's item ([Contract](runs.md#contract)).
 - **Already there.** What is in the store when Linewright first sees a
   repository starts no run. Only what happens after that does. For example,
   an issue that already holds a label starts nothing until it gets the label
@@ -67,90 +132,168 @@ An event is something that happens in the store and can start a run
   before then is no event. For a workflow run, the store still shows only
   the latest attempt of each workflow on each branch.
 - **Told twice.** Something that Linewright is told of twice is one event.
-- **The filters of `workflow-run.completed`.** Each is a list, and fits what is
-  equal to one of its values. A filter that an entry leaves out fits everything.
-
-  | Filter        | Fits                                    | Values |
-  | ------------- | --------------------------------------- | ------ |
-  | `workflows`   | the name of the workflow run's workflow | any    |
-  | `branches`    | the workflow run's branch               | any    |
-  | `conclusions` | the conclusion that GitHub gives the attempt | `success`, `failure`, `cancelled`, `skipped`, `timed_out`, `action_required`, `neutral`, `stale`, `startup_failure` |
-
 - **A workflow run's branch** is the head branch that GitHub gives it. A
   workflow run for a fork's commit has none.
-- **New feedback.** `pr.feedback` carries the feedback that is new. Feedback
-  stays new until a run that was given it ends as done
-  ([Ending](runs.md#ending)). A `pr.feedback` event starts no run if no
-  feedback is new when Linewright handles it.
-- **Linewright's own writes.** A change that Linewright makes, such as a
-  run's comment or the label on the item of a failed run, starts no run, but
-  for a merge: a pull request that a
-  run merges is `pr.merged` like any other. An issue that a run files is a
-  new issue like any other: it is opened with its labels, which is
-  `workitem.labeled` for each of them.
 
-## Operations
+## Outputs
 
-An operation is one thing that Linewright does in the store, as an action of
-a pipeline ([Actions](pipeline.md#actions)).
+An output is a write to the store that an agent asks for in its result. A
+stage's `can` says which outputs its agent may ask for, with the settings of
+each ([Results](pipeline.md#results)). Linewright makes the writes.
 
-The key that an operation reads is defined in
-[`store/operations.schema.json`](store/operations.schema.json), under
-the key's name ([Results](pipeline.md#results)).
-
-| Operation | Reads | Does | Settings |
+| Output | Linewright | The agent gives | May also give |
 | --- | --- | --- | --- |
-| `comment` | `comment` | posts the comment on the run's item | |
-| `workitem.create` | `issues` | files each as an issue, with the labels its entry gives | |
-| `workitem.close` | | closes the run's item | |
-| `workitem.label.add` | | adds labels to the run's item | the labels |
-| `workitem.label.remove` | | removes labels from the run's item | the labels |
-| `workitem.type` | `type` | sets the issue type of the run's item, which is an issue | |
-| `workitem.assign` | `assignees` | assigns them to the run's item | |
-| `branch.push` | | pushes the commits of the run's branch | |
-| `pr.create` | `pull_request` | opens a pull request from the run's branch to the default branch | `draft` |
-| `pr.edit-body` | `pull_request_body` | puts it in place of the pull request's description | |
-| `pr.update-branch` | | has the store bring the pull request's branch up to date with the default branch | |
-| `pr.ready` | | marks the pull request ready for review | |
-| `pr.merge` | | merges the pull request | |
-| `pr.close` | | closes the pull request | |
-| `pr.thread.reply` | `replies` | answers each thread, and resolves it where the reply asks | |
-| `pr.request-review` | | asks for review again from each person whose feedback the run was given, and does nothing where there is none | |
+| `create_issue` | files an issue | `title`, `body` | `labels`, `fields`, `blocked_by`, `temporary_id` |
+| `update_issue` | changes an issue's state, title, body, labels, assignees or milestone | | `status`, `title`, `body`, `operation`, `labels`, `assignees`, `milestone`, `issue_number` |
+| `close_issue` | posts `body` as a comment on an issue, then closes the issue | `body` | `state_reason`, `duplicate_of`, `issue_number` |
+| `link_sub_issue` | makes one issue a sub-issue of another | `parent_issue_number`, `sub_issue_number` | |
+| `add_comment` | posts a comment on an issue or a pull request | `body` | `item_number`, `comment_id` |
+| `hide_comment` | hides a comment | `comment_id` | `reason` |
+| `add_labels` | adds labels to an issue or a pull request | `labels` | `item_number` |
+| `remove_labels` | removes labels from an issue or a pull request | `labels` | `item_number` |
+| `assign_milestone` | puts an issue in a milestone | `issue_number` | `milestone_number`, `milestone_title` |
+| `assign_to_user` | assigns accounts to an issue or a pull request | `issue_number` | `assignees`, `assignee` |
+| `unassign_from_user` | unassigns accounts from an issue or a pull request | | `issue_number`, `assignees`, `assignee` |
+| `set_issue_type` | sets an issue's type, or clears it where `issue_type` is empty | `issue_type` | `issue_number` |
+| `set_issue_status` | sets an issue's status | `status` | `issue_number`, `duplicate_of` |
+| `set_issue_field` | sets one field of an issue | `value` | `field_name`, `field_node_id`, `issue_number` |
+| `create_pull_request` | pushes the run's branch, and opens a pull request from it to the default branch | `title`, `body` | `labels` |
+| `push_to_pull_request_branch` | pushes the run's branch to the pull request's branch | | `pull_request_number` |
+| `update_pull_request` | changes a pull request's title or description, or brings its branch up to date | | `title`, `body`, `operation`, `update_branch`, `pull_request_number` |
+| `mark_pull_request_as_ready_for_review` | marks a draft pull request ready for review, then posts `reason` as a comment on it | `reason` | `pull_request_number` |
+| `close_pull_request` | posts `body` as a comment on a pull request, then closes it without a merge | `body` | `pull_request_number` |
+| `merge_pull_request` | merges a pull request | | `merge_method`, `pull_request_number` |
+| `add_reviewer` | asks accounts or teams for a review of a pull request | | `reviewers`, `team_reviewers`, `pull_request_number` |
+| `create_pull_request_review_comment` | holds a comment on lines of a file for the stage's review | `path`, `line`, `body` | `start_line`, `side`, `pull_request_number` |
+| `submit_pull_request_review` | posts a review, with the comments that the stage holds for it | | `event`, `body`, `pull_request_number` |
+| `reply_to_pull_request_review_comment` | posts a reply to a review comment | `comment_id`, `body` | `pull_request_number` |
+| `resolve_pull_request_review_thread` | resolves a review thread | `thread_id` | |
 
-- **What it works on.** The run's item is an issue or a pull request
-  ([A run](runs.md#a-run)). "The pull request" in the table is the run's
-  pull request.
-- **Already so.** Where the store is already as an operation would make it, the
-  operation does nothing more, and is done: a label that the item already has,
-  or a pull request that is already ready for review. `pr.create` on a branch
-  that has an open pull request takes that pull request as the run's.
-- **A push.** `branch.push` makes the store's branch the same as the run's
-  branch, with any commits that the agent rewrote.
+- **The fields.** [`store/outputs.schema.json`](store/outputs.schema.json)
+  defines the fields of each output, under the output's name.
+- **`output_id` and `depends-on`.** Each output may also give an
+  `output_id`, a name of the agent's choice that is unique in the result,
+  and `depends-on`, the `output_id` of an earlier output or a list of them.
+
+### Settings
+
+In a stage's `can`, each output has settings
+([What an agent can have written](pipeline.md#what-an-agent-can-have-written)).
+Each output takes `max`. The table gives the others.
+
+| Setting | Says | Default | Outputs that take it |
+| --- | --- | --- | --- |
+| `max` | how many of the output the agent may ask for in one result; for `add_reviewer` and `assign_to_user`, how many accounts and teams it may name | 1; 3 for `add_reviewer`; 5 for `hide_comment`, `add_labels`, `remove_labels`, `set_issue_type`, `set_issue_status` and `set_issue_field`; 10 for `close_pull_request` and the three outputs on review comments and threads | all |
+| `target` | which item the output writes to: `triggering`, `"*"` or a number | `triggering` | all but `create_issue` and `create_pull_request` |
+| `required-labels` | labels that the item must all have | none | each output that writes to an item that is there, but for `hide_comment` and `link_sub_issue` |
+| `parent-required-labels`, `parent-title-prefix`, `sub-required-labels`, `sub-title-prefix` | as `required-labels` and `required-title-prefix`, for the parent and for the sub-issue | none | `link_sub_issue` |
+| `allows-comment-ids` | the IDs of the comments that the agent may change, with `comment_id` | none | `add_comment` |
+| `required-title-prefix` | how the item's title must start | none | as `required-labels` |
+| `required-author` | the login of the account that must have opened the pull request | none | `update_pull_request`, `push_to_pull_request_branch` |
+| `allowed`, `blocked` | globs of the names that the agent may give, and of those that it may not; `blocked` wins | any name | `add_labels`, `remove_labels`, `assign_to_user`, `unassign_from_user`; `allowed` alone on `set_issue_type` and `set_issue_status` |
+| `max-labels` | how many labels one `add_labels` may give | 10 | `add_labels` |
+| `create-if-missing` | whether a label that the repository lacks is created | `false` | `add_labels` |
+| `title-prefix` | a text put before the title | none | `create_issue`, `create_pull_request` |
+| `labels` | labels that the new item gets, beside those the agent gives | none | `create_issue`, `create_pull_request` |
+| `assignees` | accounts that the new issue is assigned to | none | `create_issue` |
+| `allowed-labels` | the labels that the agent may give | any | `create_issue` |
+| `title`, `body`, `status` | whether the agent may change that field | `update_issue`: `false`; `update_pull_request`: `true`, and it has no `status` | `update_issue`, `update_pull_request` |
+| `operation` | the `operation` where the agent gives none | `update_issue`: `append`; `update_pull_request`: `replace` | `update_issue`, `update_pull_request` |
+| `update-branch` | whether the branch is brought up to date with its base before the other changes | `false` | `update_pull_request` |
+| `allow-body` | whether the agent's `body` is posted as a comment | `true` | `close_issue`, `close_pull_request` |
+| `comment` | the comment where the agent gives no `body` | none | `close_pull_request` |
+| `state-reason` | the `state_reason` where the agent gives none | `completed` | `close_issue` |
+| `allow-close`, `allow-reopen` | whether a status may close an open issue, or open a closed one | `false` | `set_issue_status` |
+| `allowed-fields` | the fields that the agent may set | any | `set_issue_field` |
+| `allowed-reasons` | the reasons that the agent may give | any | `hide_comment` |
+| `draft` | whether the pull request is opened as a draft | `true` | `create_pull_request` |
+| `reviewers` | accounts asked for a review of the new pull request | none | `create_pull_request` |
+| `auto-close-issue` | whether the description ends with "Fixes #N", where the run's item is the issue #N | `true` | `create_pull_request` |
+| `if-no-changes` | what happens where there is nothing to push: `warn`, `error` or `ignore` | `warn` | `create_pull_request`, `push_to_pull_request_branch` |
+| `allowed-base-branches` | globs of the branches that a pull request may merge into; the output needs it | none | `merge_pull_request` |
+| `allowed-branches` | globs of the branches that a pull request may merge from | any | `merge_pull_request` |
+| `required-checks` | names of checks that must have succeeded on the pull request's head, beside those that the branch's rules require | none | `merge_pull_request` |
+| `required-approvers` | logins of which one must have approved the pull request's head | none | `merge_pull_request` |
+| `allowed-reviewers`, `allowed-team-reviewers` | the accounts and the teams that the agent may ask | any | `add_reviewer` |
+| `side` | the side of the diff where the agent gives none: `LEFT` or `RIGHT` | `RIGHT` | `create_pull_request_review_comment` |
+| `allowed-events` | the `event`s that the agent may give | all | `submit_pull_request_review` |
+
+- **`target`.** With `triggering`, the output writes to the run's item, or
+  to the run's pull request for an output on a pull request. With a number,
+  it writes to that item. In both cases, Linewright does not use a number
+  that the agent gives. With `"*"`, the agent gives the item's number.
+- **`comment_id` of `add_comment`.** With it, the output puts `body` in place
+  of that comment's text. Linewright takes it only where `target` is `"*"`
+  and `allows-comment-ids` has the ID.
+- **`required-labels`, `required-title-prefix` and `required-author`.**
+  Linewright skips an output whose item does not fit them. A skipped output
+  has not failed.
+- **`if-no-changes`.** What happens where the run's branch has nothing to
+  push. `warn` makes no write, and the output is done. `error` fails the
+  output. `ignore` is as `warn`, with no warning in the run's record.
+
+### How Linewright makes the writes
+
+After a stage ends, Linewright makes the outputs of its result, one after
+another, in the order of the list.
+
+- **Each output whole.** An output is written whole, or not at all, but for
+  the links of a new issue: where Linewright files the issue and cannot then
+  mark it as blocked, the issue stays, and the run's record has a warning.
+- **A failure stops no other output.** Where an output fails, Linewright
+  goes on with the next. The run fails after its outputs are done
+  ([Ending](runs.md#ending)).
+- **`depends-on`.** Linewright tries an output only after each output that
+  its `depends-on` names has succeeded. Where one of them failed or was
+  skipped, the output fails without a try, and so does each output that
+  depends on it.
+- **`temporary_id`.** A `create_issue` can have a `temporary_id`: `lw_` and 3 to
+  8 letters or digits, unique in the result. It stands for the new issue: in
+  `blocked_by`, in `sub_issue_number`, in the number field of an output whose
+  `target` is `"*"`, but for `assign_to_user`, and as `#ID` in a body, which
+  Linewright writes as the issue's number. An output that names a `temporary_id`
+  waits until that issue is filed, and fails where it is not filed.
+- **An open pull request.** `create_pull_request` on a branch that has an
+  open pull request takes that pull request as the run's.
+- **A push.** `create_pull_request` and `push_to_pull_request_branch` make
+  the store's branch the same as the run's branch, with any commits that the
+  agent rewrote.
 - **Commits that someone else pushed.** A push does not remove a commit that
   someone else pushed to the branch after the run last pushed it or took it.
   The store refuses such a push, and the result goes back to the session
   ([Contract](runs.md#contract)).
-- **The merge method.** `pr.merge` merges with the `merge-method` setting
-  ([Configuration](operation.md#configuration)). By default that is the
-  first of merge, rebase and squash that the repository allows, and merge
-  only where the repository does not require linear history.
-- **How a branch is brought up to date.** `pr.update-branch` rebases the
-  branch onto the default branch where the merge method is merge or rebase,
-  so that the branch holds no merge commit. It merges the default branch
-  into the branch where the merge method is squash, so that reviewed
-  commits stay as they are. The store does it, so the run needs no clone for
-  it. The run goes on from the branch as the store left it.
-- **A type.** `workitem.type` sets one of the repository's issue types
-  ([The repository's properties](repository.md#the-repositorys-properties)).
-  A `type` that the repository does not have goes back to the session
-  ([Contract](runs.md#contract)).
-- **An issue's `parent`.** `item` stands for the run's item, and an `id` for
-  an earlier issue of the same list. Linewright makes the issue a sub-issue
-  of its parent. Where the run's item is not an issue, `item` goes back to
-  the session.
-- **An issue's `blocked_by`.** Each `id` stands for another issue of the
-  same list. Linewright marks the issue as blocked by each of them
+- **A merge.** `merge_pull_request` merges only a pull request that is not a
+  draft, has no conflict, has no review that asks for changes, has no
+  unresolved review thread, and fits the output's settings. Where it does
+  not, Linewright skips the merge and records why. The merge is of the head
+  commit that Linewright checked. A pull request that is already merged is
+  done.
+- **The merge method.** The agent gives it in `merge_method`: `merge`,
+  `squash` or `rebase`. Left out, `merge`. The output fails where the
+  repository does not allow the method.
+- **How a branch is brought up to date.** `update_pull_request` does it
+  where the agent gives `update_branch` as `true`, or the `update-branch`
+  setting is `true`. The store merges the base branch into the pull
+  request's branch. The run needs no clone for it, and goes on
+  from the branch as the store left it.
+- **The comments of a review.** Linewright posts the comments that
+  `create_pull_request_review_comment` holds with the stage's
+  `submit_pull_request_review`, wherever it is in the list. Where the result
+  has no `submit_pull_request_review`, Linewright posts them, after the other
+  outputs, as a review whose `event` is `COMMENT`. `event` is `COMMENT`
+  where the agent gives none, and a review that asks for changes needs a
+  `body`.
+- **A hidden comment.** The `reason` is `SPAM` where the agent gives none.
+  Linewright skips a `hide_comment` whose reason `allowed-reasons` lacks.
+- **A label that the repository does not have.** An output that gives one
+  fails. With `create-if-missing`, `add_labels` creates the label first.
+- **A type.** An `issue_type` that the repository does not have goes back to
+  the session ([Contract](runs.md#contract)).
+- **An issue's `blocked_by`.** Linewright marks the new issue as blocked by
+  each issue of its `blocked_by`
   ([What starts a run](pipeline.md#what-starts-a-run)).
+- **A sub-issue.** With `target` `triggering`, `link_sub_issue` makes the
+  issue a sub-issue of the run's item.
 
 ## What a run can wait for
 
@@ -176,12 +319,20 @@ GitHub is the one store. This is what the words of this area mean there.
 | Word | In GitHub |
 | --- | --- |
 | a check | a check run or a commit status on the head commit of the pull request |
-| the store allows the merge | GitHub reports that the pull request can be merged by the merge method, under the rules of the default branch |
+| the store allows the merge | GitHub reports that the pull request can be merged, under the rules of its base branch |
 | one issue blocks another | GitHub's issue dependencies |
 | a sub-issue | GitHub's sub-issues |
 | an issue's type | GitHub's issue types |
+| a review | a pull request review |
+| a review comment | a comment of a pull request review, on lines of a file |
 | a thread | a review thread of the pull request |
-| the store brings a pull request's branch up to date | GitHub updates the pull request's branch, by rebase or by merge |
+| a conflict | GitHub reports that the pull request cannot be merged because of conflicts with its base branch |
+| the store brings a pull request's branch up to date | GitHub updates the pull request's branch, by a merge of its base branch |
+| a bot | an account whose type GitHub gives as Bot |
+| an issue's status, and a field of an issue | GitHub's issue statuses and issue fields |
+| a milestone | GitHub's milestones |
+| the merge queue | GitHub's merge queue |
+| a check suite, a commit status | GitHub's check suites and commit statuses |
 
 ## How Linewright sees the store
 

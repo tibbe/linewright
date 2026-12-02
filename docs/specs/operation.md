@@ -243,7 +243,6 @@ repository's value is a setting apart from the operator's
 | `result-retries`                             | 1                                           |
 | `scorer` (the session settings of a scorer, [Session settings](#session-settings)) | none: the whole pipeline's |
 | `ci-grace` ([What a run can wait for](store.md#what-a-run-can-wait-for)) | 2m |
-| `merge-method` (`merge`, `squash`, `rebase`) | from the repository's settings              |
 | `require-label`                              | none: every issue and pull request          |
 | `log-format` (`text`, `json`)                | `text` on a terminal, `json` otherwise      |
 

@@ -191,7 +191,7 @@ the whole pipeline. Linewright reads from the task and writes to the trial's
 output, in place of GitHub.
 
 - **A trial of a stage** runs that stage, and ends with the stage's result
-  and the actions of its outcome. Where the task holds a session, the stage
+  and the outputs of its result. Where the task holds a session, the stage
   goes on in a copy of it.
 - **A trial of the whole pipeline** starts where the pipeline's `on` sends
   the task's event ([What starts a run](pipeline.md#what-starts-a-run)). It

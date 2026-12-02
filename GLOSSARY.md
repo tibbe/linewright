@@ -112,15 +112,13 @@ One pass through the stages of a loop.
 _Avoid_: cycle, attempt
 
 **Result**:
-What a session ends a stage with: what the agent concluded, and what is to
-be written to the store.
+What a session ends a stage with: what the agent concluded, and the outputs
+that it asks for.
 
-**Operation**:
-One of the things that Linewright can do in the store, such as opening a
-pull request.
-
-**Action**:
-An operation that a pipeline has Linewright do after a stage.
+**Output**:
+A write to the store that an agent asks for in its result, from a fixed set,
+such as opening a pull request. Linewright makes it.
+_Avoid_: action, operation, safe output
 
 **Event**:
 Something that happens in the store and can start a run, such as an issue
@@ -177,7 +175,7 @@ failed for a run. A run that has not ended has an outcome too.
 _Avoid_: status, state, exit
 
 **Feedback**:
-A comment or review on a pull request Linewright opened, from anyone else.
+A review on a pull request, or a comment on it outside a review.
 _Avoid_: review comments, change requests
 
 **Merge method**:
