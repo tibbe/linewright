@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The result of landing a pull request",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `merged`: the pull request is merged; `updated`: its branch is brought up to date, and the checks run again; `needs-a-person`: the pull request needs a person",
+      "enum": [
+        "merged",
+        "updated",
+        "needs-a-person"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

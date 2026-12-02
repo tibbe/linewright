@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The result of the design of a merged spec change",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `cut`: the work is filed as issues; `nothing-to-build`: the change needs no code; `blocked`: a spec gap that only a maintainer can answer blocks the work; `gave-up`: the work cannot be done",
+      "enum": [
+        "cut",
+        "nothing-to-build",
+        "blocked",
+        "gave-up"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "An implement session's result",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `done`: the issue is built; `blocked`: a spec gap that only a maintainer can answer blocks the work; `gave-up`: the work cannot be done",
+      "enum": [
+        "done",
+        "blocked",
+        "gave-up"
+      ]
+    },
+    "declined_findings": {
+      "description": "The review findings it did not apply, each with the reason, per the `implement` skill. Left out, none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

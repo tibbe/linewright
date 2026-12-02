@@ -11,4 +11,5 @@ reflow = true
 [per-file-ignores]
 "crates/linewright-core/prompts/**" = ["MD013"]
 "docs/specs/prompts/**" = ["MD013"]
+".linewright/prompts/**" = ["MD013"]
 "examples/pipeline/prompts/**" = ["MD013"]

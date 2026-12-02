@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A design session's result",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "description": "What the stage concluded: `designed`: the issue is built as it is; `cut`: the work is cut into tickets; `nothing-to-build`: the issue needs no change; `blocked`: a spec gap that only a maintainer can answer blocks the work; `gave-up`: the work cannot be done",
+      "enum": [
+        "designed",
+        "cut",
+        "nothing-to-build",
+        "blocked",
+        "gave-up"
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}
