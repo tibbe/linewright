@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::future::BoxFuture;
-use linewright_core::clock::SystemClock;
+use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::label::Label;
 use linewright_core::domain::{
     CheckState, IssueCloseReason, Login, MergeMethod, MergeMethods, Number, PullState, Repo,
@@ -39,6 +39,9 @@ const GITHUB_SKEW: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
 /// (<https://docs.github.com/en/rest/using-the-rest-api/timezones-and-the-rest-api>),
 /// to the whole second.
 const GITHUB_RESOLUTION: Duration = Duration::from_secs(1);
+
+/// How finely the local store stamps a write: to the nanosecond.
+const LOCAL_RESOLUTION: chrono::TimeDelta = chrono::TimeDelta::nanoseconds(1);
 
 /// How long GitHub Actions may take to run a check a contract fails, from
 /// the push that adds its workflow until it completes.
@@ -91,8 +94,12 @@ pub struct Sandbox {
 /// and no other.
 #[derive(Clone)]
 enum Side {
-    /// The local store, as its own type.
-    Local(Arc<LocalStore>),
+    /// The local store, as its own type, with the clock it stamps writes
+    /// with.
+    Local {
+        store: Arc<LocalStore>,
+        clock: Arc<dyn Clock>,
+    },
     /// The GitHub store, with the token it was reached with.
     GitHub { github: GitHub, token: String },
 }
@@ -100,7 +107,7 @@ enum Side {
 impl Side {
     fn store(&self) -> &dyn Store {
         match self {
-            Side::Local(local) => &**local,
+            Side::Local { store, .. } => &**store,
             Side::GitHub { github, .. } => github,
         }
     }
@@ -152,6 +159,7 @@ impl Sandbox {
     pub async fn local() -> Result<Sandbox> {
         let scratch = tempfile::tempdir()?;
         let repo: Repo = LOCAL_REPO.parse()?;
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let store = LocalStore::create(
             &scratch.path().join("store"),
             Seed {
@@ -163,7 +171,7 @@ impl Sandbox {
                 requires_up_to_date: false,
                 allowed_merge_methods: MergeMethods::all(),
             },
-            Arc::new(SystemClock),
+            clock.clone(),
         )
         .await?;
         store
@@ -175,7 +183,10 @@ impl Sandbox {
             )
             .await?;
         Ok(Sandbox::new(
-            Side::Local(Arc::new(store)),
+            Side::Local {
+                store: Arc::new(store),
+                clock,
+            },
             repo,
             Duration::ZERO,
             scratch,
@@ -278,10 +289,14 @@ impl Sandbox {
     /// on GitHub, which stamps in whole seconds and asks for a second between
     /// writes
     /// (<https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#pause-between-mutative-requests>),
-    /// and not at all on the local store.
+    /// and on the local store until its clock reads later than it did when
+    /// this was called.
     pub async fn tick(&self) {
         match &self.side {
-            Side::Local(_) => {}
+            Side::Local { clock, .. } => {
+                let start = clock.now();
+                clock.sleep_until(start + LOCAL_RESOLUTION).await;
+            }
             Side::GitHub { .. } => tokio::time::sleep(GITHUB_RESOLUTION).await,
         }
     }
@@ -298,7 +313,7 @@ impl Sandbox {
         after: Timestamp,
     ) -> Result<()> {
         let slack = match &self.side {
-            Side::Local(_) => chrono::TimeDelta::zero(),
+            Side::Local { .. } => chrono::TimeDelta::zero(),
             Side::GitHub { .. } => {
                 chrono::TimeDelta::from_std(GITHUB_RESOLUTION).expect("a second is in range")
                     + GITHUB_SKEW
@@ -470,8 +485,8 @@ impl Sandbox {
     /// the thread's id as #`pr`'s threads list it.
     pub async fn start_thread(&self, pr: Number, path: &str, body: &str) -> Result<String> {
         match &self.side {
-            Side::Local(local) => {
-                local
+            Side::Local { store, .. } => {
+                store
                     .review_as(
                         LOCAL_LINEWRIGHT,
                         pr,
@@ -540,8 +555,8 @@ impl Sandbox {
         self.push(&clone, branch, PushMode::Lease { expected })
             .await?;
         match &self.side {
-            Side::Local(local) => {
-                local
+            Side::Local { store, .. } => {
+                store
                     .set_checks(
                         opened.pr,
                         vec![CheckRecord {
@@ -561,7 +576,7 @@ impl Sandbox {
     /// and any on the local store.
     pub fn reading_token(&self) -> String {
         match &self.side {
-            Side::Local(_) => LOCAL_READER.into(),
+            Side::Local { .. } => LOCAL_READER.into(),
             Side::GitHub { token, .. } => token.clone(),
         }
     }
@@ -574,8 +589,8 @@ impl Sandbox {
         // (<https://github.blog/engineering/platform-security/behind-githubs-new-authentication-token-formats/>):
         // here 32 of a fresh UUID's, padded with zeros.
         let token = format!("ghp_0000{}", uuid::Uuid::new_v4().simple());
-        if let Side::Local(local) = &self.side {
-            local.refuse_reads_by(&token);
+        if let Side::Local { store, .. } = &self.side {
+            store.refuse_reads_by(&token);
         }
         token
     }
@@ -601,7 +616,7 @@ impl Sandbox {
     pub async fn new_milestone(&self, what: &str) -> Result<(Number, String)> {
         let title = self.unique(what);
         let number = match &self.side {
-            Side::Local(local) => local.create_milestone(&title),
+            Side::Local { store, .. } => store.create_milestone(&title),
             // <https://docs.github.com/en/rest/issues/milestones#create-a-milestone>
             Side::GitHub { github, .. } => {
                 let made = github
@@ -744,7 +759,7 @@ impl Made {
                 Thing::Branch(branch) => store.delete_branch(&branch).await?,
                 // <https://docs.github.com/en/rest/issues/milestones#delete-a-milestone>
                 Thing::Milestone(number) => match &self.side {
-                    Side::Local(_) => {}
+                    Side::Local { .. } => {}
                     Side::GitHub { github, .. } => {
                         github
                             .repo_request(
