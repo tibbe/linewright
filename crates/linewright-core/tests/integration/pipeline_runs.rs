@@ -1103,6 +1103,24 @@ async fn an_item_that_changed_and_was_not_read_again_before_a_stop_is_read_after
     assert_eq!(view.work.items[&Number(2)].labels(), ["later"]);
 }
 
+/// The board reads the items of one wave at once, not one after another.
+#[test_log::test(tokio::test)]
+async fn the_board_reads_the_items_of_a_wave_at_once() {
+    let (mut world, issue) = with_the_board_read().await;
+    let [pull] = world.store.pulls()[..] else {
+        panic!("one pull request: {:?}", world.store.pulls());
+    };
+    world.clock.advance(TimeDelta::minutes(1));
+    for n in [issue, Number(2), Number(3), pull] {
+        world.store.comment_as("bob", n, "Any news?").unwrap();
+    }
+    world.store.take_most_any_items_in_flight();
+
+    world.poll().await;
+
+    assert_eq!(world.store.take_most_any_items_in_flight(), 4);
+}
+
 /// What `git push` reports when GitHub refuses the token write access.
 const PUSH_DENIED: &str =
     "remote: Permission to tibbe/linewright.git denied to linewright.\nfatal: unable to access\n";

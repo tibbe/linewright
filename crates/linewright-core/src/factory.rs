@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use futures_util::future::join_all;
 use tracing::{error, info, warn};
 
 use crate::api::{FailedRunAct, Publish, Served};
@@ -736,32 +737,35 @@ impl Factory {
 
     /// Reads again what the board shows of the items of Linewright's work,
     /// of the parent issues and of the pull requests that close them, as
-    /// [`BoardItems::to_read`] and [`board::read_with`] choose, and keeps
-    /// what it read. An item that does not read is
+    /// [`BoardItems::to_read`] and [`board::read_with`] choose, each wave of
+    /// them at once, and keeps what it read. An item that does not read is
     /// logged and kept as last read, to be read again at the next poll.
     /// Fails where what it read cannot be kept.
     async fn read_board_items(&mut self) -> Result<()> {
         let recorded = self.pipeline.runs.read().await?;
         let work = board::work_items(&recorded, &self.waiting());
         let mut board_items = self.board_items.clone();
-        let mut to_read = board_items.to_read(&work);
+        let mut wave = board_items.to_read(&work);
         let mut read: BTreeSet<Number> = BTreeSet::new();
-        while let Some(n) = to_read.pop() {
-            if !read.insert(n) {
-                continue;
-            }
-            match self.store.any_item(n).await {
-                Ok(None) => board_items.read(n, None),
-                Ok(Some(item)) => {
-                    let item = ItemSeen::of(&item);
-                    to_read.extend(board::read_with(&item));
-                    board_items.read(n, Some(item));
+        while !wave.is_empty() {
+            read.extend(wave.iter().copied());
+            let reads = join_all(wave.iter().map(|n| self.store.any_item(*n))).await;
+            let mut read_with: BTreeSet<Number> = BTreeSet::new();
+            for (n, item) in wave.into_iter().zip(reads) {
+                match item {
+                    Ok(None) => board_items.read(n, None),
+                    Ok(Some(item)) => {
+                        let item = ItemSeen::of(&item);
+                        read_with.extend(board::read_with(&item));
+                        board_items.read(n, Some(item));
+                    }
+                    Err(error) => {
+                        warn!(item = %n, error = format!("{error:#}"), "reading an item for the board");
+                        board_items.failed(n);
+                    }
                 }
-                Err(error) => {
-                    warn!(item = %n, error = format!("{error:#}"), "reading an item for the board");
-                    board_items.failed(n);
-                }
             }
+            wave = read_with.difference(&read).copied().collect();
         }
         self.keep_board_items(board_items).await
     }

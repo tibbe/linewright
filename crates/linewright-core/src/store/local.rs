@@ -85,6 +85,11 @@ struct State {
     any_items_unreadable: Option<String>,
     /// The items that [`Store::any_item`] read, in the order of the reads.
     any_items_read: Vec<Number>,
+    /// The reads of [`Store::any_item`] in flight.
+    any_items_in_flight: usize,
+    /// The most reads of [`Store::any_item`] that were in flight at once
+    /// since [`LocalStore::take_most_any_items_in_flight`] last took it.
+    most_any_items_in_flight: usize,
     /// Fails [`Store::record_items`].
     unrecordable: Option<String>,
     /// Fails the listing of each directory it holds, with its reason.
@@ -443,6 +448,8 @@ impl LocalStore {
                 items_unreadable: None,
                 any_items_unreadable: None,
                 any_items_read: vec![],
+                any_items_in_flight: 0,
+                most_any_items_in_flight: 0,
                 unrecordable: None,
                 unlistable: BTreeMap::new(),
                 before_recording: None,
@@ -1173,6 +1180,13 @@ impl LocalStore {
     /// order of the reads.
     pub fn any_items_read(&self) -> Vec<Number> {
         self.state().any_items_read.clone()
+    }
+
+    /// The most reads of an item whatever its kind ([`Store::any_item`])
+    /// that were in flight at once since it was last taken, and counts
+    /// afresh from here.
+    pub fn take_most_any_items_in_flight(&self) -> usize {
+        std::mem::take(&mut self.state().most_any_items_in_flight)
     }
 
     /// Fails each read of items as GitHub's REST API gives them.
@@ -2991,6 +3005,7 @@ impl Store for LocalStore {
 
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
         self.state().any_items_read.push(number);
+        let _in_flight = ItemInFlight::begin(self).await;
         if let Some(reason) = &self.state().any_items_unreadable {
             bail!("{reason}");
         }
@@ -3992,6 +4007,33 @@ impl Store for LocalStore {
             .iter()
             .map(|&number| state.recorded_item(number))
             .collect()
+    }
+}
+
+/// A read of [`Store::any_item`] in flight, until it is dropped.
+struct ItemInFlight<'a> {
+    store: &'a LocalStore,
+}
+
+impl ItemInFlight<'_> {
+    /// Begins a read, and yields once, as a read over the network waits for
+    /// its answer, so that reads made at once are in flight together.
+    async fn begin(store: &LocalStore) -> ItemInFlight<'_> {
+        {
+            let mut state = store.state();
+            state.any_items_in_flight += 1;
+            state.most_any_items_in_flight = state
+                .most_any_items_in_flight
+                .max(state.any_items_in_flight);
+        }
+        tokio::task::yield_now().await;
+        ItemInFlight { store }
+    }
+}
+
+impl Drop for ItemInFlight<'_> {
+    fn drop(&mut self) {
+        self.store.state().any_items_in_flight -= 1;
     }
 }
 
