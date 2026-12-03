@@ -1812,7 +1812,8 @@ impl Pipelines {
     }
 
     /// Discards each failed run not yet discarded whose item `items`, read
-    /// now, show closed, but for a run whose own writes closed it.
+    /// now, show closed since the run started, but for a run whose own
+    /// writes closed it.
     async fn discard_closed(&mut self, items: &[ItemRead]) -> Result<()> {
         for item in items.iter().filter(|item| !item.is_open()) {
             let (runs, _) = self
@@ -1831,6 +1832,7 @@ impl Pipelines {
                             ..
                         }
                     )
+                    && run.closing(item.number(), item.openness()) == Closing::SinceStart
             });
             for run in failed {
                 if self.closed_by(run.id, item.number()).await? {

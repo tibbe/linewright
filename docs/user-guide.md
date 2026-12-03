@@ -90,7 +90,7 @@ the session's log where there is one, and labels the item `ready-for-human`.
      depended on them.
    - **Discard it,** with "Discard" on its Run screen, or `lw discard ID`.
      Linewright removes its clone and its unpushed work, and it can no longer
-     be resumed. Closing its item discards it too.
+     be resumed. Closing its item after the run started discards it too.
    - **Start over:** start a new run on the item, such as by labeling it again.
      While the new run holds the item, the failed one cannot be resumed.
 

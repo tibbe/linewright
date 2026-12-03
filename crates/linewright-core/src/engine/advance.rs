@@ -31,7 +31,8 @@ pub enum Happened {
     Failed(FailReason),
     /// A person stopped it.
     Stopped,
-    /// A person discarded the failed run, or closed its item.
+    /// A person discarded the failed run, or closed its item after it
+    /// started.
     Discarded,
     /// A person resumed it.
     Resumed,
