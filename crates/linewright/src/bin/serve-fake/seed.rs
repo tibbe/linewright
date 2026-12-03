@@ -1559,6 +1559,86 @@ pub async fn gone_on_run(work_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The working run whose first session works: after [`GONE_ON_RUN`].
+const FIRST_SESSION_RUN: i64 = GONE_ON_RUN + 1;
+
+/// Records in the database of `work_dir` the run [`FIRST_SESSION_RUN`],
+/// with no item, working at `sketch`, its first stage, in its first
+/// session, which is in the record as it works: its clone was made, and
+/// its call of `cargo test` is running. Nothing the record keeps says what
+/// started it, so a start leaves it in flight as it is.
+///
+/// # Errors
+///
+/// When the database or the session's record cannot be written.
+pub async fn first_session_run(work_dir: &Path) -> Result<()> {
+    use linewright_core::transcript::{
+        BRIEF, StartedBy, clone_ended, clone_started, record_prompt_stage, turn_marker,
+    };
+    let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
+    let event = |timestamp: &str, mut event: Value| {
+        event["timestamp"] = json!(timestamp);
+        event.to_string()
+    };
+    let dir = "sessions/first-session/20260302T080000Z-sketch";
+    let working = [
+        clone_started(at("2026-03-02T08:00:01Z")?),
+        clone_ended(at("2026-03-02T08:00:05Z")?, 4.0, None),
+        turn_marker(at("2026-03-02T08:00:10Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T08:00:14Z",
+            said("I'll see whether the tests pass before I sketch."),
+        ),
+        event(
+            "2026-03-02T08:00:16Z",
+            called("f1", "Bash", &json!({"command": "cargo test"})),
+        ),
+    ];
+    write_files(
+        work_dir,
+        [
+            (
+                format!("{dir}/output.jsonl"),
+                working.map(|line| line + "\n").concat(),
+            ),
+            (
+                format!("{dir}/{BRIEF}"),
+                "Sketch how to build the change.\n".to_string(),
+            ),
+        ],
+    )?;
+    record_prompt_stage(&work_dir.join(dir), BRIEF, "sketch")?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::query(
+        "INSERT INTO runs (id, started_at, item, outcome, discarded) VALUES (?, ?, NULL, 'working', 0)",
+    )
+    .bind(FIRST_SESSION_RUN)
+    .bind("2026-03-02T08:00:00Z")
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO sessions (run, seq, dir, ran, worker, goes_on) VALUES (?, 0, ?, ?, ?, 0)",
+    )
+    .bind(FIRST_SESSION_RUN)
+    .bind(dir)
+    .bind(walked_ran().to_string())
+    .bind("sketcher")
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, session)
+         VALUES (?, 1, 'sketch', 1, 0, '2026-03-02T08:00:00Z', 0)",
+    )
+    .bind(FIRST_SESSION_RUN)
+    .execute(&pool)
+    .await?;
+    pool.close().await;
+    Ok(())
+}
+
 /// The runs of the seed's pipeline that walked its stages before the clock
 /// starts: one that failed at `split` once its result went back, on the
 /// tracking issue #4, one that waits for checks on #8, and one cancelled at
