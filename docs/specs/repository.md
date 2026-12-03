@@ -110,7 +110,7 @@ itself, whatever the pipeline.
 
 ## Assignment
 
-Linewright assigns itself to an item for as long as a run holds it
+Linewright assigns itself to an item for as long as a run on it is in flight
 ([One run at a time](runs.md#one-run-at-a-time)), beside any other assignee,
 so that people see in GitHub that it is working on the item.
 

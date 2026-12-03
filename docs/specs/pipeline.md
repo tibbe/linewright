@@ -203,7 +203,7 @@ on:
   the entry.
 - **`then`.** The stage that the run starts at. Every entry has one.
 - **`overlap`.** What the entry does where the run that it would start
-  finds its item held by a run in flight
+  finds its item held by a run
   ([One run at a time](runs.md#one-run-at-a-time)): `queue`, the default,
   `skip` or `cancel`.
 - **The first that fits.** For each thing that happens, Linewright takes the

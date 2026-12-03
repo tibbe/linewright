@@ -71,18 +71,25 @@ when no stage follows.
 
 ## One run at a time
 
-An issue or a pull request has at most one run in flight.
+An issue or a pull request has at most one run that works on it, and a pull
+request has at most one run that waits on it.
 
-- **What a run holds.** A run holds its item and its pull request, from its
-  start to its end. For example, a run that started on issue #43 and opened
-  pull request #50 holds both.
+- **What a run holds.** A run holds its item and its pull request while it
+  works, from its start to its end. At a wait, it holds neither, so an event on
+  either starts its run as on an item that no run holds. For example, a run
+  that started on issue #43 and opened pull request #50 holds both until it
+  comes to a wait.
+- **A later wait.** When a run comes to a wait on a pull request on which
+  another run waits, Linewright cancels the other run.
+- **A wait that ends while another run holds the item.** The run goes on once
+  that run ends, ahead of the events that wait for that run.
 - **An event on an item that a run holds.** Where an entry of `on` would start a
-  run on an item that a run in flight holds, the entry's `overlap` says what
-  happens ([What starts a run](pipeline.md#what-starts-a-run)):
+  run on an item that a run holds, the entry's `overlap` says what happens
+  ([What starts a run](pipeline.md#what-starts-a-run)):
 
   | `overlap` | What happens |
   | --- | --- |
-  | `queue` | The event waits until the run that holds the item ends. Then Linewright handles it as if it had just happened. Where several events wait, it handles them in the order in which they happened. |
+  | `queue` | The event waits until the run that holds the item ends or comes to a wait. Then Linewright handles it as if it had just happened. Where several events wait, it handles them in the order in which they happened. |
   | `skip` | Linewright drops the event. |
   | `cancel` | Linewright cancels the run that holds the item, as a person who stops it would ([Ending](#ending)), and starts the new run. |
 
@@ -364,11 +371,12 @@ A run goes from one outcome to the next as this table says.
 | working | a stage ends, and no stage follows | done | as under [Where a run works](#where-a-run-works) |
 | working | the run cannot go on | failed | as under "A run that fails" below |
 | working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)), or an entry whose `overlap` is `cancel` starts a run on its item | cancelled | as under "Stopping" below |
+| waiting | what the run waits for happens while another run holds its item | waiting | goes on once that run ends ([One run at a time](#one-run-at-a-time)) |
 | waiting | what the run waits for happens, and an agent stage follows | working | as under [Where a run works](#where-a-run-works) |
 | waiting | what the run waits for happens, and a wait follows | waiting | |
 | waiting | what the run waits for happens, and no stage follows | done | |
 | waiting | the wait's deadline passes | failed | as under "A run that fails" below |
-| waiting | a person stops the run, or an entry whose `overlap` is `cancel` starts a run on its item ([One run at a time](#one-run-at-a-time)) | cancelled | |
+| waiting | a person stops the run, or another run comes to a wait on its pull request ([One run at a time](#one-run-at-a-time)) | cancelled | |
 | failed | a person resumes the run | working, or waiting where it failed at a wait | as under [A failed run](#a-failed-run) |
 | failed | a person discards the run, or its item closes after the run started | failed | as under [A failed run](#a-failed-run) |
 
@@ -400,8 +408,12 @@ A run goes from one outcome to the next as this table says.
 
   | What the wait lacks | CHECKS or WHY |
   | --- | --- |
+  | the wait's commit is not the head of the pull request | "the head of the pull request is not COMMIT", where COMMIT is the wait's commit, as its ID in backticks |
+  | a wait for `checks`, and Linewright cannot read which checks the base branch requires | "the checks that the base branch requires could not be read: ERROR", where ERROR is what the store gives |
   | a wait for `checks`, and no check has appeared | "no check has appeared" |
   | a wait for `checks`, and some checks are running | their names, each in backticks, joined by ", " |
+  | a wait for `checks`, and checks that the base branch requires have not reported | "LIST, which the base branch requires, have not reported", where LIST is their names, each in backticks, joined by ", " |
+  | a wait for `checks`, and runs of the store's CI on the commit have not finished | "LIST have not finished", where LIST is the names of their workflows, each in backticks, joined by ", " |
   | a wait for `merge-allowed`, and the pull request conflicts with the default branch | "the pull request conflicts with the default branch" |
   | a wait for `merge-allowed`, and GitHub requires something | "GitHub requires LIST", where LIST is each requirement's name, joined by " and " |
   | a wait for `merge-allowed`, and GitHub has not said | "GitHub has not said whether the pull request can merge" |
@@ -609,8 +621,9 @@ its run ID, item, stage, start, duration and outcome.
 
 ## `lw logs`
 
-`logs N` shows the transcript of the run in flight that holds #N. If there is
-none, it shows that of the latest run that held #N and started a session.
+`logs N` shows the transcript of the run that works on #N, else of the run
+that waits on it. If there is none, it shows that of the latest run on #N that
+started a session.
 
 - **Another run.** `--run ID` picks another run.
 - **The transcripts.** `logs` shows the run's transcripts as

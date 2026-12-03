@@ -302,15 +302,23 @@ A wait pauses its run until one of these happens in the store
 
 | `wait` | Waits for | Its outcomes |
 | --- | --- | --- |
-| `checks` | every check on the pull request's head to finish | `passed`, `failed` |
-| `merge-allowed` | the store to allow the pull request's merge | `allowed`; `behind`, where the store would allow the merge if the branch were not behind the default branch |
+| `checks` | the checks on the wait's commit to settle | `passed`, `failed` |
+| `merge-allowed` | the store to allow the pull request's merge at the wait's commit | `allowed`; `behind`, where the store would allow the merge if the branch were not behind the default branch |
 
 - **The pull request.** A wait is for the run's pull request.
+- **The commit.** A wait is about the head commit of the pull request when
+  the wait starts. It ends only while that commit is the head.
+- **Settled.** The checks on a commit have settled when all of these are
+  true:
+  - At least one check on the commit has reported. A commit with no check
+    has not settled.
+  - No check on the commit is still running.
+  - Every check that the base branch requires has reported. Where Linewright
+    cannot read which checks these are, the checks do not settle.
+  - No run of the store's CI on the commit is unfinished, or waits for
+    approval to run.
 - **`checks`.** The wait ends as `failed` if a check failed, and as `passed`
   if none did.
-- **No check at all.** Where no check has appeared `ci-grace` after the
-  pull request's last push ([Configuration](operation.md#configuration)), a
-  wait for `checks` ends as `passed`.
 
 ## In GitHub
 
@@ -319,6 +327,8 @@ GitHub is the one store. This is what the words of this area mean there.
 | Word | In GitHub |
 | --- | --- |
 | a check | a check run or a commit status on the head commit of the pull request |
+| a check that the base branch requires | a required status check of the base branch, in its rulesets or its branch protection, matched by name |
+| a run of the store's CI | a GitHub Actions workflow run |
 | the store allows the merge | GitHub reports that the pull request can be merged, under the rules of its base branch |
 | one issue blocks another | GitHub's issue dependencies |
 | a sub-issue | GitHub's sub-issues |
