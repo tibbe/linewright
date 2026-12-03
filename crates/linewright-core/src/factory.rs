@@ -15,7 +15,7 @@ use crate::api::{FailedRunAct, Publish, Served};
 use crate::benchmark_runs::plan::Gate;
 use crate::benchmark_runs::runner::{BenchmarkRunsRunner, RepositoryFiles};
 use crate::benchmarks::BenchmarkRuns;
-use crate::board::{self, ItemSeen, Waiting, Work};
+use crate::board::{self, BoardItems, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
@@ -177,10 +177,7 @@ pub struct Factory {
     environment: Environment,
     kept: Option<Kept>,
     pipeline: Pipelines,
-    /// What Linewright last read of each item of its work, for the board.
-    board_items: BTreeMap<Number, ItemSeen>,
-    /// The items that changed in the store since the board last read them.
-    changed: BTreeSet<Number>,
+    board_items: BoardItems,
     done_window: chrono::TimeDelta,
 }
 
@@ -508,8 +505,7 @@ impl Factory {
             environment,
             kept: None,
             pipeline,
-            board_items: BTreeMap::new(),
-            changed: BTreeSet::new(),
+            board_items: BoardItems::default(),
             done_window: config.done_window,
         })
     }
@@ -639,8 +635,9 @@ impl Factory {
     async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
         for item in &read.items {
             self.pipeline.saw(item);
-            self.changed.insert(item.number());
         }
+        let items_read: BTreeSet<Number> = read.items.iter().map(ItemRead::number).collect();
+        self.board_items.changed(items_read.iter().copied());
         self.pipeline
             .cancel_stopped(&read.items, &self.linewright, self.clock.now())
             .await?;
@@ -656,7 +653,7 @@ impl Factory {
         );
         self.observed_record.keep(&self.observed, &observed).await?;
         self.observed = observed;
-        self.read_linked(&events).await;
+        self.read_linked(&events, &items_read).await;
         for event in &events {
             info!(
                 event = %event.name(),
@@ -678,13 +675,14 @@ impl Factory {
         Ok(())
     }
 
-    /// Reads each item of `events` that the read of what changed lacks: the
-    /// pull request that the store links to a workflow run.
-    async fn read_linked(&mut self, events: &[events::Event]) {
+    /// Reads each item of `events` that is not among `items_read`, those of
+    /// the read of what changed: the pull request that the store links to a
+    /// workflow run.
+    async fn read_linked(&mut self, events: &[events::Event], items_read: &BTreeSet<Number>) {
         let unread: BTreeSet<Number> = events
             .iter()
             .filter_map(|event| event.item.map(Item::number))
-            .filter(|n| !self.changed.contains(n))
+            .filter(|n| !items_read.contains(n))
             .collect();
         for n in unread {
             match self.store.item(n).await {
@@ -728,32 +726,28 @@ impl Factory {
 
     /// Reads again what the board shows of the items of Linewright's work,
     /// of the parent issues and of the pull requests that close them, as
-    /// [`board::to_read`] and [`board::read_with`] choose. An item that does
-    /// not read is logged and kept as last read, to be read again at the next
-    /// poll.
+    /// [`BoardItems::to_read`] and [`board::read_with`] choose. An item that
+    /// does not read is logged and kept as last read, to be read again at the
+    /// next poll.
     async fn read_board_items(&mut self) -> Result<()> {
         let recorded = self.pipeline.runs.read().await?;
         let work = board::work_items(&recorded, &self.waiting());
-        let mut to_read = board::to_read(&work, &self.board_items, &self.changed);
+        let mut to_read = self.board_items.to_read(&work);
         let mut read: BTreeSet<Number> = BTreeSet::new();
         while let Some(n) = to_read.pop() {
             if !read.insert(n) {
                 continue;
             }
             match self.store.any_item(n).await {
-                Ok(None) => {
-                    self.board_items.remove(&n);
-                    self.changed.remove(&n);
-                }
+                Ok(None) => self.board_items.read(n, None),
                 Ok(Some(item)) => {
                     let item = ItemSeen::of(&item);
                     to_read.extend(board::read_with(&item));
-                    self.board_items.insert(n, item);
-                    self.changed.remove(&n);
+                    self.board_items.read(n, Some(item));
                 }
                 Err(error) => {
                     warn!(item = %n, error = format!("{error:#}"), "reading an item for the board");
-                    self.changed.insert(n);
+                    self.board_items.failed(n);
                 }
             }
         }
@@ -945,7 +939,11 @@ impl Factory {
                         .map(repo_files::unusable)
                         .collect(),
                     work: Work {
-                        items: self.board_items.clone(),
+                        items: self
+                            .board_items
+                            .seen()
+                            .map(|(n, seen)| (n, seen.clone()))
+                            .collect(),
                         waiting: self.waiting(),
                         holds: self.holds(),
                         linewright: self.linewright.clone(),
