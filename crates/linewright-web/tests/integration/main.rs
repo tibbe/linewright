@@ -1495,7 +1495,7 @@ fn assert_title_then_number_gap_1_apart(holder: ElementRef) {
 /// failed; and #4 "Export fails", alice's, closed as completed after its
 /// run. With `require_label`, Linewright requires it.
 async fn with_work(require_label: Option<&str>) -> Pages {
-    use linewright_core::runs::{Output, Position};
+    use linewright_core::runs::Output;
     let pages = Pages::of(view()).await;
     let store = &pages.store;
     let invoices = store.open_issue("maintainer", "Invoices", "", &[]);
@@ -1508,14 +1508,9 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     let runs = &pages.sources.runs;
     let now = pages.clock.now();
     let start = "2026-10-01T11:00:00Z";
-    let position = |stage: &str| Position {
-        stage: stage.into(),
-        round: std::num::NonZeroU32::MIN,
-        waiting: false,
-    };
     let design = linewright_core::testing::runs::begun(runs, Some(1), start).await;
     let visit = runs
-        .at(design, &position("design"), at(start))
+        .at(design, "design", std::num::NonZeroU32::MIN, at(start))
         .await
         .unwrap();
     runs.stage_ended(
@@ -1532,7 +1527,8 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     let implement = linewright_core::testing::runs::begun(runs, Some(2), start).await;
     runs.at(
         implement,
-        &position("implement"),
+        "implement",
+        std::num::NonZeroU32::MIN,
         at("2026-10-01T11:48:00Z"),
     )
     .await

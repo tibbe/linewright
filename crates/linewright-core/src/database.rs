@@ -118,7 +118,23 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(STAGE_SESSIONS),
     Migration::Sql(SESSIONS_OF_WORKERS),
     Migration::Sql(BOARD_ITEMS),
+    Migration::Sql(ONE_WAITING_RUN_PER_PULL),
 ];
+
+/// At most one run waits on a pull request: of those that an earlier
+/// release left waiting on one, all but the last begun are cancelled now.
+const ONE_WAITING_RUN_PER_PULL: &str = "
+    CREATE TEMP TABLE superseded AS
+        SELECT earlier.id FROM runs AS earlier
+            WHERE earlier.outcome = 'waiting' AND EXISTS (SELECT 1 FROM runs AS later
+                WHERE later.outcome = 'waiting' AND later.pull = earlier.pull
+                    AND later.id > earlier.id);
+    UPDATE run_stages SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE ended_at IS NULL AND run IN (SELECT id FROM superseded);
+    UPDATE runs SET outcome = 'cancelled', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id IN (SELECT id FROM superseded);
+    DROP TABLE superseded;
+    CREATE UNIQUE INDEX one_waiting_run_per_pull ON runs (pull) WHERE outcome = 'waiting';";
 
 /// What the board last read of each item: `seen` is the JSON of what it
 /// read, and `stale` whether the item changed in the store since, or its

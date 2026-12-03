@@ -273,7 +273,7 @@ const IN_REVIEW_PULL: Number = Number(9);
 ///
 /// When the database or the store cannot be written.
 pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    use linewright_core::runs::{AtStart, Begin, Output, Position, StartedBy, StartedItem};
+    use linewright_core::runs::{AtStart, Begin, Output, StartedBy, StartedItem};
     let runs = Runs::new(Database::open(work_dir).await?);
     let on_phone = linewright_core::runs::Query {
         item: Some(PHONE),
@@ -289,11 +289,6 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
         )]))
         .await?;
     let at = |time: &str| -> Result<Timestamp> { Ok(format!("2026-03-02T{time}:00Z").parse()?) };
-    let position = |stage: &str| Position {
-        stage: stage.into(),
-        round: NonZeroU32::MIN,
-        waiting: false,
-    };
     for (item, pull, stage, start, end, outputs, failed) in [
         (
             PHONE,
@@ -333,7 +328,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 at: at(start)?,
             })
             .await?;
-        let visit = runs.at(id, &position(stage), at(start)?).await?;
+        let visit = runs.at(id, stage, NonZeroU32::MIN, at(start)?).await?;
         if failed {
             runs.fail(id, &"it timed out after 30m", at(end)?).await?;
             continue;
@@ -353,7 +348,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
 ///
 /// When the store or the database cannot be written.
 pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    use linewright_core::runs::{AtStart, Begin, Position, StartedBy, StartedItem};
+    use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
     use linewright_core::store::Store;
     let runs = Runs::new(Database::open(work_dir).await?);
     let files = runs
@@ -397,16 +392,7 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 at,
             })
             .await?;
-        runs.at(
-            id,
-            &Position {
-                stage: "sketch".into(),
-                round: NonZeroU32::MIN,
-                waiting: false,
-            },
-            at,
-        )
-        .await?;
+        runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
         if failed {
             runs.fail(id, &"it timed out after 30m", at).await?;
         } else {

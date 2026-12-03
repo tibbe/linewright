@@ -7,8 +7,8 @@ use linewright_core::cost::SessionCost;
 use linewright_core::domain::Number;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
-    self, Layers, ListError, Listing, Next, NumberedSession, Output, Position, Query, Ran,
-    Recorded, RunId, Runs, SessionEntry, SessionKept, StageSession, Visit, WorkerSession,
+    self, Layers, ListError, Listing, Next, NumberedSession, Output, Query, Ran, Recorded, RunId,
+    Runs, SessionEntry, SessionKept, StageSession, Visit, WorkerSession,
 };
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
@@ -18,20 +18,12 @@ use serde_json::json;
 /// The time the lists are made at.
 const NOW: &str = "2026-10-14T13:00:00Z";
 
-fn position(stage: &str, waiting: bool) -> Position {
-    Position {
-        stage: stage.to_owned(),
-        round: NonZeroU32::MIN,
-        waiting,
-    }
-}
-
 /// Records that `run` goes through `stages` from `start`, each a minute
 /// after the one before, ending each but the last with `done`.
 async fn through(runs: &Runs, run: RunId, stages: &[&str], start: &str) {
     let mut time = at(start);
     for (i, stage) in stages.iter().enumerate() {
-        let visit = runs.at(run, &position(stage, false), time).await.unwrap();
+        let visit = runs.at(run, stage, NonZeroU32::MIN, time).await.unwrap();
         time += chrono::TimeDelta::minutes(1);
         if i + 1 < stages.len() {
             runs.stage_ended(run, visit, "done", &[], None, time)
@@ -64,9 +56,10 @@ async fn morning(runs: &Runs) {
         .unwrap();
     let waiting = begun(runs, Some(13), "2026-10-14T10:00:00Z").await;
     through(runs, waiting, &["implement"], "2026-10-14T10:00:00Z").await;
-    runs.at(
+    runs.come_to_wait(
         waiting,
-        &position("checks", true),
+        "checks",
+        NonZeroU32::MIN,
         at("2026-10-14T10:01:00Z"),
     )
     .await
@@ -347,7 +340,7 @@ async fn a_stage_that_a_run_made_issues_in_keeps_them() {
     let runs = runs_in(dir.path()).await;
     let run = begun(&runs, Some(1), "2026-10-14T12:00:00Z").await;
     let visit = runs
-        .at(run, &position("design", false), at("2026-10-14T12:00:00Z"))
+        .at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:00:00Z"))
         .await
         .unwrap();
     runs.stage_ended(
