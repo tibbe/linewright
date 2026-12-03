@@ -10,7 +10,7 @@ use crate::database::Database;
 use crate::domain::{Number, Timestamp};
 use crate::ending::Ends;
 use crate::input::Input;
-use crate::runs::{RepoWorkDir, Runs};
+use crate::runs::{RepoWorkDir, RunId, Runs};
 use crate::status::Serving;
 use crate::store::Store;
 use crate::store::local::LocalStore;
@@ -96,6 +96,27 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
         .unwrap_or_else(|e| panic!("opening the database: {e}"))
 }
 
+/// Has the record of run `run` in the database of `work_dir` keep nothing of
+/// how its item stood at its start, as a run that an earlier release kept.
+pub async fn as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
+    sqlx::query("UPDATE runs SET item_at_start = NULL WHERE id = ?")
+        .bind(i64::try_from(run.get()).unwrap_or_else(|e| panic!("{run}: {e}")))
+        .execute(&back_door(work_dir).await)
+        .await
+        .unwrap_or_else(|e| panic!("forgetting how a run's item stood at its start: {e}"));
+}
+
+/// The column that keeps how a run's item stood at its start, as the
+/// record's file form gives it in `item_at_start`.
+fn item_at_start(at_start: &serde_json::Value) -> Option<String> {
+    match (at_start["state"].as_str()?, at_start["at"].as_str()) {
+        ("open", _) => Some("open".to_owned()),
+        ("closed", None) => Some("closed".to_owned()),
+        ("closed", Some(at)) => Some(at.to_owned()),
+        _ => panic!("how a run's item stood at its start: {at_start}"),
+    }
+}
+
 /// Keeps `record`, a run's record in the form a run's record file has, in
 /// the database of `work_dir` as Linewright keeps it, in place of any
 /// record of the same run. `outcome` is `done` where it is left out, and
@@ -103,7 +124,8 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
 /// outcome, as a run that an earlier release kept has. A run's stage is in
 /// its first round and no wait where its record leaves them out. `files`,
 /// the files that the run started from by their paths, are kept as a run
-/// keeps them.
+/// keeps them. `item_at_start` is left NULL where the record leaves it out,
+/// as a run that an earlier release kept has it.
 pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let unusable = |what: &str| -> ! { panic!("the record's {what}: {record}") };
     let id = record["id"].as_i64().unwrap_or_else(|| unusable("id"));
@@ -125,14 +147,16 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let started_by = &record["started_by"];
     sqlx::query(
         "INSERT INTO runs
-            (id, started_at, event, entry, item, pull, branch, outcome, discarded, ended_at, reason)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, started_at, event, entry, item, item_at_start, pull, branch, outcome, discarded,
+                ended_at, reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(started_at)
     .bind((!started_by.is_null()).then(|| started_by["event"].to_string()))
     .bind(started_by["entry"].as_i64())
     .bind(record["item"].as_i64())
+    .bind(item_at_start(&record["item_at_start"]))
     .bind(record["pull"].as_i64())
     .bind(record["branch"].as_str())
     .bind(outcome)

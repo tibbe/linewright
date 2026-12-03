@@ -114,7 +114,13 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OUTPUT_ENDS),
     Migration::Sql(OBSERVED_MARKS),
     Migration::Sql(made::TABLE),
+    Migration::Sql(ITEMS_AT_START),
 ];
+
+/// How each run's item stood when the run started: `open`, `closed` at an
+/// unknown time, or the time it closed. NULL for a run without an item, and
+/// for one that an earlier release kept.
+const ITEMS_AT_START: &str = "ALTER TABLE runs ADD COLUMN item_at_start TEXT;";
 
 /// The pushes, check suites and commits' statuses that Linewright remembers
 /// having seen: `mark` is the JSON of what tells each apart, and `at` when it

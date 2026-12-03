@@ -19,7 +19,7 @@ use tracing::warn;
 
 use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
-use crate::domain::{Number, Repo, Timestamp};
+use crate::domain::{Number, Openness, Repo, Timestamp};
 use crate::engine::{LastTimes, ScheduleKey};
 use crate::git::CommitId;
 use crate::harness::Reported;
@@ -27,6 +27,7 @@ use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
 use crate::status::Paint;
+use crate::store::filters::EventName;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
 
 /// A run's ID: a number that Linewright gives the run as it starts, from 1,
@@ -323,6 +324,99 @@ impl StartedBy {
     pub fn event_name(&self) -> Option<&str> {
         self.event["event"].as_str()
     }
+
+    /// Whether its event was the close or the merge of the run's item.
+    fn closed_the_item(&self) -> bool {
+        [
+            EventName::IssueClosed,
+            EventName::PullRequestClosed,
+            EventName::PullRequestMerged,
+        ]
+        .iter()
+        .any(|closing| self.event_name() == Some(closing.name()))
+    }
+}
+
+/// How a run's item stood when the run started, as Linewright last read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum AtStart {
+    Open,
+    /// `at` is `None` for a run of an earlier release that its item's close
+    /// or merge started.
+    Closed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Timestamp>,
+    },
+}
+
+impl AtStart {
+    /// How the item of a run stood at its start, as Linewright last read it
+    /// then.
+    pub fn of(read: Openness) -> AtStart {
+        match read {
+            Openness::Open => AtStart::Open,
+            Openness::Closed { at } => AtStart::Closed { at: Some(at) },
+        }
+    }
+
+    /// How the item stood at the start of a run that an earlier release
+    /// kept, which recorded nothing of it: closed at an unknown time where
+    /// its close or merge started the run, as `started_by` says, and open
+    /// otherwise.
+    fn earlier(started_by: Option<&StartedBy>) -> AtStart {
+        if started_by.is_some_and(StartedBy::closed_the_item) {
+            AtStart::Closed { at: None }
+        } else {
+            AtStart::Open
+        }
+    }
+
+    /// How an item that stood as this at a run's start stands now, as `now`.
+    /// An item closed by the close it was closed by at the start, any close
+    /// where that is unknown, was closed before the start; one closed by
+    /// another close, after a reopening, was closed since.
+    fn closing(self, now: Openness) -> Closing {
+        match (self, now) {
+            (_, Openness::Open) => Closing::Open,
+            (AtStart::Closed { at: None }, Openness::Closed { .. }) => Closing::BeforeStart,
+            (AtStart::Closed { at: Some(then) }, Openness::Closed { at }) if then == at => {
+                Closing::BeforeStart
+            }
+            (AtStart::Open | AtStart::Closed { .. }, Openness::Closed { .. }) => {
+                Closing::SinceStart
+            }
+        }
+    }
+}
+
+/// How an item that a run holds stands now, against the run's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    Open,
+    /// Closed or merged since the run started: the run's start saw it open,
+    /// or closed by an earlier close.
+    SinceStart,
+    /// Closed or merged by the close that it was closed by when the run
+    /// started.
+    BeforeStart,
+}
+
+/// How an item stands now against the start of a run that holds it: the
+/// run's item `item`, which stood as `at_start` at its start, or another,
+/// such as its pull request, taken as open at the start.
+fn closing(item: Option<StartedItem>, number: Number, now: Openness) -> Closing {
+    match item {
+        Some(item) if item.number == number => item.at_start.closing(now),
+        Some(_) | None => AtStart::Open.closing(now),
+    }
+}
+
+/// A run's item, with how it stood when the run started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartedItem {
+    pub number: Number,
+    pub at_start: AtStart,
 }
 
 /// The files a run started from, as the database keeps them once for every
@@ -350,7 +444,7 @@ pub struct FilesId(i64);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Begin {
     pub started_by: StartedBy,
-    pub item: Option<Number>,
+    pub item: Option<StartedItem>,
     pub pull: Option<Number>,
     pub branch: Option<String>,
     pub files: FilesId,
@@ -506,7 +600,7 @@ pub struct WorkerSession {
 pub struct InFlight {
     pub id: RunId,
     pub started_by: Option<StartedBy>,
-    pub item: Option<Number>,
+    pub item: Option<StartedItem>,
     pub pull: Option<Number>,
     pub branch: Option<String>,
     pub files: Option<FilesId>,
@@ -535,6 +629,12 @@ struct Beside {
 }
 
 impl InFlight {
+    /// How `number`, which it holds, stands now, as `now`, against its
+    /// start.
+    pub fn closing(&self, number: Number, now: Openness) -> Closing {
+        closing(self.item, number, now)
+    }
+
     /// `run`, with what the record keeps `beside` it, as it goes on from
     /// where it is.
     fn of(run: Recorded, beside: Beside) -> Result<InFlight> {
@@ -553,8 +653,8 @@ impl InFlight {
         };
         Ok(InFlight {
             id: run.id,
+            item: run.started_item(),
             started_by: run.started_by,
-            item: run.item,
             pull: run.pull,
             branch: run.branch,
             files: run.files,
@@ -1299,6 +1399,11 @@ pub struct Recorded {
     /// `None` for a run that an earlier release kept.
     pub started_by: Option<StartedBy>,
     pub item: Option<Number>,
+    /// How its item stood when it started: `None` for a run without an
+    /// item, and for one that an earlier release kept, whose item reads as
+    /// closed at an unknown time where its close or merge started the run,
+    /// and as open otherwise.
+    pub at_start: Option<AtStart>,
     pub pull: Option<Number>,
     pub branch: Option<String>,
     pub files: Option<FilesId>,
@@ -1318,6 +1423,7 @@ impl Recorded {
             started_at,
             started_by: None,
             item: None,
+            at_start: None,
             pull: None,
             branch: None,
             files: None,
@@ -1325,6 +1431,22 @@ impl Recorded {
             stages: vec![],
             sessions: vec![],
         }
+    }
+
+    /// Its item, with how it stood when the run started.
+    pub fn started_item(&self) -> Option<StartedItem> {
+        self.item.map(|number| StartedItem {
+            number,
+            at_start: self
+                .at_start
+                .unwrap_or_else(|| AtStart::earlier(self.started_by.as_ref())),
+        })
+    }
+
+    /// How `number`, which it holds, stands now, as `now`, against its
+    /// start.
+    pub fn closing(&self, number: Number, now: Openness) -> Closing {
+        closing(self.started_item(), number, now)
     }
 
     pub fn outcome(&self) -> Outcome {
@@ -1727,8 +1849,8 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use crate::cost::{Spend, Tokens, Usd};
-    use crate::testing::at;
     use crate::testing::runs::{begun, labeled, ran};
+    use crate::testing::{at, keep_record};
 
     async fn runs_in(work_dir: &Path) -> Runs {
         Runs::new(
@@ -1877,6 +1999,153 @@ mod tests {
         assert_eq!(runs.clones().await.unwrap(), ["working", "failed"]);
     }
 
+    /// A run on issue #42 that opened pull request #50, whose issue stood as
+    /// `at_start` when it started.
+    fn on_42_with_50(at_start: AtStart) -> Recorded {
+        Recorded {
+            item: Some(Number(42)),
+            at_start: Some(at_start),
+            pull: Some(Number(50)),
+            ..Recorded::new(RunId(1), at("2026-10-14T12:00:00Z"), State::Working)
+        }
+    }
+
+    fn closed_at(time: &str) -> Openness {
+        Openness::Closed { at: at(time) }
+    }
+
+    #[test_log::test]
+    fn an_item_open_at_the_runs_start_is_open_while_it_is_and_closed_since_once_it_closes() {
+        let run = on_42_with_50(AtStart::Open);
+
+        assert_eq!(run.closing(Number(42), Openness::Open), Closing::Open);
+        assert_eq!(
+            run.closing(Number(42), closed_at("2026-10-14T13:00:00Z")),
+            Closing::SinceStart
+        );
+    }
+
+    #[test_log::test]
+    fn an_item_closed_at_the_runs_start_is_closed_before_it_until_it_is_reopened_and_closed_again()
+    {
+        let run = on_42_with_50(AtStart::of(closed_at("2026-10-14T11:00:00Z")));
+
+        assert_eq!(
+            run.closing(Number(42), closed_at("2026-10-14T11:00:00Z")),
+            Closing::BeforeStart,
+            "still closed by the close it was closed by"
+        );
+        assert_eq!(
+            run.closing(Number(42), Openness::Open),
+            Closing::Open,
+            "reopened"
+        );
+        assert_eq!(
+            run.closing(Number(42), closed_at("2026-10-14T13:00:00Z")),
+            Closing::SinceStart,
+            "reopened and closed again"
+        );
+    }
+
+    #[test_log::test]
+    fn a_runs_pull_request_counts_as_open_at_its_start() {
+        let run = on_42_with_50(AtStart::of(closed_at("2026-10-14T11:00:00Z")));
+
+        assert_eq!(run.closing(Number(50), Openness::Open), Closing::Open);
+        assert_eq!(
+            run.closing(Number(50), closed_at("2026-10-14T11:00:00Z")),
+            Closing::SinceStart
+        );
+    }
+
+    #[test_log::test]
+    fn a_run_of_an_earlier_release_reads_as_closed_at_its_start_only_where_its_items_close_started_it()
+     {
+        let earlier = |event: serde_json::Value| Recorded {
+            started_by: Some(StartedBy {
+                event,
+                entry: NonZeroU32::MIN,
+            }),
+            at_start: None,
+            ..on_42_with_50(AtStart::Open)
+        };
+        let closed = AtStart::Closed { at: None };
+        let cases = [
+            (serde_json::json!({"event": "issue_closed"}), closed),
+            (serde_json::json!({"event": "pull_request_closed"}), closed),
+            (serde_json::json!({"event": "pull_request_merged"}), closed),
+            (serde_json::json!({"event": "issue_labeled"}), AtStart::Open),
+            (
+                serde_json::json!({"event": "issue_commented"}),
+                AtStart::Open,
+            ),
+        ];
+        for (event, at_start) in cases {
+            let run = earlier(event.clone());
+
+            assert_eq!(
+                run.started_item(),
+                Some(StartedItem {
+                    number: Number(42),
+                    at_start
+                }),
+                "{event}"
+            );
+        }
+        let closed_by_a_close = earlier(serde_json::json!({"event": "issue_closed"}));
+        assert_eq!(
+            closed_by_a_close.closing(Number(42), closed_at("2026-10-14T13:00:00Z")),
+            Closing::BeforeStart,
+            "any close"
+        );
+        let unknown = Recorded {
+            started_by: None,
+            at_start: None,
+            ..on_42_with_50(AtStart::Open)
+        };
+        assert_eq!(
+            unknown.started_item().map(|item| item.at_start),
+            Some(AtStart::Open)
+        );
+        let without_an_item = Recorded {
+            item: None,
+            ..earlier(serde_json::json!({"event": "cron_fired"}))
+        };
+        assert_eq!(without_an_item.started_item(), None);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_run_that_kept_nothing_of_its_item_at_its_start_reads_as_an_earlier_releases() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        keep_record(
+            work_dir.path(),
+            &serde_json::json!({
+                "id": 1,
+                "started_by": {
+                    "event": {"event": "pull_request_merged", "actor": "alice"},
+                    "entry": 1,
+                },
+                "item": 50,
+                "started_at": "2026-10-14T12:00:00Z",
+                "outcome": "working",
+                "stages": [],
+                "sessions": [],
+            }),
+        )
+        .await;
+
+        let in_flight = runs.in_flight().await.unwrap();
+
+        assert_eq!(
+            in_flight[0].item,
+            Some(StartedItem {
+                number: Number(50),
+                at_start: AtStart::Closed { at: None },
+            })
+        );
+    }
+
     #[test_log::test(tokio::test)]
     async fn the_record_keeps_each_part_of_a_run_across_a_reopen() {
         let work_dir = tempfile::tempdir().unwrap();
@@ -1890,7 +2159,12 @@ mod tests {
         let run = runs
             .begin(&Begin {
                 started_by: labeled("ready-for-agent"),
-                item: Some(Number(42)),
+                item: Some(StartedItem {
+                    number: Number(42),
+                    at_start: AtStart::Closed {
+                        at: Some(at("2026-10-14T11:00:00Z")),
+                    },
+                }),
                 pull: None,
                 branch: Some("linewright/42-gadgets".to_owned()),
                 files: kept,
@@ -2032,6 +2306,7 @@ mod tests {
             (
                 recorded.started_by.clone(),
                 recorded.item,
+                recorded.at_start,
                 recorded.pull,
                 recorded.branch.as_deref(),
                 recorded.files,
@@ -2040,6 +2315,9 @@ mod tests {
             (
                 Some(labeled("ready-for-agent")),
                 Some(Number(42)),
+                Some(AtStart::Closed {
+                    at: Some(at("2026-10-14T11:00:00Z")),
+                }),
                 Some(Number(50)),
                 Some("linewright/42-gadgets"),
                 Some(kept),
@@ -2120,7 +2398,12 @@ mod tests {
             [InFlight {
                 id: run,
                 started_by: Some(labeled("ready-for-agent")),
-                item: Some(Number(42)),
+                item: Some(StartedItem {
+                    number: Number(42),
+                    at_start: AtStart::Closed {
+                        at: Some(at("2026-10-14T11:00:00Z")),
+                    },
+                }),
                 pull: Some(Number(50)),
                 branch: Some("linewright/42-gadgets".to_owned()),
                 files: Some(kept),
@@ -2388,6 +2671,7 @@ mod back_door {
                 "id": 1,
                 "started_by": labeled("ready-for-agent"),
                 "item": 7,
+                "item_at_start": {"state": "open"},
                 "branch": "linewright/7",
                 "started_at": "2026-10-14T12:00:00Z",
                 "outcome": "failed",

@@ -284,7 +284,7 @@ pub async fn run_outline(
             .await?
             .into_iter()
             .find(|other| {
-                [other.item, other.pull]
+                [other.item.map(|item| item.number), other.pull]
                     .into_iter()
                     .flatten()
                     .any(|n| held.contains(&n))

@@ -5,7 +5,8 @@ use chrono::TimeDelta;
 
 use crate::domain::Number;
 use crate::runs::{
-    Begin, Layers, Ran, Recorded, RunId, Runs, SessionEntry, SessionKept, StartedBy, State,
+    AtStart, Begin, Layers, Ran, Recorded, RunId, Runs, SessionEntry, SessionKept, StartedBy,
+    StartedItem, State,
 };
 use crate::testing::at;
 use crate::work_settings::Effort;
@@ -46,7 +47,10 @@ pub async fn begun(runs: &Runs, item: Option<u64>, start: &str) -> RunId {
         .unwrap_or_else(|e| panic!("keeping the run's files: {e:#}"));
     runs.begin(&Begin {
         started_by: labeled("ready-for-agent"),
-        item: item.map(Number),
+        item: item.map(|item| StartedItem {
+            number: Number(item),
+            at_start: AtStart::Open,
+        }),
         pull: None,
         branch: item.map(|item| format!("linewright/{item}")),
         files,

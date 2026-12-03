@@ -23,8 +23,8 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Openness, Position,
-    PullObserved, Ready, RunState, Start, Waited,
+    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Position, PullObserved,
+    Ready, RunState, Start, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -33,7 +33,7 @@ use crate::holds::{Drain, InForce, Memory};
 use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
-use crate::runs::{Begin, InFlight, Query, RunId, Runs, StartedBy};
+use crate::runs::{AtStart, Begin, Closing, InFlight, Query, RunId, Runs, StartedBy, StartedItem};
 use crate::secrets::Secrets;
 use crate::session::Sessions;
 use crate::session::Workspace;
@@ -43,7 +43,7 @@ use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
 use crate::store::events::{self, Event, KEPT, Observed, Observing, Read};
 use crate::store::filters::EventName;
-use crate::store::json::{EventJson, IssueState, PullState};
+use crate::store::json::EventJson;
 use crate::store::observed::ObservedRecord;
 use crate::store::operations::{self, Write};
 use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
@@ -217,9 +217,6 @@ struct Pipelines {
     /// Each item that a run in flight holds and that the store has shown
     /// Linewright assigned to since the run took it, with the run.
     assigned: BTreeSet<(RunId, Number)>,
-    /// The items that each run in flight holds that were open when it took
-    /// them, or that the store showed open since, with the run.
-    opened: BTreeSet<(RunId, Number)>,
     /// The waiting runs, each with what it goes on from.
     waits: BTreeMap<RunId, Waiter>,
     /// The failed runs that a person resumed, until they go on.
@@ -486,7 +483,6 @@ impl Factory {
             stopping: BTreeMap::new(),
             restarts: Vec::new(),
             assigned: BTreeSet::new(),
-            opened: BTreeSet::new(),
             waits: BTreeMap::new(),
             resumes: BTreeMap::new(),
             ci_grace: config.ci_grace,
@@ -1155,7 +1151,7 @@ impl Pipelines {
             ItemRead::Issue(issue) => (
                 engine::ItemObserved {
                     kind: ItemKind::Issue,
-                    open: issue.json.state == IssueState::Open,
+                    openness: item.openness(),
                     labels: issue.json.labels.clone(),
                     assignees: issue.assignees.clone(),
                     open_blockers: vec![],
@@ -1168,7 +1164,7 @@ impl Pipelines {
             ItemRead::Pull(pull) => (
                 engine::ItemObserved {
                     kind: ItemKind::PullRequest,
-                    open: pull.json.state == PullState::Open,
+                    openness: item.openness(),
                     labels: pull.labels.clone(),
                     assignees: pull.assignees.clone(),
                     open_blockers: vec![],
@@ -1207,7 +1203,11 @@ impl Pipelines {
             .iter()
             .filter(|event| self.fits_an_entry(pipeline, event))
             .filter_map(|event| event.item)
-            .filter(|n| self.items.get(n).is_some_and(|item| item.open))
+            .filter(|n| {
+                self.items
+                    .get(n)
+                    .is_some_and(|item| item.openness.is_open())
+            })
             .collect();
         for n in open {
             if self
@@ -1383,7 +1383,13 @@ impl Pipelines {
                         .context("writing an event as JSON")?,
                     entry: start.entry,
                 },
-                item: start.item,
+                item: start.item.map(|number| StartedItem {
+                    number,
+                    at_start: self
+                        .items
+                        .get(&number)
+                        .map_or(AtStart::Open, |item| AtStart::of(item.openness)),
+                }),
                 pull: start.pull,
                 branch: branch.clone(),
                 files: files_id,
@@ -1419,11 +1425,6 @@ impl Pipelines {
             }
             if let Err(error) = store.remove_label(item, label::READY_FOR_HUMAN).await {
                 warn!(run = %id, error = format!("{error:#}"), "removing `ready-for-human`");
-            }
-        }
-        for held in state.held() {
-            if self.items.get(&held).is_some_and(|item| item.open) {
-                self.opened.insert((id, held));
             }
         }
         self.in_flight.insert(id, state.clone());
@@ -1560,7 +1561,6 @@ impl Pipelines {
             TakenUp::Usable(taken) => taken,
         };
         let state = taken.begun.state.clone();
-        self.take_as_opened(&state, &taken.begun.event);
         self.in_flight.insert(id, state.clone());
         if state.waiting() {
             let visit = taken.visit.context("a waiting run came to its wait")?;
@@ -1610,13 +1610,11 @@ impl Pipelines {
         let files = match pipeline::check(&read, Some(&self.shell.operator_env)) {
             Ok(files) => Arc::new(files),
             Err(problems) => {
-                let held = [
-                    recorded.item,
-                    recorded.pull.filter(|pull| Some(*pull) != recorded.item),
-                ];
+                let item = recorded.item.map(|item| item.number);
+                let held = [item, recorded.pull.filter(|pull| Some(*pull) != item)];
                 return Ok(TakenUp::Unusable(Unusable {
                     id,
-                    item: recorded.item,
+                    item,
                     held: held.into_iter().flatten().collect(),
                     problems,
                 }));
@@ -1656,7 +1654,7 @@ impl Pipelines {
                 state: RunState {
                     id,
                     entry: started_by.entry,
-                    item: recorded.item,
+                    item: recorded.item.map(|item| item.number),
                     pull: recorded.pull,
                     at,
                     failed: false,
@@ -1760,7 +1758,6 @@ impl Pipelines {
         }
         let mut state = resumed.state;
         state.failed = false;
-        self.take_as_opened(&state, &resumed.begun.event);
         self.in_flight.insert(id, state);
         info!(run = %id, "the resumed run goes on");
         self.spawn(resumed.begun);
@@ -1864,10 +1861,12 @@ impl Pipelines {
         if self.in_flight.is_empty() {
             return Ok(());
         }
+        let mut records = BTreeMap::new();
         for recorded in self.runs.in_flight().await? {
             if let Some(run) = self.in_flight.get_mut(&recorded.id) {
                 run.pull = run.pull.or(recorded.pull);
             }
+            records.insert(recorded.id, recorded);
         }
         let runs: Vec<RunState> = self.in_flight.values().cloned().collect();
         let mut read = BTreeMap::new();
@@ -1884,24 +1883,18 @@ impl Pipelines {
             if assigned {
                 self.assigned.insert((run.id, number));
             }
-            if item.is_open() {
-                self.opened.insert((run.id, number));
-            }
-            let was_open = self.opened.contains(&(run.id, number));
-            let open = if item.is_open() {
-                Openness::Open
-            } else if self.closed_by(run.id, number).await? {
-                Openness::ClosedByTheRun
-            } else {
-                Openness::Closed
-            };
+            let closing = records.get(&run.id).map_or(Closing::Open, |recorded| {
+                recorded.closing(number, item.openness())
+            });
+            let closed_by_the_run =
+                closing == Closing::SinceStart && self.closed_by(run.id, number).await?;
             read.insert(
                 number,
                 HeldRead {
-                    open,
+                    closing,
+                    closed_by_the_run,
                     assigned,
                     was_assigned,
-                    was_open,
                 },
             );
         }
@@ -1967,7 +1960,10 @@ impl Pipelines {
     /// for it; `None` for the default branch.
     async fn branch_for(&self, start: &Start) -> Result<Option<String>> {
         if let Some(pull) = start.pull {
-            let open = self.items.get(&pull).is_some_and(|item| item.open);
+            let open = self
+                .items
+                .get(&pull)
+                .is_some_and(|item| item.openness.is_open());
             return Ok(match self.starts.get(&pull) {
                 Some(StartFacts::Pull { head }) if open => Some(head.clone()),
                 Some(StartFacts::Pull { .. } | StartFacts::Issue { .. }) | None => None,
@@ -1993,27 +1989,11 @@ impl Pipelines {
         Ok(Some(run::branch_name(issue, title)))
     }
 
-    /// Takes what `run`, taken up again, holds as open when the run took it,
-    /// but the item that `event`, which started it, closed: the store shows
-    /// no more whether it was.
-    fn take_as_opened(&mut self, run: &RunState, event: &EventJson) {
-        let closed_by_its_event = matches!(
-            EventName::of(event),
-            EventName::IssueClosed | EventName::PullRequestClosed | EventName::PullRequestMerged
-        );
-        for held in run.held() {
-            if !(closed_by_its_event && run.item == Some(held)) {
-                self.opened.insert((run.id, held));
-            }
-        }
-    }
-
     /// Forgets the run `id`, which is no longer in flight.
     fn forget(&mut self, id: RunId) {
         self.in_flight.remove(&id);
         self.waits.remove(&id);
         self.assigned.retain(|(held_by, _)| *held_by != id);
-        self.opened.retain(|(held_by, _)| *held_by != id);
     }
 
     /// Takes in the end of a run's drive at `now`. A run whose drive
