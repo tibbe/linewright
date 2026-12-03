@@ -1021,7 +1021,7 @@ impl Run<'_> {
         let event = self.event.clone();
         let (mut spec, attachments) = opened.spec_of(
             session_id.clone(),
-            contract.harness_schema().clone(),
+            contract.schema().clone(),
             |attachments| {
                 prompts::stage(
                     &text,

@@ -45,7 +45,7 @@ stages:
 - **`config.yaml`** holds the repository's settings
   ([Settings](settings.md#the-repositorys-file)).
 - **Any other file** under `.linewright/` is a problem, unless it is hidden or
-  the pipeline or a schema that it names refers to it.
+  the pipeline names it.
 - **Which files a run uses.** Those on the default branch as the run starts, to
   its end. A failed run keeps the files that it started with. If the running
   release cannot use them, the run fails again on resume.
@@ -309,7 +309,9 @@ of object under `oneOf`.
   stage's `can`: a list of objects, each with an output's name as its `type`,
   and that output's fields ([Outputs](#outputs)). A schema that has the key
   `outputs` itself is a problem. A result without `outputs` asks for no write.
-- **`$ref`.** A schema can refer to another JSON file under `.linewright/`.
+- **`$ref`.** A schema is one file: each `$ref` points to a part of that file,
+  such as `#/definitions/summary`. A `$ref` that does not start with `#`, or
+  that points to no part of the file, is a problem.
 - **Other keys.** A result can hold keys other than `outcome` and `outputs`.
   Linewright keeps them with the result.
 
