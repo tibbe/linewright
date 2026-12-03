@@ -81,13 +81,24 @@ path, is a file.
   ([Names and IDs](benchmarks.md#names-and-ids)).
 - **Many processes.** Each Linewright process on the host opens the database
   in WAL mode, so that it reads while another process writes.
-- **The schema.** When a release first opens the database, it changes the
-  database to the schema of the release, in one transaction. It keeps all
-  that an earlier release stored.
+
+### Upgrades
+
+A release brings the database to its own schema the first time that it opens
+it, and keeps all that an earlier release stored.
+
+- **One transaction.** The release changes the database to its schema in one
+  transaction.
 - **What a release removes.** Where a release changes what a stored thing
   is, so that the earlier records of it have no meaning, it removes those
   records, and only those. As it starts, it logs the item of each run that
   it removed while the run waited or had failed.
+- **What earlier releases did not keep.** Where a release keeps something
+  that earlier releases did not keep, and it can make that wholly from what
+  they stored and what the store shows, it makes it once: when it first opens
+  a database that lacks it. Where it cannot make it wholly for a part, such
+  as a run whose session files are gone, it makes nothing for that part, and
+  logs the part as it starts.
 - **While another process has it open.** A release changes the schema only
   while no other Linewright process has the database open. Otherwise it exits
   with an error that says so.
