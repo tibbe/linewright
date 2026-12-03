@@ -12,7 +12,7 @@ use linewright_core::domain::{
     ReviewDecision,
 };
 use linewright_core::engine::{Hold, Holder, Why};
-use linewright_core::runs::{Output, Recorded, RunId, StageVisit, State};
+use linewright_core::runs::{AtStart, Output, Recorded, RunId, StageVisit, State};
 use linewright_core::testing::{at, issue_seen as issue, linewright, work};
 use rstest::rstest;
 
@@ -171,7 +171,7 @@ fn closed_with_a_working_run() -> Scene {
     Scene::of(
         vec![issue_with(|issue| {
             issue.closed = Some(IssueClosed {
-                at: at("2026-10-01T11:45:00Z"),
+                at: Some(at("2026-10-01T11:45:00Z")),
                 merged_in: None,
                 reason: Some(IssueCloseReason::Completed),
             });
@@ -239,7 +239,7 @@ fn its_last_run_ended_done() -> Scene {
 }
 
 #[rstest]
-#[case::done_before_working(closed_with_a_working_run, Some(Column::Done))]
+#[case::working_on_a_closed_item(closed_with_a_working_run, Some(Column::Working))]
 #[case::working_before_needing_a_person(working_with_ready_for_human, Some(Column::Working))]
 #[case::needs_a_person_by_its_label(
     ready_for_human_with_an_open_pull_request,
@@ -459,7 +459,7 @@ fn closed_with(closed: IssueClosed) -> Scene {
 
 fn closed_in_a_merge() -> Scene {
     closed_with(IssueClosed {
-        at: at("2026-10-01T11:45:00Z"),
+        at: Some(at("2026-10-01T11:45:00Z")),
         merged_in: Some(Number(42)),
         reason: Some(IssueCloseReason::Completed),
     })
@@ -467,7 +467,7 @@ fn closed_in_a_merge() -> Scene {
 
 fn closed_as(reason: Option<IssueCloseReason>) -> Scene {
     closed_with(IssueClosed {
-        at: at("2026-10-01T11:45:00Z"),
+        at: Some(at("2026-10-01T11:45:00Z")),
         merged_in: None,
         reason,
     })
@@ -624,6 +624,161 @@ fn a_cards_line_is_the_first_row_of_its_column_that_holds(
         scene().card(1),
         Some((column, line.map(str::to_string), status))
     );
+}
+
+/// When the pull request of [`on_merged`] merged.
+const MERGED_AT: &str = "2026-10-01T11:45:00Z";
+
+/// The pull request #1, merged at [`MERGED_AT`], with run 1 on it standing
+/// as `state`, which found it as `at_start` when it started.
+fn on_merged(state: State, at_start: AtStart) -> Scene {
+    Scene::of(
+        vec![ItemSeen::Pull(PullSeen {
+            state: PullState::Merged { at: at(MERGED_AT) },
+            ..pull(1, &[])
+        })],
+        vec![Recorded {
+            at_start: Some(at_start),
+            ..run(1, 1, state)
+        }],
+        vec![],
+    )
+}
+
+/// As the run that its merge started found the pull request of
+/// [`on_merged`].
+fn after_the_merge() -> AtStart {
+    AtStart::Closed {
+        at: Some(at(MERGED_AT)),
+    }
+}
+
+fn working_after_the_merge() -> Scene {
+    on_merged(State::Working, after_the_merge())
+}
+
+fn failed_after_the_merge() -> Scene {
+    on_merged(failed(), after_the_merge())
+}
+
+fn failed_after_the_merge_and_discarded() -> Scene {
+    on_merged(
+        State::Failed {
+            at: at("2026-10-01T11:00:00Z"),
+            reason: "it timed out after 30m".into(),
+            discarded: true,
+        },
+        after_the_merge(),
+    )
+}
+
+fn failed_and_started_before_the_merge() -> Scene {
+    on_merged(failed(), AtStart::Open)
+}
+
+/// An issue closed at a time its read did not give, whose run, which its
+/// close started, failed.
+fn closed_at_no_time_with_a_failed_run() -> Scene {
+    Scene::of(
+        vec![issue_with(|issue| {
+            issue.closed = Some(IssueClosed {
+                at: None,
+                merged_in: None,
+                reason: Some(IssueCloseReason::Completed),
+            });
+        })],
+        vec![Recorded {
+            at_start: Some(AtStart::Closed { at: None }),
+            ..run(1, 1, failed())
+        }],
+        vec![],
+    )
+}
+
+fn waits_after_the_merge() -> Scene {
+    on_merged(State::Waiting, after_the_merge())
+}
+
+fn ready_for_human_after_the_merge() -> Scene {
+    let mut scene = on_merged(done(), after_the_merge());
+    let ItemSeen::Pull(pull) = &mut scene.items[0] else {
+        panic!("{:?}", scene.items[0]);
+    };
+    pull.labels = vec!["ready-for-human".into()];
+    pull.ready_for_human_since = Some(at("2026-10-01T11:50:00Z"));
+    scene
+}
+
+#[rstest]
+#[case::working(working_after_the_merge, Column::Working, Some("2h"))]
+#[case::failed_after_it_closed(
+    failed_after_the_merge,
+    Column::NeedsAPerson,
+    Some("run failed · 2026-10-01 11:00:00 UTC")
+)]
+#[case::failed_after_it_closed_and_discarded(
+    failed_after_the_merge_and_discarded,
+    Column::Done,
+    Some("merged · 2026-10-01 11:45:00 UTC")
+)]
+#[case::failed_and_started_before_it_closed(
+    failed_and_started_before_the_merge,
+    Column::Done,
+    Some("merged · 2026-10-01 11:45:00 UTC")
+)]
+#[case::closed_at_a_time_not_read(
+    closed_at_no_time_with_a_failed_run,
+    Column::Done,
+    Some("closed as completed · 2026-10-01 09:00:00 UTC")
+)]
+#[case::its_run_waits(
+    waits_after_the_merge,
+    Column::Done,
+    Some("merged · 2026-10-01 11:45:00 UTC")
+)]
+#[case::ready_for_human(
+    ready_for_human_after_the_merge,
+    Column::Done,
+    Some("merged · 2026-10-01 11:45:00 UTC")
+)]
+#[test_log::test]
+fn a_closed_item_is_done_but_while_a_run_works_on_it_or_its_last_run_failed_after_it_closed(
+    #[case] scene: fn() -> Scene,
+    #[case] column: Column,
+    #[case] line: Option<&str>,
+) {
+    let scene = scene();
+    let board = scene.board();
+
+    assert_eq!(
+        scene.card(1).map(|(on_board, shown, _)| (on_board, shown)),
+        Some((column, line.map(str::to_string)))
+    );
+    let lane = board
+        .lanes
+        .iter()
+        .find(|lane| lane.head.number() == Number(1))
+        .unwrap();
+    assert_eq!(
+        lane.finished().is_some(),
+        column == Column::Done,
+        "the lane is finished only with its card in Done"
+    );
+    assert_eq!(
+        board::needing_a_person(&scene.work(), &scene.runs, at(NOW))
+            .iter()
+            .any(|card| card.number == Number(1)),
+        column == Column::NeedsAPerson,
+        "the title and the status API count it only in Needs a person"
+    );
+    match scene.facts(1).status {
+        StatusFact::Card {
+            column: on_screen, ..
+        } => assert_eq!(on_screen, column),
+        status @ (StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) => {
+            panic!("{status:?}")
+        }
+    }
 }
 
 /// An item in Done shows as done where it merged or a merged pull request
@@ -918,7 +1073,7 @@ fn a_parent_with_sub_issues() -> Scene {
             ItemSeen::Issue(sub(2)),
             ItemSeen::Issue(IssueSeen {
                 closed: Some(IssueClosed {
-                    at: at("2026-10-01T11:00:00Z"),
+                    at: Some(at("2026-10-01T11:00:00Z")),
                     merged_in: None,
                     reason: Some(IssueCloseReason::Completed),
                 }),
@@ -980,7 +1135,7 @@ fn a_finished_lane_comes_last_and_leaves_once_the_done_window_passes() {
     let closed = |n: u64, when: &str| {
         ItemSeen::Issue(IssueSeen {
             closed: Some(IssueClosed {
-                at: at(when),
+                at: Some(at(when)),
                 merged_in: None,
                 reason: Some(IssueCloseReason::Completed),
             }),
@@ -1008,6 +1163,33 @@ fn a_finished_lane_comes_last_and_leaves_once_the_done_window_passes() {
             (Number(3), None),
             (Number(1), Some(at("2026-09-30T10:00:00Z"))),
         ]
+    );
+}
+
+/// A lane whose parent is closed and its sub-issues done is not finished
+/// while a run works on the parent.
+#[test_log::test]
+fn a_lane_whose_closed_parent_a_run_works_on_is_not_finished() {
+    let closed = |n: u64| {
+        ItemSeen::Issue(IssueSeen {
+            parent: (n == 2).then_some(Number(1)),
+            closed: Some(IssueClosed {
+                at: Some(at("2026-10-01T11:00:00Z")),
+                merged_in: None,
+                reason: Some(IssueCloseReason::Completed),
+            }),
+            ..issue(n)
+        })
+    };
+    let scene = Scene::of(
+        vec![closed(1), closed(2)],
+        vec![run(1, 1, State::Working), run(2, 2, done())],
+        vec![],
+    );
+
+    assert_eq!(
+        scene.board().lane_headed_by(Number(1)).unwrap().finished(),
+        None
     );
 }
 

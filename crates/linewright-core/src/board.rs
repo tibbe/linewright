@@ -22,7 +22,7 @@ use crate::domain::{
     Timestamp, label,
 };
 use crate::engine::{Hold, Why};
-use crate::runs::{Output, Recorded, RunId, State};
+use crate::runs::{Closing, Output, Recorded, RunId, State};
 
 /// A status of an item, each a column of the board, in the board's order,
 /// left to right.
@@ -514,8 +514,12 @@ pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
     let parents = lane_heads(&known, issues.iter().map(|((_, card), _)| card.number));
     let mut cards: Vec<(Column, Card)> = vec![];
     let mut folded_on_a_card: BTreeSet<Number> = BTreeSet::new();
+    let mut unfinished_heads: BTreeSet<Number> = BTreeSet::new();
     for (card, folded) in issues {
         if parents.contains(&card.1.number) {
+            if card.0 != Column::Done {
+                unfinished_heads.insert(card.1.number);
+            }
             continue;
         }
         folded_on_a_card.extend(folded);
@@ -553,7 +557,10 @@ pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
     let done_opened = now - work.done_window;
     let mut lanes: Vec<Lane> = lanes
         .into_values()
-        .map(|(head, columns)| lane_of(head, columns))
+        .map(|(head, columns)| {
+            let head_unfinished = unfinished_heads.contains(&head.number());
+            lane_of(head, head_unfinished, columns)
+        })
         .filter(|lane| lane.finished.is_none_or(|at| at >= done_opened))
         .collect();
     lanes.sort_by_key(|lane| lane.place);
@@ -678,15 +685,19 @@ fn parent_head(issue: &IssueSeen) -> LaneHead {
         title: issue.title.clone(),
         sub_issues_closed: issue.sub_issues.iter().filter(|sub| !sub.open).count(),
         sub_issues: issue.sub_issues.len(),
-        closed_at: issue.closed.map(|closed| closed.at),
+        closed_at: issue.closed_at(),
     }
 }
 
-fn lane_of(head: LaneHead, columns: [Vec<Card>; Column::ALL.len()]) -> Lane {
-    let open = Column::ALL
-        .into_iter()
-        .filter(|&column| column != Column::Done)
-        .any(|column| !columns[column as usize].is_empty());
+/// The lane headed by `head`, of the cards `columns`: finished once its cards
+/// are all in Done, unless `head_unfinished` says that the head's own issue
+/// has a status other than Done.
+fn lane_of(head: LaneHead, head_unfinished: bool, columns: [Vec<Card>; Column::ALL.len()]) -> Lane {
+    let open = head_unfinished
+        || Column::ALL
+            .into_iter()
+            .filter(|&column| column != Column::Done)
+            .any(|column| !columns[column as usize].is_empty());
     let finished = if open {
         None
     } else {
@@ -766,19 +777,23 @@ fn standing(
     item: &ItemSeen,
     on: &[Number],
 ) -> Option<(Column, Option<CardLine>, Option<Timestamp>)> {
-    if let Some(ended) = ended(item) {
+    let runs: Vec<&Recorded> = known.runs_on(on).collect();
+    let working = runs.iter().find(|run| run.state == State::Working);
+    let last = runs.iter().max_by_key(|run| (run.started_at, run.id));
+    if let Some(ended) = ended(item)
+        && working.is_none()
+        && !last.is_some_and(|run| started_after_its_item_closed_and_failed(known, run))
+    {
         let at = item.ended_at().unwrap_or_else(|| item.updated_at());
         return Some((Column::Done, Some(CardLine::Ended { ended, at }), None));
     }
-    let runs: Vec<&Recorded> = known.runs_on(on).collect();
-    if let Some(run) = runs.iter().find(|run| run.state == State::Working) {
+    if let Some(run) = working {
         return Some((
             Column::Working,
             Some(CardLine::Running(running(run, known.now))),
             None,
         ));
     }
-    let last = runs.iter().max_by_key(|run| (run.started_at, run.id));
     let failed = last.and_then(|run| match run.state {
         State::Failed { at, .. } => Some(at),
         State::Working | State::Waiting | State::Done { .. } | State::Cancelled { .. } => None,
@@ -835,6 +850,23 @@ fn standing(
         None => held(&waits).map(CardLine::Held),
     };
     Some((Column::Ready, line, Some(first)))
+}
+
+/// Whether `run` started after its item, as Linewright last read it, closed,
+/// and failed, and was not discarded.
+fn started_after_its_item_closed_and_failed(known: &Known, run: &Recorded) -> bool {
+    let State::Failed {
+        discarded: false, ..
+    } = run.state
+    else {
+        return false;
+    };
+    run.item.is_some_and(|number| {
+        known
+            .item(number)
+            .and_then(ItemSeen::openness)
+            .is_some_and(|now| run.closing(number, now) == Closing::BeforeStart)
+    })
 }
 
 /// How `item` ended, while it is closed or merged.
