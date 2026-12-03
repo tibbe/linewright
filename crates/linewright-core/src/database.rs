@@ -117,7 +117,17 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(ITEMS_AT_START),
     Migration::Sql(STAGE_SESSIONS),
     Migration::Sql(SESSIONS_OF_WORKERS),
+    Migration::Sql(BOARD_ITEMS),
 ];
+
+/// What the board last read of each item: `seen` is the JSON of what it
+/// read, and `stale` whether the item changed in the store since, or its
+/// last read failed.
+const BOARD_ITEMS: &str = "CREATE TABLE board_items (
+        number INTEGER PRIMARY KEY,
+        seen TEXT NOT NULL,
+        stale INTEGER NOT NULL CHECK (stale IN (0, 1))
+    ) STRICT;";
 
 /// A worker can have many sessions in a run: each that a restart or a
 /// retry ended is kept beside the one that followed it.

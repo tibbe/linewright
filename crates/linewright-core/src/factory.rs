@@ -39,6 +39,7 @@ use crate::session::Sessions;
 use crate::session::Workspace;
 use crate::session_env::SessionEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
+use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
 use crate::store::events::{self, Event, KEPT, Observed, Observing, Read};
@@ -178,6 +179,7 @@ pub struct Factory {
     kept: Option<Kept>,
     pipeline: Pipelines,
     board_items: BoardItems,
+    board_record: BoardRecord,
     done_window: chrono::TimeDelta,
 }
 
@@ -436,6 +438,8 @@ impl Factory {
         );
         let observed_record = ObservedRecord::new(config.database.clone());
         let observed = observed_record.load().await?;
+        let board_record = BoardRecord::new(config.database.clone());
+        let board_items = board_record.load().await?;
         let shell = Shell {
             sessions: Sessions {
                 store: store.clone(),
@@ -505,7 +509,8 @@ impl Factory {
             environment,
             kept: None,
             pipeline,
-            board_items: BoardItems::default(),
+            board_items,
+            board_record,
             done_window: config.done_window,
         })
     }
@@ -630,14 +635,19 @@ impl Factory {
         self.observe(read, Read::Named).await
     }
 
-    /// Derives the events that `read` shows, keeps what Linewright saw with
-    /// it, and keeps the events.
+    /// Derives the events that `read` shows, marks the board's items that it
+    /// read as changed, keeps those marks and then what Linewright saw with
+    /// it, and keeps the events. Fails where either cannot be kept.
     async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
         for item in &read.items {
             self.pipeline.saw(item);
         }
         let items_read: BTreeSet<Number> = read.items.iter().map(ItemRead::number).collect();
-        self.board_items.changed(items_read.iter().copied());
+        if !items_read.is_empty() {
+            let mut board_items = self.board_items.clone();
+            board_items.changed(items_read.iter().copied());
+            self.keep_board_items(board_items).await?;
+        }
         self.pipeline
             .cancel_stopped(&read.items, &self.linewright, self.clock.now())
             .await?;
@@ -726,31 +736,43 @@ impl Factory {
 
     /// Reads again what the board shows of the items of Linewright's work,
     /// of the parent issues and of the pull requests that close them, as
-    /// [`BoardItems::to_read`] and [`board::read_with`] choose. An item that
-    /// does not read is logged and kept as last read, to be read again at the
-    /// next poll.
+    /// [`BoardItems::to_read`] and [`board::read_with`] choose, and keeps
+    /// what it read. An item that does not read is
+    /// logged and kept as last read, to be read again at the next poll.
+    /// Fails where what it read cannot be kept.
     async fn read_board_items(&mut self) -> Result<()> {
         let recorded = self.pipeline.runs.read().await?;
         let work = board::work_items(&recorded, &self.waiting());
-        let mut to_read = self.board_items.to_read(&work);
+        let mut board_items = self.board_items.clone();
+        let mut to_read = board_items.to_read(&work);
         let mut read: BTreeSet<Number> = BTreeSet::new();
         while let Some(n) = to_read.pop() {
             if !read.insert(n) {
                 continue;
             }
             match self.store.any_item(n).await {
-                Ok(None) => self.board_items.read(n, None),
+                Ok(None) => board_items.read(n, None),
                 Ok(Some(item)) => {
                     let item = ItemSeen::of(&item);
                     to_read.extend(board::read_with(&item));
-                    self.board_items.read(n, Some(item));
+                    board_items.read(n, Some(item));
                 }
                 Err(error) => {
                     warn!(item = %n, error = format!("{error:#}"), "reading an item for the board");
-                    self.board_items.failed(n);
+                    board_items.failed(n);
                 }
             }
         }
+        self.keep_board_items(board_items).await
+    }
+
+    /// Keeps `board_items` as what the board last read, in the database and
+    /// then in memory.
+    async fn keep_board_items(&mut self, board_items: BoardItems) -> Result<()> {
+        self.board_record
+            .keep(&self.board_items, &board_items)
+            .await?;
+        self.board_items = board_items;
         Ok(())
     }
 
