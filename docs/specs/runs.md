@@ -202,9 +202,10 @@ the result. The prompt says what the agent does in between.
   | --- | --- | --- |
   | [`prompts/parts/facts.md`](prompts/parts/facts.md) | as `{{facts}}` | `{{repo}}`: the repository, as OWNER/NAME. `{{default_branch}}`: its default branch. `{{attachments}}`: `attachments.md`, filled in |
   | [`prompts/parts/attachments.md`](prompts/parts/attachments.md) | in `facts.md` | `{{directory}}`: the session's attachments directory. `{{kinds}}`: the extensions of the kinds that Linewright attaches ([Attachments](#attachments)). `{{videos}}`: those of videos. Each list in the order of [Attachments](#attachments), each extension in backticks, joined by ", " |
+  | [`prompts/parts/result.md`](prompts/parts/result.md) | after the prompt of each stage, and of a scorer ([Scoring](benchmarks.md#scoring)) | `{{schema}}`: the result schema, as Linewright checks the result against it ([Results](pipeline.md#results)), with each schema that it refers to written out in full where it refers to it |
   | [`prompts/follow-ups/result-error.md`](prompts/follow-ups/result-error.md) | with a result that it sends back | `{{error}}`: each reason that the result failed for, joined by "; " |
   | [`prompts/follow-ups/usage-limit-reset.md`](prompts/follow-ups/usage-limit-reset.md) | to a session that carries on after the usage limit ([Usage limit](#usage-limit)) | |
-  | [`prompts/parts/no-json-object.md`](prompts/parts/no-json-object.md) | as the reason when the result holds no JSON object | |
+  | [`prompts/parts/no-json-object.md`](prompts/parts/no-json-object.md) | as the reason when the result is not a JSON object alone | |
   | [`prompts/parts/no-outcome.md`](prompts/parts/no-outcome.md) | as the reason when the result has no `outcome` | `{{outcomes}}`: the outcomes that the schema allows, as a list ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)) |
   | [`prompts/parts/unknown-outcome.md`](prompts/parts/unknown-outcome.md) | as the reason when the result's `outcome` is not one that the schema allows | `{{outcome}}`: the `outcome`. `{{outcomes}}`: as in `no-outcome.md` |
   | [`prompts/parts/too-many-outputs.md`](prompts/parts/too-many-outputs.md) | as the reason when the result asks for more of an output than its `max` | `{{output}}`: the output's `type`. `{{count}}`: how many the result asks for. `{{max}}`: its `max` |
@@ -228,9 +229,12 @@ the result. The prompt says what the agent does in between.
   else it needs from the store itself, such as the failing checks and their
   logs, another issue or a pull request's diff
   ([What a session has](sessions.md#what-a-session-has)).
-- **The result schema.** Linewright gives each session the result schema of
-  its stage ([Results](pipeline.md#results)).
-- **The result.** The agent ends the stage with a JSON object.
+- **The result schema.** Linewright sends the result schema of each stage after
+  the stage's prompt, in [`prompts/parts/result.md`](prompts/parts/result.md).
+- **Work in the background.** A turn ends only when no work that its agent
+  started in the background still runs.
+- **The result.** The agent ends the stage with the last message of its turn,
+  which is a JSON object alone.
 - **Checked first.** Before it makes any output of the result, Linewright
   checks the result against the schema. It also checks what the outputs
   give, where it can before it writes, such as that each `max` holds, that

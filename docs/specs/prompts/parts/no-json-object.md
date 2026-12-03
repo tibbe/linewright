@@ -1,1 +1,1 @@
-it holds no JSON object
+it is not a JSON object alone
