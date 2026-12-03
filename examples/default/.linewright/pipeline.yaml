@@ -3,9 +3,6 @@ workers:
   design:
     effort: high
   implement: {}
-  fix-ci: {}
-  rework: {}
-  update: {}
   land:
     model: claude-sonnet-5-5
     effort: low
@@ -165,7 +162,7 @@ stages:
     then: ready
     stages:
       fix-ci:
-        worker: fix-ci
+        worker: implement
         prompt: prompts/fix-ci.md
         result: results/pull-request.schema.json
         can:
@@ -241,7 +238,7 @@ stages:
             then: land
 
   rework:
-    worker: rework
+    worker: implement
     prompt: prompts/rework.md
     result: results/pull-request.schema.json
     can:
@@ -260,7 +257,7 @@ stages:
       gave-up: {}
 
   update:
-    worker: update
+    worker: implement
     prompt: prompts/update.md
     result: results/pull-request.schema.json
     can:
