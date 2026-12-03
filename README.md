@@ -82,8 +82,6 @@ designs it and builds it into a pull request. The
   stopping its work on GitHub, and resuming a run that failed.
 - [Running Linewright](docs/running.md): installation, configuration, GitHub
   setup and monitoring.
-- [Tuning a pipeline](docs/tuning-a-pipeline.md): trying a change to its
-  prompts, result schemas and workers against benchmarks.
 - `lw --help`: every command and setting.
 - [`deploy/`](deploy/README.md): how Linewright runs on itself, locked down
   in Docker.
