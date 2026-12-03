@@ -619,10 +619,24 @@ pub struct NumberedSession {
 }
 
 /// The session that a stage's visit works in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StageSession {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StageSession<'a> {
+    /// A session that starts as the stage's: no later stage goes on in it
+    /// until it is kept so ([`Next::GoesOnInIt`]).
+    New(&'a WorkerSession),
     /// The run's session of this number, which the stage goes on in.
     GoesOn(SessionNumber),
+}
+
+/// What follows a session that a stage is done with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// The worker's later stages, and the stage itself when it starts
+    /// again, go on in it.
+    GoesOnInIt,
+    /// The stage, when it starts again, starts a new session after it,
+    /// unless a later stage already goes on in it.
+    StartsAnew,
 }
 
 /// A run in flight, as the record has it.
@@ -1216,30 +1230,43 @@ impl Runs {
         rows::clear_ends(self.db.pool(), run, visit, outputs).await
     }
 
-    /// Keeps `session` as its worker's session in run `run`, in place of
-    /// the one kept so far, and as the session that the stage's `visit`
-    /// works in.
+    /// Keeps `session`, as it is now, as the session of its number in run
+    /// `run`, with `next` saying whether later stages go on in it.
+    ///
+    /// # Errors
+    ///
+    /// When the run has no session of that number, or the database fails.
     pub async fn keep_session(
         &self,
         run: RunId,
-        visit: Visit,
-        session: &WorkerSession,
+        session: &NumberedSession,
+        next: Next,
     ) -> Result<()> {
-        rows::keep_session(self.db.pool(), self.work_dir(), run, visit, session).await
+        rows::keep_session(self.db.pool(), self.work_dir(), run, session, next).await
     }
 
-    /// Records that the stage's `visit` of run `run` works in `session`.
+    /// Records that the stage's `visit` of run `run` works in `session`,
+    /// adding it to the run's sessions where it is new, and gives its
+    /// number.
+    ///
+    /// # Errors
+    ///
+    /// When the run has no such visit or session, or the database fails.
     pub async fn stage_session(
         &self,
         run: RunId,
         visit: Visit,
-        session: StageSession,
-    ) -> Result<()> {
-        rows::stage_session(self.db.pool(), run, visit, session).await
+        session: StageSession<'_>,
+    ) -> Result<SessionNumber> {
+        rows::stage_session(self.db.pool(), self.work_dir(), run, visit, session).await
     }
 
-    /// The session of `worker` in run `run`, with its number, if it has
-    /// one.
+    /// The latest session of `worker` in run `run` that later stages go on
+    /// in, with its number, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// When the database fails or the session's row cannot be read.
     pub async fn session(&self, run: RunId, worker: &str) -> Result<Option<NumberedSession>> {
         rows::session(self.db.pool(), self.work_dir(), run, worker).await
     }
@@ -2043,6 +2070,28 @@ mod tests {
         }
     }
 
+    /// Starts `session` as the session of run `run`'s stage at `visit`,
+    /// and keeps it as one that later stages go on in.
+    async fn kept_as_it_goes_on(
+        runs: &Runs,
+        run: RunId,
+        visit: Visit,
+        session: &WorkerSession,
+    ) -> NumberedSession {
+        let number = runs
+            .stage_session(run, visit, StageSession::New(session))
+            .await
+            .unwrap();
+        let numbered = NumberedSession {
+            number,
+            session: session.clone(),
+        };
+        runs.keep_session(run, &numbered, Next::GoesOnInIt)
+            .await
+            .unwrap();
+        numbered
+    }
+
     #[test_log::test(tokio::test)]
     async fn a_run_works_in_the_session_its_stage_names_until_the_stage_ends() {
         let work_dir = tempfile::tempdir().unwrap();
@@ -2055,9 +2104,7 @@ mod tests {
                 .at(run, &position(worker, 1, false), time)
                 .await
                 .unwrap();
-            runs.keep_session(run, visit, &worker_session(work_dir.path(), worker))
-                .await
-                .unwrap();
+            kept_as_it_goes_on(&runs, run, visit, &worker_session(work_dir.path(), worker)).await;
             time += TimeDelta::minutes(1);
             runs.stage_ended(run, visit, "done", &[], None, time)
                 .await
@@ -2093,7 +2140,7 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_new_session_is_its_stages_once_it_is_first_kept() {
+    async fn a_new_session_is_its_stages_and_the_runs_as_it_starts_and_goes_on_once_kept_so() {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
@@ -2105,19 +2152,80 @@ mod tests {
             )
             .await
             .unwrap();
+        let started = worker_session(work_dir.path(), "designer");
 
-        runs.keep_session(run, visit, &worker_session(work_dir.path(), "designer"))
+        let number = runs
+            .stage_session(run, visit, StageSession::New(&started))
             .await
             .unwrap();
 
+        let recorded = runs.get(run).await.unwrap().unwrap();
+        assert_eq!(recorded.live(), Live::InFlight { working: Some(1) });
+        assert_eq!(recorded.sessions.len(), 1, "{:?}", recorded.sessions);
+        assert_eq!(
+            runs.session(run, "designer").await.unwrap(),
+            None,
+            "no later stage goes on in it yet"
+        );
+        let mut cost_so_far = started.clone();
+        cost_so_far.cost = Some(SessionCost {
+            time: Some(Duration::from_secs(90)),
+            spend: Some(figures()),
+        });
+        let first = NumberedSession {
+            number,
+            session: cost_so_far,
+        };
+        runs.keep_session(run, &first, Next::StartsAnew)
+            .await
+            .unwrap();
+        assert_eq!(runs.session(run, "designer").await.unwrap(), None);
+        assert_eq!(
+            runs.get(run).await.unwrap().unwrap().sessions[0]
+                .kept
+                .as_ref()
+                .unwrap()
+                .cost,
+            first.session.cost,
+            "a session that the stage starts anew after keeps its cost"
+        );
+
+        let mut again = worker_session(work_dir.path(), "designer");
+        again.record = work_dir.path().join("sessions/issue-42/designer-2");
+        let second = kept_as_it_goes_on(&runs, run, visit, &again).await;
+
+        assert_ne!(second.number, first.number);
         assert_eq!(
             runs.get(run).await.unwrap().unwrap().live(),
-            Live::InFlight { working: Some(1) }
+            Live::InFlight { working: Some(2) },
+            "the session after the one it started anew after"
+        );
+        assert_eq!(
+            runs.session(run, "designer").await.unwrap(),
+            Some(second.clone())
+        );
+        runs.keep_session(run, &second, Next::StartsAnew)
+            .await
+            .unwrap();
+        assert_eq!(
+            runs.session(run, "designer").await.unwrap(),
+            Some(second),
+            "a session that later stages go on in stays so"
         );
         let elsewhere = runs
             .stage_session(run, visit, StageSession::GoesOn(SessionNumber(7)))
             .await;
         assert!(elsewhere.is_err(), "the run has no session 7");
+        let unknown = NumberedSession {
+            number: SessionNumber(7),
+            session: again,
+        };
+        assert!(
+            runs.keep_session(run, &unknown, Next::GoesOnInIt)
+                .await
+                .is_err(),
+            "the run has no session 7 to keep"
+        );
     }
 
     #[test_log::test(tokio::test)]
@@ -2417,10 +2525,11 @@ mod tests {
                 spend: Some(figures()),
             }),
         };
-        runs.keep_session(run, design, &session).await.unwrap();
-        let mut later = session.clone();
-        later.counted = Duration::from_mins(15);
-        runs.keep_session(run, design, &later).await.unwrap();
+        let mut later = kept_as_it_goes_on(&runs, run, design, &session).await;
+        later.session.counted = Duration::from_mins(15);
+        runs.keep_session(run, &later, Next::GoesOnInIt)
+            .await
+            .unwrap();
         let waiting = runs
             .wait_event(
                 Some(Number(42)),
@@ -2500,15 +2609,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            reopened
-                .session(run, "designer")
-                .await
-                .unwrap()
-                .map(|numbered| numbered.session),
+            reopened.session(run, "designer").await.unwrap(),
             Some(later)
         );
         assert_eq!(reopened.session(run, "builder").await.unwrap(), None);
-        assert_eq!(recorded.sessions.len(), 1, "a worker has one session");
+        assert_eq!(
+            recorded.sessions.len(),
+            1,
+            "keeping a session again adds none"
+        );
         assert_eq!(
             reopened.ends(run).await.unwrap(),
             BTreeMap::from([

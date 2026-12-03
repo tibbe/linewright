@@ -30,8 +30,8 @@ use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results;
 use crate::runs::{
-    self, End, Journalled, NumberedSession, Output, OutputKey, Ran, RunId, Runs, SessionReports,
-    StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
+    self, End, Journalled, Next, NumberedSession, Output, OutputKey, Ran, RunId, Runs,
+    SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
@@ -840,7 +840,15 @@ impl Run<'_> {
         let mut retries = 0;
         loop {
             let earlier = self.shell.runs.session(self.id(), worker).await?;
-            let records = StageRecords::new(self, worker, visit, earlier.as_ref(), &stage_spend);
+            let counted = if self.full_timeout {
+                Duration::ZERO
+            } else {
+                earlier
+                    .as_ref()
+                    .map_or(Duration::ZERO, |earlier| earlier.session.counted)
+            };
+            let records =
+                StageRecords::new(self, worker, visit, earlier.as_ref(), counted, &stage_spend);
             let went = self
                 .converse(
                     &StageAt {
@@ -855,15 +863,20 @@ impl Run<'_> {
                 )
                 .await;
             let spend = records.stage_spend();
+            if records.kept().is_some() {
+                self.full_timeout = false;
+            }
             let failed_to_start = records.earlier.is_none()
-                && !records.turned()
-                && matches!(went, Err(Failure::Infrastructure(_)));
+                && (!records.opened()
+                    || (!records.turned() && matches!(went, Err(Failure::Infrastructure(_)))));
             let stopped_new = records.earlier.is_none() && matches!(went, Err(Failure::Cancelled));
-            if let Some(kept) = records.kept().filter(|_| !failed_to_start && !stopped_new) {
-                self.shell
-                    .runs
-                    .keep_session(self.id(), visit, &kept)
-                    .await?;
+            if let Some(kept) = records.kept() {
+                let next = if failed_to_start || stopped_new {
+                    Next::StartsAnew
+                } else {
+                    Next::GoesOnInIt
+                };
+                self.shell.runs.keep_session(self.id(), &kept, next).await?;
             }
             self.shell
                 .runs
@@ -923,7 +936,7 @@ impl Run<'_> {
         if let Some(kept) = records.kept() {
             self.shell
                 .runs
-                .keep_session(self.id(), visit, &kept)
+                .keep_session(self.id(), &kept, Next::GoesOnInIt)
                 .await?;
         }
         Ok(())
@@ -981,11 +994,6 @@ impl Run<'_> {
             (Some(branch), None) => (sessions.default_branch.clone(), Some(branch.clone())),
             (None, _) => (from.clone(), None),
         };
-        let counted = if std::mem::take(&mut self.full_timeout) {
-            Duration::ZERO
-        } else {
-            earlier.as_ref().map_or(Duration::ZERO, |s| s.counted)
-        };
         let item = self
             .item_json()
             .await
@@ -997,16 +1005,13 @@ impl Run<'_> {
             earlier.as_ref().map(|s| s.record.clone()),
             &mut self.clone,
             (&clone_from, new_branch.as_deref()),
-            counted,
+            records.counted,
         )
         .await;
         self.keep_clone().await.map_err(infra)?;
         let opened = opened?;
-        let record = opened.record.clone();
-        let session_id = earlier
-            .as_ref()
-            .map_or_else(|| uuid::Uuid::new_v4().to_string(), |s| s.harness.clone());
-        records.began(&record, &session_id, counted);
+        records.opened_in_its_clone();
+        let session_id = records.harness.clone();
         let text = self
             .files
             .prompt(stage.prompt().as_str())
@@ -1855,6 +1860,11 @@ struct StageRecords {
     worker: String,
     sessions_dir: PathBuf,
     earlier: Option<NumberedSession>,
+    /// The harness's ID of the session as it starts: the earlier session's,
+    /// or a new one.
+    harness: String,
+    /// What the session's timeout counted before this stage.
+    counted: Duration,
     /// `None` until the session is recorded.
     reports: Arc<Mutex<Option<SessionReports>>>,
     stage: Arc<Mutex<StageSpend>>,
@@ -1865,13 +1875,15 @@ struct StageRecords {
 impl StageRecords {
     /// The records of a stage of `worker` in `run`, at the stage's
     /// `visit`, whose session goes on in the one that `earlier` keeps, if
-    /// any, its turns' spend counted in `stage`, which every attempt at the
-    /// stage shares.
+    /// any, or else is new, its timeout having counted `counted` before
+    /// the stage, and its turns' spend counted in `stage`, which every
+    /// attempt at the stage shares.
     fn new(
         run: &Run<'_>,
         worker: &str,
         visit: Visit,
         earlier: Option<&NumberedSession>,
+        counted: Duration,
         stage: &Arc<Mutex<StageSpend>>,
     ) -> StageRecords {
         StageRecords {
@@ -1880,6 +1892,11 @@ impl StageRecords {
             visit,
             worker: worker.to_string(),
             sessions_dir: run.shell.sessions_dir.join(run.id().to_string()),
+            harness: earlier.map_or_else(
+                || uuid::Uuid::new_v4().to_string(),
+                |earlier| earlier.session.harness.clone(),
+            ),
+            counted,
             earlier: earlier.cloned(),
             reports: Arc::new(Mutex::new(None)),
             stage: Arc::clone(stage),
@@ -1888,23 +1905,27 @@ impl StageRecords {
         }
     }
 
-    /// The session's record is `record`, of the harness's ID `id`, its
-    /// timeout having counted `counted` before this stage.
-    fn began(&self, record: &Path, id: &str, counted: Duration) {
-        *lock_set_whole(&self.began) = Some(Began {
-            record: record.to_path_buf(),
-            harness: id.to_string(),
-            counted,
-            turned: false,
-        });
-    }
-
     /// A turn of the session ended, which goes on as the harness's `id`.
     fn turned_in(&self, id: &str) {
         if let Some(began) = lock_set_whole(&self.began).as_mut() {
             began.harness = id.to_string();
             began.turned = true;
         }
+    }
+
+    /// The session's clone is ready, and its agent is to start.
+    fn opened_in_its_clone(&self) {
+        if let Some(began) = lock_set_whole(&self.began).as_mut() {
+            began.opened = true;
+        }
+    }
+
+    /// Whether the session's agent was to start at this stage, its clone
+    /// ready.
+    fn opened(&self) -> bool {
+        lock_set_whole(&self.began)
+            .as_ref()
+            .is_some_and(|began| began.opened)
     }
 
     /// Whether a turn of the session ended at this stage.
@@ -1919,19 +1940,32 @@ impl StageRecords {
         lock_set_whole(&self.stage).figures()
     }
 
-    /// The worker's session as the record keeps it once this stage is done
-    /// with it, `None` where it never began.
-    fn kept(&self) -> Option<WorkerSession> {
+    /// The worker's session as the record keeps it now, `None` where it
+    /// never began.
+    fn kept(&self) -> Option<NumberedSession> {
         let Began {
+            number,
             record,
             harness,
-            counted,
             ..
         } = lock_set_whole(&self.began).clone()?;
-        let counted = counted + lock_set_whole(&self.ended).unwrap_or_default();
         let reports = lock_set_whole(&self.reports);
-        let reports = reports.as_ref()?;
-        Some(WorkerSession {
+        Some(NumberedSession {
+            number,
+            session: self.session_as(record, harness, reports.as_ref()?),
+        })
+    }
+
+    /// The worker's session in `record`, as the harness's `harness`, as
+    /// `reports` and the time counted have it now.
+    fn session_as(
+        &self,
+        record: PathBuf,
+        harness: String,
+        reports: &SessionReports,
+    ) -> WorkerSession {
+        let counted = self.counted + lock_set_whole(&self.ended).unwrap_or_default();
+        WorkerSession {
             worker: self.worker.clone(),
             harness,
             record,
@@ -1941,17 +1975,19 @@ impl StageRecords {
                 time: Some(counted),
                 ..reports.cost()
             }),
-        })
+        }
     }
 }
 
-/// A stage's session once it began: its record, its ID in the harness, what
-/// its timeout counted before the stage, and whether a turn of it ended.
+/// A stage's session once it began: its number in the run, its record, its
+/// ID in the harness, whether its agent was to start, its clone ready, and
+/// whether a turn of it ended.
 #[derive(Clone, Debug)]
 struct Began {
+    number: SessionNumber,
     record: PathBuf,
     harness: String,
-    counted: Duration,
+    opened: bool,
     turned: bool,
 }
 
@@ -1962,19 +1998,34 @@ impl RecordsSessions for StageRecords {
             .with_context(|| format!("making a record of a session of the run {}", self.run))
     }
 
-    /// A session that goes on is named as the one the stage's visit works
-    /// in now; a new one is, once [`Runs::keep_session`] first keeps it.
-    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Result<Reporter> {
-        if let Some(earlier) = &self.earlier {
-            self.runs
-                .stage_session(self.run, self.visit, StageSession::GoesOn(earlier.number))
-                .await?;
-        }
-        *lock_set_whole(&self.reports) = Some(match &self.earlier {
+    /// The session is named as the one the stage's visit works in, and a
+    /// new one is added to the run's sessions, as it starts.
+    async fn session(&self, dir: &Path, settings: &SessionSettings) -> Result<Reporter> {
+        let so_far = match &self.earlier {
             Some(NumberedSession { session, .. }) => {
                 SessionReports::resumed(session.ran.clone(), session.cost.clone())
             }
             None => SessionReports::new(Ran::new(settings)),
+        };
+        let session = match &self.earlier {
+            Some(earlier) => StageSession::GoesOn(earlier.number),
+            None => StageSession::New(&self.session_as(
+                dir.to_path_buf(),
+                self.harness.clone(),
+                &so_far,
+            )),
+        };
+        let number = self
+            .runs
+            .stage_session(self.run, self.visit, session)
+            .await?;
+        *lock_set_whole(&self.reports) = Some(so_far);
+        *lock_set_whole(&self.began) = Some(Began {
+            number,
+            record: dir.to_path_buf(),
+            harness: self.harness.clone(),
+            opened: false,
+            turned: false,
         });
         let (reports, stage, ended) =
             (self.reports.clone(), self.stage.clone(), self.ended.clone());

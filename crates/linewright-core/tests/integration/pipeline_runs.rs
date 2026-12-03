@@ -792,8 +792,111 @@ async fn a_serve_stopped_while_a_workers_first_stage_works_starts_it_again_in_a_
     );
     let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
     assert_eq!(recorded.outcome(), Outcome::Done);
-    assert_eq!(recorded.sessions.len(), 1, "{:?}", recorded.sessions);
+    let [ended, after] = &recorded.sessions[..] else {
+        panic!(
+            "the session that the restart ended, and the one after it: {:?}",
+            recorded.sessions
+        );
+    };
+    assert!(
+        std::fs::read_to_string(ended.dir.join(linewright_core::transcript::OUTPUT))
+            .unwrap()
+            .contains("designing"),
+        "the session that the restart ended keeps its transcript"
+    );
+    assert_ne!(ended.dir, after.dir);
     drop(held);
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_workers_first_session_is_in_the_runs_record_while_it_works() {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let held = world.harness.hold();
+    ask_for_work(&world);
+    world.factory.cycle().await.unwrap();
+    let design_records = world.work_dir.join("sessions/1/stage-design");
+    held.writes("designing\n");
+    eventually(|| {
+        std::fs::read_dir(&design_records).is_ok_and(|records| {
+            records.flatten().any(|record| {
+                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
+                    .is_ok_and(|output| output.contains("designing"))
+            })
+        })
+    })
+    .await;
+
+    let runs = runs_of(&world).await;
+    let recorded = runs.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(
+        recorded.live(),
+        linewright_core::transcript::Live::InFlight { working: Some(1) }
+    );
+    let [working] = &recorded.sessions[..] else {
+        panic!("the working session: {:?}", recorded.sessions);
+    };
+    assert_eq!(working.worker.as_deref(), Some("builder"));
+    assert!(working.dir.starts_with(&design_records), "{working:?}");
+    let transcript = linewright_core::logs::answer(
+        Some(&runs),
+        &linewright_core::logs::Which::Run {
+            id: run(1),
+            item: None,
+        },
+    )
+    .await
+    .unwrap();
+    let shown = linewright_core::transcript::render(
+        &transcript,
+        linewright_core::transcript::Verbosity::Compact,
+        false,
+    );
+    assert!(shown.starts_with("run: 1\nsession 1: started "), "{shown}");
+    drop(held);
+    world.factory.settle().await;
+}
+
+#[test_log::test(tokio::test)]
+async fn a_stage_that_failed_on_its_infrastructure_before_a_turn_ended_is_retried_in_a_new_session_after_it()
+ {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let tries = Arc::new(AtomicUsize::new(0));
+    world.harness.on_stage("design", {
+        let tries = tries.clone();
+        move |_| {
+            if tries.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(SessionError::Infrastructure("the harness lost it".into()));
+            }
+            Ok(designed().into())
+        }
+    });
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(
+        turns
+            .iter()
+            .map(|t| (t.purpose.clone(), t.from.is_some()))
+            .collect::<Vec<_>>(),
+        [
+            (Purpose::Stage("design".into()), false),
+            (Purpose::Stage("design".into()), false),
+            (Purpose::Stage("implement".into()), true)
+        ],
+        "the retry starts a new session, which implement goes on in"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Done);
+    assert_eq!(
+        recorded.sessions.len(),
+        2,
+        "the session that failed and the retry's: {:?}",
+        recorded.sessions
+    );
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
@@ -1008,6 +1111,12 @@ async fn a_run_that_timed_out_resumed_goes_on_in_its_clone_and_its_session_and_e
     );
     let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
     assert_eq!(recorded.outcome(), Outcome::Done);
+    assert_eq!(
+        recorded.sessions.len(),
+        1,
+        "the resumed stage goes on in the session that timed out: {:?}",
+        recorded.sessions
+    );
     assert!(
         !labels(&world.issue(issue)).contains(&"ready-for-human"),
         "Linewright removes `ready-for-human` as it resumes the run"

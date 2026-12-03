@@ -7,8 +7,8 @@ use linewright_core::cost::SessionCost;
 use linewright_core::domain::Number;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
-    self, Layers, ListError, Listing, Output, Position, Query, Ran, Recorded, RunId, Runs,
-    SessionEntry, SessionKept, Visit, WorkerSession,
+    self, Layers, ListError, Listing, Next, NumberedSession, Output, Position, Query, Ran,
+    Recorded, RunId, Runs, SessionEntry, SessionKept, StageSession, Visit, WorkerSession,
 };
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
@@ -211,20 +211,21 @@ async fn sessions_of_12(runs: &Runs, dir: &Path) {
             (Setting::MODEL, source),
             (Setting::EFFORT, Layer::Repository),
         ]);
-        runs.keep_session(
-            run,
-            Visit::new(1).unwrap(),
-            &WorkerSession {
-                worker: worker.to_owned(),
-                harness: format!("{worker}-session"),
-                record: dir.join(format!("sessions/issue-12/{worker}")),
-                counted: Duration::from_secs(60),
-                ran,
-                cost: Some(SessionCost::default()),
-            },
-        )
-        .await
-        .unwrap();
+        let session = WorkerSession {
+            worker: worker.to_owned(),
+            harness: format!("{worker}-session"),
+            record: dir.join(format!("sessions/issue-12/{worker}")),
+            counted: Duration::from_secs(60),
+            ran,
+            cost: Some(SessionCost::default()),
+        };
+        let number = runs
+            .stage_session(run, Visit::new(1).unwrap(), StageSession::New(&session))
+            .await
+            .unwrap();
+        runs.keep_session(run, &NumberedSession { number, session }, Next::GoesOnInIt)
+            .await
+            .unwrap();
     }
 }
 
