@@ -1519,9 +1519,10 @@ const EARLIER_RUNS: i64 = 60;
 /// runs the seed records.
 const EARLIER_RUNS_FROM: i64 = 100;
 
-/// The IDs of the runs without an item: one that a schedule started, and one
-/// that a workflow run started.
-const ITEMLESS_RUNS: [i64; 2] = [98, 99];
+/// The IDs of the runs without an item: one that a schedule started, one
+/// that a workflow run started, and one that each of a push, a check suite
+/// and a commit status started.
+const ITEMLESS_RUNS: [i64; 5] = [95, 96, 97, 98, 99];
 
 /// Records the runs without an item, [`ITEMLESS_RUNS`], each done in a
 /// minute the morning before the clock starts.
@@ -1534,7 +1535,35 @@ pub async fn itemless_runs(work_dir: &Path) -> Result<()> {
         .filename(work_dir.join("linewright.db"))
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let commit = "5ff00348cb5a392276a772be09ca518186fc4e3e";
     let events = [
+        (
+            json!({"event": "push", "branch": DEFAULT_BRANCH, "commit": commit, "actor": MAINTAINER}),
+            "2026-03-01T06:00:00Z",
+            "2026-03-01T06:01:00Z",
+        ),
+        (
+            json!({
+                "event": "check_suite_completed",
+                "conclusion": "failure",
+                "commit": commit,
+                "branch": DEFAULT_BRANCH,
+                "actor": MAINTAINER,
+            }),
+            "2026-03-01T06:20:00Z",
+            "2026-03-01T06:21:00Z",
+        ),
+        (
+            json!({
+                "event": "commit_status",
+                "state": "error",
+                "context": "ci/build",
+                "commit": commit,
+                "actor": "circleci[bot]",
+            }),
+            "2026-03-01T06:40:00Z",
+            "2026-03-01T06:41:00Z",
+        ),
         (
             json!({"event": "cron_fired", "schedule": "0 7 * * *", "time": "2026-03-01T07:00:00Z"}),
             "2026-03-01T07:00:00Z",

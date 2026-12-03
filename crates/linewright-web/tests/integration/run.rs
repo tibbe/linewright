@@ -630,6 +630,9 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
         (3, serde_json::Value::Null),
         (4, by("schedule")),
         (5, by("workflow-run.completed")),
+        (6, by("check_suite_completed")),
+        (7, by("commit_status")),
+        (8, by("push")),
     ] {
         pages
             .record(&json!({
@@ -644,7 +647,7 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
     }
 
     let mut lines: Vec<(Vec<String>, Vec<String>)> = vec![];
-    for id in [1, 2, 3, 4, 5] {
+    for id in [1, 2, 3, 4, 5, 6, 7, 8] {
         let html = pages.page(&format!("/runs/{id}")).await;
         let line = select(&html, "#heading .line")
             .into_iter()
@@ -672,6 +675,18 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
             (
                 vec!["Run 5 (it started no session)".to_string()],
                 vec!["workflow run".to_string()]
+            ),
+            (
+                vec!["Run 6 (it started no session)".to_string()],
+                vec!["check suite".to_string()]
+            ),
+            (
+                vec!["Run 7 (it started no session)".to_string()],
+                vec!["commit status".to_string()]
+            ),
+            (
+                vec!["Run 8 (it started no session)".to_string()],
+                vec!["push".to_string()]
             ),
         ],
         "a run that an earlier release kept names what started it in the names it gave them"
