@@ -1,9 +1,11 @@
 //! The store's schemas, part of the binary, and the registry that resolves
 //! their `linewright:` IDs for JSON Schema (draft-07) checks.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use jsonschema::{Draft, Registry, Resource, ValidationError, Validator};
+use jsonschema::{Draft, ReferencingError, Registry, Resource, ValidationError, Validator};
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
 /// Each of the store's schemas, by its `$id`, as Linewright has it.
@@ -83,6 +85,196 @@ pub fn validator(schema: &Value) -> Result<Validator, ValidationError<'static>> 
         .build(schema)
 }
 
+/// `schema` as the agent reads it: each `$ref` replaced by the schema that
+/// it refers to, as `validator` resolves it, so that the two accept the
+/// same values. A `$ref` back to a schema that holds it stays a `$ref`,
+/// and the entries of `definitions` that such a `$ref` leads into stay
+/// with it; no other `definitions` are left.
+///
+/// # Errors
+///
+/// When a `$ref` of `schema` leads to what neither it nor the registry
+/// holds.
+pub fn written_out(schema: &Value) -> Result<Value, ReferencingError> {
+    let mut written = jsonschema::options()
+        .with_draft(Draft::Draft7)
+        .with_registry(registry())
+        .dereference(schema)?;
+    let kept = definitions_led_into(&written);
+    keep_definitions(&mut written, &mut Vec::new(), &kept);
+    Ok(written)
+}
+
+/// Where a schema's keyword `definitions` holds an entry: the path of the
+/// entry from the root, by the segments of its JSON Pointer.
+type Entry = Vec<String>;
+
+/// The entries of `definitions` in `schema` that its `$ref`s lead into:
+/// those of the schema outside `definitions`, and those of the entries
+/// that they lead into, in turn.
+fn definitions_led_into(schema: &Value) -> BTreeSet<Entry> {
+    let mut kept = BTreeSet::new();
+    let mut unread = vec![Vec::new()];
+    while let Some(at) = unread.pop() {
+        let mut references = Vec::new();
+        if let Some(read) = at_path(schema, &at) {
+            references_outside_definitions(read, &mut references);
+        }
+        for reference in references {
+            for entry in entries_on(schema, &reference) {
+                if kept.insert(entry.clone()) {
+                    unread.push(entry);
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// The value at `path` in `value`.
+fn at_path<'v>(value: &'v Value, path: &[String]) -> Option<&'v Value> {
+    path.iter().try_fold(value, |value, segment| match value {
+        Value::Object(map) => map.get(segment),
+        Value::Array(entries) => entries.get(segment.parse::<usize>().ok()?),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => None,
+    })
+}
+
+/// The segments of the JSON Pointer of each `$ref` to the schema's own
+/// document in `value`, but for those in a `definitions`, or in the values
+/// that keywords such as `const` hold.
+fn references_outside_definitions(value: &Value, found: &mut Vec<Vec<String>>) {
+    match value {
+        Value::Object(map) => {
+            for (keyword, entry) in map {
+                match (keyword.as_str(), entry) {
+                    ("$ref", Value::String(reference)) => found.extend(pointer(reference)),
+                    ("definitions" | "const" | "enum" | "default" | "examples", _) => {}
+                    ("properties" | "patternProperties" | "dependencies", Value::Object(named)) => {
+                        for schema in named.values() {
+                            references_outside_definitions(schema, found);
+                        }
+                    }
+                    (_, entry) => references_outside_definitions(entry, found),
+                }
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                references_outside_definitions(entry, found);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+/// The segments of the JSON Pointer that `reference` gives in its own
+/// document, `None` where it leads to another document or names an anchor.
+fn pointer(reference: &str) -> Option<Vec<String>> {
+    let fragment = reference.strip_prefix('#')?;
+    let fragment = percent_decode_str(fragment).decode_utf8().ok()?;
+    if fragment.is_empty() {
+        return Some(Vec::new());
+    }
+    let rest = fragment.strip_prefix('/')?;
+    Some(
+        rest.split('/')
+            .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
+            .collect(),
+    )
+}
+
+/// Each entry of a `definitions` keyword that the path `to` in `schema`
+/// passes through or ends at.
+fn entries_on(schema: &Value, to: &[String]) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let mut at = schema;
+    let mut index = 0;
+    while index < to.len() {
+        let Value::Object(map) = at else {
+            let Some(next) = at_path(at, &to[index..=index]) else {
+                break;
+            };
+            at = next;
+            index += 1;
+            continue;
+        };
+        let keyword = to[index].as_str();
+        let Some(value) = map.get(keyword) else {
+            break;
+        };
+        match keyword {
+            "const" | "enum" | "default" | "examples" => break,
+            "definitions" | "properties" | "patternProperties" | "dependencies" => {
+                let Some(name) = to.get(index + 1) else {
+                    break;
+                };
+                if keyword == "definitions" {
+                    entries.push(to[..index + 2].to_vec());
+                }
+                let Some(next) = value.get(name) else {
+                    break;
+                };
+                at = next;
+                index += 2;
+            }
+            _ => {
+                at = value;
+                index += 1;
+            }
+        }
+    }
+    entries
+}
+
+/// `value`, at `path`, without the entries of its `definitions` that `kept`
+/// does not hold, and without a `definitions` that is left with none.
+fn keep_definitions(value: &mut Value, path: &mut Vec<String>, kept: &BTreeSet<Entry>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(definitions)) = map.get_mut("definitions") {
+                path.push("definitions".to_string());
+                definitions.retain(|name, _| {
+                    path.push(name.clone());
+                    let keep = kept.contains(path);
+                    path.pop();
+                    keep
+                });
+                path.pop();
+                if definitions.is_empty() {
+                    map.remove("definitions");
+                }
+            }
+            for (keyword, entry) in map.iter_mut() {
+                path.push(keyword.clone());
+                match (keyword.as_str(), entry) {
+                    ("const" | "enum" | "default" | "examples", _) => {}
+                    (
+                        "definitions" | "properties" | "patternProperties" | "dependencies",
+                        Value::Object(named),
+                    ) => {
+                        for (name, schema) in named.iter_mut() {
+                            path.push(name.clone());
+                            keep_definitions(schema, path, kept);
+                            path.pop();
+                        }
+                    }
+                    (_, entry) => keep_definitions(entry, path, kept),
+                }
+                path.pop();
+            }
+        }
+        Value::Array(entries) => {
+            for (index, entry) in entries.iter_mut().enumerate() {
+                path.push(index.to_string());
+                keep_definitions(entry, path, kept);
+                path.pop();
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -140,5 +332,44 @@ mod tests {
             &json!({"$ref": "linewright:outputs#/definitions/create_issue"}),
             &json!({"type": "create_issue", "title": "Do A", "body": "", "depends-on": "a"})
         ));
+    }
+
+    #[test_log::test]
+    fn a_property_named_as_a_keyword_is_kept_in_the_written_out_schema() {
+        let schema = json!({"type": "object", "properties": {
+            "definitions": {"type": "string"},
+            "const": {"$ref": "#/definitions/text"}},
+            "definitions": {"text": {"type": "string", "minLength": 2}}});
+
+        assert_eq!(
+            written_out(&schema).unwrap(),
+            json!({"type": "object", "properties": {
+                "definitions": {"type": "string"},
+                "const": {"type": "string", "minLength": 2}}})
+        );
+    }
+
+    #[test_log::test]
+    fn a_cycle_into_a_definition_keeps_the_definitions_that_it_leads_through() {
+        let schema = json!({"properties": {"a": {"$ref": "#/definitions/a"}},
+            "definitions": {
+                "a": {"properties": {"b": {"$ref": "#/definitions/b"}}},
+                "b": {"properties": {"a": {"$ref": "#/definitions/a"}}, "required": ["a"]},
+                "unused": {"type": "string"}}});
+
+        let written = written_out(&schema).unwrap();
+
+        let kept: Vec<&String> = written["definitions"].as_object().unwrap().keys().collect();
+        assert_eq!(kept, ["a", "b"], "{written:#}");
+        for value in [
+            json!({"a": {"b": {"a": {"b": {"a": {}}}}}}),
+            json!({"a": {"b": {"a": {"b": {}}}}}),
+        ] {
+            assert_eq!(
+                validator(&written).unwrap().is_valid(&value),
+                validator(&schema).unwrap().is_valid(&value),
+                "{value}"
+            );
+        }
     }
 }

@@ -587,6 +587,100 @@ fn a_recursive_schema_passes_and_its_contract_means_what_it_says() {
     assert_eq!(contract.schema()["type"], json!("object"));
 }
 
+/// Each key `definitions` in `schema`, at any depth.
+fn definitions_in(schema: &Value) -> usize {
+    match schema {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| usize::from(key == "definitions") + definitions_in(value))
+            .sum(),
+        Value::Array(entries) => entries.iter().map(definitions_in).sum(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => 0,
+    }
+}
+
+#[test_log::test]
+fn a_written_out_schema_holds_what_it_refers_to_where_it_refers_to_it() {
+    let schema = r##"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "summary": {"$ref": "#/definitions/summary"}},
+        "required": ["outcome", "summary"],
+        "definitions": {"summary": {"$ref": "#/definitions/text"},
+        "text": {"type": "string", "minLength": 3}}}"##;
+    let read = with(&[
+        (
+            PIPELINE_FILE,
+            &pipeline_asking("      add_comment: {}\n      add_labels: { allowed: [bug] }\n"),
+        ),
+        ("r.json", schema),
+    ]);
+    let files = check(&read, None).unwrap();
+    let contract = files.contract(&StageName::new("a").unwrap()).unwrap();
+    let written = contract.written_out();
+
+    assert_eq!(references(written), Vec::<String>::new());
+    assert_eq!(definitions_in(written), 0, "{written:#}");
+    let alone = jsonschema::draft7::new(written).unwrap();
+    for result in [
+        json!({"outcome": "done", "summary": "Fine"}),
+        json!({"outcome": "done", "summary": "No"}),
+        json!({"outcome": "done"}),
+        json!({"outcome": "other", "summary": "Fine"}),
+        json!({"outcome": "done", "summary": "Fine",
+            "outputs": [{"type": "add_comment", "body": "Done."}]}),
+        json!({"outcome": "done", "summary": "Fine", "outputs": [{"type": "add_comment"}]}),
+        json!({"outcome": "done", "summary": "Fine",
+            "outputs": [{"type": "add_labels", "labels": ["bug"]}]}),
+        json!({"outcome": "done", "summary": "Fine",
+            "outputs": [{"type": "add_labels", "labels": ["wontfix"]}]}),
+        json!({"outcome": "done", "summary": "Fine",
+            "outputs": [{"type": "create_issue", "title": "A", "body": ""}]}),
+    ] {
+        assert_eq!(
+            alone.is_valid(&result),
+            contract.validator().is_valid(&result),
+            "{result}"
+        );
+    }
+}
+
+#[test_log::test]
+fn a_recursive_schema_keeps_its_cycle_as_a_ref_with_its_target_under_definitions() {
+    let schema = r##"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "tree": {"$ref": "#/definitions/tree"}}, "required": ["outcome"],
+        "definitions": {"unused": {"type": "string"},
+        "tree": {"type": "object", "properties": {"name": {"type": "string"},
+        "children": {"type": "array", "items": {"$ref": "#/definitions/tree"}}},
+        "required": ["name"]}}}"##;
+    let read = with(&[("r.json", schema)]);
+    let files = check(&read, None).unwrap();
+    let contract = files.contract(&StageName::new("a").unwrap()).unwrap();
+    let written = contract.written_out();
+
+    let refs = references(written);
+    assert_ne!(refs, Vec::<String>::new());
+    assert!(
+        refs.iter()
+            .all(|reference| reference == "#/definitions/tree"),
+        "{written:#}"
+    );
+    let definitions = written["definitions"].as_object().unwrap();
+    assert_eq!(definitions.keys().collect::<Vec<_>>(), ["tree"]);
+    assert_eq!(written["properties"]["tree"]["required"], json!(["name"]));
+    let alone = jsonschema::draft7::new(written).unwrap();
+    for result in [
+        json!({"outcome": "done", "tree": {"name": "a", "children": [{"name": "b"}]}}),
+        json!({"outcome": "done", "tree": {"name": "a",
+            "children": [{"name": "b", "children": [{"children": []}]}]}}),
+        json!({"outcome": "done", "tree": {"children": []}}),
+    ] {
+        assert_eq!(
+            alone.is_valid(&result),
+            contract.validator().is_valid(&result),
+            "{result}"
+        );
+    }
+}
+
 #[test_log::test]
 fn a_schema_that_two_stages_name_has_its_problems_once() {
     let pipeline = "workers:\n  w: {}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    \

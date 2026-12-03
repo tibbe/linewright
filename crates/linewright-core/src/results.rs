@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::prompts::SCORER_SCHEMA;
+use crate::store::schemas;
 
 /// What a scorer answers.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -139,7 +140,8 @@ fn trimmed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Erro
 }
 
 struct Schema {
-    value: Arc<Value>,
+    /// The schema, written out as the agent reads it.
+    written_out: Arc<Value>,
     validator: Validator,
     /// The `outcome` of each of the top-level `oneOf`'s shapes, in order,
     /// with the shape's index.
@@ -169,8 +171,9 @@ fn compile(text: &str) -> Result<Schema, String> {
                 .ok_or_else(|| "a `oneOf` shape has no `outcome` const".to_string())
         })
         .collect::<Result<_, _>>()?;
+    let written_out = schemas::written_out(&value).map_err(|e| e.to_string())?;
     Ok(Schema {
-        value: Arc::new(value),
+        written_out: Arc::new(written_out),
         validator,
         shapes,
     })
@@ -341,9 +344,11 @@ pub fn parse_scorer(result: Option<&Value>) -> Result<ScorerResult, ParseError> 
     })
 }
 
-/// The scorer's schema, as the harness is given it.
+/// The scorer's schema, as the harness is given it, written out as for a
+/// stage's (`Contract::written_out`). It has no `$ref`, so it is the file
+/// as it is.
 pub fn scorer_schema() -> Arc<Value> {
-    SCHEMA.value.clone()
+    SCHEMA.written_out.clone()
 }
 
 #[cfg(test)]
@@ -473,5 +478,12 @@ mod tests {
     #[test_log::test]
     fn a_turn_with_no_result_is_sent_back() {
         assert_eq!(parse_scorer(None).unwrap_err(), ParseError::NoResult);
+    }
+
+    #[test_log::test]
+    fn the_scorers_schema_written_out_is_the_file_as_it_is() {
+        let file: Value = serde_json::from_str(SCORER_SCHEMA).unwrap();
+
+        assert_eq!(*scorer_schema(), file);
     }
 }

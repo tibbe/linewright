@@ -101,6 +101,7 @@ pub struct Contract {
     shapes: Vec<(Outcome, Option<usize>)>,
     validator: Arc<Validator>,
     schema: Arc<Value>,
+    written_out: Arc<Value>,
 }
 
 impl Contract {
@@ -128,6 +129,13 @@ impl Contract {
     /// it, and with `type: object` at its root.
     pub fn schema(&self) -> &Arc<Value> {
         &self.schema
+    }
+
+    /// The same schema as the validator's, as the agent reads it: each
+    /// `$ref` written out where it is used, but for one that leads back to
+    /// a schema holding it.
+    pub fn written_out(&self) -> &Arc<Value> {
+        &self.written_out
     }
 }
 
@@ -307,6 +315,8 @@ fn contract(schema: &Checked, can: &Can) -> Result<Contract, String> {
     let composed = schema.contract(can);
     let validator =
         schemas::validator(&composed).map_err(|error| format!("is not a JSON Schema: {error}"))?;
+    let written_out = schemas::written_out(&composed)
+        .map_err(|error| format!("is not a JSON Schema: {error}"))?;
     Ok(Contract {
         outcomes: schema
             .outcomes()
@@ -320,6 +330,7 @@ fn contract(schema: &Checked, can: &Can) -> Result<Contract, String> {
             .collect(),
         validator: Arc::new(validator),
         schema: Arc::new(composed),
+        written_out: Arc::new(written_out),
     })
 }
 
