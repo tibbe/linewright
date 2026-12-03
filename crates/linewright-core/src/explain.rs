@@ -43,14 +43,31 @@ pub struct Explanation {
     /// The run that filed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filed_by: Option<RunId>,
-    /// The run in flight that holds it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_in_flight: Option<Run>,
+    /// Its runs in flight: the one that works on it first, then the one
+    /// that waits on it.
+    /// An older `serve`'s answer gives its one run in flight as
+    /// `run_in_flight`, which reads as a list of it.
+    #[serde(default, alias = "run_in_flight", deserialize_with = "one_or_more")]
+    pub runs_in_flight: Vec<Run>,
     /// The latest failed run on it that can be resumed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_run: Option<RunId>,
     #[serde(flatten)]
     pub runs: ItemRuns,
+}
+
+/// A list of runs, or one run on its own, as a list.
+fn one_or_more<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Run>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMore {
+        More(Vec<Run>),
+        One(Box<Run>),
+    }
+    Ok(match OneOrMore::deserialize(deserializer)? {
+        OneOrMore::More(runs) => runs,
+        OneOrMore::One(run) => vec![*run],
+    })
 }
 
 /// Where an item stands. Its JSON gives the status by its name in
@@ -231,10 +248,6 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
     };
     let numbers = |items: &[Related]| items.iter().map(Related::number).collect();
     let on = |run: &&Recorded| run.on(number);
-    let run_in_flight = recorded
-        .iter()
-        .filter(on)
-        .find(|run| run.outcome().in_flight());
     Explanation {
         number,
         title: read.title().to_string(),
@@ -255,7 +268,10 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
         pull_requests: numbers(&facts.pull_requests),
         closes: numbers(&facts.closes),
         filed_by: facts.filed_by,
-        run_in_flight: run_in_flight.map(|run| run.clone().listed(now, false)),
+        runs_in_flight: runs::in_flight_on(recorded, number)
+            .into_iter()
+            .map(|run| run.clone().listed(now, false))
+            .collect(),
         failed_run: recorded
             .iter()
             .filter(on)
@@ -269,7 +285,7 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
 /// `explanation` as `explain` writes it: a line for each part it has, as
 /// "LABEL: VALUE": #N and its title, its status, when it was last read, what
 /// it waits for, the files Linewright cannot use, the items it relates to,
-/// the run that filed it, its run in flight, its failed run and its past
+/// the run that filed it, its runs in flight, its failed run and its past
 /// runs.
 pub fn render(explanation: &Explanation, colour: bool) -> String {
     let paint = Paint(colour);
@@ -320,7 +336,7 @@ pub fn render(explanation: &Explanation, colour: bool) -> String {
     if let Some(run) = explanation.filed_by {
         line("filed by", format!("run {run}"));
     }
-    if let Some(run) = &explanation.run_in_flight {
+    for run in &explanation.runs_in_flight {
         line("run in flight", runs::render_run(run, paint));
     }
     if let Some(run) = explanation.failed_run {

@@ -1911,6 +1911,19 @@ pub fn newest_first(runs: &mut [&Recorded]) {
     runs.sort_by_key(|run| std::cmp::Reverse((run.started_at, run.id)));
 }
 
+/// The runs in flight among `recorded` that are on `item`: those that work
+/// on it, then those that wait on it, each newest first.
+pub fn in_flight_on(recorded: &[Recorded], item: Number) -> Vec<&Recorded> {
+    let mut runs: Vec<&Recorded> = recorded
+        .iter()
+        .filter(|run| run.on(item) && run.outcome().in_flight())
+        .collect();
+    newest_first(&mut runs);
+    let waits = |run: &&Recorded| run.outcome() == Outcome::Waiting;
+    runs.sort_by_key(waits);
+    runs
+}
+
 /// A run's line: "ID: OUTCOME — WHERE, started TIME, ran DURATION", its
 /// outcome red where it failed and bold where it works.
 pub(crate) fn render_run(run: &Run, paint: Paint) -> String {
