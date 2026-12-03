@@ -11,6 +11,7 @@ use chrono::TimeZone as _;
 
 use super::*;
 use crate::domain::Login;
+use crate::git::CommitId;
 use crate::pipeline::{Pipeline, check_pipeline};
 use crate::store::events::{Actor, ItemState};
 
@@ -141,6 +142,16 @@ fn position(name: &str, n: u32) -> Position {
         stage: stage(name),
         round: round(n),
     }
+}
+
+/// The commit that a run's wait in these tests is about.
+fn commit() -> CommitId {
+    CommitId::from("31859654f564891332c6299a483b8e11c0be1484")
+}
+
+/// A commit pushed onto a pull request after its wait started.
+fn pushed_later() -> CommitId {
+    CommitId::from("580ec58e05fc85d62e3ea36f2aae628cf4f4b84c")
 }
 
 fn outcome(name: &str) -> Outcome {

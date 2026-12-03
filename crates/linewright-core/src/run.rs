@@ -578,6 +578,17 @@ impl Run<'_> {
                     }
                 }
                 Advance::Wait { position, deadline } => {
+                    let pull = self
+                        .state
+                        .pull
+                        .context("a run comes to a wait only with a pull request")?;
+                    let commit = self
+                        .shell
+                        .sessions
+                        .store
+                        .pull_head(pull)
+                        .await
+                        .with_context(|| format!("reading the head of {pull} to wait on"))?;
                     let came = self
                         .shell
                         .runs
@@ -585,10 +596,15 @@ impl Run<'_> {
                             self.id(),
                             position.stage.as_str(),
                             position.round,
+                            &commit,
                             self.now(),
                         )
                         .await?;
-                    self.state.at = At::Waiting { position, deadline };
+                    self.state.at = At::Waiting {
+                        position,
+                        deadline,
+                        commit,
+                    };
                     if let Err(error) = self.let_clone_go().await {
                         warn!(run = %self.id(), error = format!("{error:#}"), "letting go of the clone of a waiting run");
                     }

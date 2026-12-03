@@ -106,6 +106,16 @@ pub async fn as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
         .unwrap_or_else(|e| panic!("forgetting how a run's item stood at its start: {e}"));
 }
 
+/// Has the record of run `run` in the database of `work_dir` keep no commit
+/// for its waits, as a wait that an earlier release kept.
+pub async fn waits_as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
+    sqlx::query("UPDATE run_stages SET wait_commit = NULL WHERE run = ?")
+        .bind(i64::try_from(run.get()).unwrap_or_else(|e| panic!("{run}: {e}")))
+        .execute(&back_door(work_dir).await)
+        .await
+        .unwrap_or_else(|e| panic!("forgetting the commits of a run's waits: {e}"));
+}
+
 /// The column that keeps how a run's item stood at its start, as the
 /// record's file form gives it in `item_at_start`.
 fn item_at_start(at_start: &serde_json::Value) -> Option<String> {

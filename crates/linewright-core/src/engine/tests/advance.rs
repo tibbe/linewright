@@ -45,11 +45,15 @@ fn waiting(name: &str, n: u32) -> At {
     At::Waiting {
         position: position(name, n),
         deadline: at(18, 0),
+        commit: commit(),
     }
 }
 
+/// The pull request #8 at its head when its run came to its wait, with
+/// `checks`.
 fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserved {
     PullObserved {
+        head: commit(),
         checks: checks
             .iter()
             .map(|(name, state)| Check {
@@ -160,11 +164,10 @@ fn a_run_that_a_person_stops_is_cancelled_whether_it_works_or_waits() {
 
 #[test_log::test]
 fn the_record_gives_where_a_restarted_run_was() {
-    let kept = |name: &str, waiting: bool, outcome_name: Option<&str>| Kept {
+    let kept = |name: &str, stood: Stood| Kept {
         position: position(name, 2),
-        waiting,
         since: at(12, 0),
-        outcome: outcome_name.map(outcome),
+        stood,
     };
     let restarted = |last: Option<&Kept>| at_restart(id(1), last, &pipeline());
 
@@ -174,29 +177,32 @@ fn the_record_gives_where_a_restarted_run_was() {
         "before its first stage"
     );
     assert_eq!(
-        restarted(Some(&kept("fix", false, None))),
+        restarted(Some(&kept("fix", Stood::Working))),
         Ok(At::Working(position("fix", 2)))
     );
     assert_eq!(
-        restarted(Some(&kept("fix", false, Some("done")))),
+        restarted(Some(&kept("fix", Stood::Accepted(outcome("done"))))),
         Ok(acting("fix", 2, "done")),
         "a result accepted: its outcome's actions"
     );
     assert_eq!(
-        restarted(Some(&kept("ci", true, None))),
+        restarted(Some(&kept("ci", Stood::Waiting(commit())))),
         Ok(At::Waiting {
             position: position("ci", 2),
             deadline: at(18, 0),
+            commit: commit(),
         }),
-        "a wait's deadline counts from when the run came to it"
+        "a wait's deadline counts from when the run came to it, and its commit is kept"
     );
     assert_eq!(
-        restarted(Some(&kept("ci", true, Some("failed")))),
+        restarted(Some(&kept("ci", Stood::WaitEnded(outcome("failed"))))),
         Ok(acting("ci", 2, "failed")),
         "a wait that ended: its outcome's actions"
     );
-    assert!(restarted(Some(&kept("gone", false, None))).is_err());
-    assert!(restarted(Some(&kept("ci", false, None))).is_err());
+    assert!(restarted(Some(&kept("gone", Stood::Working))).is_err());
+    assert!(restarted(Some(&kept("ci", Stood::Working))).is_err());
+    assert!(restarted(Some(&kept("fix", Stood::Waiting(commit())))).is_err());
+    assert!(restarted(Some(&kept("ci", Stood::Accepted(outcome("failed"))))).is_err());
 }
 
 #[test_log::test]
@@ -540,4 +546,64 @@ fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failu
         )
         .is_err()
     );
+}
+
+#[test_log::test]
+fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_naming_its_commit()
+{
+    let moved = |checks: &[(&str, CheckState)], mergeability: Mergeability| PullObserved {
+        head: pushed_later(),
+        ..pull(checks, mergeability)
+    };
+    let cases = [
+        (
+            "ci",
+            moved(&[("test", CheckState::Passed)], Mergeability::Unknown),
+            FailReason::ChecksDeadline {
+                deadline: Duration::from_hours(6),
+                lack: ChecksLack::HeadMoved(commit()),
+            },
+        ),
+        (
+            "ci",
+            moved(&[], Mergeability::Unknown),
+            FailReason::ChecksDeadline {
+                deadline: Duration::from_hours(6),
+                lack: ChecksLack::HeadMoved(commit()),
+            },
+        ),
+        (
+            "ready",
+            moved(&[], Mergeability::Clean),
+            FailReason::MergeDeadline {
+                deadline: Duration::from_mins(90),
+                lack: MergeLack::HeadMoved(commit()),
+            },
+        ),
+    ];
+    for (wait, observed, reason) in cases {
+        let state = run(waiting(wait, 1), true);
+        let stands = |now: Timestamp| {
+            waited(
+                &state,
+                &pipeline(),
+                &observed,
+                Duration::from_secs(120),
+                now,
+            )
+            .unwrap()
+        };
+
+        assert_eq!(stands(at(17, 59)), Waited::Waits, "`{wait}` before 18:00");
+        assert_eq!(
+            stands(at(18, 0)),
+            Waited::Failed(reason.clone()),
+            "`{wait}` at its deadline, 18:00"
+        );
+        assert_eq!(
+            next(&state, Happened::DeadlinePassed(observed.clone())),
+            Advance::Fail(reason),
+            "`{wait}` told its deadline passed"
+        );
+    }
 }

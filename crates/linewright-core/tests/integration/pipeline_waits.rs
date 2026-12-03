@@ -404,6 +404,40 @@ async fn a_wait_for_checks_past_its_deadline_fails_the_run_naming_the_checks_sti
 }
 
 #[test_log::test(tokio::test)]
+async fn a_push_by_someone_else_during_a_wait_for_checks_keeps_the_wait_from_ending_until_its_deadline()
+ {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.clock.advance(TimeDelta::minutes(1));
+
+    let waited_on = bob_pushes_and_the_checks_pass(&world, pull).await;
+    world.poll().await;
+
+    assert_eq!(
+        recorded(&world, 1).await.outcome(),
+        Outcome::Waiting,
+        "the checks passed on bob's commit, not the wait's"
+    );
+
+    world.clock.advance(TimeDelta::hours(6));
+    world.poll().await;
+
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Failed);
+    let reason = format!(
+        "the checks did not finish within 6h: the head of the pull request is not `{waited_on}`"
+    );
+    assert_eq!(the_run.state.reason(), Some(reason.as_str()));
+    assert_eq!(
+        last_comment(&world.issue(issue)),
+        format!("The run failed: {reason}.")
+    );
+}
+
+#[test_log::test(tokio::test)]
 async fn a_review_on_a_waiting_runs_pull_request_starts_the_feedbacks_run_at_once_and_leaves_the_waiting_run_be()
  {
     let mut world = with(PIPELINE, &[], 4).await;
@@ -837,6 +871,77 @@ async fn a_run_that_a_restart_left_waiting_goes_on_when_its_checks_finish() {
             stage("fix-ci", 1, Some("done")),
             stage("checks", 2, None),
         ]
+    );
+}
+
+/// Has bob push a commit onto the branch of `pull`, and the checks pass on
+/// it, and gives the head of `pull` before the push.
+async fn bob_pushes_and_the_checks_pass(world: &World, pull: Number) -> String {
+    let before = world.store.pull(pull).await.unwrap();
+    world
+        .store
+        .commit(
+            "bob",
+            &before.head_ref,
+            &[("src/report.txt", "bob's\n")],
+            "Change the report",
+        )
+        .await
+        .unwrap();
+    world
+        .store
+        .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
+        .await
+        .unwrap();
+    before.head_sha
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_a_restart_left_waiting_keeps_the_commit_that_its_wait_is_about() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.clock.advance(TimeDelta::minutes(1));
+    let waited_on = bob_pushes_and_the_checks_pass(&world, pull).await;
+
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
+    world.clock.advance(TimeDelta::hours(6));
+    world.poll().await;
+    assert_eq!(
+        recorded(&world, 1).await.state.reason(),
+        Some(
+            format!(
+                "the checks did not finish within 6h: the head of the pull request is not `{waited_on}`"
+            )
+            .as_str()
+        )
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_wait_that_an_earlier_release_kept_without_its_commit_is_about_the_head_at_a_restart() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    waits_as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    bob_pushes_and_the_checks_pass(&world, pull).await;
+
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
+    assert_eq!(
+        stages_of(&world, 1).await.last(),
+        Some(&stage("checks", 1, Some("passed"))),
+        "the checks on bob's commit, the head at the restart"
     );
 }
 

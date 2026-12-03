@@ -119,6 +119,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(SESSIONS_OF_WORKERS),
     Migration::Sql(BOARD_ITEMS),
     Migration::Sql(ONE_WAITING_RUN_PER_PULL),
+    Migration::Sql(WAIT_COMMITS),
 ];
 
 /// At most one run waits on a pull request: of those that an earlier
@@ -135,6 +136,12 @@ const ONE_WAITING_RUN_PER_PULL: &str = "
         WHERE id IN (SELECT id FROM superseded);
     DROP TABLE superseded;
     CREATE UNIQUE INDEX one_waiting_run_per_pull ON runs (pull) WHERE outcome = 'waiting';";
+
+/// The commit that each wait is about: the head of its run's pull request
+/// when the run came to it. NULL for an agent stage, and for a wait that an
+/// earlier release kept.
+const WAIT_COMMITS: &str = "ALTER TABLE run_stages ADD COLUMN wait_commit TEXT
+        CHECK (wait = 1 OR wait_commit IS NULL);";
 
 /// What the board last read of each item: `seen` is the JSON of what it
 /// read, and `stale` whether the item changed in the store since, or its

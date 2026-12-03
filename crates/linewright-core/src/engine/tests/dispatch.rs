@@ -115,6 +115,7 @@ fn in_flight(n: u64, on: u32, item: Option<u64>, pull: Option<u64>, waiting: boo
         At::Waiting {
             position: position("ci", 1),
             deadline: super::at(18, 0),
+            commit: commit(),
         }
     } else {
         At::Working(position("implement", 1))

@@ -118,6 +118,7 @@ fn a_failed_run_is_stopped_by_no_one_and_a_waiting_one_is() {
         at: At::Waiting {
             position: position("ci", 1),
             deadline: at(18, 0),
+            commit: commit(),
         },
         ..on_7_with_8(2)
     };
@@ -132,6 +133,7 @@ fn of_two_runs_on_an_item_only_the_one_that_started_before_it_closed_is_stopped(
         at: At::Waiting {
             position: position("ci", 1),
             deadline: at(18, 0),
+            commit: commit(),
         },
         ..on_7_with_8(1)
     };

@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use crate::domain::Requirement;
+use crate::git::CommitId;
 use crate::outputs::{OutputError, OutputName};
 use crate::phrase::Phrase;
 use crate::pipeline::{Problem, StageName};
@@ -46,6 +47,8 @@ pub struct OutputFailed {
 /// What a wait for `checks` lacked at its deadline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChecksLack {
+    /// The head of the pull request is no longer the wait's commit.
+    HeadMoved(CommitId),
     NoneAppeared,
     /// The names of the checks still running.
     Running(NonEmpty<String>),
@@ -54,6 +57,8 @@ pub enum ChecksLack {
 /// What a wait for `merge-allowed` lacked at its deadline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeLack {
+    /// The head of the pull request is no longer the wait's commit.
+    HeadMoved(CommitId),
     Conflicts,
     /// What GitHub requires.
     Requires(NonEmpty<Requirement>),
@@ -108,6 +113,7 @@ impl fmt::Display for FailReason {
 impl fmt::Display for ChecksLack {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ChecksLack::HeadMoved(commit) => head_moved(f, commit),
             ChecksLack::NoneAppeared => f.write_str("no check has appeared"),
             ChecksLack::Running(names) => {
                 let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
@@ -120,6 +126,7 @@ impl fmt::Display for ChecksLack {
 impl fmt::Display for MergeLack {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            MergeLack::HeadMoved(commit) => head_moved(f, commit),
             MergeLack::Conflicts => {
                 f.write_str("the pull request conflicts with the default branch")
             }
@@ -132,6 +139,10 @@ impl fmt::Display for MergeLack {
             }
         }
     }
+}
+
+fn head_moved(f: &mut fmt::Formatter<'_>, commit: &CommitId) -> fmt::Result {
+    write!(f, "the head of the pull request is not `{commit}`")
 }
 
 fn duration(span: Duration) -> Phrase {
