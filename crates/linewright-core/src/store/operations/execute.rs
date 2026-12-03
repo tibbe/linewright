@@ -12,7 +12,9 @@ use crate::domain::{Number, PullState, Timestamp};
 use crate::git::{self, CommitId};
 use crate::store::changes::ItemRead;
 use crate::store::json::IssueState;
-use crate::store::{AttachError, IssueChange, NewIssue, NewPull, PushError, PushMode, Store};
+use crate::store::{
+    AttachError, IssueChange, NewIssue, NewPull, NewReview, PushError, PushMode, Store,
+};
 
 /// Does `write` through `store`, at most once: where the store is already as
 /// the write would make it, the write is done without a request that
@@ -153,15 +155,25 @@ pub async fn execute(
             retried(store.edit_body(*pull, &body).await)?;
             Ok(Written::Done)
         }
+        Write::EditTitle { pull, title } => {
+            retried(store.edit_title(*pull, title).await)?;
+            Ok(Written::Done)
+        }
         Write::UpdateBranch { pull, method } => {
             let head = retried(store.update_branch(*pull, *method).await)?;
-            Ok(Written::Pushed { head })
+            if run.pull != Some(*pull) {
+                return Ok(Written::Done);
+            }
+            match &run.clone {
+                Some(clone) => taken_up(store, clone, head).await,
+                None => Ok(Written::Pushed { head }),
+            }
         }
         Write::Ready { pull } => {
             ready(store, *pull).await?;
             Ok(Written::Done)
         }
-        Write::Merge { pull, method } => {
+        Write::Merge { pull, method, head } => {
             let read = retried(store.pull(*pull).await)?;
             match read.state {
                 PullState::Merged { .. } => {}
@@ -171,21 +183,25 @@ pub async fn execute(
                     )));
                 }
                 PullState::Open { .. } => {
-                    retried(store.merge(*pull, &read.head_sha, *method).await)?;
+                    retried(store.merge(*pull, head, *method).await)?;
                 }
             }
             Ok(Written::Done)
         }
-        Write::Reply {
-            pull,
-            thread,
-            body,
-            resolve,
-        } => reply(store, *pull, thread, body, *resolve, run, doubt).await,
-        Write::RequestReview { pull, reviewers } => {
-            retried(store.request_review(*pull, reviewers).await)?;
+        Write::Reply { pull, thread, body } => reply(store, *pull, thread, body, run, doubt).await,
+        Write::Resolve { pull, thread } => {
+            retried(store.resolve_thread(*pull, thread).await)?;
             Ok(Written::Done)
         }
+        Write::RequestReview {
+            pull,
+            reviewers,
+            teams,
+        } => {
+            retried(store.request_review(*pull, reviewers, teams).await)?;
+            Ok(Written::Done)
+        }
+        Write::Review { pull, review } => submit(store, *pull, review, run, doubt).await,
     }
 }
 
@@ -217,11 +233,14 @@ pub async fn lacking_label(store: &dyn Store, writes: &[Write]) -> anyhow::Resul
             | Write::Push { .. }
             | Write::PushToPull { .. }
             | Write::EditBody { .. }
+            | Write::EditTitle { .. }
             | Write::UpdateBranch { .. }
             | Write::Ready { .. }
             | Write::Merge { .. }
             | Write::Reply { .. }
-            | Write::RequestReview { .. } => &[],
+            | Write::Resolve { .. }
+            | Write::RequestReview { .. }
+            | Write::Review { .. } => &[],
         };
         for label in labels {
             if label.missing == Missing::Fail && !store.label_exists(&label.name).await? {
@@ -516,7 +535,7 @@ async fn open(
         retried(store.add_label(pull, &label).await)?;
     }
     if !opened.reviewers.is_empty() {
-        retried(store.request_review(pull, &opened.reviewers).await)?;
+        retried(store.request_review(pull, &opened.reviewers, &[]).await)?;
     }
     if !opened.draft {
         ready(store, pull).await?;
@@ -529,7 +548,6 @@ async fn reply(
     pull: Number,
     thread: &str,
     body: &str,
-    resolve: bool,
     run: &RunFacts,
     doubt: Doubt,
 ) -> Result<Written, WriteError> {
@@ -548,9 +566,47 @@ async fn reply(
         let posting = markdown.upload(store).await?;
         retried(store.reply_in_thread(pull, thread, &posting).await)?;
     }
-    if resolve {
-        retried(store.resolve_thread(pull, thread).await)?;
+    Ok(Written::Done)
+}
+
+/// Posts `review` on the pull request, with the attachments of its texts
+/// uploaded: a review in `doubt` is first looked up among Linewright's
+/// reviews by its text.
+async fn submit(
+    store: &dyn Store,
+    pull: Number,
+    review: &NewReview,
+    run: &RunFacts,
+    doubt: Doubt,
+) -> Result<Written, WriteError> {
+    let markdown = Markdown::of(&review.body, run)?;
+    let comments = review
+        .comments
+        .iter()
+        .map(|comment| Markdown::of(&comment.body, run))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Doubt::Begun { at } = doubt {
+        let posted = retried(store.linewright_reviews(pull, stamped_since(at)).await)?;
+        let found = posted.iter().any(|posted| {
+            markdown.posted_as(&posted.body)
+                && posted.comments.len() == comments.len()
+                && comments
+                    .iter()
+                    .zip(&posted.comments)
+                    .all(|(comment, text)| comment.posted_as(text))
+        });
+        if found {
+            return Ok(Written::Done);
+        }
     }
+    let mut posting = NewReview {
+        body: markdown.upload(store).await?,
+        ..review.clone()
+    };
+    for (comment, text) in posting.comments.iter_mut().zip(comments) {
+        comment.body = text.upload(store).await?;
+    }
+    retried(store.submit_review(pull, &posting).await)?;
     Ok(Written::Done)
 }
 
@@ -621,6 +677,24 @@ async fn push(
             "{error}; grant Linewright's token that permission, then resume the run"
         ))),
         Err(PushError::Failed(error)) => Err(WriteError::Retry(error)),
+    }
+}
+
+/// Brings the run's `clone` up to `head`, the head of its branch that the
+/// store made: what the run goes on from where the clone fast-forwards to
+/// it. A clone that holds commits of its own stays as it is, and the run
+/// goes on from what it last took.
+async fn taken_up(store: &dyn Store, clone: &Path, head: CommitId) -> Result<Written, WriteError> {
+    retried(store.fetch(clone).await)?;
+    match git::git(clone, &["merge", "--ff-only", "--quiet", head.as_str()]).await {
+        Ok(_) => Ok(Written::Pushed { head }),
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "the run's clone does not fast-forward to its updated branch"
+            );
+            Ok(Written::Done)
+        }
     }
 }
 

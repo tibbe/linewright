@@ -224,6 +224,7 @@ pub fn reason(reason: &Reason) -> String {
             &[("type", issue_type), ("types", &coded(types))],
         ),
         Reason::NoTypes { issue_type } => part(NO_TYPES, &[("type", issue_type)]),
+        Reason::UnknownReviewComment { id } => part(UNKNOWN_REVIEW_COMMENT, &[("id", id)]),
         Reason::UnknownThread { thread } => part(UNKNOWN_THREAD, &[("thread", thread)]),
         Reason::HeldCredential(held) => part(
             HELD_CREDENTIAL,

@@ -141,6 +141,7 @@ async fn a_persons_push_and_review_move_when_a_pull_request_was_last_updated() {
             "Fix it.",
             &[("src/thing.txt", "Here.")],
         )
+        .await
         .unwrap();
     written("a person's review").await;
 }

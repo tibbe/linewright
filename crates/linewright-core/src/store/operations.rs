@@ -8,12 +8,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::attachments::{self, Refusal};
-use crate::domain::{IssueCloseReason, Item, Login, MergeMethod, Number, Timestamp, UpdateMethod};
+use crate::domain::{
+    IssueCloseReason, Item, Login, MergeMethod, MergeMethods, Number, Timestamp, UpdateMethod,
+};
 use crate::git::CommitId;
 use crate::outputs::{IssueField, TemporaryId};
 use crate::secrets::{Held, Secrets};
 use crate::store::json::IssueState;
-use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus};
+use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, NewReview};
 
 pub use execute::{execute, lacking_label};
 
@@ -48,6 +50,8 @@ pub struct RepoFacts {
     /// Linewright's account, which stays assigned to the items that a run
     /// holds.
     pub linewright: Login,
+    /// The merge methods that the repository allows.
+    pub merge_methods: MergeMethods,
 }
 
 impl RepoFacts {
@@ -183,6 +187,10 @@ pub enum Write {
         pull: Number,
         body: String,
     },
+    EditTitle {
+        pull: Number,
+        title: String,
+    },
     UpdateBranch {
         pull: Number,
         method: UpdateMethod,
@@ -190,19 +198,35 @@ pub enum Write {
     Ready {
         pull: Number,
     },
+    /// Merges the pull request by `method` if its head is still the commit
+    /// `head`; done where it is merged already.
     Merge {
         pull: Number,
         method: MergeMethod,
+        head: String,
     },
+    /// Replies in the review thread `thread` of the pull request.
     Reply {
         pull: Number,
         thread: String,
         body: String,
-        resolve: bool,
+    },
+    /// Resolves the review thread `thread` of the pull request.
+    Resolve {
+        pull: Number,
+        thread: String,
     },
     RequestReview {
         pull: Number,
         reviewers: Vec<Login>,
+        /// The slugs of the teams asked.
+        #[serde(default)]
+        teams: Vec<String>,
+    },
+    /// Posts `review` on the pull request.
+    Review {
+        pull: Number,
+        review: NewReview,
     },
 }
 
@@ -329,10 +353,13 @@ pub fn closed_by(writes: &[Write], item: Number) -> bool {
         | Write::Push { .. }
         | Write::OpenPull(_)
         | Write::EditBody { .. }
+        | Write::EditTitle { .. }
         | Write::UpdateBranch { .. }
         | Write::Ready { .. }
         | Write::Reply { .. }
-        | Write::RequestReview { .. } => false,
+        | Write::Resolve { .. }
+        | Write::RequestReview { .. }
+        | Write::Review { .. } => false,
     })
 }
 
@@ -418,6 +445,11 @@ pub enum Reason {
     NoTypes {
         issue_type: String,
     },
+    /// A `comment_id` that is no review comment of the pull request.
+    UnknownReviewComment {
+        id: String,
+    },
+    /// A `thread_id` that is no review thread of the pull request.
     UnknownThread {
         thread: String,
     },

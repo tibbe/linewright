@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::domain::{Item, Login, Number};
+use crate::domain::{Item, Login, MergeMethod, Number};
 use crate::settings_file::{self, Value as Setting};
 use crate::store::json::IssueState;
 use crate::store::operations::{
@@ -28,6 +28,7 @@ fn sent_back(can: &str, outputs: &Value) -> Vec<String> {
         &json!({ "outcome": "done", "outputs": outputs }),
         &can_of(can),
         &repo(),
+        &RunFacts::default(),
     ) {
         Ok(asked) => panic!("not sent back: {asked:?}"),
         Err(reasons) => reasons.iter().map(Reason::to_string).collect(),
@@ -39,6 +40,7 @@ fn asked(can: &str, outputs: &Value) -> Asked {
         &json!({ "outcome": "done", "outputs": outputs }),
         &can_of(can),
         &repo(),
+        &RunFacts::default(),
     )
     .unwrap()
 }
@@ -49,6 +51,7 @@ fn a_result_without_outputs_asks_for_none() {
         &json!({ "outcome": "done" }),
         &can_of("add_comment: {}\n"),
         &repo(),
+        &RunFacts::default(),
     )
     .unwrap();
 
@@ -209,6 +212,9 @@ fn repo() -> RepoFacts {
         default_branch: "main".into(),
         required_label: Some("linewright".into()),
         linewright: Login::new("linewright-bot"),
+        merge_methods: [MergeMethod::Merge, MergeMethod::Squash]
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -223,6 +229,7 @@ fn planned(
     match planned_where(can, outputs, run, made, &Shown::default())? {
         Planned::Writes(writes) => Ok(writes),
         Planned::Skip(why) => panic!("skipped: {why}"),
+        Planned::Held { .. } => panic!("held"),
     }
 }
 
@@ -240,6 +247,7 @@ fn planned_where(
         &json!({ "outcome": "done", "outputs": outputs }),
         &can,
         &repo(),
+        run,
     )
     .unwrap();
     let requested = asked.requested().last().unwrap();
@@ -259,6 +267,7 @@ fn an_issue_is_filed_with_its_settings_and_the_numbers_of_the_issues_filed() {
     let made = Made {
         filed: BTreeMap::from([(temporary("lw_first"), Number(20))]),
         blocked: vec![(Number(18), temporary("lw_second"))],
+        ..Made::default()
     };
 
     let writes = planned(
@@ -344,11 +353,14 @@ fn added(write: &Write) -> (Number, &Label) {
         | Write::PushToPull { .. }
         | Write::OpenPull(_)
         | Write::EditBody { .. }
+        | Write::EditTitle { .. }
         | Write::UpdateBranch { .. }
         | Write::Ready { .. }
         | Write::Merge { .. }
         | Write::Reply { .. }
-        | Write::RequestReview { .. }) => panic!("{other:?}"),
+        | Write::Resolve { .. }
+        | Write::RequestReview { .. }
+        | Write::Review { .. }) => panic!("{other:?}"),
     }
 }
 
@@ -394,7 +406,7 @@ fn a_label_is_created_where_missing_only_with_create_if_missing() {
 fn a_sub_issue_of_the_triggering_item_names_the_filed_issue() {
     let made = Made {
         filed: BTreeMap::from([(temporary("lw_sub"), Number(21))]),
-        blocked: vec![],
+        ..Made::default()
     };
 
     let outputs = json!([
@@ -472,6 +484,7 @@ fn an_item_that_does_not_fit_the_required_settings_says_why() {
         &json!({ "outcome": "done", "outputs": [{ "type": "add_comment", "body": "B" }] }),
         &can,
         &repo(),
+        &RunFacts::default(),
     )
     .unwrap();
     let requested = &asked.requested()[0];
@@ -639,6 +652,7 @@ fn a_milestone_is_named_by_its_number_or_its_title() {
                 other => panic!("{other:?}"),
             },
             Planned::Skip(why) => panic!("skipped: {why}"),
+            Planned::Held { .. } => panic!("held"),
         })
     };
 
@@ -840,6 +854,7 @@ fn an_issue_type_that_the_repository_lacks_goes_back_with_its_part() {
             ] }),
             &can_of("set_issue_type: {}\n"),
             repo,
+            &RunFacts::default(),
         )
         .map(|_| ())
         .map_err(|reasons| reasons.iter().map(Reason::to_string).collect::<Vec<_>>())
@@ -873,6 +888,7 @@ fn an_issue_type_is_written_as_the_repository_spells_it_and_empty_clears_it() {
             ] }),
             &can,
             &repo,
+            &RunFacts::default(),
         )
         .unwrap();
         let requested = &asked.requested()[0];
@@ -1091,6 +1107,7 @@ fn an_output_on_an_issue_that_the_run_lacks_is_refused_and_one_that_does_not_fit
         ] }),
         &can,
         &repo(),
+        &RunFacts::default(),
     )
     .unwrap();
     let required = requirements(
@@ -1112,3 +1129,5 @@ fn an_output_on_an_issue_that_the_run_lacks_is_refused_and_one_that_does_not_fit
         Some("#7 does not have the label `bug`".into())
     );
 }
+
+mod pulls;

@@ -192,6 +192,7 @@ async fn each_change_to_a_pull_request_and_a_workflow_run_is_its_event_by_who_ma
             "Rename it.",
             &[],
         )
+        .await
         .unwrap();
     step(&world);
     let closed = world

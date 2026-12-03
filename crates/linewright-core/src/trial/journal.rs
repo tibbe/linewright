@@ -17,8 +17,9 @@ use crate::git::CommitId;
 use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
 use crate::store::{
     AnyItem, AttachError, Blob, HideReason, Identity, IssueChange, IssueDetails,
-    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, PeoplesPullRead,
-    PushError, PushMode, RecordedItem, RecordedProperties, RepoSettings, Store,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
+    PeoplesPullRead, PostedReview, PushError, PushMode, RecordedItem, RecordedProperties,
+    RepoSettings, Store,
 };
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -441,6 +442,14 @@ impl Store for Journal {
         .await
     }
 
+    async fn edit_title(&self, pr: Number, title: &str) -> Result<()> {
+        self.kept(
+            Entry::new("edit-title", json!({"pr": pr, "title": title})),
+            self.inner.edit_title(pr, title),
+        )
+        .await
+    }
+
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
         self.kept(
             Entry::new("close-issue", json!({"issue": issue, "reason": reason})),
@@ -612,15 +621,36 @@ impl Store for Journal {
         .await
     }
 
-    async fn request_review(&self, pr: Number, reviewers: &[Login]) -> Result<()> {
+    async fn request_review(
+        &self,
+        pr: Number,
+        reviewers: &[Login],
+        teams: &[String],
+    ) -> Result<()> {
         self.kept(
             Entry::new(
                 "request-review",
-                json!({"pr": pr, "reviewers": logins(reviewers)}),
+                json!({"pr": pr, "reviewers": logins(reviewers), "teams": teams}),
             ),
-            self.inner.request_review(pr, reviewers),
+            self.inner.request_review(pr, reviewers, teams),
         )
         .await
+    }
+
+    async fn submit_review(&self, pr: Number, review: &NewReview) -> Result<()> {
+        self.kept(
+            Entry::with_markdown(
+                "submit-review",
+                json!({"pr": pr, "event": review.event, "comments": review.comments}),
+                &review.body,
+            ),
+            self.inner.submit_review(pr, review),
+        )
+        .await
+    }
+
+    async fn linewright_reviews(&self, pr: Number, since: Timestamp) -> Result<Vec<PostedReview>> {
+        self.inner.linewright_reviews(pr, since).await
     }
 
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()> {

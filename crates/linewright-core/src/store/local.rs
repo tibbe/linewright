@@ -10,16 +10,16 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
 use super::changes::{
-    self, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, StoreIssue, StorePull,
-    Watched,
+    self, Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, StoreIssue,
+    StorePull, ThreadIds, Watched,
 };
 use super::hour_of;
 use super::json::{self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, ThreadJson};
 use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
-    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, PeoplesPullRead,
-    Property, PushError, PushMode, RecordedItem, RecordedProperties, Resource, StatusCategory,
-    Store, holds,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
+    PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem, RecordedProperties,
+    Resource, ReviewEvent, StatusCategory, Store, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -272,6 +272,14 @@ struct MergeRecord {
     by: Option<Login>,
 }
 
+/// What a review of a pull request was posted on, and with.
+#[derive(Clone, Serialize)]
+struct Reviewed {
+    head: String,
+    /// The texts of its comments, in order.
+    comments: Vec<String>,
+}
+
 #[derive(Clone, Serialize)]
 struct PullRecord {
     number: Number,
@@ -294,8 +302,13 @@ struct PullRecord {
     pushes: Vec<Push>,
     comments: Vec<Comment>,
     reviews: Vec<Review>,
+    /// The head that each of `reviews` was posted on, with the texts of its
+    /// comments, in their order.
+    reviewed: Vec<Reviewed>,
     threads: Vec<Thread>,
     requested_reviewers: Vec<Login>,
+    /// The slugs of the teams that a review is requested of.
+    requested_teams: Vec<String>,
     /// Whether the branch rules require a review of it, which gives it a
     /// review decision.
     review_ruled: bool,
@@ -1000,8 +1013,9 @@ impl LocalStore {
         Ok(())
     }
 
-    /// Each `inline` (path, body) opens a thread.
-    pub fn review_as(
+    /// Each `inline` (path, body) opens a thread. The review is on the
+    /// pull request's current head.
+    pub async fn review_as(
         &self,
         author: &str,
         pr: Number,
@@ -1009,30 +1023,32 @@ impl LocalStore {
         body: &str,
         inline: &[(&str, &str)],
     ) -> Result<()> {
+        let head_ref = self.state().pull(pr)?.head_ref.clone();
+        let head = self.rev(&head_ref).await.unwrap_or_default();
         let now = self.now();
-        let author = Login::new(author);
         let mut store = self.state();
         let record = store.pull_written(pr, now)?;
-        for (path, comment) in inline {
-            let id = format!("T{}-{}", pr.0, record.threads.len() + 1);
-            record.threads.push(Thread {
-                id,
-                path: path.to_string(),
-                resolved: false,
-                comments: vec![Comment {
-                    author: author.clone(),
-                    body: comment.to_string(),
-                    created_at: now,
-                }],
-            });
-        }
-        record.reviews.push(Review {
-            author,
+        let review = Review {
+            author: Login::new(author),
             state,
             body: body.into(),
             submitted_at: now,
-        });
+        };
+        let comments = inline
+            .iter()
+            .map(|(path, comment)| (path.to_string(), comment.to_string()));
+        record.reviewed(review, head, comments);
         Ok(())
+    }
+
+    /// The slugs of the teams that a review of the pull request is
+    /// requested of.
+    pub fn requested_teams(&self, pr: Number) -> Vec<String> {
+        self.state()
+            .pulls
+            .get(&pr)
+            .map(|p| p.requested_teams.clone())
+            .unwrap_or_default()
     }
 
     /// On the pull request's current head.
@@ -1326,6 +1342,32 @@ impl LocalStore {
             (Mergeability::Blocked { .. }, _) => (Mergeable::Mergeable, MergeState::Blocked),
             (Mergeability::Clean, _) => (Mergeable::Mergeable, MergeState::Clean),
         };
+        let (approvals, review_threads) = {
+            let state = self.state();
+            let record = state.pull(number)?;
+            let approvals = record
+                .reviews
+                .iter()
+                .zip(&record.reviewed)
+                .filter(|(review, _)| review.state == ReviewState::Approved)
+                .map(|(review, reviewed)| Approval {
+                    by: review.author.clone(),
+                    commit: reviewed.head.clone(),
+                })
+                .collect();
+            let threads = record
+                .threads
+                .iter()
+                .map(|t| ThreadIds {
+                    id: t.id.clone(),
+                    resolved: t.resolved,
+                    comments: (1..=t.comments.len())
+                        .map(|i| review_comment_id(&t.id, i))
+                        .collect(),
+                })
+                .collect();
+            (approvals, threads)
+        };
         let comment = |id: String, c: &Comment| comment_json(&url, id, c);
         let comments = issue_comments(&url, number, &pull.comments);
         let reviews = pull
@@ -1356,7 +1398,7 @@ impl LocalStore {
                     .comments
                     .iter()
                     .enumerate()
-                    .map(|(i, c)| comment(format!("PRRC_{}-{}", t.id, i + 1), c))
+                    .map(|(i, c)| comment(review_comment_id(&t.id, i + 1), c))
                     .collect();
                 Some(ThreadJson {
                     id: t.id.clone(),
@@ -1402,6 +1444,8 @@ impl LocalStore {
             mergeable,
             merge_state,
             checks: pull.checks,
+            approvals,
+            review_threads,
         })
     }
 
@@ -1465,6 +1509,11 @@ impl LocalStore {
             },
         )
     }
+}
+
+/// The ID of the `nth` comment, from 1, of the review thread `thread`.
+fn review_comment_id(thread: &str, nth: usize) -> String {
+    format!("PRRC_{thread}-{nth}")
 }
 
 /// The bodies of `comments` that `author` posted at or after `since`.
@@ -2308,6 +2357,36 @@ impl IssueRecord {
 }
 
 impl PullRecord {
+    /// Takes in `review`, posted on `head`, with a thread opened by each of
+    /// `comments`, a path and a body.
+    fn reviewed(
+        &mut self,
+        review: Review,
+        head: String,
+        comments: impl Iterator<Item = (String, String)>,
+    ) {
+        let mut texts = Vec::new();
+        for (path, body) in comments {
+            texts.push(body.clone());
+            let id = format!("T{}-{}", self.number.0, self.threads.len() + 1);
+            self.threads.push(Thread {
+                id,
+                path,
+                resolved: false,
+                comments: vec![Comment {
+                    author: review.author.clone(),
+                    body,
+                    created_at: review.submitted_at,
+                }],
+            });
+        }
+        self.reviews.push(review);
+        self.reviewed.push(Reviewed {
+            head,
+            comments: texts,
+        });
+    }
+
     /// What its resource at `resource` shares with an issue's.
     fn shared(&self, resource: Resource) -> Shared<'_> {
         Shared {
@@ -2442,8 +2521,10 @@ impl PullRecord {
             pushes: vec![],
             comments: vec![],
             reviews: vec![],
+            reviewed: vec![],
             threads: vec![],
             requested_reviewers: vec![],
+            requested_teams: vec![],
             review_ruled: false,
             blocked: None,
             merge_state_pending: false,
@@ -3109,6 +3190,12 @@ impl Store for LocalStore {
         Ok(())
     }
 
+    async fn edit_title(&self, pr: Number, title: &str) -> Result<()> {
+        let now = self.now();
+        self.state().pull_written(pr, now)?.title = title.into();
+        Ok(())
+    }
+
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
         let linewright = self.state().linewright.clone();
         self.close_issue_by(Some(linewright.as_str()), issue, reason)
@@ -3364,16 +3451,82 @@ impl Store for LocalStore {
         self.close_pull_by(Some(linewright.as_str()), pr)
     }
 
-    async fn request_review(&self, pr: Number, reviewers: &[Login]) -> Result<()> {
+    async fn request_review(
+        &self,
+        pr: Number,
+        reviewers: &[Login],
+        teams: &[String],
+    ) -> Result<()> {
         let now = self.now();
         let mut state = self.state();
-        let requested = &mut state.pull_written(pr, now)?.requested_reviewers;
+        let record = state.pull_written(pr, now)?;
         for reviewer in reviewers {
-            if !requested.contains(reviewer) {
-                requested.push(reviewer.clone());
+            if !record.requested_reviewers.contains(reviewer) {
+                record.requested_reviewers.push(reviewer.clone());
+            }
+        }
+        for team in teams {
+            if !record.requested_teams.contains(team) {
+                record.requested_teams.push(team.clone());
             }
         }
         Ok(())
+    }
+
+    async fn submit_review(&self, pr: Number, review: &NewReview) -> Result<()> {
+        let pull = self.store_pull(pr).await?;
+        let linewright = self.state().linewright.clone();
+        if pull.json.author == linewright && review.event != ReviewEvent::Comment {
+            bail!("Linewright cannot approve or ask for changes to its own pull request {pr}");
+        }
+        if review.event != ReviewEvent::Approve
+            && review.body.trim().is_empty()
+            && review.comments.is_empty()
+        {
+            bail!("a review of {pr} that does not approve needs a body or a comment");
+        }
+        if let Some(comment) = review
+            .comments
+            .iter()
+            .find(|comment| !pull.paths.contains(&comment.path))
+        {
+            bail!("{pr} does not change `{}`", comment.path);
+        }
+        let now = self.now();
+        let mut state = self.state();
+        let record = state.pull_written(pr, now)?;
+        let posted = Review {
+            author: linewright,
+            state: match review.event {
+                ReviewEvent::Approve => ReviewState::Approved,
+                ReviewEvent::RequestChanges => ReviewState::ChangesRequested,
+                ReviewEvent::Comment => ReviewState::Commented,
+            },
+            body: review.body.clone(),
+            submitted_at: now,
+        };
+        let comments = review
+            .comments
+            .iter()
+            .map(|comment| (comment.path.clone(), comment.body.clone()));
+        record.reviewed(posted, pull.head_commit, comments);
+        Ok(())
+    }
+
+    async fn linewright_reviews(&self, pr: Number, since: Timestamp) -> Result<Vec<PostedReview>> {
+        self.readable()?;
+        let state = self.state();
+        let record = state.pull(pr)?;
+        Ok(record
+            .reviews
+            .iter()
+            .zip(&record.reviewed)
+            .filter(|(review, _)| review.author == state.linewright && review.submitted_at >= since)
+            .map(|(review, reviewed)| PostedReview {
+                body: review.body.clone(),
+                comments: reviewed.comments.clone(),
+            })
+            .collect())
     }
 
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()> {
