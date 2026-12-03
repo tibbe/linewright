@@ -81,6 +81,10 @@ struct State {
     unreadable: Option<String>,
     /// Fails the reads of items, but not those of Linewright's files.
     items_unreadable: Option<String>,
+    /// Fails the reads of [`Store::any_item`] alone.
+    any_items_unreadable: Option<String>,
+    /// The items that [`Store::any_item`] read, in the order of the reads.
+    any_items_read: Vec<Number>,
     /// Fails [`Store::record_items`].
     unrecordable: Option<String>,
     /// Fails the listing of each directory it holds, with its reason.
@@ -437,6 +441,8 @@ impl LocalStore {
                 items_read: 0,
                 unreadable: None,
                 items_unreadable: None,
+                any_items_unreadable: None,
+                any_items_read: vec![],
                 unrecordable: None,
                 unlistable: BTreeMap::new(),
                 before_recording: None,
@@ -1157,6 +1163,18 @@ impl LocalStore {
         self.state().items_unreadable = Some(reason.into());
     }
 
+    /// Fails each read of an item whatever its kind ([`Store::any_item`]),
+    /// while the reads of what changed go on.
+    pub fn fail_any_item_reads(&self, reason: &str) {
+        self.state().any_items_unreadable = Some(reason.into());
+    }
+
+    /// The items read whatever their kind ([`Store::any_item`]), in the
+    /// order of the reads.
+    pub fn any_items_read(&self) -> Vec<Number> {
+        self.state().any_items_read.clone()
+    }
+
     /// Fails each read of items as GitHub's REST API gives them.
     pub fn fail_recording(&self, reason: &str) {
         self.state().unrecordable = Some(reason.into());
@@ -1182,6 +1200,7 @@ impl LocalStore {
         let mut state = self.state();
         state.unreadable = None;
         state.items_unreadable = None;
+        state.any_items_unreadable = None;
     }
 
     fn readable(&self) -> Result<()> {
@@ -2971,6 +2990,10 @@ impl Store for LocalStore {
     }
 
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
+        self.state().any_items_read.push(number);
+        if let Some(reason) = &self.state().any_items_unreadable {
+            bail!("{reason}");
+        }
         self.read_item()?;
         {
             let state = self.state();

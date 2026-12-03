@@ -3,7 +3,7 @@
 //! its end, goes on where it was after a restart, and is cancelled when a
 //! person stops it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use linewright_core::database::Database;
 use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
 use linewright_core::runs::{Outcome, Output, RunId, Runs, StageVisit};
+use linewright_core::store::events::OVERLAP;
 use linewright_core::store::local::Write;
 use linewright_core::testing::*;
 use linewright_core::transcript::SessionRecord;
@@ -1028,6 +1029,78 @@ async fn a_poll_reads_the_items_of_linewrights_work_for_the_board() {
         [(issue, linewright_core::board::Column::InReview)],
         "the pull request fixes the issue, whose card it is"
     );
+}
+
+/// A world whose run built a pull request, polled until the board has read
+/// the run's issue, the issues that it filed and its pull request as they
+/// are, with no change of theirs left to read.
+async fn with_the_board_read() -> (World, Number) {
+    let mut world = with_the_pipeline().await;
+    scripted_to_build(&world);
+    let issue = ask_for_work(&world);
+    world.poll().await;
+    for _ in 0..2 {
+        world.clock.advance(TimeDelta::minutes(1));
+        world.poll().await;
+    }
+    (world, issue)
+}
+
+/// After a restart, the first poll reads for the board no more than a poll
+/// after a pause of the same length: the items that changed since the cursor
+/// and the open pull requests. The board shows the items it last read from
+/// that poll.
+#[test_log::test(tokio::test)]
+async fn the_first_poll_after_a_restart_reads_no_more_than_a_poll_after_a_pause() {
+    let (mut world, issue) = with_the_board_read().await;
+    let [pull] = world.store.pulls()[..] else {
+        panic!("one pull request: {:?}", world.store.pulls());
+    };
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.comment_as("bob", pull, "Any news?").unwrap();
+    let before_the_pause = world.store.any_items_read().len();
+    world.poll().await;
+    let after_a_pause: BTreeSet<Number> = world.store.any_items_read()[before_the_pause..]
+        .iter()
+        .copied()
+        .collect();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.comment_as("bob", pull, "Any news?").unwrap();
+
+    world.stop_and_restart().await;
+    let store = world.store.clone();
+    let before_the_restart = store.any_items_read().len();
+    let view = view_served(world).await;
+
+    let after_the_restart: BTreeSet<Number> = store.any_items_read()[before_the_restart..]
+        .iter()
+        .copied()
+        .collect();
+    assert_eq!(after_a_pause, [pull].into());
+    assert_eq!(after_the_restart, [pull].into());
+    let shown: Vec<Number> = view.work.items.keys().copied().collect();
+    assert_eq!(shown, [issue, Number(2), Number(3), pull]);
+}
+
+/// An item that changed, whose read for the board failed before a stop, is
+/// read at the first poll after the next start, though the read of what
+/// changed has gone past its change.
+#[test_log::test(tokio::test)]
+async fn an_item_that_changed_and_was_not_read_again_before_a_stop_is_read_after_the_start() {
+    let (mut world, _) = with_the_board_read().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.label_as("alice", Number(2), "later").unwrap();
+    world.store.fail_any_item_reads("GitHub is down");
+    world.poll().await;
+    world.clock.advance(OVERLAP + TimeDelta::minutes(1));
+    world.poll().await;
+
+    world.stop_and_restart().await;
+    world.store.restore_reads();
+    world.clock.advance(TimeDelta::minutes(1));
+    let view = view_served(world).await;
+
+    assert_eq!(view.work.items[&Number(2)].labels(), ["later"]);
 }
 
 /// What `git push` reports when GitHub refuses the token write access.

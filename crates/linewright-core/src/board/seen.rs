@@ -1,6 +1,8 @@
 //! What Linewright last read of an item of its work, as the board and the
 //! Item screen need it.
 
+use serde::{Deserialize, Serialize};
+
 use crate::domain::{
     Check, ClosingPull, Issue, IssueCloseReason, IssueEvent, Login, Mergeability, MergedPull,
     Number, Openness, Pull, PullState, ReviewDecision, Timestamp, label,
@@ -8,13 +10,13 @@ use crate::domain::{
 use crate::store::AnyItem;
 
 /// An issue or a pull request, as last read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemSeen {
     Issue(IssueSeen),
     Pull(PullSeen),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueSeen {
     pub number: Number,
     pub title: String,
@@ -35,14 +37,14 @@ pub struct IssueSeen {
     pub closed: Option<IssueClosed>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubIssueSeen {
     pub number: Number,
     pub open: bool,
 }
 
 /// A pull request that closes an issue, as the issue's read names it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosingSeen {
     pub number: Number,
     pub author: Login,
@@ -50,7 +52,7 @@ pub struct ClosingSeen {
 }
 
 /// How an issue closed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IssueClosed {
     /// When it closed, as GitHub gives it; `None` where it gave no time.
     pub at: Option<Timestamp>,
@@ -59,7 +61,7 @@ pub struct IssueClosed {
     pub reason: Option<IssueCloseReason>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullSeen {
     pub number: Number,
     pub title: String,

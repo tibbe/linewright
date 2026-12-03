@@ -614,20 +614,30 @@ pub fn work_items(runs: &[Recorded], waiting: &[Waiting]) -> BTreeSet<Number> {
 
 /// What the board last read of each item of Linewright's work and of the
 /// items read with them, and which of those changed in the store since.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardItems {
     items: BTreeMap<Number, ReadItem>,
 }
 
 /// An item as the board last read it, `stale` where it changed in the store
 /// since, or its last read failed.
-#[derive(Clone, Debug)]
-struct ReadItem {
-    seen: ItemSeen,
-    stale: bool,
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReadItem {
+    pub(crate) seen: ItemSeen,
+    pub(crate) stale: bool,
 }
 
 impl BoardItems {
+    /// The board's items as kept, each under its own number.
+    pub(crate) fn kept(items: impl IntoIterator<Item = ReadItem>) -> BoardItems {
+        BoardItems {
+            items: items
+                .into_iter()
+                .map(|item| (item.seen.number(), item))
+                .collect(),
+        }
+    }
+
     /// Marks each of `numbers` that the board has read as changed in the
     /// store, so that it is read again. A number it never read is ignored.
     pub fn changed(&mut self, numbers: impl IntoIterator<Item = Number>) {
@@ -669,6 +679,11 @@ impl BoardItems {
     /// never read is ignored: it is not kept until a read succeeds.
     pub fn failed(&mut self, n: Number) {
         self.changed([n]);
+    }
+
+    /// Each item the board read, ascending, with whether it is stale.
+    pub(crate) fn read_items(&self) -> &BTreeMap<Number, ReadItem> {
+        &self.items
     }
 
     /// What the board last read of each item, ascending.
