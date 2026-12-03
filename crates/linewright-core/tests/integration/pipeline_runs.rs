@@ -99,6 +99,39 @@ async fn commit_pipeline(world: &World, pipeline: &str) {
         .unwrap();
 }
 
+/// The result schema that ends `prompt`, in `result.md`'s `json` fence.
+fn schema_sent(prompt: &str) -> serde_json::Value {
+    let (before, fenced) = prompt
+        .rsplit_once("```json\n")
+        .unwrap_or_else(|| panic!("no json fence: {prompt}"));
+    assert!(
+        before.ends_with(
+            "If you start work in the background, the stage does not end until that work\n\
+             ends. You then continue, and your last message after that is the result.\n\n"
+        ),
+        "{prompt}"
+    );
+    let schema = fenced
+        .strip_suffix("```\n")
+        .unwrap_or_else(|| panic!("the fence does not end the prompt: {prompt}"));
+    serde_json::from_str(schema).unwrap()
+}
+
+/// The `type` of each output that `schema`'s `outputs` allows.
+fn output_types(schema: &serde_json::Value) -> Vec<String> {
+    schema["properties"]["outputs"]["items"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|shape| {
+            shape["properties"]["type"]["const"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect()
+}
+
 /// A world whose repository holds the pipeline, seen once.
 async fn with_the_pipeline() -> World {
     let mut world = World::new().await;
@@ -217,22 +250,24 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
         "the later stage reads the item as it is then, with the design's comment: {}",
         turns[1].prompt
     );
+    let design_schema = schema_sent(&turns[0].prompt);
     assert_eq!(
-        turns[0].result_schema["required"],
-        json!(["outcome"]),
-        "the stage's schema goes to the harness"
+        design_schema["properties"]["outcome"],
+        json!({"const": "designed"}),
+        "the stage's schema ends its prompt"
     );
-    let shapes: Vec<&str> = turns[0].result_schema["properties"]["outputs"]["items"]["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|shape| shape["properties"]["type"]["const"].as_str().unwrap())
-        .collect();
     assert_eq!(
-        shapes,
+        output_types(&design_schema),
         ["add_comment", "create_issue"],
         "with the outputs that its stage can ask for"
     );
+    let implement_schema = schema_sent(&turns[1].prompt);
+    assert_eq!(
+        implement_schema["properties"]["outcome"],
+        json!({"const": "done"}),
+        "a later stage's schema ends its prompt too"
+    );
+    assert_eq!(output_types(&implement_schema), ["create_pull_request"]);
 
     let runs = runs_of(&world).await;
     let recorded = runs.get(run(1)).await.unwrap().unwrap();
@@ -415,7 +450,10 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     let issue_now = world.issue(issue);
     assert_eq!(
         last_comment(&issue_now),
-        format!("The run failed: {reason}.")
+        format!(
+            "The run failed: {reason}.\n\nThe end of the session's log:\n\n```\n{{\"outcome\":\"designed\",\"outputs\":\"none\"}}\n```"
+        ),
+        "the log's tail is the last message the result was read from"
     );
     assert!(
         labels(&issue_now).contains(&"ready-for-human"),

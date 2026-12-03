@@ -60,6 +60,7 @@ fn session_env_setting_a_setting_of_claude_codes_that_linewright_sets_is_an_erro
         "DISABLE_UPDATES",
         "CLAUDE_CODE_EFFORT_LEVEL",
         "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
+        "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
     ] {
         let error =
             SetEnv::new([(name.to_string(), "x".to_string())], &PROGRAM.variables).unwrap_err();

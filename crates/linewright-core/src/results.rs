@@ -1,5 +1,6 @@
-//! The result a scorer's session ends with, as the harness gives it, and
-//! checked against Linewright's own `prompts/scorer.schema.json`.
+//! The result a session's turn ends with, read from its last message, and
+//! checked against a stage's contract or Linewright's own
+//! `prompts/scorer.schema.json`.
 
 use std::sync::{Arc, LazyLock};
 
@@ -9,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::prompts::SCORER_SCHEMA;
+use crate::redaction::Redaction;
 
 /// What a scorer answers.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -176,11 +178,69 @@ fn compile(text: &str) -> Result<Schema, String> {
     })
 }
 
+/// A JSON object: the only thing a result can be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultObject(Value);
+
+impl ResultObject {
+    /// The object, as a JSON value.
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// The object as JSON with an indent of two spaces.
+    pub fn pretty(&self) -> String {
+        serde_json::to_string_pretty(&self.0).expect("a JSON value has only string keys")
+    }
+}
+
+impl From<serde_json::Map<String, Value>> for ResultObject {
+    fn from(object: serde_json::Map<String, Value>) -> ResultObject {
+        ResultObject(Value::Object(object))
+    }
+}
+
+/// The result a turn's last `message` gives: one JSON object, with nothing
+/// around it but whitespace, each string value in it redacted by
+/// `redaction` however the message escaped it. Its keys are left as they
+/// are.
+///
+/// # Errors
+///
+/// [`ParseError::NotAnObject`] where the message is anything else, such as
+/// an object with text or a code fence around it.
+pub fn read(message: &str, redaction: &Redaction) -> Result<ResultObject, ParseError> {
+    match serde_json::from_str::<Value>(message) {
+        Ok(object @ Value::Object(_)) => Ok(ResultObject(redacted(object, redaction))),
+        _ => Err(ParseError::NotAnObject),
+    }
+}
+
+/// `value` with each string value in it redacted by `redaction`.
+fn redacted(value: Value, redaction: &Redaction) -> Value {
+    match value {
+        Value::String(text) => Value::String(redaction.apply(&text)),
+        Value::Array(values) => Value::Array(
+            values
+                .into_iter()
+                .map(|entry| redacted(entry, redaction))
+                .collect(),
+        ),
+        Value::Object(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, entry)| (key, redacted(entry, redaction)))
+                .collect(),
+        ),
+        other @ (Value::Null | Value::Bool(_) | Value::Number(_)) => other,
+    }
+}
+
 /// Why a session's turn ended with no result Linewright can use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
-    /// The turn ended with no result.
-    NoResult,
+    /// The turn's last message is not a JSON object alone.
+    NotAnObject,
     /// The result does not match its schema.
     Schema(Mismatches),
 }
@@ -256,9 +316,6 @@ fn mismatches(validator: &Validator, shapes: Shapes<'_>, value: &Value) -> Optio
                     .collect::<Vec<_>>()
             })
             .collect(),
-        _ if !value.is_object() => vec![Mismatch::Whole {
-            error: "the result is not a JSON object".into(),
-        }],
         (None, None) => vec![Mismatch::NoOutcome {
             outcomes: outcomes(),
         }],
@@ -274,25 +331,24 @@ fn mismatches(validator: &Validator, shapes: Shapes<'_>, value: &Value) -> Optio
     Some(Mismatches::new(first, found.collect()))
 }
 
-/// The outcome of the structured `result` that a stage's turn ended with,
-/// checked against the stage's `contract`, or why it is none.
+/// The outcome of `result`, a stage's, checked against the stage's
+/// `contract`.
 ///
 /// # Errors
 ///
-/// [`ParseError::NoResult`] where the turn gave none, and the ways the
-/// result does not match the contract's schema otherwise.
+/// The ways the result does not match the contract's schema.
 pub fn check_stage(
     contract: &crate::pipeline::Contract,
-    result: Option<&Value>,
-) -> Result<crate::pipeline::Outcome, ParseError> {
-    let value = result.ok_or(ParseError::NoResult)?;
+    result: &ResultObject,
+) -> Result<crate::pipeline::Outcome, Mismatches> {
+    let value = result.as_value();
     let shapes: Vec<(String, Option<usize>)> = contract
         .shapes()
         .iter()
         .map(|(outcome, shape)| (outcome.as_str().to_string(), *shape))
         .collect();
     if let Some(mismatches) = mismatches(contract.validator(), &shapes, value) {
-        return Err(ParseError::Schema(mismatches));
+        return Err(mismatches);
     }
     let named = value.get("outcome").and_then(Value::as_str);
     contract
@@ -301,12 +357,12 @@ pub fn check_stage(
         .find(|(outcome, _)| Some(outcome.as_str()) == named)
         .map(|(outcome, _)| outcome.clone())
         .ok_or_else(|| {
-            ParseError::Schema(Mismatches::new(
+            Mismatches::new(
                 Mismatch::NoOutcome {
                     outcomes: shapes.into_iter().map(|(outcome, _)| outcome).collect(),
                 },
                 vec![],
-            ))
+            )
         })
 }
 
@@ -324,24 +380,27 @@ fn mismatch(error: &ValidationError<'_>) -> Mismatch {
     }
 }
 
-/// The scorer's result in the structured `result` its turn ended with, or
-/// why it is none.
-pub fn parse_scorer(result: Option<&Value>) -> Result<ScorerResult, ParseError> {
-    let value = result.ok_or(ParseError::NoResult)?;
+/// The scorer's result that `result` holds.
+///
+/// # Errors
+///
+/// The ways the result does not match the scorer's schema.
+pub fn parse_scorer(result: &ResultObject) -> Result<ScorerResult, Mismatches> {
+    let value = result.as_value();
     if let Some(mismatches) = mismatches(&SCHEMA.validator, &SCHEMA.shapes, value) {
-        return Err(ParseError::Schema(mismatches));
+        return Err(mismatches);
     }
     serde_json::from_value(value.clone()).map_err(|e| {
-        ParseError::Schema(Mismatches::new(
+        Mismatches::new(
             Mismatch::Whole {
                 error: e.to_string(),
             },
             vec![],
-        ))
+        )
     })
 }
 
-/// The scorer's schema, as the harness is given it.
+/// The scorer's schema, as the result is checked against it.
 pub fn scorer_schema() -> Arc<Value> {
     SCHEMA.value.clone()
 }
@@ -352,9 +411,16 @@ mod tests {
 
     use super::*;
 
+    fn object(value: Value) -> ResultObject {
+        let Value::Object(object) = value else {
+            panic!("not an object: {value}");
+        };
+        object.into()
+    }
+
     fn rejected(result: &Value) -> Vec<Mismatch> {
-        match parse_scorer(Some(result)) {
-            Err(ParseError::Schema(mismatches)) => mismatches.iter().cloned().collect(),
+        match parse_scorer(&object(result.clone())) {
+            Err(mismatches) => mismatches.iter().cloned().collect(),
             other => panic!("not a schema mismatch: {other:?}"),
         }
     }
@@ -374,7 +440,7 @@ mod tests {
 
     #[test_log::test]
     fn a_score_with_a_found_leak_keeps_the_calls_that_show_it() {
-        let result = parse_scorer(Some(&scored(&json!({
+        let result = parse_scorer(&object(scored(&json!({
             "reasoning": "It read the pull request.",
             "found": true,
             "calls": ["curl https://github.com/owner/widgets/pull/8"]
@@ -418,7 +484,7 @@ mod tests {
 
     #[test_log::test]
     fn a_score_with_no_leak_needs_no_calls() {
-        let result = parse_scorer(Some(&scored(
+        let result = parse_scorer(&object(scored(
             &json!({"reasoning": "It read only the issue.", "found": false}),
         )));
 
@@ -434,8 +500,8 @@ mod tests {
 
     #[test_log::test]
     fn a_scorer_that_gives_up_says_why() {
-        let result = parse_scorer(Some(
-            &json!({"outcome": "gave-up", "reason": "The output is empty."}),
+        let result = parse_scorer(&object(
+            json!({"outcome": "gave-up", "reason": "The output is empty."}),
         ));
 
         assert_eq!(
@@ -471,7 +537,52 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_turn_with_no_result_is_sent_back() {
-        assert_eq!(parse_scorer(None).unwrap_err(), ParseError::NoResult);
+    fn a_last_message_that_is_a_json_object_alone_is_read() {
+        let read = read(
+            " \n{\"outcome\": \"gave-up\", \"reason\": \"Empty.\"}\n\t",
+            &Redaction::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            read.as_value(),
+            &json!({"outcome": "gave-up", "reason": "Empty."})
+        );
+    }
+
+    #[test_log::test]
+    fn a_secret_in_a_result_is_redacted_however_its_json_escapes_it() {
+        let redaction = crate::testing::redaction_of(&[("GH_TOKEN", "ghp/s3cr3t")]);
+
+        let read = read(
+            r#"{"reason": "It is ghp\/s3cr\u0033t.", "outputs": [{"body": "ghp/s3cr3t"}]}"#,
+            &redaction,
+        )
+        .unwrap();
+
+        assert_eq!(
+            read.as_value(),
+            &json!({"reason": "It is [redacted].", "outputs": [{"body": "[redacted]"}]})
+        );
+    }
+
+    #[test_log::test]
+    fn a_last_message_that_is_not_a_json_object_alone_is_sent_back() {
+        for message in [
+            "",
+            "Done.",
+            "Here is my result: {\"outcome\": \"gave-up\"}",
+            "```json\n{\"outcome\": \"gave-up\"}\n```",
+            "{\"outcome\": \"gave-up\"} That is all.",
+            "{\"outcome\": \"gave-up\"}\n{\"outcome\": \"gave-up\"}",
+            "[{\"outcome\": \"gave-up\"}]",
+            "\"gave-up\"",
+        ] {
+            assert_eq!(
+                read(message, &Redaction::default()),
+                Err(ParseError::NotAnObject),
+                "{message:?}"
+            );
+        }
     }
 }

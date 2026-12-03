@@ -27,13 +27,11 @@ fn a_refused_session_waits_until(#[case] resets_at: &str, #[case] until: &str) {
     assert_eq!(limit.wait_until(at("2026-10-13T06:00:00Z")), at(until));
 }
 
-/// The session of the stage `stage`, recorded in `dir`, ending with a result
-/// of `schema`.
-fn stage_session(dir: &std::path::Path, stage: &str, schema: serde_json::Value) -> SessionSpec {
+/// The session of the stage `stage`, recorded in `dir`.
+fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
     SessionSpec {
         purpose: Purpose::Stage(stage.into()),
         session: format!("session-of-{stage}"),
-        result_schema: Arc::new(schema),
         dir: dir.to_path_buf(),
         scratch: dir.to_path_buf(),
         record: dir.to_path_buf(),
@@ -55,8 +53,8 @@ async fn the_scripted_harness_answers_each_stage_as_scripted_and_keeps_what_each
     let harness = ScriptedHarness::default();
     harness.on_stage("design", |_| Ok(json!({"outcome": "designed"}).into()));
     harness.on_stage("implement", |_| Ok(json!({"outcome": "done"}).into()));
-    let design = stage_session(dir.path(), "design", json!({"title": "design"}));
-    let implement = stage_session(dir.path(), "implement", json!({"title": "implement"}));
+    let design = stage_session(dir.path(), "design");
+    let implement = stage_session(dir.path(), "implement");
 
     let designed = harness.start(&design).await.unwrap();
     let implemented = harness
@@ -68,8 +66,8 @@ async fn the_scripted_harness_answers_each_stage_as_scripted_and_keeps_what_each
         .await
         .unwrap();
 
-    assert_eq!(designed.result, Some(json!({"outcome": "designed"})));
-    assert_eq!(implemented.result, Some(json!({"outcome": "done"})));
+    assert_eq!(designed.message, r#"{"outcome":"designed"}"#);
+    assert_eq!(implemented.message, r#"{"outcome":"done"}"#);
     assert_eq!(designed.session, "session-of-design");
     assert_eq!(implemented.session, "session-of-design");
     assert_eq!(
@@ -79,13 +77,11 @@ async fn the_scripted_harness_answers_each_stage_as_scripted_and_keeps_what_each
                 purpose: Purpose::Stage("design".into()),
                 from: None,
                 prompt: "Do the design.".into(),
-                result_schema: json!({"title": "design"}),
             },
             ScriptedTurn {
                 purpose: Purpose::Stage("implement".into()),
                 from: Some(SessionRef::Id("session-of-design".into())),
                 prompt: "Build it.".into(),
-                result_schema: json!({"title": "implement"}),
             },
         ]
     );

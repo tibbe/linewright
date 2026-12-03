@@ -62,10 +62,11 @@ pub enum Step {
     /// Appends `entry` as a line to `projects/<session>.jsonl`, the session
     /// being the argument after `--session-id`, or else after `--resume`.
     Keep { projects: PathBuf, entry: Value },
-    /// Streams the `result` event of a turn that ends with the structured
-    /// result `structured_output`, as Claude Code does given `--json-schema`:
-    /// <https://code.claude.com/docs/en/headless#get-structured-output>.
-    Answer { structured_output: Value },
+    /// Streams a top-level assistant message that is `result` as JSON text,
+    /// then the `result` event of a turn that finished saying the same:
+    /// <https://code.claude.com/docs/en/agent-sdk/typescript#sdkassistantmessage>,
+    /// <https://code.claude.com/docs/en/headless>.
+    Answer { result: Value },
     /// Waits until the path exists.
     WaitFor(PathBuf),
     /// Creates the file.
@@ -114,8 +115,6 @@ pub struct LoggedTurn {
     pub dir: PathBuf,
     /// What it read on its standard input.
     pub prompt: String,
-    /// The schema after `--json-schema`, if it was given one.
-    pub schema: Option<Value>,
 }
 
 /// When the usage limit a [`Step::WaitForUsageLimit`] waits for lifts.

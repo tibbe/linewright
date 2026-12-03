@@ -117,7 +117,12 @@ async fn a_scorer_keeps_its_score_in_the_output_with_its_record() {
     );
     let schema: Value =
         serde_json::from_str(include_str!("../../prompts/scorer.schema.json")).unwrap();
-    assert_eq!(harness.turns()[0].result_schema, schema);
+    let (_, fenced) = prompt.rsplit_once("```json\n").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(fenced.strip_suffix("```\n").unwrap()).unwrap(),
+        schema,
+        "the scorer's schema ends its prompt"
+    );
     assert_eq!(
         scorer_records(&out),
         vec![record.strip_prefix("scorer/").unwrap().to_string()]

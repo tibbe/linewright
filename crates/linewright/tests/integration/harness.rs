@@ -37,7 +37,7 @@ fn claude_code(program: &Path) -> ClaudeCode {
 }
 
 fn harness_done(dir: &Path) -> ClaudeCode {
-    harness_streaming(dir, &[done()])
+    harness_streaming(dir, &[saying("Done."), done()])
 }
 
 fn harness_streaming(dir: &Path, events: &[Value]) -> ClaudeCode {
@@ -119,17 +119,6 @@ fn instruction_excludes(args: &[String]) -> globset::GlobSet {
 /// The ID a session started from [`scorer_session`] has.
 const SESSION: &str = "5a1e7c3d-0b2f-4e6a-9c8d-7f1e2d3c4b5a";
 
-/// A result schema of an object with a `summary`, as Claude Code's
-/// documentation gives one:
-/// <https://code.claude.com/docs/en/headless#get-structured-output>.
-fn object_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {"summary": {"type": "string"}},
-        "required": ["summary"],
-    })
-}
-
 fn scorer_session(dir: &Path) -> SessionSpec {
     for sub in ["repo", "tmp"] {
         std::fs::create_dir(dir.join(sub)).unwrap();
@@ -137,7 +126,6 @@ fn scorer_session(dir: &Path) -> SessionSpec {
     SessionSpec {
         purpose: Purpose::Scorer,
         session: SESSION.into(),
-        result_schema: Arc::new(object_schema()),
         dir: dir.join("repo"),
         scratch: dir.join("tmp"),
         record: dir.to_path_buf(),
@@ -495,6 +483,7 @@ async fn a_session_is_given_only_the_variables_the_table_and_session_pass_env_na
             "CARGO_HOME",
             "CARGO_TARGET_DIR",
             "CLAUDE_CODE_EFFORT_LEVEL",
+            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS",
             "CLAUDE_CODE_RETRY_WATCHDOG",
             "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS",
             "CLAUDE_CODE_SHELL",
@@ -664,6 +653,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
             ("CLAUDE_CODE_STARTUP_FAILURE_RESULTS", "1"),
             ("CLAUDE_CODE_RETRY_WATCHDOG", "1"),
             ("CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS", "60000"),
+            ("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0"),
         ]
     );
     let env = std::fs::read_to_string(dir.path().join("env.log")).unwrap();
@@ -688,6 +678,7 @@ async fn a_sessions_turns_are_spawned_with_the_environment_the_harness_exposes()
         "CLAUDE_CODE_STARTUP_FAILURE_RESULTS=1".to_string(),
         "CLAUDE_CODE_RETRY_WATCHDOG=1".to_string(),
         "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS=60000".to_string(),
+        "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0".to_string(),
     ];
     expected.sort_unstable();
     assert_eq!(spawned, expected);
@@ -1099,7 +1090,7 @@ async fn a_result_with_fields_linewright_does_not_read_finishes_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let mut result = done();
     result["credential_expires_at"] = json!("2026-12-23T06:24:00.000Z");
-    let harness = harness_streaming(dir.path(), &[result]);
+    let harness = harness_streaming(dir.path(), &[saying("Done."), result]);
 
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
@@ -1152,7 +1143,7 @@ async fn a_harness_that_exits_with_an_error_after_its_result_is_an_infrastructur
     let harness = harness_running(
         dir.path(),
         vec![
-            Step::Stream(vec![done()]),
+            Step::Stream(vec![saying("Done."), done()]),
             Step::Stderr("Error: could not write ~/.claude.json (EDQUOT)\n".into()),
             Step::Exit(1),
         ],
@@ -1184,7 +1175,7 @@ fn retried_overloaded() -> Vec<Value> {
 async fn a_turn_that_retries_an_overloaded_api_and_then_finishes_finishes_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let mut events = retried_overloaded();
-    events.push(done());
+    events.extend([saying("Done."), done()]);
     let harness = harness_streaming(dir.path(), &events);
 
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
@@ -1203,6 +1194,7 @@ fn message(uuid: &str, text: &str) -> Value {
         });
     let mut message = recorded.unwrap();
     message["uuid"] = json!(uuid);
+    message["message"]["id"] = json!(format!("msg_{uuid}"));
     message["message"]["content"][0]["text"] = json!(text);
     message
 }
@@ -1345,6 +1337,7 @@ async fn a_session_that_finishes_while_warned_of_the_usage_limit_finishes() {
                 "type": "rate_limit_event",
                 "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1_791_877_800},
             }),
+            saying("Done."),
             done(),
         ],
     );
@@ -1483,7 +1476,7 @@ async fn each_line_the_agent_streams_is_in_the_sessions_record_while_it_runs() {
         vec![
             Step::Stream(vec![saying("Looking.")]),
             Step::WaitFor(go.clone()),
-            Step::Stream(vec![done()]),
+            Step::Stream(vec![saying("Done."), done()]),
         ],
     );
     let spec = scorer_session(dir.path());
@@ -1498,14 +1491,14 @@ async fn each_line_the_agent_streams_is_in_the_sessions_record_while_it_runs() {
 const CREDENTIAL: &str = "ghp_s3cr3t";
 
 /// A session that prints `CREDENTIAL` in all it says, as one that ran `env`
-/// would, and ends with `last`, if any.
-fn harness_printing_a_secret(dir: &Path, last: Option<Value>) -> ClaudeCode {
+/// would, and ends with `last`.
+fn harness_printing_a_secret(dir: &Path, last: &[Value]) -> ClaudeCode {
     let said = saying(&format!("GH_TOKEN={CREDENTIAL}"));
     let harness = harness_running(
         dir,
         vec![
             Step::Stderr(format!("GH_TOKEN={CREDENTIAL}\n")),
-            Step::Stream([said].into_iter().chain(last).collect()),
+            Step::Stream([said].into_iter().chain(last.iter().cloned()).collect()),
         ],
     );
     ClaudeCode(HarnessSettings {
@@ -1517,12 +1510,10 @@ fn harness_printing_a_secret(dir: &Path, last: Option<Value>) -> ClaudeCode {
 #[test_log::test(tokio::test)]
 async fn a_secret_a_session_prints_is_kept_and_answered_redacted() {
     let dir = tempfile::tempdir().unwrap();
+    let said = format!("It is {CREDENTIAL}.");
     let harness = harness_printing_a_secret(
         dir.path(),
-        Some(json!({
-            "type": "result", "subtype": "success", "is_error": false,
-            "result": format!("It is {CREDENTIAL}."),
-        })),
+        &[assistant_saying("msg_2", &said), finished_saying(&said)],
     );
 
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
@@ -1538,24 +1529,9 @@ async fn a_secret_a_session_prints_is_kept_and_answered_redacted() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_secret_in_a_structured_result_is_answered_redacted() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_printing_a_secret(
-        dir.path(),
-        Some(structured(
-            json!({"summary": format!("It is {CREDENTIAL}.")}),
-        )),
-    );
-
-    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
-
-    assert_eq!(turn.result, Some(json!({"summary": "It is [redacted]."})));
-}
-
-#[test_log::test(tokio::test)]
 async fn a_failed_sessions_log_tail_has_its_secrets_redacted() {
     let dir = tempfile::tempdir().unwrap();
-    let harness = harness_printing_a_secret(dir.path(), None);
+    let harness = harness_printing_a_secret(dir.path(), &[]);
 
     let error = harness
         .start(&scorer_session(dir.path()))
@@ -1573,10 +1549,10 @@ async fn a_failed_sessions_reason_has_its_secrets_redacted() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_printing_a_secret(
         dir.path(),
-        Some(json!({
+        &[json!({
             "type": "result", "subtype": "error_max_turns", "is_error": true,
             "result": format!("stuck on {CREDENTIAL}"),
-        })),
+        })],
     );
 
     let error = harness
@@ -1596,7 +1572,7 @@ async fn a_failed_sessions_reason_has_its_secrets_redacted() {
 #[test_log::test(tokio::test)]
 async fn a_secret_that_holds_another_is_redacted_whole() {
     let dir = tempfile::tempdir().unwrap();
-    let mut harness = harness_printing_a_secret(dir.path(), None);
+    let mut harness = harness_printing_a_secret(dir.path(), &[]);
     harness.0.redaction = redaction_of(&[("GH_TOKEN", CREDENTIAL), ("GH_PREFIX_TOKEN", "ghp_s3")]);
 
     let error = harness
@@ -1620,7 +1596,7 @@ async fn a_session_runs_in_a_process_group_of_its_own() {
         dir.path(),
         vec![
             Step::WriteProcessGroup(group.clone()),
-            Step::Stream(vec![done()]),
+            Step::Stream(vec![saying("Done."), done()]),
         ],
     );
 
@@ -1658,7 +1634,10 @@ fn has_ended(pid: rustix::process::Pid) -> bool {
 #[test_log::test(tokio::test)]
 async fn what_a_session_started_has_ended_once_it_ends_with_a_result() {
     let dir = tempfile::tempdir().unwrap();
-    let harness = harness_leaving_a_process(dir.path(), vec![Step::Stream(vec![done()])]);
+    let harness = harness_leaving_a_process(
+        dir.path(),
+        vec![Step::Stream(vec![saying("Done."), done()])],
+    );
 
     harness.start(&scorer_session(dir.path())).await.unwrap();
 
@@ -1738,7 +1717,10 @@ async fn a_process_a_session_left_holding_its_output_does_not_hold_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_running(
         dir.path(),
-        vec![Step::LeaveHoldingOutput, Step::Stream(vec![done()])],
+        vec![
+            Step::LeaveHoldingOutput,
+            Step::Stream(vec![saying("Done."), done()]),
+        ],
     );
 
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
@@ -1820,7 +1802,7 @@ async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on
             },
             Step::Stream(vec![json!({"type": "system", "subtype": "init"})]),
             waiting_for_the_usage_limit(Some(resets_at), after(Duration::from_millis(300))),
-            Step::Stream(vec![saying("Carried on."), done()]),
+            Step::Stream(vec![saying("Carried on."), saying("Done."), done()]),
         ],
     );
 
@@ -1848,7 +1830,7 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
             waiting_for_the_usage_limit(Some(resets_at), Lift::Once(lift.clone())),
             Step::Stream(vec![saying("Carried on.")]),
             Step::WaitFor(finish.clone()),
-            Step::Stream(vec![done()]),
+            Step::Stream(vec![saying("Done."), done()]),
         ],
     );
     let (held, turn) = started_held(harness, dir.path());
@@ -1881,7 +1863,7 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
         dir.path(),
         vec![
             waiting_for_the_usage_limit(Some(a_minute_from_now()), after(Duration::from_secs(3))),
-            Step::Stream(vec![done()]),
+            Step::Stream(vec![saying("Done."), done()]),
         ],
     );
     let mut session = scorer_session(dir.path());
@@ -1939,7 +1921,7 @@ async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_wait
         dir.path(),
         vec![
             waiting_for_the_usage_limit(None, Lift::Once(lift.clone())),
-            Step::Stream(vec![done()]),
+            Step::Stream(vec![saying("Done."), done()]),
         ],
     );
     let (held, turn) = started_held(harness, dir.path());
@@ -2086,122 +2068,95 @@ fn logged_turns(dir: &Path) -> Vec<LoggedTurn> {
         .collect()
 }
 
-/// The `result` event recorded from Claude Code, of a turn that ended with
-/// the structured result `result`, as its documentation gives one:
-/// <https://code.claude.com/docs/en/headless#get-structured-output>.
-fn structured(result: Value) -> Value {
+/// The first event of [`linewright_core::testing::TURN_1`], as Claude Code
+/// 2.1.287 streamed it, that `wanted` picks, without its `uuid`, so that
+/// there is no transcript to check it against.
+fn recorded_event(wanted: impl Fn(&Value) -> bool) -> Value {
+    let mut event = linewright_core::testing::TURN_1
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|event| wanted(event))
+        .unwrap();
+    event.as_object_mut().unwrap().remove("uuid");
+    event
+}
+
+/// A recorded top-level assistant event of the message `id` saying `text`.
+fn assistant_saying(id: &str, text: &str) -> Value {
+    let mut event = recorded_event(|event| {
+        event["type"] == "assistant"
+            && event["parent_tool_use_id"].is_null()
+            && event["message"]["content"][0]["type"] == "text"
+    });
+    event["message"]["id"] = json!(id);
+    event["message"]["content"][0]["text"] = json!(text);
+    event
+}
+
+/// A `result` event of a turn that finished, saying `result`.
+fn finished_saying(result: &str) -> Value {
     let mut event = recorded_result();
-    event["structured_output"] = result;
+    event["result"] = json!(result);
     event
 }
 
 #[test_log::test(tokio::test)]
-async fn a_session_starts_under_its_id_given_its_schema_and_returns_its_structured_result() {
+async fn a_session_starts_under_its_id_given_no_schema_and_returns_its_last_message() {
     let dir = tempfile::tempdir().unwrap();
-    let harness = harness_streaming(dir.path(), &[structured(json!({"summary": "Fixed."}))]);
+    let said = r#"{"summary": "Fixed."}"#;
+    let harness = harness_streaming(
+        dir.path(),
+        &[assistant_saying("msg_1", said), finished_saying(said)],
+    );
 
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.session, SESSION);
-    assert_eq!(turn.result, Some(json!({"summary": "Fixed."})));
+    assert_eq!(turn.message, said);
     let args = &turn_args(dir.path())[0];
     assert_eq!(flag_value(args, "--session-id"), Some(SESSION));
-    let given =
-        flag_value(args, "--json-schema").map(|s| serde_json::from_str::<Value>(s).unwrap());
-    assert_eq!(given, Some(object_schema()));
+    assert!(!args.iter().any(|arg| arg == "--json-schema"), "{args:?}");
 }
 
-/// A schema of a note and two shapes under `oneOf`, one with an `outcome`
-/// const, the other with an `outcome` enum and a part under `allOf` that
-/// refers back to it.
-fn shapes_schema() -> Value {
-    json!({
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "title": "A result",
-        "properties": {"note": {"type": "string"}},
-        "required": ["note"],
-        "oneOf": [
-            {
-                "type": "object",
-                "properties": {
-                    "outcome": {"const": "done"},
-                    "summary": {"description": "What was done.", "type": "string"},
-                },
-                "required": ["outcome", "summary"],
-                "additionalProperties": false,
-            },
-            {
-                "$ref": "#/definitions/gave-up",
-            },
+#[test_log::test(tokio::test)]
+async fn a_turn_that_waited_for_background_work_gives_the_last_message_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut empty = finished_saying("");
+    empty["num_turns"] = json!(0);
+    let mut thinking = recorded_event(|event| {
+        event["type"] == "assistant" && event["message"]["content"][0]["type"] == "thinking"
+    });
+    thinking["message"]["id"] = json!("msg_2");
+    let mut subagents = recorded_event(|event| {
+        event["type"] == "assistant" && !event["parent_tool_use_id"].is_null()
+    });
+    subagents["message"]["content"] = json!([{"type": "text", "text": "Checks pass."}]);
+    let harness = harness_streaming(
+        dir.path(),
+        &[
+            assistant_saying("msg_1", "I wait for the checks."),
+            finished_saying("I wait for the checks."),
+            recorded_event(|event| event["subtype"] == "task_notification"),
+            subagents,
+            thinking,
+            assistant_saying("msg_2", "{\"summary\": "),
+            assistant_saying("msg_2", "\"Checked.\"}"),
+            empty,
         ],
-        "definitions": {
-            "gave-up": {
-                "type": "object",
-                "properties": {
-                    "outcome": {"enum": ["gave-up", "blocked"]},
-                    "summary": {"type": "string", "maxLength": 80},
-                    "reason": {"type": "string"},
-                },
-                "required": ["outcome", "reason"],
-                "allOf": [{"$ref": "#/definitions/reasoned"}],
-            },
-            "reasoned": {
-                "properties": {"reasoning": {"type": "string"}},
-                "allOf": [{"$ref": "#/definitions/gave-up"}],
-            },
-        },
-    })
-}
-
-#[test_log::test(tokio::test)]
-async fn a_schema_of_shapes_is_handed_over_as_one_object_of_every_outcome_and_property() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_done(dir.path());
-    let mut spec = scorer_session(dir.path());
-    spec.result_schema = Arc::new(shapes_schema());
-
-    harness.start(&spec).await.unwrap();
-
-    assert_eq!(
-        logged_turns(dir.path())[0].schema,
-        Some(json!({
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "title": "A result",
-            "type": "object",
-            "properties": {
-                "outcome": {"enum": ["done", "gave-up", "blocked"]},
-                "note": {"type": "string"},
-                "summary": {"anyOf": [
-                    {"description": "What was done.", "type": "string"},
-                    {"type": "string", "maxLength": 80},
-                ]},
-                "reason": {"type": "string"},
-                "reasoning": {"type": "string"},
-            },
-            "required": ["outcome", "note"],
-            "definitions": shapes_schema()["definitions"],
-        }))
     );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_turn_that_ends_without_a_structured_result_returns_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_done(dir.path());
 
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
-    assert_eq!(turn.result, None);
-    assert_eq!(turn.message, "Done.");
+    assert_eq!(turn.message, r#"{"summary": "Checked."}"#);
 }
 
 #[test_log::test(tokio::test)]
-async fn a_turn_whose_agent_never_gave_a_result_that_matched_ends_with_the_harnesss_error() {
+async fn a_turn_that_ends_in_an_error_ends_with_the_harnesss_error() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_streaming(
         dir.path(),
         &with_result_changed(|result| {
-            result["subtype"] = json!("error_max_structured_output_retries");
+            result["subtype"] = json!("error_max_turns");
             result["is_error"] = json!(true);
             result.as_object_mut().unwrap().remove("result");
         }),
@@ -2215,7 +2170,7 @@ async fn a_turn_whose_agent_never_gave_a_result_that_matched_ends_with_the_harne
     let SessionError::Errored { kind, .. } = error else {
         panic!("expected the harness's error, got {error:?}");
     };
-    assert_eq!(kind, "error_max_structured_output_retries");
+    assert_eq!(kind, "error_max_turns");
 }
 
 /// A Claude Code in `dir` whose turns in the stage `STAGE_VARIABLE` names
@@ -2233,7 +2188,7 @@ fn harness_by_stage(dir: &Path, config: &Path, stages: &[(&str, Value)]) -> Clau
                         entry: json!({"type": "said"}),
                     },
                     Step::Answer {
-                        structured_output: result.clone(),
+                        result: result.clone(),
                     },
                 ];
                 ((*stage).to_string(), turn)
@@ -2267,7 +2222,7 @@ fn stage_session(dir: &Path, config: &Path, stage: &str) -> SessionSpec {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_resumed_turn_from_another_directory_is_given_its_own_schema_and_returns_its_result() {
+async fn a_resumed_turn_from_another_directory_returns_its_last_message() {
     let dir = tempfile::tempdir().unwrap();
     let (first, later) = (dir.path().join("first"), dir.path().join("later"));
     for at in [&first, &later] {
@@ -2285,7 +2240,6 @@ async fn a_resumed_turn_from_another_directory_is_given_its_own_schema_and_retur
     let design = stage_session(&first, &config, "design");
     let mut implement = stage_session(&later, &config, "implement");
     implement.session = "9b2c4d6e-1f3a-4b5c-8d7e-6f5a4b3c2d1e".into();
-    implement.result_schema = Arc::new(shapes_schema());
 
     let designed = harness.start(&design).await.unwrap();
     let implemented = harness
@@ -2299,8 +2253,8 @@ async fn a_resumed_turn_from_another_directory_is_given_its_own_schema_and_retur
 
     assert_eq!(implemented.session, SESSION);
     assert_eq!(
-        implemented.result,
-        Some(json!({"outcome": "done", "summary": "Built."}))
+        serde_json::from_str::<Value>(&implemented.message).unwrap(),
+        json!({"outcome": "done", "summary": "Built."})
     );
     let args = &turn_args(dir.path())[1];
     assert_eq!(flag_value(args, "--resume"), Some(SESSION));
@@ -2311,11 +2265,6 @@ async fn a_resumed_turn_from_another_directory_is_given_its_own_schema_and_retur
         std::fs::canonicalize(later.join("repo")).unwrap()
     );
     assert_eq!(turns[1].prompt, "Build it.");
-    let given = turns[1].schema.as_ref().unwrap();
-    assert_eq!(
-        given["properties"]["outcome"],
-        json!({"enum": ["done", "gave-up", "blocked"]})
-    );
     assert_eq!(
         std::fs::read_to_string(later.join("transcript.jsonl")).unwrap(),
         "{\"type\":\"said\"}\n{\"type\":\"said\"}\n",
@@ -2342,7 +2291,10 @@ async fn a_turn_goes_on_from_a_copied_record_in_a_session_of_the_specs_own_id() 
         .unwrap();
 
     assert_eq!(turn.session, SESSION);
-    assert_eq!(turn.result, Some(json!({"summary": "Reviewed."})));
+    assert_eq!(
+        serde_json::from_str::<Value>(&turn.message).unwrap(),
+        json!({"summary": "Reviewed."})
+    );
     let args = &turn_args(dir.path())[0];
     assert_eq!(flag_value(args, "--resume"), copied.to_str());
     assert!(args.iter().any(|arg| arg == "--fork-session"), "{args:?}");

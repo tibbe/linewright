@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -20,7 +19,7 @@ use crate::harness::{
 };
 use crate::prompts;
 use crate::redaction::Redaction;
-use crate::results::ParseError;
+use crate::results::{self, ParseError, ResultObject};
 use crate::runs::UnexpectedEnd;
 use crate::secrets::Secrets;
 use crate::store::{Identity, Store};
@@ -396,16 +395,16 @@ pub(crate) fn parse_retry(error: &ParseError) -> Rejection {
     Rejection::Retry(prompts::result_error(&prompts::parse_reasons(error)))
 }
 
-/// Runs a session until `accept` takes its structured result, or its lack
-/// of one. A result it rejects goes
-/// back to the session, at most `result-retries` times. The session's end is
+/// Runs a session until `accept` takes the result its turn's last message
+/// gives. A last message that is no result, and a result `accept` rejects,
+/// go back to the session, at most `result-retries` times. The session's end is
 /// in its transcript once it returns, however it ends.
 pub(crate) async fn converse<T>(
     sessions: &Sessions,
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
     first: NextTurn,
-    accept: impl Fn(Option<&Value>) -> Result<T, Rejection>,
+    accept: impl Fn(&ResultObject) -> Result<T, Rejection>,
 ) -> Result<(T, Turn), Failure> {
     let conversed = conversation(sessions, ctx, spec, first, accept).await;
     end(sessions, &spec.record, &spec.report, spec.waits.deadline());
@@ -432,20 +431,16 @@ async fn conversation<T>(
     ctx: SessionCtx<'_>,
     spec: &mut SessionSpec,
     first: NextTurn,
-    accept: impl Fn(Option<&Value>) -> Result<T, Rejection>,
+    accept: impl Fn(&ResultObject) -> Result<T, Rejection>,
 ) -> Result<(T, Turn), Failure> {
     let mut sent_back = 0;
     let mut turn = take_turn(sessions, ctx, spec, first).await?;
     loop {
-        let followup = match accept(turn.result.as_ref()) {
-            Ok(result) => {
-                if let Some(json) = &turn.result {
-                    record(
-                        spec,
-                        "result.json",
-                        &serde_json::to_string_pretty(json).unwrap_or_default(),
-                    );
-                }
+        let read = results::read(&turn.message, sessions.secrets.redaction())
+            .map_err(|error| parse_retry(&error));
+        let followup = match read.and_then(|object| Ok((accept(&object)?, object))) {
+            Ok((result, object)) => {
+                record(spec, "result.json", &object.pretty());
                 return Ok((result, turn));
             }
             Err(Rejection::Retry(followup)) => followup,
@@ -1025,21 +1020,15 @@ impl<'a> Opened<'a> {
     }
 
     /// The session, of a new ID, sent the `prompt` made for its attachments
-    /// directory and ending with a result of `result_schema`, and that
-    /// directory.
-    pub(crate) fn spec(
-        self,
-        result_schema: Arc<Value>,
-        prompt: impl FnOnce(&Path) -> String,
-    ) -> (SessionSpec, Dir) {
-        self.spec_of(uuid::Uuid::new_v4().to_string(), result_schema, prompt)
+    /// directory, and that directory.
+    pub(crate) fn spec(self, prompt: impl FnOnce(&Path) -> String) -> (SessionSpec, Dir) {
+        self.spec_of(uuid::Uuid::new_v4().to_string(), prompt)
     }
 
     /// As [`Opened::spec`], of the session of ID `session`.
     pub(crate) fn spec_of(
         self,
         session: String,
-        result_schema: Arc<Value>,
         prompt: impl FnOnce(&Path) -> String,
     ) -> (SessionSpec, Dir) {
         let Opened {
@@ -1055,7 +1044,6 @@ impl<'a> Opened<'a> {
         } = self;
         let spec = SessionSpec {
             session,
-            result_schema,
             record,
             attachments: attachments.path().to_path_buf(),
             prompt: prompt(attachments.path()),

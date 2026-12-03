@@ -297,6 +297,14 @@ the prompt to the session. Any other placeholder is a problem.
 
 The values are read when the prompt is sent.
 
+After the prompt, Linewright sends the stage's result schema, and asks for the
+result as the session's last message: one JSON object, with no text or code
+fence around it. A result that is anything else, or that does not match the
+schema, goes back to the session with the reason, at most
+[`result-retries`](settings.md#the-settings) times. A session that started work
+in the background, such as checks or a sub-agent, gives its result once that
+work has ended.
+
 ## Result schemas
 
 A result schema is a JSON Schema (draft-07) of an object, or of several shapes

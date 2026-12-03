@@ -179,14 +179,27 @@ fn carry_out(
             contents,
             message,
         } => commit(&path, &contents, &message)?,
-        Step::Answer { structured_output } => say(&serde_json::json!({
-            "type": "result",
-            "subtype": "success",
-            "is_error": false,
-            "result": "",
-            "structured_output": structured_output,
-        })
-        .to_string())?,
+        Step::Answer { result } => {
+            let text = result.to_string();
+            say(&serde_json::json!({
+                "type": "assistant",
+                "message": {
+                    "id": "msg_fake_answer",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": text}],
+                },
+                "parent_tool_use_id": null,
+            })
+            .to_string())?;
+            say(&serde_json::json!({
+                "type": "result",
+                "subtype": "success",
+                "is_error": false,
+                "result": text,
+            })
+            .to_string())?;
+        }
         Step::Hang => std::thread::sleep(LEFT_FOR),
         Step::Hold => loop {
             std::thread::park();
@@ -312,15 +325,9 @@ fn log(dir: &Path, invoked: &Invoked) -> anyhow::Result<()> {
         .flat_map(|(name, value)| line(&[name.as_bytes(), b"=", value.as_bytes()]))
         .collect();
     std::fs::write(dir.join("env.log"), env)?;
-    let schema = invoked
-        .after("--json-schema")
-        .map(|schema| serde_json::from_slice(schema.as_bytes()))
-        .transpose()
-        .context("parsing the --json-schema")?;
     let turn = LoggedTurn {
         dir: std::env::current_dir()?,
         prompt: invoked.prompt.to_string(),
-        schema,
     };
     append(
         &dir.join("turns.jsonl"),

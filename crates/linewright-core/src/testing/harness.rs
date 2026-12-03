@@ -31,20 +31,17 @@ pub struct Call<'a> {
     pub followup: Option<&'a str>,
 }
 
-/// How a scripted turn ends: with a structured result or none, and a final
-/// message.
+/// How a scripted turn ends: with its last message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
-    pub result: Option<Value>,
     pub message: String,
 }
 
 impl From<Value> for Answer {
-    /// The structured result `result`, with no message.
+    /// The last message that is `result` as JSON text, alone.
     fn from(result: Value) -> Answer {
         Answer {
-            result: Some(result),
-            message: String::new(),
+            message: result.to_string(),
         }
     }
 }
@@ -59,7 +56,6 @@ pub struct ScriptedTurn {
     /// `None` for a session's first turn.
     pub from: Option<SessionRef>,
     pub prompt: String,
-    pub result_schema: Value,
 }
 
 #[derive(Default)]
@@ -227,7 +223,6 @@ impl ScriptedHarness {
             purpose: spec.purpose.clone(),
             from: from.cloned(),
             prompt: followup.unwrap_or(&spec.prompt).to_string(),
-            result_schema: (*spec.result_schema).clone(),
         });
         std::fs::write(
             spec.record.join("transcript.jsonl"),
@@ -254,7 +249,6 @@ impl ScriptedHarness {
         }?;
         Ok(Turn {
             session,
-            result: answer.result,
             message: answer.message,
             log_tail: String::new(),
         })
