@@ -21,7 +21,7 @@ use crate::store::events::ItemState;
 use crate::store::filters::{
     EventName, Filter, FilterKey, KeyMatcher, Matcher, PathGlob, SkipBots,
 };
-use crate::store::json::ReviewState;
+use crate::store::json::{ReviewState, StatusState};
 use crate::work_settings::{Partial, SessionSetting};
 
 /// The pipeline as the file gives it, with what could be read of each
@@ -811,7 +811,7 @@ fn walk_filter(
         let Some(key) = key else {
             continue;
         };
-        match walk_key(place, key, given, problems) {
+        match walk_key(place, event, key, given, problems) {
             Some(matcher) => matchers.push(matcher),
             None => whole = false,
         }
@@ -827,6 +827,7 @@ fn walk_filter(
 /// has a problem.
 fn walk_key(
     place: &str,
+    event: Option<EventName>,
     key: FilterKey,
     value: Value,
     problems: &mut Problems,
@@ -843,13 +844,14 @@ fn walk_key(
         };
     }
     let (in_texts, not_in_texts) = matcher_texts(&of, value, problems)?;
-    if matches!(key, FilterKey::Labels | FilterKey::Keywords)
-        && let Some(both) = in_texts.iter().find(|text| {
-            not_in_texts
-                .iter()
-                .any(|not| not.eq_ignore_ascii_case(text))
-        })
-    {
+    if matches!(
+        key,
+        FilterKey::Labels | FilterKey::Keywords | FilterKey::Contexts | FilterKey::ReviewerTeams
+    ) && let Some(both) = in_texts.iter().find(|text| {
+        not_in_texts
+            .iter()
+            .any(|not| not.eq_ignore_ascii_case(text))
+    }) {
         problems.push(format!("{of} has `{both}` in both `in` and `not_in`"));
         return None;
     }
@@ -865,6 +867,11 @@ fn walk_key(
         FilterKey::Assignees => KeyMatcher::Assignees(texts.read(problems, |t| Ok(Login::new(t)))?),
         FilterKey::Authors => KeyMatcher::Authors(texts.read(problems, |t| Ok(Login::new(t)))?),
         FilterKey::Mentioned => KeyMatcher::Mentioned(texts.read(problems, |t| Ok(t.to_string()))?),
+        FilterKey::Reviewers => KeyMatcher::Reviewers(texts.read(problems, |t| Ok(Login::new(t)))?),
+        FilterKey::ReviewerTeams => {
+            KeyMatcher::ReviewerTeams(texts.read(problems, |t| Ok(t.to_string()))?)
+        }
+        FilterKey::Contexts => KeyMatcher::Contexts(texts.read(problems, |t| Ok(t.to_string()))?),
         FilterKey::Keywords => KeyMatcher::Keywords(texts.read(problems, |t| Ok(t.to_string()))?),
         FilterKey::BaseBranches => {
             KeyMatcher::BaseBranches(texts.read(problems, |t| Ok(t.to_string()))?)
@@ -879,6 +886,12 @@ fn walk_key(
                 takes("a review's state is `approved`, `changes_requested` or `commented`");
             KeyMatcher::ReviewStates(texts.read(problems, |t| {
                 ReviewState::from_name(t).ok_or_else(|| problem(t))
+            })?)
+        }
+        FilterKey::States if event == Some(EventName::CommitStatus) => {
+            let problem = takes("a status is `success`, `failure` or `error`");
+            KeyMatcher::StatusStates(texts.read(problems, |t| {
+                StatusState::from_name(t).ok_or_else(|| problem(t))
             })?)
         }
         FilterKey::States => {

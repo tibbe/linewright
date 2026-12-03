@@ -5,14 +5,15 @@ use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::IssueCloseReason;
 use linewright_core::domain::{Login, Number, Timestamp};
 use linewright_core::store::NewIssue;
+use linewright_core::store::PushMode;
 use linewright_core::store::changes::{
-    Changes, Cursor, Happened, ItemRead, Mergeable, StoreIssue, StorePull, Watched,
+    Changes, Cursor, Happened, ItemRead, Mergeable, Reviewer, StoreIssue, StorePull, Watched,
 };
 use linewright_core::store::json::{IssueState, PullState};
 
 use crate::check::{contracts, equal};
 use crate::merges::{file, merge, move_on, ready};
-use crate::sandbox::{NewCommit, Opened, Sandbox};
+use crate::sandbox::{NewCommit, Opened, Sandbox, commit};
 
 contracts![
     an_issue_changed_since_the_cursor_is_read_with_its_labels_assignment_and_comments,
@@ -24,6 +25,8 @@ contracts![
     a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_changed,
     a_pull_request_that_comes_to_conflict_is_read_conflicting,
     an_item_is_read_by_its_number_and_none_for_a_number_the_store_lacks,
+    a_push_is_read_with_its_pusher_and_the_paths_it_changes,
+    a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each,
 ];
 
 async fn linewright(sandbox: &Sandbox) -> Result<Login> {
@@ -469,4 +472,118 @@ async fn an_item_is_read_by_its_number_and_none_for_a_number_the_store_lacks(
         "a number the store lacks reads as {lacked:?}"
     );
     Ok(())
+}
+
+async fn a_push_is_read_with_its_pusher_and_the_paths_it_changes(sandbox: Sandbox) -> Result<()> {
+    let cursor = cursor_now();
+    let path = file(&sandbox, "pushed");
+    let branch = sandbox
+        .push_branch(
+            "pushed",
+            &[NewCommit {
+                message: "Add a file",
+                files: &[(&path, b"pushed\n")],
+            }],
+        )
+        .await?;
+    let linewright = linewright(&sandbox).await?;
+
+    let push = sandbox
+        .eventually(async || {
+            let changes = sandbox
+                .store()
+                .changes(Some(cursor), &Watched::default())
+                .await?;
+            changes
+                .pushes
+                .iter()
+                .find(|push| push.branch == branch.name)
+                .cloned()
+                .with_context(|| format!("no push to {}", branch.name))
+        })
+        .await?;
+
+    equal("the commit", &push.commit, &branch.head)?;
+    equal("who pushed", &push.by, &Some(linewright))?;
+    equal("the paths", &push.paths, &vec![path])
+}
+
+async fn a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let Opened { branch, pr } = opened(&sandbox, "transitions").await?;
+    sandbox.tick().await;
+    let cursor = cursor_now();
+    sandbox.store().mark_ready(pr).await?;
+    let reviewer = sandbox.reviewer();
+    sandbox
+        .store()
+        .request_review(pr, std::slice::from_ref(&reviewer), &[])
+        .await?;
+    let clone = sandbox.clone(&branch.name).await?;
+    commit(
+        &clone,
+        &[NewCommit {
+            message: "Change the file",
+            files: &[(&file(&sandbox, "transitions"), b"changed\n")],
+        }],
+    )
+    .await?;
+    sandbox
+        .push(&clone, &branch.name, PushMode::Replace)
+        .await?;
+    let linewright = linewright(&sandbox).await?;
+
+    let pull = sandbox
+        .eventually(async || {
+            let changes = sandbox
+                .store()
+                .changes(Some(cursor), &Watched::default())
+                .await?;
+            let pull = pull_in(&changes, pr)
+                .with_context(|| format!("{pr} is not read"))?
+                .clone();
+            ensure!(
+                pull.timeline
+                    .iter()
+                    .any(|h| matches!(h, Happened::HeadPushed { .. })),
+                "no push to {pr} in {:?}",
+                pull.timeline
+            );
+            Ok(pull)
+        })
+        .await?;
+
+    let by = Some(linewright);
+    let ready = pull
+        .timeline
+        .iter()
+        .find(|h| matches!(h, Happened::ReadyForReview { .. }))
+        .context("no marking ready")?;
+    equal("who marked it ready", &ready.by(), &by.as_ref())?;
+    let asked = pull
+        .timeline
+        .iter()
+        .find(|h| matches!(h, Happened::ReviewRequested { .. }))
+        .context("no review requested")?;
+    equal(
+        "the review asked",
+        asked,
+        &Happened::ReviewRequested {
+            reviewer: Reviewer::Account(reviewer.clone()),
+            by: by.clone(),
+            at: asked.at(),
+        },
+    )?;
+    equal(
+        "the reviews it asks",
+        &pull.requested,
+        &vec![Reviewer::Account(reviewer)],
+    )?;
+    let pushed = pull
+        .timeline
+        .iter()
+        .find(|h| matches!(h, Happened::HeadPushed { .. }))
+        .context("no push")?;
+    equal("who pushed", &pushed.by(), &by.as_ref())
 }

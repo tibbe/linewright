@@ -289,6 +289,50 @@ on:
     then: rework
   - event: pull_request_conflicted
     then: rework
+  - event: issue_mentioned
+    filter:
+      mentioned: [linewright]
+    then: triage
+  - event: pull_request_mentioned
+    then: rework
+  - event: pull_request_ready
+    then: rework
+  - event: pull_request_reopened
+    then: rework
+  - event: pull_request_synchronized
+    filter:
+      paths: { not_in: ["docs/**"] }
+    then: rework
+  - event: pull_request_labeled
+    filter:
+      labels: [needs-rework]
+    then: rework
+  - event: pull_request_assigned
+    then: rework
+  - event: pull_request_review_requested
+    filter:
+      reviewers: [linewright]
+      reviewer_teams: [reviewers]
+    then: rework
+  - event: pull_request_enqueued
+    then: rework
+  - event: pull_request_dequeued
+    then: rework
+  - event: push
+    filter:
+      branches: [main]
+      paths: ["src/**"]
+    then: watch
+  - event: check_suite_completed
+    filter:
+      conclusions: [failure]
+      labels: [agent]
+    then: watch
+  - event: commit_status
+    filter:
+      states: [failure, error]
+      contexts: [ci/build]
+    then: watch
   - event: workflow_run_completed
     filter:
       workflows: [CI]
@@ -1217,23 +1261,6 @@ fn an_entry_without_an_event_or_with_one_that_does_not_exist_is_a_problem() {
 }
 
 #[test_log::test]
-fn the_events_that_start_no_run_are_no_event() {
-    for event in [
-        "issue_mentioned",
-        "pull_request_ready",
-        "push",
-        "commit_status",
-    ] {
-        assert_problems(
-            &with_on(&format!("  - event: {event}\n    then: a\n")),
-            &[&format!(
-                "entry 1 of `on` names the event `{event}`, which is not an event"
-            )],
-        );
-    }
-}
-
-#[test_log::test]
 fn a_filter_key_that_the_event_does_not_take_is_a_problem_naming_its_keys() {
     assert_problems(
         &with_on(
@@ -1315,6 +1342,12 @@ fn a_value_in_both_in_and_not_in_is_a_problem() {
         ),
         &["entry 1 of `on`'s `labels` has `Bug` in both `in` and `not_in`"],
     );
+    assert_problems(
+        &with_on(
+            "  - event: commit_status\n    filter:\n      contexts: { in: [CI/Build], not_in: [ci/build] }\n    then: a\n",
+        ),
+        &["entry 1 of `on`'s `contexts` has `CI/Build` in both `in` and `not_in`"],
+    );
 }
 
 #[test_log::test]
@@ -1327,13 +1360,19 @@ fn a_value_that_the_key_does_not_take_is_a_problem_saying_what_it_takes() {
         ),
         ("states", "merged", "an item's state is `open` or `closed`"),
         (
+            "states",
+            "pending",
+            "a status is `success`, `failure` or `error`",
+        ),
+        (
             "pr_numbers",
             "seven",
             "a pull request's number is a whole number",
         ),
     ] {
-        let event = match key {
-            "review_states" => "pull_request_review_submitted",
+        let event = match (key, value) {
+            ("review_states", _) => "pull_request_review_submitted",
+            ("states", "pending") => "commit_status",
             _ => "pull_request_opened",
         };
         assert_problems(
@@ -1395,6 +1434,35 @@ fn the_filter_of_an_entry_is_read_into_its_keys() {
     assert_eq!(
         filter.get(FilterKey::SkipBots),
         Some(&KeyMatcher::SkipBots(SkipBots::None))
+    );
+}
+
+#[test_log::test]
+fn the_states_of_a_commit_status_entry_are_statuses_whatever_their_case() {
+    let pipeline = check(&with_on(
+        "  - event: commit_status\n    filter:\n      states: [FAILURE, error]\n      \
+         contexts: [ci/build]\n    then: a\n",
+    ))
+    .unwrap();
+    let Trigger::Event(filter) = pipeline.on()[0].trigger() else {
+        panic!("an event's entry");
+    };
+
+    let Some(KeyMatcher::StatusStates(states)) = filter.get(FilterKey::States) else {
+        panic!("{filter:?}");
+    };
+    assert_eq!(
+        states.r#in(),
+        [
+            crate::store::json::StatusState::Failure,
+            crate::store::json::StatusState::Error
+        ]
+    );
+    assert_eq!(
+        filter.get(FilterKey::Contexts),
+        Some(&KeyMatcher::Contexts(
+            crate::store::filters::Matcher::new(vec!["ci/build".to_string()], vec![]).unwrap()
+        ))
     );
 }
 

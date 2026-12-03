@@ -10,7 +10,7 @@ use sqlx::Row as _;
 use crate::database::{Database, parse_time, time_text};
 use crate::domain::Number;
 use crate::store::changes::Cursor;
-use crate::store::events::{ItemObserved, Observed, Sight};
+use crate::store::events::{ItemObserved, Mark, Observed, Sight};
 use crate::workflow_run::{AttemptId, WorkflowRunId};
 
 /// The database's record of what Linewright last saw of the store.
@@ -42,6 +42,7 @@ impl ObservedRecord {
             }),
             items: BTreeMap::new(),
             attempts: BTreeMap::new(),
+            marks: BTreeMap::new(),
         };
         for row in sqlx::query("SELECT number, through, at_through, conflicts FROM observed_items")
             .fetch_all(pool)
@@ -78,6 +79,17 @@ impl ObservedRecord {
                         .context("an attempt's number is below 1")?,
                 },
                 parse_time(row.try_get("completed_at")?)?,
+            );
+        }
+        for row in sqlx::query("SELECT mark, at FROM observed_marks")
+            .fetch_all(pool)
+            .await
+            .with_context(reading)?
+        {
+            observed.marks.insert(
+                serde_json::from_str(row.try_get("mark")?)
+                    .context("reading a push, a check suite or a status seen")?,
+                parse_time(row.try_get("at")?)?,
             );
         }
         Ok(observed)
@@ -149,8 +161,32 @@ impl ObservedRecord {
             .await
             .with_context(keeping)?;
         }
+        for mark in before.marks.keys() {
+            if !after.marks.contains_key(mark) {
+                sqlx::query("DELETE FROM observed_marks WHERE mark = ?")
+                    .bind(mark_text(mark)?)
+                    .execute(&mut *tx)
+                    .await
+                    .with_context(keeping)?;
+            }
+        }
+        for (mark, at) in &after.marks {
+            if before.marks.get(mark) == Some(at) {
+                continue;
+            }
+            sqlx::query("INSERT OR REPLACE INTO observed_marks (mark, at) VALUES (?, ?)")
+                .bind(mark_text(mark)?)
+                .bind(time_text(*at))
+                .execute(&mut *tx)
+                .await
+                .with_context(keeping)?;
+        }
         tx.commit().await.with_context(keeping)
     }
+}
+
+fn mark_text(mark: &Mark) -> Result<String> {
+    serde_json::to_string(mark).context("writing JSON for the database")
 }
 
 fn attempt_run(id: AttemptId) -> Result<i64> {
@@ -207,6 +243,17 @@ mod tests {
             ]
             .into(),
             attempts: [(attempt(7, 1), at(9, 0))].into(),
+            marks: [
+                (
+                    Mark::Push {
+                        id: "52933200135".into(),
+                        commit: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
+                    },
+                    at(9, 10),
+                ),
+                (Mark::Suite(127_244_669_569), at(9, 20)),
+            ]
+            .into(),
         };
         let mut second = first.clone();
         second.sight = Some(Sight {
@@ -226,6 +273,14 @@ mod tests {
             },
         );
         second.attempts = [(attempt(7, 2), at(10, 1))].into();
+        second.marks.remove(&Mark::Suite(127_244_669_569));
+        second.marks.insert(
+            Mark::Status {
+                commit: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
+                context: "ci/build".into(),
+            },
+            at(10, 2),
+        );
 
         record.keep(&nothing, &first).await.unwrap();
         record.keep(&first, &second).await.unwrap();

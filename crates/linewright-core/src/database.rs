@@ -111,7 +111,16 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(STAGE_COSTS),
     Migration::Sql(OBSERVED_CONFLICTS),
     Migration::Sql(OUTPUT_ENDS),
+    Migration::Sql(OBSERVED_MARKS),
 ];
+
+/// The pushes, check suites and commits' statuses that Linewright remembers
+/// having seen: `mark` is the JSON of what tells each apart, and `at` when it
+/// happened.
+const OBSERVED_MARKS: &str = "CREATE TABLE observed_marks (
+        mark TEXT PRIMARY KEY,
+        at TEXT NOT NULL
+    ) STRICT;";
 
 /// The journal of a run's writes, by the output's index in its result and
 /// the write's among the output's, and how each output of a run's result

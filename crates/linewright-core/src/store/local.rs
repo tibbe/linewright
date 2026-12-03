@@ -10,11 +10,13 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
 use super::changes::{
-    self, Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, StoreIssue,
-    StorePull, ThreadIds, Watched,
+    self, Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, PushRead, Reviewer,
+    StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds, Watched,
 };
 use super::hour_of;
-use super::json::{self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, ThreadJson};
+use super::json::{
+    self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, StatusState, ThreadJson,
+};
 use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
@@ -33,7 +35,7 @@ use crate::domain::{
 use crate::git::{self, Merged};
 use crate::outputs::{FieldValue, IssueField};
 use crate::task::{IssueState, Task, TaskItem, TaskItemKind, TaskPull, TaskPullState};
-use crate::workflow_run::{AttemptId, CompletedAttempt};
+use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
 mod history;
 
@@ -103,6 +105,12 @@ struct State {
     statuses: Vec<IssueStatus>,
     /// Each hidden comment, by its ID, with why it is hidden.
     hidden: BTreeMap<String, HideReason>,
+    /// Every push to a branch, by anyone, oldest first.
+    branch_pushes: Vec<PushRead>,
+    /// Each check suite that completed, by its ID.
+    suites: BTreeMap<u64, SuiteRead>,
+    /// Each commit's status, by the commit and its name.
+    commit_statuses: BTreeMap<(String, String), StatusRead>,
 }
 
 /// A write of Linewright's that [`LocalStore::pause_after`] can pause a
@@ -321,6 +329,9 @@ struct PullRecord {
     files: Vec<String>,
     /// Who closed it without a merge: `None` where the store names no one.
     closed_by: Option<Login>,
+    /// Its reopenings, markings ready for review, review requests and
+    /// entries to and exits from the merge queue, oldest first.
+    transitions: Vec<Happened>,
 }
 
 impl LocalStore {
@@ -442,6 +453,9 @@ impl LocalStore {
                 milestones: vec![],
                 statuses: vec![],
                 hidden: BTreeMap::new(),
+                branch_pushes: vec![],
+                suites: BTreeMap::new(),
+                commit_statuses: BTreeMap::new(),
             }),
         })
     }
@@ -505,6 +519,7 @@ impl LocalStore {
         message: &str,
     ) -> Result<String> {
         let default_branch = self.state().default_branch.clone();
+        let before = self.rev(branch).await.ok();
         let commit = history::write_commit(
             &self.repository(),
             NewCommit {
@@ -517,7 +532,8 @@ impl LocalStore {
             },
         )
         .await?;
-        self.record_push(branch, &Login::new(author));
+        self.record_push(branch, &Login::new(author), before, &commit)
+            .await;
         Ok(commit)
     }
 
@@ -688,6 +704,13 @@ impl LocalStore {
         let before = self.rev(&default_branch).await?;
         let after = self.commit(author, &branch, files, title).await?;
         history::move_ref(&self.repository(), &default_branch, &after, &before).await?;
+        self.record_push(
+            &default_branch,
+            &Login::new(author),
+            Some(before.clone()),
+            &after,
+        )
+        .await;
         let now = self.now();
         let mut state = self.state();
         let number = state.take_number();
@@ -770,6 +793,8 @@ impl LocalStore {
         )
         .await?;
         let files = self.changed_files(&before, &after).await?;
+        self.record_push(&base_ref, &Login::new(by), Some(before.clone()), &after)
+            .await;
         let mut state = self.state();
         let record = state.pull_written(pr, now)?;
         record.state = PullState::Merged { at: now };
@@ -1199,18 +1224,157 @@ impl LocalStore {
         )
     }
 
-    fn record_push(&self, branch: &str, by: &Login) {
+    /// Records `by`'s push of `commit` to `branch`, whose head was `before`,
+    /// `None` for a new branch, with the paths that git shows it changes:
+    /// none where git cannot compare the two.
+    async fn record_push(&self, branch: &str, by: &Login, before: Option<String>, commit: &str) {
+        let default_branch = self.state().default_branch.clone();
+        let paths = match before {
+            Some(before) => self.changed_files(&before, commit).await,
+            None => match self.rev(&default_branch).await {
+                Ok(base) => self.changed_paths(&base, commit).await,
+                Err(error) => Err(error),
+            },
+        }
+        .unwrap_or_default();
         let now = self.now();
         let mut state = self.state();
+        let id = (state.branch_pushes.len() + 1).to_string();
+        state.branch_pushes.push(PushRead {
+            id,
+            branch: branch.to_string(),
+            commit: commit.to_string(),
+            by: Some(by.clone()),
+            at: now,
+            paths,
+        });
         for pull in state.pulls.values_mut() {
             if pull.head_ref == branch && matches!(pull.state, PullState::Open { .. }) {
                 pull.pushes.push(Push {
                     by: by.clone(),
                     at: now,
                 });
+                pull.transitions.push(Happened::HeadPushed {
+                    commit: commit.to_string(),
+                    by: Some(by.clone()),
+                    at: now,
+                });
                 pull.updated_at = now;
             }
         }
+    }
+
+    /// Completes a check suite on `commit`, of `branch`, with `conclusion`,
+    /// that `by` caused, which the store links to `pulls`.
+    pub fn complete_check_suite(
+        &self,
+        commit: &str,
+        branch: Option<&str>,
+        conclusion: AttemptConclusion,
+        by: &str,
+        pulls: &[Number],
+    ) -> u64 {
+        let now = self.now();
+        let mut state = self.state();
+        let id = state.suites.keys().next_back().map_or(1, |last| last + 1);
+        state.suites.insert(
+            id,
+            SuiteRead {
+                id,
+                commit: commit.to_string(),
+                branch: branch.map(str::to_string),
+                conclusion,
+                completed_at: now,
+                by: Some(Login::new(by)),
+                pulls: pulls.to_vec(),
+            },
+        );
+        id
+    }
+
+    /// `by` gives `commit` the status `context` of `state`, in place of any
+    /// it had of that name.
+    pub fn set_commit_status(&self, commit: &str, context: &str, state: StatusState, by: &str) {
+        let now = self.now();
+        self.state().commit_statuses.insert(
+            (commit.to_string(), context.to_string()),
+            StatusRead {
+                commit: commit.to_string(),
+                context: context.to_string(),
+                state,
+                at: now,
+                by: Some(Login::new(by)),
+            },
+        );
+    }
+
+    /// Has `transition` happen to the pull request: a reopening opens it
+    /// again, a marking ready makes it no draft, and a review request adds
+    /// the reviewer to those asked.
+    fn transition(&self, pr: Number, transition: Happened) -> Result<()> {
+        let now = self.now();
+        let mut state = self.state();
+        let record = state.pull_written(pr, now)?;
+        match &transition {
+            Happened::Reopened { .. } => record.state = PullState::Open { draft: false },
+            Happened::ReadyForReview { .. } => {
+                if let PullState::Open { draft } = &mut record.state {
+                    *draft = false;
+                }
+            }
+            Happened::ReviewRequested { reviewer, .. } => match reviewer {
+                Reviewer::Account(login) if !record.requested_reviewers.contains(login) => {
+                    record.requested_reviewers.push(login.clone());
+                }
+                Reviewer::Team(team) if !record.requested_teams.contains(team) => {
+                    record.requested_teams.push(team.clone());
+                }
+                Reviewer::Account(_) | Reviewer::Team(_) => {}
+            },
+            Happened::Labeled { .. }
+            | Happened::Assigned { .. }
+            | Happened::Closed { .. }
+            | Happened::Enqueued { .. }
+            | Happened::Dequeued { .. }
+            | Happened::HeadPushed { .. } => {}
+        }
+        record.transitions.push(transition);
+        Ok(())
+    }
+
+    /// `actor` opens the closed pull request again.
+    pub fn reopen_pull_as(&self, actor: &str, pr: Number) -> Result<()> {
+        let at = self.now();
+        let by = Some(Login::new(actor));
+        self.transition(pr, Happened::Reopened { by, at })
+    }
+
+    /// `actor` marks the draft pull request ready for review.
+    pub fn mark_ready_as(&self, actor: &str, pr: Number) -> Result<()> {
+        let at = self.now();
+        let by = Some(Login::new(actor));
+        self.transition(pr, Happened::ReadyForReview { by, at })
+    }
+
+    /// `actor` asks `reviewer` for a review of the pull request.
+    pub fn request_review_as(&self, actor: &str, pr: Number, reviewer: Reviewer) -> Result<()> {
+        let at = self.now();
+        let by = Some(Login::new(actor));
+        self.transition(pr, Happened::ReviewRequested { reviewer, by, at })
+    }
+
+    /// `actor` adds the pull request to the merge queue.
+    pub fn enqueue_as(&self, actor: &str, pr: Number) -> Result<()> {
+        let at = self.now();
+        let by = Some(Login::new(actor));
+        self.transition(pr, Happened::Enqueued { by, at })
+    }
+
+    /// `actor` removes the pull request from the merge queue.
+    pub fn dequeue_as(&self, actor: &str, pr: Number) -> Result<()> {
+        let at = self.now();
+        let by = Some(Login::new(actor));
+        self.transition(pr, Happened::Dequeued { by, at })
     }
 
     async fn pull_view(&self, number: Number) -> Result<Pull> {
@@ -1308,15 +1472,24 @@ impl LocalStore {
     /// Pull request #`number` as [`Store::changes`] reads it.
     async fn store_pull(&self, number: Number) -> Result<StorePull> {
         let pull = self.pull_view(number).await?;
-        let (url, merged_by, files, merge_state_pending, closed_by) = {
+        let (url, merged_by, files, merge_state_pending, closed_by, transitions, requested) = {
             let state = self.state();
             let record = state.pull(number)?;
+            let requested = record
+                .requested_reviewers
+                .iter()
+                .cloned()
+                .map(Reviewer::Account)
+                .chain(record.requested_teams.iter().cloned().map(Reviewer::Team))
+                .collect::<Vec<_>>();
             (
                 state.item_url(ItemKind::PullRequest, number),
                 record.merge.as_ref().and_then(|merge| merge.by.clone()),
                 record.files.clone(),
                 record.merge_state_pending,
                 record.closed_by.clone(),
+                record.transitions.clone(),
+                requested,
             )
         };
         let base_commit = self.rev(&pull.base_ref).await.ok();
@@ -1326,10 +1499,34 @@ impl LocalStore {
                 self.changed_paths(base, &pull.head_sha).await?
             }
         };
-        let timeline = match pull.state {
-            PullState::Closed { at } => vec![Happened::Closed { by: closed_by, at }],
-            PullState::Open { .. } | PullState::Merged { .. } => vec![],
+        let closing = match pull.state {
+            PullState::Closed { at } => Some(Happened::Closed { by: closed_by, at }),
+            PullState::Open { .. } | PullState::Merged { .. } => None,
         };
+        let mut timeline: Vec<Happened> = pull
+            .labelings
+            .iter()
+            .map(|labeling| Happened::Labeled {
+                label: labeling.label.clone(),
+                by: labeling.by.clone(),
+                at: labeling.at,
+            })
+            .chain(pull.assignments.iter().filter_map(|change| match change {
+                Assignment::Assigned {
+                    assignee,
+                    actor,
+                    at,
+                } => Some(Happened::Assigned {
+                    assignee: assignee.clone(),
+                    by: Some(actor.clone()),
+                    at: *at,
+                }),
+                Assignment::Unassigned { .. } => None,
+            }))
+            .chain(transitions)
+            .chain(closing)
+            .collect();
+        timeline.sort_by_key(Happened::at);
         let draft = matches!(pull.state, PullState::Open { draft: true });
         let (mergeable, merge_state) = match (&pull.mergeability, draft) {
             (Mergeability::Conflicting, _) => (Mergeable::Conflicting, MergeState::Dirty),
@@ -1440,6 +1637,7 @@ impl LocalStore {
             base_commit,
             paths,
             timeline,
+            requested,
             merged,
             mergeable,
             merge_state,
@@ -2533,6 +2731,7 @@ impl PullRecord {
             merge: None,
             files: vec![],
             closed_by: None,
+            transitions: vec![],
         }
     }
 }
@@ -2638,7 +2837,7 @@ impl Store for LocalStore {
 
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.readable()?;
-        let (issues, pulls, attempts) = {
+        let (issues, pulls, attempts, pushes, suites, statuses) = {
             let state = self.state();
             let changed = |updated_at: Timestamp| since.is_some_and(|since| updated_at >= since.0);
             let issues: Vec<Number> = state
@@ -2651,9 +2850,10 @@ impl Store for LocalStore {
                 .pulls
                 .values()
                 .filter(|p| {
+                    let open = matches!(p.state, PullState::Open { .. });
                     changed(p.updated_at)
                         || watched.pulls.contains(&p.number)
-                        || p.author == state.linewright && matches!(p.state, PullState::Open { .. })
+                        || open && (p.author == state.linewright || watched.open_pulls)
                 })
                 .map(|p| p.number)
                 .collect();
@@ -2663,7 +2863,30 @@ impl Store for LocalStore {
                 .filter(|a| changed(a.completed_at))
                 .cloned()
                 .collect();
-            (issues, pulls, attempts)
+            let pushes: Vec<PushRead> = state
+                .branch_pushes
+                .iter()
+                .filter(|push| changed(push.at))
+                .cloned()
+                .collect();
+            let commits: BTreeSet<&String> = watched
+                .commits
+                .iter()
+                .chain(pushes.iter().map(|push| &push.commit))
+                .collect();
+            let suites = state
+                .suites
+                .values()
+                .filter(|suite| since.is_some() && commits.contains(&suite.commit))
+                .cloned()
+                .collect();
+            let statuses = state
+                .commit_statuses
+                .values()
+                .filter(|status| since.is_some() && commits.contains(&status.commit))
+                .cloned()
+                .collect();
+            (issues, pulls, attempts, pushes, suites, statuses)
         };
         let mut items = vec![];
         for number in issues {
@@ -2677,7 +2900,13 @@ impl Store for LocalStore {
             self.read_item()?;
             items.push(ItemRead::Pull(Box::new(self.store_pull(number).await?)));
         }
-        Ok(Changes { items, attempts })
+        Ok(Changes {
+            items,
+            pushes,
+            suites,
+            statuses,
+            attempts,
+        })
     }
 
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {
@@ -2987,6 +3216,7 @@ impl Store for LocalStore {
                 "git push failed: {output}"
             )));
         }
+        let before = self.rev(branch).await.ok();
         let refspec = format!("{commit}:refs/heads/{branch}");
         let lease;
         let mut args = vec!["push", "--quiet", "origin", &refspec];
@@ -3001,7 +3231,8 @@ impl Store for LocalStore {
         let pushed = (branch.to_string(), commit.to_string());
         self.state().pushed.push(pushed);
         let linewright = self.state().linewright.clone();
-        self.record_push(branch, &linewright);
+        self.record_push(branch, &linewright, before, &commit.to_string())
+            .await;
         self.paused(Write::Push {
             branch: branch.into(),
         })
@@ -3441,8 +3672,14 @@ impl Store for LocalStore {
     }
 
     async fn mark_ready(&self, pr: Number) -> Result<()> {
-        let now = self.now();
-        self.state().pull_written(pr, now)?.state = PullState::Open { draft: false };
+        let (linewright, draft) = {
+            let state = self.state();
+            let draft = matches!(state.pull(pr)?.state, PullState::Open { draft: true });
+            (state.linewright.clone(), draft)
+        };
+        if draft {
+            self.mark_ready_as(linewright.as_str(), pr)?;
+        }
         Ok(())
     }
 
@@ -3457,18 +3694,15 @@ impl Store for LocalStore {
         reviewers: &[Login],
         teams: &[String],
     ) -> Result<()> {
-        let now = self.now();
-        let mut state = self.state();
-        let record = state.pull_written(pr, now)?;
-        for reviewer in reviewers {
-            if !record.requested_reviewers.contains(reviewer) {
-                record.requested_reviewers.push(reviewer.clone());
-            }
-        }
-        for team in teams {
-            if !record.requested_teams.contains(team) {
-                record.requested_teams.push(team.clone());
-            }
+        let linewright = self.state().linewright.clone();
+        self.state().pull(pr)?;
+        let asked = reviewers
+            .iter()
+            .cloned()
+            .map(Reviewer::Account)
+            .chain(teams.iter().cloned().map(Reviewer::Team));
+        for reviewer in asked {
+            self.request_review_as(linewright.as_str(), pr, reviewer)?;
         }
         Ok(())
     }
@@ -3620,7 +3854,8 @@ impl Store for LocalStore {
             }
         };
         history::move_ref(&repo, &head_ref, &updated, &head).await?;
-        self.record_push(&head_ref, &linewright);
+        self.record_push(&head_ref, &linewright, Some(head), &updated)
+            .await;
         Ok(git::CommitId::from(updated.as_str()))
     }
 

@@ -3,7 +3,9 @@ use std::num::NonZeroU32;
 use chrono::TimeDelta;
 use linewright_core::clock::Clock;
 use linewright_core::domain::{IssueCloseReason, Item, Login, ReviewState};
+use linewright_core::store::changes::Reviewer;
 use linewright_core::store::filters::EventName;
+use linewright_core::store::json::StatusState;
 use linewright_core::store::schemas;
 use linewright_core::testing::*;
 use linewright_core::webhook::Subject;
@@ -231,18 +233,22 @@ async fn each_change_to_a_pull_request_and_a_workflow_run_is_its_event_by_who_ma
     let on = |n| Some(Item::Pull(n));
     let seen = seen_by(&world);
     assert_eq!(
-        seen[..5],
+        seen[..7],
         [
+            (EventName::Push, None, by("alice")),
             (EventName::PullRequestOpened, on(pull), by("alice")),
             (EventName::PullRequestCommented, on(pull), by("bob")),
             (EventName::PullRequestReviewSubmitted, on(pull), by("bob")),
+            (EventName::Push, None, by("alice")),
             (EventName::PullRequestOpened, on(closed), by("alice")),
             (EventName::PullRequestClosed, on(closed), by("carol")),
         ]
     );
-    let mut later = seen[5..].to_vec();
+    let mut later = seen[7..].to_vec();
     later.sort();
     let mut expected = vec![
+        (EventName::Push, None, by("dave")),
+        (EventName::Push, None, by("dave")),
         (EventName::PullRequestOpened, on(merged), by("dave")),
         (EventName::PullRequestMerged, on(merged), by("dave")),
         (EventName::PullRequestConflicted, on(pull), None),
@@ -250,4 +256,228 @@ async fn each_change_to_a_pull_request_and_a_workflow_run_is_its_event_by_who_ma
     ];
     expected.sort();
     assert_eq!(later, expected);
+}
+
+#[test_log::test(tokio::test)]
+async fn each_transition_of_a_pull_request_is_its_event_by_who_made_it() {
+    let mut world = World::new().await;
+    let pull = world
+        .store
+        .open_pull_as(
+            "alice",
+            "stream",
+            "Stream it",
+            "",
+            &[("src/export.rs", "a\n")],
+        )
+        .await
+        .unwrap();
+    world.store.close_pull_by(Some("alice"), pull).unwrap();
+    world.poll().await;
+    let step = |w: &World| w.clock.advance(TimeDelta::minutes(1));
+    step(&world);
+    world.store.reopen_pull_as("bob", pull).unwrap();
+    step(&world);
+    world.store.mark_ready_as("bob", pull).unwrap();
+    step(&world);
+    world.store.label_as("carol", pull, "needs-review").unwrap();
+    step(&world);
+    world.store.assign_as("carol", pull, "dave").unwrap();
+    step(&world);
+    world
+        .store
+        .request_review_as("carol", pull, Reviewer::Account(Login::new("dave")))
+        .unwrap();
+    step(&world);
+    world
+        .store
+        .comment_as("dave", pull, "@carol, which part first?")
+        .unwrap();
+    step(&world);
+    world
+        .store
+        .commit("erin", "stream", &[("src/export.rs", "b\n")], "Stream more")
+        .await
+        .unwrap();
+    step(&world);
+    world.store.enqueue_as("carol", pull).unwrap();
+    step(&world);
+    world
+        .store
+        .dequeue_as("github-merge-queue[bot]", pull)
+        .unwrap();
+
+    world.poll().await;
+
+    let on = Some(Item::Pull(pull));
+    let by = |login: &str| Some(login.to_string());
+    assert_eq!(
+        seen_by(&world),
+        [
+            (EventName::PullRequestReopened, on, by("bob")),
+            (EventName::PullRequestReady, on, by("bob")),
+            (EventName::PullRequestLabeled, on, by("carol")),
+            (EventName::PullRequestAssigned, on, by("carol")),
+            (EventName::PullRequestReviewRequested, on, by("carol")),
+            (EventName::PullRequestCommented, on, by("dave")),
+            (EventName::PullRequestMentioned, on, by("dave")),
+            (EventName::Push, None, by("erin")),
+            (EventName::PullRequestSynchronized, on, by("erin")),
+            (
+                EventName::PullRequestDequeued,
+                on,
+                by("github-merge-queue[bot]")
+            ),
+        ],
+        "the entry to the merge queue was undone by its exit"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_mention_in_an_issue_and_a_check_suite_and_status_of_a_pushed_commit_are_events() {
+    let mut world = World::new().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let issue = world
+        .store
+        .open_issue("alice", "Export fails", "@linewright, look", &[]);
+    let pull = world
+        .store
+        .open_pull_as(
+            "alice",
+            "stream",
+            "Stream it",
+            "",
+            &[("src/export.rs", "a\n")],
+        )
+        .await
+        .unwrap();
+    let head = world.store.pull_read(pull).await.head_sha;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.complete_check_suite(
+        &head,
+        Some("stream"),
+        AttemptConclusion::Known(Conclusion::Failure),
+        "alice",
+        &[pull],
+    );
+    world
+        .store
+        .set_commit_status(&head, "ci/build", StatusState::Error, "circleci[bot]");
+
+    world.poll().await;
+
+    let by = |login: &str| Some(login.to_string());
+    assert_eq!(
+        seen_by(&world),
+        [
+            (
+                EventName::IssueCreated,
+                Some(Item::Issue(issue)),
+                by("alice")
+            ),
+            (
+                EventName::IssueMentioned,
+                Some(Item::Issue(issue)),
+                by("alice")
+            ),
+            (EventName::Push, None, by("alice")),
+            (
+                EventName::PullRequestOpened,
+                Some(Item::Pull(pull)),
+                by("alice")
+            ),
+            (
+                EventName::CheckSuiteCompleted,
+                Some(Item::Pull(pull)),
+                by("alice")
+            ),
+            (EventName::CommitStatus, None, by("circleci[bot]")),
+        ],
+        "the commit pushed at the poll before is still read"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() {
+    let mut world = World::new().await;
+    let peoples = world
+        .store
+        .open_pull_as(
+            "alice",
+            "stream",
+            "Stream it",
+            "",
+            &[("src/export.rs", "a\n")],
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .commit(
+            "bob",
+            "main",
+            &[("src/export.rs", "b\n")],
+            "Export another way",
+        )
+        .await
+        .unwrap();
+
+    world
+        .factory
+        .refresh([Subject::Push("feature".into())].into())
+        .await
+        .unwrap();
+    let elsewhere = seen(&world);
+    world
+        .factory
+        .refresh([Subject::Push("main".into())].into())
+        .await
+        .unwrap();
+
+    assert_eq!(elsewhere, [(EventName::Push, None)]);
+    assert_eq!(
+        seen(&world),
+        [
+            (EventName::Push, None),
+            (EventName::PullRequestConflicted, Some(Item::Pull(peoples))),
+        ],
+        "alice's pull request, which did not change, comes to conflict"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_delivery_about_a_commit_reads_its_check_suites_and_statuses() {
+    let mut world = World::new().await;
+    let commit = world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    world.clock.advance(TimeDelta::minutes(10));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world
+        .store
+        .set_commit_status(&commit, "ci/build", StatusState::Failure, "circleci[bot]");
+    world.poll().await;
+    let before = seen(&world);
+
+    world
+        .factory
+        .refresh([Subject::Commit(commit.clone())].into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        before,
+        [],
+        "no read names the commit, pushed before first sight"
+    );
+    assert_eq!(seen(&world), [(EventName::CommitStatus, None)]);
 }

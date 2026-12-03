@@ -4,8 +4,11 @@
 use globset::{GlobBuilder, GlobMatcher};
 
 use crate::domain::{Login, Number};
+use crate::store::changes::Reviewer;
 use crate::store::events::{ActorKind, EventFacts, ItemState};
-use crate::store::json::{EventJson, NonEmpty, ReviewState, WorkflowRunJson};
+use crate::store::json::{
+    CommitStatusJson, EventJson, NonEmpty, ReviewState, StatusState, WorkflowRunJson,
+};
 use crate::workflow_run::AttemptConclusion;
 
 /// An event of the store that starts runs, by its name in a pipeline.
@@ -15,14 +18,27 @@ pub enum EventName {
     IssueLabeled,
     IssueAssigned,
     IssueCommented,
+    IssueMentioned,
     IssueClosed,
     PullRequestOpened,
+    PullRequestReady,
+    PullRequestReopened,
+    PullRequestSynchronized,
+    PullRequestLabeled,
     PullRequestClosed,
     PullRequestMerged,
+    PullRequestEnqueued,
+    PullRequestDequeued,
     PullRequestConflicted,
+    PullRequestAssigned,
     PullRequestCommented,
+    PullRequestMentioned,
+    PullRequestReviewRequested,
     PullRequestReviewSubmitted,
+    Push,
+    CheckSuiteCompleted,
     WorkflowRunCompleted,
+    CommitStatus,
     CronFired,
 }
 
@@ -38,19 +54,32 @@ pub enum ItemOf {
 }
 
 impl EventName {
-    pub const ALL: [EventName; 13] = [
+    pub const ALL: [EventName; 26] = [
         EventName::IssueCreated,
         EventName::IssueLabeled,
         EventName::IssueAssigned,
         EventName::IssueCommented,
+        EventName::IssueMentioned,
         EventName::IssueClosed,
         EventName::PullRequestOpened,
+        EventName::PullRequestReady,
+        EventName::PullRequestReopened,
+        EventName::PullRequestSynchronized,
+        EventName::PullRequestLabeled,
         EventName::PullRequestClosed,
         EventName::PullRequestMerged,
+        EventName::PullRequestEnqueued,
+        EventName::PullRequestDequeued,
         EventName::PullRequestConflicted,
+        EventName::PullRequestAssigned,
         EventName::PullRequestCommented,
+        EventName::PullRequestMentioned,
+        EventName::PullRequestReviewRequested,
         EventName::PullRequestReviewSubmitted,
+        EventName::Push,
+        EventName::CheckSuiteCompleted,
         EventName::WorkflowRunCompleted,
+        EventName::CommitStatus,
         EventName::CronFired,
     ];
 
@@ -61,14 +90,27 @@ impl EventName {
             EventName::IssueLabeled => "issue_labeled",
             EventName::IssueAssigned => "issue_assigned",
             EventName::IssueCommented => "issue_commented",
+            EventName::IssueMentioned => "issue_mentioned",
             EventName::IssueClosed => "issue_closed",
             EventName::PullRequestOpened => "pull_request_opened",
+            EventName::PullRequestReady => "pull_request_ready",
+            EventName::PullRequestReopened => "pull_request_reopened",
+            EventName::PullRequestSynchronized => "pull_request_synchronized",
+            EventName::PullRequestLabeled => "pull_request_labeled",
             EventName::PullRequestClosed => "pull_request_closed",
             EventName::PullRequestMerged => "pull_request_merged",
+            EventName::PullRequestEnqueued => "pull_request_enqueued",
+            EventName::PullRequestDequeued => "pull_request_dequeued",
             EventName::PullRequestConflicted => "pull_request_conflicted",
+            EventName::PullRequestAssigned => "pull_request_assigned",
             EventName::PullRequestCommented => "pull_request_commented",
+            EventName::PullRequestMentioned => "pull_request_mentioned",
+            EventName::PullRequestReviewRequested => "pull_request_review_requested",
             EventName::PullRequestReviewSubmitted => "pull_request_review_submitted",
+            EventName::Push => "push",
+            EventName::CheckSuiteCompleted => "check_suite_completed",
             EventName::WorkflowRunCompleted => "workflow_run_completed",
+            EventName::CommitStatus => "commit_status",
             EventName::CronFired => "cron_fired",
         }
     }
@@ -84,18 +126,25 @@ impl EventName {
     /// table of events.
     pub fn keys(self) -> &'static [FilterKey] {
         use FilterKey::{
-            Assignees, Authors, BaseBranches, Branches, Conclusions, Keywords, Labels, Mentioned,
-            Paths, PrNumbers, ReviewStates, SkipBots, States, Workflows,
+            Assignees, Authors, BaseBranches, Branches, Conclusions, Contexts, Keywords, Labels,
+            Mentioned, Paths, PrNumbers, ReviewStates, ReviewerTeams, Reviewers, SkipBots, States,
+            Workflows,
         };
         match self {
             EventName::IssueCreated => &[Labels, Assignees, Authors, Keywords, States, SkipBots],
-            EventName::IssueLabeled | EventName::IssueAssigned | EventName::IssueClosed => {
-                &[Labels, Assignees, Authors, States, SkipBots]
-            }
+            EventName::IssueLabeled
+            | EventName::IssueAssigned
+            | EventName::IssueClosed
+            | EventName::PullRequestAssigned => &[Labels, Assignees, Authors, States, SkipBots],
             EventName::IssueCommented | EventName::PullRequestCommented => {
                 &[Labels, Authors, Keywords, States, SkipBots]
             }
-            EventName::PullRequestOpened => &[
+            EventName::IssueMentioned | EventName::PullRequestMentioned => {
+                &[Mentioned, Labels, Authors, Keywords, States, SkipBots]
+            }
+            EventName::PullRequestOpened
+            | EventName::PullRequestReady
+            | EventName::PullRequestReopened => &[
                 BaseBranches,
                 PrNumbers,
                 Paths,
@@ -106,7 +155,12 @@ impl EventName {
                 States,
                 SkipBots,
             ],
-            EventName::PullRequestClosed | EventName::PullRequestMerged => &[
+            EventName::PullRequestSynchronized
+            | EventName::PullRequestLabeled
+            | EventName::PullRequestClosed
+            | EventName::PullRequestMerged
+            | EventName::PullRequestEnqueued
+            | EventName::PullRequestDequeued => &[
                 BaseBranches,
                 PrNumbers,
                 Paths,
@@ -125,6 +179,9 @@ impl EventName {
                 Labels,
                 States,
             ],
+            EventName::PullRequestReviewRequested => {
+                &[Reviewers, ReviewerTeams, Authors, States, SkipBots]
+            }
             EventName::PullRequestReviewSubmitted => &[
                 Mentioned,
                 Labels,
@@ -134,9 +191,12 @@ impl EventName {
                 States,
                 SkipBots,
             ],
+            EventName::Push => &[Branches, Paths, SkipBots],
+            EventName::CheckSuiteCompleted => &[Conclusions, Branches, Labels, Authors, SkipBots],
             EventName::WorkflowRunCompleted => {
                 &[Conclusions, Branches, Workflows, Labels, Authors, SkipBots]
             }
+            EventName::CommitStatus => &[States, Contexts, SkipBots],
             EventName::CronFired => &[],
         }
     }
@@ -148,15 +208,25 @@ impl EventName {
             | EventName::IssueLabeled
             | EventName::IssueAssigned
             | EventName::IssueCommented
+            | EventName::IssueMentioned
             | EventName::IssueClosed => ItemOf::Issue,
             EventName::PullRequestOpened
+            | EventName::PullRequestReady
+            | EventName::PullRequestReopened
+            | EventName::PullRequestSynchronized
+            | EventName::PullRequestLabeled
             | EventName::PullRequestClosed
             | EventName::PullRequestMerged
+            | EventName::PullRequestEnqueued
+            | EventName::PullRequestDequeued
             | EventName::PullRequestConflicted
+            | EventName::PullRequestAssigned
             | EventName::PullRequestCommented
+            | EventName::PullRequestMentioned
+            | EventName::PullRequestReviewRequested
             | EventName::PullRequestReviewSubmitted => ItemOf::Pull,
-            EventName::WorkflowRunCompleted => ItemOf::LinkedPull,
-            EventName::CronFired => ItemOf::None,
+            EventName::CheckSuiteCompleted | EventName::WorkflowRunCompleted => ItemOf::LinkedPull,
+            EventName::Push | EventName::CommitStatus | EventName::CronFired => ItemOf::None,
         }
     }
 
@@ -167,14 +237,27 @@ impl EventName {
             EventJson::IssueLabeled { .. } => EventName::IssueLabeled,
             EventJson::IssueAssigned { .. } => EventName::IssueAssigned,
             EventJson::IssueCommented { .. } => EventName::IssueCommented,
+            EventJson::IssueMentioned { .. } => EventName::IssueMentioned,
             EventJson::IssueClosed { .. } => EventName::IssueClosed,
             EventJson::PullRequestOpened { .. } => EventName::PullRequestOpened,
+            EventJson::PullRequestReady { .. } => EventName::PullRequestReady,
+            EventJson::PullRequestReopened { .. } => EventName::PullRequestReopened,
+            EventJson::PullRequestSynchronized { .. } => EventName::PullRequestSynchronized,
+            EventJson::PullRequestLabeled { .. } => EventName::PullRequestLabeled,
             EventJson::PullRequestClosed { .. } => EventName::PullRequestClosed,
             EventJson::PullRequestMerged { .. } => EventName::PullRequestMerged,
+            EventJson::PullRequestEnqueued { .. } => EventName::PullRequestEnqueued,
+            EventJson::PullRequestDequeued { .. } => EventName::PullRequestDequeued,
             EventJson::PullRequestConflicted => EventName::PullRequestConflicted,
+            EventJson::PullRequestAssigned { .. } => EventName::PullRequestAssigned,
             EventJson::PullRequestCommented { .. } => EventName::PullRequestCommented,
+            EventJson::PullRequestMentioned { .. } => EventName::PullRequestMentioned,
+            EventJson::PullRequestReviewRequested { .. } => EventName::PullRequestReviewRequested,
             EventJson::PullRequestReviewSubmitted { .. } => EventName::PullRequestReviewSubmitted,
+            EventJson::Push(_) => EventName::Push,
+            EventJson::CheckSuiteCompleted(_) => EventName::CheckSuiteCompleted,
             EventJson::WorkflowRunCompleted(_) => EventName::WorkflowRunCompleted,
+            EventJson::CommitStatus(_) => EventName::CommitStatus,
             EventJson::CronFired { .. } => EventName::CronFired,
         }
     }
@@ -193,6 +276,8 @@ pub enum FilterKey {
     Assignees,
     Authors,
     Mentioned,
+    Reviewers,
+    ReviewerTeams,
     Keywords,
     ReviewStates,
     BaseBranches,
@@ -202,15 +287,18 @@ pub enum FilterKey {
     Workflows,
     Conclusions,
     States,
+    Contexts,
     SkipBots,
 }
 
 impl FilterKey {
-    pub const ALL: [FilterKey; 14] = [
+    pub const ALL: [FilterKey; 17] = [
         FilterKey::Labels,
         FilterKey::Assignees,
         FilterKey::Authors,
         FilterKey::Mentioned,
+        FilterKey::Reviewers,
+        FilterKey::ReviewerTeams,
         FilterKey::Keywords,
         FilterKey::ReviewStates,
         FilterKey::BaseBranches,
@@ -220,6 +308,7 @@ impl FilterKey {
         FilterKey::Workflows,
         FilterKey::Conclusions,
         FilterKey::States,
+        FilterKey::Contexts,
         FilterKey::SkipBots,
     ];
 
@@ -229,6 +318,8 @@ impl FilterKey {
             FilterKey::Assignees => "assignees",
             FilterKey::Authors => "authors",
             FilterKey::Mentioned => "mentioned",
+            FilterKey::Reviewers => "reviewers",
+            FilterKey::ReviewerTeams => "reviewer_teams",
             FilterKey::Keywords => "keywords",
             FilterKey::ReviewStates => "review_states",
             FilterKey::BaseBranches => "base_branches",
@@ -238,6 +329,7 @@ impl FilterKey {
             FilterKey::Workflows => "workflows",
             FilterKey::Conclusions => "conclusions",
             FilterKey::States => "states",
+            FilterKey::Contexts => "contexts",
             FilterKey::SkipBots => "skip_bots",
         }
     }
@@ -416,6 +508,8 @@ pub enum KeyMatcher {
     Assignees(Matcher<Login>),
     Authors(Matcher<Login>),
     Mentioned(Matcher<String>),
+    Reviewers(Matcher<Login>),
+    ReviewerTeams(Matcher<String>),
     Keywords(Matcher<String>),
     ReviewStates(Matcher<ReviewState>),
     BaseBranches(Matcher<String>),
@@ -424,7 +518,11 @@ pub enum KeyMatcher {
     PrNumbers(Matcher<Number>),
     Workflows(Matcher<String>),
     Conclusions(Matcher<String>),
+    /// `states` on any event but `commit_status`.
     States(Matcher<ItemState>),
+    /// `states` on `commit_status`.
+    StatusStates(Matcher<StatusState>),
+    Contexts(Matcher<String>),
     SkipBots(SkipBots),
 }
 
@@ -435,6 +533,8 @@ impl KeyMatcher {
             KeyMatcher::Assignees(_) => FilterKey::Assignees,
             KeyMatcher::Authors(_) => FilterKey::Authors,
             KeyMatcher::Mentioned(_) => FilterKey::Mentioned,
+            KeyMatcher::Reviewers(_) => FilterKey::Reviewers,
+            KeyMatcher::ReviewerTeams(_) => FilterKey::ReviewerTeams,
             KeyMatcher::Keywords(_) => FilterKey::Keywords,
             KeyMatcher::ReviewStates(_) => FilterKey::ReviewStates,
             KeyMatcher::BaseBranches(_) => FilterKey::BaseBranches,
@@ -443,7 +543,8 @@ impl KeyMatcher {
             KeyMatcher::PrNumbers(_) => FilterKey::PrNumbers,
             KeyMatcher::Workflows(_) => FilterKey::Workflows,
             KeyMatcher::Conclusions(_) => FilterKey::Conclusions,
-            KeyMatcher::States(_) => FilterKey::States,
+            KeyMatcher::States(_) | KeyMatcher::StatusStates(_) => FilterKey::States,
+            KeyMatcher::Contexts(_) => FilterKey::Contexts,
             KeyMatcher::SkipBots(_) => FilterKey::SkipBots,
         }
     }
@@ -457,7 +558,7 @@ impl KeyMatcher {
                 let has = |labels: &&[String], label: &String| {
                     labels.iter().any(|had| had.eq_ignore_ascii_case(label))
                 };
-                match added_label(facts.json) {
+                match facts.json.added_label() {
                     Some(added) => matcher.matches_apart(
                         |label| added.eq_ignore_ascii_case(label),
                         |label| item_labels.is_some_and(|labels| has(&labels, label)),
@@ -479,6 +580,19 @@ impl KeyMatcher {
                     mentioned.iter().any(|m| m.eq_ignore_ascii_case(name))
                 })
             }
+            KeyMatcher::Reviewers(matcher) => {
+                matcher.matches(|login| {
+                    event
+                        .reviewers
+                        .iter()
+                        .any(|asked| matches!(asked, Reviewer::Account(account) if account == login))
+                })
+            }
+            KeyMatcher::ReviewerTeams(matcher) => matcher.matches(|team| {
+                event.reviewers.iter().any(
+                    |asked| matches!(asked, Reviewer::Team(slug) if slug.eq_ignore_ascii_case(team)),
+                )
+            }),
             KeyMatcher::Keywords(matcher) => {
                 let text = event.new_text.as_deref().map(str::to_lowercase);
                 matcher.matches_some(text, |text, keyword| text.contains(&keyword.to_lowercase()))
@@ -490,8 +604,7 @@ impl KeyMatcher {
                 matcher.matches_some(event.base.as_ref(), |base, given| *base == given)
             }
             KeyMatcher::Branches(matcher) => {
-                let branch = workflow_run(facts.json).and_then(|run| run.branch.as_ref());
-                matcher.matches_some(branch, |branch, given| *branch == given)
+                matcher.matches_some(branch(facts.json), |branch, given| *branch == given)
             }
             KeyMatcher::Paths(matcher) => {
                 matcher.matches(|glob| event.paths.iter().any(|path| glob.matches(path)))
@@ -504,7 +617,7 @@ impl KeyMatcher {
                 matcher.matches_some(workflow, |workflow, given| *workflow == given)
             }
             KeyMatcher::Conclusions(matcher) => {
-                let conclusion = workflow_run(facts.json).map(|run| match &run.conclusion {
+                let conclusion = conclusion(facts.json).map(|conclusion| match conclusion {
                     AttemptConclusion::Known(known) => known.wire(),
                     AttemptConclusion::Other(other) => other.as_str(),
                 });
@@ -513,19 +626,20 @@ impl KeyMatcher {
             KeyMatcher::States(matcher) => {
                 matcher.matches_some(event.state, |state, given| state == given)
             }
+            KeyMatcher::StatusStates(matcher) => {
+                let state = status(facts.json).map(|status| status.state);
+                matcher.matches_some(state, |state, given| state == given)
+            }
+            KeyMatcher::Contexts(matcher) => {
+                let context = status(facts.json).map(|status| &status.context);
+                matcher.matches_some(context, |context, given| {
+                    context.eq_ignore_ascii_case(given)
+                })
+            }
             KeyMatcher::SkipBots(skip) => {
                 skip.fits(event.actor.as_ref().map(crate::store::events::Actor::kind))
             }
         }
-    }
-}
-
-/// The label that a label event adds.
-fn added_label(event: &EventJson) -> Option<&str> {
-    if let EventJson::IssueLabeled { label, .. } = event {
-        Some(label)
-    } else {
-        None
     }
 }
 
@@ -538,8 +652,38 @@ fn workflow_run(event: &EventJson) -> Option<&WorkflowRunJson> {
     }
 }
 
+/// The branch that `event` names: the one pushed, or the head branch of a
+/// check suite or a workflow run.
+fn branch(event: &EventJson) -> Option<&String> {
+    if let EventJson::Push(push) = event {
+        Some(&push.branch)
+    } else if let EventJson::CheckSuiteCompleted(suite) = event {
+        suite.branch.as_ref()
+    } else {
+        workflow_run(event).and_then(|run| run.branch.as_ref())
+    }
+}
+
+/// The conclusion of a check suite's or a workflow run's attempt.
+fn conclusion(event: &EventJson) -> Option<&AttemptConclusion> {
+    if let EventJson::CheckSuiteCompleted(suite) = event {
+        Some(&suite.conclusion)
+    } else {
+        workflow_run(event).map(|run| &run.conclusion)
+    }
+}
+
+/// The commit status of `event`, where it is one's.
+fn status(event: &EventJson) -> Option<&CommitStatusJson> {
+    if let EventJson::CommitStatus(status) = event {
+        Some(status)
+    } else {
+        None
+    }
+}
+
 /// The accounts and teams that `text` mentions, as `login` or `org/team`.
-fn mentions(text: &str) -> Vec<String> {
+pub(crate) fn mentions(text: &str) -> Vec<String> {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let mut found = Vec::new();
     let mut before: Option<char> = None;
@@ -592,15 +736,22 @@ impl Filter {
     ///
     /// [`FilterError::CronFired`] for `cron_fired`, which a schedule starts
     /// and no filter fits, or else the keys given that `event` does not
-    /// take, in the order given.
+    /// take, in the order given, `states` among them where its values are of
+    /// another event's: statuses on any event but `commit_status`, and items'
+    /// states on it.
     pub fn new(event: EventName, keys: Vec<KeyMatcher>) -> Result<Filter, FilterError> {
         if event == EventName::CronFired {
             return Err(FilterError::CronFired);
         }
+        let of_statuses = event == EventName::CommitStatus;
         let refused: Vec<FilterKey> = keys
             .iter()
+            .filter(|matcher| {
+                !event.keys().contains(&matcher.key())
+                    || matches!(matcher, KeyMatcher::States(_)) && of_statuses
+                    || matches!(matcher, KeyMatcher::StatusStates(_)) && !of_statuses
+            })
             .map(KeyMatcher::key)
-            .filter(|key| !event.keys().contains(key))
             .collect();
         if let Some(refused) = NonEmpty::from_vec(refused) {
             return Err(FilterError::Refused(refused));
@@ -657,9 +808,10 @@ pub struct ItemFacts<'a> {
 mod tests {
     use std::num::NonZeroU32;
 
+    use super::FilterKey as K;
     use super::*;
     use crate::store::events::Actor;
-    use crate::store::json::WorkflowRunJson;
+    use crate::store::json::{CheckSuiteJson, CommitStatusJson, PushJson, WorkflowRunJson};
     use crate::workflow_run::Conclusion;
 
     const LINEWRIGHT: &str = "linewright";
@@ -740,28 +892,130 @@ mod tests {
                 "issue_labeled",
                 "issue_assigned",
                 "issue_commented",
+                "issue_mentioned",
                 "issue_closed",
                 "pull_request_opened",
+                "pull_request_ready",
+                "pull_request_reopened",
+                "pull_request_synchronized",
+                "pull_request_labeled",
                 "pull_request_closed",
                 "pull_request_merged",
+                "pull_request_enqueued",
+                "pull_request_dequeued",
                 "pull_request_conflicted",
+                "pull_request_assigned",
                 "pull_request_commented",
+                "pull_request_mentioned",
+                "pull_request_review_requested",
                 "pull_request_review_submitted",
+                "push",
+                "check_suite_completed",
                 "workflow_run_completed",
+                "commit_status",
                 "cron_fired",
             ]
         );
         for name in names {
             assert_eq!(EventName::from_name(name).unwrap().name(), name);
         }
-        for other in [
-            "issue_mentioned",
-            "pull_request_labeled",
-            "push",
-            "commit_status",
-        ] {
+        for other in ["workitem.labeled", "pr.merged", "pull_request_edited"] {
             assert_eq!(EventName::from_name(other), None, "{other}");
         }
+    }
+
+    #[test_log::test]
+    fn the_events_of_mentions_pull_request_activity_pushes_and_checks_take_their_rows_keys() {
+        let opened = [
+            K::BaseBranches,
+            K::PrNumbers,
+            K::Paths,
+            K::Assignees,
+            K::Authors,
+            K::Labels,
+            K::Keywords,
+            K::States,
+            K::SkipBots,
+        ];
+        let synchronized = [
+            K::BaseBranches,
+            K::PrNumbers,
+            K::Paths,
+            K::Assignees,
+            K::Authors,
+            K::Labels,
+            K::States,
+            K::SkipBots,
+        ];
+        let mentioned = [
+            K::Mentioned,
+            K::Labels,
+            K::Authors,
+            K::Keywords,
+            K::States,
+            K::SkipBots,
+        ];
+        assert_eq!(EventName::IssueMentioned.keys(), mentioned);
+        assert_eq!(EventName::PullRequestMentioned.keys(), mentioned);
+        assert_eq!(EventName::PullRequestReady.keys(), opened);
+        assert_eq!(EventName::PullRequestReopened.keys(), opened);
+        for event in [
+            EventName::PullRequestSynchronized,
+            EventName::PullRequestLabeled,
+            EventName::PullRequestEnqueued,
+            EventName::PullRequestDequeued,
+        ] {
+            assert_eq!(event.keys(), synchronized, "{event}");
+        }
+        assert_eq!(
+            EventName::PullRequestAssigned.keys(),
+            [K::Labels, K::Assignees, K::Authors, K::States, K::SkipBots]
+        );
+        assert_eq!(
+            EventName::PullRequestReviewRequested.keys(),
+            [
+                K::Reviewers,
+                K::ReviewerTeams,
+                K::Authors,
+                K::States,
+                K::SkipBots
+            ]
+        );
+        assert_eq!(EventName::Push.keys(), [K::Branches, K::Paths, K::SkipBots]);
+        assert_eq!(
+            EventName::CheckSuiteCompleted.keys(),
+            [
+                K::Conclusions,
+                K::Branches,
+                K::Labels,
+                K::Authors,
+                K::SkipBots
+            ]
+        );
+        assert_eq!(
+            EventName::CommitStatus.keys(),
+            [K::States, K::Contexts, K::SkipBots]
+        );
+        let items: Vec<ItemOf> = [
+            EventName::IssueMentioned,
+            EventName::PullRequestReviewRequested,
+            EventName::Push,
+            EventName::CheckSuiteCompleted,
+            EventName::CommitStatus,
+        ]
+        .into_iter()
+        .map(EventName::item)
+        .collect();
+        assert_eq!(
+            items,
+            [
+                ItemOf::Issue,
+                ItemOf::Pull,
+                ItemOf::None,
+                ItemOf::LinkedPull,
+                ItemOf::None
+            ]
+        );
     }
 
     #[test_log::test]
@@ -1199,5 +1453,283 @@ mod tests {
             error.error.contains("unclosed character class"),
             "{error:?}"
         );
+    }
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn pushed(branch: &str) -> EventJson {
+        EventJson::Push(PushJson {
+            branch: branch.into(),
+            commit: COMMIT.into(),
+            actor: Login::new("alice"),
+        })
+    }
+
+    #[test_log::test]
+    fn a_push_fits_its_branch_and_the_paths_that_it_changes() {
+        let entry = filter(
+            EventName::Push,
+            vec![
+                KeyMatcher::Branches(matcher(&["main"], &[])),
+                KeyMatcher::Paths(
+                    Matcher::new(vec![PathGlob::new("docs/**").unwrap()], vec![]).unwrap(),
+                ),
+            ],
+        );
+        let changed = |paths: &[&str]| EventFacts {
+            paths: texts(paths),
+            ..facts("alice")
+        };
+
+        assert!(fits(
+            &entry,
+            &pushed("main"),
+            &changed(&["docs/a.md"]),
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &pushed("release"),
+            &changed(&["docs/a.md"]),
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &pushed("main"),
+            &changed(&["src/a.rs"]),
+            None
+        ));
+        assert!(
+            !fits(
+                &filter(EventName::Push, vec![]),
+                &pushed("main"),
+                &facts("dependabot[bot]"),
+                None
+            ),
+            "skip_bots is `all` by default"
+        );
+    }
+
+    fn suite(branch: Option<&str>, conclusion: Conclusion) -> EventJson {
+        EventJson::CheckSuiteCompleted(CheckSuiteJson {
+            conclusion: AttemptConclusion::Known(conclusion),
+            commit: COMMIT.into(),
+            branch: branch.map(str::to_string),
+            actor: Login::new("alice"),
+        })
+    }
+
+    #[test_log::test]
+    fn a_check_suite_fits_its_conclusion_branch_and_its_pull_requests_labels_and_author() {
+        let entry = filter(
+            EventName::CheckSuiteCompleted,
+            vec![
+                KeyMatcher::Conclusions(matcher(&["failure"], &[])),
+                KeyMatcher::Branches(matcher(&[], &["release"])),
+            ],
+        );
+        let event = facts("alice");
+
+        assert!(fits(
+            &entry,
+            &suite(Some("main"), Conclusion::Failure),
+            &event,
+            None
+        ));
+        assert!(fits(
+            &entry,
+            &suite(None, Conclusion::Failure),
+            &event,
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &suite(Some("main"), Conclusion::Success),
+            &event,
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &suite(Some("release"), Conclusion::Failure),
+            &event,
+            None
+        ));
+
+        let of_alice = filter(
+            EventName::CheckSuiteCompleted,
+            vec![
+                KeyMatcher::Authors(Matcher::new(vec![Login::new("alice")], vec![]).unwrap()),
+                KeyMatcher::Labels(matcher(&["bug"], &[])),
+            ],
+        );
+        let failed = suite(Some("main"), Conclusion::Failure);
+        assert!(fits(&of_alice, &failed, &event, Some(&item(&["bug"]))));
+        assert!(!fits(&of_alice, &failed, &event, Some(&item(&["docs"]))));
+        assert!(
+            !fits(&of_alice, &failed, &event, None),
+            "without a pull request, `labels` and `authors` match nothing"
+        );
+    }
+
+    fn status(state: StatusState, context: &str) -> EventJson {
+        EventJson::CommitStatus(CommitStatusJson {
+            state,
+            context: context.into(),
+            commit: COMMIT.into(),
+            actor: Login::new("alice"),
+        })
+    }
+
+    #[test_log::test]
+    fn a_commit_status_fits_its_state_and_its_context_whatever_their_case() {
+        let entry = filter(
+            EventName::CommitStatus,
+            vec![
+                KeyMatcher::StatusStates(
+                    Matcher::new(vec![StatusState::Failure, StatusState::Error], vec![]).unwrap(),
+                ),
+                KeyMatcher::Contexts(matcher(&["CI/Build"], &[])),
+            ],
+        );
+        let event = facts("alice");
+
+        assert!(fits(
+            &entry,
+            &status(StatusState::Failure, "ci/build"),
+            &event,
+            None
+        ));
+        assert!(fits(
+            &entry,
+            &status(StatusState::Error, "ci/BUILD"),
+            &event,
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &status(StatusState::Success, "ci/build"),
+            &event,
+            None
+        ));
+        assert!(!fits(
+            &entry,
+            &status(StatusState::Failure, "ci/lint"),
+            &event,
+            None
+        ));
+    }
+
+    #[test_log::test]
+    fn states_takes_statuses_on_commit_status_and_items_states_on_any_other_event() {
+        let statuses =
+            || KeyMatcher::StatusStates(Matcher::new(vec![StatusState::Failure], vec![]).unwrap());
+        let items = || KeyMatcher::States(Matcher::new(vec![ItemState::Open], vec![]).unwrap());
+
+        assert!(Filter::new(EventName::CommitStatus, vec![statuses()]).is_ok());
+        assert!(Filter::new(EventName::PullRequestOpened, vec![items()]).is_ok());
+        for (event, states) in [
+            (EventName::CommitStatus, items()),
+            (EventName::PullRequestOpened, statuses()),
+        ] {
+            assert_eq!(
+                Filter::new(event, vec![states]),
+                Err(FilterError::Refused(NonEmpty::new(
+                    FilterKey::States,
+                    vec![]
+                ))),
+                "{event}"
+            );
+        }
+    }
+
+    #[test_log::test]
+    fn a_review_request_fits_the_accounts_and_teams_that_it_asks() {
+        let entry = filter(
+            EventName::PullRequestReviewRequested,
+            vec![
+                KeyMatcher::Reviewers(
+                    Matcher::new(vec![Login::new("linewright")], vec![]).unwrap(),
+                ),
+                KeyMatcher::SkipBots(SkipBots::None),
+            ],
+        );
+        let of_team = filter(
+            EventName::PullRequestReviewRequested,
+            vec![KeyMatcher::ReviewerTeams(matcher(&["reviewers"], &[]))],
+        );
+        let json = EventJson::PullRequestReviewRequested {
+            actor: Login::new("alice"),
+        };
+        let asked = |reviewers: &[&str], teams: &[&str]| EventFacts {
+            reviewers: reviewers
+                .iter()
+                .map(|l| Reviewer::Account(Login::new(*l)))
+                .chain(teams.iter().map(|t| Reviewer::Team((*t).to_string())))
+                .collect(),
+            ..facts("alice")
+        };
+
+        assert!(fits(
+            &entry,
+            &json,
+            &asked(&["linewright"], &[]),
+            Some(&item(&[]))
+        ));
+        assert!(!fits(
+            &entry,
+            &json,
+            &asked(&["bob"], &[]),
+            Some(&item(&[]))
+        ));
+        assert!(!fits(
+            &entry,
+            &json,
+            &asked(&[], &["reviewers"]),
+            Some(&item(&[]))
+        ));
+        assert!(fits(
+            &of_team,
+            &json,
+            &asked(&[], &["reviewers"]),
+            Some(&item(&[]))
+        ));
+        assert!(!fits(
+            &of_team,
+            &json,
+            &asked(&["linewright"], &[]),
+            Some(&item(&[]))
+        ));
+    }
+
+    #[test_log::test]
+    fn on_a_pull_requests_label_event_in_fits_the_label_added() {
+        let entry = filter(
+            EventName::PullRequestLabeled,
+            vec![KeyMatcher::Labels(matcher(&["needs-review"], &["wip"]))],
+        );
+        let labeled = |label: &str| EventJson::PullRequestLabeled {
+            label: label.into(),
+            actor: Login::new("alice"),
+        };
+        let event = facts("alice");
+
+        assert!(fits(
+            &entry,
+            &labeled("needs-review"),
+            &event,
+            Some(&item(&["needs-review"]))
+        ));
+        assert!(!fits(
+            &entry,
+            &labeled("bug"),
+            &event,
+            Some(&item(&["needs-review", "bug"]))
+        ));
+        assert!(!fits(
+            &entry,
+            &labeled("needs-review"),
+            &event,
+            Some(&item(&["needs-review", "wip"]))
+        ));
     }
 }

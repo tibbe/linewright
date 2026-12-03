@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{Check, Item, Login, Number, Timestamp};
-use crate::store::json::{IssueJson, IssueState, ItemJson, PullJson, PullState};
-use crate::workflow_run::{AttemptId, CompletedAttempt};
+use crate::store::json::{IssueJson, IssueState, ItemJson, PullJson, PullState, StatusState};
+use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
 /// Where the last read of what changed left off: the next reads what was
 /// updated at or after it.
@@ -25,6 +25,15 @@ pub struct Watched {
     /// The attempts of workflow runs read before, which it need not read
     /// again.
     pub attempts: BTreeSet<AttemptId>,
+    /// The commits whose check suites and statuses it reads, as well as
+    /// those of the pushes it reads.
+    pub commits: BTreeSet<String>,
+    /// The pushes read before, by their IDs, whose paths it need not read
+    /// again.
+    pub pushes: BTreeSet<String>,
+    /// Whether it reads every open pull request, as after a push to the
+    /// default branch, which can change whether each conflicts.
+    pub open_pulls: bool,
 }
 
 /// What the store shows of what changed since a cursor.
@@ -34,9 +43,61 @@ pub struct Changes {
     /// comment updated since the cursor is on, or that is watched: Linewright's
     /// open pull requests and those of [`Watched`]. Each once.
     pub items: Vec<ItemRead>,
+    /// The pushes to the repository's branches since the cursor, oldest
+    /// first.
+    pub pushes: Vec<PushRead>,
+    /// The completed check suites of the commits pushed since the cursor and
+    /// of the watched commits.
+    pub suites: Vec<SuiteRead>,
+    /// The statuses, other than pending, of the same commits: the latest of
+    /// each name on each commit.
+    pub statuses: Vec<StatusRead>,
     /// The completed attempts of workflow runs, those that completed since the
     /// cursor among them.
     pub attempts: Vec<CompletedAttempt>,
+}
+
+/// A push to a branch of the repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushRead {
+    /// What tells it apart from every other push.
+    pub id: String,
+    pub branch: String,
+    /// The branch's head after it.
+    pub commit: String,
+    /// Who pushed: `None` where the store names no one.
+    pub by: Option<Login>,
+    pub at: Timestamp,
+    /// The paths of the files that it changes: for a new branch, those that
+    /// the branch changes from the default branch.
+    pub paths: Vec<String>,
+}
+
+/// A check suite that completed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuiteRead {
+    pub id: u64,
+    pub commit: String,
+    /// Its head branch: `None` where it has none, as for a fork's commit.
+    pub branch: Option<String>,
+    pub conclusion: AttemptConclusion,
+    pub completed_at: Timestamp,
+    /// Who caused it: `None` where the store names no one.
+    pub by: Option<Login>,
+    /// The pull requests of the repository that the store links to it.
+    pub pulls: Vec<Number>,
+}
+
+/// A commit's status of one name, as it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusRead {
+    pub commit: String,
+    pub context: String,
+    pub state: StatusState,
+    /// When it was given.
+    pub at: Timestamp,
+    /// Who gave it: `None` where the store names no one.
+    pub by: Option<Login>,
 }
 
 /// An issue or a pull request, as the store shows it now.
@@ -112,12 +173,12 @@ pub struct StoreIssue {
     pub timeline: Vec<Happened>,
 }
 
-/// A change to an item that its timeline shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A change to an item that its timeline shows. Each says who made it,
+/// `None` where the store names no one, as for a deleted account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Happened {
     Labeled {
         label: String,
-        /// `None` where the store names no one, as for a deleted account.
         by: Option<Login>,
         at: Timestamp,
     },
@@ -127,7 +188,49 @@ pub enum Happened {
         at: Timestamp,
     },
     /// Closed, for a pull request without a merge.
-    Closed { by: Option<Login>, at: Timestamp },
+    Closed {
+        by: Option<Login>,
+        at: Timestamp,
+    },
+    Reopened {
+        by: Option<Login>,
+        at: Timestamp,
+    },
+    /// A draft pull request marked ready for review.
+    ReadyForReview {
+        by: Option<Login>,
+        at: Timestamp,
+    },
+    ReviewRequested {
+        reviewer: Reviewer,
+        by: Option<Login>,
+        at: Timestamp,
+    },
+    /// A pull request added to the merge queue.
+    Enqueued {
+        by: Option<Login>,
+        at: Timestamp,
+    },
+    /// A pull request removed from the merge queue.
+    Dequeued {
+        by: Option<Login>,
+        at: Timestamp,
+    },
+    /// Commits pushed to a pull request's branch.
+    HeadPushed {
+        /// The branch's head after the push.
+        commit: String,
+        by: Option<Login>,
+        at: Timestamp,
+    },
+}
+
+/// Who a review is asked of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Reviewer {
+    Account(Login),
+    /// A team of the repository's organization, by its slug.
+    Team(String),
 }
 
 impl Happened {
@@ -135,7 +238,13 @@ impl Happened {
         match self {
             Happened::Labeled { at, .. }
             | Happened::Assigned { at, .. }
-            | Happened::Closed { at, .. } => *at,
+            | Happened::Closed { at, .. }
+            | Happened::Reopened { at, .. }
+            | Happened::ReadyForReview { at, .. }
+            | Happened::ReviewRequested { at, .. }
+            | Happened::Enqueued { at, .. }
+            | Happened::Dequeued { at, .. }
+            | Happened::HeadPushed { at, .. } => *at,
         }
     }
 
@@ -145,7 +254,13 @@ impl Happened {
         match self {
             Happened::Labeled { by, .. }
             | Happened::Assigned { by, .. }
-            | Happened::Closed { by, .. } => by.as_ref(),
+            | Happened::Closed { by, .. }
+            | Happened::Reopened { by, .. }
+            | Happened::ReadyForReview { by, .. }
+            | Happened::ReviewRequested { by, .. }
+            | Happened::Enqueued { by, .. }
+            | Happened::Dequeued { by, .. }
+            | Happened::HeadPushed { by, .. } => by.as_ref(),
         }
     }
 }
@@ -167,8 +282,12 @@ pub struct StorePull {
     pub base_commit: Option<String>,
     /// The paths of the files that it changes.
     pub paths: Vec<String>,
-    /// Its closings, oldest first: the latest hundred at most.
+    /// Its labelings, assignments, closings, reopenings, markings ready for
+    /// review, review requests and merge queue entries and exits, the latest
+    /// hundred at most, with the latest pushes to its branch, oldest first.
     pub timeline: Vec<Happened>,
+    /// The accounts and teams that a review is asked of, and not yet given.
+    pub requested: Vec<Reviewer>,
     /// `None` while it is not merged.
     pub merged: Option<Merged>,
     pub mergeable: Mergeable,
