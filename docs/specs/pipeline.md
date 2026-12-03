@@ -38,10 +38,9 @@ A repository has one pipeline: the file `.linewright/pipeline.yaml` on its
 default branch ([Linewright's files](repository.md#linewrights-files)), in the
 same YAML as the operator's file ([Configuration](operation.md#configuration)).
 
-- **What it names.** Each prompt and each result schema that the pipeline
-  names is a file under `.linewright/` too. A result schema can refer to
-  another schema file under `.linewright/`, with `$ref`. That file is then
-  one of the pipeline's files too.
+- **What it names.** Each prompt and each result schema that the pipeline names
+  is a file under `.linewright/` too. A result schema is one file: each `$ref`
+  in it points to a part of that file.
 - **Its keys.** `workers` holds the workers by name ([Workers](#workers)),
   `on` is what starts a run ([What starts a run](#what-starts-a-run)), and
   `stages` holds the stages by name ([Stages](#stages)). Any other key is an
@@ -115,7 +114,9 @@ result schema ([Contract](runs.md#contract)).
 - **What `can` puts in the schema.** One shape of list entry for each output
   that `can` names, with its fields as
   [`store/outputs.schema.json`](store/outputs.schema.json) defines them, and
-  limited by its settings ([Outputs](store.md#outputs)).
+  limited by its settings ([Outputs](store.md#outputs)). The schema then holds
+  each part of that file that those shapes point to, and their `$ref`s point
+  there.
 - **What only Linewright checks.** `max`, an `output_id` or a
   `temporary_id` that two outputs share, a `depends-on` that names the
   `output_id` of no earlier output, and a `temporary_id` that an output
@@ -472,14 +473,12 @@ output of `lw validate`, in that of `lw status` and `lw explain`, and on
   | has a shape that does not require `outcome` | "has a shape that does not require `outcome`" |
   | has a shape whose `outcome` is no `const` or `enum` of strings | "has a shape whose `outcome` is neither a `const` nor an `enum` of strings" |
   | has an outcome in two shapes | "has the outcome `OUTCOME` in two shapes" |
-  | refers outside `.linewright/` | "refers to `REFERENCE`, outside `.linewright/`" |
-  | refers to a file that is no file under `.linewright/` | "refers to `REFERENCE`, and `FILE` is not a file under `.linewright/`" |
-  | refers to a file that is not JSON | "refers to `REFERENCE`, and `FILE` is not JSON" |
-  | refers to what its file does not hold | "refers to `REFERENCE`, which `FILE` does not hold" |
+  | has a `$ref` that does not start with `#` | "has the `$ref` `REFERENCE`, which points outside the schema's file" |
+  | has a `$ref` to a part that it does not have | "has the `$ref` `REFERENCE`, which points to no part of the schema" |
   | has the key `outputs` | "has the key `outputs`: Linewright defines it from the stage's `can`" |
 - **A file that nothing names.** A file under `.linewright/` that is not
   `pipeline.yaml`, `config.yaml`, a prompt or result schema that the
-  pipeline names, or a file that a schema refers to, and is not hidden, has the
+  pipeline names, and is not hidden, has the
   problem "is no file that Linewright uses: the pipeline does not name it".
 - **`config.yaml`.** Its problems are in
   [The repository's file](operation.md#the-repositorys-file).
