@@ -1,5 +1,5 @@
 //! Which runs a person stopped, from what the store shows of what they
-//! hold.
+//! are on.
 
 use std::collections::BTreeMap;
 
@@ -8,7 +8,8 @@ use crate::runs::{Closing, RunId};
 
 use super::RunState;
 
-/// What the store shows now of an item that a run holds.
+/// What the store shows now of an item that a run is on, as that run sees
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldRead {
     /// How it stands against the run's start.
@@ -22,17 +23,17 @@ pub struct HeldRead {
     pub was_assigned: bool,
 }
 
-/// The runs of `runs` that a person stopped, as `read` shows the items that
-/// they hold, in the order of `runs`: a run whose item or pull request a
-/// person closed or merged since it started, or from either of which
-/// Linewright was unassigned after the store showed it assigned. A failed
-/// run is stopped by no one.
-pub fn stopped(runs: &[RunState], read: &BTreeMap<Number, HeldRead>) -> Vec<RunId> {
+/// The runs of `runs` that a person stopped, as `read` shows each run the
+/// items that it is on, in the order of `runs`: a run whose item or pull
+/// request a person closed or merged since it started, or from either of
+/// which Linewright was unassigned after the store showed it assigned. A
+/// failed run is stopped by no one.
+pub fn stopped(runs: &[RunState], read: &BTreeMap<(RunId, Number), HeldRead>) -> Vec<RunId> {
     runs.iter()
         .filter(|run| !run.failed)
         .filter(|run| {
-            run.held().any(|held| {
-                read.get(&held).is_some_and(|now| {
+            run.on().any(|on| {
+                read.get(&(run.id, on)).is_some_and(|now| {
                     (now.closing == Closing::SinceStart && !now.closed_by_the_run)
                         || (now.was_assigned && !now.assigned)
                 })

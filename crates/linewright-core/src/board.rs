@@ -411,11 +411,11 @@ impl<'a> Known<'a> {
         self.work.items.get(&number)
     }
 
-    /// Whether #`number` is Linewright's work: a run held it or filed it, or
+    /// Whether #`number` is Linewright's work: a run was on it or filed it, or
     /// an event waits to start a run on it.
     fn is_work(&self, number: Number) -> bool {
         self.runs.iter().any(|run| {
-            run.held(number)
+            run.on(number)
                 || run
                     .stages
                     .iter()
@@ -434,11 +434,9 @@ impl<'a> Known<'a> {
         })
     }
 
-    /// The runs that held any of `on`.
+    /// The runs that were on any of `on`.
     fn runs_on<'b>(&'b self, on: &'b [Number]) -> impl Iterator<Item = &'a Recorded> + 'b {
-        self.runs
-            .iter()
-            .filter(|run| on.iter().any(|&n| run.held(n)))
+        self.runs.iter().filter(|run| on.iter().any(|&n| run.on(n)))
     }
 
     /// The events that wait to start a run on any of `on`.
@@ -1062,6 +1060,6 @@ fn holding_run(known: &Known, number: Number) -> Option<RunId> {
     known
         .runs
         .iter()
-        .find(|run| run.held(number) && matches!(run.state, State::Working { .. }))
+        .find(|run| run.on(number) && matches!(run.state, State::Working { .. }))
         .map(|run| run.id)
 }
