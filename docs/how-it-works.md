@@ -1,0 +1,135 @@
+# How Linewright works
+
+Linewright works in a repository beside its people, as a GitHub user of its
+own. People work with it the way they work with a teammate: through issues,
+labels, comments and pull requests. The repository's pipeline decides what
+starts its work and what it does.
+
+## The pipeline
+
+Each repository has its own steps: one wants every issue triaged, another wants
+a second agent to review each change. A repository lists its steps in its
+pipeline, `.linewright/pipeline.yaml` on the default branch. The pipeline says:
+
+- **What starts a run,** under `on`: something that happens on GitHub, such as
+  an issue getting a label, or a schedule.
+- **The stages** that a run goes through, under `stages`. An agent stage is an
+  agent working on a prompt. It ends with a result, such as `done` or
+  `gave-up`. A wait pauses the run until the checks of its pull request finish,
+  or until GitHub allows its merge. A loop repeats its own stages, up to a
+  number of rounds.
+- **What an agent may ask Linewright to write,** under an agent stage's `can`:
+  outputs such as a comment or a pull request, each with limits, such as how
+  many or which labels.
+- **What follows each outcome,** under each stage's `next`.
+
+Agents judge, the pipeline decides, and Linewright writes. An agent ends its
+stage with a result that says what it concluded and which writes it wants. The
+pipeline limits which writes each stage may ask for, and picks the next stage.
+Linewright makes every write to GitHub itself. So a pipeline does only what its
+file allows, and the order of the work can change without changing an agent's
+instructions.
+
+A change to the pipeline is a pull request like any other, and Linewright uses
+it once it is merged. A run keeps the files that it started with to its end.
+Linewright refuses a pipeline with a mistake before any run uses it. Every
+repeat has a limit, so no run goes on without end. See
+[Pipeline syntax](pipeline-syntax.md).
+
+## Runs and items
+
+A run is one pass through the pipeline, from the stage that its `on` entry names
+until it ends. Most runs are about an item: an issue or a pull request.
+
+- **One run at a time.** An item has at most one run in flight. A run holds its
+  item and the pull request that it opens. When an event comes for an item that
+  a run holds, the entry's `overlap` decides: the event waits for the run to
+  end, starts nothing, or cancels the run.
+- **Assignment.** Linewright assigns itself to an item for as long as a run
+  holds it, beside anyone else assigned. An item assigned to Linewright has a
+  run working on it, or waiting, such as for checks.
+- **Runs without an item.** A schedule, a push, a commit status, or a check
+  suite or workflow run that GitHub links to no one pull request, starts a run
+  that has no item, such as one that files issues for a weekly sweep.
+- **A limit on work.** At most `max-runs` runs work at once.
+
+## What starts a run
+
+A run starts when something happens on GitHub that an entry of `on` names. Only
+the first entry whose event and filter fit starts it.
+
+- **Only what happens.** What already exists when Linewright first sees the
+  repository starts nothing. An issue that already has a label starts a run only
+  if it gets the label again. A change undone before Linewright reads it, such
+  as a label added and removed, starts nothing.
+- **Linewright's own changes,** such as a label that a run adds, are events like
+  any other. By default they start no run, and neither does another bot's
+  change. An entry's `skip_bots` can change that.
+- **A blocked issue.** No run starts on an issue while an open issue blocks it.
+  The event waits, and starts the run once the last blocking issue is closed.
+- **The required label.** If `require-label` is set, an event starts a run on an
+  item only while the item has that label.
+
+## Agents and their sessions
+
+A worker is an agent as the pipeline configures it, under `workers`. An agent
+stage runs in a Claude Code session of its worker. A worker has one session per
+run, so a later stage of the same worker goes on in it, with what the earlier
+stage learned.
+
+A session works in its own clone of the repository, with the run's branch
+checked out. It ignores the Claude Code setup of the user that Linewright runs
+as: its settings, skills, plugins, MCP servers, `CLAUDE.md` and claude.ai
+connectors, and any `CLAUDE.md` above the clone. It reads what Claude Code reads
+from the repository itself, such as `AGENTS.md`, `CLAUDE.md` and `.claude/`. So
+the repository decides what a session knows. Auto-memory is always off.
+
+A session gets only the environment variables that it needs: a shell's basic
+ones, Claude Code's own, and those that the
+[session settings](settings.md#session-settings) let through.
+
+## The environment
+
+Linewright can install the project's dependencies once, in the environment,
+instead of in every session. Each run's clone starts as a copy of it. The setup
+command builds the environment from the default branch. The maintenance command
+runs in each new clone and brings it up to date with the run's branch, such as
+by installing dependencies that the branch changed.
+
+Linewright builds the environment again when its setup changes or it grows old.
+A failed build never replaces a good one, so sessions keep starting from the
+last good environment.
+
+## When a run fails
+
+A run fails when it cannot go on: a session times out or ends without a usable
+result, a wait passes its deadline, a loop runs out of rounds, or an output
+fails. A failed output does not stop the outputs that do not depend on it: the
+run fails after Linewright has tried every output that it could make. Linewright
+then comments on the item and labels it `ready-for-human`.
+
+A failed run is not lost. Linewright keeps its clone, with the work that was not
+pushed, its agents' sessions and the stages that it went through. Once someone
+has fixed the cause, resuming the run restarts it at the failed stage, without
+the stages before it.
+
+## Benchmarks
+
+A change to a prompt or a model can make the work better on one item and worse
+on another. A benchmark tries the change on past work before it reaches new
+work.
+
+- **A task** is a past run, saved to try changes on. It holds the items, the
+  event that started the run, the repository as it was, and criteria for a good
+  result. A benchmark holds tasks of one stage, or of the whole pipeline.
+- **A trial** runs a task again, apart from GitHub: no check runs, and nobody
+  reviews.
+- **A scorer** is an agent in its own session. It scores what a trial made
+  against the task's criteria. It also looks for a leak: a session that learned
+  how the work turned out, such as from the merged pull request.
+- **A configuration** is the change to try. It replaces the repository's
+  pipeline file, prompts, result schemas, `model`, `effort` or
+  `session-timeout`.
+- **A benchmark run** runs every task of a benchmark under several
+  configurations, one of them `as-is`, which changes nothing. It compares how
+  many of each configuration's trials pass, and their cost and time.
