@@ -3,9 +3,19 @@
 A release is a `vX.Y.Z` tag on `main`. Pushing it runs
 `.github/workflows/release.yml`, which publishes the release.
 
-1. If `version` in `Cargo.toml` is not the one to release, change it in a pull
+1. Review, with a human, what changed in the user-facing documentation and
+   `examples/` since the last release: they merge without approval, so this is
+   where a human reads them.
+
+   ```sh
+   git diff "$(git describe --tags --abbrev=0 origin/main)" origin/main -- \
+     README.md docs/user-guide.md docs/running.md examples/
+   ```
+
+   Fix what is wrong or unclear in a pull request, and merge it.
+2. If `version` in `Cargo.toml` is not the one to release, change it in a pull
    request, with `Cargo.lock` updated by `cargo check`, and merge it.
-2. Tag the merge commit and push the tag (only admins can):
+3. Tag the merge commit and push the tag (only admins can):
 
    ```sh
    git tag -a v0.2.0 -m v0.2.0 && git push origin v0.2.0
