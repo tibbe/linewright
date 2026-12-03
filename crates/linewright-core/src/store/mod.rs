@@ -415,6 +415,14 @@ impl RecordedItem {
     }
 }
 
+/// An issue that Linewright's account opened, as the store lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedIssue {
+    pub number: Number,
+    pub title: String,
+    pub created_at: Timestamp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewIssue {
     pub title: String,
@@ -830,6 +838,9 @@ pub trait Store: Send + Sync {
     /// The issues titled `title` that Linewright opened at or after `since`,
     /// oldest first.
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>>;
+    /// The issues, not pull requests, that Linewright opened at or after
+    /// `since`, oldest first.
+    async fn issues_opened(&self, since: Timestamp) -> Result<Vec<OpenedIssue>>;
     /// The bodies of Linewright's replies in the review thread `thread` of
     /// the pull request, posted at or after `since`, oldest first. Fails
     /// when there is no such thread.
