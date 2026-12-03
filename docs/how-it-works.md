@@ -41,13 +41,18 @@ repeat has a limit, so no run goes on without end. See
 A run is one pass through the pipeline, from the stage that its `on` entry names
 until it ends. Most runs are about an item: an issue or a pull request.
 
-- **One run at a time.** An item has at most one run in flight. A run holds its
-  item and the pull request that it opens. When an event comes for an item that
-  a run holds, the entry's `overlap` decides: the event waits for the run to
-  end, starts nothing, or cancels the run.
-- **Assignment.** Linewright assigns itself to an item for as long as a run
-  holds it, beside anyone else assigned. An item assigned to Linewright has a
-  run working on it, or waiting, such as for checks.
+- **One run at a time.** An item has at most one run working on it, and a pull
+  request at most one run waiting on it. A run holds its item and the pull
+  request that it opens while it works, and lets go of them at a wait, such as
+  for checks. When an event comes for an item that a run holds, the entry's
+  `overlap` decides: the event waits for the run to end or come to a wait,
+  starts nothing, or cancels the run. A run that comes to a wait on a pull
+  request cancels the run that waited on it before. A run whose wait ends while
+  another run holds its item goes on once that run ends or comes to a wait,
+  ahead of the events that wait for it.
+- **Assignment.** Linewright assigns itself to an item for as long as a run is
+  on it, beside anyone else assigned. An item assigned to Linewright has a run
+  working on it, or waiting, such as for checks.
 - **Runs without an item.** A schedule, a push, a commit status, or a check
   suite or workflow run that GitHub links to no one pull request, starts a run
   that has no item, such as one that files issues for a weekly sweep.

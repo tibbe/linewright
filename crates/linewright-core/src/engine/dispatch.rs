@@ -95,10 +95,10 @@ pub struct Dispatched {
     pub start: Vec<Start>,
     /// The runs of `ready` that go on now, in order.
     pub go_on: Vec<RunId>,
-    /// The runs to cancel, each for an event whose entry's `overlap` is
-    /// `cancel`, on what the run holds or of the same entry without an item:
-    /// a run at a wait for a run of `start`, and a working run for an event
-    /// of `wait` that starts its run once the working run ends.
+    /// The working runs to cancel, each for an event whose entry's
+    /// `overlap` is `cancel`, on what the run holds or of the same entry
+    /// without an item: the event is of `wait`, and starts its run once the
+    /// working run ends.
     pub cancel: Vec<RunId>,
     /// Every event that waits now, in the order in which they happened.
     pub wait: Vec<Waits>,
@@ -128,7 +128,7 @@ pub struct Waits {
 pub enum Why {
     /// A run in flight holds its item.
     Held(Holder),
-    /// A run that its entry started without an item is in flight.
+    /// A run that its entry started without an item works.
     Turn(Holder),
     /// These open issues block its item.
     Blocked(Vec<Number>),
@@ -151,7 +151,8 @@ struct Counted {
     id: Holder,
     entry: NonZeroU32,
     item: Option<Number>,
-    holds: Vec<Number>,
+    /// What it is on, which it holds unless it waits.
+    on: Vec<Number>,
     standing: Standing,
 }
 
@@ -160,10 +161,10 @@ struct Counted {
 enum Standing {
     /// It works, and counts toward `max-runs`.
     Working,
-    /// It waits at a wait.
+    /// It waits at a wait, and holds nothing.
     Waiting,
-    /// A resumed run that waits for its place: it counts toward no
-    /// `max-runs`, and no event cancels it.
+    /// A resumed run that waits for its place: it holds what it is on,
+    /// counts toward no `max-runs`, and no event cancels it.
     Queued,
 }
 
@@ -173,13 +174,17 @@ impl Counted {
             id: Holder::Run(run.id),
             entry: run.entry,
             item: run.item,
-            holds: run.holds().collect(),
+            on: run.on().collect(),
             standing,
         }
     }
 
+    fn holding(&self) -> bool {
+        self.standing != Standing::Waiting
+    }
+
     fn holds(&self, item: Number) -> bool {
-        self.holds.contains(&item)
+        self.holding() && self.on.contains(&item)
     }
 
     fn working(&self) -> bool {
@@ -188,8 +193,8 @@ impl Counted {
 }
 
 /// The run of `runs`, other than `run`, that holds one of `held`, with the
-/// item of `held` that it holds: the run that keeps a failed run that held
-/// `held` from being resumed.
+/// item of `held` that it holds: the run that keeps a failed run that was
+/// on `held` from being resumed. A waiting run holds nothing.
 pub fn holder(runs: &[RunState], run: RunId, held: &[Number]) -> Option<(RunId, Number)> {
     runs.iter()
         .filter(|other| other.id != run)
@@ -261,7 +266,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             Some((n, _)) => counted.iter().find(|c| c.holds(n)),
             None => counted
                 .iter()
-                .find(|c| c.item.is_none() && c.entry == entry),
+                .find(|c| c.holding() && c.item.is_none() && c.entry == entry),
         };
         let waits_for = |id| match item {
             Some(_) => Why::Held(id),
@@ -272,7 +277,6 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             (Some(_), Overlap::Skip) => continue,
             (Some(holder), Overlap::Queue) => (Some(waits_for(holder.id)), None),
             (Some(holder), Overlap::Cancel) => match (holder.id, holder.standing) {
-                (Holder::Run(id), Standing::Waiting) => (None, Some(id)),
                 (Holder::Run(id), Standing::Working) => (Some(waits_for(holder.id)), Some(id)),
                 (Holder::Run(_) | Holder::Started(_), _) => (Some(waits_for(holder.id)), None),
             },
@@ -295,13 +299,9 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         });
         if let Some(id) = cancel
             && kept.is_none()
+            && !out.cancel.contains(&id)
         {
-            if held.is_none() {
-                counted.retain(|c| c.id != Holder::Run(id));
-            }
-            if !out.cancel.contains(&id) {
-                out.cancel.push(id);
-            }
+            out.cancel.push(id);
         }
         if let Some(why) = held.or(kept) {
             out.wait.push(Waits { event, why });
@@ -318,7 +318,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             id: Holder::Started(out.start.len()),
             entry,
             item: number,
-            holds: number.into_iter().collect(),
+            on: number.into_iter().collect(),
             standing: Standing::Working,
         });
         out.start.push(Start {

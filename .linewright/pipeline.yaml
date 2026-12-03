@@ -108,7 +108,7 @@ on:
     filter:
       authors: [tibbe-bot]
       states: [open]
-    overlap: cancel
+    overlap: queue
     then: update
 
 stages:
