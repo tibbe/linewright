@@ -11,6 +11,7 @@
         "body": "Opened by a contract.",
         "createdAt": "2026-12-01T05:03:26Z",
         "updatedAt": "2026-12-01T05:04:18Z",
+        "closedAt": "2026-12-01T05:04:15Z",
         "headRefName": "contract-built-on-a527b76b",
         "baseRefName": "main",
         "mergedAt": null,

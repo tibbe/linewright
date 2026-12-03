@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Check, Item, Login, Number, Timestamp};
-use crate::store::json::{IssueJson, IssueState, ItemJson, PullJson, PullState, StatusState};
+use crate::domain::{Check, Item, Login, Number, Openness, Timestamp};
+use crate::store::json::{IssueJson, ItemJson, PullJson, StatusState};
 use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
 /// Where the last read of what changed left off: the next reads what was
@@ -125,9 +125,15 @@ impl ItemRead {
     /// Whether it is open: an issue not closed, a pull request neither
     /// merged nor closed.
     pub fn is_open(&self) -> bool {
+        self.openness().is_open()
+    }
+
+    /// Whether it is open, or when it closed: an issue's close, and a pull
+    /// request's merge, else its close.
+    pub fn openness(&self) -> Openness {
         match self {
-            ItemRead::Issue(issue) => issue.json.state == IssueState::Open,
-            ItemRead::Pull(pull) => pull.json.state == PullState::Open,
+            ItemRead::Issue(issue) => issue.openness,
+            ItemRead::Pull(pull) => pull.openness,
         }
     }
 
@@ -167,6 +173,8 @@ pub struct StoreIssue {
     pub json: IssueJson,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Whether it is open, or when it was last closed.
+    pub openness: Openness,
     pub assignees: Vec<Login>,
     /// Its labelings, assignments and closings, oldest first: the latest
     /// hundred at most.
@@ -273,6 +281,9 @@ pub struct StorePull {
     pub json: PullJson,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Whether it is open, or when it merged, else when it was last
+    /// closed.
+    pub openness: Openness,
     pub assignees: Vec<Login>,
     pub labels: Vec<String>,
     /// The commit at the head of its branch.

@@ -986,7 +986,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::domain::{Check, CheckState};
+    use crate::domain::{Check, CheckState, Openness};
     use crate::store::changes::{MergeState, Mergeable, Merged, PushRead, StatusRead, SuiteRead};
     use crate::store::json::{
         CommentJson, IssueJson, IssueState, NonEmpty, PullJson, ReviewJson, StatusState, ThreadJson,
@@ -1034,6 +1034,7 @@ mod tests {
             },
             created_at: at(8, 0),
             updated_at: at(8, 0),
+            openness: Openness::Open,
             assignees: vec![],
             timeline: vec![],
         }
@@ -1092,6 +1093,7 @@ mod tests {
             },
             created_at: at(9, 0),
             updated_at: at(9, 0),
+            openness: Openness::Open,
             assignees: vec![login(LINEWRIGHT)],
             labels: vec![],
             head_commit: HEAD.into(),
@@ -1460,6 +1462,7 @@ mod tests {
 
     fn closed(mut issue: StoreIssue, by: &str, time: Timestamp) -> StoreIssue {
         issue.json.state = IssueState::Closed;
+        issue.openness = Openness::Closed { at: time };
         issue.timeline.push(Happened::Closed {
             by: Some(login(by)),
             at: time,
@@ -1474,6 +1477,7 @@ mod tests {
         let mut reopened = closed(issue(), "bob", at(10, 1));
         reopened.json.number = Number(43);
         reopened.json.state = IssueState::Open;
+        reopened.openness = Openness::Open;
 
         let events = linewright.poll(
             at(10, 5),
@@ -1496,6 +1500,9 @@ mod tests {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let mut closed = commented(issue(), "1", "bob", at(10, 2));
         closed.json.state = IssueState::Closed;
+        closed.openness = Openness::Closed {
+            at: closed.updated_at,
+        };
         let closed = labeled(closed, "ready-for-agent", "alice", at(10, 3));
 
         let events = linewright.poll(at(10, 5), items(vec![issue_read(closed)]));
@@ -1515,6 +1522,7 @@ mod tests {
 
     fn merged(mut pull: StorePull, by: &str, time: Timestamp) -> StorePull {
         pull.json.state = PullState::Merged;
+        pull.openness = Openness::Closed { at: time };
         pull.merged = Some(Merged {
             at: time,
             by: Some(login(by)),
@@ -1569,6 +1577,9 @@ mod tests {
         opened.created_at = at(10, 1);
         let mut closed = pull();
         closed.json.state = PullState::Closed;
+        closed.openness = Openness::Closed {
+            at: closed.updated_at,
+        };
         closed.timeline = vec![Happened::Closed {
             by: Some(login("bob")),
             at: at(10, 2),
@@ -1982,6 +1993,9 @@ mod tests {
         );
         closed_again.json.number = Number(53);
         closed_again.json.state = PullState::Closed;
+        closed_again.openness = Openness::Closed {
+            at: closed_again.updated_at,
+        };
 
         let events = linewright.poll(
             at(10, 5),
@@ -2304,6 +2318,9 @@ mod tests {
             },
         );
         closed.json.state = PullState::Closed;
+        closed.openness = Openness::Closed {
+            at: closed.updated_at,
+        };
         let read = happened(
             closed,
             Happened::HeadPushed {
@@ -2364,6 +2381,9 @@ mod tests {
         let mut closed = pull();
         closed.json.number = Number(51);
         closed.json.state = PullState::Closed;
+        closed.openness = Openness::Closed {
+            at: closed.updated_at,
+        };
         closed.head_commit = "1111111111111111111111111111111111111111".into();
 
         linewright.poll(at(10, 5), items(vec![pull_read(pull()), pull_read(closed)]));

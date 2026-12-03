@@ -27,10 +27,10 @@ use crate::clock::Clock;
 use crate::domain::{
     Assignment, Check, CheckFailure, CheckLog, CheckState, ClosedItem, ClosingPull, Comment, Filed,
     Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login,
-    MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Parent, Pull, PullHeld, PullSigns,
-    PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState,
-    SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, closing_references, label,
-    pull_events,
+    MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Openness, Parent, Pull, PullHeld,
+    PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision,
+    ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows,
+    closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
 use crate::outputs::{FieldValue, IssueField};
@@ -1631,6 +1631,10 @@ impl LocalStore {
             },
             created_at: pull.created_at,
             updated_at: pull.updated_at,
+            openness: match pull.state {
+                PullState::Open { .. } => Openness::Open,
+                PullState::Merged { at } | PullState::Closed { at } => Openness::Closed { at },
+            },
             assignees: pull.assignees,
             labels: pull.labels,
             head_commit: pull.head_sha,
@@ -2022,6 +2026,12 @@ impl State {
             },
             created_at: issue.created_at,
             updated_at: issue.updated_at,
+            openness: record
+                .closing
+                .as_ref()
+                .map_or(Openness::Open, |closing| Openness::Closed {
+                    at: closing.at,
+                }),
             assignees: issue.assignees,
             timeline,
         }

@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 
 use anyhow::{Context, Result};
 use futures_util::future::try_join_all;
-use linewright_core::domain::{Check, Login, Number, Timestamp};
+use linewright_core::domain::{Check, Login, Number, Openness, Timestamp};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::{
     Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, Reviewer,
@@ -43,7 +43,7 @@ const ITEM_FIELDS: Fragment = Fragment {
     text: "fragment StoreItemFields on IssueOrPullRequest {
   __typename
   ... on Issue {
-    number url state title body createdAt updatedAt
+    number url state title body createdAt updatedAt closedAt
     author { __typename login }
     labels(first: 100) { nodes { name } }
     assignees(first: 100) { nodes { login } }
@@ -59,7 +59,7 @@ const ITEM_FIELDS: Fragment = Fragment {
     }
   }
   ... on PullRequest {
-    number url state isDraft title body createdAt updatedAt headRefName baseRefName mergedAt
+    number url state isDraft title body createdAt updatedAt closedAt headRefName baseRefName mergedAt
     headRefOid baseRef { target { oid } }
     mergeable mergeStateStatus
     author { __typename login }
@@ -119,6 +119,7 @@ pub(super) struct GqlStoreIssue {
     body: String,
     created_at: Timestamp,
     updated_at: Timestamp,
+    closed_at: Option<Timestamp>,
     author: Option<Actor>,
     labels: Nodes<Name>,
     assignees: Nodes<LoginNode>,
@@ -378,6 +379,7 @@ pub(super) struct GqlStorePull {
     body: String,
     created_at: Timestamp,
     updated_at: Timestamp,
+    closed_at: Option<Timestamp>,
     head_ref_name: String,
     base_ref_name: String,
     merged_at: Option<Timestamp>,
@@ -439,18 +441,30 @@ struct GqlStoreThread {
 impl GqlItem {
     /// The item, with the paths of a pull request's files those of the first
     /// page.
-    pub(super) fn read(self) -> ItemRead {
-        match self {
-            GqlItem::Issue(issue) => ItemRead::Issue(Box::new(issue.read())),
-            GqlItem::PullRequest(pull) => ItemRead::Pull(Box::new(pull.read())),
-        }
+    ///
+    /// # Errors
+    ///
+    /// When GitHub gives a closed item without when it closed.
+    pub(super) fn read(self) -> Result<ItemRead> {
+        Ok(match self {
+            GqlItem::Issue(issue) => ItemRead::Issue(Box::new(issue.read()?)),
+            GqlItem::PullRequest(pull) => ItemRead::Pull(Box::new(pull.read()?)),
+        })
     }
 }
 
 impl GqlStoreIssue {
-    fn read(self) -> StoreIssue {
+    fn read(self) -> Result<StoreIssue> {
+        let openness = match self.state {
+            GqlIssueState::Open => Openness::Open,
+            GqlIssueState::Closed => Openness::Closed {
+                at: self
+                    .closed_at
+                    .with_context(|| format!("#{} is closed at no time", self.number))?,
+            },
+        };
         let timeline = timeline(self.timeline_items.nodes);
-        StoreIssue {
+        Ok(StoreIssue {
             json: IssueJson {
                 number: Number(self.number),
                 url: self.url,
@@ -467,6 +481,7 @@ impl GqlStoreIssue {
             },
             created_at: self.created_at,
             updated_at: self.updated_at,
+            openness,
             assignees: self
                 .assignees
                 .nodes
@@ -474,7 +489,7 @@ impl GqlStoreIssue {
                 .map(|a| Login::new(a.login))
                 .collect(),
             timeline,
-        }
+        })
     }
 }
 
@@ -513,7 +528,16 @@ impl GqlStorePull {
             .flatten()
     }
 
-    fn read(self) -> StorePull {
+    fn read(self) -> Result<StorePull> {
+        let openness = match self.state {
+            GqlPullState::Open => Openness::Open,
+            GqlPullState::Merged | GqlPullState::Closed => Openness::Closed {
+                at: self
+                    .merged_at
+                    .or(self.closed_at)
+                    .with_context(|| format!("#{} is closed at no time", self.number))?,
+            },
+        };
         let state = match self.state {
             GqlPullState::Open => json::PullState::Open,
             GqlPullState::Merged => json::PullState::Merged,
@@ -609,7 +633,7 @@ impl GqlStorePull {
                     .collect()
             })
             .unwrap_or_default();
-        StorePull {
+        Ok(StorePull {
             json: PullJson {
                 number: Number(self.number),
                 url: self.url,
@@ -626,6 +650,7 @@ impl GqlStorePull {
             },
             created_at: self.created_at,
             updated_at: self.updated_at,
+            openness,
             assignees: self
                 .assignees
                 .nodes
@@ -653,7 +678,7 @@ impl GqlStorePull {
             checks,
             approvals,
             review_threads,
-        }
+        })
     }
 }
 
@@ -920,14 +945,14 @@ impl GitHub {
             .await?;
         try_join_all(items.into_iter().map(|item| async move {
             let GqlItem::PullRequest(pull) = item else {
-                return anyhow::Ok(item.read());
+                return item.read();
             };
             let number = Number(pull.number);
             let more = pull.more_files();
             let teams = reads.reads_teams(pull.team_requested_at());
             let head = pull.head();
             let updated_at = pull.updated_at;
-            let mut read = pull.read();
+            let mut read = pull.read()?;
             let files = async {
                 match more {
                     Some(after) => self.files_after(number, after).await,
@@ -1009,7 +1034,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use linewright_core::domain::CheckState;
+    use linewright_core::domain::{CheckState, Openness};
     use serde_json::Value;
 
     use super::*;
@@ -1027,7 +1052,7 @@ mod tests {
         found_of_numbered(response)
             .unwrap()
             .into_iter()
-            .map(GqlItem::read)
+            .map(|item| item.read().unwrap())
             .map(|item| (item.number().0, item))
             .collect()
     }
@@ -1113,6 +1138,46 @@ mod tests {
                 at: at("2026-12-01T15:48:04Z"),
             })
         );
+    }
+
+    #[test_log::test]
+    fn an_item_is_read_open_or_closed_at_its_close_and_a_pull_request_at_its_merge() {
+        let items = read(ITEMS);
+        let transitions = read(TRANSITIONS);
+
+        assert_eq!(items[&1812].openness(), Openness::Open);
+        assert_eq!(items[&1804].openness(), Openness::Open);
+        assert_eq!(
+            items[&1808].openness(),
+            Openness::Closed {
+                at: at("2026-12-01T15:48:03Z")
+            },
+            "a closed issue"
+        );
+        assert_eq!(
+            items[&1841].openness(),
+            Openness::Closed {
+                at: at("2026-12-01T15:48:01Z")
+            },
+            "a merged pull request"
+        );
+        assert_eq!(
+            transitions[&14973].openness(),
+            Openness::Closed {
+                at: at("2026-11-06T19:44:23Z")
+            },
+            "a pull request closed without a merge"
+        );
+    }
+
+    #[test_log::test]
+    fn a_closed_item_that_github_gives_no_close_time_is_not_read() {
+        let mut recorded: Value = serde_json::from_str(ITEMS).unwrap();
+        recorded["data"]["repository"]["i1808"]["closedAt"] = Value::Null;
+
+        let item = raw_item(&recorded.to_string(), 1808);
+
+        assert!(item.read().is_err());
     }
 
     #[test_log::test]

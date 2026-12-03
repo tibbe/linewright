@@ -2,8 +2,9 @@
 //! read fresh.
 
 use anyhow::{Context, Result, bail, ensure};
+use chrono::TimeDelta;
 use linewright_core::domain::IssueCloseReason;
-use linewright_core::domain::{Login, Number, Timestamp};
+use linewright_core::domain::{Login, Number, Openness, Timestamp};
 use linewright_core::store::NewIssue;
 use linewright_core::store::PushMode;
 use linewright_core::store::changes::{
@@ -66,6 +67,20 @@ async fn opened(sandbox: &Sandbox, what: &str) -> Result<Opened> {
         )
         .await?;
     sandbox.open_pull(branch, what).await
+}
+
+/// Fails unless `openness` is closed about `at`, the time of the closing
+/// that the timeline shows: GitHub gives its close a second before that
+/// closing at times.
+fn closed_about(openness: &Openness, at: Timestamp) -> Result<()> {
+    let Openness::Closed { at: closed_at } = *openness else {
+        bail!("it stands {openness:?}, not closed");
+    };
+    ensure!(
+        (closed_at - at).abs() <= TimeDelta::seconds(2),
+        "it closed at {closed_at}, its closing is at {at}"
+    );
+    Ok(())
 }
 
 fn holds(changes: &Changes, number: Number) -> bool {
@@ -308,7 +323,7 @@ async fn an_issue_closed_is_read_with_who_closed_it(sandbox: Sandbox) -> Result<
         issue.created_at <= closing.at(),
         "closed before it was created"
     );
-    Ok(())
+    closed_about(&issue.openness, closing.at())
 }
 
 async fn a_pull_request_is_read_with_its_labels_commits_paths_and_who_closed_it(
@@ -347,7 +362,8 @@ async fn a_pull_request_is_read_with_its_labels_commits_paths_and_who_closed_it(
         "the timeline is {:?}",
         pull.timeline
     );
-    equal("who closed it", &closing.by(), &Some(&linewright))
+    equal("who closed it", &closing.by(), &Some(&linewright))?;
+    closed_about(&pull.openness, closing.at())
 }
 
 async fn a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_changed(
@@ -386,7 +402,11 @@ async fn a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_chang
     equal("who merged it", &merged.by, &Some(linewright))?;
     equal("the paths", &pull.paths, &vec![path])?;
     ensure!(merged.at <= pull.updated_at, "updated before it merged");
-    Ok(())
+    equal(
+        "how it stands",
+        &pull.openness,
+        &Openness::Closed { at: merged.at },
+    )
 }
 
 async fn a_pull_request_that_comes_to_conflict_is_read_conflicting(sandbox: Sandbox) -> Result<()> {
