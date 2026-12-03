@@ -3003,6 +3003,11 @@ impl Store for LocalStore {
         self.pull_view(number).await
     }
 
+    async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
+        let head_ref = self.state().pull(number)?.head_ref.clone();
+        Ok(git::CommitId::from(self.rev(&head_ref).await?.as_str()))
+    }
+
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
         self.state().any_items_read.push(number);
         let _in_flight = ItemInFlight::begin(self).await;
