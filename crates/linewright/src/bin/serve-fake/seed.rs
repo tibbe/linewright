@@ -1413,6 +1413,152 @@ pub async fn waited_run(work_dir: &Path) -> Result<()> {
     run.record(work_dir, &dir).await
 }
 
+/// The working run whose stage goes on in a session after another
+/// worker's: after [`EARLIER_RUNS`].
+const GONE_ON_RUN: i64 = EARLIER_RUNS_FROM + EARLIER_RUNS + 1;
+
+/// Where [`GONE_ON_RUN`]'s drafter's session keeps its record, below the
+/// work directory: the session that its stage works in.
+const GONE_ON_DRAFTER: &str = "sessions/gone-on/20260302T070000Z-draft";
+
+/// Records in the database of `work_dir` the run [`GONE_ON_RUN`], with no
+/// item, working at `draft` again: its drafter drafted, its reviewer
+/// reviewed, and its drafter's session, the first, goes on, with a call of
+/// `cargo test` running. Nothing the record keeps says what started it, so
+/// a start leaves it in flight as it is, for the Run screen to follow its
+/// drafter's session as the agent writes it.
+///
+/// # Errors
+///
+/// When the database or the sessions' records cannot be written.
+pub async fn gone_on_run(work_dir: &Path) -> Result<()> {
+    use linewright_core::transcript::{
+        BRIEF, StartedBy, record_prompt_stage, session_ended, turn_ended_marker, turn_marker,
+    };
+    let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
+    let event = |timestamp: &str, mut event: Value| {
+        event["timestamp"] = json!(timestamp);
+        event.to_string()
+    };
+    let reviewer = "sessions/gone-on/20260302T071000Z-review";
+    let drafted = [
+        turn_marker(at("2026-03-02T07:00:00Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T07:00:05Z",
+            called("d1", "Bash", &json!({"command": "cargo build"})),
+        ),
+        event("2026-03-02T07:00:40Z", returned("d1", "Finished")),
+        event("2026-03-02T07:00:45Z", said("The draft builds.")),
+        turn_ended_marker(at("2026-03-02T07:00:50Z")?),
+        session_ended(at("2026-03-02T07:00:51Z")?),
+        turn_marker(at("2026-03-02T07:20:00Z")?, StartedBy::FollowUp),
+        event(
+            "2026-03-02T07:20:04Z",
+            said("I'll run the tests the review asked for."),
+        ),
+        event(
+            "2026-03-02T07:20:06Z",
+            called("d2", "Bash", &json!({"command": "cargo test"})),
+        ),
+    ];
+    let reviewed = [
+        turn_marker(at("2026-03-02T07:10:00Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T07:10:30Z",
+            said("Run the tests before it merges."),
+        ),
+        turn_ended_marker(at("2026-03-02T07:10:40Z")?),
+        session_ended(at("2026-03-02T07:10:41Z")?),
+    ];
+    write_files(
+        work_dir,
+        [
+            (
+                format!("{GONE_ON_DRAFTER}/output.jsonl"),
+                drafted.map(|line| line + "\n").concat(),
+            ),
+            (
+                format!("{GONE_ON_DRAFTER}/{BRIEF}"),
+                "Draft the change.\n".to_string(),
+            ),
+            (
+                format!("{GONE_ON_DRAFTER}/followup-1.md"),
+                "Rework the draft as the review says.\n".to_string(),
+            ),
+            (
+                format!("{reviewer}/output.jsonl"),
+                reviewed.map(|line| line + "\n").concat(),
+            ),
+            (
+                format!("{reviewer}/{BRIEF}"),
+                "Review the draft.\n".to_string(),
+            ),
+        ],
+    )?;
+    record_prompt_stage(&work_dir.join(GONE_ON_DRAFTER), BRIEF, "draft")?;
+    record_prompt_stage(&work_dir.join(GONE_ON_DRAFTER), "followup-1.md", "draft")?;
+    record_prompt_stage(&work_dir.join(reviewer), BRIEF, "review")?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::query(
+        "INSERT INTO runs (id, started_at, item, outcome, discarded) VALUES (?, ?, NULL, 'working', 0)",
+    )
+    .bind(GONE_ON_RUN)
+    .bind("2026-03-02T07:00:00Z")
+    .execute(&pool)
+    .await?;
+    for (seq, (dir, worker)) in [(GONE_ON_DRAFTER, "drafter"), (reviewer, "reviewer")]
+        .into_iter()
+        .enumerate()
+    {
+        sqlx::query("INSERT INTO sessions (run, seq, dir, ran, worker) VALUES (?, ?, ?, ?, ?)")
+            .bind(GONE_ON_RUN)
+            .bind(i64::try_from(seq)?)
+            .bind(dir)
+            .bind(walked_ran().to_string())
+            .bind(worker)
+            .execute(&pool)
+            .await?;
+    }
+    let stages = [
+        (
+            "draft",
+            Some("drafted"),
+            "2026-03-02T07:00:00Z",
+            Some("2026-03-02T07:00:51Z"),
+            0,
+        ),
+        (
+            "review",
+            Some("changes"),
+            "2026-03-02T07:10:00Z",
+            Some("2026-03-02T07:10:41Z"),
+            1,
+        ),
+        ("draft", None, "2026-03-02T07:20:00Z", None, 0),
+    ];
+    for (visit, (stage, outcome, started_at, ended_at, session)) in stages.into_iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO run_stages
+                (run, visit, stage, round, wait, outcome, started_at, ended_at, session)
+             VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?)",
+        )
+        .bind(GONE_ON_RUN)
+        .bind(i64::try_from(visit + 1)?)
+        .bind(stage)
+        .bind(outcome)
+        .bind(started_at)
+        .bind(ended_at)
+        .bind(session)
+        .execute(&pool)
+        .await?;
+    }
+    pool.close().await;
+    Ok(())
+}
+
 /// The runs of the seed's pipeline that walked its stages before the clock
 /// starts: one that failed at `split` once its result went back, on the
 /// tracking issue #4, one that waits for checks on #8, and one cancelled at
