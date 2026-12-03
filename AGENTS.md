@@ -84,7 +84,12 @@ Before working in one of these areas, read its guide:
 
 ## User-facing documentation
 
-- `README.md`: the front page: a short introduction, a quick start and links to
-  the guides.
-- `docs/user-guide.md`: how to work with Linewright on GitHub.
-- `docs/running.md`: how to operate it: setup, configuration and monitoring.
+It follows [Diátaxis](https://diataxis.fr/): each document is one of a tutorial,
+a how-to guide, reference or explanation, and doesn't mix in the others.
+
+- `README.md`: the front page: a short introduction, a tutorial (the quick
+  start) and links to the guides.
+- `docs/user-guide.md`: how-to guides for working with Linewright on GitHub.
+- `docs/running.md`: how-to guides for operating it: setup, configuration and
+  monitoring.
+- `lw --help`: the reference for every command and setting.
