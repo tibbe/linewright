@@ -1534,10 +1534,12 @@ async fn failed_run_write(
 }
 
 /// The run's item, under its heading, or for a run without one, what started
-/// it: "schedule" for `cron_fired` and "workflow run" for
-/// `workflow_run_completed`, or for a run that an earlier release kept, the
-/// names it gave them, `schedule` and `workflow-run.completed`. A run that
-/// an earlier release kept without what started it has no line.
+/// it: "schedule" for `cron_fired`, "workflow run" for
+/// `workflow_run_completed`, "check suite" for `check_suite_completed`,
+/// "commit status" for `commit_status` and "push" for `push`, or for a run
+/// that an earlier release kept, the names it gave them, `schedule` and
+/// `workflow-run.completed`. A run that an earlier release kept without what
+/// started it has no line.
 fn item_line(sources: &Sources, heading: &RunHeading) -> Option<Html> {
     match (heading.item, heading.event.as_deref()) {
         (Some(item), _) => Some(names::titled_item(&sources.work_dir.repo, item)),
@@ -1545,6 +1547,9 @@ fn item_line(sources: &Sources, heading: &RunHeading) -> Option<Html> {
         (None, Some("workflow_run_completed" | "workflow-run.completed")) => {
             Some(html::escape("workflow run"))
         }
+        (None, Some("check_suite_completed")) => Some(html::escape("check suite")),
+        (None, Some("commit_status")) => Some(html::escape("commit status")),
+        (None, Some("push")) => Some(html::escape("push")),
         (None, _) => None,
     }
 }
