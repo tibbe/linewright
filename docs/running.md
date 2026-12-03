@@ -343,8 +343,8 @@ sessions to have, such as in `~/.config/gh`, `~/.netrc`, `~/.aws` or
 
 ## Trials and scores
 
-A trial runs a task again
-([Capturing a task](tuning-a-pipeline.md#capturing-a-task)), in place of GitHub:
+A task is a run kept in a benchmark to try a change against. A trial runs a
+task again, in place of GitHub:
 the task's stage, or the whole pipeline from where its `on` sends the task's
 event until the run ends or comes to a wait. No check runs in a trial, and
 nobody reviews. A scorer then scores what it made against the task's

@@ -78,7 +78,6 @@ Before working in one of these areas, read its guide:
 
 - [Commits](./docs/commits.md)
 - [Pull requests](./docs/pull-requests.md)
-- [Tuning a pipeline](./docs/tuning-a-pipeline.md)
 - [Releasing](./docs/releasing.md)
 - [Deploying Linewright on this repository](./deploy/README.md): its image is
   what Linewright's own sessions run in, so a tool they need goes there
