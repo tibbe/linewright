@@ -1,0 +1,171 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "headRefOid": "855568f6ddc95dc7abbd26cdf0d357ed142d9b82",
+        "isCrossRepository": false,
+        "headRef": {
+          "target": {
+            "oid": "855568f6ddc95dc7abbd26cdf0d357ed142d9b82",
+            "statusCheckRollup": {
+              "contexts": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "MTM"
+                },
+                "nodes": [
+                  {
+                    "__typename": "CheckRun",
+                    "name": "markdown",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "compose",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "css",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "comments",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "spec",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "changes",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "fmt",
+                    "status": "IN_PROGRESS",
+                    "conclusion": null,
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "clippy (ubuntu-26.04)",
+                    "status": "IN_PROGRESS",
+                    "conclusion": null,
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test (ubuntu-26.04)",
+                    "status": "IN_PROGRESS",
+                    "conclusion": null,
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "doc",
+                    "status": "IN_PROGRESS",
+                    "conclusion": null,
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "base-image",
+                    "status": "COMPLETED",
+                    "conclusion": "SKIPPED",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "deploy-images",
+                    "status": "COMPLETED",
+                    "conclusion": "SKIPPED",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "binaries",
+                    "status": "COMPLETED",
+                    "conclusion": "SKIPPED",
+                    "isRequired": false
+                  }
+                ]
+              }
+            },
+            "checkSuites": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "Y3Vyc29yOnYyOpHPAAAAHbwuA7k="
+              },
+              "nodes": [
+                {
+                  "status": "QUEUED",
+                  "conclusion": null,
+                  "workflowRun": null
+                },
+                {
+                  "status": "IN_PROGRESS",
+                  "conclusion": null,
+                  "workflowRun": {
+                    "workflow": {
+                      "name": "CI"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "baseRef": {
+          "refUpdateRule": null,
+          "rules": {
+            "nodes": [
+              {
+                "type": "REQUIRED_STATUS_CHECKS",
+                "parameters": {
+                  "requiredStatusChecks": [
+                    {
+                      "context": "ci"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "PULL_REQUEST",
+                "parameters": {}
+              },
+              {
+                "type": "REQUIRED_LINEAR_HISTORY",
+                "parameters": null
+              },
+              {
+                "type": "NON_FAST_FORWARD",
+                "parameters": null
+              },
+              {
+                "type": "DELETION",
+                "parameters": null
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

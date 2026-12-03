@@ -10,8 +10,8 @@ use tokio::sync::Mutex;
 
 use super::{ATTACHMENTS, WRITES, attachment_link};
 use crate::domain::{
-    CheckFailure, IssueCloseReason, Login, MergeMethod, MergedPull, Number, Pull, Timestamp,
-    UpdateMethod, Windows, label,
+    CheckFailure, ChecksRead, IssueCloseReason, Login, MergeMethod, MergedPull, Number, Pull,
+    Timestamp, UpdateMethod, Windows, label,
 };
 use crate::git::CommitId;
 use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
@@ -267,6 +267,10 @@ impl Store for Journal {
 
     async fn pull_head(&self, number: Number) -> Result<CommitId> {
         self.inner.pull_head(number).await
+    }
+
+    async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
+        self.inner.head_checks(number).await
     }
 
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {

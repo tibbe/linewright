@@ -7,7 +7,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{
-    Assignment, Mergeability, Number, Pull, PullState, Rebaseability, Thread,
+    Assignment, Check, CheckState, Mergeability, Number, Pull, PullState, Rebaseability, Required,
+    Thread,
 };
 use linewright_core::store::changes::{ItemRead, StorePull, ThreadIds};
 use linewright_core::store::{
@@ -38,6 +39,7 @@ contracts![
     a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each,
     a_review_that_approves_linewrights_own_pull_request_is_refused,
     the_failures_of_the_checks_asked_for_hold_their_failed_steps_output,
+    a_failed_check_reads_among_the_checks_on_the_pull_requests_head,
     every_write_to_a_pull_request_moves_when_it_was_last_updated,
 ];
 
@@ -519,6 +521,37 @@ async fn a_resolved_thread_reads_back_resolved(sandbox: Sandbox) -> Result<()> {
         &sandbox.store().pull(pr).await?.updated_at,
         &before,
     )
+}
+
+async fn a_failed_check_reads_among_the_checks_on_the_pull_requests_head(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let opened = opened(&sandbox, "head-checks").await?;
+    let failing = sandbox.unique("failing");
+
+    let head = sandbox.fail_check(&opened, &failing, "Failed.").await?;
+
+    let store = sandbox.store();
+    sandbox
+        .eventually(async || {
+            let read = store.head_checks(opened.pr).await?;
+            equal("the head", read.head.as_str(), head.as_str())?;
+            ensure!(
+                read.checks.contains(&Check {
+                    name: failing.clone(),
+                    state: CheckState::Failed,
+                }),
+                "the checks are {:?}, without `{failing}` failed",
+                read.checks
+            );
+            ensure!(
+                matches!(read.required, Required::Read(_)),
+                "the required checks are {:?}",
+                read.required
+            );
+            Ok(())
+        })
+        .await
 }
 
 async fn the_failures_of_the_checks_asked_for_hold_their_failed_steps_output(

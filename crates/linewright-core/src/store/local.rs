@@ -25,11 +25,11 @@ use super::{
 };
 use crate::clock::Clock;
 use crate::domain::{
-    Assignment, Check, CheckFailure, CheckLog, CheckState, ClosedItem, ClosingPull, Comment, Filed,
-    Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login,
-    MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Openness, Parent, Pull, PullHeld,
-    PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision,
-    ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows,
+    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, ClosedItem, ClosingPull,
+    Comment, Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked,
+    Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Openness, Parent, Pull,
+    PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement, Review,
+    ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows,
     closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
@@ -120,6 +120,8 @@ struct State {
     suites: BTreeMap<u64, SuiteRead>,
     /// Each commit's status, by the commit and its name.
     commit_statuses: BTreeMap<(String, String), StatusRead>,
+    /// The checks that every base branch requires.
+    required_checks: Required,
 }
 
 /// A write of Linewright's that [`LocalStore::pause_after`] can pause a
@@ -278,6 +280,15 @@ pub struct CheckRecord {
     pub log: String,
 }
 
+impl CheckRecord {
+    fn check(&self) -> Check {
+        Check {
+            name: self.name.clone(),
+            state: self.state,
+        }
+    }
+}
+
 /// What a pull request's merge did to the branch it merged into.
 #[derive(Clone, Serialize)]
 struct MergeRecord {
@@ -334,6 +345,9 @@ struct PullRecord {
     refused: Option<String>,
     /// By head commit: a push starts the head's checks afresh.
     checks: BTreeMap<String, Vec<CheckRecord>>,
+    /// By head commit, the names of the workflows whose runs on it are
+    /// unfinished or wait for approval.
+    unfinished: BTreeMap<String, Vec<String>>,
     merge: Option<MergeRecord>,
     files: Vec<String>,
     /// Who closed it without a merge: `None` where the store names no one.
@@ -469,6 +483,7 @@ impl LocalStore {
                 branch_pushes: vec![],
                 suites: BTreeMap::new(),
                 commit_statuses: BTreeMap::new(),
+                required_checks: Required::Read(BTreeSet::new()),
             }),
         })
     }
@@ -1101,6 +1116,25 @@ impl LocalStore {
         Ok(())
     }
 
+    /// Makes `names` the workflows whose runs on the pull request's current
+    /// head are unfinished or wait for approval: none where it is empty.
+    pub async fn set_unfinished_workflows(&self, pr: Number, names: &[&str]) -> Result<()> {
+        let head_ref = self.state().pull(pr)?.head_ref.clone();
+        let head = self.rev(&head_ref).await?;
+        let now = self.now();
+        self.state()
+            .pull_written(pr, now)?
+            .unfinished
+            .insert(head, names.iter().map(ToString::to_string).collect());
+        Ok(())
+    }
+
+    /// Has every base branch require the checks `required`, or makes which
+    /// they are unreadable.
+    pub fn set_required_checks(&self, required: Required) {
+        self.state().required_checks = required;
+    }
+
     pub fn create_label(&self, name: &str) {
         self.state().labels.insert(name.to_string(), None);
     }
@@ -1463,15 +1497,7 @@ impl LocalStore {
         let checks = record
             .checks
             .get(&head_sha)
-            .map(|checks| {
-                checks
-                    .iter()
-                    .map(|c| Check {
-                        name: c.name.clone(),
-                        state: c.state,
-                    })
-                    .collect()
-            })
+            .map(|checks| checks.iter().map(CheckRecord::check).collect())
             .unwrap_or_default();
         let review_decision = record.review_decision();
         Ok(Pull {
@@ -2771,6 +2797,7 @@ impl PullRecord {
             merge_state_pending: false,
             refused: None,
             checks: BTreeMap::new(),
+            unfinished: BTreeMap::new(),
             merge: None,
             files: vec![],
             closed_by: None,
@@ -3006,6 +3033,28 @@ impl Store for LocalStore {
     async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
         let head_ref = self.state().pull(number)?.head_ref.clone();
         Ok(git::CommitId::from(self.rev(&head_ref).await?.as_str()))
+    }
+
+    async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
+        let head = self.pull_head(number).await?;
+        let state = self.state();
+        let record = state.pull(number)?;
+        let checks = record
+            .checks
+            .get(head.as_str())
+            .map(|checks| checks.iter().map(CheckRecord::check).collect())
+            .unwrap_or_default();
+        let unfinished = record
+            .unfinished
+            .get(head.as_str())
+            .cloned()
+            .unwrap_or_default();
+        Ok(ChecksRead {
+            head,
+            checks,
+            required: state.required_checks.clone(),
+            unfinished,
+        })
     }
 
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {

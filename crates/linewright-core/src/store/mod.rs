@@ -21,8 +21,9 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    CheckFailure, Issue, IssueCloseReason, IssueClosing, Item, Login, Marking, MergeMethod,
-    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
+    CheckFailure, ChecksRead, Issue, IssueCloseReason, IssueClosing, Item, Login, Marking,
+    MergeMethod, MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows,
+    label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
@@ -667,6 +668,10 @@ pub trait Store: Send + Sync {
     /// branch has moved as soon as the push has returned, unlike the
     /// [`Pull::head_sha`] that [`Store::pull`] gives, which can lag it.
     async fn pull_head(&self, number: Number) -> Result<CommitId>;
+    /// What the store shows of the checks on the head of the pull request
+    /// #`number` now: the checks, those that its base branch requires and
+    /// the runs of its CI that have not finished.
+    async fn head_checks(&self, number: Number) -> Result<ChecksRead>;
     /// The issue or pull request #`number`, open or not, whoever opened it:
     /// `None` when the store has neither.
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>>;
