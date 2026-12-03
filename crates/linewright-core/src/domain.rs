@@ -887,6 +887,22 @@ impl Issue {
     }
 }
 
+/// Whether an item is open, or when it closed, as the store gives it: an
+/// issue's close, and a pull request's merge, else its close. Two reads of
+/// one close give the same time; a reopened item closed again gives the
+/// later close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Openness {
+    Open,
+    Closed { at: Timestamp },
+}
+
+impl Openness {
+    pub fn is_open(self) -> bool {
+        self == Openness::Open
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum PullState {

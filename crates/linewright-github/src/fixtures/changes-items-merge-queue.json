@@ -11,6 +11,7 @@
         "body": "# Objective\n\nUpdates the requirements on [zbus](https://github.com/z-galaxy/zbus) to permit the latest version.\n- [Release notes](https://github.com/z-galaxy/zbus/releases)\n- [Changelog](https://github.com/z-galaxy/zbus/blob/main/release-plz.toml)\n- [Commits](https://github.com/z-galaxy/zbus/compare/zbus-5.13.0...zbus-5.13.2)\n\nCloses #26436\n\n## Solution\n\n- Updated `zbus` version to latest.\n- Updated code based on the [migration guide](https://z-galaxy.github.io/zbus/upgrading-to-6.html).\n- Set `zbus` `default-features` to \"false\" and use only the \"proxy\" feature for the default client side API.\n\n## Testing\n\n- Ran cargo checks and doc checks locally. Unfortunately I can't manually test the feature myself right now.",
         "createdAt": "2026-11-29T06:09:44Z",
         "updatedAt": "2026-12-01T23:17:07Z",
+        "closedAt": "2026-12-01T23:17:07Z",
         "headRefName": "mnmaita/dependabot/cargo/zbus-6.2",
         "baseRefName": "main",
         "mergedAt": "2026-12-01T23:17:07Z",
