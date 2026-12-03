@@ -1781,15 +1781,68 @@ mod tests {
         );
     }
 
+    /// The depth of the longest chain of answers a fake GitHub sent, each
+    /// request chained after every answer sent before it arrived. It reads no
+    /// clock.
+    #[derive(Default)]
+    struct Chained(Mutex<Depths>);
+
+    #[derive(Default)]
+    struct Depths {
+        deepest_answer: usize,
+        deepest_request: usize,
+    }
+
+    /// A request that reached the fake, at its depth in the chain, until it
+    /// is answered.
+    #[must_use]
+    struct Arrival<'a> {
+        chained: &'a Chained,
+        depth: usize,
+    }
+
+    impl Chained {
+        /// A request reached the fake: one deeper than the deepest answer sent.
+        fn arrived(&self) -> Arrival<'_> {
+            let mut depths = self.0.lock().unwrap();
+            let depth = depths.deepest_answer + 1;
+            depths.deepest_request = depths.deepest_request.max(depth);
+            Arrival {
+                chained: self,
+                depth,
+            }
+        }
+
+        /// The deepest request that reached the fake.
+        fn longest(&self) -> usize {
+            self.0.lock().unwrap().deepest_request
+        }
+    }
+
+    impl Arrival<'_> {
+        /// The request's answer is sent.
+        fn answered(self) {
+            let mut depths = self.chained.0.lock().unwrap();
+            depths.deepest_answer = depths.deepest_answer.max(self.depth);
+        }
+    }
+
     /// A fake GitHub of tibbe/linewright that answers every request after
-    /// `delay`, with the recorded payloads: `changed` items updated, on one
+    /// `delay`, recording in the [`Chained`] it gives how deep its answers
+    /// were chained, with the recorded payloads: `changed` items updated, on one
     /// page, each odd one as the issue #1812 and each even one as the pull
     /// request #1804, from SebTardif/cli's fork and branch of cli/cli #13340,
     /// opened when it was and updated on 2026-12-02, under its own number; the fork's activity as cli/cli #13340's; no
     /// comment, workflow run or open pull request of tibbe-bot's; cli/cli's
     /// activity as the repository's, one comparison for every push, and two
     /// commits' check suites for every read of them.
-    async fn slow_github(delay: std::time::Duration, changed: u64) -> GitHub {
+    ///
+    /// `delay` is the margin against a false link in the chain: a request
+    /// sent alongside others counts one deeper if it reaches the fake over
+    /// one `delay` after them.
+    async fn slow_github(delay: std::time::Duration, changed: u64) -> (GitHub, Arc<Chained>) {
+        let chained = Arc::<Chained>::default();
+        let answering = chained.clone();
         let listed: Vec<Value> =
             serde_json::from_str(include_str!("fixtures/changes-rest-issues-since.json")).unwrap();
         let listed: Vec<Value> = (1..=changed)
@@ -1812,7 +1865,9 @@ mod tests {
             let listed = listed.clone();
             let issue = issue.clone();
             let pull = pull.clone();
+            let answering = answering.clone();
             async move {
+                let arrival = answering.arrived();
                 tokio::time::sleep(delay).await;
                 let request: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                 let query = request["query"].as_str().unwrap_or_default();
@@ -1858,13 +1913,14 @@ mod tests {
                     }
                     other => panic!("asked for {other}"),
                 };
+                arrival.answered();
                 (axum::http::StatusCode::OK, answer)
             }
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await });
-        GitHub {
+        let github = GitHub {
             http: reqwest::Client::new(),
             api: format!("http://{address}"),
             token: "token".into(),
@@ -1877,16 +1933,15 @@ mod tests {
             sending: Arc::default(),
             timer: Arc::new(crate::timer::Tokio),
             runs_listed: Arc::default(),
-        }
+        };
+        (github, chained)
     }
 
     #[test_log::test(tokio::test)]
     async fn a_poll_of_100_changed_items_and_branches_reads_within_ten_answers_one_after_another() {
-        let answer = std::time::Duration::from_millis(200);
-        let github = slow_github(answer, 100).await;
+        let (github, chained) = slow_github(std::time::Duration::from_millis(200), 100).await;
         let watched_commits = (0..100).map(|n| format!("{n:040x}")).collect();
 
-        let started = std::time::Instant::now();
         let changes = github
             .read_changes(
                 Some(Cursor(at("2026-12-01T19:36:45Z"))),
@@ -1897,7 +1952,6 @@ mod tests {
             )
             .await
             .unwrap();
-        let took = started.elapsed();
 
         assert_eq!(changes.items.len(), 100);
         assert_eq!(changes.pushes.len(), 3);
@@ -1910,10 +1964,11 @@ mod tests {
             })
             .count();
         assert_eq!(pushed_forks, 50, "each fork's activity is read");
+        let longest = chained.longest();
         assert!(
-            took < answer * 10,
-            "{took:?}: answers that each take a tenth of the 10 s bound are read one after \
-             another ten times or more"
+            longest < 10,
+            "{longest} answers read one after another: at 1 s each, the poll would exceed the \
+             10 s bound"
         );
     }
 
