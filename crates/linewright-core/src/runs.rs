@@ -1537,8 +1537,8 @@ impl Recorded {
         }
     }
 
-    /// Whether it held `item`: its item, or its pull request.
-    pub fn held(&self, item: Number) -> bool {
+    /// Whether it is, or was, on `item`: its item, or its pull request.
+    pub fn on(&self, item: Number) -> bool {
         self.item == Some(item) || self.pull == Some(item)
     }
 
@@ -1567,7 +1567,7 @@ impl Recorded {
         ) && self.goes_on_from()
             && !all
                 .iter()
-                .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.held(n)))
+                .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.on(n)))
     }
 
     /// Whether it went through `stage`.

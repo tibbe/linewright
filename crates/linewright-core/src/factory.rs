@@ -215,7 +215,7 @@ struct Pipelines {
     /// The working runs that a restart left in flight, until their drives
     /// start.
     restarts: Vec<run::Begun>,
-    /// Each item that a run in flight holds and that the store has shown
+    /// Each item that a run in flight is on and that the store has shown
     /// Linewright assigned to since the run took it, with the run.
     assigned: BTreeSet<(RunId, Number)>,
     /// The waiting runs, each with what it goes on from.
@@ -1527,7 +1527,7 @@ impl Pipelines {
                 }
                 Ok(Waited::Failed(reason)) => {
                     if let Err(error) =
-                        run::fail(&self.shell, run.id, run.item, run.held(), &reason, None).await
+                        run::fail(&self.shell, run.id, run.item, run.on(), &reason, None).await
                     {
                         warn!(run = %run.id, error = format!("{error:#}"), "failing a run past its wait's deadline");
                         continue;
@@ -1902,7 +1902,7 @@ impl Pipelines {
     }
 
     /// Cancels each run that a person stopped, as `items`, read now, show
-    /// what the runs in flight hold: a working run once the actions in
+    /// what the runs in flight are on: a working run once the actions in
     /// progress are done, any other at once.
     async fn cancel_stopped(
         &mut self,
@@ -1924,31 +1924,27 @@ impl Pipelines {
         let mut read = BTreeMap::new();
         for item in items {
             let number = item.number();
-            let Some(run) = runs
-                .iter()
-                .find(|run| run.held().any(|held| held == number))
-            else {
-                continue;
-            };
             let assigned = item.assignees().contains(linewright);
-            let was_assigned = self.assigned.contains(&(run.id, number));
-            if assigned {
-                self.assigned.insert((run.id, number));
+            for run in runs.iter().filter(|run| run.on().any(|on| on == number)) {
+                let was_assigned = self.assigned.contains(&(run.id, number));
+                if assigned {
+                    self.assigned.insert((run.id, number));
+                }
+                let closing = records.get(&run.id).map_or(Closing::Open, |recorded| {
+                    recorded.closing(number, item.openness())
+                });
+                let closed_by_the_run =
+                    closing == Closing::SinceStart && self.closed_by(run.id, number).await?;
+                read.insert(
+                    (run.id, number),
+                    HeldRead {
+                        closing,
+                        closed_by_the_run,
+                        assigned,
+                        was_assigned,
+                    },
+                );
             }
-            let closing = records.get(&run.id).map_or(Closing::Open, |recorded| {
-                recorded.closing(number, item.openness())
-            });
-            let closed_by_the_run =
-                closing == Closing::SinceStart && self.closed_by(run.id, number).await?;
-            read.insert(
-                number,
-                HeldRead {
-                    closing,
-                    closed_by_the_run,
-                    assigned,
-                    was_assigned,
-                },
-            );
         }
         for id in engine::stopped(&runs, &read) {
             if let Some(stopping) = self.stopping.get(&id) {
@@ -1995,7 +1991,7 @@ impl Pipelines {
             .and_then(|recorded| recorded.clone);
         self.runs.cancel(id, now).await?;
         self.forget(id);
-        run::let_go(self.shell.sessions.store.as_ref(), id, run.held()).await;
+        run::let_go(self.shell.sessions.store.as_ref(), id, run.on()).await;
         if let Some(name) = clone {
             match Workspace::reopen(&self.shell.sessions, &name).await {
                 Ok(reopened) => drop(reopened),

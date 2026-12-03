@@ -57,10 +57,16 @@ pub struct RunState {
 }
 
 impl RunState {
-    /// What the run holds: its item and its pull request, each once.
-    pub fn held(&self) -> impl Iterator<Item = Number> + use<> {
+    /// What the run is on: its item and its pull request, each once.
+    pub fn on(&self) -> impl Iterator<Item = Number> + use<> {
         let pull = self.pull.filter(|pull| Some(*pull) != self.item);
         self.item.into_iter().chain(pull)
+    }
+
+    /// What the run holds, so that no other run works on it: all that it
+    /// is [`on`](Self::on), at a wait too, and as a queued resume.
+    pub fn holds(&self) -> impl Iterator<Item = Number> + use<> {
+        self.on()
     }
 
     /// Whether the run is in flight at a wait.

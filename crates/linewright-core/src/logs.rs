@@ -91,7 +91,7 @@ pub fn pick(recorded: &[Recorded], which: &Which) -> Result<Recorded, NoSuchRun>
                 .cloned()
                 .ok_or(NoSuchRun::NoRun(*id))?;
             match item {
-                Some(item) if !run.held(*item) => Err(NoSuchRun::NotOf {
+                Some(item) if !run.on(*item) => Err(NoSuchRun::NotOf {
                     run: run.id,
                     item: *item,
                 }),
@@ -101,7 +101,7 @@ pub fn pick(recorded: &[Recorded], which: &Which) -> Result<Recorded, NoSuchRun>
         Which::Item(number) => {
             let mut runs: Vec<Recorded> = recorded
                 .iter()
-                .filter(|run| run.held(*number))
+                .filter(|run| run.on(*number))
                 .cloned()
                 .collect();
             runs.sort_by_key(|run| (run.started_at, run.id));

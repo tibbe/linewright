@@ -31,8 +31,20 @@ fn closed() -> HeldRead {
     }
 }
 
-fn read(items: &[(u64, HeldRead)]) -> BTreeMap<Number, HeldRead> {
-    items.iter().map(|(n, read)| (Number(*n), *read)).collect()
+/// What the store shows run 1 of each item of `items`.
+fn read(items: &[(u64, HeldRead)]) -> BTreeMap<(RunId, Number), HeldRead> {
+    reads(&[1], items)
+}
+
+/// What the store shows each run of `runs` of each item of `items`.
+fn reads(runs: &[u64], items: &[(u64, HeldRead)]) -> BTreeMap<(RunId, Number), HeldRead> {
+    runs.iter()
+        .flat_map(|&run| {
+            items
+                .iter()
+                .map(move |(n, read)| ((id(run), Number(*n)), *read))
+        })
+        .collect()
 }
 
 #[test_log::test]
@@ -109,7 +121,29 @@ fn a_failed_run_is_stopped_by_no_one_and_a_waiting_one_is() {
         },
         ..on_7_with_8(2)
     };
-    let closed = read(&[(7, closed())]);
+    let closed = reads(&[1, 2], &[(7, closed())]);
 
     assert_eq!(stopped(&[failed, waiting], &closed), [id(2)]);
+}
+
+#[test_log::test]
+fn of_two_runs_on_an_item_only_the_one_that_started_before_it_closed_is_stopped() {
+    let waiting = RunState {
+        at: At::Waiting {
+            position: position("ci", 1),
+            deadline: at(18, 0),
+        },
+        ..on_7_with_8(1)
+    };
+    let closed_before_it = HeldRead {
+        closing: Closing::BeforeStart,
+        ..open()
+    };
+    let read = BTreeMap::from([
+        ((id(1), Number(7)), closed()),
+        ((id(2), Number(7)), closed_before_it),
+    ]);
+
+    assert_eq!(stopped(&[waiting, on_7_with_8(2)], &read), [id(1)]);
+    assert_eq!(stopped(&[on_7_with_8(2)], &read), []);
 }

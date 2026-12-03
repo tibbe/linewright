@@ -600,7 +600,7 @@ impl Run<'_> {
                 Advance::Done => {
                     self.shell.runs.done(self.id(), self.now()).await?;
                     self.clone = None;
-                    let_go(self.store(), self.id(), self.state.held()).await;
+                    let_go(self.store(), self.id(), self.state.on()).await;
                     info!(run = %self.id(), "the run is done");
                     return Ok(Driven::Done);
                 }
@@ -640,7 +640,7 @@ impl Run<'_> {
     async fn cancelled(&mut self) -> Result<Driven> {
         self.shell.runs.cancel(self.id(), self.now()).await?;
         self.clone = None;
-        let_go(self.store(), self.id(), self.state.held()).await;
+        let_go(self.store(), self.id(), self.state.on()).await;
         info!(run = %self.id(), "the run is cancelled");
         Ok(Driven::Cancelled)
     }
@@ -751,7 +751,7 @@ impl Run<'_> {
             self.shell,
             self.id(),
             self.state.item,
-            self.state.held(),
+            self.state.on(),
             reason,
             tail,
         )
@@ -1677,7 +1677,7 @@ pub(crate) async fn record_input(
     }
     let recorded = async {
         let wanted = input::Wanted {
-            items: state.held().collect(),
+            items: state.on().collect(),
             branches: std::iter::once(shell.repo.default_branch.clone())
                 .chain(branch.map(str::to_owned))
                 .collect(),

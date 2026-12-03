@@ -151,7 +151,7 @@ struct Counted {
     id: Holder,
     entry: NonZeroU32,
     item: Option<Number>,
-    pull: Option<Number>,
+    holds: Vec<Number>,
     standing: Standing,
 }
 
@@ -173,13 +173,13 @@ impl Counted {
             id: Holder::Run(run.id),
             entry: run.entry,
             item: run.item,
-            pull: run.pull,
+            holds: run.holds().collect(),
             standing,
         }
     }
 
     fn holds(&self, item: Number) -> bool {
-        self.item == Some(item) || self.pull == Some(item)
+        self.holds.contains(&item)
     }
 
     fn working(&self) -> bool {
@@ -193,7 +193,7 @@ impl Counted {
 pub fn holder(runs: &[RunState], run: RunId, held: &[Number]) -> Option<(RunId, Number)> {
     runs.iter()
         .filter(|other| other.id != run)
-        .find_map(|other| Some((other.id, other.held().find(|n| held.contains(n))?)))
+        .find_map(|other| Some((other.id, other.holds().find(|n| held.contains(n))?)))
 }
 
 /// What happens to the runs and events of `input`.
@@ -318,7 +318,7 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             id: Holder::Started(out.start.len()),
             entry,
             item: number,
-            pull,
+            holds: number.into_iter().collect(),
             standing: Standing::Working,
         });
         out.start.push(Start {

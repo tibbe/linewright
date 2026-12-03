@@ -177,7 +177,7 @@ impl ItemRuns {
     fn of(recorded: &[Recorded], item: Number, now: Timestamp) -> ItemRuns {
         let mut past: Vec<&Recorded> = recorded
             .iter()
-            .filter(|run| run.held(item) && !run.outcome().in_flight())
+            .filter(|run| run.on(item) && !run.outcome().in_flight())
             .collect();
         runs::newest_first(&mut past);
         let past_runs_left_out = past.len().saturating_sub(PAST_RUNS_SHOWN);
@@ -230,10 +230,10 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
         | StatusFact::LeftAlone { no_required_label } => left_alone(*no_required_label),
     };
     let numbers = |items: &[Related]| items.iter().map(Related::number).collect();
-    let held = |run: &&Recorded| run.held(number);
+    let on = |run: &&Recorded| run.on(number);
     let run_in_flight = recorded
         .iter()
-        .filter(held)
+        .filter(on)
         .find(|run| run.outcome().in_flight());
     Explanation {
         number,
@@ -258,7 +258,7 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
         run_in_flight: run_in_flight.map(|run| run.clone().listed(now, false)),
         failed_run: recorded
             .iter()
-            .filter(held)
+            .filter(on)
             .filter(|run| run.resumable(recorded))
             .max_by_key(|run| (run.started_at, run.id))
             .map(|run| run.id),
