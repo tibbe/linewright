@@ -16,7 +16,7 @@ use linewright_core::benchmarks::{
 };
 use linewright_core::cost::Usd;
 use linewright_core::database::Database;
-use linewright_core::domain::{Login, MergeMethods, Number, Timestamp, label};
+use linewright_core::domain::{Login, MergeMethods, Number, Openness, Timestamp, label};
 use linewright_core::fake_claude::scenario::{Scenario, Step};
 use linewright_core::input::{self, Wanted};
 use linewright_core::name::Name;
@@ -343,6 +343,97 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
         runs.done(id, at(end)?).await?;
     }
     store.close_issue_as_completed(SHORTEN)
+}
+
+/// Merges two spec changes by the maintainer, and records in the database of
+/// `work_dir` a run on each that started once it had merged: one working at
+/// `sketch`, which stays in flight, and one that failed there.
+///
+/// # Errors
+///
+/// When the store or the database cannot be written.
+pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
+    use linewright_core::runs::{AtStart, Begin, Position, StartedBy, StartedItem};
+    use linewright_core::store::Store;
+    let runs = Runs::new(Database::open(work_dir).await?);
+    let files = runs
+        .keep_files(&BTreeMap::from([(
+            ".linewright/pipeline.yaml".to_string(),
+            PIPELINE.to_string(),
+        )]))
+        .await?;
+    for (title, path, failed) in [
+        (
+            "Name the board's columns in the spec",
+            "docs/columns.md",
+            false,
+        ),
+        ("Say how the board shows a phone", "docs/phone.md", true),
+    ] {
+        let pull = store
+            .merge_change(MAINTAINER, title, "", &[(path, "# Spec\n")])
+            .await?;
+        let read = store
+            .item(pull)
+            .await?
+            .with_context(|| format!("the store holds no #{pull}"))?;
+        let openness = read.openness();
+        let Openness::Closed { at } = openness else {
+            anyhow::bail!("#{pull} is open once merged");
+        };
+        let id = runs
+            .begin(&Begin {
+                started_by: StartedBy {
+                    event: json!({"event": "pull_request_merged", "actor": MAINTAINER}),
+                    entry: NonZeroU32::MIN,
+                },
+                item: Some(StartedItem {
+                    number: pull,
+                    at_start: AtStart::of(openness),
+                }),
+                pull: None,
+                branch: None,
+                files,
+                at,
+            })
+            .await?;
+        runs.at(
+            id,
+            &Position {
+                stage: "sketch".into(),
+                round: NonZeroU32::MIN,
+                waiting: false,
+            },
+            at,
+        )
+        .await?;
+        if failed {
+            runs.fail(id, &"it timed out after 30m", at).await?;
+        } else {
+            forget_what_started(work_dir, id).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Has the record in `work_dir` keep nothing of the event that started run
+/// `id`. Linewright cannot take such a run up again, so it stays in flight
+/// while `serve-fake` runs.
+///
+/// # Errors
+///
+/// When the database cannot be written.
+async fn forget_what_started(work_dir: &Path, id: RunId) -> Result<()> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::query("UPDATE runs SET event = NULL, entry = NULL WHERE id = ?")
+        .bind(i64::try_from(id.get())?)
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+    Ok(())
 }
 
 /// The design run of [`TASKS_ISSUE`] that an earlier release kept, which
