@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use serde_json::Value;
+
 use crate::attachments::{BadReference, Refusal};
 use crate::domain;
 use crate::results::{Mismatch, ParseError};
@@ -30,6 +32,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("parts/pushed-over.md", PUSHED_OVER),
     ("parts/pushed-secret-found.md", PUSHED_SECRET_FOUND),
     ("parts/pushed-secret.md", PUSHED_SECRET),
+    ("parts/result.md", RESULT),
     ("parts/too-many-outputs.md", TOO_MANY_OUTPUTS),
     ("parts/trial-output.md", TRIAL_OUTPUT),
     ("parts/unknown-dependency.md", UNKNOWN_DEPENDENCY),
@@ -62,6 +65,7 @@ const NO_TYPES: &str = include_str!("../prompts/parts/no-types.md");
 const PUSHED_OVER: &str = include_str!("../prompts/parts/pushed-over.md");
 const PUSHED_SECRET: &str = include_str!("../prompts/parts/pushed-secret.md");
 const PUSHED_SECRET_FOUND: &str = include_str!("../prompts/parts/pushed-secret-found.md");
+const RESULT: &str = include_str!("../prompts/parts/result.md");
 const TOO_MANY_OUTPUTS: &str = include_str!("../prompts/parts/too-many-outputs.md");
 const UNKNOWN_DEPENDENCY: &str = include_str!("../prompts/parts/unknown-dependency.md");
 const UNKNOWN_ID: &str = include_str!("../prompts/parts/unknown-id.md");
@@ -182,6 +186,14 @@ pub fn stage(text: &str, facts: &Facts, item: &ItemJson, event: &EventJson) -> S
             ("event", &json::render(event)),
         ],
     )
+}
+
+/// `prompts/parts/result.md`, with `schema`, the result schema that the
+/// result is checked against, as JSON with an indent of two spaces and its
+/// `$ref`s as they are.
+pub fn result(schema: &Value) -> String {
+    let schema = serde_json::to_string_pretty(schema).expect("a JSON value has only string keys");
+    fill(RESULT, &[("schema", &schema)])
 }
 
 /// `prompts/follow-ups/result-error.md`, with each of `reasons` that the
@@ -391,6 +403,52 @@ mod tests {
         assert_eq!(
             parse_reasons(&ParseError::NoResult),
             ["it is not a JSON object alone"]
+        );
+    }
+
+    #[test_log::test]
+    fn the_result_part_gives_the_schema_inside_its_json_fence_with_its_refs_as_they_are() {
+        let schema = serde_json::json!({
+            "definitions": {
+                "linewright:node": {
+                    "type": "object",
+                    "properties": {"next": {"$ref": "#/definitions/linewright:node"}}
+                }
+            },
+            "properties": {"outputs": {"$ref": "#/definitions/linewright:node"}},
+            "type": "object"
+        });
+
+        assert_eq!(
+            result(&schema),
+            r##"End the stage with your result. Your last message is the result: one JSON
+object that matches this JSON Schema, and nothing else. Put no text and no code
+fence around it.
+
+If you start work in the background, the stage does not end until that work
+ends. You then continue, and your last message after that is the result.
+
+```json
+{
+  "definitions": {
+    "linewright:node": {
+      "properties": {
+        "next": {
+          "$ref": "#/definitions/linewright:node"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "outputs": {
+      "$ref": "#/definitions/linewright:node"
+    }
+  },
+  "type": "object"
+}
+```
+"##
         );
     }
 }
