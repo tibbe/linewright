@@ -13,7 +13,7 @@ mod wait;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-pub use advance::{Advance, Happened, Kept, Mismatch, Waited, advance, at_restart, waited};
+pub use advance::{Advance, Happened, Kept, Mismatch, Stood, Waited, advance, at_restart, waited};
 pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
     Waits, Why, dispatch, first_entry, holder,
@@ -24,6 +24,7 @@ pub use stop::{HeldRead, stopped};
 pub use wait::{PullObserved, wait_outcome};
 
 use crate::domain::{Number, Timestamp};
+use crate::git::CommitId;
 use crate::pipeline::{Outcome, StageName};
 use crate::runs::RunId;
 use crate::store::events::EventFacts;
@@ -91,10 +92,12 @@ pub enum At {
     Acting(After),
     /// At an agent stage.
     Working(Position),
-    /// At a wait, which fails at `deadline`.
+    /// At a wait, which fails at `deadline`, about `commit`: the head of the
+    /// run's pull request when the run came to the wait.
     Waiting {
         position: Position,
         deadline: Timestamp,
+        commit: CommitId,
     },
 }
 

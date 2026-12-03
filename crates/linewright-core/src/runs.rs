@@ -465,12 +465,40 @@ pub struct Begin {
 
 /// Where a run in flight is: the stage, its round, and whether it waits
 /// there or works.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     pub stage: String,
     /// From 1; 1 outside a loop.
     pub round: NonZeroU32,
-    pub waiting: bool,
+    pub standing: Standing,
+}
+
+/// Whether a run works at a stage, or waits there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Working,
+    /// At a wait about this commit, the head of the run's pull request when
+    /// it came there.
+    Waiting(CommitId),
+}
+
+/// Where a run in flight is, as the record keeps it: as a [`Position`], but
+/// a wait that an earlier release recorded has no commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptPosition {
+    pub stage: String,
+    /// From 1; 1 outside a loop.
+    pub round: NonZeroU32,
+    pub standing: KeptStanding,
+}
+
+/// Whether a run works at a stage, or waits there, as the record keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptStanding {
+    Working,
+    /// At a wait about this commit; `None` for a wait that an earlier
+    /// release recorded.
+    Waiting(Option<CommitId>),
 }
 
 /// A run that came to a wait: the visit of the wait, and the runs that
@@ -658,7 +686,7 @@ pub struct InFlight {
     pub files: Option<FilesId>,
     /// Its stage, the time it came to it, and the stage's visit; `None`
     /// before its first.
-    pub at: Option<(Visit, Position, Timestamp)>,
+    pub at: Option<(Visit, KeptPosition, Timestamp)>,
     /// The outcome of its stage, once the stage has ended: its outputs are
     /// made.
     pub stage_outcome: Option<String>,
@@ -676,6 +704,8 @@ pub struct InFlight {
 /// What the record keeps of a run in flight beside its row and its stages.
 struct Beside {
     result: Option<serde_json::Value>,
+    /// The commit of its last stage, where that is a wait.
+    wait_commit: Option<CommitId>,
     clone: Option<String>,
     taken: Option<CommitId>,
 }
@@ -694,10 +724,14 @@ impl InFlight {
         let at = match (run.stages.last(), Visit::new(visits)) {
             (Some(last), Some(visit)) => Some((
                 visit,
-                Position {
+                KeptPosition {
                     stage: last.stage.clone(),
                     round: last.round,
-                    waiting: last.wait,
+                    standing: if last.wait {
+                        KeptStanding::Waiting(beside.wait_commit)
+                    } else {
+                        KeptStanding::Working
+                    },
                 },
                 last.started_at,
             )),
@@ -1128,9 +1162,16 @@ impl Runs {
         let position = Position {
             stage: stage.to_owned(),
             round,
-            waiting: false,
+            standing: Standing::Working,
         };
         rows::at(self.db.pool(), run, &position, at).await
+    }
+
+    /// Records `commit` as what the wait of `visit` of run `run` is about,
+    /// where an earlier release recorded the wait without one; a wait that
+    /// has its commit keeps it.
+    pub async fn pin_wait(&self, run: RunId, visit: Visit, commit: &CommitId) -> Result<()> {
+        rows::pin_wait(self.db.pool(), run, visit, commit).await
     }
 
     /// Records that the stage of `visit` ended at `at` with `outcome`, the
@@ -1154,8 +1195,8 @@ impl Runs {
         rows::stage_cost(self.db.pool(), run, visit, cost).await
     }
 
-    /// Records that run `run` came to the wait `stage`, in `round`, at
-    /// `at`, and, in the same transaction, that every other run waiting on
+    /// Records that run `run` came to the wait `stage`, in `round`, about
+    /// `commit`, at `at`, and, in the same transaction, that every other run waiting on
     /// its pull request was cancelled at `at`.
     ///
     /// # Errors
@@ -1166,12 +1207,13 @@ impl Runs {
         run: RunId,
         stage: &str,
         round: NonZeroU32,
+        commit: &CommitId,
         at: Timestamp,
     ) -> Result<CameToWait> {
         let position = Position {
             stage: stage.to_owned(),
             round,
-            waiting: true,
+            standing: Standing::Waiting(commit.clone()),
         };
         rows::come_to_wait(self.db.pool(), run, &position, at).await
     }
@@ -2001,6 +2043,11 @@ mod tests {
         NonZeroU32::new(n).unwrap()
     }
 
+    /// The commit that a wait in these tests is about.
+    fn wait_commit() -> CommitId {
+        CommitId::from("31859654f564891332c6299a483b8e11c0be1484")
+    }
+
     fn figures() -> Figures {
         Figures(BTreeMap::from([(
             "claude-opus-5-5".to_owned(),
@@ -2170,7 +2217,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
-        runs.come_to_wait(run, "checks", round(1), time)
+        runs.come_to_wait(run, "checks", round(1), &wait_commit(), time)
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
@@ -2533,7 +2580,13 @@ mod tests {
         .await
         .unwrap();
         let checks = runs
-            .come_to_wait(run, "checks", round(2), at("2026-10-14T12:20:00Z"))
+            .come_to_wait(
+                run,
+                "checks",
+                round(2),
+                &wait_commit(),
+                at("2026-10-14T12:20:00Z"),
+            )
             .await
             .unwrap()
             .visit;
@@ -2700,10 +2753,10 @@ mod tests {
                 files: Some(kept),
                 at: Some((
                     checks,
-                    Position {
+                    KeptPosition {
                         stage: "checks".to_owned(),
                         round: round(2),
-                        waiting: true,
+                        standing: KeptStanding::Waiting(Some(wait_commit())),
                     },
                     at("2026-10-14T12:20:00Z")
                 )),
@@ -2741,9 +2794,15 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        runs.come_to_wait(run, "checks", round(1), at("2026-10-14T12:01:00Z"))
-            .await
-            .unwrap();
+        runs.come_to_wait(
+            run,
+            "checks",
+            round(1),
+            &wait_commit(),
+            at("2026-10-14T12:01:00Z"),
+        )
+        .await
+        .unwrap();
         runs.fail(
             run,
             &"the checks did not finish within 6h: no check has appeared",
@@ -2819,7 +2878,13 @@ mod tests {
         runs.hold_pull(elsewhere, Number(10)).await.unwrap();
         for run in [earlier, elsewhere] {
             let came = runs
-                .come_to_wait(run, "checks", NonZeroU32::MIN, at("2026-10-14T12:01:00Z"))
+                .come_to_wait(
+                    run,
+                    "checks",
+                    NonZeroU32::MIN,
+                    &wait_commit(),
+                    at("2026-10-14T12:01:00Z"),
+                )
                 .await
                 .unwrap();
             assert_eq!(came.cancelled, [], "no other run waits on its pull request");
@@ -2828,7 +2893,13 @@ mod tests {
         runs.hold_pull(later, Number(8)).await.unwrap();
 
         let came = runs
-            .come_to_wait(later, "ready", NonZeroU32::MIN, at("2026-10-14T13:00:00Z"))
+            .come_to_wait(
+                later,
+                "ready",
+                NonZeroU32::MIN,
+                &wait_commit(),
+                at("2026-10-14T13:00:00Z"),
+            )
             .await
             .unwrap();
 
@@ -2856,6 +2927,7 @@ mod tests {
             failed,
             "checks",
             NonZeroU32::MIN,
+            &wait_commit(),
             at("2026-10-14T12:01:00Z"),
         )
         .await
@@ -2869,6 +2941,7 @@ mod tests {
             waiting,
             "ready",
             NonZeroU32::MIN,
+            &wait_commit(),
             at("2026-10-14T19:01:00Z"),
         )
         .await
@@ -2912,6 +2985,7 @@ mod tests {
             waiting[0],
             "checks",
             NonZeroU32::MIN,
+            &wait_commit(),
             at("2026-10-14T12:01:00Z"),
         )
         .await

@@ -912,7 +912,10 @@ A skipped output has not failed.
 ## Waits
 
 What a wait can wait for, under `stages.<stage_id>.wait`. A wait is for the
-run's pull request.
+run's pull request, and about its head commit when the run comes to the wait:
+it ends only while that commit is the head. A wait whose commit is no longer
+the head, as after someone else's push, fails at its deadline with "the head of
+the pull request is not COMMIT".
 
 | `wait` | Waits for | Its outcomes |
 | --- | --- | --- |

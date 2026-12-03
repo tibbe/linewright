@@ -65,6 +65,24 @@ fn a_wait_for_checks_past_its_deadline_names_the_checks_still_running() {
 }
 
 #[test_log::test]
+fn a_wait_past_its_deadline_whose_pull_requests_head_moved_names_its_commit_first() {
+    reads(
+        &FailReason::ChecksDeadline {
+            deadline: Duration::from_hours(6),
+            lack: ChecksLack::HeadMoved(commit()),
+        },
+        "the checks did not finish within 6h: the head of the pull request is not `31859654f564891332c6299a483b8e11c0be1484`",
+    );
+    reads(
+        &FailReason::MergeDeadline {
+            deadline: Duration::from_hours(24),
+            lack: MergeLack::HeadMoved(commit()),
+        },
+        "the merge was not allowed within 1d: the head of the pull request is not `31859654f564891332c6299a483b8e11c0be1484`",
+    );
+}
+
+#[test_log::test]
 fn a_wait_for_merge_allowed_past_its_deadline_says_what_the_store_requires() {
     let deadline = Duration::from_hours(24);
     reads(

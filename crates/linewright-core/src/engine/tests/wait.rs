@@ -10,6 +10,7 @@ const CI_GRACE: Duration = Duration::from_secs(120);
 /// A pull request last pushed at 12:00, with `checks`.
 fn pull(checks: &[CheckState], mergeability: Mergeability) -> PullObserved {
     PullObserved {
+        head: commit(),
         checks: checks
             .iter()
             .enumerate()
@@ -26,6 +27,7 @@ fn pull(checks: &[CheckState], mergeability: Mergeability) -> PullObserved {
 fn checks(states: &[CheckState], now: Timestamp) -> Option<String> {
     wait_outcome(
         WaitFor::Checks,
+        &commit(),
         &pull(states, Mergeability::Unknown),
         CI_GRACE,
         now,
@@ -36,6 +38,7 @@ fn checks(states: &[CheckState], now: Timestamp) -> Option<String> {
 fn merge(mergeability: Mergeability) -> Option<String> {
     wait_outcome(
         WaitFor::MergeAllowed,
+        &commit(),
         &pull(&[], mergeability),
         CI_GRACE,
         at(12, 0),

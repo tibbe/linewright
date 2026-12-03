@@ -34,7 +34,10 @@ use crate::holds::{Drain, InForce, Memory};
 use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
-use crate::runs::{AtStart, Begin, Closing, InFlight, Query, RunId, Runs, StartedBy, StartedItem};
+use crate::runs::{
+    AtStart, Begin, Closing, InFlight, KeptStanding, Query, RunId, Runs, StartedBy, StartedItem,
+    Visit,
+};
 use crate::secrets::Secrets;
 use crate::session::Sessions;
 use crate::session::Workspace;
@@ -1684,28 +1687,41 @@ impl Pipelines {
         let event: EventJson =
             serde_json::from_value(started_by.event).context("reading what started the run")?;
         let stage = match &recorded.at {
-            Some((visit, at, since)) => Some((
-                *visit,
-                engine::Kept {
-                    position: Position {
-                        stage: StageName::new(&at.stage)
-                            .with_context(|| format!("`{}` is not a stage's name", at.stage))?,
-                        round: at.round,
+            Some((visit, at, since)) => {
+                let outcome = recorded
+                    .stage_outcome
+                    .as_deref()
+                    .or_else(|| {
+                        recorded
+                            .result
+                            .as_ref()
+                            .and_then(|result| result["outcome"].as_str())
+                    })
+                    .map(Outcome::new);
+                let stood = match (&at.standing, outcome) {
+                    (KeptStanding::Working, Some(outcome)) => engine::Stood::Accepted(outcome),
+                    (KeptStanding::Waiting(_), Some(outcome)) => engine::Stood::WaitEnded(outcome),
+                    (KeptStanding::Working, None) => engine::Stood::Working,
+                    (KeptStanding::Waiting(Some(commit)), None) => {
+                        engine::Stood::Waiting(commit.clone())
+                    }
+                    (KeptStanding::Waiting(None), None) => {
+                        engine::Stood::Waiting(self.pin_wait(id, *visit, recorded.pull).await?)
+                    }
+                };
+                Some((
+                    *visit,
+                    engine::Kept {
+                        position: Position {
+                            stage: StageName::new(&at.stage)
+                                .with_context(|| format!("`{}` is not a stage's name", at.stage))?,
+                            round: at.round,
+                        },
+                        since: *since,
+                        stood,
                     },
-                    waiting: at.waiting,
-                    since: *since,
-                    outcome: recorded
-                        .stage_outcome
-                        .as_deref()
-                        .or_else(|| {
-                            recorded
-                                .result
-                                .as_ref()
-                                .and_then(|result| result["outcome"].as_str())
-                        })
-                        .map(Outcome::new),
-                },
-            )),
+                ))
+            }
             None => None,
         };
         let at = engine::at_restart(id, stage.as_ref().map(|(_, last)| last), files.pipeline())?;
@@ -1737,6 +1753,28 @@ impl Pipelines {
             visit: came_as,
             head: recorded.taken,
         })))
+    }
+
+    /// Records the head of `pull` now as what the wait of `visit` of the run
+    /// `id` is about, for a wait that the record keeps without its commit,
+    /// and gives it.
+    async fn pin_wait(
+        &self,
+        id: RunId,
+        visit: Visit,
+        pull: Option<Number>,
+    ) -> Result<crate::git::CommitId> {
+        let pull = pull.context("the run waits without a pull request")?;
+        let commit = self
+            .shell
+            .sessions
+            .store
+            .pull_head(pull)
+            .await
+            .with_context(|| format!("reading the head of {pull} that the run waits on"))?;
+        self.runs.pin_wait(id, visit, &commit).await?;
+        info!(run = %id, %commit, "a wait kept without its commit is about the head of its pull request now");
+        Ok(commit)
     }
 
     /// Takes a person's resume of the failed run `id` at `now`: it goes on

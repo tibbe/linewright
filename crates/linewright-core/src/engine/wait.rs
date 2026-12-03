@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::domain::{Check, CheckState, Mergeability, Pull, Timestamp};
+use crate::git::CommitId;
 use crate::pipeline::{Outcome, WaitFor};
 use crate::store::json::NonEmpty;
 
@@ -11,6 +12,8 @@ use super::reason::{ChecksLack, MergeLack};
 /// What the store shows of a run's pull request that a wait reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullObserved {
+    /// Its head, as the store shows it with the rest.
+    pub head: CommitId,
     /// The checks on its head.
     pub checks: Vec<Check>,
     /// When its head was last pushed.
@@ -23,6 +26,7 @@ impl PullObserved {
     /// its opening where it has none.
     pub fn of(pull: Pull) -> PullObserved {
         PullObserved {
+            head: CommitId::from(pull.head_sha.as_str()),
             last_push: pull.pushes.last().map_or(pull.created_at, |push| push.at),
             checks: pull.checks,
             mergeability: pull.mergeability,
@@ -30,27 +34,34 @@ impl PullObserved {
     }
 }
 
-/// The outcome that a wait for `wait` ends with, by what the store shows of
-/// `pull` at `now`, or `None` while it goes on.
+/// The outcome that a wait for `wait` about `commit` ends with, by what the
+/// store shows of `pull` at `now`, or `None` while it goes on: always while
+/// the head of `pull` is not `commit`.
 pub fn wait_outcome(
     wait: WaitFor,
+    commit: &CommitId,
     pull: &PullObserved,
     ci_grace: Duration,
     now: Timestamp,
 ) -> Option<Outcome> {
-    finished(wait, pull).or_else(|| {
+    finished(wait, commit, pull).or_else(|| {
         let grace = chrono::TimeDelta::from_std(ci_grace).unwrap_or(chrono::TimeDelta::MAX);
         let [passed, _] = WaitFor::Checks.outcomes();
         (wait == WaitFor::Checks
+            && pull.head == *commit
             && pull.checks.is_empty()
             && now.signed_duration_since(pull.last_push) >= grace)
             .then(|| Outcome::new(passed))
     })
 }
 
-/// The outcome of a wait whose store shows what it waited for, whatever the
-/// time: checks that appeared and finished, or a merge allowed or behind.
-pub(super) fn finished(wait: WaitFor, pull: &PullObserved) -> Option<Outcome> {
+/// The outcome of a wait about `commit` whose store shows what it waited
+/// for, whatever the time: checks that appeared and finished, or a merge
+/// allowed or behind, while `commit` is the head of `pull`.
+pub(super) fn finished(wait: WaitFor, commit: &CommitId, pull: &PullObserved) -> Option<Outcome> {
+    if pull.head != *commit {
+        return None;
+    }
     let [first, second] = wait.outcomes();
     let outcome = match wait {
         WaitFor::Checks => {
@@ -75,8 +86,8 @@ pub(super) fn finished(wait: WaitFor, pull: &PullObserved) -> Option<Outcome> {
     Some(Outcome::new(outcome))
 }
 
-/// What a wait for `checks` lacks, by `pull`, where it has not
-/// [`finished`].
+/// What a wait for `checks` lacks, by `pull`, at its commit, where it has
+/// not [`finished`].
 pub(super) fn checks_lack(pull: &PullObserved) -> ChecksLack {
     let running: Vec<String> = pull
         .checks
@@ -87,8 +98,8 @@ pub(super) fn checks_lack(pull: &PullObserved) -> ChecksLack {
     NonEmpty::from_vec(running).map_or(ChecksLack::NoneAppeared, ChecksLack::Running)
 }
 
-/// What a wait for `merge-allowed` lacks, by `pull`, where it has not
-/// [`finished`].
+/// What a wait for `merge-allowed` lacks, by `pull`, at its commit, where
+/// it has not [`finished`].
 pub(super) fn merge_lack(pull: &PullObserved) -> MergeLack {
     match &pull.mergeability {
         Mergeability::Conflicting => MergeLack::Conflicts,

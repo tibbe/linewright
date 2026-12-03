@@ -1598,7 +1598,7 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
 
 /// The schema of the release before at most one run could wait on a pull
 /// request.
-static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 1).0;
+static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 2).0;
 
 /// The schema of the release before runs were numbered.
 static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(26).0;

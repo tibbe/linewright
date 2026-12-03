@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use linewright_core::cost::SessionCost;
 use linewright_core::domain::Number;
+use linewright_core::git::CommitId;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
     self, Layers, ListError, Listing, Next, NumberedSession, Output, Query, Ran, Recorded, RunId,
@@ -60,6 +61,7 @@ async fn morning(runs: &Runs) {
         waiting,
         "checks",
         NonZeroU32::MIN,
+        &CommitId::from("31859654f564891332c6299a483b8e11c0be1484"),
         at("2026-10-14T10:01:00Z"),
     )
     .await

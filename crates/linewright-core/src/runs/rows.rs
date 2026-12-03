@@ -18,8 +18,8 @@ use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 use super::{
     AtStart, Begin, Beside, CameToWait, EarlierRun, End, Files, FilesId, InFlight, Journalled,
     Next, NotFailed, NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded,
-    RunId, SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, StartedBy, State,
-    Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    RunId, SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, Standing, StartedBy,
+    State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::made::{self, Made};
@@ -176,24 +176,24 @@ async fn come_to(
     at: Timestamp,
 ) -> Result<Visit> {
     in_flight_or_fail(&mut *tx, run).await?;
+    let (outcome, wait, wait_commit) = match &position.standing {
+        Standing::Working => (Outcome::Working, false, None),
+        Standing::Waiting(commit) => (Outcome::Waiting, true, Some(commit.as_str())),
+    };
     let visit: i64 = sqlx::query_scalar(
-        "INSERT INTO run_stages (run, visit, stage, round, wait, started_at)
-            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5
+        "INSERT INTO run_stages (run, visit, stage, round, wait, wait_commit, started_at)
+            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5, ?6
             FROM run_stages WHERE run = ?1
             RETURNING visit",
     )
     .bind(run.row()?)
     .bind(&position.stage)
     .bind(i64::from(position.round.get()))
-    .bind(position.waiting)
+    .bind(wait)
+    .bind(wait_commit)
     .bind(time_text(at))
     .fetch_one(&mut *tx)
     .await?;
-    let outcome = if position.waiting {
-        Outcome::Waiting
-    } else {
-        Outcome::Working
-    };
     sqlx::query("UPDATE runs SET outcome = ? WHERE id = ?")
         .bind(outcome.name())
         .bind(run.row()?)
@@ -232,6 +232,30 @@ async fn cancel_waiting_beside(
             .await?;
     }
     cancelled.into_iter().map(RunId::of_row).collect()
+}
+
+pub(super) async fn pin_wait(
+    pool: &SqlitePool,
+    run: RunId,
+    visit: Visit,
+    commit: &CommitId,
+) -> Result<()> {
+    let pinned = sqlx::query(
+        "UPDATE run_stages SET wait_commit = COALESCE(wait_commit, ?)
+            WHERE run = ? AND visit = ? AND wait = 1",
+    )
+    .bind(commit.as_str())
+    .bind(run.row()?)
+    .bind(i64::from(visit.get()))
+    .execute(pool)
+    .await
+    .with_context(|| format!("recording the commit of the wait of the run {run}"))?;
+    anyhow::ensure!(
+        pinned.rows_affected() == 1,
+        "the run {run} came to no wait at its visit {}",
+        visit.get()
+    );
+    Ok(())
 }
 
 pub(super) async fn stage_ended(
@@ -859,14 +883,14 @@ async fn going_on(
             .fetch_one(&mut **tx)
             .await
             .with_context(reading)?;
-    let result: Option<String> = sqlx::query_scalar(
-        "SELECT result FROM run_stages WHERE run = ? ORDER BY visit DESC LIMIT 1",
+    let (result, wait_commit): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT result, wait_commit FROM run_stages WHERE run = ? ORDER BY visit DESC LIMIT 1",
     )
     .bind(run.id.row()?)
     .fetch_optional(&mut **tx)
     .await
     .with_context(reading)?
-    .flatten();
+    .unwrap_or_default();
     let result = result
         .map(|text| serde_json::from_str(&text))
         .transpose()
@@ -875,6 +899,7 @@ async fn going_on(
         run,
         Beside {
             result,
+            wait_commit: wait_commit.as_deref().map(CommitId::from),
             clone,
             taken: taken.as_deref().map(CommitId::from),
         },
