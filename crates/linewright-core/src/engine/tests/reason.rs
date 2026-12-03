@@ -24,9 +24,9 @@ fn a_sessions_unexpected_end_is_worded_as_its_row() {
     );
     reads(
         &FailReason::Session(UnexpectedEnd::NotAccepted {
-            why: "it holds no JSON object".into(),
+            why: "it is not a JSON object alone".into(),
         }),
-        "its result was not accepted: it holds no JSON object",
+        "its result was not accepted: it is not a JSON object alone",
     );
     reads(
         &FailReason::Session(UnexpectedEnd::Infrastructure {

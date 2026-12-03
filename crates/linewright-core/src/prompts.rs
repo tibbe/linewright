@@ -390,7 +390,7 @@ mod tests {
         );
         assert_eq!(
             parse_reasons(&ParseError::NoResult),
-            ["it holds no JSON object"]
+            ["it is not a JSON object alone"]
         );
     }
 }
