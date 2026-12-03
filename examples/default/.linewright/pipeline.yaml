@@ -79,6 +79,7 @@ on:
     filter:
       authors: [linewright-bot]
       states: [open]
+    overlap: cancel
     then: update
 
 stages:
