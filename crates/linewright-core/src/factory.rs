@@ -393,6 +393,13 @@ impl Factory {
             default_branch = %settings.default_branch,
             "started"
         );
+        let runs = Runs::new(config.database.clone());
+        if let Err(e) = crate::upgrades::make_once(&runs, &*store).await {
+            warn!(
+                error = format!("{e:#}"),
+                "the record of the issues that earlier runs filed is not made yet: the next start tries again"
+            );
+        }
         let usage_limit = UsageLimitWaits::default();
         let benchmark_runs = BenchmarkRunsRunner::new(
             BenchmarkRuns::new(config.database.clone()),
@@ -425,7 +432,6 @@ impl Factory {
             },
         )
         .await?;
-        let runs = Runs::new(config.database.clone());
         let clones = Clones::new(&config.work_dir, config.winding_up.clone());
         clones.sweep(
             runs.clones()

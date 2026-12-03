@@ -1255,6 +1255,36 @@ impl Runs {
     pub async fn stages(&self) -> Result<Vec<String>> {
         rows::stages(self.db.pool()).await
     }
+
+    /// Makes the record of the issues that the runs an earlier release kept
+    /// filed: `filed` gives, for each run, the issues its visit 1 made, in
+    /// order. It writes them and marks the record made at once, or nothing,
+    /// and writes nothing where the record is made already. Gives whether it
+    /// made it.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written, such as where a run already
+    /// has outputs at its visit 1, having written nothing.
+    pub async fn make_filed(&self, filed: &BTreeMap<EarlierRun, Vec<Number>>) -> Result<bool> {
+        rows::make_filed(self.db.pool(), filed).await
+    }
+}
+
+/// A run that an earlier release kept, with the stage visit 1 that holds
+/// what it made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EarlierRun(RunId);
+
+impl EarlierRun {
+    /// `run`, where an earlier release kept it and it has a stage visit 1.
+    pub fn of(run: &Recorded) -> Option<EarlierRun> {
+        (run.started_by.is_none() && !run.stages.is_empty()).then_some(EarlierRun(run.id))
+    }
+
+    pub fn id(self) -> RunId {
+        self.0
+    }
 }
 
 /// The directory of a work directory that keeps the records of the

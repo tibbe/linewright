@@ -16,11 +16,12 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    Begin, Beside, End, Files, FilesId, InFlight, Journalled, NotFailed, Outcome, Output,
-    OutputKey, Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit,
-    StartedBy, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, NotFailed, Outcome,
+    Output, OutputKey, Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept,
+    StageVisit, StartedBy, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
+use crate::database::made::{self, Made};
 use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;
@@ -197,6 +198,36 @@ pub(super) async fn stage_ended(
         .with_context(recording)?;
     }
     tx.commit().await.with_context(recording)
+}
+
+pub(super) async fn make_filed(
+    pool: &SqlitePool,
+    filed: &BTreeMap<EarlierRun, Vec<Number>>,
+) -> Result<bool> {
+    let making = "making the record of the issues that earlier runs filed";
+    let mut tx = pool.begin_with(WRITING).await.context(making)?;
+    if made::is_made(&mut *tx, Made::Filed).await? {
+        return Ok(false);
+    }
+    let visit = 1_i64;
+    for (run, numbers) in filed {
+        for (seq, number) in numbers.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO run_outputs (run, visit, seq, kind, number) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(run.id().row()?)
+            .bind(visit)
+            .bind(i64::try_from(seq)?)
+            .bind(ISSUE)
+            .bind(number_row(*number)?)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("recording what the run {} filed", run.id()))?;
+        }
+    }
+    made::mark(&mut tx, Made::Filed).await?;
+    tx.commit().await.context(making)?;
+    Ok(true)
 }
 
 const ISSUE: &str = "issue";

@@ -70,6 +70,7 @@ pub mod testing;
 pub mod transcript;
 pub mod tree;
 pub mod trial;
+pub mod upgrades;
 pub mod usage_limit;
 pub mod variable_names;
 pub mod webhook;
