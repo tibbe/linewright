@@ -1,8 +1,9 @@
 /docs/ @tibbe
 /GLOSSARY.md @tibbe
-/README.md @tibbe
-/examples/ @tibbe
 /.linewright/ @tibbe
 AGENTS.md @tibbe
 CLAUDE.md @tibbe
 /.github/ @tibbe
+
+/docs/user-guide.md
+/docs/running.md

@@ -88,5 +88,3 @@ Before working in one of these areas, read its guide:
   the guides.
 - `docs/user-guide.md`: how to work with Linewright on GitHub.
 - `docs/running.md`: how to operate it: setup, configuration and monitoring.
-
-Any user-facing documentation changes require human approval.
