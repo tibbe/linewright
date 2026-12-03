@@ -40,6 +40,7 @@ use crate::session::Sessions;
 use crate::session::Workspace;
 use crate::session_env::SessionEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
+use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
@@ -549,10 +550,11 @@ impl Factory {
     /// changed in the store since the last read, and starts the runs that its
     /// events start.
     async fn poll(&mut self, now: Timestamp) -> Result<()> {
-        self.read_files(now).await?;
-        self.read_changes().await?;
-        self.dispatch(WaitReads::All).await?;
-        self.read_board_items().await
+        timed(Step::ReadingFiles, self.read_files(now)).await?;
+        timed(Step::ReadingChanges, self.read_changes()).await?;
+        timed(Step::Dispatching, self.dispatch(WaitReads::All)).await?;
+        timed(Step::ReadingBoardItems, self.read_board_items()).await?;
+        Ok(())
     }
 
     /// Reads Linewright's files in the repository, as read at `now`, and
@@ -587,28 +589,31 @@ impl Factory {
         }
     }
 
-    /// Reads what changed in the store since the last read.
-    async fn read_changes(&mut self) -> Result<()> {
+    /// Reads what changed in the store since the last read. Returns how
+    /// many items it read.
+    async fn read_changes(&mut self) -> Result<Items> {
         self.read_changes_with(self.watched()).await
     }
 
     /// Reads what changed in the store since the last read, and `watched`
-    /// beside it.
-    async fn read_changes_with(&mut self, watched: Watched) -> Result<()> {
+    /// beside it. Returns how many items it read.
+    async fn read_changes_with(&mut self, watched: Watched) -> Result<Items> {
         let read = self
             .store
             .changes(self.observed.cursor(), &watched)
             .await
             .context("reading what changed in the store")?;
-        self.observe(read, Read::SinceCursor).await
+        let items = Items(read.items.len());
+        self.observe(read, Read::SinceCursor).await?;
+        Ok(items)
     }
 
     /// Reads what `subjects`, those of webhook deliveries, name: each item
     /// named, and the workflow runs. A commit or a push has what changed
     /// read, with the commit's check suites and statuses, and after a push
     /// to the default branch every open pull request; as it is before
-    /// Linewright first saw the store.
-    async fn read_delivered(&mut self, subjects: BTreeSet<Subject>) -> Result<()> {
+    /// Linewright first saw the store. Returns how many items it read.
+    async fn read_delivered(&mut self, subjects: BTreeSet<Subject>) -> Result<Items> {
         let mut watched = self.watched();
         let names_changes = webhook::watch(&subjects, &self.settings.default_branch, &mut watched);
         let Some(cursor) = self.observed.cursor().filter(|_| !names_changes) else {
@@ -633,7 +638,9 @@ impl Factory {
                 Subject::Commit(_) | Subject::Push(_) => {}
             }
         }
-        self.observe(read, Read::Named).await
+        let items = Items(read.items.len());
+        self.observe(read, Read::Named).await?;
+        Ok(items)
     }
 
     /// Derives the events that `read` shows, marks the board's items that it
@@ -664,7 +671,11 @@ impl Factory {
         );
         self.observed_record.keep(&self.observed, &observed).await?;
         self.observed = observed;
-        self.read_linked(&events, &items_read).await;
+        timed(
+            Step::ReadingEventItems,
+            self.read_linked(&events, &items_read),
+        )
+        .await;
         for event in &events {
             info!(
                 event = %event.name(),
@@ -688,15 +699,24 @@ impl Factory {
 
     /// Reads each item of `events` that is not among `items_read`, those of
     /// the read of what changed: the pull request that the store links to a
-    /// workflow run.
-    async fn read_linked(&mut self, events: &[events::Event], items_read: &BTreeSet<Number>) {
+    /// workflow run. Returns how many the store answered for.
+    async fn read_linked(
+        &mut self,
+        events: &[events::Event],
+        items_read: &BTreeSet<Number>,
+    ) -> Items {
         let unread: BTreeSet<Number> = events
             .iter()
             .filter_map(|event| event.item.map(Item::number))
             .filter(|n| !items_read.contains(n))
             .collect();
+        let mut answered = 0;
         for n in unread {
-            match self.store.item(n).await {
+            let item = self.store.item(n).await;
+            if item.is_ok() {
+                answered += 1;
+            }
+            match item {
                 Ok(Some(item)) => self.pipeline.saw(&item),
                 Ok(None) => {}
                 Err(error) => {
@@ -704,6 +724,7 @@ impl Factory {
                 }
             }
         }
+        Items(answered)
     }
 
     /// The holds in force over the runs.
@@ -740,16 +761,19 @@ impl Factory {
     /// [`BoardItems::to_read`] and [`board::read_with`] choose, each wave of
     /// them at once, and keeps what it read. An item that does not read is
     /// logged and kept as last read, to be read again at the next poll.
-    /// Fails where what it read cannot be kept.
-    async fn read_board_items(&mut self) -> Result<()> {
+    /// Returns how many items the store answered for. Fails where what it
+    /// read cannot be kept.
+    async fn read_board_items(&mut self) -> Result<Items> {
         let recorded = self.pipeline.runs.read().await?;
         let work = board::work_items(&recorded, &self.waiting());
         let mut board_items = self.board_items.clone();
         let mut wave = board_items.to_read(&work);
         let mut read: BTreeSet<Number> = BTreeSet::new();
+        let mut answered = 0;
         while !wave.is_empty() {
             read.extend(wave.iter().copied());
             let reads = join_all(wave.iter().map(|n| self.store.any_item(*n))).await;
+            answered += reads.iter().filter(|item| item.is_ok()).count();
             let mut read_with: BTreeSet<Number> = BTreeSet::new();
             for (n, item) in wave.into_iter().zip(reads) {
                 match item {
@@ -767,7 +791,8 @@ impl Factory {
             }
             wave = read_with.difference(&read).copied().collect();
         }
-        self.keep_board_items(board_items).await
+        self.keep_board_items(board_items).await?;
+        Ok(Items(answered))
     }
 
     /// Keeps `board_items` as what the board last read, in the database and
@@ -811,11 +836,12 @@ impl Factory {
             return self.cycle().await;
         };
         self.environment.take_ended().await;
-        self.read_files(kept.taken_at).await?;
+        timed(Step::ReadingFiles, self.read_files(kept.taken_at)).await?;
         let reads = WaitReads::of(&subjects);
-        self.read_delivered(subjects).await?;
-        self.dispatch(reads).await?;
-        self.read_board_items().await
+        timed(Step::ReadingDelivered, self.read_delivered(subjects)).await?;
+        timed(Step::Dispatching, self.dispatch(reads)).await?;
+        timed(Step::ReadingBoardItems, self.read_board_items()).await?;
+        Ok(())
     }
 
     /// `error` as it may be shown: its chain, with the secrets redacted.
