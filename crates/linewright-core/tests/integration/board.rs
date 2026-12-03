@@ -1,11 +1,12 @@
 //! The board and the Item screen's facts, through the functional core: from
 //! the run record, the events that wait and what Linewright last read.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use linewright_core::board::{
-    self, Board, CardStatus, Column, IssueClosed, IssueSeen, ItemFacts, ItemSeen, LaneHead,
-    PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
+    self, Board, BoardItems, CardStatus, Column, IssueClosed, IssueSeen, ItemFacts, ItemSeen,
+    LaneHead, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
 };
 use linewright_core::domain::{
     Check, CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, Requirement,
@@ -1564,12 +1565,21 @@ fn ready_for_human_on_the_pull_request_of_a_card_needs_a_person() {
     );
 }
 
+/// The board's items, each of `items` read from the store.
+fn board_items_read(items: Vec<ItemSeen>) -> BoardItems {
+    let mut read = BoardItems::default();
+    for item in items {
+        read.read(item.number(), Some(item));
+    }
+    read
+}
+
 /// A poll reads for the board each item of Linewright's work not read yet,
 /// each read item that changed, lane heads and others' pull requests among
 /// them, and each open pull request.
 #[test_log::test]
 fn the_board_reads_what_it_lacks_what_changed_and_the_open_pull_requests() {
-    let read: std::collections::BTreeMap<Number, ItemSeen> = [
+    let mut read = board_items_read(vec![
         ItemSeen::Issue(issue(1)),
         ItemSeen::Issue(issue(2)),
         ItemSeen::Pull(pull(3, &[1])),
@@ -1580,23 +1590,46 @@ fn the_board_reads_what_it_lacks_what_changed_and_the_open_pull_requests() {
             ..pull(4, &[])
         }),
         ItemSeen::Issue(issue(9)),
-    ]
-    .into_iter()
-    .map(|item| (item.number(), item))
-    .collect();
+    ]);
+    read.changed([2, 9].map(Number));
     let work = [1, 2, 3, 4, 5].map(Number).into();
-    let changed = [2, 9].map(Number).into();
 
-    assert_eq!(
-        board::to_read(&work, &read, &changed),
-        [2, 3, 5, 9].map(Number)
-    );
+    assert_eq!(read.to_read(&work), [2, 3, 5, 9].map(Number));
     assert_eq!(
         board::read_with(&ItemSeen::Issue(IssueSeen {
             parent: Some(Number(7)),
             ..closed_by(issue(1), 42, "bob")
         })),
         [7, 42].map(Number)
+    );
+}
+
+/// Only an item the board has read can be marked as changed: a change to a
+/// number it never read, or a failed read of one, leaves nothing to read.
+#[test_log::test]
+fn a_change_to_an_item_the_board_never_read_is_ignored() {
+    let mut read = board_items_read(vec![ItemSeen::Issue(issue(1))]);
+    read.changed([8].map(Number));
+    read.failed(Number(6));
+
+    assert_eq!(read.to_read(&BTreeSet::new()), Vec::<Number>::new());
+    assert_eq!(read.seen().map(|(n, _)| n).collect::<Vec<_>>(), [Number(1)]);
+}
+
+/// An item that reads is current until it changes again, one the store no
+/// longer has is dropped, and one whose read failed is read again.
+#[test_log::test]
+fn a_read_item_is_kept_dropped_where_gone_and_read_again_where_its_read_failed() {
+    let mut read = board_items_read([1, 2, 5].map(|n| ItemSeen::Issue(issue(n))).into());
+    read.changed([1, 2, 5].map(Number));
+    read.read(Number(1), Some(ItemSeen::Issue(issue(1))));
+    read.read(Number(2), None);
+    read.failed(Number(5));
+
+    assert_eq!(read.to_read(&BTreeSet::new()), [5].map(Number));
+    assert_eq!(
+        read.seen().map(|(n, _)| n).collect::<Vec<_>>(),
+        [1, 5].map(Number)
     );
 }
 

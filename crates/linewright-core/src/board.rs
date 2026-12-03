@@ -612,21 +612,69 @@ pub fn work_items(runs: &[Recorded], waiting: &[Waiting]) -> BTreeSet<Number> {
     numbers
 }
 
-/// Which items to read again for the board, of `work` and of `items`, those
-/// read before: each not read yet, each in `changed`, and each open pull
-/// request, whose checks change without a change of the pull request.
-pub fn to_read(
-    work: &BTreeSet<Number>,
-    items: &BTreeMap<Number, ItemSeen>,
-    changed: &BTreeSet<Number>,
-) -> Vec<Number> {
-    let unread = work.iter().filter(|n| !items.contains_key(n));
-    let again = items
-        .iter()
-        .filter(|(n, item)| changed.contains(n) || (item.is_pull() && item.is_open()))
-        .map(|(n, _)| n);
-    let numbers: BTreeSet<Number> = unread.chain(again).copied().collect();
-    numbers.into_iter().collect()
+/// What the board last read of each item of Linewright's work and of the
+/// items read with them, and which of those changed in the store since.
+#[derive(Clone, Debug, Default)]
+pub struct BoardItems {
+    items: BTreeMap<Number, ReadItem>,
+}
+
+/// An item as the board last read it, `stale` where it changed in the store
+/// since, or its last read failed.
+#[derive(Clone, Debug)]
+struct ReadItem {
+    seen: ItemSeen,
+    stale: bool,
+}
+
+impl BoardItems {
+    /// Marks each of `numbers` that the board has read as changed in the
+    /// store, so that it is read again. A number it never read is ignored.
+    pub fn changed(&mut self, numbers: impl IntoIterator<Item = Number>) {
+        for n in numbers {
+            if let Some(item) = self.items.get_mut(&n) {
+                item.stale = true;
+            }
+        }
+    }
+
+    /// Which items to read for the board, ascending: each of `work` not read
+    /// yet, each read item that changed, and each open pull request, whose
+    /// checks change without a change of the pull request.
+    pub fn to_read(&self, work: &BTreeSet<Number>) -> Vec<Number> {
+        let unread = work.iter().filter(|n| !self.items.contains_key(n));
+        let again = self
+            .items
+            .iter()
+            .filter(|(_, item)| item.stale || (item.seen.is_pull() && item.seen.is_open()))
+            .map(|(n, _)| n);
+        let numbers: BTreeSet<Number> = unread.chain(again).copied().collect();
+        numbers.into_iter().collect()
+    }
+
+    /// Keeps `seen` as what the board read of #`n`, or forgets #`n` where the
+    /// store no longer has it.
+    pub fn read(&mut self, n: Number, seen: Option<ItemSeen>) {
+        match seen {
+            Some(seen) => {
+                self.items.insert(n, ReadItem { seen, stale: false });
+            }
+            None => {
+                self.items.remove(&n);
+            }
+        }
+    }
+
+    /// Marks #`n`, whose read failed, to be read again. A number the board
+    /// never read is ignored: it is not kept until a read succeeds.
+    pub fn failed(&mut self, n: Number) {
+        self.changed([n]);
+    }
+
+    /// What the board last read of each item, ascending.
+    pub fn seen(&self) -> impl Iterator<Item = (Number, &ItemSeen)> {
+        self.items.iter().map(|(n, item)| (*n, &item.seen))
+    }
 }
 
 /// What to read with `item` for the board: an issue's parent, and the open
