@@ -22,15 +22,17 @@ use serde_json::{Value, json};
 
 mod activity;
 mod changes;
+mod head_checks;
 mod job_log;
 pub mod rate_limit;
 mod timer;
 use linewright_core::domain::{
-    Assignment, Check, CheckFailure, CheckLog, CheckState, ClosedItem, ClosedKind, ClosingPull,
-    Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling, Linked, Login,
-    ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, Parent, Pull, PullHeld, PullSigns,
-    PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState,
-    SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, WorkFacts, label,
+    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, ClosedItem, ClosedKind,
+    ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling, Linked,
+    Login, ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, Parent, Pull, PullHeld,
+    PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision,
+    ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, WorkFacts,
+    label,
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
@@ -1721,7 +1723,7 @@ impl GitHub {
             Err(e) => match e.downcast_ref::<ErrorResponse>() {
                 Some(refusal)
                     if refusal.status == StatusCode::FORBIDDEN
-                        && refusal.message().starts_with(PLAN_REFUSAL) =>
+                        && refused_for_the_plan(&refusal.message()) =>
                 {
                     Ok(None)
                 }
@@ -1876,6 +1878,11 @@ impl GitHub {
 /// begins, such as "Upgrade to GitHub Pro or make this repository public to
 /// enable this feature.": GitHub documents no other mark of it.
 const PLAN_REFUSAL: &str = "Upgrade to GitHub";
+
+/// Whether GitHub's `message` refuses a feature for the repository's plan.
+fn refused_for_the_plan(message: &str) -> bool {
+    message.starts_with(PLAN_REFUSAL)
+}
 
 /// What the rulesets on a branch require that GitHub does not always report
 /// elsewhere.
@@ -4795,6 +4802,28 @@ impl Store for GitHub {
             )
             .await?;
         Ok(data.repository.pull_request.head())
+    }
+
+    /// <https://docs.github.com/en/graphql/reference/objects#statuscheckrollup>,
+    /// <https://docs.github.com/en/graphql/reference/objects#checksuite> and
+    /// <https://docs.github.com/en/graphql/reference/objects#ref>
+    async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
+        let (owner, name) = (&self.owner, &self.name);
+        let first = self
+            .graphql_response(
+                head_checks::HEAD_CHECKS,
+                json!({"owner": owner, "name": name, "number": number.0}),
+            )
+            .await?;
+        head_checks::read(first, |head, more| {
+            let mut variables = more.variables();
+            variables["owner"] = json!(owner);
+            variables["name"] = json!(name);
+            variables["number"] = json!(number.0);
+            variables["head"] = json!(head);
+            self.graphql_response(head_checks::COMMIT_CHECKS, variables)
+        })
+        .await
     }
 
     /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>

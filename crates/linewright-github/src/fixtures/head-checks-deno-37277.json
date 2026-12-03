@@ -1,0 +1,771 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "headRefOid": "e718dcb3bd07eb9b88a48bd79f7d3541694b7c1f",
+        "isCrossRepository": false,
+        "headRef": {
+          "target": {
+            "oid": "e718dcb3bd07eb9b88a48bd79f7d3541694b7c1f",
+            "statusCheckRollup": {
+              "contexts": {
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "MTAw"
+                },
+                "nodes": [
+                  {
+                    "__typename": "CheckRun",
+                    "name": "pre-build",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "lint title",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "bench release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build debug linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build libs debug linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build debug linux-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "build release linux-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "lint debug linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "lint debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "lint debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "deno_core test linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SKIPPED",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "deno_core miri linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node debug macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node release macos-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test libs debug macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node release macos-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test libs debug windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node release windows-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node debug windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (1/2) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test specs (2/2) release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test unit_node release windows-aarch64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (1/2) release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test integration (2/2) release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (1/3) release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (2/3) release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  },
+                  {
+                    "__typename": "CheckRun",
+                    "name": "test node_compat (3/3) release linux-x86_64",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "isRequired": false
+                  }
+                ]
+              }
+            },
+            "checkSuites": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "Y3Vyc29yOnYyOpHPAAAAHag2PBw="
+              },
+              "nodes": [
+                {
+                  "status": "QUEUED",
+                  "conclusion": null,
+                  "workflowRun": null
+                },
+                {
+                  "status": "QUEUED",
+                  "conclusion": null,
+                  "workflowRun": null
+                },
+                {
+                  "status": "COMPLETED",
+                  "conclusion": "SUCCESS",
+                  "workflowRun": {
+                    "workflow": {
+                      "name": "ci"
+                    }
+                  }
+                },
+                {
+                  "status": "COMPLETED",
+                  "conclusion": "SUCCESS",
+                  "workflowRun": {
+                    "workflow": {
+                      "name": "pr"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "baseRef": {
+          "refUpdateRule": {
+            "requiredStatusCheckContexts": [
+              "ci status"
+            ]
+          },
+          "rules": {
+            "nodes": []
+          }
+        }
+      }
+    }
+  }
+}

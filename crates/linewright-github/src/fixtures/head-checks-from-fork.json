@@ -1,0 +1,51 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "headRefOid": "600ba600feae4dc2664bdd40dd688a896647e585",
+        "isCrossRepository": true,
+        "headRef": {
+          "target": {
+            "oid": "600ba600feae4dc2664bdd40dd688a896647e585",
+            "statusCheckRollup": null,
+            "checkSuites": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "Y3Vyc29yOnYyOpHPAAAAHThHqLI="
+              },
+              "nodes": [
+                {
+                  "status": "QUEUED",
+                  "conclusion": null,
+                  "workflowRun": null
+                },
+                {
+                  "status": "QUEUED",
+                  "conclusion": null,
+                  "workflowRun": null
+                }
+              ]
+            }
+          }
+        },
+        "baseRef": {
+          "refUpdateRule": {
+            "requiredStatusCheckContexts": [
+              "build (macos-latest)",
+              "build (ubuntu-latest)",
+              "build (windows-latest)"
+            ]
+          },
+          "rules": {
+            "nodes": [
+              {
+                "type": "COPILOT_CODE_REVIEW",
+                "parameters": {}
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

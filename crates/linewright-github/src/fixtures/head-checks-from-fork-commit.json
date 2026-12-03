@@ -1,0 +1,44 @@
+{
+  "data": {
+    "repository": {
+      "object": {
+        "statusCheckRollup": null,
+        "checkSuites": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOnYyOpHPAAAAHThILbs="
+          },
+          "nodes": [
+            {
+              "status": "COMPLETED",
+              "conclusion": "ACTION_REQUIRED",
+              "workflowRun": {
+                "workflow": {
+                  "name": "Code Scanning"
+                }
+              }
+            },
+            {
+              "status": "COMPLETED",
+              "conclusion": "ACTION_REQUIRED",
+              "workflowRun": {
+                "workflow": {
+                  "name": "Lint"
+                }
+              }
+            },
+            {
+              "status": "COMPLETED",
+              "conclusion": "ACTION_REQUIRED",
+              "workflowRun": {
+                "workflow": {
+                  "name": "Unit and Integration Tests"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

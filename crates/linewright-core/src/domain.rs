@@ -5,6 +5,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::git::CommitId;
 use crate::phrase::Phrase;
 
 pub type Timestamp = DateTime<Utc>;
@@ -988,6 +989,32 @@ pub enum CheckState {
 pub struct Check {
     pub name: String,
     pub state: CheckState,
+}
+
+/// What the store shows of the checks on a pull request's head, which a
+/// wait for `checks` reads to tell whether they have settled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChecksRead {
+    /// The pull request's head now.
+    pub head: CommitId,
+    /// The check runs and the commit statuses on `head`, the latest of
+    /// each name.
+    pub checks: Vec<Check>,
+    /// The checks that the base branch requires, by name.
+    pub required: Required,
+    /// The names of the workflows whose runs on `head` are unfinished or
+    /// wait for approval.
+    pub unfinished: Vec<String>,
+}
+
+/// The checks that a pull request's base branch requires, as far as the
+/// store lets Linewright read them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Required {
+    /// Their names: none where the base branch requires none.
+    Read(BTreeSet<String>),
+    /// They could not be read, with what the store said.
+    Unreadable(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
