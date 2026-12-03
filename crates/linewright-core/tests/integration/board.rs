@@ -1032,6 +1032,43 @@ fn a_pull_request_shows_on_the_card_of_the_issue_it_closes() {
     );
 }
 
+/// With one run waiting on a pull request and another working on it, its
+/// card shows the stage of the run that works, not of the one that waits.
+#[test_log::test]
+fn a_card_with_a_waiting_and_a_working_run_shows_the_stage_of_the_working_one() {
+    let at_wait = StageVisit {
+        wait: true,
+        ..visit("review", "2026-10-01T11:00:00Z", None, vec![])
+    };
+    let scene = Scene::of(
+        vec![
+            ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
+            ItemSeen::Pull(pull(42, &[1])),
+        ],
+        vec![
+            Recorded {
+                pull: Some(Number(42)),
+                stages: vec![at_wait],
+                ..run(1, 1, State::Waiting)
+            },
+            Recorded {
+                stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
+                ..run(2, 42, State::Working { session: None })
+            },
+        ],
+        vec![],
+    );
+
+    assert_eq!(
+        scene.card(1),
+        Some((
+            Column::Working,
+            Some("rework · 10m".into()),
+            Some(CardStatus::InFlight)
+        ))
+    );
+}
+
 /// #1, "Invoices", whose run is working, with sub-issues #2, whose run
 /// failed, #3, closed, and #4, not Linewright's work; and #5 on its own, on
 /// which an event waits.
