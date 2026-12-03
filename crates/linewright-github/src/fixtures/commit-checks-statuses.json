@@ -1,0 +1,167 @@
+{
+  "data": {
+    "repository": {
+      "c0": {
+        "oid": "b9ab97e88b80601d0df7fe51a00da549ed84a9d2",
+        "associatedPullRequests": {
+          "nodes": []
+        },
+        "checkSuites": {
+          "nodes": []
+        },
+        "status": {
+          "contexts": [
+            {
+              "context": "tide",
+              "state": "PENDING",
+              "createdAt": "2026-12-02T23:29:52Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "EasyCLA",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:28:33Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "linux-foundation-easycla"
+              }
+            },
+            {
+              "context": "pull-kubernetes-cmd",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:37:43Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-conformance-kind-ga-only-parallel",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:42:23Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-dependencies",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:30:13Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-e2e-gce",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-03T00:18:40Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-e2e-kind",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:56:36Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-integration",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-03T00:03:11Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-linter-hints",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:38:52Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-node-e2e-containerd",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-03T00:06:56Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-typecheck",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:30:56Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-unit",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:53:31Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "pull-kubernetes-verify",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:54:58Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            }
+          ]
+        }
+      },
+      "c1": {
+        "oid": "54ebaaa094f57db7598c8488d724978df460280f",
+        "associatedPullRequests": {
+          "nodes": []
+        },
+        "checkSuites": {
+          "nodes": []
+        },
+        "status": {
+          "contexts": [
+            {
+              "context": "tide",
+              "state": "PENDING",
+              "createdAt": "2026-12-02T23:55:53Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "kubernetes-prow"
+              }
+            },
+            {
+              "context": "EasyCLA",
+              "state": "SUCCESS",
+              "createdAt": "2026-12-02T23:54:36Z",
+              "creator": {
+                "__typename": "Bot",
+                "login": "linux-foundation-easycla"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

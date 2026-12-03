@@ -1,0 +1,94 @@
+{
+  "data": {
+    "repository": {
+      "c0": {
+        "oid": "75ffe36e6b27e2e059a365e95adcd219160091a3",
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "number": 1897,
+              "headRefOid": "75ffe36e6b27e2e059a365e95adcd219160091a3"
+            }
+          ]
+        },
+        "checkSuites": {
+          "nodes": [
+            {
+              "databaseId": 127240850558,
+              "status": "QUEUED",
+              "conclusion": null,
+              "updatedAt": "2026-12-03T06:07:51Z",
+              "branch": null,
+              "creator": {
+                "login": "tibbe-bot"
+              }
+            },
+            {
+              "databaseId": 127240869262,
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "updatedAt": "2026-12-03T06:11:39Z",
+              "branch": null,
+              "creator": {
+                "login": "tibbe-bot"
+              }
+            }
+          ]
+        },
+        "status": null
+      },
+      "c1": {
+        "oid": "a883593c5ae1cc5bfde8c850aa168b45646cc7d1",
+        "associatedPullRequests": {
+          "nodes": [
+            {
+              "number": 1897,
+              "headRefOid": "75ffe36e6b27e2e059a365e95adcd219160091a3"
+            }
+          ]
+        },
+        "checkSuites": {
+          "nodes": [
+            {
+              "databaseId": 127244661956,
+              "status": "QUEUED",
+              "conclusion": null,
+              "updatedAt": "2026-12-03T06:19:05Z",
+              "branch": {
+                "name": "main"
+              },
+              "creator": {
+                "login": "tibbe-bot"
+              }
+            },
+            {
+              "databaseId": 127244669569,
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "updatedAt": "2026-12-03T06:27:36Z",
+              "branch": {
+                "name": "main"
+              },
+              "creator": {
+                "login": "tibbe-bot"
+              }
+            },
+            {
+              "databaseId": 127244669699,
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "updatedAt": "2026-12-03T06:27:07Z",
+              "branch": {
+                "name": "main"
+              },
+              "creator": {
+                "login": "tibbe-bot"
+              }
+            }
+          ]
+        },
+        "status": null
+      }
+    }
+  }
+}

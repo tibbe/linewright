@@ -41,14 +41,14 @@ use crate::session_env::SessionEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, Watched};
-use crate::store::events::{self, ATTEMPTS_KEPT, Event, Observed, Observing, Read};
+use crate::store::events::{self, Event, KEPT, Observed, Observing, Read};
 use crate::store::filters::EventName;
 use crate::store::json::{EventJson, IssueState, PullState};
 use crate::store::observed::ObservedRecord;
 use crate::store::operations::{self, Write};
 use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
 use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
-use crate::webhook::{Pending, Subject};
+use crate::webhook::{self, Pending, Subject};
 use crate::winding_up::WindingUp;
 use crate::work_settings::{Environments, ScorerSettings, SessionWork};
 use tokio::task::JoinSet;
@@ -577,29 +577,38 @@ impl Factory {
                 .filter_map(|run| run.pull)
                 .collect(),
             attempts: self.observed.attempts.keys().copied().collect(),
+            commits: self.observed.watched_commits(),
+            pushes: self.observed.pushes(),
+            open_pulls: false,
         }
     }
 
     /// Reads what changed in the store since the last read.
     async fn read_changes(&mut self) -> Result<()> {
+        self.read_changes_with(self.watched()).await
+    }
+
+    /// Reads what changed in the store since the last read, and `watched`
+    /// beside it.
+    async fn read_changes_with(&mut self, watched: Watched) -> Result<()> {
         let read = self
             .store
-            .changes(self.observed.cursor(), &self.watched())
+            .changes(self.observed.cursor(), &watched)
             .await
             .context("reading what changed in the store")?;
         self.observe(read, Read::SinceCursor).await
     }
 
     /// Reads what `subjects`, those of webhook deliveries, name: each item
-    /// named, and the workflow runs. A commit or a push names Linewright's
-    /// pull requests, which a read of what changed reads, as it does before
+    /// named, and the workflow runs. A commit or a push has what changed
+    /// read, with the commit's check suites and statuses, and after a push
+    /// to the default branch every open pull request; as it is before
     /// Linewright first saw the store.
     async fn read_delivered(&mut self, subjects: BTreeSet<Subject>) -> Result<()> {
-        let names_pulls = subjects
-            .iter()
-            .any(|subject| matches!(subject, Subject::Commit(_) | Subject::Push(_)));
-        let Some(cursor) = self.observed.cursor().filter(|_| !names_pulls) else {
-            return self.read_changes().await;
+        let mut watched = self.watched();
+        let names_changes = webhook::watch(&subjects, &self.settings.default_branch, &mut watched);
+        let Some(cursor) = self.observed.cursor().filter(|_| !names_changes) else {
+            return self.read_changes_with(watched).await;
         };
         let mut read = Changes::default();
         for subject in subjects {
@@ -613,7 +622,7 @@ impl Factory {
                 Subject::WorkflowRuns => {
                     read.attempts = self
                         .store
-                        .completed_attempts(cursor.0 - ATTEMPTS_KEPT, &self.watched().attempts)
+                        .completed_attempts(cursor.0 - KEPT, &watched.attempts)
                         .await
                         .context("reading the workflow runs")?;
                 }
@@ -770,8 +779,10 @@ impl Factory {
 
     /// Reads Linewright's files again, and what `subjects`, those of webhook
     /// deliveries, name: each item named, and the workflow runs; and for a
-    /// commit or a push, what changed, which holds Linewright's pull requests;
-    /// then starts the runs that their events start.
+    /// commit or a push, what changed, which holds Linewright's pull requests,
+    /// with the commit's check suites and statuses, and for a push to the
+    /// default branch every open pull request; then starts the runs that their
+    /// events start.
     /// Once a poll has succeeded, and otherwise polls.
     pub async fn refresh(&mut self, subjects: BTreeSet<Subject>) -> Result<()> {
         let Some(kept) = self.kept.clone() else {

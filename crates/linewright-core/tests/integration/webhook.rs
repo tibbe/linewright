@@ -1,6 +1,7 @@
 use linewright_core::domain::{Item, Number, Pull, PullState, Snapshot};
+use linewright_core::store::changes::Watched;
 use linewright_core::testing::*;
-use linewright_core::webhook::{Listener, Pending, Received, Subject};
+use linewright_core::webhook::{self, Listener, Pending, Received, Subject};
 
 async fn listen() -> Listener {
     Listener::bind(
@@ -541,4 +542,37 @@ fn a_refused_delivery_holds_until_a_later_one_is_accepted() {
     for (case, received, held) in cases {
         assert_eq!(received.refused_since_accepted(), held.map(at), "{case}");
     }
+}
+
+#[test_log::test]
+fn a_delivered_commit_or_push_has_what_changed_read_with_the_commits_checks_or_every_open_pull_request()
+ {
+    let watch = |subjects: &[Subject]| {
+        let mut watched = Watched::default();
+        let names_changes =
+            webhook::watch(&subjects.iter().cloned().collect(), "main", &mut watched);
+        (names_changes, watched.commits, watched.open_pulls)
+    };
+    let commits = |list: &[&str]| list.iter().map(ToString::to_string).collect();
+
+    assert_eq!(
+        watch(&[Subject::Item(Item::Issue(Number(7))), Subject::WorkflowRuns]),
+        (false, commits(&[]), false),
+        "an item and the workflow runs are read alone"
+    );
+    assert_eq!(
+        watch(&[Subject::Commit("7e8e2de".into())]),
+        (true, commits(&["7e8e2de"]), false)
+    );
+    assert_eq!(
+        watch(&[Subject::Push("50-pull".into())]),
+        (true, commits(&[]), false)
+    );
+    assert_eq!(
+        watch(&[
+            Subject::Push("main".into()),
+            Subject::Commit("6dcb09b".into())
+        ]),
+        (true, commits(&["6dcb09b"]), true)
+    );
 }

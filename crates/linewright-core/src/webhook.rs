@@ -15,6 +15,7 @@ use tracing::{info, info_span, warn};
 use crate::clock::Clock;
 use crate::domain::{Item, Number, Snapshot, Timestamp};
 use crate::listening::{Address, Listening};
+use crate::store::changes::Watched;
 
 pub const SECRET_VARIABLE: &str = "LINEWRIGHT_WEBHOOK_SECRET";
 
@@ -63,6 +64,29 @@ impl Subject {
             Subject::Push(_) | Subject::WorkflowRuns => vec![],
         }
     }
+}
+
+/// Adds to `watched` what a read of what changed reads beside it for
+/// deliveries of `subjects`: each commit's check suites and statuses, and
+/// after a push to `default_branch` every open pull request. Whether they name
+/// a commit or a push, which only a read of what changed reads: where not,
+/// what they name is read alone.
+pub fn watch(subjects: &BTreeSet<Subject>, default_branch: &str, watched: &mut Watched) -> bool {
+    let mut names_changes = false;
+    for subject in subjects {
+        match subject {
+            Subject::Commit(commit) => {
+                watched.commits.insert(commit.clone());
+                names_changes = true;
+            }
+            Subject::Push(branch) => {
+                watched.open_pulls |= branch == default_branch;
+                names_changes = true;
+            }
+            Subject::Item(_) | Subject::WorkflowRuns => {}
+        }
+    }
+    names_changes
 }
 
 impl From<Item> for Subject {

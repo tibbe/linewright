@@ -1,0 +1,1020 @@
+{
+  "data": {
+    "repository": {
+      "i15175": {
+        "__typename": "PullRequest",
+        "number": 15175,
+        "url": "https://github.com/cli/cli/pull/15175",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Add WordPress Studio support to `gh skill`",
+        "body": "`gh skill install` could not target the WordPress Studio coding agent. This adds `wp-studio` as a supported agent with WordPress Studio\u2019s global skill directory.\n\n### Description\n\n- Register `wp-studio` with the registry:\n  - Project scope: `.agents/skills`\n  - User scope: `.studio/skills`\n- Add coverage for agent lookup, flag parsing, and both installation paths.\n- Expose the agent through existing agent help and completion generation.\n\n```sh\ngh skill install cli/cli gh --agent wp-studio --scope user\n```\n\nThis installs the skill at `~/.studio/skills/gh/SKILL.md`.\n\n### How did you test this change?\n\nI built `gh` and installed a local skill as `wp-studio` at project and user scope. I confirmed that files landed in `.agents/skills/<name>` and `~/.studio/skills/<name>`, respectively. I also confirmed that help lists `WordPress Studio (wp-studio)`.\n\n### Key points\n\n- Uses the shared `.agents/skills` project directory.\n- Adds no new installation logic or command flags.\n\n### Notes for reviewers\n\nStart with the agent registry entry. The remaining changes are focused tests around lookup, parsing, and path resolution.\n\n### Authorship and follow-up\n\nWho wrote this:\n\n- [ ] A human wrote it.\n- [ ] An agent wrote it under close human direction.\n- [x] An agent wrote it independently, and no human has guided the implementation beyond the initial prompt.\n\nWho answers review comments:\n\n- [ ] @username will read and reply directly. Name the account.\n- [ ] An agent will draft replies and @username will read them before they are posted.\n- [x] Nobody has explicitly committed to replying.\n\n<!-- START COPILOT CODING AGENT SUFFIX -->\n\n- Fixes #15174",
+        "createdAt": "2026-11-26T17:58:05Z",
+        "updatedAt": "2026-11-26T19:38:33Z",
+        "headRefName": "copilot/gh-skill-add-wp-studio-support",
+        "baseRefName": "trunk",
+        "mergedAt": "2026-11-26T19:38:30Z",
+        "headRefOid": "2dfda2ae9e64f9e3f153df3bee9c775c1cc945e5",
+        "baseRef": {
+          "target": {
+            "oid": "88e8d7abc3e5b1429f05d6902e7da61b91f23f1b"
+          }
+        },
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "BagToad"
+        },
+        "labels": {
+          "nodes": []
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "BagToad"
+            },
+            {
+              "login": "Copilot"
+            }
+          ]
+        },
+        "isCrossRepository": false,
+        "headRepository": {
+          "nameWithOwner": "cli/cli"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-11-26T17:58:05Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "assignee": {
+                "__typename": "Bot",
+                "login": "copilot-swe-agent"
+              }
+            },
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-11-26T17:58:06Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "assignee": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-26T17:58:07Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "requestedReviewer": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer"
+              }
+            },
+            {
+              "__typename": "ReadyForReviewEvent",
+              "createdAt": "2026-11-26T18:13:49Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-26T18:13:50Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "requestedReviewer": null
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-26T18:13:50Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "requestedReviewer": null
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-26T18:13:51Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "niik"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-26T18:14:00Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "babakks"
+              }
+            },
+            {
+              "__typename": "ClosedEvent",
+              "createdAt": "2026-11-26T19:38:30Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            }
+          ]
+        },
+        "reviewRequests": {
+          "nodes": [
+            {
+              "requestedReviewer": null
+            },
+            {
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "niik"
+              }
+            }
+          ]
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "BagToad"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Mw"
+          },
+          "nodes": [
+            {
+              "path": "internal/skills/registry/registry.go"
+            },
+            {
+              "path": "internal/skills/registry/registry_test.go"
+            },
+            {
+              "path": "pkg/cmd/skills/install/install_test.go"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": []
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDODKw3uc8AAAABalGK4A",
+              "author": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer"
+              },
+              "state": "COMMENTED",
+              "body": "Copilot wasn't able to review any files in this pull request. Check if the **Files changed** in this pull request are included in [default exclusions](https://docs.github.com/en/copilot/reference/review-excluded-files).\n\n\n\n",
+              "submittedAt": "2026-11-26T17:58:13Z",
+              "commit": {
+                "oid": "ee30243ad5889c440f199da4d7e23b6067d118db"
+              }
+            },
+            {
+              "id": "PRR_kwDODKw3uc8AAAABalRcKQ",
+              "author": {
+                "__typename": "User",
+                "login": "babakks"
+              },
+              "state": "APPROVED",
+              "body": "LGTM",
+              "submittedAt": "2026-11-26T18:17:38Z",
+              "commit": {
+                "oid": "2dfda2ae9e64f9e3f153df3bee9c775c1cc945e5"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "label-external",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "label-external",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "lint",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (ubuntu-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL-Build (actions, none, security-and-quality)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (windows-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (macos-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-from-default-branch",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-from-default-branch",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "govulncheck",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "integration-tests (ubuntu-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "integration-tests (windows-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "integration-tests (macos-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-requirements / check-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-requirements / check-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-requirements / close-unmet-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-requirements / close-unmet-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-unmet-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-unmet-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-no-help-wanted",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-no-help-wanted",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ready-for-review",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ready-for-review",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i14973": {
+        "__typename": "PullRequest",
+        "number": 14973,
+        "url": "https://github.com/cli/cli/pull/14973",
+        "state": "CLOSED",
+        "isDraft": false,
+        "title": "feat(pr create): add --json and --jq flags",
+        "body": "Fixes #11247\n\n### Description\n\nCurrently, `gh pr create` only outputs the plain-text URL of the newly created pull request upon success. In automated CI/CD workflows and developer scripts, users frequently need additional pull request metadata (such as the pull request `number` or `id`) and are forced to resort to manual string parsing (e.g., `basename \"$PR_URL\"`).\n\nThis PR adds `--json` and `--jq` output flags to `gh pr create`, allowing callers to retrieve structured metadata (`id`, `number`, `url`) in a manner consistent with other `gh` subcommands (such as `gh pr view`).\n\n### How did you test this change?\n\nI built the binary locally with `go build -o bin/gh ./cmd/gh` and performed manual verification of the command's flags, mutual exclusion guards, and output formatting:\n\n1. Flag registration and help inspection:\n   - I ran `./bin/gh pr create --help` and verified that `--json` and `--jq` appear under `FLAGS`, `-T, --template file` is preserved as the PR body template flag, and `JSON FIELDS` lists `id, number, url`.\n\n2. Mutual exclusion validation:\n   - I ran `./bin/gh pr create --dry-run --json id` and verified it exited with:\n     ```\n     `--dry-run` is not supported with `--json`\n     ```\n   - I ran `./bin/gh pr create --jq .number` and verified it exited with:\n     ```\n     cannot use `--jq` without specifying `--json`\n     ```\n   - I ran `./bin/gh pr create --web --json id` and verified it exited with:\n     ```\n     cannot use `--web` with `--json`\n     ```\n\n3. Automated test verification:\n   - Executed `go test ./pkg/cmdutil ./pkg/cmd/pr/create ./api` with 100% passing tests covering all 5 acceptance criteria (tty JSON output, non-tty JSON output, jq filtering, dry-run mutual exclusion, and template flag coexistence).\n\n### Key points\n\n- In `gh pr create`, `--template` (shorthand `-T`) is already used for pointing to a markdown template file for the PR body. Adding `--template` as a JSON output template would create flag collision and confuse users and automated tooling. As agreed in #11247, JSON Go templating is intentionally omitted for `pr create` while providing `--json` and `--jq`.\n- Introduced `cmdutil.AddJSONAndJQFlags` and added a `withTemplateFlag` parameter to `cmdutil.checkJSONFlags` to ensure existing host command `--template` flags are not treated as missing JSON templates.\n- Added `number` to the `CreatePullRequest` GraphQL mutation in `api/queries_pr.go`.\n- Added `Exporter` to `CreateOptions` in `pkg/cmd/pr/create/create.go` and wired it into `submitPR`, suppressing plain-text URL output when an exporter is active.\n\n### Notes for reviewers\n\n- Review could start at `pkg/cmdutil/json_flags.go` to see the new `AddJSONAndJQFlags` helper and updated `checkJSONFlags`, followed by `pkg/cmd/pr/create/create.go` and `pkg/cmd/pr/create/create_test.go`.\n- This addresses the acceptance criteria defined by @babakks in #11247 and resolves the conflict present in earlier stale PRs.\n\n### Authorship and follow-up\n\nWho wrote this:\n\n- [ ] A human wrote it.\n- [x] An agent wrote it under close human direction.\n- [ ] An agent wrote it independently, and no human has guided the implementation beyond the initial prompt.\n\nWho answers review comments:\n\n- [x] @arifrhm will read and reply directly.\n- [ ] An agent will draft replies and @arifrhm will read them before they are posted.\n- [ ] Nobody has explicitly committed to replying.\n",
+        "createdAt": "2026-11-06T19:40:16Z",
+        "updatedAt": "2026-11-06T19:45:56Z",
+        "headRefName": "feat/pr-create-json-flags",
+        "baseRefName": "trunk",
+        "mergedAt": null,
+        "headRefOid": "50e4e763870d05b29fd1930f51c5e51e1cead64b",
+        "baseRef": {
+          "target": {
+            "oid": "88e8d7abc3e5b1429f05d6902e7da61b91f23f1b"
+          }
+        },
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "BLOCKED",
+        "author": {
+          "__typename": "User",
+          "login": "arifrhm"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "needs-triage"
+            },
+            {
+              "name": "external"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": []
+        },
+        "isCrossRepository": true,
+        "headRepository": {
+          "nameWithOwner": "arifrhm/cli"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-06T19:40:17Z",
+              "actor": {
+                "__typename": "User",
+                "login": "arifrhm"
+              },
+              "requestedReviewer": null
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-06T19:40:17Z",
+              "actor": {
+                "__typename": "User",
+                "login": "arifrhm"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-11-06T19:40:18Z",
+              "actor": {
+                "__typename": "User",
+                "login": "arifrhm"
+              },
+              "requestedReviewer": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-11-06T19:40:28Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "label": {
+                "name": "external"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-11-06T19:40:28Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "label": {
+                "name": "needs-triage"
+              }
+            },
+            {
+              "__typename": "ClosedEvent",
+              "createdAt": "2026-11-06T19:44:24Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            }
+          ]
+        },
+        "reviewRequests": {
+          "nodes": [
+            {
+              "requestedReviewer": null
+            },
+            {
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            }
+          ]
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "NQ"
+          },
+          "nodes": [
+            {
+              "path": "api/queries_pr.go"
+            },
+            {
+              "path": "pkg/cmd/pr/create/create.go"
+            },
+            {
+              "path": "pkg/cmd/pr/create/create_test.go"
+            },
+            {
+              "path": "pkg/cmdutil/json_flags.go"
+            },
+            {
+              "path": "pkg/cmdutil/json_flags_test.go"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": []
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDODKw3uc8AAAABWhDkDw",
+              "author": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer"
+              },
+              "state": "COMMENTED",
+              "body": "<!-- ccr-overview-v2 -->\n\n### \ud83d\udfe1 Changes recommended\n\nJSON mode can hide attachment-upload failures, omit an already-created PR after update errors, and allow browser continuation without emitting JSON.\n\n<details open>\n<summary><strong>4 open issues</strong></summary>\n\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.png\" alt=\"Medium severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Disable browser continuation when JSON output is requested](https://github.com/cli/cli/pull/14973#discussion_r4496846572) \u00b7 New\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.png\" alt=\"Medium severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Export the created PR when a subsequent update fails](https://github.com/cli/cli/pull/14973#discussion_r4496846643) \u00b7 New\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.png\" alt=\"Medium severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Preserve attachment upload errors in JSON output](https://github.com/cli/cli/pull/14973#discussion_r4496846683) \u00b7 New\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/low-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/low-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/low-v2-light.png\" alt=\"Low severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Test template loading and JSON flag coexistence](https://github.com/cli/cli/pull/14973#discussion_r4496846731) \u00b7 New\n</details>\n\n<details>\n<summary><strong>What changed in this PR</strong></summary>\n\nAdds structured output to `gh pr create` for automation, addressing #11247 while preserving the existing PR body-template flag.\n\n**Changes:**\n- Adds `--json` and `--jq` support for `id`, `number`, and `url`, with guards against incompatible flags.\n- Introduces a shared JSON/JQ flag helper that avoids conflicting with `--template`.\n- Extends the creation mutation and adds flag-validation and output tests.\n\n| File | Description |\r\n| ---- | ----------- |\r\n| `pkg/\u200bcmdutil/\u200bjson_flags.go` | Adds JSON/JQ-only flag registration and filter configuration. |\r\n| `pkg/\u200bcmdutil/\u200bjson_flags_test.go` | Tests field validation, filtering, and template-flag coexistence. |\r\n| `pkg/\u200bcmd/\u200bpr/\u200bcreate/\u200bcreate.go` | Wires structured output into PR creation and validates incompatible flags. |\r\n| `pkg/\u200bcmd/\u200bpr/\u200bcreate/\u200bcreate_test.go` | Adds JSON output cases and updates mutation fixtures. |\r\n| `api/\u200bqueries_pr.go` | Requests the created PR\u2019s number alongside its ID and URL. |\n</details>\n\n<sub>Review effort: Balanced</sub>",
+              "submittedAt": "2026-11-06T19:45:55Z",
+              "commit": {
+                "oid": "50e4e763870d05b29fd1930f51c5e51e1cead64b"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDODKw3uc60qnDl",
+              "path": "pkg/cmd/pr/create/create.go",
+              "line": 417,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDAhu7A",
+                    "url": "https://github.com/cli/cli/pull/14973#discussion_r4496846572",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "body": "\ud83d\uded1 Requirement: Disable browser continuation when JSON output is requested.\n\nBoth interactive confirmation menus still offer \u201cContinue in browser\u201d with --json, allowing the command to succeed without creating a PR through the API or emitting JSON. Require the exporter to be nil in both preview-availability conditions at create.go:656 and create.go:675, and cover both menus with JSON-enabled tests.",
+                    "createdAt": "2026-11-06T19:45:54Z",
+                    "publishedAt": "2026-11-06T19:45:55Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDODKw3uc60qnEK",
+              "path": "pkg/cmd/pr/create/create.go",
+              "line": 1150,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDAhvMw",
+                    "url": "https://github.com/cli/cli/pull/14973#discussion_r4496846643",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "body": "\ud83d\uded1 Requirement: Export the created PR even when a subsequent update fails.\n\nWhen creation succeeds but a metadata or reviewer update fails, the API returns both the created PR and an error. JSON mode suppresses the URL and returns before exporting, so scripts cannot identify the PR that was created. Export the non-nil PR on this error path while preserving the update, upload, and output errors.",
+                    "createdAt": "2026-11-06T19:45:54Z",
+                    "publishedAt": "2026-11-06T19:45:55Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDODKw3uc60qnEg",
+              "path": "pkg/cmd/pr/create/create.go",
+              "line": 1163,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDAhvWw",
+                    "url": "https://github.com/cli/cli/pull/14973#discussion_r4496846683",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "body": "\ud83d\uded1 Requirement: Preserve attachment failures when writing JSON.\n\nWhen some attachments upload and others fail, returning only the exporter result discards the saved upload error. Adding --json therefore makes an incomplete upload exit successfully without reporting the missing attachment. Join the upload error with the exporter result, and extend the partial-upload test to cover JSON output.",
+                    "createdAt": "2026-11-06T19:45:55Z",
+                    "publishedAt": "2026-11-06T19:45:55Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDODKw3uc60qnE2",
+              "path": "pkg/cmd/pr/create/create_test.go",
+              "line": 614,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDAhviw",
+                    "url": "https://github.com/cli/cli/pull/14973#discussion_r4496846731",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "body": "\ud83d\uded1 Requirement: Exercise an actual body template in the coexistence test.\n\nSetting both title and body as provided takes the direct-submit path in createRun, which never reads the template. The command also rejects combining --template with --body, so this setup represents an invocation that cannot pass flag validation. Consequently, the new test still passes if template loading is broken. Use a valid template invocation with an unprovided body, supply the template and prompt fixtures, and assert the template-derived mutation body alongside JSON output. Add a constructor case for --json with -T to verify the real command's flag coexistence.",
+                    "createdAt": "2026-11-06T19:45:55Z",
+                    "publishedAt": "2026-11-06T19:45:55Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "label-external / label_issues",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-from-default-branch / close-from-default-branch",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-requirements / check-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-requirements / close-unmet-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-unmet-requirements",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "close-no-help-wanted",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ready-for-review",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              }
+            ]
+          }
+        }
+      },
+      "i13340": {
+        "__typename": "PullRequest",
+        "number": 13340,
+        "url": "https://github.com/cli/cli/pull/13340",
+        "state": "OPEN",
+        "isDraft": false,
+        "title": "Paginate files and commits in `gh pr view --json`",
+        "body": "`gh pr view --json files` and `--json commits` silently truncate at 100 items because the initial query never follows pagination.\n\nThis adds `PageInfo` to the `Files` and `Commits` structs, requests `pageInfo` in the GraphQL fragments, and adds `preloadPrFiles` / `preloadPrCommits` that page through remaining results in the existing errgroup. This matches the pattern already used by reviews, comments, and closingIssuesReferences.\n\nAlso adds the `graphql:\"authors(first: 100)\"` tag to `PullRequestCommitCommit.Authors` so the struct-based pagination query includes the required argument (the raw GraphQL fragment already had it).\n\nFixes #13338",
+        "createdAt": "2026-05-04T05:10:01Z",
+        "updatedAt": "2026-09-07T15:10:48Z",
+        "headRefName": "fix/pr-files-commits-pagination",
+        "baseRefName": "trunk",
+        "mergedAt": null,
+        "headRefOid": "57c0c3d4b56970689ca401aecfe1a053ac705833",
+        "baseRef": {
+          "target": {
+            "oid": "88e8d7abc3e5b1429f05d6902e7da61b91f23f1b"
+          }
+        },
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "BLOCKED",
+        "author": {
+          "__typename": "User",
+          "login": "SebTardif"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "external"
+            },
+            {
+              "name": "ready-for-review"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": []
+        },
+        "isCrossRepository": true,
+        "headRepository": {
+          "nameWithOwner": "SebTardif/cli"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-05-04T05:10:02Z",
+              "actor": {
+                "__typename": "User",
+                "login": "SebTardif"
+              },
+              "requestedReviewer": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-05-04T05:10:03Z",
+              "actor": {
+                "__typename": "User",
+                "login": "SebTardif"
+              },
+              "requestedReviewer": null
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-05-04T05:10:03Z",
+              "actor": {
+                "__typename": "User",
+                "login": "SebTardif"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "babakks"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-05-04T05:10:11Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "label": {
+                "name": "external"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-05-04T05:10:11Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "label": {
+                "name": "needs-triage"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-05-04T05:10:13Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "label": {
+                "name": "unmet-requirements"
+              }
+            },
+            {
+              "__typename": "ClosedEvent",
+              "createdAt": "2026-05-04T05:26:06Z",
+              "actor": {
+                "__typename": "User",
+                "login": "BagToad"
+              }
+            },
+            {
+              "__typename": "ReopenedEvent",
+              "createdAt": "2026-05-13T08:38:48Z",
+              "actor": {
+                "__typename": "User",
+                "login": "babakks"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-05-13T08:38:58Z",
+              "actor": {
+                "__typename": "User",
+                "login": "babakks"
+              },
+              "label": {
+                "name": "ready-for-review"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-05-13T08:38:59Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "label": {
+                "name": "needs-triage"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-09-07T14:54:36Z",
+              "actor": {
+                "__typename": "User",
+                "login": "SebTardif"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "Abhirup0"
+              }
+            }
+          ]
+        },
+        "reviewRequests": {
+          "nodes": [
+            {
+              "requestedReviewer": null
+            },
+            {
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "babakks"
+              }
+            }
+          ]
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "NQ"
+          },
+          "nodes": [
+            {
+              "path": "api/queries_pr.go"
+            },
+            {
+              "path": "api/query_builder.go"
+            },
+            {
+              "path": "api/query_builder_test.go"
+            },
+            {
+              "path": "pkg/cmd/pr/shared/finder.go"
+            },
+            {
+              "path": "pkg/cmd/pr/shared/finder_test.go"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDODKw3uc8AAAABBGDpSw",
+              "url": "https://github.com/cli/cli/pull/13340#issuecomment-4368427339",
+              "author": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "body": "Thanks for your pull request! Unfortunately, it doesn't meet the requirements for review:\n\n\n- None of the referenced issues have the `help wanted` label\n\n**Please update your PR to address the above.** This PR will be automatically closed in **4 days** if these requirements are not met.\n\n<details>\n<summary>Full contribution requirements</summary>\n\n1. Include a detailed description of what this PR does\n2. Link to an issue with the `help wanted` label (use `Fixes #123` or `Closes #123`)\n</details>",
+              "createdAt": "2026-05-04T05:10:14Z",
+              "publishedAt": "2026-05-04T05:10:14Z"
+            },
+            {
+              "id": "IC_kwDODKw3uc8AAAABCJXEPw",
+              "url": "https://github.com/cli/cli/pull/13340#issuecomment-4439000127",
+              "author": {
+                "__typename": "Bot",
+                "login": "github-actions"
+              },
+              "body": "Thanks for your pull request! Unfortunately, it doesn't meet the requirements for review:\n\n\n- None of the referenced issues have the `help wanted` label\n\n**Please update your PR to address the above.** This PR will be automatically closed in **4 days** if these requirements are not met.\n\n<details>\n<summary>Full contribution requirements</summary>\n\n1. Include a detailed description of what this PR does\n2. Link to an issue with the `help wanted` label (use `Fixes #123` or `Closes #123`)\n</details>",
+              "createdAt": "2026-05-13T08:39:11Z",
+              "publishedAt": "2026-05-13T08:39:11Z"
+            },
+            {
+              "id": "IC_kwDODKw3uc8AAAABCJatQA",
+              "url": "https://github.com/cli/cli/pull/13340#issuecomment-4439059776",
+              "author": {
+                "__typename": "User",
+                "login": "babakks"
+              },
+              "body": "Reopened as discussed in https://github.com/cli/cli/issues/13338#issuecomment-4439054677",
+              "createdAt": "2026-05-13T08:47:34Z",
+              "publishedAt": "2026-05-13T08:47:34Z"
+            },
+            {
+              "id": "IC_kwDODKw3uc8AAAABTCRRVw",
+              "url": "https://github.com/cli/cli/pull/13340#issuecomment-5572415831",
+              "author": {
+                "__typename": "User",
+                "login": "SebTardif"
+              },
+              "body": "@Abhirup0\n\n> Two small suggestions:\n> 1. In `api/query_builder_test.go`, could we add a case for `commits` under `TestPullRequestGraphQL` to ensure the `prCommits` fragment with `pageInfo` is covered like `files`?\n> 2. In `TestPreloadPrFiles` and `TestPreloadPrCommits`, it might be worth adding a test case verifying error propagation when a subsequent page fails.\n\nYes. Both are in `57c0c3d4`.\n\n`TestPullRequestGraphQL` now has a `commits` case that expects `pageInfo{hasNextPage,endCursor}` on the `prCommits` fragment. `TestPreloadPrFiles` and `TestPreloadPrCommits` each have a subsequent-page 500 case: the first extra page is kept, and the function returns the error.\n",
+              "createdAt": "2026-09-07T14:54:14Z",
+              "publishedAt": "2026-09-07T14:54:14Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDODKw3uc77YvVD",
+              "author": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer"
+              },
+              "state": "COMMENTED",
+              "body": "## Pull request overview\n\nAdds pagination to `gh pr view --json files` and `--json commits` to avoid silent truncation at 100 items, aligning behavior with existing paginated PR subresources (reviews/comments/closingIssuesReferences).\n\n**Changes:**\n- Extend PR GraphQL fragments for `files` and `commits` to include `pageInfo { hasNextPage endCursor }`.\n- Add `PageInfo` to the `PullRequest.Files` and `PullRequest.Commits` response structs.\n- Implement `preloadPrFiles` / `preloadPrCommits` to fetch subsequent pages and wire them into `finder.Find`\u2019s existing `errgroup` preload flow.\n- Update query builder tests\u2019 expected fragment output for `files`.\n\n### Reviewed changes\n\nCopilot reviewed 4 out of 4 changed files in this pull request and generated 2 comments.\n\n| File | Description |\n| ---- | ----------- |\n| pkg/cmd/pr/shared/finder.go | Adds concurrent preloading functions to paginate `files` and `commits` beyond the first 100 nodes. |\n| api/query_builder_test.go | Updates expected compressed query strings to reflect `pageInfo` being included. |\n| api/query_builder.go | Extends `prFiles` / `prCommits` fragments with `pageInfo`. |\n| api/queries_pr.go | Adds `PageInfo` fields to `PullRequest.Files` and `PullRequest.Commits` to receive pagination data. |\n\n\n\n\n\n---\n\n\ud83d\udca1 <a href=\"/cli/cli/new/trunk?filename=.github/instructions/*.instructions.md\" class=\"Link--inTextBlock\" target=\"_blank\" rel=\"noopener noreferrer\">Add Copilot custom instructions</a> for smarter, more guided reviews. <a href=\"https://docs.github.com/en/copilot/customizing-copilot/adding-repository-custom-instructions-for-github-copilot\" class=\"Link--inTextBlock\" target=\"_blank\" rel=\"noopener noreferrer\">Learn how to get started</a>.",
+              "submittedAt": "2026-05-04T05:16:34Z",
+              "commit": {
+                "oid": "cbf84203b36e5d93b946a0b743c197024b0b71c5"
+              }
+            },
+            {
+              "id": "PRR_kwDODKw3uc8AAAABMef9Cg",
+              "author": {
+                "__typename": "User",
+                "login": "Abhirup0"
+              },
+              "state": "COMMENTED",
+              "body": "Looks solid. The pagination matches the existing `preloadPrComments` and `preloadPrReviews` patterns in `finder.go`, and adding `graphql:\"authors(first: 100)\"` to `PullRequestCommitCommit.Authors` correctly satisfies the connection requirement for the reflection query.\n\nTwo small suggestions:\n1. In `api/query_builder_test.go`, could we add a case for `commits` under `TestPullRequestGraphQL` to ensure the `prCommits` fragment with `pageInfo` is covered like `files`?\n2. In `TestPreloadPrFiles` and `TestPreloadPrCommits`, it might be worth adding a test case verifying error propagation when a subsequent page fails.\n",
+              "submittedAt": "2026-09-07T12:59:11Z",
+              "commit": {
+                "oid": "0292162062300d33a185d9b761e94cbfd50753d4"
+              }
+            },
+            {
+              "id": "PRR_kwDODKw3uc8AAAABMfp_iw",
+              "author": {
+                "__typename": "User",
+                "login": "Abhirup0"
+              },
+              "state": "COMMENTED",
+              "body": "Looks great! Thanks for adding the fragment coverage and the subsequent-page error tests. LGTM.\n",
+              "submittedAt": "2026-09-07T15:10:48Z",
+              "commit": {
+                "oid": "57c0c3d4b56970689ca401aecfe1a053ac705833"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDODKw3uc5_QEu1",
+              "path": "pkg/cmd/pr/shared/finder.go",
+              "line": 577,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc69g1mE",
+                    "url": "https://github.com/cli/cli/pull/13340#discussion_r3179501956",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "body": "This change introduces pagination for `files`/`commits`, but there are no new regression tests asserting that additional pages are fetched and appended when `pageInfo.hasNextPage` is true. Consider adding a test that stubs multiple GraphQL pages and verifies the final exported `files`/`commits` lengths to prevent silent truncation from regressing.",
+                    "createdAt": "2026-05-04T05:16:34Z",
+                    "publishedAt": "2026-05-04T05:16:34Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDODKw3uc5_QEvG",
+              "path": "pkg/cmd/pr/shared/finder.go",
+              "line": 630,
+              "isOutdated": false,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc69g1mZ",
+                    "url": "https://github.com/cli/cli/pull/13340#discussion_r3179501977",
+                    "author": {
+                      "__typename": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "body": "`preloadPrCommits` paginates using a struct-based GraphQL query, but the commit selection relies on `api.PullRequestCommitCommit.Authors` which does not supply `authors(first:100)` like the initial `prCommits` fragment does. This can cause the pagination query to fail (missing required pagination args on the `authors` connection) or to return inconsistent author data for commits beyond the first page. Update the pagination query to explicitly request `authors(first:100)` (e.g., via an inline struct field tag or by adding a `graphql` tag on the Authors field in the commit type used for struct queries).",
+                    "createdAt": "2026-05-04T05:16:34Z",
+                    "publishedAt": "2026-05-04T05:16:34Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": null
+      }
+    }
+  }
+}

@@ -20,6 +20,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod activity;
 mod changes;
 mod job_log;
 pub mod rate_limit;
@@ -1006,6 +1007,21 @@ impl GitHub {
         body: Option<Value>,
     ) -> Result<T> {
         self.rest_of(method, path, body, API_VERSION).await
+    }
+
+    /// A page that `path`, or a URL GitHub gave, lists, with the URL of the
+    /// next page, if any
+    /// (<https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api#using-link-headers>).
+    async fn rest_page<T: DeserializeOwned>(&self, path: &str) -> Result<(Vec<T>, Option<String>)> {
+        let request = format!("GET {path}");
+        let answer = self.answer_retried(Method::GET, path, None).await?;
+        if !answer.status.is_success() {
+            return Err(answer.refusal(request).into());
+        }
+        let next = header(&answer.headers, "link").and_then(|link| next_link(&link));
+        let page =
+            serde_json::from_str(&answer.body).with_context(|| format!("decoding {request}"))?;
+        Ok((page, next))
     }
 
     /// As [`GitHub::rest`], of the API's `version`.

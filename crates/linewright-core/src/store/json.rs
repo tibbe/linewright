@@ -193,10 +193,27 @@ pub enum EventJson {
     IssueCommented {
         actor: Login,
     },
+    IssueMentioned {
+        actor: Login,
+    },
     IssueClosed {
         actor: Login,
     },
     PullRequestOpened {
+        actor: Login,
+    },
+    PullRequestReady {
+        actor: Login,
+    },
+    PullRequestReopened {
+        actor: Login,
+    },
+    PullRequestSynchronized {
+        actor: Login,
+    },
+    PullRequestLabeled {
+        /// The label that the event adds.
+        label: String,
         actor: Login,
     },
     PullRequestClosed {
@@ -205,14 +222,32 @@ pub enum EventJson {
     PullRequestMerged {
         actor: Login,
     },
+    PullRequestEnqueued {
+        actor: Login,
+    },
+    PullRequestDequeued {
+        actor: Login,
+    },
+    PullRequestAssigned {
+        actor: Login,
+    },
     PullRequestCommented {
+        actor: Login,
+    },
+    PullRequestMentioned {
+        actor: Login,
+    },
+    PullRequestReviewRequested {
         actor: Login,
     },
     PullRequestReviewSubmitted {
         actor: Login,
     },
     PullRequestConflicted,
+    Push(PushJson),
+    CheckSuiteCompleted(CheckSuiteJson),
     WorkflowRunCompleted(WorkflowRunJson),
+    CommitStatus(CommitStatusJson),
     CronFired {
         /// The entry's cron expression.
         schedule: String,
@@ -229,14 +264,96 @@ impl EventJson {
             | EventJson::IssueLabeled { actor, .. }
             | EventJson::IssueAssigned { actor }
             | EventJson::IssueCommented { actor }
+            | EventJson::IssueMentioned { actor }
             | EventJson::IssueClosed { actor }
             | EventJson::PullRequestOpened { actor }
+            | EventJson::PullRequestReady { actor }
+            | EventJson::PullRequestReopened { actor }
+            | EventJson::PullRequestSynchronized { actor }
+            | EventJson::PullRequestLabeled { actor, .. }
             | EventJson::PullRequestClosed { actor }
             | EventJson::PullRequestMerged { actor }
+            | EventJson::PullRequestEnqueued { actor }
+            | EventJson::PullRequestDequeued { actor }
+            | EventJson::PullRequestAssigned { actor }
             | EventJson::PullRequestCommented { actor }
+            | EventJson::PullRequestMentioned { actor }
+            | EventJson::PullRequestReviewRequested { actor }
             | EventJson::PullRequestReviewSubmitted { actor }
-            | EventJson::WorkflowRunCompleted(WorkflowRunJson { actor, .. }) => Some(actor),
+            | EventJson::Push(PushJson { actor, .. })
+            | EventJson::CheckSuiteCompleted(CheckSuiteJson { actor, .. })
+            | EventJson::WorkflowRunCompleted(WorkflowRunJson { actor, .. })
+            | EventJson::CommitStatus(CommitStatusJson { actor, .. }) => Some(actor),
             EventJson::PullRequestConflicted | EventJson::CronFired { .. } => None,
+        }
+    }
+
+    /// The label that a label event adds.
+    pub fn added_label(&self) -> Option<&str> {
+        if let EventJson::IssueLabeled { label, .. } | EventJson::PullRequestLabeled { label, .. } =
+            self
+        {
+            Some(label)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushJson {
+    pub branch: String,
+    /// The branch's head after the push.
+    pub commit: String,
+    pub actor: Login,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckSuiteJson {
+    pub conclusion: AttemptConclusion,
+    pub commit: String,
+    /// `None` where it has no head branch, as for a fork's commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub actor: Login,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitStatusJson {
+    pub state: StatusState,
+    /// The status's name, such as `ci/build`.
+    pub context: String,
+    pub commit: String,
+    pub actor: Login,
+}
+
+/// The state of a commit status that is an event: one that is no longer
+/// pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusState {
+    Success,
+    Failure,
+    Error,
+}
+
+impl StatusState {
+    /// The state named `name`, whatever its case, such as `failure`.
+    pub fn from_name(name: &str) -> Option<StatusState> {
+        [
+            StatusState::Success,
+            StatusState::Failure,
+            StatusState::Error,
+        ]
+        .into_iter()
+        .find(|state| state.name().eq_ignore_ascii_case(name))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            StatusState::Success => "success",
+            StatusState::Failure => "failure",
+            StatusState::Error => "error",
         }
     }
 }
@@ -677,6 +794,36 @@ mod tests {
             EventJson::PullRequestMerged { actor: alice() },
             EventJson::PullRequestCommented { actor: alice() },
             EventJson::PullRequestReviewSubmitted { actor: alice() },
+            EventJson::IssueMentioned { actor: alice() },
+            EventJson::PullRequestReady { actor: alice() },
+            EventJson::PullRequestReopened { actor: alice() },
+            EventJson::PullRequestSynchronized { actor: alice() },
+            EventJson::PullRequestLabeled {
+                label: "needs-review".into(),
+                actor: alice(),
+            },
+            EventJson::PullRequestEnqueued { actor: alice() },
+            EventJson::PullRequestDequeued { actor: alice() },
+            EventJson::PullRequestAssigned { actor: alice() },
+            EventJson::PullRequestMentioned { actor: alice() },
+            EventJson::PullRequestReviewRequested { actor: alice() },
+            EventJson::Push(PushJson {
+                branch: "main".into(),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                actor: alice(),
+            }),
+            EventJson::CheckSuiteCompleted(CheckSuiteJson {
+                conclusion: AttemptConclusion::Known(Conclusion::Failure),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                branch: None,
+                actor: alice(),
+            }),
+            EventJson::CommitStatus(CommitStatusJson {
+                state: StatusState::Error,
+                context: "ci/build".into(),
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                actor: Login::new("circleci[bot]"),
+            }),
         ]
     }
 
@@ -730,6 +877,18 @@ mod tests {
 }"#
         );
         assert!(!rendered[7].contains("branch"), "{}", rendered[7]);
+        assert_eq!(
+            rendered[24],
+            "{\n  \"event\": \"push\",\n  \"branch\": \"main\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"actor\": \"alice\"\n}"
+        );
+        assert_eq!(
+            rendered[25],
+            "{\n  \"event\": \"check_suite_completed\",\n  \"conclusion\": \"failure\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"actor\": \"alice\"\n}"
+        );
+        assert_eq!(
+            rendered[26],
+            "{\n  \"event\": \"commit_status\",\n  \"state\": \"error\",\n  \"context\": \"ci/build\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"actor\": \"circleci[bot]\"\n}"
+        );
         assert_eq!(
             rendered[8],
             "{\n  \"event\": \"cron_fired\",\n  \"schedule\": \"0 6 * * 1\",\n  \"time\": \"2026-12-01T06:00:00Z\"\n}"
