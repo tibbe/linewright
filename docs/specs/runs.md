@@ -366,7 +366,7 @@ A run goes from one outcome to the next as this table says.
 | waiting | the wait's deadline passes | failed | as under "A run that fails" below |
 | waiting | a person stops the run, or an entry whose `overlap` is `cancel` starts a run on its item ([One run at a time](#one-run-at-a-time)) | cancelled | |
 | failed | a person resumes the run | working, or waiting where it failed at a wait | as under [A failed run](#a-failed-run) |
-| failed | a person discards the run, or closes its item | failed | as under [A failed run](#a-failed-run) |
+| failed | a person discards the run, or its item closes after the run started | failed | as under [A failed run](#a-failed-run) |
 
 - **A run that fails.** A run fails when a session ends unexpectedly, a wait
   passes its deadline, a loop runs out of rounds, an output fails, the run lacks
@@ -468,8 +468,8 @@ can have the same run go on from where it failed, or discard it.
 - **Discarding.** A person discards a failed run with "Discard" on
   [Run](#run), or with `lw discard ID`. Linewright removes the run's clone.
   The run stays failed, and cannot be resumed.
-- **A closed item.** When the item of a failed run is closed, Linewright
-  discards the run.
+- **A closed item.** When the item of a failed run closes after the run
+  started, Linewright discards the run.
 
 ## Holds
 

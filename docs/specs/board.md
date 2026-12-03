@@ -33,7 +33,7 @@ table that fits the item.
 
 | Status         | When                                                                                 |
 | -------------- | ------------------------------------------------------------------------------------ |
-| Done           | The item is closed or merged.                                                        |
+| Done           | The item is closed or merged, except as under "Work on a closed item" below.         |
 | Working        | A run is working on the item.                                                        |
 | Needs a person | The item has the `ready-for-human` label, or its last run failed.                    |
 | In review      | The item is an open pull request, an open pull request closes it, or its run waits.  |
@@ -43,6 +43,10 @@ table that fits the item.
   if a run filed it, or if an event waits to start a run on it
   ([One run at a time](runs.md#one-run-at-a-time)). No other item has a
   status.
+- **Work on a closed item.** A closed or merged item is not Done while a
+  run works on it. It is not Done either while its last run started after
+  the item closed and failed, until a person discards that run
+  ([A failed run](runs.md#a-failed-run)).
 - **No status.** An item that fits no row has no status and no card.
 - **An event that waits.** An event waits to start a run while an open issue
   blocks the item ([What starts a run](pipeline.md#what-starts-a-run)),
