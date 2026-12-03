@@ -913,15 +913,38 @@ A skipped output has not failed.
 
 What a wait can wait for, under `stages.<stage_id>.wait`. A wait is for the
 run's pull request, and about its head commit when the run comes to the wait:
-it ends only while that commit is the head. A wait whose commit is no longer
-the head, as after someone else's push, fails at its deadline with "the head of
-the pull request is not COMMIT".
+it ends only while that commit is the head.
 
 | `wait` | Waits for | Its outcomes |
 | --- | --- | --- |
-| `checks` | every check on the pull request's head to finish | `passed` where no check failed, `failed` where one did |
-| `merge-allowed` | GitHub to allow the pull request's merge, under the rules of its base branch | `allowed`; `behind`, where GitHub would allow the merge if the branch were not behind the default branch |
+| `checks` | the checks on the wait's commit to settle | `passed` where no check failed, `failed` where one did |
+| `merge-allowed` | GitHub to allow the pull request's merge at the wait's commit, under the rules of its base branch | `allowed`; `behind`, where GitHub would allow the merge if the branch were not behind the default branch |
 
-Where no check has appeared `ci-grace` after the pull request's last push
-([Settings](settings.md#the-settings)), a wait for `checks` ends as `passed`. A
-check is a check run or a commit status on the pull request's head commit.
+A check is a check run or a commit status on the commit. The checks on a commit
+have settled when all of these are true:
+
+- At least one check has reported. A commit with no check has not settled, so a
+  pull request whose CI never starts waits until the deadline.
+- No check is still running. A failed check does not end the wait while
+  another still runs.
+- Every check that the base branch requires, in its rulesets or its branch
+  protection, has reported. Where Linewright cannot read which checks these
+  are, the checks do not settle.
+- No GitHub Actions workflow run on the commit is unfinished, or waits for
+  approval to run.
+
+A wait that passes its deadline fails the run with "the checks did not finish
+within DEADLINE: WHY" or "the merge was not allowed within DEADLINE: WHY". WHY
+is the first of these that fits:
+
+| What the wait lacks | WHY |
+| --- | --- |
+| the wait's commit is no longer the head, as after someone else's push | "the head of the pull request is not COMMIT", where COMMIT is the wait's commit, as its ID in backticks |
+| `checks`: the checks that the base branch requires could not be read | "the checks that the base branch requires could not be read: ERROR" |
+| `checks`: no check has appeared | "no check has appeared" |
+| `checks`: checks are running | their names, each in backticks, joined by ", " |
+| `checks`: checks that the base branch requires have not reported | "LIST, which the base branch requires, have not reported", where LIST is their names, each in backticks, joined by ", " |
+| `checks`: workflow runs have not finished | "LIST have not finished", where LIST is the names of their workflows, each in backticks, joined by ", " |
+| `merge-allowed`: the pull request conflicts | "the pull request conflicts with the default branch" |
+| `merge-allowed`: GitHub requires something | "GitHub requires LIST" |
+| `merge-allowed`: GitHub has not said | "GitHub has not said whether the pull request can merge" |

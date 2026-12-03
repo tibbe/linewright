@@ -13,7 +13,9 @@ mod wait;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-pub use advance::{Advance, Happened, Kept, Mismatch, Stood, Waited, advance, at_restart, waited};
+pub use advance::{
+    Advance, Happened, Kept, Mismatch, Stood, Waited, advance, at_restart, waited, waits_for,
+};
 pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
     Waits, Why, dispatch, first_entry, holder,
@@ -21,7 +23,7 @@ pub use dispatch::{
 pub use ended::let_go;
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};
 pub use stop::{HeldRead, stopped};
-pub use wait::{PullObserved, wait_outcome};
+pub use wait::WaitRead;
 
 use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;

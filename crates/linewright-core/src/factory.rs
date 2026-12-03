@@ -24,14 +24,14 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Position, PullObserved,
-    Ready, RunState, Start, Waited,
+    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Position, Ready, RunState,
+    Start, WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
 use crate::harness::Harness;
 use crate::holds::{Drain, InForce, Memory};
-use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName};
+use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
 use crate::runs::{
@@ -75,9 +75,6 @@ pub struct FactoryConfig {
     /// The ceiling on trials and scorers of benchmark runs in flight.
     pub max_trials: usize,
     pub result_retries: u32,
-    /// How long after a pull request's last push a wait for its checks
-    /// passes where no check has appeared.
-    pub ci_grace: Duration,
     /// The `bash` that runs the maintenance command.
     pub bash: PathBuf,
     /// The operator's settings for sessions.
@@ -225,7 +222,6 @@ struct Pipelines {
     waits: BTreeMap<RunId, Waiter>,
     /// The failed runs that a person resumed, until they go on.
     resumes: BTreeMap<RunId, Resumed>,
-    ci_grace: Duration,
     /// Each schedule's last time, as the record keeps it.
     schedules_kept: LastTimes,
 }
@@ -317,7 +313,7 @@ enum WaitReads {
 
 impl WaitReads {
     /// Those that webhook deliveries of `subjects` name: each item named,
-    /// and, for a commit or a push, every one.
+    /// and, for a commit, a push or a workflow run, every one.
     fn of(subjects: &BTreeSet<Subject>) -> WaitReads {
         let mut named = BTreeSet::new();
         for subject in subjects {
@@ -325,8 +321,9 @@ impl WaitReads {
                 Subject::Item(item) => {
                     named.insert(item.number());
                 }
-                Subject::Commit(_) | Subject::Push(_) => return WaitReads::All,
-                Subject::WorkflowRuns => {}
+                Subject::Commit(_) | Subject::Push(_) | Subject::WorkflowRuns => {
+                    return WaitReads::All;
+                }
             }
         }
         WaitReads::Of(named)
@@ -475,7 +472,6 @@ impl Factory {
             assigned: BTreeSet::new(),
             waits: BTreeMap::new(),
             resumes: BTreeMap::new(),
-            ci_grace: config.ci_grace,
             schedules_kept: schedules,
         };
         let mut pipeline = pipeline;
@@ -1488,14 +1484,23 @@ impl Pipelines {
             let Some(pull) = run.pull else {
                 continue;
             };
-            let read = match self.shell.sessions.store.pull(pull).await {
-                Ok(read) => PullObserved::of(read),
+            let store = &self.shell.sessions.store;
+            let read = match engine::waits_for(&run, files.pipeline()) {
+                Ok(WaitFor::Checks) => store.head_checks(pull).await.map(WaitRead::Checks),
+                Ok(WaitFor::MergeAllowed) => store.pull(pull).await.map(WaitRead::merge),
+                Err(mismatch) => {
+                    warn!(run = %run.id, error = %mismatch, "reading what a run waits for");
+                    continue;
+                }
+            };
+            let read = match read {
+                Ok(read) => read,
                 Err(error) => {
                     warn!(run = %run.id, pull = %pull, error = format!("{error:#}"), "reading the pull request that a run waits for");
                     continue;
                 }
             };
-            match engine::waited(&run, files.pipeline(), &read, self.ci_grace, now) {
+            match engine::waited(&run, files.pipeline(), &read, now) {
                 Ok(Waited::Ended(outcome)) => {
                     if let Some(waiter) = self.waits.get_mut(&run.id) {
                         let at = waiter.ended.as_ref().map_or(now, |ended| ended.at);

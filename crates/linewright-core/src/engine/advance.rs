@@ -9,8 +9,8 @@ use crate::pipeline::{
 };
 use crate::runs::RunId;
 
-use super::reason::{ChecksLack, FailReason, MergeLack};
-use super::wait::{PullObserved, checks_lack, finished, merge_lack};
+use super::reason::FailReason;
+use super::wait::{Lack, WaitRead, stands};
 use super::{After, At, Position, RunState};
 
 /// What happened to a run.
@@ -24,10 +24,10 @@ pub enum Happened {
     OutputsMade,
     /// What its wait waited for happened, with this outcome.
     WaitEnded(Outcome),
-    /// Its wait's deadline passed, with its pull request as the store shows
-    /// it. A wait whose store shows what it waited for ends as it would
-    /// have.
-    DeadlinePassed(PullObserved),
+    /// Its wait's deadline passed, with what the store shows of its pull
+    /// request. A wait whose store shows what it waited for ends as it
+    /// would have.
+    DeadlinePassed(WaitRead),
     /// It could not go on.
     Failed(FailReason),
     /// A person stopped it.
@@ -113,16 +113,16 @@ pub fn advance(
         }
         (Happened::OutputsMade, At::Acting(after)) => walk.after_outputs(after),
         (
-            Happened::DeadlinePassed(pull),
+            Happened::DeadlinePassed(read),
             At::Waiting {
                 position, commit, ..
             },
         ) => {
             let wait = walk.wait(position)?;
-            if let Some(outcome) = finished(wait.wait(), commit, &pull) {
-                return walk.act_on(position.clone(), outcome);
+            match walk.stands_by(wait, commit, &read)? {
+                Ok(outcome) => walk.act_on(position.clone(), outcome),
+                Err(lack) => Ok(Advance::Fail(past_deadline(wait, lack))),
             }
-            Ok(Advance::Fail(past_deadline(wait, commit, &pull)))
         }
         (Happened::Restarted, _) => walk.restart(),
         (Happened::Failed(reason), _) => Ok(Advance::Fail(reason)),
@@ -143,18 +143,18 @@ pub enum Waited {
 }
 
 /// Where the wait of `run`, a run at a wait of `pipeline`, stands at `now`,
-/// by what the store shows of its pull request, `pull`: ended as
-/// [`wait_outcome`](super::wait_outcome) says with `ci_grace`, else failed
-/// once its deadline has passed.
+/// by what the store shows of its pull request, `read`: ended once the
+/// store shows what it waits for at its commit, else failed once its
+/// deadline has passed.
 ///
 /// # Errors
 ///
-/// A [`Mismatch`] where `run` is not at a wait of `pipeline`.
+/// A [`Mismatch`] where `run` is not at a wait of `pipeline`, or `read` is
+/// not of its wait's kind.
 pub fn waited(
     run: &RunState,
     pipeline: &Pipeline,
-    pull: &PullObserved,
-    ci_grace: std::time::Duration,
+    read: &WaitRead,
     now: Timestamp,
 ) -> Result<Waited, Mismatch> {
     let walk = Walk { run, pipeline, now };
@@ -167,29 +167,39 @@ pub fn waited(
         return Err(walk.mismatch(format!("a wait's end to a run at {:?}", run.at)));
     };
     let wait = walk.wait(position)?;
-    if let Some(outcome) = super::wait_outcome(wait.wait(), commit, pull, ci_grace, now) {
-        return Ok(Waited::Ended(outcome));
+    match walk.stands_by(wait, commit, read)? {
+        Ok(outcome) => Ok(Waited::Ended(outcome)),
+        Err(_) if now < *deadline => Ok(Waited::Waits),
+        Err(lack) => Ok(Waited::Failed(past_deadline(wait, lack))),
     }
-    if now < *deadline {
-        return Ok(Waited::Waits);
-    }
-    Ok(Waited::Failed(past_deadline(wait, commit, pull)))
 }
 
-/// Why a run fails whose wait `wait` about `commit` passed its deadline
-/// lacking what `pull` shows it lacks.
-fn past_deadline(wait: &WaitStage, commit: &CommitId, pull: &PullObserved) -> FailReason {
+/// What the wait of `run`, a run at a wait of `pipeline`, waits for, which
+/// says what of its pull request to read for [`waited`].
+///
+/// # Errors
+///
+/// A [`Mismatch`] where `run` is not at a wait of `pipeline`.
+pub fn waits_for(run: &RunState, pipeline: &Pipeline) -> Result<WaitFor, Mismatch> {
+    let mismatch = |what: String| Mismatch { run: run.id, what };
+    let At::Waiting { position, .. } = &run.at else {
+        return Err(mismatch(format!("a wait's read to a run at {:?}", run.at)));
+    };
+    match locate(pipeline, &position.stage) {
+        Some(Located::Wait(wait, _)) => Ok(wait.wait()),
+        Some(Located::Agent(..) | Located::Loop(_)) | None => Err(mismatch(format!(
+            "`{}` is no wait of the pipeline",
+            position.stage
+        ))),
+    }
+}
+
+/// Why a run fails whose wait `wait` passed its deadline lacking `lack`.
+fn past_deadline(wait: &WaitStage, lack: Lack) -> FailReason {
     let deadline = wait.deadline();
-    let moved = (pull.head != *commit).then(|| commit.clone());
-    match wait.wait() {
-        WaitFor::Checks => FailReason::ChecksDeadline {
-            deadline,
-            lack: moved.map_or_else(|| checks_lack(pull), ChecksLack::HeadMoved),
-        },
-        WaitFor::MergeAllowed => FailReason::MergeDeadline {
-            deadline,
-            lack: moved.map_or_else(|| merge_lack(pull), MergeLack::HeadMoved),
-        },
+    match lack {
+        Lack::Checks(lack) => FailReason::ChecksDeadline { deadline, lack },
+        Lack::Merge(lack) => FailReason::MergeDeadline { deadline, lack },
     }
 }
 
@@ -348,6 +358,23 @@ impl<'a> Walk<'a> {
     fn locate(&self, name: &StageName) -> Result<Located<'a>, Mismatch> {
         locate(self.pipeline, name)
             .ok_or_else(|| self.mismatch(format!("the pipeline has no stage `{name}`")))
+    }
+
+    /// Where `wait`, about `commit`, stands by `read`: a mismatch where
+    /// `read` is of another kind of wait.
+    fn stands_by(
+        &self,
+        wait: &WaitStage,
+        commit: &CommitId,
+        read: &WaitRead,
+    ) -> Result<Result<Outcome, Lack>, Mismatch> {
+        stands(wait.wait(), commit, read).ok_or_else(|| {
+            self.mismatch(format!(
+                "a read for `{}` to a wait for `{}`",
+                read.wait(),
+                wait.wait()
+            ))
+        })
     }
 
     fn wait(&self, position: &Position) -> Result<&'a WaitStage, Mismatch> {

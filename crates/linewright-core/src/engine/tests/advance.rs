@@ -1,7 +1,8 @@
 use super::*;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::domain::{Check, CheckState, Mergeability, Requirement};
+use crate::domain::{Check, CheckState, ChecksRead, Mergeability, Required, Requirement};
 
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
@@ -49,10 +50,10 @@ fn waiting(name: &str, n: u32) -> At {
     }
 }
 
-/// The pull request #8 at its head when its run came to its wait, with
-/// `checks`.
-fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserved {
-    PullObserved {
+/// The checks on the pull request #8 at its head when its run came to its
+/// wait: `checks`, with nothing required and every workflow run finished.
+fn checks_on(checks: &[(&str, CheckState)]) -> ChecksRead {
+    ChecksRead {
         head: commit(),
         checks: checks
             .iter()
@@ -61,7 +62,20 @@ fn pull(checks: &[(&str, CheckState)], mergeability: Mergeability) -> PullObserv
                 state: *state,
             })
             .collect(),
-        last_push: at(9, 0),
+        required: Required::Read(BTreeSet::new()),
+        unfinished: vec![],
+    }
+}
+
+fn checks_read(checks: &[(&str, CheckState)]) -> WaitRead {
+    WaitRead::Checks(checks_on(checks))
+}
+
+/// The pull request #8 at its head when its run came to its wait, as
+/// mergeable as `mergeability`.
+fn merge_read(mergeability: Mergeability) -> WaitRead {
+    WaitRead::Merge {
+        head: commit(),
         mergeability,
     }
 }
@@ -283,14 +297,11 @@ fn a_wait_that_ends_with_no_stage_following_is_done_after_its_actions() {
 
 #[test_log::test]
 fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
-    let running = pull(
-        &[
-            ("build", CheckState::Pending),
-            ("lint", CheckState::Passed),
-            ("test", CheckState::Pending),
-        ],
-        Mergeability::Unknown,
-    );
+    let running = checks_read(&[
+        ("build", CheckState::Pending),
+        ("lint", CheckState::Passed),
+        ("test", CheckState::Pending),
+    ]);
     let six_hours = Duration::from_hours(6);
     let cases = [
         (
@@ -303,7 +314,7 @@ fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
         ),
         (
             waiting("ci", 1),
-            pull(&[], Mergeability::Unknown),
+            checks_read(&[]),
             FailReason::ChecksDeadline {
                 deadline: six_hours,
                 lack: ChecksLack::NoneAppeared,
@@ -311,7 +322,7 @@ fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
         ),
         (
             waiting("ready", 1),
-            pull(&[], Mergeability::Conflicting),
+            merge_read(Mergeability::Conflicting),
             FailReason::MergeDeadline {
                 deadline: Duration::from_mins(90),
                 lack: MergeLack::Conflicts,
@@ -319,12 +330,9 @@ fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
         ),
         (
             waiting("ready", 1),
-            pull(
-                &[],
-                Mergeability::Blocked {
-                    requires: vec![Requirement::Approval],
-                },
-            ),
+            merge_read(Mergeability::Blocked {
+                requires: vec![Requirement::Approval],
+            }),
             FailReason::MergeDeadline {
                 deadline: Duration::from_mins(90),
                 lack: MergeLack::Requires(NonEmpty::new(Requirement::Approval, Vec::new())),
@@ -332,7 +340,7 @@ fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
         ),
         (
             waiting("ready", 1),
-            pull(&[], Mergeability::Unknown),
+            merge_read(Mergeability::Unknown),
             FailReason::MergeDeadline {
                 deadline: Duration::from_mins(90),
                 lack: MergeLack::NotSaid,
@@ -352,10 +360,7 @@ fn a_wait_whose_store_shows_what_it_waited_for_at_its_deadline_ends_as_it_would_
     assert_eq!(
         next(
             &run(waiting("ci", 1), true),
-            Happened::DeadlinePassed(pull(
-                &[("build", CheckState::Failed)],
-                Mergeability::Unknown
-            ))
+            Happened::DeadlinePassed(checks_read(&[("build", CheckState::Failed)]))
         ),
         Advance::Make {
             after: after("ci", 1, "failed"),
@@ -503,13 +508,11 @@ fn what_does_not_fit_where_the_run_is_is_a_mismatch() {
 
 #[test_log::test]
 fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failure() {
-    let grace = Duration::from_secs(120);
     let stands = |checks: &[(&str, CheckState)], now: Timestamp| {
         waited(
             &run(waiting("ci", 1), true),
             &pipeline(),
-            &pull(checks, Mergeability::Unknown),
-            grace,
+            &checks_read(checks),
             now,
         )
         .unwrap()
@@ -531,17 +534,11 @@ fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failu
         }),
         "the wait's deadline, 18:00"
     );
-    assert_eq!(
-        stands(&[], at(9, 2)),
-        Waited::Ended(outcome("passed")),
-        "no check ci-grace after the last push, at 9:00"
-    );
     assert!(
         waited(
             &run(At::Working(position("fix", 1)), true),
             &pipeline(),
-            &pull(&[], Mergeability::Unknown),
-            grace,
+            &checks_read(&[]),
             at(12, 0)
         )
         .is_err()
@@ -549,16 +546,81 @@ fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failu
 }
 
 #[test_log::test]
+fn a_wait_for_checks_on_a_commit_with_no_check_never_ends_until_its_deadline_fails_it() {
+    let stands = |now: Timestamp| {
+        waited(
+            &run(waiting("ci", 1), true),
+            &pipeline(),
+            &checks_read(&[]),
+            now,
+        )
+        .unwrap()
+    };
+
+    for now in [at(12, 0), at(12, 2), at(15, 0), at(17, 59)] {
+        assert_eq!(stands(now), Waited::Waits, "at {now}");
+    }
+    assert_eq!(
+        stands(at(18, 0)),
+        Waited::Failed(FailReason::ChecksDeadline {
+            deadline: Duration::from_hours(6),
+            lack: ChecksLack::NoneAppeared,
+        })
+    );
+}
+
+#[test_log::test]
+fn a_read_of_the_other_kind_of_wait_is_a_mismatch() {
+    assert!(
+        waited(
+            &run(waiting("ci", 1), true),
+            &pipeline(),
+            &merge_read(Mergeability::Clean),
+            at(12, 0)
+        )
+        .is_err()
+    );
+    assert!(
+        advance(
+            &run(waiting("ready", 1), true),
+            &pipeline(),
+            Happened::DeadlinePassed(checks_read(&[])),
+            at(18, 0)
+        )
+        .is_err()
+    );
+}
+
+#[test_log::test]
+fn what_a_wait_waits_for_says_what_to_read_and_a_run_not_at_a_wait_is_a_mismatch() {
+    assert_eq!(
+        waits_for(&run(waiting("ready", 1), true), &pipeline()),
+        Ok(crate::pipeline::WaitFor::MergeAllowed)
+    );
+    assert_eq!(
+        waits_for(&run(waiting("ci", 1), true), &pipeline()),
+        Ok(crate::pipeline::WaitFor::Checks)
+    );
+    assert!(waits_for(&run(At::Working(position("fix", 1)), true), &pipeline()).is_err());
+}
+
+#[test_log::test]
 fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_naming_its_commit()
 {
-    let moved = |checks: &[(&str, CheckState)], mergeability: Mergeability| PullObserved {
+    let moved_checks = |checks: &[(&str, CheckState)]| {
+        WaitRead::Checks(ChecksRead {
+            head: pushed_later(),
+            ..checks_on(checks)
+        })
+    };
+    let moved_merge = |mergeability: Mergeability| WaitRead::Merge {
         head: pushed_later(),
-        ..pull(checks, mergeability)
+        mergeability,
     };
     let cases = [
         (
             "ci",
-            moved(&[("test", CheckState::Passed)], Mergeability::Unknown),
+            moved_checks(&[("test", CheckState::Passed)]),
             FailReason::ChecksDeadline {
                 deadline: Duration::from_hours(6),
                 lack: ChecksLack::HeadMoved(commit()),
@@ -566,7 +628,7 @@ fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_
         ),
         (
             "ci",
-            moved(&[], Mergeability::Unknown),
+            moved_checks(&[]),
             FailReason::ChecksDeadline {
                 deadline: Duration::from_hours(6),
                 lack: ChecksLack::HeadMoved(commit()),
@@ -574,7 +636,7 @@ fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_
         ),
         (
             "ready",
-            moved(&[], Mergeability::Clean),
+            moved_merge(Mergeability::Clean),
             FailReason::MergeDeadline {
                 deadline: Duration::from_mins(90),
                 lack: MergeLack::HeadMoved(commit()),
@@ -583,16 +645,7 @@ fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_
     ];
     for (wait, observed, reason) in cases {
         let state = run(waiting(wait, 1), true);
-        let stands = |now: Timestamp| {
-            waited(
-                &state,
-                &pipeline(),
-                &observed,
-                Duration::from_secs(120),
-                now,
-            )
-            .unwrap()
-        };
+        let stands = |now: Timestamp| waited(&state, &pipeline(), &observed, now).unwrap();
 
         assert_eq!(stands(at(17, 59)), Waited::Waits, "`{wait}` before 18:00");
         assert_eq!(

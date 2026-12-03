@@ -1,81 +1,241 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::*;
 use crate::domain::CheckState::{Failed, Passed, Pending};
-use crate::domain::{Check, CheckState, Mergeability, Requirement};
-use crate::pipeline::WaitFor;
+use crate::domain::{Check, CheckState, ChecksRead, Mergeability, Required, Requirement};
+use crate::store::json::NonEmpty;
 
-const CI_GRACE: Duration = Duration::from_secs(120);
-
-/// A pull request last pushed at 12:00, with `checks`.
-fn pull(checks: &[CheckState], mergeability: Mergeability) -> PullObserved {
-    PullObserved {
-        head: commit(),
-        checks: checks
-            .iter()
-            .enumerate()
-            .map(|(i, state)| Check {
-                name: format!("check-{i}"),
-                state: *state,
-            })
-            .collect(),
-        last_push: at(12, 0),
-        mergeability,
+/// A run on the pull request #8, at the wait `stage`, about the commit
+/// [`commit`], whose deadline is 18:00.
+fn waiting_at(stage: &str) -> RunState {
+    RunState {
+        id: id(1),
+        entry: entry(1),
+        item: Some(Number(8)),
+        pull: Some(Number(8)),
+        at: At::Waiting {
+            position: position(stage, 1),
+            deadline: at(18, 0),
+            commit: commit(),
+        },
+        failed: false,
     }
 }
 
-fn checks(states: &[CheckState], now: Timestamp) -> Option<String> {
-    wait_outcome(
-        WaitFor::Checks,
-        &commit(),
-        &pull(states, Mergeability::Unknown),
-        CI_GRACE,
-        now,
-    )
-    .map(|outcome| outcome.to_string())
+/// The checks on the wait's commit, the head: `checks`, by name, with
+/// nothing required and every workflow run finished.
+fn on_the_head(checks: &[(&str, CheckState)]) -> ChecksRead {
+    ChecksRead {
+        head: commit(),
+        checks: checks
+            .iter()
+            .map(|(name, state)| Check {
+                name: (*name).to_string(),
+                state: *state,
+            })
+            .collect(),
+        required: Required::Read(BTreeSet::new()),
+        unfinished: vec![],
+    }
 }
 
-fn merge(mergeability: Mergeability) -> Option<String> {
-    wait_outcome(
-        WaitFor::MergeAllowed,
-        &commit(),
-        &pull(&[], mergeability),
-        CI_GRACE,
-        at(12, 0),
+fn required(names: &[&str]) -> Required {
+    Required::Read(names.iter().map(ToString::to_string).collect())
+}
+
+fn names(names: &[&str]) -> NonEmpty<String> {
+    NonEmpty::from_vec(names.iter().map(ToString::to_string).collect()).unwrap()
+}
+
+/// Where the wait for checks stands by `read` before its deadline.
+fn before_the_deadline(read: ChecksRead) -> Waited {
+    waited(
+        &waiting_at("ci"),
+        &pipeline(),
+        &WaitRead::Checks(read),
+        at(17, 59),
     )
-    .map(|outcome| outcome.to_string())
+    .unwrap()
+}
+
+/// What the wait for checks lacks by `read` at its deadline, where it
+/// fails.
+fn lacks_at_the_deadline(read: ChecksRead) -> ChecksLack {
+    let stands = waited(
+        &waiting_at("ci"),
+        &pipeline(),
+        &WaitRead::Checks(read),
+        at(18, 0),
+    )
+    .unwrap();
+    match stands {
+        Waited::Failed(FailReason::ChecksDeadline { deadline, lack }) => {
+            assert_eq!(deadline, Duration::from_hours(6));
+            lack
+        }
+        other @ (Waited::Ended(_) | Waited::Waits | Waited::Failed(_)) => {
+            panic!("the wait for checks did not fail at its deadline: {other:?}")
+        }
+    }
+}
+
+fn merge(mergeability: Mergeability) -> Waited {
+    let read = WaitRead::Merge {
+        head: commit(),
+        mergeability,
+    };
+    waited(&waiting_at("ready"), &pipeline(), &read, at(12, 0)).unwrap()
 }
 
 #[test_log::test]
 fn a_wait_for_checks_ends_once_every_check_has_finished() {
-    assert_eq!(checks(&[Passed, Pending], at(13, 0)), None);
-    assert_eq!(checks(&[Failed, Pending], at(13, 0)), None);
     assert_eq!(
-        checks(&[Passed, Passed], at(13, 0)).as_deref(),
-        Some("passed")
+        before_the_deadline(on_the_head(&[("build", Passed), ("test", Passed)])),
+        Waited::Ended(outcome("passed"))
     );
     assert_eq!(
-        checks(&[Passed, Failed], at(13, 0)).as_deref(),
-        Some("failed")
+        before_the_deadline(on_the_head(&[("build", Passed), ("test", Failed)])),
+        Waited::Ended(outcome("failed"))
+    );
+    assert_eq!(
+        before_the_deadline(on_the_head(&[("build", Passed), ("test", Pending)])),
+        Waited::Waits
     );
 }
 
 #[test_log::test]
-fn a_wait_for_checks_passes_where_no_check_appeared_ci_grace_after_the_last_push() {
-    assert_eq!(checks(&[], at(12, 1)), None);
-    assert_eq!(checks(&[], at(12, 2)).as_deref(), Some("passed"));
+fn a_failed_check_with_another_still_running_does_not_end_the_wait() {
+    let read = || on_the_head(&[("build", Failed), ("test", Pending)]);
+
+    assert_eq!(before_the_deadline(read()), Waited::Waits);
+    assert_eq!(
+        lacks_at_the_deadline(read()),
+        ChecksLack::Running(names(&["test"]))
+    );
+}
+
+#[test_log::test]
+fn a_required_check_that_has_not_reported_keeps_the_wait() {
+    let lacking = || ChecksRead {
+        required: required(&["build", "ci", "lint"]),
+        ..on_the_head(&[("build", Passed)])
+    };
+    assert_eq!(before_the_deadline(lacking()), Waited::Waits);
+    assert_eq!(
+        lacks_at_the_deadline(lacking()),
+        ChecksLack::RequiredMissing(names(&["ci", "lint"]))
+    );
+
+    let reported = ChecksRead {
+        required: required(&["ci"]),
+        ..on_the_head(&[("build", Passed), ("ci", Passed)])
+    };
+    assert_eq!(
+        before_the_deadline(reported),
+        Waited::Ended(outcome("passed"))
+    );
+}
+
+#[test_log::test]
+fn required_checks_that_cannot_be_read_keep_the_wait() {
+    let unreadable = || ChecksRead {
+        required: Required::Unreadable("Resource not accessible by integration".into()),
+        ..on_the_head(&[("build", Passed)])
+    };
+
+    assert_eq!(before_the_deadline(unreadable()), Waited::Waits);
+    assert_eq!(
+        lacks_at_the_deadline(unreadable()),
+        ChecksLack::RequiredUnreadable("Resource not accessible by integration".into())
+    );
+}
+
+#[test_log::test]
+fn a_workflow_run_unfinished_or_awaiting_approval_keeps_the_wait() {
+    let unfinished = || ChecksRead {
+        unfinished: vec!["CI".into(), "Lint".into()],
+        ..on_the_head(&[("build", Passed)])
+    };
+
+    assert_eq!(before_the_deadline(unfinished()), Waited::Waits);
+    assert_eq!(
+        lacks_at_the_deadline(unfinished()),
+        ChecksLack::Unfinished(names(&["CI", "Lint"]))
+    );
+}
+
+#[test_log::test]
+fn what_a_wait_for_checks_lacks_is_the_first_that_fits_in_the_order_of_the_reasons() {
+    let everything = || ChecksRead {
+        head: commit(),
+        checks: vec![Check {
+            name: "build".into(),
+            state: Pending,
+        }],
+        required: required(&["ci"]),
+        unfinished: vec!["CI".into()],
+    };
+    assert_eq!(
+        lacks_at_the_deadline(ChecksRead {
+            head: pushed_later(),
+            required: Required::Unreadable("refused".into()),
+            ..everything()
+        }),
+        ChecksLack::HeadMoved(commit()),
+        "the head first"
+    );
+    assert_eq!(
+        lacks_at_the_deadline(ChecksRead {
+            required: Required::Unreadable("refused".into()),
+            checks: vec![],
+            ..everything()
+        }),
+        ChecksLack::RequiredUnreadable("refused".into()),
+        "the required checks unreadable before no check"
+    );
+    assert_eq!(
+        lacks_at_the_deadline(ChecksRead {
+            checks: vec![],
+            ..everything()
+        }),
+        ChecksLack::NoneAppeared,
+        "no check before the required and the workflows"
+    );
+    assert_eq!(
+        lacks_at_the_deadline(everything()),
+        ChecksLack::Running(names(&["build"])),
+        "running before the required and the workflows"
+    );
+    assert_eq!(
+        lacks_at_the_deadline(ChecksRead {
+            checks: vec![Check {
+                name: "build".into(),
+                state: Passed,
+            }],
+            ..everything()
+        }),
+        ChecksLack::RequiredMissing(names(&["ci"])),
+        "the required before the workflows"
+    );
 }
 
 #[test_log::test]
 fn a_wait_for_merge_allowed_ends_when_the_merge_is_allowed_or_only_behind() {
-    assert_eq!(merge(Mergeability::Clean).as_deref(), Some("allowed"));
-    assert_eq!(merge(Mergeability::Behind).as_deref(), Some("behind"));
-    assert_eq!(merge(Mergeability::Conflicting), None);
+    assert_eq!(
+        merge(Mergeability::Clean),
+        Waited::Ended(outcome("allowed"))
+    );
+    assert_eq!(
+        merge(Mergeability::Behind),
+        Waited::Ended(outcome("behind"))
+    );
+    assert_eq!(merge(Mergeability::Conflicting), Waited::Waits);
     assert_eq!(
         merge(Mergeability::Blocked {
             requires: vec![Requirement::Approval]
         }),
-        None
+        Waited::Waits
     );
-    assert_eq!(merge(Mergeability::Unknown), None);
+    assert_eq!(merge(Mergeability::Unknown), Waited::Waits);
 }

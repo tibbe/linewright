@@ -544,9 +544,6 @@ pub struct Settings {
     /// How often an unparseable result goes back to its session [default: 1]
     #[arg(long, global = true)]
     pub result_retries: Option<String>,
-    /// How long to wait for CI to appear [default: 2m]
-    #[arg(long, global = true)]
-    pub ci_grace: Option<String>,
     /// Start work only on issues carrying this label [default: every issue]
     #[arg(long, global = true)]
     pub require_label: Option<String>,
@@ -580,7 +577,6 @@ pub struct Config {
     pub scorer: ScorerSettings,
     pub secrets: VariableNames,
     pub result_retries: u32,
-    pub ci_grace: TimeDelta,
     pub require_label: Option<String>,
     pub log_format: LogFormat,
 }
@@ -612,7 +608,6 @@ impl Settings {
             (SETUP_MAX_AGE, &self.setup_max_age),
             (SETUP_TIMEOUT, &self.setup_timeout),
             ("result-retries", &self.result_retries),
-            ("ci-grace", &self.ci_grace),
             ("require-label", &self.require_label),
             ("log-format", &self.log_format),
         ]
@@ -697,7 +692,7 @@ const SETUP_TIMEOUT: &str = "setup.timeout";
 
 /// The operator's settings, each with its form. A setting whose name holds
 /// a dot is a key of the mapping named before the dot.
-const SETTINGS: [(&str, Form); 28] = [
+const SETTINGS: [(&str, Form); 27] = [
     ("repo", VALUE),
     ("poll-interval", VALUE),
     ("webhook-address", VALUE),
@@ -725,7 +720,6 @@ const SETTINGS: [(&str, Form); 28] = [
     (SETUP_MAX_AGE, VALUE),
     (SETUP_TIMEOUT, VALUE),
     ("result-retries", VALUE),
-    ("ci-grace", VALUE),
     ("require-label", VALUE),
     ("log-format", VALUE),
 ];
@@ -1411,7 +1405,6 @@ impl Config {
             scorer,
             secrets,
             result_retries: number("result-retries", "1")?,
-            ci_grace: delta("ci-grace", "2m")?,
             require_label: get("require-label"),
             log_format,
         })

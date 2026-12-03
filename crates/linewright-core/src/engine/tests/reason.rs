@@ -65,6 +65,33 @@ fn a_wait_for_checks_past_its_deadline_names_the_checks_still_running() {
 }
 
 #[test_log::test]
+fn a_wait_for_checks_past_its_deadline_says_what_kept_them_from_settling() {
+    reads(
+        &FailReason::ChecksDeadline {
+            deadline: Duration::from_hours(6),
+            lack: ChecksLack::RequiredUnreadable("Resource not accessible by integration".into()),
+        },
+        "the checks did not finish within 6h: the checks that the base branch requires could \
+         not be read: Resource not accessible by integration",
+    );
+    reads(
+        &FailReason::ChecksDeadline {
+            deadline: Duration::from_hours(6),
+            lack: ChecksLack::RequiredMissing(NonEmpty::new("ci".into(), vec!["lint".into()])),
+        },
+        "the checks did not finish within 6h: `ci`, `lint`, which the base branch requires, \
+         have not reported",
+    );
+    reads(
+        &FailReason::ChecksDeadline {
+            deadline: Duration::from_hours(6),
+            lack: ChecksLack::Unfinished(NonEmpty::new("CI".into(), vec!["Lint".into()])),
+        },
+        "the checks did not finish within 6h: `CI`, `Lint` have not finished",
+    );
+}
+
+#[test_log::test]
 fn a_wait_past_its_deadline_whose_pull_requests_head_moved_names_its_commit_first() {
     reads(
         &FailReason::ChecksDeadline {

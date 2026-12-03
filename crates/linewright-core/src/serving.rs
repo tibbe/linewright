@@ -323,7 +323,6 @@ impl Starting {
             linewright_env: self.linewright_env,
             max_trials: config.max_trials,
             result_retries: config.result_retries,
-            ci_grace: config.ci_grace.to_std().unwrap_or_default(),
             bash: self.bash,
             work: self.work,
             scorer: Arc::new(config.scorer.clone()),

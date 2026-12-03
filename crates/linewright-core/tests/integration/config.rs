@@ -374,7 +374,7 @@ fn a_runs_settings_name_the_operator_for_a_flag_or_the_operators_file_and_linewr
 
 #[test_log::test]
 fn a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default() {
-    let file = "repo: acme/file\nmax-runs: 2\npoll-interval: 5m\nci-grace: 7m\n";
+    let file = "repo: acme/file\nmax-runs: 2\npoll-interval: 5m\n";
     let env = [
         ("LINEWRIGHT_REPO", "acme/env"),
         ("LINEWRIGHT_MAX_RUNS", "3"),
@@ -385,7 +385,6 @@ fn a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default() {
     assert_eq!(config.repo.as_deref(), Some("acme/flag"));
     assert_eq!(config.max_runs, 3);
     assert_eq!(config.poll_interval, Duration::from_mins(5));
-    assert_eq!(config.ci_grace, chrono::TimeDelta::minutes(7));
     assert_eq!(
         session(&config).session_timeout,
         Sourced::new(Duration::from_hours(6), Layer::Linewright)
@@ -476,7 +475,6 @@ fn defaults_follow_the_spec() {
     );
     assert_eq!(session(&with_model).effort.value, Effort::Medium);
     assert_eq!(config.result_retries, 1);
-    assert_eq!(config.ci_grace, chrono::TimeDelta::minutes(2));
     assert_eq!(config.log_format, LogFormat::Json, "not a terminal");
     assert!(config.work_dir.ends_with("linewright"));
     assert_eq!(config.session_env, SessionEnv::default());
@@ -503,6 +501,13 @@ fn a_bad_value_or_an_unknown_key_is_an_error_naming_the_setting() {
 }
 
 #[test_log::test]
+fn the_earlier_ci_grace_key_is_an_unknown_setting() {
+    let error = resolve(&[], &[], Some("ci-grace: 2m\n")).unwrap_err();
+
+    assert!(error.contains("an unknown setting `ci-grace`"), "{error}");
+}
+
+#[test_log::test]
 fn the_earlier_prompts_key_is_an_unknown_setting() {
     let error = resolve(&[], &[], Some("prompts: mine/\n")).unwrap_err();
 
@@ -522,7 +527,11 @@ fn a_wrong_value_is_blamed_on_the_command_line_only_when_a_flag_gave_it() {
     let bad_env = [("LINEWRIGHT_LOG_FORMAT", "xml")];
 
     assert!(blames_the_command_line(&["--max-runs", "many"], &[], None));
-    assert!(blames_the_command_line(&["--ci-grace", "soon"], &[], None));
+    assert!(blames_the_command_line(
+        &["--poll-interval", "soon"],
+        &[],
+        None
+    ));
     assert!(!blames_the_command_line(&[], &bad_env, None));
     assert!(!blames_the_command_line(&[], &[], Some("max-runs: many\n")));
     assert!(!blames_the_command_line(

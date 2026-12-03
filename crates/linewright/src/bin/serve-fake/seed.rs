@@ -16,14 +16,16 @@ use linewright_core::benchmarks::{
 };
 use linewright_core::cost::Usd;
 use linewright_core::database::Database;
-use linewright_core::domain::{Login, MergeMethods, Number, Openness, Timestamp, label};
+use linewright_core::domain::{
+    CheckState, Login, MergeMethods, Number, Openness, Required, Timestamp, label,
+};
 use linewright_core::fake_claude::scenario::{Scenario, Step};
 use linewright_core::input::{self, Wanted};
 use linewright_core::name::Name;
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
-use linewright_core::store::local::{LocalStore, Seed};
+use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
 use linewright_core::trial::scorer::Unscored;
 use linewright_core::trial::{Configuration, StageSpent};
@@ -249,7 +251,25 @@ pub async fn seed(store: &LocalStore) -> Result<()> {
         &format!("Closes {in_review}"),
     );
     store.assign_as(LINEWRIGHT, pull, LINEWRIGHT)?;
-    Ok(())
+    unsettled(store, pull).await
+}
+
+/// Leaves the checks on `pull` unsettled, though none is running and none
+/// failed: the default branch requires `test`, which has not reported, and
+/// the workflow `CI` waits for approval.
+async fn unsettled(store: &LocalStore, pull: Number) -> Result<()> {
+    store
+        .set_checks(
+            pull,
+            vec![CheckRecord {
+                name: "lint".into(),
+                state: CheckState::Passed,
+                log: "ok".into(),
+            }],
+        )
+        .await?;
+    store.set_required_checks(Required::Read(BTreeSet::from(["test".to_string()])));
+    store.set_unfinished_workflows(pull, &["CI"]).await
 }
 
 /// The tracking issue the seed cuts into two sub-issues, and those
