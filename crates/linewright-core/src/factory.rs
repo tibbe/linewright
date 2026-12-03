@@ -1797,7 +1797,7 @@ impl Pipelines {
 
     /// Has the resumed run `resumed` go on at `now`: the record has it in
     /// flight again, Linewright takes its item and `ready-for-human` comes
-    /// off it.
+    /// off it. It holds what it is on until its drive ends, at a wait too.
     async fn resumed_goes_on(&mut self, resumed: Resumed, now: Timestamp) -> Result<()> {
         let id = resumed.state.id;
         let cancelled = match self.runs.resume(id, now).await? {
@@ -1818,6 +1818,9 @@ impl Pipelines {
         }
         let mut state = resumed.state;
         state.failed = false;
+        if let At::Waiting { position, .. } = &state.at {
+            state.at = At::Working(position.clone());
+        }
         let pull = state.pull;
         self.in_flight.insert(id, state);
         self.forget_superseded(cancelled, pull).await;

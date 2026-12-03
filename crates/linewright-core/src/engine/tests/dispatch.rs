@@ -357,50 +357,57 @@ fn an_event_on_a_blocked_issue_waits_and_starts_once_its_last_blocker_closes() {
 }
 
 #[test_log::test]
-fn queue_has_an_event_on_a_held_item_wait_for_the_run_working_or_waiting_in_order() {
+fn queue_has_an_event_on_a_held_item_wait_for_the_working_run_in_order() {
     let mut given = Given::new();
     given.new = vec![
         labeled(7, "ready-for-agent", at(10, 5)),
         labeled(7, "ready-for-agent", at(10, 0)),
     ];
     given.observed = observed(&[(7, issue(&["ready-for-agent"]))]);
-
-    for waiting in [false, true] {
-        given.runs = vec![in_flight(1, 2, Some(7), Some(8), waiting)];
-
-        let dispatched = given.dispatch();
-
-        assert_eq!(dispatched.start, [], "waiting: {waiting}");
-        assert_eq!(dispatched.cancel, [], "waiting: {waiting}");
-        assert_eq!(
-            whys(&dispatched),
-            [
-                (at(10, 0), Why::Held(Holder::Run(id(1)))),
-                (at(10, 5), Why::Held(Holder::Run(id(1)))),
-            ],
-            "waiting: {waiting}"
-        );
-    }
-}
-
-#[test_log::test]
-fn cancel_cancels_a_waiting_run_that_holds_the_item_and_starts_its_own() {
-    let mut given = Given::new();
-    given.new = vec![reviewed(8, at(10, 0)), reviewed(8, at(10, 5))];
-    given.observed = observed(&[(8, pull_request())]);
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), true)];
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
 
     let dispatched = given.dispatch();
 
-    assert_eq!(dispatched.cancel, [id(1)]);
-    assert_eq!(started(&dispatched), [(Some(8), 3)]);
-    assert_eq!(dispatched.start[0].event.at, at(10, 0));
-    assert_eq!(dispatched.start[0].pull, Some(Number(8)));
+    assert_eq!(dispatched.start, []);
+    assert_eq!(dispatched.cancel, []);
     assert_eq!(
         whys(&dispatched),
-        [(at(10, 5), Why::Held(Holder::Started(0)))],
-        "the next waits for the run just started"
+        [
+            (at(10, 0), Why::Held(Holder::Run(id(1)))),
+            (at(10, 5), Why::Held(Holder::Run(id(1)))),
+        ]
     );
+}
+
+#[test_log::test]
+fn an_event_on_the_pull_request_of_a_waiting_run_starts_its_run_and_leaves_the_waiting_run_alone() {
+    for overlap in ["queue", "skip", "cancel"] {
+        let mut given = Given::new();
+        given.pipeline = check_pipeline(Some(&PIPELINE.replace(
+            "    overlap: cancel\n    then: rework",
+            &format!("    overlap: {overlap}\n    then: rework"),
+        )))
+        .unwrap();
+        given.new = vec![reviewed(8, at(10, 0)), reviewed(8, at(10, 5))];
+        given.observed = observed(&[(8, pull_request())]);
+        given.runs = vec![in_flight(1, 2, Some(7), Some(8), true)];
+
+        let dispatched = given.dispatch();
+
+        assert_eq!(dispatched.cancel, [], "{overlap}");
+        assert_eq!(started(&dispatched), [(Some(8), 3)], "{overlap}");
+        assert_eq!(dispatched.start[0].event.at, at(10, 0), "{overlap}");
+        assert_eq!(dispatched.start[0].pull, Some(Number(8)), "{overlap}");
+        let next = match overlap {
+            "skip" => vec![],
+            _ => vec![(at(10, 5), Why::Held(Holder::Started(0)))],
+        };
+        assert_eq!(
+            whys(&dispatched),
+            next,
+            "{overlap}: the next follows the overlap with the run just started"
+        );
+    }
 }
 
 #[test_log::test]
@@ -433,7 +440,7 @@ fn cancel_cancels_a_working_run_and_starts_its_own_once_that_run_ends() {
 }
 
 #[test_log::test]
-fn skip_drops_an_event_on_a_held_item_working_or_waiting() {
+fn skip_drops_an_event_on_an_item_that_a_working_run_holds() {
     let mut given = Given::new();
     given.pipeline = check_pipeline(Some(&PIPELINE.replace(
         "    overlap: cancel\n    then: rework",
@@ -442,16 +449,9 @@ fn skip_drops_an_event_on_a_held_item_working_or_waiting() {
     .unwrap();
     given.new = vec![reviewed(8, at(10, 0))];
     given.observed = observed(&[(8, pull_request())]);
+    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
 
-    for waiting in [false, true] {
-        given.runs = vec![in_flight(1, 2, Some(7), Some(8), waiting)];
-
-        assert_eq!(
-            given.dispatch(),
-            Dispatched::default(),
-            "waiting: {waiting}"
-        );
-    }
+    assert_eq!(given.dispatch(), Dispatched::default());
 }
 
 #[test_log::test]
@@ -494,18 +494,40 @@ fn an_entrys_runs_without_an_item_follow_its_overlap() {
             vec![(at(10, 5), Why::Turn(Holder::Run(id(1))))],
             vec![],
         ),
-        ("cancel", vec![], vec![id(1)]),
+        (
+            "cancel",
+            vec![(at(10, 5), Why::Turn(Holder::Run(id(1))))],
+            vec![id(1)],
+        ),
     ] {
         given.pipeline = check_pipeline(Some(
             &PIPELINE.replace("    overlap: skip\n", &format!("    overlap: {overlap}\n")),
         ))
         .unwrap();
-        given.runs = vec![in_flight(1, 5, None, None, true)];
+        given.runs = vec![in_flight(1, 5, None, None, false)];
 
         let dispatched = given.dispatch();
 
         assert_eq!(whys(&dispatched), why, "{overlap}");
         assert_eq!(dispatched.cancel, cancel, "{overlap}");
+    }
+}
+
+#[test_log::test]
+fn a_waiting_run_without_an_item_holds_nothing_of_its_entry() {
+    for overlap in ["queue", "skip", "cancel"] {
+        let mut given = Given::new();
+        given.pipeline = check_pipeline(Some(
+            &PIPELINE.replace("    overlap: skip\n", &format!("    overlap: {overlap}\n")),
+        ))
+        .unwrap();
+        given.new = vec![workflow_failed(2, at(10, 5))];
+        given.runs = vec![in_flight(1, 5, None, None, true)];
+
+        let dispatched = given.dispatch();
+
+        assert_eq!(started(&dispatched), [(None, 5)], "{overlap}");
+        assert_eq!(dispatched.cancel, [], "{overlap}");
     }
 }
 
@@ -744,17 +766,62 @@ fn a_schedule_whose_event_waits_adds_no_other_however_many_times_pass() {
 }
 
 #[test_log::test]
-fn a_failed_run_does_not_go_on_while_another_run_holds_its_item() {
+fn a_failed_run_does_not_go_on_while_another_run_works_on_its_item_but_does_beside_a_wait() {
     let mut given = Given::new();
     let mut resumed = in_flight(1, 2, Some(7), Some(8), false);
     resumed.failed = true;
-    given.runs = vec![resumed, in_flight(2, 3, Some(8), Some(8), true)];
     given.ready = vec![Ready {
         run: id(1),
         at: at(11, 0),
     }];
+    given.runs = vec![resumed.clone(), in_flight(2, 3, Some(8), Some(8), false)];
 
     assert_eq!(given.dispatch().go_on, []);
+
+    given.runs = vec![resumed, in_flight(2, 3, Some(8), Some(8), true)];
+
+    assert_eq!(given.dispatch().go_on, [id(1)]);
+}
+
+#[test_log::test]
+fn a_wait_that_ended_beside_a_working_run_goes_on_once_that_run_ends_before_the_events_behind_it() {
+    let waiter = in_flight(1, 2, Some(7), Some(8), true);
+    let working = in_flight(2, 1, Some(7), Some(9), false);
+    let mut given = Given::new();
+    given.runs = vec![waiter.clone(), working];
+    given.ready = vec![Ready {
+        run: id(1),
+        at: at(11, 0),
+    }];
+    given.new = vec![labeled(7, "ready-for-agent", at(10, 30))];
+    given.observed = observed(&[(7, issue(&["ready-for-agent"]))]);
+
+    let held = given.dispatch();
+
+    assert_eq!(held.go_on, [], "the working run holds the issue");
+    assert_eq!(whys(&held), [(at(10, 30), Why::Held(Holder::Run(id(2))))]);
+
+    given.new = vec![];
+    given.waiting = held.wait.into_iter().map(|w| w.event).collect();
+    for (holder, ending) in [
+        (None, "ends"),
+        (
+            Some(in_flight(2, 1, Some(7), Some(9), true)),
+            "comes to a wait",
+        ),
+    ] {
+        given.runs = [waiter.clone()].into_iter().chain(holder).collect();
+
+        let freed = given.dispatch();
+
+        assert_eq!(freed.go_on, [id(1)], "the holder {ending}");
+        assert_eq!(freed.start, [], "the holder {ending}");
+        assert_eq!(
+            whys(&freed),
+            [(at(10, 30), Why::Held(Holder::Run(id(1))))],
+            "the holder {ending}: the event waits for the run that went on"
+        );
+    }
 }
 
 #[test_log::test]
@@ -800,15 +867,32 @@ fn a_failed_run_is_held_by_another_run_that_holds_its_item_or_its_pull_request_n
     let mut failed = in_flight(1, 2, Some(7), Some(8), false);
     failed.failed = true;
     let held = [Number(7), Number(8)];
-    let on_the_pull = in_flight(2, 3, Some(8), Some(8), true);
+    let on_the_pull = in_flight(2, 3, Some(8), Some(8), false);
+    let waiting_on_the_pull = in_flight(4, 3, Some(8), Some(8), true);
     let elsewhere = in_flight(3, 2, Some(9), None, false);
+    let mut queued_at_a_wait = in_flight(5, 3, Some(8), Some(8), true);
+    queued_at_a_wait.failed = true;
 
     assert_eq!(
-        holder(&[failed.clone(), elsewhere.clone()], id(1), &held),
-        None
+        holder(
+            &[failed.clone(), elsewhere.clone(), waiting_on_the_pull],
+            id(1),
+            &held
+        ),
+        None,
+        "a waiting run holds nothing"
     );
     assert_eq!(
-        holder(&[failed, elsewhere, on_the_pull], id(1), &held),
+        holder(
+            &[failed.clone(), elsewhere.clone(), on_the_pull],
+            id(1),
+            &held
+        ),
         Some((id(2), Number(8)))
+    );
+    assert_eq!(
+        holder(&[failed, elsewhere, queued_at_a_wait], id(1), &held),
+        Some((id(5), Number(8))),
+        "a failed run about to be resumed at a wait holds what it is on"
     );
 }

@@ -145,15 +145,16 @@ on:
 
 ### `on[*].overlap`
 
-What the entry does where its item is held by a run in flight: `queue`, `skip`
-or `cancel`. Default: `queue`. For an entry whose run has no item, `overlap`
-applies while the entry's last run is in flight.
+What the entry does where its item is held by a run that works on it: `queue`,
+`skip` or `cancel`. Default: `queue`. A run at a wait holds nothing, so an event
+on its item starts its run as on an item that no run holds. For an entry whose
+run has no item, `overlap` applies while the entry's last run works.
 
 | Value | The event |
 | --- | --- |
-| `queue` | waits until the run in flight ends, then starts its run |
+| `queue` | waits until the run that holds the item ends or comes to a wait, then starts its run |
 | `skip` | starts no run |
-| `cancel` | cancels the run in flight, and starts its run once that run has ended |
+| `cancel` | cancels the run that holds the item, and starts its run once that run has ended |
 
 ### `on[*].then`
 

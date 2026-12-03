@@ -66,9 +66,15 @@ impl RunState {
     }
 
     /// What the run holds, so that no other run works on it: all that it
-    /// is [`on`](Self::on), at a wait too, and as a queued resume.
+    /// is [`on`](Self::on) while it works, or as a failed run about to be
+    /// resumed, and nothing while it waits.
     pub fn holds(&self) -> impl Iterator<Item = Number> + use<> {
-        self.on()
+        let held = if self.waiting() && !self.failed {
+            None
+        } else {
+            Some(self.on())
+        };
+        held.into_iter().flatten()
     }
 
     /// Whether the run is in flight at a wait.

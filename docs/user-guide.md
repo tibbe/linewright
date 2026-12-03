@@ -29,7 +29,8 @@ marks the pull request ready for review. It rebases the branch if it is behind
 the default branch, and merges the pull request once GitHub allows it. An agent
 addresses each review, comment and conflict with the base branch, and the run
 then waits for the checks again. A review or a comment cancels the run that
-holds the pull request.
+works on the pull request; a run that waits on it is cancelled once the new run
+comes to its own wait.
 
 When an agent gives up or is blocked, it says why in a comment, and the run's
 item gets the label `ready-for-human`. So it does when the pull request's checks

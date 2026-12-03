@@ -1,8 +1,8 @@
 //! Waits, loops and runs without an item, run: a run that waits holds no
-//! clone and no place under `max-runs` and goes on as the store's checks
-//! say, a loop that runs out of rounds and a wait past its deadline fail
-//! the run, an event on a waiting run's item cancels it, and schedules and
-//! workflow runs start runs without an item, one at a time.
+//! clone, no place under `max-runs` and not its item, and goes on as the
+//! store's checks say, a later wait on its pull request cancels it, a loop
+//! that runs out of rounds and a wait past its deadline fail the run, and
+//! schedules and workflow runs start runs without an item, one at a time.
 
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +11,7 @@ use chrono::TimeDelta;
 use linewright_core::clock::Clock;
 use linewright_core::database::Database;
 use linewright_core::domain::{
-    CheckState, IssueCloseReason, Login, Number, Requirement, ReviewState,
+    CheckState, IssueCloseReason, Login, Mergeability, Number, Requirement, ReviewState,
 };
 use linewright_core::harness::{Purpose, SessionRef};
 use linewright_core::runs::{Outcome, RunId, Runs};
@@ -404,7 +404,7 @@ async fn a_wait_for_checks_past_its_deadline_fails_the_run_naming_the_checks_sti
 }
 
 #[test_log::test(tokio::test)]
-async fn a_review_that_asks_for_changes_on_a_waiting_runs_pull_request_cancels_it_and_starts_the_feedbacks_run()
+async fn a_review_on_a_waiting_runs_pull_request_starts_the_feedbacks_run_at_once_and_leaves_the_waiting_run_be()
  {
     let mut world = with(PIPELINE, &[], 4).await;
     scripted(&world);
@@ -428,7 +428,7 @@ async fn a_review_that_asks_for_changes_on_a_waiting_runs_pull_request_cancels_i
 
     let runs = runs_of(&world).await;
     let first = runs.get(run(1)).await.unwrap().unwrap();
-    assert_eq!(first.outcome(), Outcome::Cancelled);
+    assert_eq!(first.outcome(), Outcome::Waiting);
     let second = runs.get(run(2)).await.unwrap().unwrap();
     assert_eq!(second.item, Some(pull));
     assert_eq!(
@@ -444,6 +444,206 @@ async fn a_review_that_asks_for_changes_on_a_waiting_runs_pull_request_cancels_i
         [("rework", Some("done"))]
     );
     assert_eq!(purposes(&world), ["implement", "rework"]);
+    assert!(
+        assigned(&world, pull),
+        "the waiting run is still on the pull request"
+    );
+}
+
+/// A pipeline whose `implement` opens a draft pull request and waits for
+/// its merge to be allowed, and in which a conflict on a pull request starts
+/// `update`, which pushes and waits for the same.
+const CONFLICTING: &str = "\
+workers:
+  builder: {}
+on:
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
+    then: implement
+  - event: pull_request_conflicted
+    then: update
+stages:
+  implement:
+    worker: builder
+    prompt: prompts/implement.md
+    result: results/done.schema.json
+    can:
+      create_pull_request: { draft: true }
+    next:
+      done:
+        then: mergeable
+  update:
+    worker: builder
+    prompt: prompts/update.md
+    result: results/done.schema.json
+    can:
+      push_to_pull_request_branch: {}
+    next:
+      done:
+        then: mergeable
+  mergeable:
+    wait: merge-allowed
+    deadline: 2h
+    next:
+      allowed:
+        then: end
+      behind:
+        then: end
+";
+
+/// Whether Linewright is assigned to the pull request `pull`.
+fn assigned(world: &World, pull: Number) -> bool {
+    world
+        .store
+        .pull_assignees(pull)
+        .contains(&Login::new(LINEWRIGHT))
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_conflict_on_a_pull_request_that_a_run_waits_on_starts_its_update_at_once_whose_wait_cancels_the_first()
+ {
+    let mut world = World::new().await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/pipeline.yaml", CONFLICTING),
+                (
+                    ".linewright/prompts/implement.md",
+                    "Build it.\n\n{{item}}\n",
+                ),
+                (".linewright/prompts/update.md", "Update it.\n\n{{item}}\n"),
+                (".linewright/results/done.schema.json", DONE_SCHEMA),
+            ],
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    scripted(&world);
+    let (mut updating, update_post) = gate();
+    world.harness.on_stage("update", move |call| {
+        update_post.wait();
+        for args in [
+            &["fetch", "--quiet", "origin", "main"][..],
+            &["merge", "--quiet", "--no-edit", "-X", "ours", "FETCH_HEAD"],
+        ] {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&call.spec.dir)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        }
+        Ok(
+            json!({ "outcome": "done", "outputs": [{ "type": "push_to_pull_request_branch" }] })
+                .into(),
+        )
+    });
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
+    assert!(assigned(&world, pull));
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[("src/report.txt", "reported elsewhere\n")],
+            "Report elsewhere",
+        )
+        .await
+        .unwrap();
+    world.factory.cycle().await.unwrap();
+    updating.begun().await;
+
+    let second = recorded(&world, 2).await;
+    assert_eq!(
+        second.started_by.as_ref().and_then(|by| by.event_name()),
+        Some("pull_request_conflicted")
+    );
+    assert_eq!(second.item, Some(pull));
+    assert_eq!(
+        recorded(&world, 1).await.outcome(),
+        Outcome::Waiting,
+        "the update starts at once beside the waiting run"
+    );
+    assert!(assigned(&world, pull));
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[("src/report.txt", "built\n")],
+            "Report as the pull request does",
+        )
+        .await
+        .unwrap();
+    world.store.mark_ready_as("alice", pull).unwrap();
+    world.factory.cycle().await.unwrap();
+
+    assert!(
+        matches!(
+            Store::pull(&*world.store, pull).await.unwrap().mergeability,
+            Mergeability::Clean | Mergeability::Behind
+        ),
+        "the first run's wait for the merge to be allowed has ended"
+    );
+    assert_eq!(
+        stages_of(&world, 1).await,
+        [
+            stage("implement", 1, Some("done")),
+            stage("mergeable", 1, None)
+        ],
+        "the first run's wait ended, but the update holds the pull request"
+    );
+
+    world.store.block_merge(pull, vec![Requirement::Approval]);
+    updating.release();
+    assert!(world.factory.next_run_end().await);
+
+    assert_eq!(recorded(&world, 2).await.outcome(), Outcome::Waiting);
+    assert_eq!(
+        recorded(&world, 1).await.outcome(),
+        Outcome::Cancelled,
+        "the update's wait cancels the first run's"
+    );
+    assert_eq!(
+        stages_of(&world, 1).await,
+        [
+            stage("implement", 1, Some("done")),
+            stage("mergeable", 1, None)
+        ],
+        "the first run never went on"
+    );
+    assert!(
+        assigned(&world, pull),
+        "the update waits on the pull request"
+    );
+    assert!(
+        !world
+            .issue(issue)
+            .assignees
+            .contains(&Login::new(LINEWRIGHT)),
+        "no run is on the issue"
+    );
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world.poll().await;
+
+    assert_eq!(purposes(&world), ["implement", "update"]);
+    assert_eq!(recorded(&world, 2).await.outcome(), Outcome::Waiting);
+    assert!(assigned(&world, pull));
 }
 
 const SWEEP_SCHEMA: &str = r#"{
