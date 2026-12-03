@@ -308,7 +308,7 @@ struct WaitEnd {
 enum WaitReads {
     /// Every waiting run's.
     All,
-    /// Those of the waiting runs that hold one of these.
+    /// Those of the waiting runs that are on one of these.
     Of(BTreeSet<Number>),
 }
 
@@ -1330,7 +1330,7 @@ impl Pipelines {
         self.waiting = dispatched.wait;
         for id in dispatched.go_on {
             match self.resumes.remove(&id) {
-                Some(resumed) => self.resumed_goes_on(resumed).await?,
+                Some(resumed) => self.resumed_goes_on(resumed, now).await?,
                 None => self.go_on(id),
             }
         }
@@ -1770,7 +1770,7 @@ impl Pipelines {
             TakenUp::Usable(taken) => taken,
             TakenUp::Unusable(unusable) => {
                 self.runs
-                    .resume(id)
+                    .resume_to_fail(id)
                     .await
                     .map_err(NotDone::Error)?
                     .map_err(|not| NotDone::of(id, not))?;
@@ -1795,14 +1795,18 @@ impl Pipelines {
         Ok(())
     }
 
-    /// Has the resumed run `resumed` go on: the record has it in flight
-    /// again, Linewright takes its item and `ready-for-human` comes off it.
-    async fn resumed_goes_on(&mut self, resumed: Resumed) -> Result<()> {
+    /// Has the resumed run `resumed` go on at `now`: the record has it in
+    /// flight again, Linewright takes its item and `ready-for-human` comes
+    /// off it.
+    async fn resumed_goes_on(&mut self, resumed: Resumed, now: Timestamp) -> Result<()> {
         let id = resumed.state.id;
-        if let Err(not) = self.runs.resume(id).await? {
-            warn!(run = %id, reason = %not, "the resumed run does not go on");
-            return Ok(());
-        }
+        let cancelled = match self.runs.resume(id, now).await? {
+            Ok(cancelled) => cancelled,
+            Err(not) => {
+                warn!(run = %id, reason = %not, "the resumed run does not go on");
+                return Ok(());
+            }
+        };
         let store = &self.shell.sessions.store;
         if let Some(item) = resumed.state.item {
             if let Err(error) = store.assign(item).await {
@@ -1814,7 +1818,9 @@ impl Pipelines {
         }
         let mut state = resumed.state;
         state.failed = false;
+        let pull = state.pull;
         self.in_flight.insert(id, state);
+        self.forget_superseded(cancelled, pull).await;
         info!(run = %id, "the resumed run goes on");
         self.spawn(resumed.begun);
         Ok(())
@@ -2058,6 +2064,26 @@ impl Pipelines {
         run::let_go(self.shell.sessions.store.as_ref(), id, let_go).await;
     }
 
+    /// Forgets the runs `cancelled`, which the record has cancelled as a
+    /// later wait on the pull request `pull` came, and unassigns
+    /// Linewright from each item that they were on and no other run in
+    /// flight is on.
+    async fn forget_superseded(&mut self, cancelled: Vec<RunId>, pull: Option<Number>) {
+        for id in cancelled {
+            let on: Vec<Number> = self
+                .in_flight
+                .get(&id)
+                .map(|run| run.on().collect())
+                .unwrap_or_default();
+            self.restarts.retain(|restart| restart.state.id != id);
+            self.ended(id, on).await;
+            match pull {
+                Some(pull) => info!(run = %id, "a later wait on {pull} cancelled the run"),
+                None => info!(run = %id, "a later wait on its pull request cancelled the run"),
+            }
+        }
+    }
+
     /// The runs in flight, the queued resumes among them.
     fn runs_in_flight(&self) -> Vec<RunState> {
         self.in_flight
@@ -2087,7 +2113,7 @@ impl Pipelines {
             self.waits.remove(&id);
         }
         match drove.driven {
-            Ok(Driven::Waiting(parked)) => {
+            Ok(Driven::Waiting { parked, cancelled }) => {
                 self.waits.insert(
                     id,
                     Waiter {
@@ -2095,7 +2121,9 @@ impl Pipelines {
                         ended: None,
                     },
                 );
+                let pull = drove.state.pull;
                 self.in_flight.insert(id, drove.state);
+                self.forget_superseded(cancelled, pull).await;
                 if stop == Some(Stop::Cancel)
                     && let Err(error) = self.cancel_undriven(id, now).await
                 {

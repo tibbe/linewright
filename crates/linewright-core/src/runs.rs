@@ -473,6 +473,14 @@ pub struct Position {
     pub waiting: bool,
 }
 
+/// A run that came to a wait: the visit of the wait, and the runs that
+/// waited on its pull request, which its coming cancelled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameToWait {
+    pub visit: Visit,
+    pub cancelled: Vec<RunId>,
+}
+
 /// One time that a run came to a stage, by its place among them, from 1.
 #[derive(
     Clone,
@@ -1107,9 +1115,22 @@ impl Runs {
         rows::begin(self.db.pool(), begin).await
     }
 
-    /// Records that run `run` came to `position` at `at`.
-    pub async fn at(&self, run: RunId, position: &Position, at: Timestamp) -> Result<Visit> {
-        rows::at(self.db.pool(), run, position, at).await
+    /// Records that run `run` came to the agent stage `stage`, in `round`,
+    /// at `at`, working there. A run comes to a wait by
+    /// [`Runs::come_to_wait`].
+    pub async fn at(
+        &self,
+        run: RunId,
+        stage: &str,
+        round: NonZeroU32,
+        at: Timestamp,
+    ) -> Result<Visit> {
+        let position = Position {
+            stage: stage.to_owned(),
+            round,
+            waiting: false,
+        };
+        rows::at(self.db.pool(), run, &position, at).await
     }
 
     /// Records that the stage of `visit` ended at `at` with `outcome`, the
@@ -1131,6 +1152,28 @@ impl Runs {
     /// `None` where that is not known.
     pub async fn stage_cost(&self, run: RunId, visit: Visit, cost: Option<&Figures>) -> Result<()> {
         rows::stage_cost(self.db.pool(), run, visit, cost).await
+    }
+
+    /// Records that run `run` came to the wait `stage`, in `round`, at
+    /// `at`, and, in the same transaction, that every other run waiting on
+    /// its pull request was cancelled at `at`.
+    ///
+    /// # Errors
+    ///
+    /// Where `run` is not in flight, or the record cannot be written.
+    pub async fn come_to_wait(
+        &self,
+        run: RunId,
+        stage: &str,
+        round: NonZeroU32,
+        at: Timestamp,
+    ) -> Result<CameToWait> {
+        let position = Position {
+            stage: stage.to_owned(),
+            round,
+            waiting: true,
+        };
+        rows::come_to_wait(self.db.pool(), run, &position, at).await
     }
 
     /// Records that run `run` holds the pull request `pull`.
@@ -1293,10 +1336,20 @@ impl Runs {
         rows::end(self.db.pool(), run, Outcome::Cancelled, None, at).await
     }
 
-    /// Records that the failed run `run` goes on, working, or waiting where
-    /// it failed at a wait.
-    pub async fn resume(&self, run: RunId) -> Result<Result<(), NotFailed>> {
-        rows::resume(self.db.pool(), run).await
+    /// Records that the failed run `run` goes on at `at`, working, or
+    /// waiting where it failed at a wait. A run that goes on at a wait comes
+    /// to it as [`Runs::come_to_wait`] says, and the runs that this cancels
+    /// are given.
+    pub async fn resume(&self, run: RunId, at: Timestamp) -> Result<Result<Vec<RunId>, NotFailed>> {
+        rows::resume(self.db.pool(), run, rows::Resuming::AtItsStage(at)).await
+    }
+
+    /// Records that the failed run `run` is resumed only to fail again at
+    /// once: it is working, at a wait too, and cancels no run.
+    pub async fn resume_to_fail(&self, run: RunId) -> Result<Result<(), NotFailed>> {
+        Ok(rows::resume(self.db.pool(), run, rows::Resuming::ToFail)
+            .await?
+            .map(drop))
     }
 
     /// Records that the failed run `run` was discarded.
@@ -1944,12 +1997,8 @@ mod tests {
         )
     }
 
-    fn position(stage: &str, round: u32, waiting: bool) -> Position {
-        Position {
-            stage: stage.to_owned(),
-            round: NonZeroU32::new(round).unwrap(),
-            waiting,
-        }
+    fn round(n: u32) -> NonZeroU32 {
+        NonZeroU32::new(n).unwrap()
     }
 
     fn figures() -> Figures {
@@ -2004,11 +2053,7 @@ mod tests {
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
         let design = runs
-            .at(
-                run,
-                &position("design", 1, false),
-                at("2026-10-14T12:00:01Z"),
-            )
+            .at(run, "design", round(1), at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         let result = serde_json::json!({"outcome": "designed", "comment": "Stream it."});
@@ -2100,10 +2145,7 @@ mod tests {
         let live = async || runs.get(run).await.unwrap().unwrap().live();
         let mut time = at("2026-10-14T12:00:01Z");
         for worker in ["builder", "reviewer"] {
-            let visit = runs
-                .at(run, &position(worker, 1, false), time)
-                .await
-                .unwrap();
+            let visit = runs.at(run, worker, round(1), time).await.unwrap();
             kept_as_it_goes_on(&runs, run, visit, &worker_session(work_dir.path(), worker)).await;
             time += TimeDelta::minutes(1);
             runs.stage_ended(run, visit, "done", &[], None, time)
@@ -2111,10 +2153,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(live().await, Live::InFlight { working: None });
-        let rework = runs
-            .at(run, &position("rework", 1, false), time)
-            .await
-            .unwrap();
+        let rework = runs.at(run, "rework", round(1), time).await.unwrap();
         assert_eq!(
             live().await,
             Live::InFlight { working: None },
@@ -2131,7 +2170,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
-        runs.at(run, &position("checks", 1, true), time)
+        runs.come_to_wait(run, "checks", round(1), time)
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
@@ -2145,11 +2184,7 @@ mod tests {
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
         let visit = runs
-            .at(
-                run,
-                &position("design", 1, false),
-                at("2026-10-14T12:00:01Z"),
-            )
+            .at(run, "design", round(1), at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         let started = worker_session(work_dir.path(), "designer");
@@ -2431,11 +2466,7 @@ mod tests {
             .await
             .unwrap();
         let design = runs
-            .at(
-                run,
-                &position("design", 1, false),
-                at("2026-10-14T12:00:01Z"),
-            )
+            .at(run, "design", round(1), at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         let comment_key = WriteKey {
@@ -2502,13 +2533,10 @@ mod tests {
         .await
         .unwrap();
         let checks = runs
-            .at(
-                run,
-                &position("checks", 2, true),
-                at("2026-10-14T12:20:00Z"),
-            )
+            .come_to_wait(run, "checks", round(2), at("2026-10-14T12:20:00Z"))
             .await
-            .unwrap();
+            .unwrap()
+            .visit;
         runs.hold_pull(run, Number(50)).await.unwrap();
         runs.keep_clone(run, Some("stage-design-AbC123"))
             .await
@@ -2672,7 +2700,11 @@ mod tests {
                 files: Some(kept),
                 at: Some((
                     checks,
-                    position("checks", 2, true),
+                    Position {
+                        stage: "checks".to_owned(),
+                        round: round(2),
+                        waiting: true,
+                    },
                     at("2026-10-14T12:20:00Z")
                 )),
                 stage_outcome: None,
@@ -2709,13 +2741,9 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        runs.at(
-            run,
-            &position("checks", 1, true),
-            at("2026-10-14T12:01:00Z"),
-        )
-        .await
-        .unwrap();
+        runs.come_to_wait(run, "checks", round(1), at("2026-10-14T12:01:00Z"))
+            .await
+            .unwrap();
         runs.fail(
             run,
             &"the checks did not finish within 6h: no check has appeared",
@@ -2742,10 +2770,16 @@ mod tests {
             Err(NotFailed::NoSuchRun)
         );
 
-        assert_eq!(runs.resume(run).await.unwrap(), Ok(()));
+        assert_eq!(
+            runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
+            Ok(vec![])
+        );
         let resumed = runs.get(run).await.unwrap().unwrap();
         assert_eq!(resumed.state, State::Waiting);
-        assert_eq!(runs.resume(run).await.unwrap(), Err(NotFailed::NotFailed));
+        assert_eq!(
+            runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
+            Err(NotFailed::NotFailed)
+        );
 
         runs.fail(run, &"again", at("2026-10-15T12:00:00Z"))
             .await
@@ -2763,12 +2797,136 @@ mod tests {
             }
         );
         assert_eq!(
-            reopened.resume(run).await.unwrap(),
+            reopened
+                .resume(run, at("2026-10-15T13:00:00Z"))
+                .await
+                .unwrap(),
             Err(NotFailed::Discarded)
         );
         assert_eq!(
             reopened.discard(run).await.unwrap(),
             Err(NotFailed::Discarded)
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_run_that_comes_to_a_wait_on_a_pull_request_cancels_the_run_that_waited_on_it() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let earlier = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
+        runs.hold_pull(earlier, Number(8)).await.unwrap();
+        let elsewhere = begun(&runs, Some(9), "2026-10-14T12:00:00Z").await;
+        runs.hold_pull(elsewhere, Number(10)).await.unwrap();
+        for run in [earlier, elsewhere] {
+            let came = runs
+                .come_to_wait(run, "checks", NonZeroU32::MIN, at("2026-10-14T12:01:00Z"))
+                .await
+                .unwrap();
+            assert_eq!(came.cancelled, [], "no other run waits on its pull request");
+        }
+        let later = begun(&runs, Some(8), "2026-10-14T12:30:00Z").await;
+        runs.hold_pull(later, Number(8)).await.unwrap();
+
+        let came = runs
+            .come_to_wait(later, "ready", NonZeroU32::MIN, at("2026-10-14T13:00:00Z"))
+            .await
+            .unwrap();
+
+        assert_eq!(came.cancelled, [earlier]);
+        assert_eq!(came.visit, Visit::new(1).unwrap());
+        let state = async |run| runs.get(run).await.unwrap().unwrap().state;
+        assert_eq!(state(later).await, State::Waiting);
+        assert_eq!(
+            state(earlier).await,
+            State::Cancelled {
+                at: Some(at("2026-10-14T13:00:00Z"))
+            }
+        );
+        assert_eq!(state(elsewhere).await, State::Waiting);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_failed_run_resumed_at_a_wait_cancels_the_run_that_waited_on_its_pull_request_unless_it_fails_again()
+     {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let failed = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
+        runs.hold_pull(failed, Number(8)).await.unwrap();
+        runs.come_to_wait(
+            failed,
+            "checks",
+            NonZeroU32::MIN,
+            at("2026-10-14T12:01:00Z"),
+        )
+        .await
+        .unwrap();
+        runs.fail(failed, &"late", at("2026-10-14T18:01:00Z"))
+            .await
+            .unwrap();
+        let waiting = begun(&runs, Some(8), "2026-10-14T19:00:00Z").await;
+        runs.hold_pull(waiting, Number(8)).await.unwrap();
+        runs.come_to_wait(
+            waiting,
+            "ready",
+            NonZeroU32::MIN,
+            at("2026-10-14T19:01:00Z"),
+        )
+        .await
+        .unwrap();
+        let state = async |run| runs.get(run).await.unwrap().unwrap().state;
+
+        assert_eq!(runs.resume_to_fail(failed).await.unwrap(), Ok(()));
+        assert_eq!(state(failed).await, State::Working { session: None });
+        assert_eq!(state(waiting).await, State::Waiting);
+
+        runs.fail(failed, &"unusable", at("2026-10-14T19:30:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(
+            runs.resume(failed, at("2026-10-14T20:00:00Z"))
+                .await
+                .unwrap(),
+            Ok(vec![waiting])
+        );
+
+        assert_eq!(state(failed).await, State::Waiting);
+        assert_eq!(
+            state(waiting).await,
+            State::Cancelled {
+                at: Some(at("2026-10-14T20:00:00Z"))
+            }
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn the_record_refuses_a_second_run_waiting_on_one_pull_request() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let mut waiting = Vec::new();
+        for item in [7, 8] {
+            let run = begun(&runs, Some(item), "2026-10-14T12:00:00Z").await;
+            runs.hold_pull(run, Number(8)).await.unwrap();
+            waiting.push(run);
+        }
+        runs.come_to_wait(
+            waiting[0],
+            "checks",
+            NonZeroU32::MIN,
+            at("2026-10-14T12:01:00Z"),
+        )
+        .await
+        .unwrap();
+
+        let refused = sqlx::query("UPDATE runs SET outcome = 'waiting' WHERE id = ?")
+            .bind(waiting[1].row().unwrap())
+            .execute(runs.database().pool())
+            .await;
+
+        let refusal = refused.expect_err("a second waiting run").to_string();
+        assert!(refusal.contains("UNIQUE constraint failed"), "{refusal}");
+        assert_eq!(
+            runs.get(waiting[1]).await.unwrap().unwrap().state,
+            State::Working { session: None }
         );
     }
 
@@ -2785,13 +2943,9 @@ mod tests {
 
         assert!(runs.cancel(done, at("2026-10-14T12:07:00Z")).await.is_err());
         assert!(
-            runs.at(
-                cancelled,
-                &position("design", 1, false),
-                at("2026-10-14T12:07:00Z")
-            )
-            .await
-            .is_err()
+            runs.at(cancelled, "design", round(1), at("2026-10-14T12:07:00Z"))
+                .await
+                .is_err()
         );
         let outcomes: Vec<_> = runs
             .read()
@@ -2833,9 +2987,7 @@ mod tests {
         ] {
             let run = begun(&runs, Some(item), start).await;
             for stage in stages {
-                runs.at(run, &position(stage, 1, false), at(start))
-                    .await
-                    .unwrap();
+                runs.at(run, stage, round(1), at(start)).await.unwrap();
             }
             ids.push(run);
         }
@@ -2902,13 +3054,8 @@ mod back_door {
         let back = tempfile::tempdir().unwrap();
         let runs = Runs::new(Database::open(front.path()).await.unwrap());
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        let position = Position {
-            stage: "design".to_owned(),
-            round: NonZeroU32::MIN,
-            waiting: false,
-        };
         let visit = runs
-            .at(run, &position, at("2026-10-14T12:00:01Z"))
+            .at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         runs.stage_ended(
@@ -2921,7 +3068,7 @@ mod back_door {
         )
         .await
         .unwrap();
-        runs.at(run, &position, at("2026-10-14T12:10:01Z"))
+        runs.at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:10:01Z"))
             .await
             .unwrap();
         runs.fail(run, &"it timed out after 30m", at("2026-10-14T12:40:00Z"))

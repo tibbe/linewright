@@ -870,7 +870,7 @@ async fn run_in(
     drop(setting);
     let ending = match drove.driven {
         Ok(Driven::Done) => Ending::Done,
-        Ok(Driven::Waiting(_)) => Ending::Waiting,
+        Ok(Driven::Waiting { .. }) => Ending::Waiting,
         Ok(Driven::Failed) => Ending::Failed,
         Ok(Driven::Cancelled | Driven::Stopped) => Ending::Cancelled,
         Err(error) => {

@@ -16,10 +16,10 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    AtStart, Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, Next, NotFailed,
-    NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId,
-    SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, StartedBy, State, Visit,
-    WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    AtStart, Begin, Beside, CameToWait, EarlierRun, End, Files, FilesId, InFlight, Journalled,
+    Next, NotFailed, NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded,
+    RunId, SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, StartedBy, State,
+    Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::made::{self, Made};
@@ -142,9 +142,40 @@ pub(super) async fn at(
 ) -> Result<Visit> {
     let recording = || format!("recording the stage of the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
-    in_flight_or_fail(&mut *tx, run)
+    let visit = come_to(&mut tx, run, position, at)
         .await
         .with_context(recording)?;
+    tx.commit().await.with_context(recording)?;
+    Ok(visit)
+}
+
+pub(super) async fn come_to_wait(
+    pool: &SqlitePool,
+    run: RunId,
+    position: &Position,
+    at: Timestamp,
+) -> Result<CameToWait> {
+    let recording = || format!("recording that the run {run} comes to a wait");
+    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
+    let cancelled = cancel_waiting_beside(&mut tx, run, at)
+        .await
+        .with_context(recording)?;
+    let visit = come_to(&mut tx, run, position, at)
+        .await
+        .with_context(recording)?;
+    tx.commit().await.with_context(recording)?;
+    Ok(CameToWait { visit, cancelled })
+}
+
+/// Records, in `tx`, that run `run`, in flight, came to `position` at `at`,
+/// and gives the visit.
+async fn come_to(
+    tx: &mut sqlx::SqliteConnection,
+    run: RunId,
+    position: &Position,
+    at: Timestamp,
+) -> Result<Visit> {
+    in_flight_or_fail(&mut *tx, run).await?;
     let visit: i64 = sqlx::query_scalar(
         "INSERT INTO run_stages (run, visit, stage, round, wait, started_at)
             SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5
@@ -157,8 +188,7 @@ pub(super) async fn at(
     .bind(position.waiting)
     .bind(time_text(at))
     .fetch_one(&mut *tx)
-    .await
-    .with_context(recording)?;
+    .await?;
     let outcome = if position.waiting {
         Outcome::Waiting
     } else {
@@ -168,13 +198,40 @@ pub(super) async fn at(
         .bind(outcome.name())
         .bind(run.row()?)
         .execute(&mut *tx)
-        .await
-        .with_context(recording)?;
-    tx.commit().await.with_context(recording)?;
+        .await?;
     u32::try_from(visit)
         .ok()
         .and_then(Visit::new)
         .with_context(|| format!("{visit} is no stage's visit"))
+}
+
+/// Records, in `tx`, each run other than `run` that waits on `run`'s pull
+/// request as cancelled at `at`, and gives them.
+async fn cancel_waiting_beside(
+    tx: &mut sqlx::SqliteConnection,
+    run: RunId,
+    at: Timestamp,
+) -> Result<Vec<RunId>> {
+    let cancelled: Vec<i64> = sqlx::query_scalar(
+        "UPDATE runs SET outcome = ?1, ended_at = ?2
+            WHERE outcome = ?3 AND id != ?4
+                AND pull = (SELECT pull FROM runs WHERE id = ?4)
+            RETURNING id",
+    )
+    .bind(Outcome::Cancelled.name())
+    .bind(time_text(at))
+    .bind(Outcome::Waiting.name())
+    .bind(run.row()?)
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in &cancelled {
+        sqlx::query("UPDATE run_stages SET ended_at = ? WHERE run = ? AND ended_at IS NULL")
+            .bind(time_text(at))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    cancelled.into_iter().map(RunId::of_row).collect()
 }
 
 pub(super) async fn stage_ended(
@@ -685,25 +742,50 @@ async fn failed(conn: impl SqliteExecutor<'_>, run: RunId) -> Result<Result<(), 
     })
 }
 
-pub(super) async fn resume(pool: &SqlitePool, run: RunId) -> Result<Result<(), NotFailed>> {
+/// How a failed run is resumed.
+pub(super) enum Resuming {
+    /// It goes on at its stage at this time, at a wait where it failed at
+    /// one.
+    AtItsStage(Timestamp),
+    /// It is working only to fail again at once.
+    ToFail,
+}
+
+pub(super) async fn resume(
+    pool: &SqlitePool,
+    run: RunId,
+    resuming_as: Resuming,
+) -> Result<Result<Vec<RunId>, NotFailed>> {
     let resuming = || format!("resuming the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(resuming)?;
     if let Err(not) = failed(&mut *tx, run).await.with_context(resuming)? {
         return Ok(Err(not));
     }
-    sqlx::query(
-        "UPDATE runs SET reason = NULL, ended_at = NULL,
-            outcome = CASE WHEN COALESCE((SELECT wait FROM run_stages
-                WHERE run_stages.run = runs.id ORDER BY visit DESC LIMIT 1), 0)
-                THEN 'waiting' ELSE 'working' END
-            WHERE id = ?",
+    let at_a_wait: bool = sqlx::query_scalar(
+        "SELECT COALESCE((SELECT wait FROM run_stages
+            WHERE run = ? ORDER BY visit DESC LIMIT 1), 0)",
     )
     .bind(run.row()?)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     .with_context(resuming)?;
+    let (outcome, cancelled) = match resuming_as {
+        Resuming::AtItsStage(at) if at_a_wait => (
+            Outcome::Waiting,
+            cancel_waiting_beside(&mut tx, run, at)
+                .await
+                .with_context(resuming)?,
+        ),
+        Resuming::AtItsStage(_) | Resuming::ToFail => (Outcome::Working, Vec::new()),
+    };
+    sqlx::query("UPDATE runs SET reason = NULL, ended_at = NULL, outcome = ? WHERE id = ?")
+        .bind(outcome.name())
+        .bind(run.row()?)
+        .execute(&mut *tx)
+        .await
+        .with_context(resuming)?;
     tx.commit().await.with_context(resuming)?;
-    Ok(Ok(()))
+    Ok(Ok(cancelled))
 }
 
 pub(super) async fn discard(pool: &SqlitePool, run: RunId) -> Result<Result<(), NotFailed>> {

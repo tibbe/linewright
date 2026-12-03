@@ -30,8 +30,8 @@ use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results;
 use crate::runs::{
-    self, End, Journalled, Next, NumberedSession, Output, OutputKey, Ran, RunId, Runs,
-    SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
+    End, Journalled, Next, NumberedSession, Output, OutputKey, Ran, RunId, Runs, SessionNumber,
+    SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
@@ -259,8 +259,13 @@ pub(crate) enum Driven {
     Done,
     Failed,
     Cancelled,
-    /// At a wait, which a later step ends, to go on from what it holds.
-    Waiting(Box<Parked>),
+    /// At a wait, which a later step ends, to go on from `parked`. Coming
+    /// to it cancelled the runs `cancelled`, which waited on its pull
+    /// request.
+    Waiting {
+        parked: Box<Parked>,
+        cancelled: Vec<RunId>,
+    },
     /// Stopped by [`Stop::Exit`], in flight, its clone kept.
     Stopped,
 }
@@ -573,29 +578,31 @@ impl Run<'_> {
                     }
                 }
                 Advance::Wait { position, deadline } => {
-                    let visit = self
+                    let came = self
                         .shell
                         .runs
-                        .at(
+                        .come_to_wait(
                             self.id(),
-                            &runs::Position {
-                                stage: position.stage.to_string(),
-                                round: position.round,
-                                waiting: true,
-                            },
+                            position.stage.as_str(),
+                            position.round,
                             self.now(),
                         )
                         .await?;
                     self.state.at = At::Waiting { position, deadline };
-                    self.let_clone_go().await?;
+                    if let Err(error) = self.let_clone_go().await {
+                        warn!(run = %self.id(), error = format!("{error:#}"), "letting go of the clone of a waiting run");
+                    }
                     info!(run = %self.id(), at = ?self.state.at, "the run waits");
-                    return Ok(Driven::Waiting(Box::new(Parked {
-                        files: Arc::clone(&self.files),
-                        event: self.event.clone(),
-                        branch: self.branch.clone(),
-                        visit,
-                        taken: self.taken.clone(),
-                    })));
+                    return Ok(Driven::Waiting {
+                        parked: Box::new(Parked {
+                            files: Arc::clone(&self.files),
+                            event: self.event.clone(),
+                            branch: self.branch.clone(),
+                            visit: came.visit,
+                            taken: self.taken.clone(),
+                        }),
+                        cancelled: came.cancelled,
+                    });
                 }
                 Advance::Done => {
                     self.shell.runs.done(self.id(), self.now()).await?;
@@ -771,11 +778,8 @@ impl Run<'_> {
                     .runs
                     .at(
                         self.id(),
-                        &runs::Position {
-                            stage: position.stage.to_string(),
-                            round: position.round,
-                            waiting: false,
-                        },
+                        position.stage.as_str(),
+                        position.round,
                         self.now(),
                     )
                     .await?;

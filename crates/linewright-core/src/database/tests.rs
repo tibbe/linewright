@@ -1551,6 +1551,55 @@ async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and
     assert!(tables.iter().any(|table| table == "trials"), "{tables:?}");
 }
 
+#[test_log::test(tokio::test)]
+async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_last_begun_waiting() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_ONE_WAITING_RUN_PER_PULL,
+        Absent::Make,
+    )
+    .await
+    .unwrap();
+    let earlier = crate::runs::Runs::new(before.clone());
+    let mut begun = Vec::new();
+    for (item, pull) in [(7, 8), (8, 8), (9, 10)] {
+        let run = crate::testing::runs::begun(&earlier, Some(item), "2026-11-16T10:00:00Z").await;
+        earlier
+            .hold_pull(run, crate::domain::Number(pull))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE runs SET outcome = 'waiting' WHERE id = ?")
+            .bind(i64::try_from(run.get()).unwrap())
+            .execute(before.pool())
+            .await
+            .unwrap();
+        begun.push(run);
+    }
+    drop(earlier);
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    let runs = crate::runs::Runs::new(db);
+    let mut outcomes = Vec::new();
+    for run in begun {
+        outcomes.push(runs.get(run).await.unwrap().unwrap().outcome());
+    }
+    assert_eq!(
+        outcomes,
+        [
+            crate::runs::Outcome::Cancelled,
+            crate::runs::Outcome::Waiting,
+            crate::runs::Outcome::Waiting
+        ]
+    );
+}
+
+/// The schema of the release before at most one run could wait on a pull
+/// request.
+static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 1).0;
+
 /// The schema of the release before runs were numbered.
 static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(26).0;
 
