@@ -3,7 +3,7 @@
 
 use crate::domain::{
     Check, ClosingPull, Issue, IssueCloseReason, IssueEvent, Login, Mergeability, MergedPull,
-    Number, Pull, PullState, ReviewDecision, Timestamp, label,
+    Number, Openness, Pull, PullState, ReviewDecision, Timestamp, label,
 };
 use crate::store::AnyItem;
 
@@ -52,7 +52,8 @@ pub struct ClosingSeen {
 /// How an issue closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IssueClosed {
-    pub at: Timestamp,
+    /// When it closed, as GitHub gives it; `None` where it gave no time.
+    pub at: Option<Timestamp>,
     /// The pull request whose merge closed it, where known.
     pub merged_in: Option<Number>,
     pub reason: Option<IssueCloseReason>,
@@ -100,7 +101,7 @@ impl ItemSeen {
             AnyItem::ClosedIssue { issue, closing } => ItemSeen::Issue(IssueSeen::of(
                 issue,
                 Some(IssueClosed {
-                    at: closing.at,
+                    at: Some(closing.at),
                     merged_in: closing.merged_by,
                     reason: closing.reason,
                 }),
@@ -150,6 +151,21 @@ impl ItemSeen {
         }
     }
 
+    /// Whether it is open, or when it closed, as [`ItemRead::openness`]
+    /// gives it for the same read; `None` for a closed issue whose read gave
+    /// no time it closed.
+    ///
+    /// [`ItemRead::openness`]: crate::store::changes::ItemRead::openness
+    pub fn openness(&self) -> Option<Openness> {
+        match self {
+            ItemSeen::Issue(issue) => match issue.closed {
+                None => Some(Openness::Open),
+                Some(closed) => closed.at.map(|at| Openness::Closed { at }),
+            },
+            ItemSeen::Pull(pull) => Some(pull.openness()),
+        }
+    }
+
     pub fn author(&self) -> &Login {
         match self {
             ItemSeen::Issue(issue) => &issue.author,
@@ -196,19 +212,27 @@ impl ItemSeen {
         }
     }
 
-    /// When it closed or merged, while it is not open.
+    /// When it closed or merged, while it is not open: for an issue whose
+    /// read gave no time it closed, when it was created.
     pub fn ended_at(&self) -> Option<Timestamp> {
         match self {
-            ItemSeen::Issue(issue) => issue.closed.map(|closed| closed.at),
-            ItemSeen::Pull(pull) => match pull.state {
-                PullState::Open { .. } => None,
-                PullState::Merged { at } | PullState::Closed { at } => Some(at),
+            ItemSeen::Issue(issue) => issue.closed_at(),
+            ItemSeen::Pull(pull) => match pull.openness() {
+                Openness::Open => None,
+                Openness::Closed { at } => Some(at),
             },
         }
     }
 }
 
 impl IssueSeen {
+    /// When it closed, while it is closed: when it was created where its
+    /// read gave no time it closed.
+    pub fn closed_at(&self) -> Option<Timestamp> {
+        self.closed
+            .map(|closed| closed.at.unwrap_or(self.created_at))
+    }
+
     /// The open pull request that closes it with the lowest number.
     pub fn open_closing(&self) -> Option<&ClosingSeen> {
         self.closed_by
@@ -240,7 +264,7 @@ impl IssueSeen {
             closed_by: issue.closed_by.iter().map(ClosingSeen::of).collect(),
             closed: closed.or_else(|| {
                 (!issue.open).then_some(IssueClosed {
-                    at: issue.created_at,
+                    at: None,
                     merged_in: None,
                     reason: None,
                 })
@@ -260,6 +284,14 @@ impl ClosingSeen {
 }
 
 impl PullSeen {
+    /// Whether it is open, or when it merged, else when it closed.
+    pub fn openness(&self) -> Openness {
+        match self.state {
+            PullState::Open { .. } => Openness::Open,
+            PullState::Merged { at } | PullState::Closed { at } => Openness::Closed { at },
+        }
+    }
+
     fn of(pull: &Pull) -> PullSeen {
         let labelings: Vec<IssueEvent> = pull
             .labelings
