@@ -1152,6 +1152,55 @@ async fn discarding_a_failed_run_removes_its_clone_and_so_does_closing_its_item(
     assert_eq!(clone_dirs(&world), Vec::<String>::new());
 }
 
+/// [`PIPELINE`], started by labeling a closed issue.
+fn on_a_closed_issue() -> String {
+    PIPELINE.replacen(
+        "      labels: [ready-for-agent]\n",
+        "      labels: [ready-for-agent]\n      states: [closed]\n",
+        1,
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_run_that_started_on_a_closed_item_is_kept() {
+    let mut world = World::new().await;
+    commit_pipeline(&world, &on_a_closed_issue()).await;
+    world.poll().await;
+    world.harness.on_stage("design", |_| {
+        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
+    });
+    let issue = world
+        .store
+        .open_issue("alice", "Follow up on the export", "Please.", &[]);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.close_issue_as_completed(issue).unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .label_as("alice", issue, "ready-for-agent")
+        .unwrap();
+    world.poll().await;
+    world.factory.winding_up().wait().await;
+    let runs = runs_of(&world).await;
+    assert_eq!(
+        runs.get(run(1)).await.unwrap().unwrap().outcome(),
+        Outcome::Failed
+    );
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.label_as("bob", issue, "export").unwrap();
+    world.poll().await;
+    world.factory.winding_up().wait().await;
+
+    assert!(
+        !runs.get(run(1)).await.unwrap().unwrap().state.discarded(),
+        "the run started after its item closed"
+    );
+    assert_eq!(clone_dirs(&world).len(), 1, "the run keeps its clone");
+}
+
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn a_resumed_run_waiting_for_its_place_stays_failed_and_closing_its_item_discards_it() {
     let mut world = with_the_pipeline().await;
