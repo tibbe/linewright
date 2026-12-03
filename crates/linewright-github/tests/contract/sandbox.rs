@@ -556,6 +556,7 @@ impl Sandbox {
             .await?;
         match &self.side {
             Side::Local { store, .. } => {
+                self.tick().await;
                 store
                     .set_checks(
                         opened.pr,
