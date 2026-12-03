@@ -35,6 +35,21 @@ fn an_items_run_in_flight_is_the_one_shown() {
 }
 
 #[test_log::test]
+fn the_run_that_works_on_an_item_is_shown_before_one_that_waits_on_it() {
+    let mut at_wait = run(3, Some(1), "2026-10-14T12:00:00Z", 1);
+    at_wait.state = State::Waiting;
+    at_wait.pull = Some(Number(2));
+    let working = in_flight(run(2, Some(2), "2026-10-14T11:00:00Z", 1));
+    let later = run(4, Some(2), "2026-10-14T13:00:00Z", 1);
+
+    assert_eq!(
+        picked(&[at_wait.clone(), working, later.clone()], &item(2)).unwrap(),
+        "2"
+    );
+    assert_eq!(picked(&[at_wait, later], &item(2)).unwrap(), "3");
+}
+
+#[test_log::test]
 fn with_none_in_flight_the_latest_run_that_started_a_session_is_shown() {
     let recorded = vec![
         run(1, Some(1), "2026-10-14T10:00:00Z", 1),

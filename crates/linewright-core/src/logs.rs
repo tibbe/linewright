@@ -17,8 +17,8 @@ use crate::trial::scorer;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "QueryString", into = "QueryString")]
 pub enum Which {
-    /// The item's run in flight, or else its latest run that started a
-    /// session.
+    /// The run that works on the item, else the run that waits on it, else
+    /// its latest run that started a session.
     Item(Number),
     /// The run `id`, which must be a run on `item` when one is given.
     Run { id: RunId, item: Option<Number> },
@@ -99,16 +99,18 @@ pub fn pick(recorded: &[Recorded], which: &Which) -> Result<Recorded, NoSuchRun>
             }
         }
         Which::Item(number) => {
+            if let Some(run) = runs::in_flight_on(recorded, *number).first() {
+                return Ok((*run).clone());
+            }
             let mut runs: Vec<Recorded> = recorded
                 .iter()
                 .filter(|run| run.on(*number))
                 .cloned()
                 .collect();
             runs.sort_by_key(|run| (run.started_at, run.id));
-            let in_flight = runs.iter().rposition(|run| run.outcome().in_flight());
-            let with_session = || runs.iter().rposition(|run| !run.sessions.is_empty());
-            let latest = in_flight
-                .or_else(with_session)
+            let latest = runs
+                .iter()
+                .rposition(|run| !run.sessions.is_empty())
                 .or(runs.len().checked_sub(1))
                 .ok_or(NoSuchRun::NoRuns(*number))?;
             Ok(runs.swap_remove(latest))
