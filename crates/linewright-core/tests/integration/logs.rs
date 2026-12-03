@@ -19,7 +19,7 @@ fn id(id: u64) -> RunId {
 }
 
 fn in_flight(mut run: Recorded) -> Recorded {
-    run.state = State::Working;
+    run.state = State::Working { session: None };
     run
 }
 
@@ -223,10 +223,40 @@ async fn a_session_yet_to_write_anything_counts_as_started() {
         transcript::json_lines(&transcript, Verbosity::Compact),
         "{\"type\":\"run\",\"run\":1,\"sessions\":1}\n"
     );
+    let answer = serde_json::to_string(&transcript).unwrap();
+    assert_eq!(
+        serde_json::from_str::<transcript::Transcript>(&answer).unwrap(),
+        transcript,
+        "the CLI reads `serve`'s answer of a transcript it shows nothing of"
+    );
+}
+
+#[test_log::test]
+fn the_cli_reads_a_transcript_in_flight_as_an_earlier_releases_serve_answered_it() {
+    let earlier = |in_flight: serde_json::Value| {
+        serde_json::from_value::<transcript::Transcript>(json!({
+            "run": 1,
+            "in_flight": in_flight,
+            "sessions": [],
+        }))
+        .unwrap()
+        .in_flight
+        .unwrap()
+        .read
+        .to_string()
+    };
+
+    assert_eq!(earlier(json!("unread")), "");
+    assert_eq!(
+        earlier(json!({"read-to": {"session": 2, "line": 3}})),
+        format!("1.{},2.3", usize::MAX),
+        "every session before the one it was read to, whole"
+    );
 }
 
 #[test_log::test(tokio::test)]
-async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returned_as_interrupted() {
+async fn every_session_but_the_one_a_run_in_flight_works_in_shows_a_call_that_never_returned_as_interrupted()
+ {
     let made = |at: &str| {
         output_of(&[
             json!({"type": "linewright-turn", "started_at": at, "started_by": "brief"}),
@@ -281,4 +311,94 @@ async fn every_session_but_a_run_in_flights_last_shows_a_call_that_never_returne
          0:00  Bash(cargo test) → interrupted\n \
          0:00  worked for, interrupted\n"
     );
+}
+
+/// The transcript of run 1 on #5, whose implementer's session, the first,
+/// went on after the reviewer's, the second, and is at `last`, the stage
+/// that it is at, in flight; each session has a call that has not
+/// returned, and the first has a line still being written.
+async fn gone_on_at(last: serde_json::Value) -> transcript::Transcript {
+    let made = |at: &str| {
+        output_of(&[
+            json!({"type": "linewright-turn", "started_at": at, "started_by": "brief"}),
+            json!({
+                "type": "assistant",
+                "timestamp": at,
+                "message": {"content": [
+                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
+                ]},
+            }),
+        ])
+    };
+    let half_written = r#"{"type": "assistant", "timestamp": "2026-10-14T12:"#;
+    let record = json!({
+        "id": 1,
+        "item": 5,
+        "started_at": "2026-10-14T12:00:00Z",
+        "outcome": "working",
+        "stages": [
+            {"stage": "implement", "ended_at": "2026-10-14T12:00:20Z"},
+            {"stage": "review", "ended_at": "2026-10-14T12:00:40Z"},
+            last,
+        ],
+        "sessions": ["sessions/5/implement-1", "sessions/5/review-1"],
+    })
+    .to_string();
+    let (_base, work_dir) = work_dir_keeping(
+        &[&record],
+        &[
+            (
+                "sessions/5/implement-1/output.jsonl",
+                &format!("{}{half_written}", made("2026-10-14T12:00:05Z")),
+            ),
+            (
+                "sessions/5/review-1/output.jsonl",
+                &made("2026-10-14T12:00:30Z"),
+            ),
+        ],
+    )
+    .await;
+    logs::answer(Some(&runs_in(&work_dir.resolve()).await), &item(5))
+        .await
+        .unwrap()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_that_goes_on_after_a_later_one_shows_its_running_call_as_running_and_its_line_being_written_waits()
+ {
+    let transcript = gone_on_at(json!({"stage": "implement", "session": 1})).await;
+
+    assert_eq!(
+        transcript::render(&transcript, Verbosity::Compact, false),
+        "run: 1\n\
+         session 1: started 2026-10-14 12:00:05 UTC\n \
+         0:00  Bash(cargo test) → running\n\
+         session 2: started 2026-10-14 12:00:30 UTC\n \
+         0:00  Bash(cargo test) → interrupted\n \
+         0:00  worked for, interrupted\n"
+    );
+    let in_flight = transcript.in_flight.unwrap();
+    assert_eq!(in_flight.working, Some(1));
+    assert_eq!(
+        in_flight.read.to_string(),
+        "1.2,2.2",
+        "each session is read to its whole lines"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_in_flight_at_a_wait_shows_each_session_whole_but_a_line_being_written() {
+    let transcript = gone_on_at(json!({"stage": "checks", "wait": true})).await;
+
+    assert_eq!(
+        transcript::render(&transcript, Verbosity::Compact, false),
+        "run: 1\n\
+         session 1: started 2026-10-14 12:00:05 UTC\n \
+         0:00  Bash(cargo test) → interrupted\n \
+         0:00  worked for, interrupted\n\
+         session 2: started 2026-10-14 12:00:30 UTC\n \
+         0:00  Bash(cargo test) → interrupted\n \
+         0:00  worked for, interrupted\n"
+    );
+    assert_eq!(transcript.in_flight.unwrap().working, None);
 }

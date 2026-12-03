@@ -39,7 +39,13 @@ pub(super) struct Record {
 impl Record {
     /// The run this record keeps, each session's directory under `dir`.
     fn recorded(self, dir: &Path) -> Result<Recorded> {
-        let state = State::of_parts(self.outcome, self.ended_at, self.reason, self.discarded)?;
+        let state = State::of_parts(
+            self.outcome,
+            self.ended_at,
+            self.reason,
+            self.discarded,
+            None,
+        )?;
         Ok(Recorded {
             id: self.id,
             started_at: self.started_at,

@@ -30,8 +30,8 @@ use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results;
 use crate::runs::{
-    self, End, Journalled, Output, OutputKey, Ran, RunId, Runs, SessionReports, UnexpectedEnd,
-    Visit, WorkerSession, WriteKey,
+    self, End, Journalled, NumberedSession, Output, OutputKey, Ran, RunId, Runs, SessionReports,
+    StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
@@ -733,8 +733,8 @@ impl Run<'_> {
             .session(self.id(), stage.worker().as_str())
             .await?;
         session
-            .map(|session| {
-                attachments::Dir::create(&session.record)
+            .map(|numbered| {
+                attachments::Dir::create(&numbered.session.record)
                     .context("opening the attachments directory")
             })
             .transpose()
@@ -802,7 +802,7 @@ impl Run<'_> {
                     &self.event,
                     InputAt::Stage {
                         visit,
-                        session: session.as_ref(),
+                        session: session.as_ref().map(|numbered| &numbered.session),
                     },
                 )
                 .await;
@@ -832,7 +832,7 @@ impl Run<'_> {
             .only_at(&position.stage)
             .is_some_and(|only| only.session.is_some());
         let before = match (&had, copied) {
-            (Some(had), _) => SessionBefore::GoesOn(had.cost.as_ref()),
+            (Some(had), _) => SessionBefore::GoesOn(had.session.cost.as_ref()),
             (None, true) => SessionBefore::Copy,
             (None, false) => SessionBefore::New,
         };
@@ -840,7 +840,7 @@ impl Run<'_> {
         let mut retries = 0;
         loop {
             let earlier = self.shell.runs.session(self.id(), worker).await?;
-            let records = StageRecords::new(self, worker, earlier.as_ref(), &stage_spend);
+            let records = StageRecords::new(self, worker, visit, earlier.as_ref(), &stage_spend);
             let went = self
                 .converse(
                     &StageAt {
@@ -850,7 +850,7 @@ impl Run<'_> {
                         settings: &settings,
                         visit,
                     },
-                    earlier,
+                    earlier.map(|numbered| numbered.session),
                     &records,
                 )
                 .await;
@@ -860,7 +860,10 @@ impl Run<'_> {
                 && matches!(went, Err(Failure::Infrastructure(_)));
             let stopped_new = records.earlier.is_none() && matches!(went, Err(Failure::Cancelled));
             if let Some(kept) = records.kept().filter(|_| !failed_to_start && !stopped_new) {
-                self.shell.runs.keep_session(self.id(), &kept).await?;
+                self.shell
+                    .runs
+                    .keep_session(self.id(), visit, &kept)
+                    .await?;
             }
             self.shell
                 .runs
@@ -918,7 +921,10 @@ impl Run<'_> {
             .accepted(self.id(), visit, result, records.stage_spend().as_ref())
             .await?;
         if let Some(kept) = records.kept() {
-            self.shell.runs.keep_session(self.id(), &kept).await?;
+            self.shell
+                .runs
+                .keep_session(self.id(), visit, &kept)
+                .await?;
         }
         Ok(())
     }
@@ -1840,12 +1846,15 @@ fn fence_for(text: &str) -> String {
 }
 
 /// The records of one stage's session: the worker's session in the run's
-/// record, and what its turns at this stage spent.
+/// record, the session the stage's visit works in, and what its turns at
+/// this stage spent.
 struct StageRecords {
     run: RunId,
+    runs: Runs,
+    visit: Visit,
     worker: String,
     sessions_dir: PathBuf,
-    earlier: Option<WorkerSession>,
+    earlier: Option<NumberedSession>,
     /// `None` until the session is recorded.
     reports: Arc<Mutex<Option<SessionReports>>>,
     stage: Arc<Mutex<StageSpend>>,
@@ -1854,17 +1863,21 @@ struct StageRecords {
 }
 
 impl StageRecords {
-    /// The records of a stage of `worker` in `run`, whose session goes on
-    /// in the one that `earlier` keeps, if any, its turns' spend counted in
-    /// `stage`, which every attempt at the stage shares.
+    /// The records of a stage of `worker` in `run`, at the stage's
+    /// `visit`, whose session goes on in the one that `earlier` keeps, if
+    /// any, its turns' spend counted in `stage`, which every attempt at the
+    /// stage shares.
     fn new(
         run: &Run<'_>,
         worker: &str,
-        earlier: Option<&WorkerSession>,
+        visit: Visit,
+        earlier: Option<&NumberedSession>,
         stage: &Arc<Mutex<StageSpend>>,
     ) -> StageRecords {
         StageRecords {
             run: run.id(),
+            runs: run.shell.runs.clone(),
+            visit,
             worker: worker.to_string(),
             sessions_dir: run.shell.sessions_dir.join(run.id().to_string()),
             earlier: earlier.cloned(),
@@ -1949,14 +1962,23 @@ impl RecordsSessions for StageRecords {
             .with_context(|| format!("making a record of a session of the run {}", self.run))
     }
 
-    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Reporter {
+    /// A session that goes on is named as the one the stage's visit works
+    /// in now; a new one is, once [`Runs::keep_session`] first keeps it.
+    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Result<Reporter> {
+        if let Some(earlier) = &self.earlier {
+            self.runs
+                .stage_session(self.run, self.visit, StageSession::GoesOn(earlier.number))
+                .await?;
+        }
         *lock_set_whole(&self.reports) = Some(match &self.earlier {
-            Some(earlier) => SessionReports::resumed(earlier.ran.clone(), earlier.cost.clone()),
+            Some(NumberedSession { session, .. }) => {
+                SessionReports::resumed(session.ran.clone(), session.cost.clone())
+            }
             None => SessionReports::new(Ran::new(settings)),
         });
         let (reports, stage, ended) =
             (self.reports.clone(), self.stage.clone(), self.ended.clone());
-        Reporter::new(move |report: Reported| {
+        Ok(Reporter::new(move |report: Reported| {
             let mut stage = lock_set_whole(&stage);
             match &report {
                 Reported::TurnStarted => stage.turn_started(),
@@ -1969,7 +1991,7 @@ impl RecordsSessions for StageRecords {
         })
         .ending(move |time| {
             *lock_set_whole(&ended) = Some(time);
-        })
+        }))
     }
 }
 

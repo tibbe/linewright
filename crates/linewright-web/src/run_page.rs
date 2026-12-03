@@ -27,9 +27,9 @@ use linewright_core::phrase::Status;
 use linewright_core::runs::{self, Output, Ran, RunId};
 use linewright_core::transcript::lines::{self, THOUGHT, WAITED, WORKED_FOR, cut_short};
 use linewright_core::transcript::{
-    self, After, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted,
-    Layout, Made, Maintenance, MaintenanceEnded, Numbering, Place, Prompt, RUNNING, Session,
-    SessionRecord, Thought, WaitPlace, WaitsShown, What, Working, whole_seconds,
+    self, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted, Layout,
+    Maintenance, MaintenanceEnded, Numbering, Place, Prompt, RUNNING, Session, SessionRecord,
+    Thought, Upto, WaitPlace, WaitsShown, What, Working, whole_seconds,
 };
 
 use super::buttons::{ScreenButton, Verb};
@@ -185,33 +185,50 @@ impl RunView {
     ) -> Vec<Patch> {
         let Changed { read, change } = changed;
         if change == Change::Opened {
-            if read.session != self.sessions.len() + 1 {
+            let at = self
+                .sessions
+                .partition_point(|shown| shown.number < read.session);
+            if self
+                .sessions
+                .get(at)
+                .is_some_and(|shown| shown.number == read.session)
+            {
                 return vec![];
             }
-            self.sessions.push(SessionView {
-                number: read.session,
-                started_at: model.started_at,
-                worker: record.and_then(|record| record.worker.clone()),
-                ran: record.and_then(|record| record.ran.clone()),
-                entries: vec![],
-                own: vec![],
-                clone: None,
-                maintenance: None,
-                at: HashMap::new(),
-                verbose: self.verbose,
-                working: working_html(read.session, model),
-                waits: WaitsShown::default(),
-            });
-            let added = self.sessions.last().expect("just pushed");
-            return vec![Patch::Append {
-                into: "sessions".into(),
-                html: added.html(model),
+            let next = self.sessions.get(at).map(|shown| shown.number);
+            self.sessions.insert(
+                at,
+                SessionView {
+                    number: read.session,
+                    started_at: model.started_at,
+                    worker: record.and_then(|record| record.worker.clone()),
+                    ran: record.and_then(|record| record.ran.clone()),
+                    entries: vec![],
+                    own: vec![],
+                    clone: None,
+                    maintenance: None,
+                    at: HashMap::new(),
+                    verbose: self.verbose,
+                    working: working_html(read.session, model),
+                    waits: WaitsShown::default(),
+                },
+            );
+            let html = self.sessions[at].html(model);
+            return vec![match next {
+                Some(next) => Patch::Before {
+                    id: format!("s{next}"),
+                    html,
+                },
+                None => Patch::Append {
+                    into: "sessions".into(),
+                    html,
+                },
             }];
         }
-        let Some(session) = read
-            .session
-            .checked_sub(1)
-            .and_then(|i| self.sessions.get_mut(i))
+        let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|shown| shown.number == read.session)
         else {
             return vec![];
         };
@@ -1208,7 +1225,7 @@ impl FollowedRun {
     async fn start(
         transcribed: &Transcribed,
         verbose: bool,
-        after: Option<Made>,
+        after: Upto,
     ) -> Result<FollowedRun, LogsError> {
         let records = RunRecords::start(transcribed.kept.clone(), &transcribed.which).await?;
         let view = RunView::new(verbose);
@@ -1217,7 +1234,7 @@ impl FollowedRun {
             page: PageFollower {
                 feed: Feed::default(),
                 view,
-                numbering: Numbering::new(after.map(After::Line)),
+                numbering: Numbering::new(after),
             },
         })
     }
@@ -1235,8 +1252,8 @@ impl FollowedRun {
 
 impl PageFollower {
     /// What the page has yet to show of `records` as last read: each
-    /// change's patches, with where it was made.
-    fn made(&mut self, records: &RunRecords) -> Vec<(Made, Vec<Patch>)> {
+    /// change's patches, with what had been given once it was.
+    fn made(&mut self, records: &RunRecords) -> Vec<(Upto, Vec<Patch>)> {
         let mut layout = PageLayout {
             view: &mut self.view,
             numbering: &mut self.numbering,
@@ -1244,7 +1261,7 @@ impl PageFollower {
             made: vec![],
         };
         self.feed
-            .read(records.sessions(), records.ended(), &mut layout);
+            .read(records.sessions(), records.live(), &mut layout);
         layout.made
     }
 }
@@ -1254,13 +1271,13 @@ struct PageLayout<'a> {
     view: &'a mut RunView,
     numbering: &'a mut Numbering,
     records: &'a RunRecords,
-    made: Vec<(Made, Vec<Patch>)>,
+    made: Vec<(Upto, Vec<Patch>)>,
 }
 
 impl Layout for PageLayout<'_> {
     fn began(&mut self, _sessions: usize) {
-        if let Some(made) = self.numbering.next(transcript::START) {
-            self.made.push((made, vec![]));
+        if let Some(given) = self.numbering.next(transcript::START) {
+            self.made.push((given, vec![]));
         }
     }
 
@@ -1268,18 +1285,18 @@ impl Layout for PageLayout<'_> {
         let read = changed.read;
         let record = self.records.sessions().get(read.session - 1);
         let patches = self.view.apply(changed, session, record);
-        if let Some(made) = self.numbering.next(read) {
-            self.made.push((made, patches));
+        if let Some(given) = self.numbering.next(read) {
+            self.made.push((given, patches));
         }
     }
 }
 
 /// An event of `run`'s for each change made that changes the page.
-fn events(run: RunId, made: Vec<(Made, Vec<Patch>)>) -> Vec<Event> {
+fn events(run: RunId, made: Vec<(Upto, Vec<Patch>)>) -> Vec<Event> {
     made.into_iter()
         .filter(|(_, patches)| !patches.is_empty())
-        .map(|(made, patches)| {
-            let id = EventId { run, made };
+        .map(|(given, patches)| {
+            let id = EventId { run, given };
             let data: String = patches.iter().map(Patch::partial).collect();
             Event::default().id(id.to_string()).data(data)
         })
@@ -1563,13 +1580,13 @@ async fn read(
     let FollowedRun {
         mut records,
         mut page,
-    } = FollowedRun::start(transcribed, verbose, None).await?;
+    } = FollowedRun::start(transcribed, verbose, Upto::default()).await?;
     records.read().await.map_err(LogsError::Other)?;
     let made = page.made(&records);
     let follow = (!records.ended()).then(|| match made.last() {
         Some((last, _)) => Follow::After(EventId {
             run: *records.run(),
-            made: *last,
+            given: last.clone(),
         }),
         None => Follow::Start,
     });
@@ -1813,8 +1830,8 @@ pub(super) async fn transcript_events(
     let transcript = match (transcribed, follow) {
         (Some(transcribed), Some(follow)) => {
             let after = match &follow {
-                Follow::Start => None,
-                Follow::After(last) => Some(last.made),
+                Follow::Start => Upto::default(),
+                Follow::After(last) => last.given.clone(),
             };
             match FollowedRun::start(transcribed, query.verbose(), after).await {
                 Ok(followed) => match follow {

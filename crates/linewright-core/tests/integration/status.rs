@@ -450,7 +450,7 @@ fn with_runs() -> (View, Vec<Recorded>) {
         at: at("2026-10-01T11:00:00Z"),
     };
     let runs = vec![
-        run(5, 20, "implement", State::Working),
+        run(5, 20, "implement", State::Working { session: None }),
         run(4, 21, "checks", State::Waiting),
         run(3, 12, "design", failed),
         run(2, 14, "triage", done),
@@ -625,7 +625,7 @@ fn an_issue_that_heads_a_lane_and_has_ready_for_human_needs_a_person_too() {
         at: at("2026-10-01T11:00:00Z"),
     };
     let runs = vec![
-        run(2, 31, "implement", State::Working),
+        run(2, 31, "implement", State::Working { session: None }),
         run(1, 30, "design", done),
     ];
 

@@ -57,8 +57,12 @@ pub(crate) trait RecordsSessions: Sync {
     fn record_dir(&self, purpose: &Purpose, now: Timestamp) -> Result<PathBuf>;
 
     /// Records the session whose record is in `dir`, run with `settings`,
-    /// and gives what records what the harness reports of it.
-    async fn session(&self, dir: &Path, settings: &SessionSettings) -> Reporter;
+    /// as it starts, and gives what records what the harness reports of it.
+    ///
+    /// # Errors
+    ///
+    /// When the session cannot be recorded.
+    async fn session(&self, dir: &Path, settings: &SessionSettings) -> Result<Reporter>;
 }
 
 /// What a session works with that is not shared by every session.
@@ -667,7 +671,11 @@ pub(crate) async fn open_session<'a, T>(
         .record_dir(&purpose, sessions.clock.now())
         .map_err(infra)?;
     let settings = ctx.settings;
-    let report = ctx.records.session(&record, settings).await;
+    let report = ctx
+        .records
+        .session(&record, settings)
+        .await
+        .map_err(infra)?;
     let waits = sessions
         .usage_limit
         .session(tokio::time::Instant::now(), settings.session_timeout.value);
@@ -744,7 +752,11 @@ pub(crate) async fn open_in_run<'a>(
             .map_err(infra)?,
     };
     let settings = ctx.settings;
-    let report = ctx.records.session(&record, settings).await;
+    let report = ctx
+        .records
+        .session(&record, settings)
+        .await
+        .map_err(infra)?;
     let waits = sessions.usage_limit.session(
         tokio::time::Instant::now(),
         settings.session_timeout.value.saturating_sub(counted),

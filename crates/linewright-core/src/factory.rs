@@ -1804,7 +1804,7 @@ impl Pipelines {
                 discarded: true, ..
             } => Err(NotDone::Discarded(id)),
             crate::runs::State::Failed { .. } => Ok(recorded),
-            crate::runs::State::Working
+            crate::runs::State::Working { .. }
             | crate::runs::State::Waiting
             | crate::runs::State::Done { .. }
             | crate::runs::State::Cancelled { .. } => Err(NotDone::NotFailed(id)),

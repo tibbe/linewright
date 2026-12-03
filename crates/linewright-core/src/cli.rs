@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use clap::{CommandFactory as _, FromArgMatches as _};
 use tracing::{error, info};
 
-use crate::api::{self, EventId, RequestError, Resume, Unanswered};
+use crate::api::{self, EventId, RequestError, Unanswered};
 use crate::benchmarks::{
     self, Benchmark, BenchmarkAnswer, BenchmarkId, BenchmarkRunAnswer, BenchmarkRunId,
     BenchmarkRunRecord, BenchmarkRunState, BenchmarkRuns, Benchmarks, BenchmarksAnswer,
@@ -37,7 +37,7 @@ use crate::serving::{self, Starting, UiRouter};
 use crate::store::Store;
 use crate::store::{SESSION_TOKEN_VARIABLE, TOKEN_VARIABLES};
 use crate::task::{CRITERIA_REQUIRED, Criteria};
-use crate::transcript::{self, After, InFlight, Verbosity};
+use crate::transcript::{self, Upto, Verbosity};
 use crate::winding_up::{Remaining, WindingUp};
 use crate::work_settings::RepoSettings;
 use crate::{COMMAND, VERSION, version_and_commit};
@@ -639,7 +639,7 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
     if follow
         && let Ok(answer) = &answer
         && let transcript = answer.value()
-        && let Some(in_flight) = transcript.in_flight
+        && let Some(in_flight) = &transcript.in_flight
     {
         let query = FollowQuery {
             which: Which::Run {
@@ -648,16 +648,13 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
             },
             verbosity: printing.verbosity,
         };
-        let after = match in_flight {
-            InFlight::Unread => None,
-            InFlight::ReadTo(read) => {
-                print!("{}", printing.transcript(transcript));
-                Some(Resume {
-                    run: transcript.run,
-                    after: After::Read(read),
-                })
+        let after = (!in_flight.read.is_empty()).then(|| {
+            print!("{}", printing.transcript(transcript));
+            EventId {
+                run: transcript.run,
+                given: in_flight.read.clone(),
             }
-        };
+        });
         return follow_logs(config, query, after, printing).await;
     }
     print_answer(answer.map(|answer| printing.transcript(answer.value())))
@@ -666,7 +663,7 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
 async fn follow_logs(
     config: &Config,
     query: FollowQuery,
-    mut after: Option<Resume>,
+    mut after: Option<EventId>,
     printing: Printing,
 ) -> u8 {
     let work_dir = match config.repo_work_dir() {
@@ -679,7 +676,7 @@ async fn follow_logs(
         let mut ended = false;
         let mut unread = None;
         let mut sent = false;
-        let last_id = after.as_ref().map(Resume::to_string);
+        let last_id = after.as_ref().map(EventId::to_string);
         let followed = api::get_events(
             &socket_dir(),
             &work_dir.repo,
@@ -694,7 +691,7 @@ async fn follow_logs(
                         match (line, id) {
                             (Ok(line), Some(Ok(id))) => {
                                 printing.line(&line);
-                                after = Some(id.into());
+                                after = Some(id);
                             }
                             _ => unread = Some(event),
                         }
@@ -722,7 +719,7 @@ async fn follow_logs(
                 tokio::time::sleep(api::ASK_AGAIN_AFTER).await;
             }
             Err(RequestError::NotServing { .. }) => {
-                let after = after.map(|resume| resume.after);
+                let after = after.map(|id| id.given).unwrap_or_default();
                 return follow_records(&work_dir, &query, after, printing).await;
             }
             Err(e) => return print_answer(Err(refused(&e))),
@@ -733,7 +730,7 @@ async fn follow_logs(
 async fn follow_records(
     work_dir: &RepoWorkDir,
     query: &FollowQuery,
-    after: Option<After>,
+    after: Upto,
     printing: Printing,
 ) -> u8 {
     let runs = match existing_runs(&work_dir.resolve()).await {

@@ -28,6 +28,7 @@ use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
 use crate::status::Paint;
 use crate::store::filters::EventName;
+use crate::transcript::Live;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
 
 /// A run's ID: a number that Linewright gives the run as it starts, from 1,
@@ -223,7 +224,12 @@ pub const ENDED_BEFORE_RESUMING: &str = "it ended before runs could be resumed";
 /// Where a run stands: in flight, working or at a wait, or how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
-    Working,
+    Working {
+        /// The session its stage works in, from 1 among its sessions;
+        /// `None` before the session starts, or where the record does not
+        /// say.
+        session: Option<usize>,
+    },
     Waiting,
     Done {
         at: Timestamp,
@@ -241,7 +247,9 @@ pub enum State {
 
 impl State {
     /// The state that a record's outcome, end, reason and whether it was
-    /// discarded make, or why they make none.
+    /// discarded make, or why they make none: a working run works in the
+    /// session `working`, from 1, if any, and a run of any other outcome in
+    /// none.
     ///
     /// # Errors
     ///
@@ -252,9 +260,10 @@ impl State {
         ended_at: Option<Timestamp>,
         reason: Option<String>,
         discarded: bool,
+        working: Option<usize>,
     ) -> Result<State> {
         let state = match (outcome, ended_at, reason, discarded) {
-            (Outcome::Working, None, None, false) => State::Working,
+            (Outcome::Working, None, None, false) => State::Working { session: working },
             (Outcome::Waiting, None, None, false) => State::Waiting,
             (Outcome::Done, Some(at), None, false) => State::Done { at },
             (Outcome::Cancelled, at, None, false) => State::Cancelled { at },
@@ -272,7 +281,7 @@ impl State {
 
     pub fn outcome(&self) -> Outcome {
         match self {
-            State::Working => Outcome::Working,
+            State::Working { .. } => Outcome::Working,
             State::Waiting => Outcome::Waiting,
             State::Done { .. } => Outcome::Done,
             State::Cancelled { .. } => Outcome::Cancelled,
@@ -284,7 +293,7 @@ impl State {
     /// known time.
     pub fn ended_at(&self) -> Option<Timestamp> {
         match self {
-            State::Working | State::Waiting => None,
+            State::Working { .. } | State::Waiting => None,
             State::Done { at } | State::Failed { at, .. } => Some(*at),
             State::Cancelled { at } => *at,
         }
@@ -294,7 +303,10 @@ impl State {
     pub fn reason(&self) -> Option<&str> {
         match self {
             State::Failed { reason, .. } => Some(reason),
-            State::Working | State::Waiting | State::Done { .. } | State::Cancelled { .. } => None,
+            State::Working { .. }
+            | State::Waiting
+            | State::Done { .. }
+            | State::Cancelled { .. } => None,
         }
     }
 
@@ -593,6 +605,24 @@ pub struct WorkerSession {
     /// What it ran with, and where each setting came from.
     pub ran: Ran,
     pub cost: Option<SessionCost>,
+}
+
+/// A session's number in its run, which names it in the run's record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionNumber(pub(crate) i64);
+
+/// A worker's session in a run, with its number there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NumberedSession {
+    pub number: SessionNumber,
+    pub session: WorkerSession,
+}
+
+/// The session that a stage's visit works in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageSession {
+    /// The run's session of this number, which the stage goes on in.
+    GoesOn(SessionNumber),
 }
 
 /// A run in flight, as the record has it.
@@ -1187,13 +1217,30 @@ impl Runs {
     }
 
     /// Keeps `session` as its worker's session in run `run`, in place of
-    /// the one kept so far.
-    pub async fn keep_session(&self, run: RunId, session: &WorkerSession) -> Result<()> {
-        rows::keep_session(self.db.pool(), self.work_dir(), run, session).await
+    /// the one kept so far, and as the session that the stage's `visit`
+    /// works in.
+    pub async fn keep_session(
+        &self,
+        run: RunId,
+        visit: Visit,
+        session: &WorkerSession,
+    ) -> Result<()> {
+        rows::keep_session(self.db.pool(), self.work_dir(), run, visit, session).await
     }
 
-    /// The session of `worker` in run `run`, if it has one.
-    pub async fn session(&self, run: RunId, worker: &str) -> Result<Option<WorkerSession>> {
+    /// Records that the stage's `visit` of run `run` works in `session`.
+    pub async fn stage_session(
+        &self,
+        run: RunId,
+        visit: Visit,
+        session: StageSession,
+    ) -> Result<()> {
+        rows::stage_session(self.db.pool(), run, visit, session).await
+    }
+
+    /// The session of `worker` in run `run`, with its number, if it has
+    /// one.
+    pub async fn session(&self, run: RunId, worker: &str) -> Result<Option<NumberedSession>> {
         rows::session(self.db.pool(), self.work_dir(), run, worker).await
     }
 
@@ -1451,6 +1498,16 @@ impl Recorded {
 
     pub fn outcome(&self) -> Outcome {
         self.state.outcome()
+    }
+
+    /// Whether it has ended, and while it is in flight, which of its
+    /// sessions its stage works in.
+    pub fn live(&self) -> Live {
+        match self.state {
+            State::Working { session } => Live::InFlight { working: session },
+            State::Waiting => Live::InFlight { working: None },
+            State::Done { .. } | State::Cancelled { .. } | State::Failed { .. } => Live::Ended,
+        }
     }
 
     /// Whether it held `item`: its item, or its pull request.
@@ -1974,6 +2031,95 @@ mod tests {
         );
     }
 
+    /// A worker's session, kept in `work_dir`'s record as `worker`'s.
+    fn worker_session(work_dir: &Path, worker: &str) -> WorkerSession {
+        WorkerSession {
+            worker: worker.to_owned(),
+            harness: format!("{worker}-session"),
+            record: work_dir.join(format!("sessions/issue-42/{worker}")),
+            counted: Duration::from_secs(60),
+            ran: ran(Some("opus"), Some("claude-opus-5-5"), Some(Effort::High)),
+            cost: None,
+        }
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_run_works_in_the_session_its_stage_names_until_the_stage_ends() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
+        let live = async || runs.get(run).await.unwrap().unwrap().live();
+        let mut time = at("2026-10-14T12:00:01Z");
+        for worker in ["builder", "reviewer"] {
+            let visit = runs
+                .at(run, &position(worker, 1, false), time)
+                .await
+                .unwrap();
+            runs.keep_session(run, visit, &worker_session(work_dir.path(), worker))
+                .await
+                .unwrap();
+            time += TimeDelta::minutes(1);
+            runs.stage_ended(run, visit, "done", &[], None, time)
+                .await
+                .unwrap();
+        }
+        assert_eq!(live().await, Live::InFlight { working: None });
+        let rework = runs
+            .at(run, &position("rework", 1, false), time)
+            .await
+            .unwrap();
+        assert_eq!(
+            live().await,
+            Live::InFlight { working: None },
+            "before its session starts"
+        );
+
+        let builder = runs.session(run, "builder").await.unwrap().unwrap();
+        runs.stage_session(run, rework, StageSession::GoesOn(builder.number))
+            .await
+            .unwrap();
+
+        assert_eq!(live().await, Live::InFlight { working: Some(1) });
+        runs.stage_ended(run, rework, "done", &[], None, time)
+            .await
+            .unwrap();
+        assert_eq!(live().await, Live::InFlight { working: None });
+        runs.at(run, &position("checks", 1, true), time)
+            .await
+            .unwrap();
+        assert_eq!(live().await, Live::InFlight { working: None });
+        runs.done(run, time).await.unwrap();
+        assert_eq!(live().await, Live::Ended);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_new_session_is_its_stages_once_it_is_first_kept() {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
+        let visit = runs
+            .at(
+                run,
+                &position("design", 1, false),
+                at("2026-10-14T12:00:01Z"),
+            )
+            .await
+            .unwrap();
+
+        runs.keep_session(run, visit, &worker_session(work_dir.path(), "designer"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            runs.get(run).await.unwrap().unwrap().live(),
+            Live::InFlight { working: Some(1) }
+        );
+        let elsewhere = runs
+            .stage_session(run, visit, StageSession::GoesOn(SessionNumber(7)))
+            .await;
+        assert!(elsewhere.is_err(), "the run has no session 7");
+    }
+
     #[test_log::test(tokio::test)]
     async fn the_clones_kept_are_those_of_runs_in_flight_and_of_failed_runs_not_discarded() {
         let work_dir = tempfile::tempdir().unwrap();
@@ -2006,7 +2152,11 @@ mod tests {
             item: Some(Number(42)),
             at_start: Some(at_start),
             pull: Some(Number(50)),
-            ..Recorded::new(RunId(1), at("2026-10-14T12:00:00Z"), State::Working)
+            ..Recorded::new(
+                RunId(1),
+                at("2026-10-14T12:00:00Z"),
+                State::Working { session: None },
+            )
         }
     }
 
@@ -2267,10 +2417,10 @@ mod tests {
                 spend: Some(figures()),
             }),
         };
-        runs.keep_session(run, &session).await.unwrap();
+        runs.keep_session(run, design, &session).await.unwrap();
         let mut later = session.clone();
         later.counted = Duration::from_mins(15);
-        runs.keep_session(run, &later).await.unwrap();
+        runs.keep_session(run, design, &later).await.unwrap();
         let waiting = runs
             .wait_event(
                 Some(Number(42)),
@@ -2350,7 +2500,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            reopened.session(run, "designer").await.unwrap(),
+            reopened
+                .session(run, "designer")
+                .await
+                .unwrap()
+                .map(|numbered| numbered.session),
             Some(later)
         );
         assert_eq!(reopened.session(run, "builder").await.unwrap(), None);

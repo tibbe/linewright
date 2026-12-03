@@ -115,7 +115,16 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OBSERVED_MARKS),
     Migration::Sql(made::TABLE),
     Migration::Sql(ITEMS_AT_START),
+    Migration::Sql(STAGE_SESSIONS),
 ];
+
+/// Which session each stage visit works in, by its `seq` in the run: NULL
+/// for a wait, and for a visit that an earlier release kept. And whether a
+/// later stage of a session's worker goes on in it: each session that an
+/// earlier release kept does.
+const STAGE_SESSIONS: &str = "ALTER TABLE run_stages ADD COLUMN session INTEGER;
+    ALTER TABLE sessions ADD COLUMN goes_on INTEGER NOT NULL DEFAULT 1
+        CHECK (goes_on IN (0, 1));";
 
 /// How each run's item stood when the run started: `open`, `closed` at an
 /// unknown time, or the time it closed. NULL for a run without an item, and

@@ -1,5 +1,6 @@
 //! The CLI's layout of a transcript: its lines, as text and as JSON.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 
@@ -7,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Account, After, CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt,
-    Feed, Held, INTERRUPTED, Lasted, Layout, Made, Maintenance, MaintenanceEnded, MaintenanceRan,
+    Account, CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt, Feed,
+    Held, INTERRUPTED, Lasted, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceRan,
     MaintenanceStatus, Numbering, Place, Prompt, ReadTo, START, Session, SessionClone,
-    SessionRecord, Transcript, Turn, Wait, WaitPlace, WaitsShown, What, shown_command, summary,
-    whole_seconds,
+    SessionRecord, Transcript, Turn, Upto, Wait, WaitPlace, WaitsShown, What, shown_command,
+    summary, whole_seconds,
 };
 use crate::domain::Timestamp;
 use crate::phrase::Phrase;
@@ -676,12 +677,16 @@ pub fn entries(transcript: &Transcript, verbosity: Verbosity) -> Vec<(String, St
 }
 
 /// Whether `transcript` shows its `n`th session, from 1: each but the
-/// session of a run in flight of which nothing has been read yet.
+/// session that the stage of a run in flight works in, while nothing of it
+/// has been read.
 pub fn shows_session(transcript: &Transcript, n: usize) -> bool {
     let Some(session) = transcript.sessions.get(n - 1) else {
         return false;
     };
-    let current = transcript.in_flight.is_some() && n == transcript.sessions.len();
+    let current = transcript
+        .in_flight
+        .as_ref()
+        .is_some_and(|in_flight| in_flight.working == Some(n));
     let nothing_read =
         session.clone.is_none() && session.maintenance.is_none() && session.turns.is_empty();
     !(current && nothing_read)
@@ -990,42 +995,37 @@ fn entry_line(
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FollowedLine {
-    pub made: Made,
+    /// What has been given of the transcript once it is: following goes on
+    /// after it.
+    pub given: Upto,
     pub line: Line,
 }
 
-/// A run's transcript followed as lines. The lines shown only ever grow, the
-/// same whatever pieces the records are read in.
+/// A run's transcript followed as lines. The lines shown only ever grow.
 pub struct Follower {
     run: RunId,
     verbosity: Verbosity,
     feed: Feed,
     numbering: Numbering,
-    /// Each opened session's, in order.
-    stampers: Vec<Stamper>,
+    /// Each opened session's, by its number.
+    stampers: HashMap<usize, Stamper>,
 }
 
 impl Follower {
-    pub fn new(run: RunId, verbosity: Verbosity, after: Option<After>) -> Follower {
+    /// Following `run`'s transcript after what `after` says was given.
+    pub fn new(run: RunId, verbosity: Verbosity, after: Upto) -> Follower {
         Follower {
             run,
             verbosity,
             feed: Feed::default(),
             numbering: Numbering::new(after),
-            stampers: vec![],
+            stampers: HashMap::new(),
         }
     }
 
-    /// A line still being written waits.
-    pub fn update(&mut self, sessions: &[SessionRecord]) -> Vec<FollowedLine> {
-        self.read(sessions, false)
-    }
-
-    pub fn end(&mut self, sessions: &[SessionRecord]) -> Vec<FollowedLine> {
-        self.read(sessions, true)
-    }
-
-    fn read(&mut self, sessions: &[SessionRecord], ended: bool) -> Vec<FollowedLine> {
+    /// The next lines of `sessions`, the run's sessions' records, as `live`
+    /// says how much of each has been written ([`Feed::read`]).
+    pub fn read(&mut self, sessions: &[SessionRecord], live: Live) -> Vec<FollowedLine> {
         let mut layout = LineLayout {
             run: &self.run,
             verbosity: self.verbosity,
@@ -1033,7 +1033,7 @@ impl Follower {
             stampers: &mut self.stampers,
             lines: vec![],
         };
-        self.feed.read(sessions, ended, &mut layout);
+        self.feed.read(sessions, live, &mut layout);
         layout.lines
     }
 }
@@ -1043,14 +1043,14 @@ struct LineLayout<'a> {
     run: &'a RunId,
     verbosity: Verbosity,
     numbering: &'a mut Numbering,
-    stampers: &'a mut Vec<Stamper>,
+    stampers: &'a mut HashMap<usize, Stamper>,
     lines: Vec<FollowedLine>,
 }
 
 impl LineLayout<'_> {
     fn made(&mut self, read: ReadTo, line: Line) {
-        if let Some(made) = self.numbering.next(read) {
-            self.lines.push(FollowedLine { made, line });
+        if let Some(given) = self.numbering.next(read) {
+            self.lines.push(FollowedLine { given, line });
         }
     }
 }
@@ -1065,11 +1065,10 @@ impl Layout for LineLayout<'_> {
     }
 
     fn changed(&mut self, Changed { read, change }: Changed, session: &Session) {
-        if change == Change::Opened {
-            self.stampers
-                .push(Stamper::new(read.session, session.started_at));
-        }
-        let stamper = &mut self.stampers[read.session - 1];
+        let stamper = self
+            .stampers
+            .entry(read.session)
+            .or_insert_with(|| Stamper::new(read.session, session.started_at));
         stamper.started(session.started_at);
         let before = stamper.waits.before(&change, session);
         let mut lines = stamper.waits(session, before);

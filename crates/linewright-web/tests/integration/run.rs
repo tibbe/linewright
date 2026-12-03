@@ -2104,3 +2104,81 @@ async fn a_failed_run_whose_record_keeps_nothing_to_go_on_from_offers_discard_an
 
     assert_eq!(screen_buttons(&html), ["Discard"]);
 }
+
+#[test_log::test(tokio::test)]
+async fn the_run_page_follows_a_session_that_goes_on_after_a_later_one_with_its_calls_running() {
+    let pages = Pages::of(view()).await.holding("Ship gh");
+    let implementing = "sessions/issue-1/20261014T120000Z-implement";
+    let reviewing = "sessions/issue-1/20261014T120100Z-review";
+    let started = |time: &str, by| turn_marker(at(time), by);
+    pages.write(&[
+        (
+            &format!("{implementing}/output.jsonl"),
+            &format!(
+                "{}\n{}\n{}\n{}\n",
+                started("2026-10-14T12:00:00Z", StartedBy::Brief),
+                bash_call("2026-10-14T12:00:20Z", "t1", "cargo build"),
+                session_ended(at("2026-10-14T12:00:50Z")),
+                started("2026-10-14T12:02:00Z", StartedBy::FollowUp),
+            ),
+        ),
+        (
+            &format!("{reviewing}/output.jsonl"),
+            &format!(
+                "{}\n{}\n",
+                started("2026-10-14T12:01:00Z", StartedBy::Brief),
+                session_ended(at("2026-10-14T12:01:50Z")),
+            ),
+        ),
+    ]);
+    pages
+        .record(&json!({
+            "item": 1,
+            "id": 1,
+            "started_at": "2026-10-14T12:00:00Z",
+            "outcome": "working",
+            "stages": [
+                {"stage": "implement", "ended_at": "2026-10-14T12:00:50Z"},
+                {"stage": "review", "ended_at": "2026-10-14T12:01:50Z"},
+                {"stage": "rework", "started_at": "2026-10-14T12:02:00Z", "session": 1},
+            ],
+            "sessions": [ran(implementing), ran(reviewing)],
+        }))
+        .await;
+
+    let read = pages.page("/runs/1").await;
+    let events_path = events_path(&read).unwrap().to_string();
+    let mut events = stream_with_ids(&pages, &events_path, None).await;
+    let call = bash_call("2026-10-14T12:02:10Z", "t2", "cargo test");
+    pages.append(
+        &format!("{implementing}/output.jsonl"),
+        &format!("{call}\n"),
+    );
+    let followed = transcript_events(&mut events, |sent| {
+        sent.iter().any(|(_, data)| data.contains("cargo test"))
+    })
+    .await;
+
+    assert!(
+        entry_lines(&read)
+            .iter()
+            .any(|(_, line)| line == "Bash(cargo build) → interrupted | 30s"),
+        "the call that its first stage cut short: {:?}",
+        entry_lines(&read)
+    );
+    let added: Vec<String> = followed
+        .iter()
+        .flat_map(|(_, data)| patches(data))
+        .filter_map(|(_, _, html)| {
+            select(&html, ".line")
+                .first()
+                .map(|line| read_line(*line, usize::MAX))
+        })
+        .filter(|line| line.contains("cargo test"))
+        .collect();
+    assert_eq!(
+        added,
+        ["Bash(cargo test) → running | since 2026-10-14T12:02:10Z"],
+        "the call its session makes now"
+    );
+}
