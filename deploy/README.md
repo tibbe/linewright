@@ -17,7 +17,7 @@ repository on the host, which keeps the host's `.env` and
 1. Copy `.env.example` to `.env`, readable by its owner alone (`chmod 600`), and
    fill it in: `GH_TOKEN`, the token of the factory's GitHub user, optionally
    `LINEWRIGHT_SESSION_GITHUB_TOKEN`, a read-only token for the agents (see the
-   [running guide](../docs/running.md#a-read-only-github-token-for-sessions)),
+   [running guide](../docs/running.md#give-sessions-a-read-only-github-token)),
    either `ANTHROPIC_API_KEY` or a `CLAUDE_CODE_OAUTH_TOKEN` from
    `claude setup-token`, for webhooks, `LINEWRIGHT_WEBHOOK_SECRET` (see
    [Webhooks](#webhooks)), and, for the web UI, its identity providers' client
@@ -60,8 +60,8 @@ attach NPM's container to it, as an external network in NPM's own
 `compose.yaml`.
 
 1. Set `LINEWRIGHT_WEBHOOK_SECRET` in `.env`, as
-   [Running Linewright](../docs/running.md#webhooks) says, and rerun step 3
-   above.
+   [Running Linewright](../docs/running.md#turn-on-webhooks) says, and rerun
+   step 3 above.
 
 2. In NPM, add a proxy host:
    - **Domain names**: the public name for the webhook, such as
@@ -71,14 +71,14 @@ attach NPM's container to it, as an external network in NPM's own
    - Under **SSL**, a Let's Encrypt certificate, with **Force SSL** on.
 
 3. Create the repository's webhook as
-   [Running Linewright](../docs/running.md#webhooks) says, with that domain name
-   in the payload URL, such as `https://linewright.example.com/`, and the secret
-   from step 1.
+   [Running Linewright](../docs/running.md#turn-on-webhooks) says, with that
+   domain name in the payload URL, such as `https://linewright.example.com/`,
+   and the secret from step 1.
 
 ## The web UI
 
-`linewright` serves the web UI once its public URL and an identity provider
-are set ([Running Linewright](../docs/running.md#the-web-ui)); until then it
+`linewright` serves the web UI once its public URL and an identity provider are
+set ([Running Linewright](../docs/running.md#serve-the-web-ui)); until then it
 serves none. Its public URL is HTTPS, so people reach it through NPM, which
 terminates TLS. It serves the UI on `0.0.0.0:8081` in its container, and
 `ui-relay`, a socat container like `webhook-relay`, forwards to it from the

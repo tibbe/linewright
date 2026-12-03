@@ -92,4 +92,9 @@ a how-to guide, reference or explanation, and doesn't mix in the others.
 - `docs/user-guide.md`: how-to guides for working with Linewright on GitHub.
 - `docs/running.md`: how-to guides for operating it: setup, configuration and
   monitoring.
-- `lw --help`: the reference for every command and setting.
+- `docs/how-it-works.md`: explanation of its ideas: pipelines, runs, sessions
+  and benchmarks.
+- `docs/pipeline-syntax.md`: reference for `.linewright/`: every key, event,
+  output and wait. Its tables of events and outputs follow the schemas in
+  `crates/linewright-core/store/`.
+- `docs/settings.md`: reference for every setting.

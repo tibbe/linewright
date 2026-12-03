@@ -9,7 +9,8 @@ A release is a `vX.Y.Z` tag on `main`. Pushing it runs
 
    ```sh
    git diff "$(git describe --tags --abbrev=0 origin/main)" origin/main -- \
-     README.md docs/user-guide.md docs/running.md examples/
+     README.md docs/user-guide.md docs/running.md docs/how-it-works.md \
+     docs/pipeline-syntax.md docs/settings.md examples/
    ```
 
    Fix what is wrong or unclear in a pull request, and merge it.
