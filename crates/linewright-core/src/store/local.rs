@@ -20,8 +20,8 @@ use super::json::{
 use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
-    PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem, RecordedProperties,
-    Resource, ReviewEvent, StatusCategory, Store, holds,
+    OpenedIssue, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
+    RecordedProperties, Resource, ReviewEvent, StatusCategory, Store, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -3893,6 +3893,25 @@ impl Store for LocalStore {
             })
             .map(|record| record.issue.number)
             .collect())
+    }
+
+    async fn issues_opened(&self, since: Timestamp) -> Result<Vec<OpenedIssue>> {
+        self.readable()?;
+        let state = self.state();
+        let mut opened: Vec<OpenedIssue> = state
+            .issues
+            .values()
+            .filter(|record| {
+                record.issue.author == state.linewright && record.issue.created_at >= since
+            })
+            .map(|record| OpenedIssue {
+                number: record.issue.number,
+                title: record.issue.title.clone(),
+                created_at: record.issue.created_at,
+            })
+            .collect();
+        opened.sort_by_key(|issue| (issue.created_at, issue.number));
+        Ok(opened)
     }
 
     async fn linewright_replies(
