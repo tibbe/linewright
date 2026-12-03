@@ -10,7 +10,8 @@ use base64::Engine;
 use futures_util::future::try_join_all;
 use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
 use linewright_core::store::{
-    API_VERSION, AnyItem, AttachError, Blob, IssueRead, NewIssue, NewPull, PeoplesPullRead,
+    API_VERSION, AnyItem, AttachError, Blob, HideReason, IssueChange, IssueDetails,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, PeoplesPullRead,
     Property, PushError, PushMode, RecordedItem, RecordedProperties, Resource, Store, holds,
     hour_of, properties,
 };
@@ -39,6 +40,11 @@ use linewright_core::workflow_run::{
 use timer::Timer;
 
 const API: &str = "https://api.github.com";
+
+/// The version of GitHub's REST API that gives issue statuses, which are in
+/// public preview, as gh-aw reads them
+/// (<https://github.com/github/gh-aw/blob/main/actions/setup/js/planning_status.cjs>).
+const STATUSES_API_VERSION: &str = "2026-03-10";
 
 /// Where attachments are uploaded, as gh uploads them (`internal/attachments`
 /// in <https://github.com/cli/cli>).
@@ -800,6 +806,17 @@ impl GitHub {
     /// A request to `path`, under the API unless it is a full URL, sending
     /// `body`, if any.
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> reqwest::RequestBuilder {
+        self.request_of(method, path, body, API_VERSION)
+    }
+
+    /// A request as [`GitHub::request`] makes it, of the API's `version`.
+    fn request_of(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        version: &str,
+    ) -> reqwest::RequestBuilder {
         let url = if path.starts_with("http") {
             path.to_string()
         } else {
@@ -810,7 +827,7 @@ impl GitHub {
             .request(method, &url)
             .bearer_auth(&self.token)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", API_VERSION);
+            .header("X-GitHub-Api-Version", version);
         match body {
             Some(body) => request.json(body),
             None => request,
@@ -843,10 +860,17 @@ impl GitHub {
         .await
     }
 
-    /// The answer to the request, with each rate limit waited out.
-    async fn answer(&self, method: &Method, path: &str, body: Option<&Value>) -> Result<Answer> {
+    /// The answer to the request, of the API's `version`, with each rate
+    /// limit waited out.
+    async fn answer_of(
+        &self,
+        method: &Method,
+        path: &str,
+        body: Option<&Value>,
+        version: &str,
+    ) -> Result<Answer> {
         self.answer_to(&format!("{method} {path}"), || {
-            self.request(method.clone(), path, body)
+            self.request_of(method.clone(), path, body, version)
         })
         .await
     }
@@ -897,10 +921,21 @@ impl GitHub {
         path: &str,
         body: Option<Value>,
     ) -> Result<T> {
+        self.rest_of(method, path, body, API_VERSION).await
+    }
+
+    /// As [`GitHub::rest`], of the API's `version`.
+    async fn rest_of<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        version: &str,
+    ) -> Result<T> {
         retried_once(
             &format!("{method} {path}"),
             &*self.timer,
-            || self.rest_once(method.clone(), path, body.clone()),
+            || self.rest_once_of(method.clone(), path, body.clone(), version),
             finds_nothing,
         )
         .await
@@ -912,8 +947,20 @@ impl GitHub {
         path: &str,
         body: Option<Value>,
     ) -> Result<T> {
+        self.rest_once_of(method, path, body, API_VERSION).await
+    }
+
+    async fn rest_once_of<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        version: &str,
+    ) -> Result<T> {
         let request = format!("{method} {path}");
-        let answer = self.answer(&method, path, body.as_ref()).await?;
+        let answer = self
+            .answer_of(&method, path, body.as_ref(), version)
+            .await?;
         if !answer.status.is_success() {
             return Err(answer.refusal(request).into());
         }
@@ -1016,6 +1063,45 @@ impl GitHub {
 
     async fn rest_ok(&self, method: Method, path: &str, body: Option<Value>) -> Result<()> {
         self.rest::<Value>(method, path, body).await.map(|_| ())
+    }
+
+    /// The organization's issue fields
+    /// (<https://docs.github.com/en/rest/orgs/issue-fields#list-issue-fields-for-an-organization>),
+    /// none for a repository of a person, for which GitHub finds no
+    /// organization.
+    async fn org_issue_fields<T: DeserializeOwned>(&self) -> Result<Vec<T>> {
+        const PER_PAGE: usize = 100;
+        every_page(PER_PAGE, |page| async move {
+            let path = format!(
+                "/orgs/{}/issue-fields?per_page={PER_PAGE}&page={page}",
+                self.owner
+            );
+            let answer = self.answer_retried(Method::GET, &path, None).await?;
+            if answer.status == StatusCode::NOT_FOUND {
+                return Ok(vec![]);
+            }
+            if !answer.status.is_success() {
+                return Err(answer.refusal(format!("GET {path}")).into());
+            }
+            serde_json::from_str(&answer.body).with_context(|| format!("decoding GET {path}"))
+        })
+        .await
+    }
+
+    /// The node ID of the issue #`number`.
+    async fn issue_node_id(&self, number: Number) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Node {
+            node_id: String,
+        }
+        let node: Node = self
+            .rest(
+                Method::GET,
+                &self.repo_path(&format!("/issues/{}", number.0)),
+                None,
+            )
+            .await?;
+        Ok(node.node_id)
     }
 
     /// The data GitHub's GraphQL API answers `query` with, given
@@ -4058,15 +4144,7 @@ impl Store for GitHub {
             id: u64,
             name: String,
         }
-        let path = format!("/orgs/{}/issue-fields?per_page=100", self.owner);
-        let answer = self.answer_retried(Method::GET, &path, None).await?;
-        let known: Vec<Field> = if answer.status == StatusCode::NOT_FOUND {
-            vec![]
-        } else if answer.status.is_success() {
-            serde_json::from_str(&answer.body).with_context(|| format!("decoding GET {path}"))?
-        } else {
-            return Err(answer.refusal(format!("GET {path}")).into());
-        };
+        let known: Vec<Field> = self.org_issue_fields().await?;
         let mut values = Vec::new();
         for field in fields {
             let Some(found) = known.iter().find(|known| known.name == field.name) else {
@@ -4082,13 +4160,222 @@ impl Store for GitHub {
         .await
     }
 
-    async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()> {
+    /// <https://docs.github.com/en/rest/issues/issues#update-an-issue>,
+    /// whose `type` is null for none.
+    async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()> {
         self.rest_ok(
             Method::PATCH,
             &self.repo_path(&format!("/issues/{}", issue.0)),
             Some(json!({"type": issue_type})),
         )
         .await
+    }
+
+    /// <https://docs.github.com/en/rest/issues/issues#update-an-issue>,
+    /// which puts `labels` and `assignees` in place of the issue's.
+    async fn update_issue(&self, issue: Number, change: &IssueChange) -> Result<()> {
+        let IssueChange {
+            title,
+            body,
+            state,
+            labels,
+            assignees,
+            milestone,
+        } = change;
+        let mut fields = serde_json::Map::new();
+        if let Some(title) = title {
+            fields.insert("title".into(), json!(title));
+        }
+        if let Some(body) = body {
+            fields.insert("body".into(), json!(body));
+        }
+        match state {
+            Some(linewright_core::store::json::IssueState::Closed) => {
+                fields.insert("state".into(), json!("closed"));
+            }
+            Some(linewright_core::store::json::IssueState::Open) => {
+                fields.insert("state".into(), json!("open"));
+            }
+            None => {}
+        }
+        if let Some(labels) = labels {
+            fields.insert("labels".into(), json!(labels));
+        }
+        if let Some(assignees) = assignees {
+            fields.insert("assignees".into(), json!(assignees));
+        }
+        if let Some(milestone) = milestone {
+            fields.insert("milestone".into(), json!(milestone.0));
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        self.rest_ok(
+            Method::PATCH,
+            &self.repo_path(&format!("/issues/{}", issue.0)),
+            Some(Value::Object(fields)),
+        )
+        .await
+    }
+
+    /// <https://docs.github.com/en/graphql/reference/mutations#markasduplicate>
+    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()> {
+        let duplicate = self.issue_node_id(issue).await?;
+        let canonical = self.issue_node_id(of).await?;
+        let _: Value = self
+            .graphql(
+                "mutation($duplicate: ID!, $canonical: ID!) {
+                    markAsDuplicate(input: {duplicateId: $duplicate, canonicalId: $canonical}) {
+                        clientMutationId
+                    }
+                }",
+                json!({"duplicate": duplicate, "canonical": canonical}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// <https://docs.github.com/en/graphql/reference/mutations#minimizecomment>,
+    /// whose classifier is the reason's name.
+    async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()> {
+        let _: Value = self
+            .graphql(
+                "mutation($id: ID!, $classifier: ReportedContentClassifiers!) {
+                    minimizeComment(input: {subjectId: $id, classifier: $classifier}) {
+                        minimizedComment { isMinimized }
+                    }
+                }",
+                json!({"id": id, "classifier": reason.name()}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// <https://docs.github.com/en/rest/issues/milestones#list-milestones>
+    async fn milestones(&self) -> Result<Vec<Milestone>> {
+        const PER_PAGE: usize = 100;
+        every_page(PER_PAGE, |page| async move {
+            let path = self.repo_path(&format!(
+                "/milestones?state=all&per_page={PER_PAGE}&page={page}"
+            ));
+            self.rest(Method::GET, &path, None).await
+        })
+        .await
+    }
+
+    /// The repository's issue statuses, in their public preview's version
+    /// of the API, which gh-aw reads them with
+    /// (<https://github.com/github/gh-aw/blob/main/actions/setup/js/planning_status.cjs>).
+    async fn issue_statuses(&self) -> Result<Vec<IssueStatus>> {
+        self.rest_of(
+            Method::GET,
+            &self.repo_path("/planning-statuses"),
+            None,
+            STATUSES_API_VERSION,
+        )
+        .await
+    }
+
+    /// An update of the issue's `status`, by its name, with the issue it
+    /// duplicates by its `id`, as gh-aw sets it
+    /// (<https://github.com/github/gh-aw/blob/main/actions/setup/js/set_issue_status.cjs>).
+    async fn set_issue_status(
+        &self,
+        issue: Number,
+        status: &str,
+        duplicate_of: Option<Number>,
+    ) -> Result<()> {
+        let mut body = json!({"status": status});
+        if let Some(of) = duplicate_of {
+            body["duplicate_issue_id"] = json!(self.issue_id(of).await?);
+        }
+        self.rest_of::<Value>(
+            Method::PATCH,
+            &self.repo_path(&format!("/issues/{}", issue.0)),
+            Some(body),
+            STATUSES_API_VERSION,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn issue_fields(&self) -> Result<Vec<IssueFieldDefinition>> {
+        self.org_issue_fields().await
+    }
+
+    /// The issue's milestone, type and hidden comments, by GraphQL, and its
+    /// status, which only the REST API of the statuses' version gives.
+    async fn issue_details(&self, number: Number) -> Result<IssueDetails> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Details {
+            milestone: Option<Numbered>,
+            issue_type: Option<Named>,
+            duplicate_of: Option<Numbered>,
+            comments: Nodes<CommentShown>,
+        }
+        #[derive(Deserialize)]
+        struct Numbered {
+            number: u64,
+        }
+        #[derive(Deserialize)]
+        struct Named {
+            name: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CommentShown {
+            id: String,
+            is_minimized: bool,
+            minimized_reason: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Rest {
+            #[serde(default)]
+            status: Option<Named>,
+        }
+        let details: Details = self
+            .issue_with(
+                number,
+                Fragment {
+                    name: "Details",
+                    text: "fragment Details on Issue {
+                        milestone { number }
+                        issueType { name }
+                        duplicateOf { number }
+                        comments(last: 100) { nodes { id isMinimized minimizedReason } }
+                    }",
+                },
+            )
+            .await?
+            .with_context(|| format!("GitHub has no issue {number}"))?;
+        let rest: Rest = self
+            .rest_of(
+                Method::GET,
+                &self.repo_path(&format!("/issues/{}", number.0)),
+                None,
+                STATUSES_API_VERSION,
+            )
+            .await?;
+        Ok(IssueDetails {
+            milestone: details.milestone.map(|m| Number(m.number)),
+            issue_type: details.issue_type.map(|t| t.name),
+            status: rest.status.map(|s| s.name),
+            duplicate_of: details.duplicate_of.map(|d| Number(d.number)),
+            hidden: details
+                .comments
+                .nodes
+                .into_iter()
+                .filter(|comment| comment.is_minimized)
+                // GitHub gives the reason in lower case, with `-` for `_`
+                // (<https://docs.github.com/en/graphql/reference/objects#issuecomment>).
+                .filter_map(|comment| {
+                    let reason = comment.minimized_reason?;
+                    let reason = HideReason::from_name(&reason.to_uppercase().replace('-', "_"))?;
+                    Some((comment.id, reason))
+                })
+                .collect(),
+        })
     }
 
     async fn add_sub_issue(&self, parent: Number, child: Number) -> Result<()> {

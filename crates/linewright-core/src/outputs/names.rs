@@ -105,10 +105,19 @@ impl OutputName {
         matches!(
             self,
             OutputName::CreateIssue
+                | OutputName::UpdateIssue
+                | OutputName::CloseIssue
                 | OutputName::LinkSubIssue
                 | OutputName::AddComment
+                | OutputName::HideComment
                 | OutputName::AddLabels
                 | OutputName::RemoveLabels
+                | OutputName::AssignMilestone
+                | OutputName::AssignToUser
+                | OutputName::UnassignFromUser
+                | OutputName::SetIssueType
+                | OutputName::SetIssueStatus
+                | OutputName::SetIssueField
                 | OutputName::CreatePullRequest
                 | OutputName::PushToPullRequestBranch
                 | OutputName::MarkPullRequestAsReadyForReview

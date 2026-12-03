@@ -14,11 +14,13 @@ use linewright_core::domain::{
 };
 use linewright_core::git::{self, CommitId};
 use linewright_core::outputs::{FieldValue, IssueField};
+use linewright_core::store::json::IssueState;
 use linewright_core::store::local::{LocalStore, Seed};
 use linewright_core::store::operations::{
-    Doubt, FileIssue, Label, Missing, OpenPull, RunFacts, Write, WriteError, Written, execute,
+    CloseAs, Doubt, FileIssue, IssueUpdate, Label, Missing, OpenPull, RunFacts, Write, WriteError,
+    Written, execute,
 };
-use linewright_core::store::{Resource, Store};
+use linewright_core::store::{HideReason, Resource, StatusCategory, Store};
 use linewright_core::testing::{FakeClock, LINEWRIGHT, REPO, secrets_of};
 
 const BRANCH: &str = "linewright/7-fix-login";
@@ -318,7 +320,7 @@ async fn issues_are_filed_with_their_labels_assignees_fields_and_blockers_once_a
     assert_eq!(issue(a).labels, ["bug", "linewright"]);
     assert_eq!(issue(a).assignees, [Login::new("alice")]);
     assert_eq!(
-        repo.store.issue_fields(a).unwrap(),
+        repo.store.field_values(a).unwrap(),
         BTreeMap::from([("Priority".to_string(), FieldValue::Text("High".into()))])
     );
     let blockers =
@@ -480,7 +482,10 @@ async fn a_comment_is_edited_by_its_id() {
 #[test_log::test(tokio::test)]
 async fn closing_the_runs_issue_closes_it_and_a_closed_one_is_already_so() {
     let repo = Repository::new().await;
-    let write = Write::CloseIssue { issue: Number(1) };
+    let write = Write::CloseIssue {
+        issue: Number(1),
+        close_as: CloseAs::Completed,
+    };
 
     repo.execute(&write, &on_issue(), Doubt::Fresh)
         .await
@@ -568,7 +573,7 @@ async fn the_issue_type_is_set_and_set_again_is_already_so() {
     let repo = Repository::new().await;
     let write = Write::SetType {
         issue: Number(1),
-        issue_type: "Bug".into(),
+        issue_type: Some("Bug".into()),
     };
 
     for _ in 0..2 {
@@ -593,7 +598,7 @@ async fn a_person_is_assigned_and_assigned_again_is_already_so() {
     let repo = Repository::new().await;
     let write = Write::Assign {
         on: Number(1),
-        person: Login::new("alice"),
+        people: vec![Login::new("alice")],
     };
 
     for _ in 0..2 {
@@ -1128,5 +1133,199 @@ async fn an_issue_in_doubt_titled_as_one_the_result_filed_already_is_filed() {
             number: filed[1],
             warnings: vec![],
         }
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn an_issue_update_sets_what_it_gives_and_leaves_the_rest() {
+    let repo = Repository::new().await;
+    repo.store.label_as("maintainer", Number(1), "old").unwrap();
+    repo.store.create_label("bug");
+    let milestone = repo.store.create_milestone("v1.0");
+    let write = Write::UpdateIssue(IssueUpdate {
+        issue: Number(1),
+        title: Some("Fix the login page".into()),
+        body: None,
+        state: Some(IssueState::Closed),
+        labels: Some(vec![Label {
+            name: "bug".into(),
+            missing: Missing::Fail,
+        }]),
+        assignees: Some(vec![Login::new("alice")]),
+        milestone: Some(milestone),
+    });
+
+    repo.execute(&write, &on_issue(), Doubt::Fresh)
+        .await
+        .unwrap();
+
+    let issue = repo.store.issue(Number(1)).unwrap();
+    assert_eq!(issue.title, "Fix the login page");
+    assert_eq!(issue.body, "It fails.");
+    assert!(!issue.open);
+    assert_eq!(issue.labels, ["bug"]);
+    assert_eq!(issue.assignees, [Login::new("alice")]);
+    assert_eq!(
+        repo.store.issue_details(Number(1)).await.unwrap().milestone,
+        Some(milestone)
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn an_issue_update_with_a_label_that_the_repository_lacks_fails_unmade() {
+    let repo = Repository::new().await;
+    let write = Write::UpdateIssue(IssueUpdate {
+        issue: Number(1),
+        title: Some("Changed".into()),
+        body: None,
+        state: None,
+        labels: Some(vec![Label {
+            name: "nope".into(),
+            missing: Missing::Fail,
+        }]),
+        assignees: None,
+        milestone: None,
+    });
+
+    let updated = repo.execute(&write, &on_issue(), Doubt::Fresh).await;
+
+    assert!(matches!(updated, Err(WriteError::Fail(_))), "{updated:?}");
+    assert_eq!(repo.store.issue(Number(1)).unwrap().title, "Fix the login");
+}
+
+#[test_log::test(tokio::test)]
+async fn closing_an_issue_as_a_duplicate_marks_the_issue_it_duplicates() {
+    let repo = Repository::new().await;
+    let original = repo.store.open_issue("maintainer", "Login fails", "", &[]);
+    let write = Write::CloseIssue {
+        issue: Number(1),
+        close_as: CloseAs::Duplicate { of: Some(original) },
+    };
+
+    repo.twice_in_doubt(&write, &on_issue()).await;
+
+    assert!(!repo.store.issue(Number(1)).unwrap().open);
+    assert_eq!(
+        repo.store
+            .issue_details(Number(1))
+            .await
+            .unwrap()
+            .duplicate_of,
+        Some(original)
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_hidden_comment_is_hidden_for_its_reason() {
+    let repo = Repository::new().await;
+    repo.store
+        .comment_as("spammer", Number(1), "Buy now")
+        .unwrap();
+    repo.store
+        .comment_as("alice", Number(1), "Same here")
+        .unwrap();
+    let write = Write::HideComment {
+        comment: "IC_1-1".into(),
+        reason: HideReason::Spam,
+    };
+
+    repo.execute(&write, &on_issue(), Doubt::Fresh)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        repo.store.issue_details(Number(1)).await.unwrap().hidden,
+        [("IC_1-1".to_string(), HideReason::Spam)]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_status_sets_the_issues_status_and_closes_it_where_its_category_says() {
+    let repo = Repository::new().await;
+    repo.store
+        .define_issue_status("Done", StatusCategory::Completed);
+    let done = repo
+        .store
+        .issue_statuses()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|status| status.name == "Done")
+        .unwrap();
+    let write = Write::SetStatus {
+        issue: Number(1),
+        status: done,
+        duplicate_of: None,
+    };
+
+    repo.twice_in_doubt(&write, &on_issue()).await;
+
+    assert!(!repo.store.issue(Number(1)).unwrap().open);
+    assert_eq!(
+        repo.store.issue_details(Number(1)).await.unwrap().status,
+        Some("Done".to_string())
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_field_is_set_by_its_name() {
+    let repo = Repository::new().await;
+    repo.store.define_issue_field("Priority");
+    let write = Write::SetField {
+        issue: Number(1),
+        field: IssueField {
+            name: "Priority".into(),
+            value: FieldValue::Text("High".into()),
+        },
+    };
+
+    repo.execute(&write, &on_issue(), Doubt::Fresh)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        repo.store.field_values(Number(1)).unwrap(),
+        BTreeMap::from([("Priority".to_string(), FieldValue::Text("High".into()))])
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn an_assignment_that_the_store_refuses_fails_naming_whom() {
+    let repo = Repository::new().await;
+    repo.store.refuse_to_assign("mallory");
+    let write = Write::Assign {
+        on: Number(1),
+        people: vec![Login::new("alice"), Login::new("mallory")],
+    };
+
+    let assigned = repo.execute(&write, &on_issue(), Doubt::Fresh).await;
+
+    assert!(
+        matches!(&assigned, Err(WriteError::Fail(error))
+            if error.to_string() == "the store refused to assign `mallory` to #1"),
+        "{assigned:?}"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn an_unassignment_removes_those_it_names_and_leaves_the_others() {
+    let repo = Repository::new().await;
+    for person in ["alice", "bob"] {
+        repo.store
+            .assign_as("maintainer", Number(1), person)
+            .unwrap();
+    }
+    let write = Write::Unassign {
+        on: Number(1),
+        people: vec![Login::new("alice")],
+    };
+
+    repo.execute(&write, &on_issue(), Doubt::Fresh)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        repo.store.issue(Number(1)).unwrap().assignees,
+        [Login::new("bob")]
     );
 }

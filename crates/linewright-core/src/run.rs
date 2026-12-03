@@ -22,7 +22,10 @@ use crate::engine::{
 use crate::git::CommitId;
 use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
 use crate::input;
-use crate::outputs::{self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName};
+use crate::outputs::{
+    self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, Reads, Required,
+    Shown,
+};
 use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results;
@@ -1052,7 +1055,7 @@ impl Run<'_> {
                         );
                     }
                     let result = turn.result.clone().unwrap_or(Value::Null);
-                    match outputs::check(&result, stage.can()) {
+                    match outputs::check(&result, stage.can(), &self.repo_facts()) {
                         Err(reasons) => texts(&reasons),
                         Ok(_) => {
                             let after = match self.next(Happened::StageEnded(outcome.clone())) {
@@ -1169,6 +1172,7 @@ impl Run<'_> {
             categories: self.shell.repo.categories.clone(),
             default_branch: self.shell.repo.default_branch.clone(),
             required_label: self.shell.required_label.clone(),
+            linewright: self.shell.sessions.identity.login.clone(),
         }
     }
 
@@ -1187,7 +1191,7 @@ impl Run<'_> {
         visit: Visit,
         attachments: Option<&attachments::Dir>,
     ) -> Result<Making> {
-        let asked = match outputs::check(result, can) {
+        let asked = match outputs::check(result, can, &self.repo_facts()) {
             Ok(asked) => asked,
             Err(reasons) => {
                 return Ok(Making::SendBack {
@@ -1326,41 +1330,38 @@ impl Run<'_> {
             return failed(error);
         }
         let facts = self.facts(attachments);
-        if unchecked {
-            let required = match outputs::requirements(requested, settings, &facts, &making.made) {
+        let required = if unchecked {
+            match outputs::requirements(requested, settings, &facts, &making.made) {
                 Ok(required) => required,
                 Err(error) => return failed(error),
-            };
-            for one in required {
-                let shown = match self.store().item(one.item).await {
-                    Ok(Some(ItemRead::Issue(issue))) => ItemShown {
-                        labels: issue.json.labels.clone(),
-                        title: issue.json.title.clone(),
-                        author: issue.json.author.clone(),
-                    },
-                    Ok(Some(ItemRead::Pull(pull))) => ItemShown {
-                        labels: pull.labels.clone(),
-                        title: pull.json.title.clone(),
-                        author: pull.json.author.clone(),
-                    },
-                    Ok(None) => {
-                        return failed(OutputError::Store {
-                            error: format!("there is no item {}", one.item),
-                        });
-                    }
-                    Err(error) => {
-                        return failed(OutputError::Store {
-                            error: self.redacted(&error),
-                        });
-                    }
-                };
-                if let Some(why) = one.fits(&shown) {
-                    return Ok(One::Ended(End::Skipped { why }, vec![]));
-                }
+            }
+        } else {
+            vec![]
+        };
+        let reads = match outputs::reads(requested, settings, &facts, &making.made) {
+            Ok(reads) => reads,
+            Err(error) => return failed(error),
+        };
+        let shown = match self.shown(&reads, &required).await {
+            Ok(shown) => shown,
+            Err(error) => return failed(error),
+        };
+        for one in &required {
+            if let Some(why) = shown.items.get(&one.item).and_then(|item| one.fits(item)) {
+                return Ok(One::Ended(End::Skipped { why }, vec![]));
             }
         }
-        let writes = match outputs::plan(requested, settings, &facts, &making.repo, &making.made) {
-            Ok(writes) => writes,
+        let planned = outputs::plan(
+            requested,
+            settings,
+            &facts,
+            &making.repo,
+            &making.made,
+            &shown,
+        );
+        let writes = match planned {
+            Ok(Planned::Writes(writes)) => writes,
+            Ok(Planned::Skip(why)) => return Ok(One::Ended(End::Skipped { why }, vec![])),
             Err(error) => return failed(error),
         };
         if unchecked {
@@ -1419,6 +1420,58 @@ impl Run<'_> {
             }
         }
         Ok(One::Ended(End::Done { warnings }, written_items))
+    }
+
+    /// What the store shows of what `reads` asks for, and of the items that
+    /// `required` must fit.
+    async fn shown(&self, reads: &Reads, required: &[Required]) -> Result<Shown, OutputError> {
+        let store_error = |error: anyhow::Error| OutputError::Store {
+            error: self.redacted(&error),
+        };
+        let mut shown = Shown::default();
+        let items = reads
+            .items
+            .iter()
+            .chain(required.iter().map(|one| &one.item));
+        for &number in items {
+            if shown.items.contains_key(&number) {
+                continue;
+            }
+            let item = match self.store().item(number).await.map_err(store_error)? {
+                Some(ItemRead::Issue(issue)) => ItemShown {
+                    labels: issue.json.labels.clone(),
+                    title: issue.json.title.clone(),
+                    body: issue.json.body.clone(),
+                    author: issue.json.author.clone(),
+                    open: issue.json.state == crate::store::json::IssueState::Open,
+                    comments: issue.json.comments.iter().map(|c| c.id.clone()).collect(),
+                },
+                Some(ItemRead::Pull(pull)) => ItemShown {
+                    labels: pull.labels.clone(),
+                    title: pull.json.title.clone(),
+                    body: pull.json.body.clone(),
+                    author: pull.json.author.clone(),
+                    open: pull.json.state == crate::store::json::PullState::Open,
+                    comments: pull.json.comments.iter().map(|c| c.id.clone()).collect(),
+                },
+                None => {
+                    return Err(OutputError::Store {
+                        error: format!("there is no item {number}"),
+                    });
+                }
+            };
+            shown.items.insert(number, item);
+        }
+        if reads.milestones {
+            shown.milestones = self.store().milestones().await.map_err(store_error)?;
+        }
+        if reads.statuses {
+            shown.statuses = self.store().issue_statuses().await.map_err(store_error)?;
+        }
+        if reads.fields {
+            shown.fields = self.store().issue_fields().await.map_err(store_error)?;
+        }
+        Ok(shown)
     }
 
     /// Makes `write`, journalled as `key`, retried once where a retry could

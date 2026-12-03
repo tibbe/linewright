@@ -64,7 +64,7 @@ fn shape(settings: &Settings) -> Value {
                 .get_mut("items")
                 .and_then(Value::as_object_mut)
                 .expect("labels has items");
-            globs(items, settings);
+            globs(items, settings, "");
         }
         OutputName::AssignToUser | OutputName::UnassignFromUser => {
             {
@@ -74,14 +74,14 @@ fn shape(settings: &Settings) -> Value {
                     .and_then(|list| list.get_mut("items"))
                     .and_then(Value::as_object_mut)
                 {
-                    globs(items, settings);
+                    globs(items, settings, LOGIN_PREFIX);
                 }
             }
             if let Some(one) = properties
                 .get_mut("assignee")
                 .and_then(Value::as_object_mut)
             {
-                globs(one, settings);
+                globs(one, settings, LOGIN_PREFIX);
             }
         }
         OutputName::UpdateIssue | OutputName::UpdatePullRequest => {
@@ -110,16 +110,30 @@ fn shape(settings: &Settings) -> Value {
                 properties.remove("comment_id");
             }
         }
-        OutputName::HideComment => {
-            limit(properties, "reason", settings, SettingName::AllowedReasons);
-        }
         OutputName::SetIssueField => {
-            limit(
-                properties,
-                "field_name",
-                settings,
-                SettingName::AllowedFields,
-            );
+            if settings.has(SettingName::AllowedFields) {
+                limit(
+                    properties,
+                    "field_name",
+                    settings,
+                    SettingName::AllowedFields,
+                );
+                properties.remove("field_node_id");
+                require(object, "field_name");
+            }
+        }
+        OutputName::SetIssueType => {
+            if settings.has(SettingName::Allowed) {
+                let mut allowed = settings.texts(SettingName::Allowed).to_vec();
+                allowed.push(String::new());
+                properties["issue_type"]["pattern"] = json!(pattern(&allowed));
+            }
+        }
+        OutputName::SetIssueStatus => {
+            if settings.has(SettingName::Allowed) {
+                properties["status"]["pattern"] =
+                    json!(pattern(settings.texts(SettingName::Allowed)));
+            }
         }
         OutputName::SubmitPullRequestReview => {
             limit(properties, "event", settings, SettingName::AllowedEvents);
@@ -137,10 +151,9 @@ fn shape(settings: &Settings) -> Value {
             }
         }
         OutputName::CloseIssue
+        | OutputName::HideComment
         | OutputName::LinkSubIssue
         | OutputName::AssignMilestone
-        | OutputName::SetIssueType
-        | OutputName::SetIssueStatus
         | OutputName::CreatePullRequest
         | OutputName::PushToPullRequestBranch
         | OutputName::MarkPullRequestAsReadyForReview
@@ -153,16 +166,21 @@ fn shape(settings: &Settings) -> Value {
     if settings.target() == Target::Any
         && let Some(key) = number_key(output)
     {
-        let required = object
-            .entry("required")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .expect("`required` is a list");
-        if !required.contains(&json!(key)) {
-            required.push(json!(key));
-        }
+        require(object, key);
     }
     shape
+}
+
+/// Has the shape `object` require the key `key`.
+fn require(object: &mut Map<String, Value>, key: &str) {
+    let required = object
+        .entry("required")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .expect("`required` is a list");
+    if !required.contains(&json!(key)) {
+        required.push(json!(key));
+    }
 }
 
 /// The key of the number of the item that `output` writes to, where the
@@ -212,22 +230,64 @@ fn limit(
     }
 }
 
-/// Limits a schema of a name to those that `allowed` matches and `blocked`
-/// does not.
-fn globs(schema: &mut Map<String, Value>, settings: &Settings) {
+/// What may come before a login that an output gives, which Linewright
+/// leaves out.
+const LOGIN_PREFIX: &str = "@?";
+
+/// Limits a schema of a name, which may follow a text that `prefix`
+/// matches, to those that `allowed` matches and `blocked` does not.
+fn globs(schema: &mut Map<String, Value>, settings: &Settings, prefix: &str) {
     let allowed = settings.texts(SettingName::Allowed);
     if settings.has(SettingName::Allowed) {
-        schema.insert("pattern".into(), json!(pattern(allowed)));
+        schema.insert("pattern".into(), json!(pattern_after(prefix, allowed)));
     }
     let blocked = settings.texts(SettingName::Blocked);
     if !blocked.is_empty() {
-        schema.insert("not".into(), json!({ "pattern": pattern(blocked) }));
+        schema.insert(
+            "not".into(),
+            json!({ "pattern": pattern_after(prefix, blocked) }),
+        );
     }
 }
 
 /// An ECMA-262 pattern that matches a whole text where one of `globs`
 /// does: `*` stands for any run of characters, and `?` for one.
 pub(crate) fn pattern(globs: &[String]) -> String {
+    pattern_after("", globs)
+}
+
+/// Whether `glob` matches the whole of `text`, as [`pattern`] matches it.
+pub(crate) fn glob_fits(glob: &str, text: &str) -> bool {
+    let glob: Vec<char> = glob.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut g, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match glob.get(g) {
+            Some('*') => {
+                star = Some((g, t));
+                g += 1;
+            }
+            Some(&c) if c == '?' || c == text[t] => {
+                g += 1;
+                t += 1;
+            }
+            Some(_) | None => match star {
+                Some((at, from)) => {
+                    g = at + 1;
+                    t = from + 1;
+                    star = Some((at, from + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    glob[g..].iter().all(|c| *c == '*')
+}
+
+/// As [`pattern`], for a text that may start with what the ECMA-262
+/// pattern `prefix` matches.
+fn pattern_after(prefix: &str, globs: &[String]) -> String {
     let alternatives: Vec<String> = globs
         .iter()
         .map(|glob| {
@@ -246,7 +306,7 @@ pub(crate) fn pattern(globs: &[String]) -> String {
             regex
         })
         .collect();
-    format!("^(?:{})$", alternatives.join("|"))
+    format!("^{prefix}(?:{})$", alternatives.join("|"))
 }
 
 /// Makes each `$ref` local to the store's outputs schema name it by its

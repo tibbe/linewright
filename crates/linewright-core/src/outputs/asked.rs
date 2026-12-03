@@ -10,8 +10,10 @@ use serde_json::Value;
 use super::names::OutputName;
 use super::plan::OutputError;
 use super::settings::Can;
-use crate::domain::Number;
-use crate::store::operations::Reason;
+use crate::domain::{Login, Number};
+use crate::store::json::IssueState;
+use crate::store::operations::{Reason, RepoFacts};
+use crate::store::{Categories, HideReason};
 
 /// A name that an output of a result gives itself, unique in the result.
 pub type OutputId = String;
@@ -139,10 +141,19 @@ pub struct Requested {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Output {
     CreateIssue(CreateIssue),
+    UpdateIssue(UpdateIssue),
+    CloseIssue(CloseIssue),
     LinkSubIssue(LinkSubIssue),
     AddComment(AddComment),
+    HideComment(HideComment),
     AddLabels(Labels),
     RemoveLabels(Labels),
+    AssignMilestone(AssignMilestone),
+    AssignToUser(AssignToUser),
+    UnassignFromUser(UnassignFromUser),
+    SetIssueType(SetIssueType),
+    SetIssueStatus(SetIssueStatus),
+    SetIssueField(SetIssueField),
     CreatePullRequest(CreatePullRequest),
     PushToPullRequestBranch(PushToPullRequestBranch),
     MarkPullRequestAsReadyForReview(MarkReady),
@@ -152,10 +163,19 @@ impl Output {
     pub fn name(&self) -> OutputName {
         match self {
             Output::CreateIssue(_) => OutputName::CreateIssue,
+            Output::UpdateIssue(_) => OutputName::UpdateIssue,
+            Output::CloseIssue(_) => OutputName::CloseIssue,
             Output::LinkSubIssue(_) => OutputName::LinkSubIssue,
             Output::AddComment(_) => OutputName::AddComment,
+            Output::HideComment(_) => OutputName::HideComment,
             Output::AddLabels(_) => OutputName::AddLabels,
             Output::RemoveLabels(_) => OutputName::RemoveLabels,
+            Output::AssignMilestone(_) => OutputName::AssignMilestone,
+            Output::AssignToUser(_) => OutputName::AssignToUser,
+            Output::UnassignFromUser(_) => OutputName::UnassignFromUser,
+            Output::SetIssueType(_) => OutputName::SetIssueType,
+            Output::SetIssueStatus(_) => OutputName::SetIssueStatus,
+            Output::SetIssueField(_) => OutputName::SetIssueField,
             Output::CreatePullRequest(_) => OutputName::CreatePullRequest,
             Output::PushToPullRequestBranch(_) => OutputName::PushToPullRequestBranch,
             Output::MarkPullRequestAsReadyForReview(_) => {
@@ -168,10 +188,19 @@ impl Output {
     pub fn temporary_id(&self) -> Option<&TemporaryId> {
         match self {
             Output::CreateIssue(issue) => issue.temporary_id.as_ref(),
-            Output::LinkSubIssue(_)
+            Output::UpdateIssue(_)
+            | Output::CloseIssue(_)
+            | Output::LinkSubIssue(_)
             | Output::AddComment(_)
+            | Output::HideComment(_)
             | Output::AddLabels(_)
             | Output::RemoveLabels(_)
+            | Output::AssignMilestone(_)
+            | Output::AssignToUser(_)
+            | Output::UnassignFromUser(_)
+            | Output::SetIssueType(_)
+            | Output::SetIssueStatus(_)
+            | Output::SetIssueField(_)
             | Output::CreatePullRequest(_)
             | Output::PushToPullRequestBranch(_)
             | Output::MarkPullRequestAsReadyForReview(_) => None,
@@ -185,7 +214,25 @@ impl Output {
     /// later.
     pub fn waits_for(&self) -> Vec<TemporaryId> {
         let (refs, texts): (Vec<&ItemRef>, Vec<&str>) = match self {
-            Output::CreateIssue(_) | Output::PushToPullRequestBranch(_) => (vec![], vec![]),
+            Output::CreateIssue(_)
+            | Output::PushToPullRequestBranch(_)
+            | Output::HideComment(_)
+            | Output::AssignToUser(_) => (vec![], vec![]),
+            Output::UpdateIssue(update) => (
+                update.issue_number.iter().collect(),
+                update.body.iter().map(String::as_str).collect(),
+            ),
+            Output::CloseIssue(close) => (
+                close.issue_number.iter().collect(),
+                vec![close.body.as_str()],
+            ),
+            Output::AssignMilestone(milestone) => (vec![&milestone.issue_number], vec![]),
+            Output::UnassignFromUser(UnassignFromUser { issue_number, .. })
+            | Output::SetIssueType(SetIssueType { issue_number, .. })
+            | Output::SetIssueStatus(SetIssueStatus { issue_number, .. })
+            | Output::SetIssueField(SetIssueField { issue_number, .. }) => {
+                (issue_number.iter().collect(), vec![])
+            }
             Output::LinkSubIssue(link) => (
                 vec![&link.parent_issue_number, &link.sub_issue_number],
                 vec![],
@@ -304,6 +351,299 @@ pub struct IssueField {
 pub enum FieldValue {
     Number(serde_json::Number),
     Text(String),
+}
+
+/// Where the `body` of an `update_issue` goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BodyOperation {
+    /// In place of the old text.
+    Replace,
+    /// After it.
+    Append,
+    /// Before it.
+    Prepend,
+    /// In place of the part that an earlier `replace-island` wrote, or
+    /// after the old text where there is none.
+    ReplaceIsland,
+}
+
+impl BodyOperation {
+    /// The operation named `name`, as the `operation` setting gives it.
+    pub fn from_name(name: &str) -> Option<BodyOperation> {
+        serde_json::from_value(Value::String(name.to_string())).ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct UpdateIssue {
+    #[serde(default)]
+    pub status: Option<IssueState>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub issue_number: Option<ItemRef>,
+    #[serde(default)]
+    pub operation: Option<BodyOperation>,
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
+    #[serde(default)]
+    pub assignees: Option<Vec<String>>,
+    #[serde(default)]
+    pub milestone: Option<MilestoneRef>,
+}
+
+/// Why an issue is closed, as an output gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StateReason {
+    Completed,
+    NotPlanned,
+    Duplicate,
+}
+
+impl StateReason {
+    /// The reason named `name`, as the `state-reason` setting gives it.
+    pub fn from_name(name: &str) -> Option<StateReason> {
+        serde_json::from_value(Value::String(name.to_string())).ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CloseIssue {
+    pub body: String,
+    #[serde(default)]
+    pub issue_number: Option<ItemRef>,
+    #[serde(default)]
+    pub duplicate_of: Option<ItemNumber>,
+    #[serde(default)]
+    pub state_reason: Option<StateReason>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct HideComment {
+    pub comment_id: String,
+    #[serde(default)]
+    pub reason: Option<HideReason>,
+}
+
+/// A milestone, by its number or by its title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MilestoneRef {
+    Number(Number),
+    Title(String),
+}
+
+impl<'de> Deserialize<'de> for MilestoneRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<MilestoneRef, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::Number(number) => number
+                .as_u64()
+                .filter(|n| *n > 0)
+                .map(|n| MilestoneRef::Number(Number(n)))
+                .ok_or_else(|| {
+                    serde::de::Error::custom(format!("{number} is not a milestone's whole number"))
+                }),
+            Value::String(text) => Ok(match text.parse::<u64>() {
+                Ok(n) if n > 0 => MilestoneRef::Number(Number(n)),
+                _ => MilestoneRef::Title(text),
+            }),
+            other @ (Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_)) => Err(
+                serde::de::Error::custom(format!("{other} is not a milestone's number or title")),
+            ),
+        }
+    }
+}
+
+/// An `assign_milestone`, which names its milestone by number, or else
+/// by title.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "GivenMilestone")]
+pub struct AssignMilestone {
+    pub issue_number: ItemRef,
+    pub milestone: MilestoneRef,
+}
+
+#[derive(Deserialize)]
+struct GivenMilestone {
+    issue_number: ItemRef,
+    #[serde(default)]
+    milestone_number: Option<ItemNumber>,
+    #[serde(default)]
+    milestone_title: Option<String>,
+}
+
+impl TryFrom<GivenMilestone> for AssignMilestone {
+    type Error = &'static str;
+
+    fn try_from(given: GivenMilestone) -> Result<AssignMilestone, Self::Error> {
+        let milestone = match (given.milestone_number, given.milestone_title) {
+            (Some(ItemNumber(number)), _) => MilestoneRef::Number(number),
+            (None, Some(title)) => MilestoneRef::Title(title),
+            (None, None) => {
+                return Err("it gives neither `milestone_number` nor `milestone_title`");
+            }
+        };
+        Ok(AssignMilestone {
+            issue_number: given.issue_number,
+            milestone,
+        })
+    }
+}
+
+/// The accounts that an output's `assignees` and `assignee` name, each
+/// once, in order, without a leading `@`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Accounts(Vec<Login>);
+
+impl Accounts {
+    fn named(assignees: Vec<String>, assignee: Option<String>) -> Accounts {
+        let mut named: Vec<Login> = Vec::new();
+        for login in assignees.into_iter().chain(assignee) {
+            let login = Login::new(login.strip_prefix('@').unwrap_or(&login));
+            if !named.contains(&login) {
+                named.push(login);
+            }
+        }
+        Accounts(named)
+    }
+
+    /// `logins`, each once, in order, without a leading `@`.
+    pub fn of(logins: Vec<String>) -> Accounts {
+        Accounts::named(logins, None)
+    }
+
+    pub fn logins(&self) -> &[Login] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "GivenAccounts<ItemNumber>")]
+pub struct AssignToUser {
+    pub issue_number: ItemNumber,
+    pub people: Accounts,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "GivenAccounts<Option<ItemRef>>")]
+pub struct UnassignFromUser {
+    pub issue_number: Option<ItemRef>,
+    pub people: Accounts,
+}
+
+#[derive(Deserialize)]
+struct GivenAccounts<N> {
+    issue_number: N,
+    #[serde(default)]
+    assignees: Vec<String>,
+    #[serde(default)]
+    assignee: Option<String>,
+}
+
+impl From<GivenAccounts<ItemNumber>> for AssignToUser {
+    fn from(given: GivenAccounts<ItemNumber>) -> AssignToUser {
+        AssignToUser {
+            issue_number: given.issue_number,
+            people: Accounts::named(given.assignees, given.assignee),
+        }
+    }
+}
+
+impl From<GivenAccounts<Option<ItemRef>>> for UnassignFromUser {
+    fn from(given: GivenAccounts<Option<ItemRef>>) -> UnassignFromUser {
+        UnassignFromUser {
+            issue_number: given.issue_number,
+            people: Accounts::named(given.assignees, given.assignee),
+        }
+    }
+}
+
+/// A `set_issue_type`: once checked, its type as the repository spells
+/// it, `None` to clear it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SetIssueType {
+    #[serde(default)]
+    pub issue_number: Option<ItemRef>,
+    #[serde(deserialize_with = "empty_is_none")]
+    pub issue_type: Option<String>,
+}
+
+fn empty_is_none<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// An issue status, by its ID or by its name.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum StatusRef {
+    Id(u64),
+    Name(String),
+}
+
+impl fmt::Display for StatusRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StatusRef::Id(id) => write!(f, "{id}"),
+            StatusRef::Name(name) => f.write_str(name),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SetIssueStatus {
+    #[serde(default)]
+    pub issue_number: Option<ItemRef>,
+    pub status: StatusRef,
+    #[serde(default)]
+    pub duplicate_of: Option<ItemNumber>,
+}
+
+/// An issue field, by its name or by its ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldRef {
+    Name(String),
+    NodeId(String),
+}
+
+/// A `set_issue_field`, which names its field by name, or else by ID.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "GivenField")]
+pub struct SetIssueField {
+    pub issue_number: Option<ItemRef>,
+    pub field: FieldRef,
+    pub value: String,
+}
+
+#[derive(Deserialize)]
+struct GivenField {
+    #[serde(default)]
+    issue_number: Option<ItemRef>,
+    #[serde(default)]
+    field_name: Option<String>,
+    #[serde(default)]
+    field_node_id: Option<String>,
+    value: String,
+}
+
+impl TryFrom<GivenField> for SetIssueField {
+    type Error = &'static str;
+
+    fn try_from(given: GivenField) -> Result<SetIssueField, Self::Error> {
+        let field = match (given.field_name, given.field_node_id) {
+            (Some(name), _) => FieldRef::Name(name),
+            (None, Some(id)) => FieldRef::NodeId(id),
+            (None, None) => return Err("it gives neither `field_name` nor `field_node_id`"),
+        };
+        Ok(SetIssueField {
+            issue_number: given.issue_number,
+            field,
+            value: given.value,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -474,13 +814,13 @@ impl Asked {
 }
 
 /// The outputs that `result`, which matched its stage's schema, asks for
-/// from those of `can`.
+/// from those of `can`, in the repository of `repo`.
 ///
 /// # Errors
 ///
 /// Every reason that they fail what only Linewright checks, in the order
 /// of the result.
-pub fn check(result: &Value, can: &Can) -> Result<Asked, Vec<Reason>> {
+pub fn check(result: &Value, can: &Can, repo: &RepoFacts) -> Result<Asked, Vec<Reason>> {
     let entries = match result.get("outputs") {
         None => &[][..],
         Some(Value::Array(entries)) => entries.as_slice(),
@@ -503,7 +843,29 @@ pub fn check(result: &Value, can: &Can) -> Result<Asked, Vec<Reason>> {
     }
     let mut counts: BTreeMap<OutputName, u32> = BTreeMap::new();
     for one in &requested {
-        *counts.entry(one.output.name()).or_default() += 1;
+        let count = match &one.output {
+            Output::AssignToUser(assign) => {
+                u32::try_from(assign.people.logins().len()).unwrap_or(u32::MAX)
+            }
+            Output::CreateIssue(_)
+            | Output::UpdateIssue(_)
+            | Output::CloseIssue(_)
+            | Output::LinkSubIssue(_)
+            | Output::AddComment(_)
+            | Output::HideComment(_)
+            | Output::AddLabels(_)
+            | Output::RemoveLabels(_)
+            | Output::AssignMilestone(_)
+            | Output::UnassignFromUser(_)
+            | Output::SetIssueType(_)
+            | Output::SetIssueStatus(_)
+            | Output::SetIssueField(_)
+            | Output::CreatePullRequest(_)
+            | Output::PushToPullRequestBranch(_)
+            | Output::MarkPullRequestAsReadyForReview(_) => 1,
+        };
+        let counted = counts.entry(one.output.name()).or_default();
+        *counted = counted.saturating_add(count);
     }
     for settings in can.iter() {
         let count = counts.get(&settings.output()).copied().unwrap_or_default();
@@ -553,6 +915,27 @@ pub fn check(result: &Value, can: &Can) -> Result<Asked, Vec<Reason>> {
                 reasons.push(Reason::UnknownId {
                     id: id.as_str().to_string(),
                 });
+            }
+        }
+    }
+    for one in &mut requested {
+        if let Output::SetIssueType(set) = &mut one.output
+            && let Some(given) = &set.issue_type
+        {
+            match repo.issue_type(given) {
+                Some(spelled) => set.issue_type = Some(spelled.to_string()),
+                None => {
+                    let issue_type = given.clone();
+                    reasons.push(match &repo.categories {
+                        Categories::IssueTypes(types) if !types.is_empty() => Reason::UnknownType {
+                            issue_type,
+                            types: types.clone(),
+                        },
+                        Categories::IssueTypes(_) | Categories::Labels => {
+                            Reason::NoTypes { issue_type }
+                        }
+                    });
+                }
             }
         }
     }

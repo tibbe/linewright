@@ -422,6 +422,117 @@ pub struct NewIssue {
     pub labels: Vec<String>,
 }
 
+/// The changes to make to an issue at once: each field that is `None`
+/// stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IssueChange {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    /// Opens or closes it, closed as completed.
+    pub state: Option<json::IssueState>,
+    /// Its labels, in place of those it has.
+    pub labels: Option<Vec<String>>,
+    /// Its assignees, in place of those it has.
+    pub assignees: Option<Vec<Login>>,
+    /// The number of the milestone to put it in.
+    pub milestone: Option<Number>,
+}
+
+/// A milestone of the repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Milestone {
+    pub number: Number,
+    pub title: String,
+}
+
+/// A status that the repository's issues can have, apart from whether
+/// they are open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueStatus {
+    pub id: u64,
+    pub name: String,
+    pub category: StatusCategory,
+}
+
+/// What a status says of its issue: whether it is open, and why it is
+/// closed where it is not ([`StatusCategory::closes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusCategory {
+    Backlog,
+    Planned,
+    Started,
+    Completed,
+    NotPlanned,
+    Duplicate,
+}
+
+impl StatusCategory {
+    /// Whether an issue with a status of it is closed.
+    pub fn closes(self) -> bool {
+        matches!(
+            self,
+            StatusCategory::Completed | StatusCategory::NotPlanned | StatusCategory::Duplicate
+        )
+    }
+}
+
+/// An issue field of the repository, which an issue can be given a value
+/// of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueFieldDefinition {
+    pub name: String,
+    /// Its ID, as a session may be given it.
+    pub node_id: String,
+}
+
+/// Why a comment is hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum HideReason {
+    Spam,
+    Abuse,
+    OffTopic,
+    Outdated,
+    Resolved,
+    LowQuality,
+}
+
+impl HideReason {
+    /// The reason named `name`, as an output gives it, such as `OFF_TOPIC`.
+    pub fn from_name(name: &str) -> Option<HideReason> {
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+
+    /// Its name, such as `OFF_TOPIC`.
+    pub fn name(self) -> &'static str {
+        match self {
+            HideReason::Spam => "SPAM",
+            HideReason::Abuse => "ABUSE",
+            HideReason::OffTopic => "OFF_TOPIC",
+            HideReason::Outdated => "OUTDATED",
+            HideReason::Resolved => "RESOLVED",
+            HideReason::LowQuality => "LOW_QUALITY",
+        }
+    }
+}
+
+/// What of an issue its JSON leaves out and outputs set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IssueDetails {
+    /// The number of its milestone.
+    pub milestone: Option<Number>,
+    /// The name of its type.
+    pub issue_type: Option<String>,
+    /// The name of its status.
+    pub status: Option<String>,
+    /// The issue that it is marked as a duplicate of.
+    pub duplicate_of: Option<Number>,
+    /// The IDs of its hidden comments, among the latest hundred at least,
+    /// oldest first, with why each is hidden.
+    pub hidden: Vec<(String, HideReason)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewPull {
     pub head: String,
@@ -560,7 +671,36 @@ pub trait Store: Send + Sync {
     async fn create_issue(&self, issue: NewIssue) -> Result<Number>;
     async fn edit_body(&self, number: Number, body: &str) -> Result<()>;
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()>;
-    async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()>;
+    /// Gives the issue the type `issue_type`, one of the repository's, or
+    /// no type where it is `None`.
+    async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()>;
+    /// Makes each change of `change` to the issue, as Linewright, creating
+    /// a label that the repository lacks. A milestone that it lacks is an
+    /// error.
+    async fn update_issue(&self, issue: Number, change: &IssueChange) -> Result<()>;
+    /// Marks the issue as a duplicate of the issue `of`, as Linewright.
+    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()>;
+    /// Hides the comment whose ID is `id`, as a session is given it, for
+    /// `reason`.
+    async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()>;
+    /// Every milestone of the repository, open or closed.
+    async fn milestones(&self) -> Result<Vec<Milestone>>;
+    /// Every status that the repository's issues can have.
+    async fn issue_statuses(&self) -> Result<Vec<IssueStatus>>;
+    /// Gives the issue the status named `status`, one of
+    /// [`Store::issue_statuses`], which opens or closes it as its category
+    /// says, with `duplicate_of` as the issue that it duplicates.
+    async fn set_issue_status(
+        &self,
+        issue: Number,
+        status: &str,
+        duplicate_of: Option<Number>,
+    ) -> Result<()>;
+    /// Every issue field of the repository: none for a repository of a
+    /// person.
+    async fn issue_fields(&self) -> Result<Vec<IssueFieldDefinition>>;
+    /// What of the issue #`number` its JSON leaves out.
+    async fn issue_details(&self, number: Number) -> Result<IssueDetails>;
     /// Gives `issue` each of `fields`, by its name; an error where the
     /// repository has no field of a name.
     async fn set_issue_fields(

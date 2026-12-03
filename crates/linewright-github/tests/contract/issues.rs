@@ -5,9 +5,12 @@
 //! so [`Store::set_issue_type`] has no contract, and nor do issue fields,
 //! which are an organization's
 //! (<https://docs.github.com/en/rest/orgs/issue-fields>), but where the
-//! repository lacks them.
+//! repository lacks them. Issue statuses are in public preview
+//! (<https://github.github.com/gh-aw/reference/safe-outputs/>), and
+//! [`Store::set_issue_status`] has no contract until the sandbox has them.
 //!
 //! [`Store::set_issue_type`]: linewright_core::store::Store::set_issue_type
+//! [`Store::set_issue_status`]: linewright_core::store::Store::set_issue_status
 
 use anyhow::{Result, bail, ensure};
 use linewright_core::domain::{
@@ -16,7 +19,8 @@ use linewright_core::domain::{
 };
 use linewright_core::outputs::{FieldValue, IssueField};
 use linewright_core::store::changes::ItemRead;
-use linewright_core::store::{AnyItem, IssueRead, NewIssue};
+use linewright_core::store::json::IssueState;
+use linewright_core::store::{AnyItem, HideReason, IssueChange, IssueDetails, IssueRead, NewIssue};
 
 use crate::check::{contracts, equal};
 use crate::sandbox::Sandbox;
@@ -30,6 +34,14 @@ contracts![
     a_comment_reads_back_as_linewrights,
     a_comment_edited_by_its_id_reads_back_with_its_new_body,
     an_issue_field_that_the_repository_lacks_is_refused,
+    a_repository_of_a_person_has_no_issue_fields,
+    an_update_changes_what_it_gives_and_reads_back,
+    an_update_that_closes_and_reopens_reads_back_so,
+    an_update_with_a_milestone_the_repository_lacks_is_refused,
+    the_milestones_are_listed_with_their_titles,
+    an_issue_marked_as_a_duplicate_names_the_issue_it_duplicates,
+    a_hidden_comment_reads_back_hidden_for_its_reason,
+    a_new_issue_has_no_milestone_type_status_duplicate_or_hidden_comment,
     linewright_assigned_is_an_assignee_it_assigned_itself,
     linewright_unassigned_is_no_longer_an_assignee,
     linewright_assigned_among_the_people_is_not_refused,
@@ -692,4 +704,176 @@ async fn linking_issues_leaves_when_each_was_last_updated(sandbox: Sandbox) -> R
     store.remove_sub_issue(other, one).await?;
     linked_as_sub_issue(false).await?;
     unmoved("a sub-issue removed").await
+}
+
+async fn a_repository_of_a_person_has_no_issue_fields(sandbox: Sandbox) -> Result<()> {
+    let fields = sandbox.store().issue_fields().await?;
+
+    equal("the issue fields", &fields, &vec![])
+}
+
+async fn an_update_changes_what_it_gives_and_reads_back(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "an update").await?;
+    let kept = sandbox.new_label("kept", "Made by a contract").await?;
+    let dropped = sandbox.new_label("dropped", "Made by a contract").await?;
+    sandbox.store().add_label(number, &dropped).await?;
+    let (milestone, _) = sandbox.new_milestone("update").await?;
+    let owner = sandbox.reviewer();
+    let title = sandbox.unique("updated");
+
+    sandbox
+        .store()
+        .update_issue(
+            number,
+            &IssueChange {
+                title: Some(title.clone()),
+                body: Some("Updated by a contract.".into()),
+                state: None,
+                labels: Some(vec![kept.clone()]),
+                assignees: Some(vec![owner.clone()]),
+                milestone: Some(milestone),
+            },
+        )
+        .await?;
+
+    sandbox
+        .eventually(async || {
+            let issue = held(&sandbox, number).await?;
+            equal("the title", &issue.title, &title)?;
+            equal("the body", issue.body.as_str(), "Updated by a contract.")?;
+            equal("the labels", &issue.labels, &vec![kept.clone()])?;
+            equal("the assignees", &issue.assignees, &vec![owner.clone()])?;
+            let details = sandbox.store().issue_details(number).await?;
+            equal("the milestone", &details.milestone, &Some(milestone))
+        })
+        .await
+}
+
+async fn an_update_that_closes_and_reopens_reads_back_so(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "an update closing").await?;
+    let state = |state| IssueChange {
+        state: Some(state),
+        ..IssueChange::default()
+    };
+
+    sandbox
+        .store()
+        .update_issue(number, &state(IssueState::Closed))
+        .await?;
+    match sandbox.store().issue(number).await? {
+        IssueRead::Closed(closed) => match closed.kind {
+            ClosedKind::Issue { reason, .. } => {
+                equal("the reason", &reason, &Some(IssueCloseReason::Completed))?;
+            }
+            ClosedKind::Pull { .. } => bail!("read as a pull request"),
+        },
+        other @ (IssueRead::Held { .. } | IssueRead::LeftOut { .. } | IssueRead::Gone) => {
+            bail!("{number} is not read closed: {other:?}")
+        }
+    }
+    sandbox
+        .store()
+        .update_issue(number, &state(IssueState::Open))
+        .await?;
+
+    held(&sandbox, number).await.map(|_| ())
+}
+
+async fn an_update_with_a_milestone_the_repository_lacks_is_refused(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "a lacked milestone").await?;
+
+    let updated = sandbox
+        .store()
+        .update_issue(
+            number,
+            &IssueChange {
+                milestone: Some(Number(999_999)),
+                ..IssueChange::default()
+            },
+        )
+        .await;
+
+    ensure!(updated.is_err(), "the milestone was set");
+    let details = sandbox.store().issue_details(number).await?;
+    equal("the milestone", &details.milestone, &None)
+}
+
+async fn the_milestones_are_listed_with_their_titles(sandbox: Sandbox) -> Result<()> {
+    let (number, title) = sandbox.new_milestone("listed").await?;
+
+    let milestones = sandbox.store().milestones().await?;
+
+    let listed = milestones
+        .iter()
+        .find(|milestone| milestone.number == number);
+    equal(
+        "the milestone's title",
+        &listed.map(|milestone| milestone.title.as_str()),
+        &Some(title.as_str()),
+    )
+}
+
+async fn an_issue_marked_as_a_duplicate_names_the_issue_it_duplicates(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let original = open(&sandbox, "an original").await?;
+    let duplicate = open(&sandbox, "a duplicate").await?;
+    sandbox
+        .store()
+        .close_issue(duplicate, IssueCloseReason::Duplicate)
+        .await?;
+
+    sandbox.store().mark_duplicate(duplicate, original).await?;
+
+    sandbox
+        .eventually(async || {
+            let details = sandbox.store().issue_details(duplicate).await?;
+            equal(
+                "the issue it duplicates",
+                &details.duplicate_of,
+                &Some(original),
+            )
+        })
+        .await
+}
+
+async fn a_hidden_comment_reads_back_hidden_for_its_reason(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "a hidden comment").await?;
+    sandbox.store().comment(number, "Hide me.").await?;
+    sandbox.store().comment(number, "Keep me.").await?;
+    let id = match sandbox.store().item(number).await? {
+        Some(ItemRead::Issue(issue)) => match &issue.json.comments[..] {
+            [hidden, _] => hidden.id.clone(),
+            comments => bail!("the comments are {comments:?}"),
+        },
+        other => bail!("read {other:?}"),
+    };
+
+    sandbox
+        .store()
+        .hide_comment(&id, HideReason::Outdated)
+        .await?;
+
+    sandbox
+        .eventually(async || {
+            let details = sandbox.store().issue_details(number).await?;
+            equal(
+                "the hidden comments",
+                &details.hidden,
+                &vec![(id.clone(), HideReason::Outdated)],
+            )
+        })
+        .await
+}
+
+async fn a_new_issue_has_no_milestone_type_status_duplicate_or_hidden_comment(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "no details").await?;
+
+    let details = sandbox.store().issue_details(number).await?;
+
+    equal("the details", &details, &IssueDetails::default())
 }

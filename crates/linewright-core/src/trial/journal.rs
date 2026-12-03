@@ -16,8 +16,9 @@ use crate::domain::{
 use crate::git::CommitId;
 use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
 use crate::store::{
-    AnyItem, AttachError, Blob, Identity, IssueRead, NewIssue, NewPull, PeoplesPullRead, PushError,
-    PushMode, RecordedItem, RecordedProperties, RepoSettings, Store,
+    AnyItem, AttachError, Blob, HideReason, Identity, IssueChange, IssueDetails,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, PeoplesPullRead,
+    PushError, PushMode, RecordedItem, RecordedProperties, RepoSettings, Store,
 };
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -471,7 +472,7 @@ impl Store for Journal {
         .await
     }
 
-    async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()> {
+    async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()> {
         self.kept(
             Entry::new(
                 "set-issue-type",
@@ -480,6 +481,79 @@ impl Store for Journal {
             self.inner.set_issue_type(issue, issue_type),
         )
         .await
+    }
+
+    async fn update_issue(&self, issue: Number, change: &IssueChange) -> Result<()> {
+        let IssueChange {
+            title,
+            body,
+            state,
+            labels,
+            assignees,
+            milestone,
+        } = change;
+        let fields = json!({
+            "issue": issue,
+            "title": title,
+            "state": state,
+            "labels": labels,
+            "assignees": assignees,
+            "milestone": milestone,
+        });
+        let entry = match body {
+            Some(body) => Entry::with_markdown("update-issue", fields, body),
+            None => Entry::new("update-issue", fields),
+        };
+        self.kept(entry, self.inner.update_issue(issue, change))
+            .await
+    }
+
+    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()> {
+        self.kept(
+            Entry::new("mark-duplicate", json!({"issue": issue, "of": of})),
+            self.inner.mark_duplicate(issue, of),
+        )
+        .await
+    }
+
+    async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()> {
+        self.kept(
+            Entry::new("hide-comment", json!({"comment": id, "reason": reason})),
+            self.inner.hide_comment(id, reason),
+        )
+        .await
+    }
+
+    async fn milestones(&self) -> Result<Vec<Milestone>> {
+        self.inner.milestones().await
+    }
+
+    async fn issue_statuses(&self) -> Result<Vec<IssueStatus>> {
+        self.inner.issue_statuses().await
+    }
+
+    async fn set_issue_status(
+        &self,
+        issue: Number,
+        status: &str,
+        duplicate_of: Option<Number>,
+    ) -> Result<()> {
+        self.kept(
+            Entry::new(
+                "set-issue-status",
+                json!({"issue": issue, "status": status, "duplicate-of": duplicate_of}),
+            ),
+            self.inner.set_issue_status(issue, status, duplicate_of),
+        )
+        .await
+    }
+
+    async fn issue_fields(&self) -> Result<Vec<IssueFieldDefinition>> {
+        self.inner.issue_fields().await
+    }
+
+    async fn issue_details(&self, number: Number) -> Result<IssueDetails> {
+        self.inner.issue_details(number).await
     }
 
     async fn add_sub_issue(&self, parent: Number, child: Number) -> Result<()> {

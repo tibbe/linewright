@@ -31,6 +31,8 @@ stages:
       add_labels: { max: 2 }
       remove_labels: { required-labels: [needs-triage] }
       create_issue: { max: 2 }
+      set_issue_type: {}
+      close_issue: {}
     next:
       done: {}
 ";
@@ -216,5 +218,43 @@ async fn an_issue_blocked_by_a_later_issue_of_the_result_is_marked_as_blocked_by
         export.body, "After #lw_stream.",
         "a later issue's number is not known yet"
     );
+    assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
+}
+
+#[test_log::test(tokio::test)]
+async fn an_issue_type_that_the_repository_lacks_goes_back_to_the_session() {
+    let (mut world, issue) = asked_for(json!([
+        { "type": "add_comment", "body": "Typed." },
+        { "type": "set_issue_type", "issue_type": "Bug" }
+    ]))
+    .await;
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(turns.len(), 2, "the result goes back once");
+    assert_eq!(
+        turns[1].prompt,
+        "Your final message could not be used: its `issue_type` is `Bug`, and the repository \
+         has no issue types\n\nAnswer again with only the result JSON object.\n"
+    );
+    assert_eq!(
+        comments(&world, issue),
+        Vec::<String>::new(),
+        "nothing is written"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn closing_the_runs_issue_comments_closes_it_and_ends_the_run_done() {
+    let (mut world, issue) = asked_for(json!([
+        { "type": "close_issue", "body": "Not a bug.", "state_reason": "not_planned" }
+    ]))
+    .await;
+
+    world.poll().await;
+
+    assert_eq!(comments(&world, issue), ["Not a bug."]);
+    assert!(!world.issue(issue).open);
     assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
 }

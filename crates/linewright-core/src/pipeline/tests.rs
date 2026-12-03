@@ -804,8 +804,8 @@ fn a_name_in_can_that_is_no_output_is_a_problem() {
 #[test_log::test]
 fn an_output_that_linewright_does_not_make_yet_is_no_output() {
     assert_problems(
-        &asking("      close_issue: {}\n"),
-        &["the stage `a` can ask for `close_issue`, which is not an output"],
+        &asking("      close_pull_request: {}\n"),
+        &["the stage `a` can ask for `close_pull_request`, which is not an output"],
     );
 }
 
