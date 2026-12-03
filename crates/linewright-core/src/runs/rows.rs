@@ -16,7 +16,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    AtStart, Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, NotFailed,
+    AtStart, Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, Next, NotFailed,
     NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId,
     SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, StartedBy, State, Visit,
     WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
@@ -495,60 +495,82 @@ pub(super) async fn keep_session(
     pool: &SqlitePool,
     work_dir: &Path,
     run: RunId,
-    visit: Visit,
-    session: &WorkerSession,
+    NumberedSession {
+        number: SessionNumber(seq),
+        session,
+    }: &NumberedSession,
+    next: Next,
 ) -> Result<()> {
     let keeping = || format!("keeping the session of {} in the run {run}", session.worker);
-    let mut tx = pool.begin_with(WRITING).await.with_context(keeping)?;
-    let existing: Option<i64> =
-        sqlx::query_scalar("SELECT seq FROM sessions WHERE run = ? AND worker = ?")
-            .bind(run.row()?)
-            .bind(&session.worker)
-            .fetch_optional(&mut *tx)
-            .await
-            .with_context(keeping)?;
-    let seq = match existing {
-        Some(seq) => seq,
-        None => sqlx::query_scalar("SELECT COALESCE(MAX(seq) + 1, 0) FROM sessions WHERE run = ?")
-            .bind(run.row()?)
-            .fetch_one(&mut *tx)
-            .await
-            .with_context(keeping)?,
-    };
-    sqlx::query(
-        "INSERT OR REPLACE INTO sessions (run, seq, dir, ran, cost, worker, harness, counted)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    let kept = sqlx::query(
+        "UPDATE sessions SET dir = ?, ran = ?, cost = ?, worker = ?, harness = ?, counted = ?,
+                goes_on = MAX(goes_on, ?)
+            WHERE run = ? AND seq = ?",
     )
-    .bind(run.row()?)
-    .bind(seq)
     .bind(relative(work_dir, &session.record)?)
     .bind(json(&session.ran)?)
     .bind(session.cost.as_ref().map(json).transpose()?)
     .bind(&session.worker)
     .bind(&session.harness)
     .bind(session.counted.as_secs_f64())
-    .execute(&mut *tx)
+    .bind(i64::from(next == Next::GoesOnInIt))
+    .bind(run.row()?)
+    .bind(seq)
+    .execute(pool)
     .await
     .with_context(keeping)?;
-    name_stage_session(&mut tx, run, visit, SessionNumber(seq))
-        .await
-        .with_context(keeping)?;
-    tx.commit().await.with_context(keeping)
+    anyhow::ensure!(
+        kept.rows_affected() == 1,
+        "the run {run} has no session {seq}"
+    );
+    Ok(())
 }
 
 pub(super) async fn stage_session(
     pool: &SqlitePool,
+    work_dir: &Path,
     run: RunId,
     visit: Visit,
-    session: StageSession,
-) -> Result<()> {
+    session: StageSession<'_>,
+) -> Result<SessionNumber> {
     let recording = || format!("recording the session of a stage of the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
-    match session {
-        StageSession::GoesOn(number) => name_stage_session(&mut tx, run, visit, number).await,
+    let number = match session {
+        StageSession::New(session) => add_session(&mut tx, work_dir, run, session).await,
+        StageSession::GoesOn(number) => Ok(number),
     }
     .with_context(recording)?;
-    tx.commit().await.with_context(recording)
+    name_stage_session(&mut tx, run, visit, number)
+        .await
+        .with_context(recording)?;
+    tx.commit().await.with_context(recording)?;
+    Ok(number)
+}
+
+/// Adds `session` after the sessions of run `run`, as one that no later
+/// stage goes on in, and gives its number.
+async fn add_session(
+    conn: &mut sqlx::SqliteConnection,
+    work_dir: &Path,
+    run: RunId,
+    session: &WorkerSession,
+) -> Result<SessionNumber> {
+    let seq = sqlx::query_scalar(
+        "INSERT INTO sessions (run, seq, dir, ran, cost, worker, harness, counted, goes_on)
+            SELECT ?1, COALESCE(MAX(seq) + 1, 0), ?2, ?3, ?4, ?5, ?6, ?7, 0
+                FROM sessions WHERE run = ?1
+            RETURNING seq",
+    )
+    .bind(run.row()?)
+    .bind(relative(work_dir, &session.record)?)
+    .bind(json(&session.ran)?)
+    .bind(session.cost.as_ref().map(json).transpose()?)
+    .bind(&session.worker)
+    .bind(&session.harness)
+    .bind(session.counted.as_secs_f64())
+    .fetch_one(conn)
+    .await?;
+    Ok(SessionNumber(seq))
 }
 
 /// Names the session `number` of run `run` as the one its stage's `visit`
@@ -584,7 +606,7 @@ pub(super) async fn session(
 ) -> Result<Option<NumberedSession>> {
     let Some(row) = sqlx::query(
         "SELECT seq, dir, ran, cost, worker, harness, counted FROM sessions
-            WHERE run = ? AND worker = ?",
+            WHERE run = ? AND worker = ? AND goes_on ORDER BY seq DESC LIMIT 1",
     )
     .bind(run.row()?)
     .bind(worker)

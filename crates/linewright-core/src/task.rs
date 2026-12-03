@@ -469,6 +469,7 @@ async fn captured_input(
             let entry = recorded
                 .sessions
                 .iter()
+                .rev()
                 .find(|session| session.worker.as_deref() == Some(up_to.worker.as_str()))
                 .ok_or(CaptureError::Lacks {
                     run,

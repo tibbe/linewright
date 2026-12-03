@@ -116,7 +116,13 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(made::TABLE),
     Migration::Sql(ITEMS_AT_START),
     Migration::Sql(STAGE_SESSIONS),
+    Migration::Sql(SESSIONS_OF_WORKERS),
 ];
+
+/// A worker can have many sessions in a run: each that a restart or a
+/// retry ended is kept beside the one that followed it.
+const SESSIONS_OF_WORKERS: &str = "DROP INDEX sessions_of_workers;
+    CREATE INDEX sessions_of_workers ON sessions (run, worker, seq) WHERE worker IS NOT NULL;";
 
 /// Which session each stage visit works in, by its `seq` in the run: NULL
 /// for a wait, and for a visit that an earlier release kept. And whether a
