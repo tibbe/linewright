@@ -170,7 +170,6 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         linewright_env: crate::run::LinewrightEnv::default(),
         max_trials: 1,
         result_retries: 1,
-        ci_grace: std::time::Duration::from_mins(2),
         bash: bash(),
         work: WorkSettings {
             file: Partial {

@@ -49,9 +49,18 @@ pub struct OutputFailed {
 pub enum ChecksLack {
     /// The head of the pull request is no longer the wait's commit.
     HeadMoved(CommitId),
+    /// The checks that the base branch requires could not be read, with
+    /// what the store said.
+    RequiredUnreadable(String),
     NoneAppeared,
     /// The names of the checks still running.
     Running(NonEmpty<String>),
+    /// The names of the checks that the base branch requires and that have
+    /// not reported.
+    RequiredMissing(NonEmpty<String>),
+    /// The names of the workflows whose runs on the commit have not
+    /// finished.
+    Unfinished(NonEmpty<String>),
 }
 
 /// What a wait for `merge-allowed` lacked at its deadline.
@@ -114,10 +123,19 @@ impl fmt::Display for ChecksLack {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ChecksLack::HeadMoved(commit) => head_moved(f, commit),
+            ChecksLack::RequiredUnreadable(error) => write!(
+                f,
+                "the checks that the base branch requires could not be read: {error}"
+            ),
             ChecksLack::NoneAppeared => f.write_str("no check has appeared"),
-            ChecksLack::Running(names) => {
-                let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-                f.write_str(&names.join(", "))
+            ChecksLack::Running(names) => f.write_str(&quoted(names)),
+            ChecksLack::RequiredMissing(names) => write!(
+                f,
+                "{}, which the base branch requires, have not reported",
+                quoted(names)
+            ),
+            ChecksLack::Unfinished(workflows) => {
+                write!(f, "{} have not finished", quoted(workflows))
             }
         }
     }
@@ -139,6 +157,12 @@ impl fmt::Display for MergeLack {
             }
         }
     }
+}
+
+/// Each of `names` in backticks, joined by ", ".
+fn quoted(names: &NonEmpty<String>) -> String {
+    let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    names.join(", ")
 }
 
 fn head_moved(f: &mut fmt::Formatter<'_>, commit: &CommitId) -> fmt::Result {

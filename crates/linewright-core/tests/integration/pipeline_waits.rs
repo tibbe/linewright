@@ -11,7 +11,7 @@ use chrono::TimeDelta;
 use linewright_core::clock::Clock;
 use linewright_core::database::Database;
 use linewright_core::domain::{
-    CheckState, IssueCloseReason, Login, Mergeability, Number, Requirement, ReviewState,
+    CheckState, IssueCloseReason, Login, Mergeability, Number, Required, Requirement, ReviewState,
 };
 use linewright_core::harness::{Purpose, SessionRef};
 use linewright_core::runs::{Outcome, RunId, Runs};
@@ -946,19 +946,83 @@ async fn a_wait_that_an_earlier_release_kept_without_its_commit_is_about_the_hea
 }
 
 #[test_log::test(tokio::test)]
-async fn a_wait_for_checks_past_its_deadline_with_no_check_says_none_has_appeared() {
-    let mut world = with(&PIPELINE.replace("deadline: 6h", "deadline: 1m"), &[], 4).await;
+async fn a_pull_request_whose_ci_never_starts_waits_until_the_deadline_then_fails_as_no_check_has_appeared()
+ {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    let issue = ask_for_work(&world, "Build the report");
+    world.poll().await;
+
+    for _ in 0..5 {
+        world.clock.advance(TimeDelta::hours(1));
+        world.poll().await;
+        assert_eq!(
+            recorded(&world, 1).await.outcome(),
+            Outcome::Waiting,
+            "a commit with no check has not settled"
+        );
+    }
+    world.clock.advance(TimeDelta::hours(1));
+    world.poll().await;
+
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Failed);
+    let reason = "the checks did not finish within 6h: no check has appeared";
+    assert_eq!(the_run.state.reason(), Some(reason));
+    assert_eq!(
+        last_comment(&world.issue(issue)),
+        format!("The run failed: {reason}.")
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_wait_for_checks_goes_on_once_the_required_checks_have_reported_and_the_workflows_finished()
+ {
+    let mut world = with(PIPELINE, &[], 4).await;
     scripted(&world);
     ask_for_work(&world, "Build the report");
     world.poll().await;
+    let pull = the_pull(&world);
+    world
+        .store
+        .set_required_checks(Required::Read(["test".to_string()].into()));
+    world
+        .store
+        .set_checks(pull, vec![check("lint", CheckState::Passed, "ok")])
+        .await
+        .unwrap();
+    world
+        .store
+        .set_unfinished_workflows(pull, &["CI"])
+        .await
+        .unwrap();
 
-    world.clock.advance(TimeDelta::seconds(90));
+    world.clock.advance(TimeDelta::minutes(1));
     world.poll().await;
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
 
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![
+                check("lint", CheckState::Passed, "ok"),
+                check("test", CheckState::Passed, "ok"),
+            ],
+        )
+        .await
+        .unwrap();
+    world
+        .store
+        .set_unfinished_workflows(pull, &[])
+        .await
+        .unwrap();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.poll().await;
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
     assert_eq!(
-        recorded(&world, 1).await.state.reason(),
-        Some("the checks did not finish within 1m: no check has appeared"),
-        "ci-grace, 2m, has not passed since the push"
+        stages_of(&world, 1).await.last(),
+        Some(&stage("checks", 1, Some("passed")))
     );
 }
 

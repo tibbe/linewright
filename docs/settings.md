@@ -66,7 +66,6 @@ In a trial, a configuration's settings override every layer.
 | `maintenance` | none | the command that runs once in each new clone, by `bash`, before the agent starts |
 | `result-retries` | `1` | how many times Linewright sends an unusable result back to its session before the run fails |
 | `scorer` | none: the whole pipeline's | a mapping of the session settings of a scorer; only in the operator's file |
-| `ci-grace` | `2m` | how long, after a pull request's last push, a wait for `checks` waits for checks to appear |
 | `require-label` | none | a label that an item needs before an event starts a run on it; Linewright adds it to each issue and pull request that a run creates |
 | `log-format` | `text` on a terminal, `json` otherwise | `text` or `json` |
 
