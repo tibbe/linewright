@@ -1845,3 +1845,71 @@ async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_t
     );
     assert_eq!(whole.id.to_string(), "2");
 }
+
+/// The schema of the release before Linewright kept which records it made
+/// once.
+static BEFORE_MADE: &[Migration] = MIGRATIONS.split_at(36).0;
+
+#[test_log::test(tokio::test)]
+async fn a_database_with_runs_an_earlier_release_kept_lacks_the_record_of_what_they_filed() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_NUMBERED_RUNS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+             VALUES (1, 'item', 7, 'design', 1, '2026-11-16T09:00:00Z',
+                 '2026-11-16T09:10:00Z', 'done')",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    assert!(made::lacks(&db, made::Made::Filed).await.unwrap());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_whose_runs_this_release_kept_has_the_record_of_what_they_filed() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_MADE, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO runs (id, started_at, event, entry, item, outcome, ended_at)
+             VALUES (1, '2026-12-01T09:00:00Z', '{\"labeled\": 7}', 1, 7, 'done',
+                 '2026-12-01T09:10:00Z')",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    assert!(!made::lacks(&db, made::Made::Filed).await.unwrap());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_new_database_has_the_record_of_what_earlier_runs_filed() {
+    let work_dir = tempfile::tempdir().unwrap();
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    assert!(!made::lacks(&db, made::Made::Filed).await.unwrap());
+}
+
+#[test_log::test(tokio::test)]
+async fn the_record_of_what_a_release_made_refuses_any_other_name() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    let refused = sqlx::query("INSERT INTO made (record) VALUES ('kept')")
+        .execute(db.pool())
+        .await;
+
+    let error = refused.unwrap_err().to_string();
+    assert!(error.contains("CHECK constraint failed"), "{error}");
+}
