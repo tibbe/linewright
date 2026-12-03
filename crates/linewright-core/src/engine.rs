@@ -3,6 +3,7 @@
 
 mod advance;
 mod dispatch;
+mod ended;
 mod reason;
 mod stop;
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub use dispatch::{
     Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
     Waits, Why, dispatch, first_entry, holder,
 };
+pub use ended::let_go;
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};
 pub use stop::{HeldRead, stopped};
 pub use wait::{PullObserved, wait_outcome};

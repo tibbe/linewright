@@ -256,24 +256,8 @@ enum TakenUp {
 struct Unusable {
     id: RunId,
     item: Option<Number>,
-    held: Vec<Number>,
+    on: Vec<Number>,
     problems: Vec<Problem>,
-}
-
-impl Unusable {
-    async fn fail(self, shell: &Shell) -> Result<()> {
-        run::fail(
-            shell,
-            self.id,
-            self.item,
-            self.held.into_iter(),
-            &FailReason::FilesUnusable {
-                problems: self.problems,
-            },
-            None,
-        )
-        .await
-    }
 }
 
 /// Why `serve` did not resume or discard a run, each saying so as the
@@ -1313,12 +1297,7 @@ impl Pipelines {
         all.extend(self.new.iter().cloned());
         self.read_start_facts(files.pipeline(), &all).await?;
         let new = std::mem::take(&mut self.new);
-        let runs: Vec<RunState> = self
-            .in_flight
-            .values()
-            .chain(self.resumes.values().map(|resumed| &resumed.state))
-            .cloned()
-            .collect();
+        let runs = self.runs_in_flight();
         let ready: Vec<Ready> = self
             .waits
             .iter()
@@ -1527,12 +1506,12 @@ impl Pipelines {
                 }
                 Ok(Waited::Failed(reason)) => {
                     if let Err(error) =
-                        run::fail(&self.shell, run.id, run.item, run.on(), &reason, None).await
+                        run::fail(&self.shell, run.id, run.item, &reason, None).await
                     {
                         warn!(run = %run.id, error = format!("{error:#}"), "failing a run past its wait's deadline");
                         continue;
                     }
-                    self.forget(run.id);
+                    self.ended(run.id, run.on()).await;
                 }
                 Err(mismatch) => warn!(error = %mismatch, "ending a wait"),
             }
@@ -1591,9 +1570,22 @@ impl Pipelines {
     /// from where it was at the next dispatch, and a run whose kept files
     /// Linewright cannot use again fails.
     async fn restore(&mut self) -> Result<()> {
+        let mut unusable = Vec::new();
         for recorded in self.runs.in_flight().await? {
             let id = recorded.id;
-            if let Err(error) = self.restore_one(recorded).await {
+            match self.restore_one(recorded).await {
+                Ok(Some(failing)) => unusable.push(failing),
+                Ok(None) => {}
+                Err(error) => warn!(
+                    run = %id,
+                    error = format!("{error:#}"),
+                    "the run in flight cannot be taken up again; it stays in flight"
+                ),
+            }
+        }
+        for failing in unusable {
+            let id = failing.id;
+            if let Err(error) = self.fail_unusable(failing).await {
                 warn!(
                     run = %id,
                     error = format!("{error:#}"),
@@ -1604,10 +1596,12 @@ impl Pipelines {
         Ok(())
     }
 
-    async fn restore_one(&mut self, recorded: InFlight) -> Result<()> {
+    /// Takes up `recorded` in flight again: `None`, or, where Linewright
+    /// cannot use its kept files again, the run to fail.
+    async fn restore_one(&mut self, recorded: InFlight) -> Result<Option<Unusable>> {
         let id = recorded.id;
         let taken = match self.take_up(recorded).await? {
-            TakenUp::Unusable(unusable) => return unusable.fail(&self.shell).await,
+            TakenUp::Unusable(unusable) => return Ok(Some(unusable)),
             TakenUp::Usable(taken) => taken,
         };
         let state = taken.begun.state.clone();
@@ -1627,10 +1621,27 @@ impl Pipelines {
                     ended: None,
                 },
             );
-            return Ok(());
+            return Ok(None);
         }
         info!(run = %id, at = ?state.at, "a run that a restart left working goes on");
         self.restarts.push(taken.begun);
+        Ok(None)
+    }
+
+    /// Fails the run `unusable`, whose kept files Linewright cannot use
+    /// again, and lets go of what it was on.
+    async fn fail_unusable(&mut self, unusable: Unusable) -> Result<()> {
+        run::fail(
+            &self.shell,
+            unusable.id,
+            unusable.item,
+            &FailReason::FilesUnusable {
+                problems: unusable.problems,
+            },
+            None,
+        )
+        .await?;
+        self.ended(unusable.id, unusable.on).await;
         Ok(())
     }
 
@@ -1661,11 +1672,11 @@ impl Pipelines {
             Ok(files) => Arc::new(files),
             Err(problems) => {
                 let item = recorded.item.map(|item| item.number);
-                let held = [item, recorded.pull.filter(|pull| Some(*pull) != item)];
+                let on = [item, recorded.pull.filter(|pull| Some(*pull) != item)];
                 return Ok(TakenUp::Unusable(Unusable {
                     id,
                     item,
-                    held: held.into_iter().flatten().collect(),
+                    on: on.into_iter().flatten().collect(),
                     problems,
                 }));
             }
@@ -1744,12 +1755,7 @@ impl Pipelines {
             .into_iter()
             .flatten()
             .collect();
-        let runs: Vec<RunState> = self
-            .in_flight
-            .values()
-            .chain(self.resumes.values().map(|resumed| &resumed.state))
-            .cloned()
-            .collect();
+        let runs = self.runs_in_flight();
         if let Some((other, item)) = engine::holder(&runs, id, &held) {
             return Err(NotDone::Held { other, item });
         }
@@ -1769,7 +1775,7 @@ impl Pipelines {
                     .map_err(NotDone::Error)?
                     .map_err(|not| NotDone::of(id, not))?;
                 info!(run = %id, "a person resumed the failed run");
-                return unusable.fail(&self.shell).await.map_err(NotDone::Error);
+                return self.fail_unusable(unusable).await.map_err(NotDone::Error);
             }
         };
         let mut begun = taken.begun;
@@ -1976,7 +1982,7 @@ impl Pipelines {
     }
 
     /// Cancels the run `id` in flight, which no drive drives, letting go of
-    /// what it held and removing its clone: `false` where it is not in
+    /// what it was on and removing its clone: `false` where it is not in
     /// flight.
     async fn cancel_undriven(&mut self, id: RunId, now: Timestamp) -> Result<bool> {
         let Some(run) = self.in_flight.get(&id).cloned() else {
@@ -1990,8 +1996,7 @@ impl Pipelines {
             .find(|recorded| recorded.id == id)
             .and_then(|recorded| recorded.clone);
         self.runs.cancel(id, now).await?;
-        self.forget(id);
-        run::let_go(self.shell.sessions.store.as_ref(), id, run.on()).await;
+        self.ended(id, run.on()).await;
         if let Some(name) = clone {
             match Workspace::reopen(&self.shell.sessions, &name).await {
                 Ok(reopened) => drop(reopened),
@@ -2044,6 +2049,24 @@ impl Pipelines {
         self.assigned.retain(|(held_by, _)| *held_by != id);
     }
 
+    /// Forgets the run `id`, which ended, and unassigns Linewright from
+    /// each item of `on`, what it was on, that no other run in flight is
+    /// on.
+    async fn ended(&mut self, id: RunId, on: impl IntoIterator<Item = Number>) {
+        self.forget(id);
+        let let_go = engine::let_go(&self.runs_in_flight(), id, on);
+        run::let_go(self.shell.sessions.store.as_ref(), id, let_go).await;
+    }
+
+    /// The runs in flight, the queued resumes among them.
+    fn runs_in_flight(&self) -> Vec<RunState> {
+        self.in_flight
+            .values()
+            .chain(self.resumes.values().map(|resumed| &resumed.state))
+            .cloned()
+            .collect()
+    }
+
     /// Takes in the end of a run's drive at `now`. A run whose drive
     /// stopped on an error stays in flight, holding what it held, and a run
     /// that a person stopped as its drive ended is cancelled.
@@ -2087,7 +2110,9 @@ impl Pipelines {
                     warn!(run = %id, error = format!("{error:#}"), "cancelling a stopped run");
                 }
             }
-            Ok(Driven::Done | Driven::Failed | Driven::Cancelled) => self.forget(id),
+            Ok(Driven::Done | Driven::Failed | Driven::Cancelled) => {
+                self.ended(id, drove.state.on()).await;
+            }
         }
     }
 }

@@ -852,7 +852,7 @@ async fn run_in(
         stopping.stop(Stop::Cancel);
     });
     let drove = run::drive(
-        shell,
+        Arc::clone(&shell),
         run::Begun {
             state,
             files: Arc::clone(files),
@@ -864,6 +864,9 @@ async fn run_in(
     )
     .await;
     cancelling.abort();
+    if let Ok(Driven::Done | Driven::Failed | Driven::Cancelled) = drove.driven {
+        run::let_go(shell.sessions.store.as_ref(), id, drove.state.on()).await;
+    }
     drop(setting);
     let ending = match drove.driven {
         Ok(Driven::Done) => Ending::Done,

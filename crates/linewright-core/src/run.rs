@@ -600,7 +600,6 @@ impl Run<'_> {
                 Advance::Done => {
                     self.shell.runs.done(self.id(), self.now()).await?;
                     self.clone = None;
-                    let_go(self.store(), self.id(), self.state.on()).await;
                     info!(run = %self.id(), "the run is done");
                     return Ok(Driven::Done);
                 }
@@ -635,12 +634,10 @@ impl Run<'_> {
         }
     }
 
-    /// Records that the run was cancelled, removes its clone and lets go of
-    /// what it held.
+    /// Records that the run was cancelled and removes its clone.
     async fn cancelled(&mut self) -> Result<Driven> {
         self.shell.runs.cancel(self.id(), self.now()).await?;
         self.clone = None;
-        let_go(self.store(), self.id(), self.state.on()).await;
         info!(run = %self.id(), "the run is cancelled");
         Ok(Driven::Cancelled)
     }
@@ -747,15 +744,7 @@ impl Run<'_> {
         if let Some(clone) = self.clone.take() {
             clone.keep();
         }
-        fail(
-            self.shell,
-            self.id(),
-            self.state.item,
-            self.state.on(),
-            reason,
-            tail,
-        )
-        .await?;
+        fail(self.shell, self.id(), self.state.item, reason, tail).await?;
         Ok(Driven::Failed)
     }
 
@@ -1702,12 +1691,12 @@ pub(crate) async fn record_input(
     }
 }
 
-/// `ready-for-human`; then lets go of what it held, `held`.
+/// Records that the run `run` failed for `reason`, and, on its item `item`,
+/// says why and adds `ready-for-human`.
 pub(crate) async fn fail(
     shell: &Shell,
     run: RunId,
     item: Option<Number>,
-    held: impl Iterator<Item = Number>,
     reason: &FailReason,
     tail: Option<&LogTail>,
 ) -> Result<()> {
@@ -1739,13 +1728,16 @@ pub(crate) async fn fail(
             warn!(run = %run, error = %error, "labeling the failed run's item");
         }
     }
-    let_go(store, run, held).await;
     Ok(())
 }
 
-/// Unassigns Linewright from `held`, what the run `run` held.
-pub(crate) async fn let_go(store: &dyn Store, run: RunId, held: impl Iterator<Item = Number>) {
-    for item in held {
+/// Unassigns Linewright from each item of `let_go`, as the run `run` ends.
+pub(crate) async fn let_go(
+    store: &dyn Store,
+    run: RunId,
+    let_go: impl IntoIterator<Item = Number>,
+) {
+    for item in let_go {
         if let Err(error) = store.unassign(item).await {
             warn!(run = %run, item = %item, error = format!("{error:#}"), "unassigning");
         }

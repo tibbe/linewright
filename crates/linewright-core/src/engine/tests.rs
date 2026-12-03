@@ -1,5 +1,6 @@
 mod advance;
 mod dispatch;
+mod ended;
 mod reason;
 mod stop;
 mod wait;
