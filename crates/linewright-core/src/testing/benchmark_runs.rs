@@ -117,6 +117,6 @@ pub async fn rests(
         .unwrap_or_else(|_| panic!("benchmark run {id} did not come to rest within a minute"))
 }
 
-pub fn serve(factory: Factory) -> Serving {
+pub fn serve(factory: Box<Factory>) -> Serving {
     Serving::start(factory, Duration::from_hours(1), Pending::default())
 }
