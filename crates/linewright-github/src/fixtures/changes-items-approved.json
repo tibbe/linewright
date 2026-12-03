@@ -1,0 +1,588 @@
+{
+  "data": {
+    "repository": {
+      "i166923": {
+        "__typename": "PullRequest",
+        "number": 166923,
+        "url": "https://github.com/rust-lang/rust/pull/166923",
+        "state": "OPEN",
+        "isDraft": false,
+        "title": "bootstrap: align sysroot remapping fallback with Cargo",
+        "body": "<!-- homu-ignore:start -->\r\n<!--\r\nPlease read our [LLM policy] before opening a PR,\r\nIf you used an LLM to generate any part of this PR, including the PR description, please disclose that according to our [guidelines][disclosure guidelines].\r\nLLM contributions are not banned, but are held to a higher standard of review and correctness.\r\n\r\n[LLM policy]: https://forge.rust-lang.org/policies/llm-usage.html\r\n[disclosure guidelines]: https://rustc-dev-guide.rust-lang.org/llm-guidance/writing.html#disclosure-guidelines\r\n\r\nIf this PR is related to an unstable feature or an otherwise tracked effort,\r\nplease link to the relevant tracking issue here. If you don't know of a related\r\ntracking issue or there are none, feel free to ignore this.\r\n\r\nThis PR will get automatically assigned to a reviewer. In case you would like\r\na specific user to review your work, you can assign it to them by using\r\n\r\n    r? <reviewer name>\r\n\r\nWhen merged, your PR's description becomes part of the commit message of a merge commit.\r\nIf you do not want certain parts of it (such as your LLM disclosure) to show up in the permanent git history,\r\nsurround them with a pair of HTML comments containing `homu-ignore:start` and `homu-ignore:end`.\r\n-->\r\n<!-- homu-ignore:end -->\r\nbootstrap falls back to the Rust version when no commit hash is available, while Cargo uses `unknown`. this mismatch can cause imported sysroot paths to leak local checkout paths.\r\nalign bootstrap's fallback with Cargo.\r\nverified that `remap-path-prefix-std` fails before this change and passes after it.",
+        "createdAt": "2026-12-02T12:36:54Z",
+        "updatedAt": "2026-12-02T22:49:47Z",
+        "headRefName": "fix-bootstrap-std-path-leak",
+        "baseRefName": "main",
+        "mergedAt": null,
+        "headRefOid": "c5a8f826858721561e47fb8027c2b2c8c7e5b8f5",
+        "baseRef": {
+          "target": {
+            "oid": "a8e6cff860164451493592a5cd65861d84a47218"
+          }
+        },
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "BLOCKED",
+        "author": {
+          "__typename": "User",
+          "login": "paradoxicalguy"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "T-bootstrap"
+            },
+            {
+              "name": "S-waiting-on-bors"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "Urgau"
+            }
+          ]
+        },
+        "timelineItems": {
+          "nodes": []
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MQ"
+          },
+          "nodes": [
+            {
+              "path": "src/bootstrap/src/core/session.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtdUMTw",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7345605711",
+              "author": {
+                "__typename": "User",
+                "login": "rustbot"
+              },
+              "body": "`Kobzol` is not on the review rotation at the moment.\nThey may take a while to respond.\n",
+              "createdAt": "2026-12-02T12:37:00Z",
+              "publishedAt": "2026-12-02T12:37:00Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABteTYDg",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7346640910",
+              "author": {
+                "__typename": "User",
+                "login": "Kobzol"
+              },
+              "body": "r? Urgau",
+              "createdAt": "2026-12-02T13:17:24Z",
+              "publishedAt": "2026-12-02T13:17:24Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtqUU4w",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7359239395",
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "body": "gh didnt send me any notifications :/\r\ni'll get started w testing",
+              "createdAt": "2026-12-02T21:24:37Z",
+              "publishedAt": "2026-12-02T21:24:37Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtqgCrw",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7359431343",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "I've have done some more analysis with @weihanglo over Zulip DM (thks!) and the mismatch appears to be between bootstrap and Cargo handling of non-dist setting, ie what we do when we can't use the SHA.\r\n\r\nBootstrap falls back to `src/version`:\r\nhttps://github.com/rust-lang/rust/blob/701bd4f5996f63654abb452e6c2886580d2c552e/src/bootstrap/src/core/session.rs#L976\r\n\r\nCargo uses `commit-hash:` which returns `unknown`:\r\nhttps://github.com/rust-lang/cargo/blob/bc60185f3df06de1974a5f906df77e684ceb2e7c/src/util/rustc.rs#L90\r\nhttps://github.com/rust-lang/cargo/blob/bc60185f3df06de1974a5f906df77e684ceb2e7c/src/compiler/trim_paths.rs#L154-L155\r\n\r\n(side note, rustc has some filtering for this exact case):\r\nhttps://github.com/rust-lang/rust/blob/701bd4f5996f63654abb452e6c2886580d2c552e/compiler/rustc_metadata/src/rmeta/decoder.rs#L1768-L1773\r\n\r\n---------------------\r\n\r\nAligning both makes remap/unremap issue go away.\r\n\r\nSince it's simpler and makes more sense let's go with modifying bootstrap to use `unknown` as the fallback:\r\nhttps://github.com/rust-lang/rust/blob/701bd4f5996f63654abb452e6c2886580d2c552e/src/bootstrap/src/core/session.rs#L976",
+              "createdAt": "2026-12-02T21:32:45Z",
+              "publishedAt": "2026-12-02T21:32:45Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtq4s5Q",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7359835365",
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "body": "done",
+              "createdAt": "2026-12-02T21:49:35Z",
+              "publishedAt": "2026-12-02T21:49:35Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtq9bFw",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7359912727",
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "body": "verified the regression test fails before the change and passes afterwards. no checkout paths leaked with the new fallback. thank you both for reviewing and going over this ^^",
+              "createdAt": "2026-12-02T21:52:47Z",
+              "publishedAt": "2026-12-02T21:52:47Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtsJSoQ",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7361155745",
+              "author": {
+                "__typename": "Bot",
+                "login": "rust-bors"
+              },
+              "body": ":star2: Commit c5a8f826858721561e47fb8027c2b2c8c7e5b8f5 has been tentatively approved by `Urgau`\n\nIt will be put into the [queue](https://bors.rust-lang.org/queue/rust) for this repository once PR CI succeeds.\n",
+              "createdAt": "2026-12-02T22:47:03Z",
+              "publishedAt": "2026-12-02T22:47:03Z"
+            },
+            {
+              "id": "IC_kwDOAAsO6M8AAAABtsM1QQ",
+              "url": "https://github.com/rust-lang/rust/pull/166923#issuecomment-7361213761",
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "body": "yay ( •̀ ω •́ )",
+              "createdAt": "2026-12-02T22:49:46Z",
+              "publishedAt": "2026-12-02T22:49:46Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbuxiGw",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T17:45:25Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbuzZTw",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T17:48:48Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbveKdw",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T18:40:25Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbwj2Wg",
+              "author": {
+                "__typename": "User",
+                "login": "weihanglo"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T20:16:19Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbxLnYA",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T20:33:38Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbxQzkw",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T20:38:30Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbxdB-g",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T20:49:58Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbxv3XA",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T21:10:16Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbyWp6w",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T21:54:29Z",
+              "commit": {
+                "oid": "0675b0ae921489f0a6597cc88e2c4525063c56a4"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbyiNQw",
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T22:08:36Z",
+              "commit": {
+                "oid": "0675b0ae921489f0a6597cc88e2c4525063c56a4"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbykguQ",
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T22:11:12Z",
+              "commit": {
+                "oid": "223cda28ec16a4253c36dfc914a56880bc941a8d"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbzA2gA",
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "state": "APPROVED",
+              "body": "Thanks!\n\n@bors r+ rollup\n\n*[View changes since this review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..c5a8f826858721561e47fb8027c2b2c8c7e5b8f5)*",
+              "submittedAt": "2026-12-02T22:47:00Z",
+              "commit": {
+                "oid": "c5a8f826858721561e47fb8027c2b2c8c7e5b8f5"
+              }
+            },
+            {
+              "id": "PRR_kwDOAAsO6M8AAAABbzBsEw",
+              "author": {
+                "__typename": "User",
+                "login": "weihanglo"
+              },
+              "state": "APPROVED",
+              "body": "Thank you both for fixing my oversight 🙇🏾‍♂️ \n\n*[View changes since this review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..c5a8f826858721561e47fb8027c2b2c8c7e5b8f5)*",
+              "submittedAt": "2026-12-02T22:48:09Z",
+              "commit": {
+                "oid": "c5a8f826858721561e47fb8027c2b2c8c7e5b8f5"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDOAAsO6M6-vr-s",
+              "path": "src/bootstrap/src/core/builder/cargo.rs",
+              "line": null,
+              "isOutdated": true,
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHIahSg",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4773552458",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "Is this because when we compile the std library we accidentally unremap it?\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..223cda28ec16a4253c36dfc914a56880bc941a8d)*",
+                    "createdAt": "2026-12-02T17:45:26Z",
+                    "publishedAt": "2026-12-02T17:45:25Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHIb8NQ",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4773575733",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "https://github.com/rust-lang/rust/blob/701bd4f5996f63654abb452e6c2886580d2c552e/compiler/rustc_metadata/src/rmeta/decoder.rs#L1809-L1813\n\nshould handle this, so I don't understand why this is necessary.\n\nAre we somehow missing a `--remap-path-prefix`?",
+                    "createdAt": "2026-12-02T17:48:48Z",
+                    "publishedAt": "2026-12-02T17:48:48Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHJADyQ",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4774167497",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "> Are we somehow missing a `--remap-path-prefix`?\r\n\r\nThere is something real weird happening. I added `debug!` and apparently Cargo only sets partial remapping?\r\n\r\n```text\r\n DEBUG rustc_metadata::rmeta::decoder try_to_translate_virtual_to_real: `/rustc/1.102.0/library/rustc-std-workspace-core/lib.rs` -> `/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs` -> Real(RealFileName { local: Some(InnerRealFileName { name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\", working_directory: \"\", embeddable_name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\" }), maybe_remapped: InnerRealFileName { name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\", working_directory: \"\", embeddable_name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\" }, scopes: RemapPathScopeComponents(0x0) })\r\n DEBUG rustc_metadata::rmeta::decoder path_mapping: FilePathMapping {\r\n       mapping: [\r\n           (\r\n               \"/home/gh-Urgau/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f\",\r\n               \"/cargo/registry/25cdd57fae9f0462\",\r\n           ),\r\n           (\r\n               \"/home/gh-Urgau/rust/build/aarch64-unknown-linux-gnu/stage1-std\",\r\n               \"/cargo/build-dir\",\r\n           ),\r\n           (\r\n               \"/home/gh-Urgau/rust/build/aarch64-unknown-linux-gnu/stage1/lib/rustlib/src/rust\",\r\n               \"/rustc/unknown\",\r\n           ),\r\n       ],\r\n       filename_remapping_scopes: RemapPathScopeComponents(\r\n           MACRO | DIAGNOSTICS | DEBUGINFO | COVERAGE | DOCUMENTATION,\r\n       ),\r\n   }\r\n```\r\n\r\n@weihanglo any idea what's going on here? I would expect to see a remapping for `/home/gh-Urgau/rust/library`.",
+                    "createdAt": "2026-12-02T18:40:25Z",
+                    "publishedAt": "2026-12-02T18:40:25Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHJ5Zww",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4775107011",
+                    "author": {
+                      "__typename": "User",
+                      "login": "weihanglo"
+                    },
+                    "body": "I guess before #161049 every rustc invocation get the same remap rules through `RUSTC_DEBUGINFO_MAP`. After that rules becomes per-unit. So, for registry deps, we don't get any local remap through `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP`.\n\nAnd local build doesn't have git hash, so Cargo's remap is `/rustc/unknown` while bootstrap maps to `/rustc/1.102.0`. And due to mismatch I guess that triggerred the local translation, and and somehow the resolved location translation is a symlink so no remap rule is able to translate back to vritual prefix.\n\nThat was my guess though ",
+                    "createdAt": "2026-12-02T19:52:08Z",
+                    "publishedAt": "2026-12-02T20:16:19Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHLhrvw",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4776815551",
+                    "author": {
+                      "__typename": "User",
+                      "login": "paradoxicalguy"
+                    },
+                    "body": "resolving this",
+                    "createdAt": "2026-12-02T22:11:11Z",
+                    "publishedAt": "2026-12-02T22:11:12Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOAAsO6M6-0GCP",
+              "path": "src/bootstrap/src/core/builder/cargo.rs",
+              "line": 1184,
+              "isOutdated": true,
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHKMGyA",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4775413448",
+                    "author": {
+                      "__typename": "User",
+                      "login": "weihanglo"
+                    },
+                    "body": "Probaly instead of poking at std only, we should add something here?\n\n```suggestion\n            cargo.env(\"__CARGO_RUSTC_BOOTSTRAP_WS_REMAP\", ws_remap);\n            // trim-paths only adds remap rules for the unit's own package.\n            // Things like `core` inlined in the unit's rlib may not be covered by any rule,\n            // so we should just keep their virtual `/rustc/<x>` paths\n            // instead of translating back to local and leaking checkout path.\n            rustflags.arg(\"-Ztranslate-remapped-path-to-local-path=no\")\n            hostflags.arg(\"-Ztranslate-remapped-path-to-local-path=no\");\n```\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..223cda28ec16a4253c36dfc914a56880bc941a8d)*",
+                    "createdAt": "2026-12-02T20:16:15Z",
+                    "publishedAt": "2026-12-02T20:16:19Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHKZpTg",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4775635278",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "`__CARGO_RUSTC_BOOTSTRAP_WS_REMAP` is already being set above.\r\n\r\nIt's value is `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP=/rustc/1.102.0`",
+                    "createdAt": "2026-12-02T20:33:38Z",
+                    "publishedAt": "2026-12-02T20:33:38Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHKdc2A",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4775697624",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "I've put: `eprintln!(\"__CARGO_RUSTC_BOOTSTRAP_WS_REMAP: {:?}\", std::env::var(\"__CARGO_RUSTC_BOOTSTRAP_WS_REMAP\"));` in `rustc` and I can also verify that the remapping we ask is `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP: Ok(\"/rustc/1.102.0\")`.",
+                    "createdAt": "2026-12-02T20:38:30Z",
+                    "publishedAt": "2026-12-02T20:38:30Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHKmwBg",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4775849990",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "Regarding using `-Ztranslate-remapped-path-to-local-path=no`, I don't think it's really a solution, it's a supposed to be a debugging flag for rustc own test suite, it's should be required to build std.",
+                    "createdAt": "2026-12-02T20:49:58Z",
+                    "publishedAt": "2026-12-02T20:49:58Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHK10Wg",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4776096858",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "It's the sysroot remapping that kick in: https://github.com/rust-lang/cargo/blob/bc60185f3df06de1974a5f906df77e684ceb2e7c/src/compiler/trim_paths.rs#L141-L159\r\n\r\nThat explains why `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP` is not being used.",
+                    "createdAt": "2026-12-02T21:10:15Z",
+                    "publishedAt": "2026-12-02T21:10:16Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOAAsO6M6-22MS",
+              "path": "src/bootstrap/src/core/session.rs",
+              "line": 977,
+              "isOutdated": false,
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHLWHog",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4776626082",
+                    "author": {
+                      "__typename": "User",
+                      "login": "Urgau"
+                    },
+                    "body": "Could add an explanation for why we use \"unknown\" or maybe just a link to https://github.com/rust-lang/rust/pull/166923#issuecomment-7359431343.\n\nThe value is tricky, better be document this stuff.\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..0675b0ae921489f0a6597cc88e2c4525063c56a4)*",
+                    "createdAt": "2026-12-02T21:54:30Z",
+                    "publishedAt": "2026-12-02T21:54:29Z"
+                  },
+                  {
+                    "id": "PRRC_kwDOAAsO6M8AAAABHLfz1g",
+                    "url": "https://github.com/rust-lang/rust/pull/166923#discussion_r4776784854",
+                    "author": {
+                      "__typename": "User",
+                      "login": "paradoxicalguy"
+                    },
+                    "body": "DONE :)",
+                    "createdAt": "2026-12-02T22:08:36Z",
+                    "publishedAt": "2026-12-02T22:08:36Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "Calculate job matrix",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Run zizmor",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-aarch64-gnu-llvm-22-1",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-aarch64-gnu-llvm-22-2",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-pr-check-1",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-pr-check-2",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-tidy",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-gcc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-gcc-core-tests",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-llvm-22",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-miri",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-next-trait-solver-polonius",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "PR - test-x86_64-gnu-tools",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "publish toolstate",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

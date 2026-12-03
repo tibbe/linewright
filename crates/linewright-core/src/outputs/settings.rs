@@ -132,9 +132,7 @@ impl Settings {
 }
 
 /// The stage `stage`'s `can`, `value`, with the problem of each place that
-/// does not fit. An output that has problems is left out. An output that
-/// Linewright does not make yet is no output, where its settings have no
-/// problem of their own.
+/// does not fit. An output that has problems is left out.
 pub fn can(stage: &str, value: Value) -> (Can, Vec<String>) {
     let mut problems = Vec::new();
     let Value::Mapping(outputs) = value else {
@@ -167,11 +165,6 @@ pub fn can(stage: &str, value: Value) -> (Can, Vec<String>) {
             problems.push(format!(
                 "the stage `{stage}` can ask for `merge_pull_request` without \
                  `allowed-base-branches`"
-            ));
-        }
-        if problems.len() == before && !output.is_made() {
-            problems.push(format!(
-                "the stage `{stage}` can ask for `{output}`, which is not an output"
             ));
         }
         if problems.len() == before {

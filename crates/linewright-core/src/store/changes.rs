@@ -175,6 +175,29 @@ pub struct StorePull {
     pub merge_state: MergeState,
     /// The checks on its head.
     pub checks: Vec<Check>,
+    /// The approvals of its latest hundred reviews, oldest first.
+    pub approvals: Vec<Approval>,
+    /// Its review threads, resolved or not: the first hundred, each with
+    /// its first hundred comments.
+    pub review_threads: Vec<ThreadIds>,
+}
+
+/// A review that approved a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Approval {
+    pub by: Login,
+    /// The commit that it approved.
+    pub commit: String,
+}
+
+/// A review thread, by its ID and those of its comments, as a session is
+/// given them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadIds {
+    pub id: String,
+    pub resolved: bool,
+    /// Oldest first.
+    pub comments: Vec<String>,
 }
 
 impl StorePull {

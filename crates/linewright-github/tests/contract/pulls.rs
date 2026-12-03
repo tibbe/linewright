@@ -1,11 +1,19 @@
-//! Pull requests, as Linewright opens, readies and closes them and reads
-//! them back.
+//! Pull requests, as Linewright opens, readies, edits, reviews and closes
+//! them and reads them back.
+//!
+//! A review is asked of a team only in a repository of an organization, and
+//! a pull request is approved only by an account other than the one that
+//! opened it, so neither has a contract until the sandbox has them.
 
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{
     Assignment, Mergeability, Number, Pull, PullState, Rebaseability, Thread,
 };
-use linewright_core::store::{AnyItem, IssueRead, NewPull, PeoplesPullRead, PushMode};
+use linewright_core::store::changes::{ItemRead, StorePull, ThreadIds};
+use linewright_core::store::{
+    AnyItem, IssueRead, NewPull, NewReview, PeoplesPullRead, PostedReview, PushMode, ReviewComment,
+    ReviewEvent, Side,
+};
 
 use crate::check::{contracts, equal};
 use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
@@ -25,6 +33,10 @@ contracts![
     closing_a_pull_request_moves_when_it_was_last_updated,
     a_reply_in_a_thread_reads_back_as_linewrights_last_comment_in_it,
     a_resolved_thread_reads_back_resolved,
+    a_resolved_thread_is_read_among_the_threads_with_its_comments,
+    a_title_edited_reads_back,
+    a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each,
+    a_review_that_approves_linewrights_own_pull_request_is_refused,
     the_failures_of_the_checks_asked_for_hold_their_failed_steps_output,
     every_write_to_a_pull_request_moves_when_it_was_last_updated,
 ];
@@ -604,7 +616,7 @@ async fn every_write_to_a_pull_request_moves_when_it_was_last_updated(
     store.reply_in_thread(pr, &thread, "Because.").await?;
     written("a reply").await;
     store
-        .request_review(pr, std::slice::from_ref(&owner))
+        .request_review(pr, std::slice::from_ref(&owner), &[])
         .await?;
     written("a review request").await;
     sandbox
@@ -632,4 +644,170 @@ async fn every_write_to_a_pull_request_moves_when_it_was_last_updated(
     }
     ensure!(unmoved.is_empty(), "{}", unmoved.join("; "));
     Ok(())
+}
+
+/// #`pr` as [`Store::item`] reads it.
+///
+/// [`Store::item`]: linewright_core::store::Store::item
+async fn read(sandbox: &Sandbox, pr: Number) -> Result<StorePull> {
+    match sandbox.store().item(pr).await? {
+        Some(ItemRead::Pull(pull)) => Ok(*pull),
+        other => bail!("{pr} is read as {other:?}"),
+    }
+}
+
+async fn a_resolved_thread_is_read_among_the_threads_with_its_comments(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let what = "resolved-thread-read";
+    let Opened { pr, .. } = opened(&sandbox, what).await?;
+    let path = added(&sandbox, what);
+    let id = sandbox.start_thread(pr, &path, "Is this needed?").await?;
+    let comment = match &read(&sandbox, pr).await?.json.threads[..] {
+        [thread] => thread
+            .comments
+            .iter()
+            .next()
+            .context("a thread has a comment")?
+            .id
+            .clone(),
+        threads => bail!("the threads are {threads:?}"),
+    };
+
+    sandbox.store().resolve_thread(pr, &id).await?;
+
+    sandbox
+        .eventually(async || {
+            let pull = read(&sandbox, pr).await?;
+            equal("the open threads", &pull.json.threads.len(), &0)?;
+            equal(
+                "the threads",
+                &pull.review_threads,
+                &vec![ThreadIds {
+                    id: id.clone(),
+                    resolved: true,
+                    comments: vec![comment.clone()],
+                }],
+            )
+        })
+        .await
+}
+
+async fn a_title_edited_reads_back(sandbox: Sandbox) -> Result<()> {
+    let Opened { pr, .. } = opened(&sandbox, "edit-title").await?;
+    let title = sandbox.unique("edited");
+
+    sandbox.store().edit_title(pr, &title).await?;
+
+    sandbox
+        .eventually(async || equal("the title", &sandbox.store().pull(pr).await?.title, &title))
+        .await
+}
+
+async fn a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let what = "submit-review";
+    let Opened { pr, .. } = opened(&sandbox, what).await?;
+    let path = added(&sandbox, what);
+    let body = sandbox.unique("a review");
+    let review = NewReview {
+        event: ReviewEvent::Comment,
+        body: body.clone(),
+        comments: vec![ReviewComment {
+            path: path.clone(),
+            line: 1,
+            start_line: None,
+            side: Side::Right,
+            body: "Line one.".into(),
+        }],
+    };
+
+    // GitHub refuses a line comment on a line the pull request's diff
+    // lacks, as it may until it has worked out the diff of a pull request
+    // just opened
+    // (<https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request>).
+    sandbox
+        .eventually(async || sandbox.store().submit_review(pr, &review).await)
+        .await?;
+
+    sandbox
+        .eventually(async || {
+            equal(
+                "Linewright's reviews",
+                &sandbox
+                    .store()
+                    .linewright_reviews(pr, before_any_review())
+                    .await?,
+                &vec![PostedReview {
+                    body: body.clone(),
+                    comments: vec!["Line one.".into()],
+                }],
+            )?;
+            let pull = read(&sandbox, pr).await?;
+            let thread = match &pull.json.threads[..] {
+                [thread] => thread,
+                threads => bail!("the threads are {threads:?}"),
+            };
+            equal("the thread's path", thread.path.as_str(), path.as_str())?;
+            equal(
+                "the comment",
+                thread
+                    .comments
+                    .iter()
+                    .next()
+                    .context("a thread has a comment")?
+                    .body
+                    .as_str(),
+                "Line one.",
+            )?;
+            equal(
+                "the threads",
+                &pull.review_threads,
+                &vec![ThreadIds {
+                    id: thread.id.clone(),
+                    resolved: false,
+                    comments: vec![
+                        thread
+                            .comments
+                            .iter()
+                            .next()
+                            .context("a thread has a comment")?
+                            .id
+                            .clone(),
+                    ],
+                }],
+            )
+        })
+        .await
+}
+
+async fn a_review_that_approves_linewrights_own_pull_request_is_refused(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let Opened { pr, .. } = opened(&sandbox, "approve-own").await?;
+
+    let approved = sandbox
+        .store()
+        .submit_review(
+            pr,
+            &NewReview {
+                event: ReviewEvent::Approve,
+                body: String::new(),
+                comments: vec![],
+            },
+        )
+        .await;
+
+    ensure!(approved.is_err(), "the approval was posted");
+    equal(
+        "the approvals",
+        &read(&sandbox, pr).await?.approvals,
+        &vec![],
+    )
+}
+
+/// A time before any review of a pull request that a contract opened.
+fn before_any_review() -> linewright_core::domain::Timestamp {
+    chrono::DateTime::UNIX_EPOCH
 }

@@ -20,7 +20,9 @@ use linewright_core::store::operations::{
     CloseAs, Doubt, FileIssue, IssueUpdate, Label, Missing, OpenPull, RunFacts, Write, WriteError,
     Written, execute,
 };
-use linewright_core::store::{HideReason, Resource, StatusCategory, Store};
+use linewright_core::store::{
+    HideReason, NewReview, Resource, ReviewComment, ReviewEvent, Side, StatusCategory, Store,
+};
 use linewright_core::testing::{FakeClock, LINEWRIGHT, REPO, secrets_of};
 
 const BRANCH: &str = "linewright/7-fix-login";
@@ -847,6 +849,63 @@ async fn the_pull_requests_body_is_put_in_place_of_its_description() {
 }
 
 #[test_log::test(tokio::test)]
+async fn the_runs_clone_goes_on_from_its_branch_brought_up_to_date_unless_it_holds_commits_of_its_own()
+ {
+    for own_commit in [false, true] {
+        let repo = Repository::new().await;
+        let pull = repo.draft(BRANCH).await;
+        let (clone, taken) = repo.clone(BRANCH).await;
+        if own_commit {
+            git::git(&clone, &["commit", "--allow-empty", "-q", "-m", "Work"])
+                .await
+                .unwrap();
+        }
+        let before = git::head(&clone).await.unwrap();
+        repo.store
+            .commit(
+                "maintainer",
+                "main",
+                &[("CHANGELOG.md", "1.0\n")],
+                "Release",
+            )
+            .await
+            .unwrap();
+        let run = RunFacts {
+            clone: Some(clone.clone()),
+            taken: Some(taken),
+            ..on_pull(pull)
+        };
+
+        let written = repo
+            .execute(
+                &Write::UpdateBranch {
+                    pull,
+                    method: UpdateMethod::Merge,
+                },
+                &run,
+                Doubt::Fresh,
+            )
+            .await
+            .unwrap();
+
+        let updated = repo.store.heads(&[BRANCH.into()]).await.unwrap()[BRANCH].clone();
+        let head = git::head(&clone).await.unwrap();
+        if own_commit {
+            assert_eq!(written, Written::Done);
+            assert_eq!(head, before, "the clone keeps its own commit");
+        } else {
+            assert_eq!(
+                written,
+                Written::Pushed {
+                    head: updated.clone()
+                }
+            );
+            assert_eq!(head, updated);
+        }
+    }
+}
+
+#[test_log::test(tokio::test)]
 async fn the_store_brings_the_branch_up_to_date_and_one_up_to_date_is_already_so() {
     for method in [UpdateMethod::Rebase, UpdateMethod::Merge] {
         let repo = Repository::new().await;
@@ -930,9 +989,11 @@ async fn the_pull_request_merges_by_the_merge_method_and_a_merged_one_is_already
     let repo = Repository::new().await;
     let pull = repo.draft(BRANCH).await;
     repo.store.mark_ready(pull).await.unwrap();
+    let head = repo.store.pull_read(pull).await.head_sha;
     let write = Write::Merge {
         pull,
         method: MergeMethod::Squash,
+        head,
     };
 
     for _ in 0..2 {
@@ -960,6 +1021,61 @@ async fn the_pull_request_merges_by_the_merge_method_and_a_merged_one_is_already
 }
 
 #[test_log::test(tokio::test)]
+async fn the_pull_requests_title_is_put_in_place_of_its_title() {
+    let repo = Repository::new().await;
+    let pull = repo.draft(BRANCH).await;
+
+    repo.execute(
+        &Write::EditTitle {
+            pull,
+            title: "Fix the login form".into(),
+        },
+        &on_pull(pull),
+        Doubt::Fresh,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(repo.store.pull_read(pull).await.title, "Fix the login form");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_review_is_posted_once_with_its_comments_also_in_doubt() {
+    let repo = Repository::new().await;
+    let pull = repo.draft(BRANCH).await;
+    let write = Write::Review {
+        pull,
+        review: NewReview {
+            event: ReviewEvent::Comment,
+            body: "Two points.".into(),
+            comments: vec![ReviewComment {
+                path: "login.rs".into(),
+                line: 1,
+                start_line: None,
+                side: Side::Right,
+                body: "Why fixed?".into(),
+            }],
+        },
+    };
+
+    repo.twice_in_doubt(&write, &on_pull(pull)).await;
+
+    let read = repo.store.pull_read(pull).await;
+    let reviews: Vec<(&str, ReviewState)> = read
+        .reviews
+        .iter()
+        .map(|review| (review.body.as_str(), review.state))
+        .collect();
+    assert_eq!(reviews, [("Two points.", ReviewState::Commented)]);
+    let threads: Vec<(&str, &str)> = read
+        .threads
+        .iter()
+        .map(|thread| (thread.path.as_str(), thread.comments[0].body.as_str()))
+        .collect();
+    assert_eq!(threads, [("login.rs", "Why fixed?")]);
+}
+
+#[test_log::test(tokio::test)]
 async fn the_pull_request_closes_and_a_closed_one_is_already_so() {
     let repo = Repository::new().await;
     let pull = repo.draft(BRANCH).await;
@@ -977,7 +1093,7 @@ async fn the_pull_request_closes_and_a_closed_one_is_already_so() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_reply_is_posted_once_also_in_doubt_and_resolves_its_thread() {
+async fn a_reply_is_posted_once_also_in_doubt_and_its_thread_resolved() {
     let repo = Repository::new().await;
     let pull = repo.draft(BRANCH).await;
     repo.store
@@ -988,16 +1104,28 @@ async fn a_reply_is_posted_once_also_in_doubt_and_resolves_its_thread() {
             "",
             &[("login.rs", "Rename this.")],
         )
+        .await
         .unwrap();
     let thread = repo.store.pull_read(pull).await.threads[0].id.clone();
     let write = Write::Reply {
         pull,
         thread: thread.clone(),
         body: "Renamed.".into(),
-        resolve: true,
     };
 
     repo.twice_in_doubt(&write, &on_pull(pull)).await;
+    for _ in 0..2 {
+        repo.execute(
+            &Write::Resolve {
+                pull,
+                thread: thread.clone(),
+            },
+            &on_pull(pull),
+            Doubt::Fresh,
+        )
+        .await
+        .unwrap();
+    }
 
     let read = repo.store.pull_read(pull).await;
     let bodies: Vec<&str> = read.threads[0]
@@ -1010,12 +1138,13 @@ async fn a_reply_is_posted_once_also_in_doubt_and_resolves_its_thread() {
 }
 
 #[test_log::test(tokio::test)]
-async fn review_is_requested_again_from_those_whose_feedback_the_run_was_given() {
+async fn a_review_is_requested_of_people_and_teams_once() {
     let repo = Repository::new().await;
     let pull = repo.draft(BRANCH).await;
     let write = Write::RequestReview {
         pull,
         reviewers: vec![Login::new("alice"), Login::new("bob")],
+        teams: vec!["core".into()],
     };
 
     for _ in 0..2 {
@@ -1028,6 +1157,7 @@ async fn review_is_requested_again_from_those_whose_feedback_the_run_was_given()
         repo.store.requested_reviewers(pull),
         [Login::new("alice"), Login::new("bob")]
     );
+    assert_eq!(repo.store.requested_teams(pull), ["core"]);
 }
 
 #[test_log::test(tokio::test)]

@@ -422,6 +422,7 @@ async fn a_review_that_asks_for_changes_on_a_waiting_runs_pull_request_cancels_i
             "Rename it.",
             &[],
         )
+        .await
         .unwrap();
     world.poll().await;
 
@@ -765,6 +766,7 @@ async fn a_review_whose_entry_cancels_cancels_the_working_run_and_starts_its_own
             "Rename it.",
             &[],
         )
+        .await
         .unwrap();
     world.factory.cycle().await.unwrap();
 

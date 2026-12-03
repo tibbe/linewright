@@ -786,6 +786,8 @@ mod tests {
                 name: "ci".into(),
                 state: CheckState::Passed,
             }],
+            approvals: vec![],
+            review_threads: vec![],
         }
     }
 

@@ -124,6 +124,8 @@ stages:
     result: results/rework.schema.json
     can:
       push_to_pull_request_branch: {}
+      reply_to_pull_request_review_comment: { max: 20 }
+      resolve_pull_request_review_thread: { max: 20 }
       add_comment: {}
       add_labels: { allowed: [ready-for-human], create-if-missing: true }
     next:

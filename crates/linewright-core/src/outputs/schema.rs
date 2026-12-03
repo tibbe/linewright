@@ -137,6 +137,14 @@ fn shape(settings: &Settings) -> Value {
         }
         OutputName::SubmitPullRequestReview => {
             limit(properties, "event", settings, SettingName::AllowedEvents);
+            if settings.has(SettingName::AllowedEvents)
+                && !settings
+                    .texts(SettingName::AllowedEvents)
+                    .iter()
+                    .any(|event| event == "COMMENT")
+            {
+                require(object, "event");
+            }
         }
         OutputName::AddReviewer => {
             for (key, setting) in [

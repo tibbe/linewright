@@ -533,6 +533,74 @@ pub struct IssueDetails {
     pub hidden: Vec<(String, HideReason)>,
 }
 
+/// What a review of a pull request concludes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReviewEvent {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+/// A side of a pull request's diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Side {
+    /// The base's.
+    Left,
+    /// The head's.
+    Right,
+}
+
+impl Side {
+    /// The side named `name`, as a setting gives it, such as `LEFT`.
+    pub fn from_name(name: &str) -> Option<Side> {
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+}
+
+/// A comment of a review on lines of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub path: String,
+    /// The line, or the last line of several.
+    pub line: u32,
+    /// The first line, for a comment on several.
+    #[serde(default)]
+    pub start_line: Option<u32>,
+    pub side: Side,
+    pub body: String,
+}
+
+/// A review to post on a pull request, with its comments.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewReview {
+    pub event: ReviewEvent,
+    /// Empty where it has no text of its own.
+    pub body: String,
+    pub comments: Vec<ReviewComment>,
+}
+
+/// A review that Linewright posted, as the store lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostedReview {
+    /// Empty where it has no text of its own.
+    pub body: String,
+    /// The texts of its comments, in order.
+    pub comments: Vec<String>,
+}
+
+impl PostedReview {
+    /// Whether it is `review`, posted as it is.
+    pub fn is(&self, review: &NewReview) -> bool {
+        self.body == review.body
+            && self
+                .comments
+                .iter()
+                .eq(review.comments.iter().map(|comment| &comment.body))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewPull {
     pub head: String,
@@ -544,9 +612,8 @@ pub struct NewPull {
 ///
 /// Each method but `clone_repo`, `push`, `attach` and `merge` makes each of
 /// its requests once more when it fails as a retry could end differently,
-/// such as an answer lost to a closed connection (runs.md, Ending,
-/// **Retries**). `create_issue`, `comment`, `open_pull`, `reply_in_thread`,
-/// `add_sub_issue` and `add_blocked_by` make what they make at most once,
+/// such as an answer lost to a closed connection. `create_issue`, `comment`, `open_pull`, `reply_in_thread`,
+/// `submit_review`, `add_sub_issue` and `add_blocked_by` make what they make at most once,
 /// even when an answer is lost: what the lost answer's request made stands in
 /// for the retry.
 #[async_trait]
@@ -670,6 +737,8 @@ pub trait Store: Send + Sync {
     async fn edit_comment(&self, id: &str, body: &str) -> Result<()>;
     async fn create_issue(&self, issue: NewIssue) -> Result<Number>;
     async fn edit_body(&self, number: Number, body: &str) -> Result<()>;
+    /// Puts `title` in place of the pull request's title.
+    async fn edit_title(&self, pr: Number, title: &str) -> Result<()>;
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()>;
     /// Gives the issue the type `issue_type`, one of the repository's, or
     /// no type where it is `None`.
@@ -725,11 +794,22 @@ pub trait Store: Send + Sync {
     async fn mark_ready(&self, pr: Number) -> Result<()>;
     /// Closes the pull request unmerged.
     async fn close_pull(&self, pr: Number) -> Result<()>;
-    /// Requests a review of the pull request from `reviewers`, and succeeds
-    /// without requesting any when GitHub refuses the request, as it does for
-    /// a reviewer who is not a collaborator.
-    async fn request_review(&self, pr: Number, reviewers: &[Login]) -> Result<()>;
-    /// Merges the pull request into the default branch with `method`, as
+    /// Requests a review of the pull request from `reviewers` and the teams
+    /// of the slugs `teams`, and succeeds without requesting any when GitHub
+    /// refuses the request, as it does for a reviewer who is not a
+    /// collaborator.
+    async fn request_review(&self, pr: Number, reviewers: &[Login], teams: &[String])
+    -> Result<()>;
+    /// Posts `review` on the pull request, as Linewright, on its head. Fails
+    /// where the store refuses it, as it refuses a review that approves or
+    /// asks for changes to a pull request of Linewright's, one without text
+    /// or comments that does not approve, or a comment on a file that the
+    /// pull request does not change.
+    async fn submit_review(&self, pr: Number, review: &NewReview) -> Result<()>;
+    /// The reviews that Linewright posted on the pull request at or after
+    /// `since`, of its latest hundred, oldest first.
+    async fn linewright_reviews(&self, pr: Number, since: Timestamp) -> Result<Vec<PostedReview>>;
+    /// Merges the pull request into its base branch with `method`, as
     /// Linewright, if its head is still the commit `head`.
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()>;
     async fn reply_in_thread(&self, pr: Number, thread: &str, body: &str) -> Result<()>;

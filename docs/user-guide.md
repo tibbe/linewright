@@ -246,9 +246,4 @@ on:
 A time of a schedule that passed while Linewright was not running starts one
 run when it runs again. See [Pipeline](specs/pipeline.md) and
 [Store](specs/store.md) for every event, filter key, output and wait a
-pipeline can use. Linewright makes these outputs so far: `create_issue`,
-`update_issue`, `close_issue`, `link_sub_issue`, `add_comment`,
-`hide_comment`, `add_labels`, `remove_labels`, `assign_milestone`,
-`assign_to_user`, `unassign_from_user`, `set_issue_type`, `set_issue_status`,
-`set_issue_field`, `create_pull_request`, `push_to_pull_request_branch` and
-`mark_pull_request_as_ready_for_review`.
+pipeline can use.

@@ -470,13 +470,17 @@ impl Sandbox {
     /// the thread's id as #`pr`'s threads list it.
     pub async fn start_thread(&self, pr: Number, path: &str, body: &str) -> Result<String> {
         match &self.side {
-            Side::Local(local) => local.review_as(
-                LOCAL_LINEWRIGHT,
-                pr,
-                ReviewState::Commented,
-                THREAD_REVIEW,
-                &[(path, body)],
-            )?,
+            Side::Local(local) => {
+                local
+                    .review_as(
+                        LOCAL_LINEWRIGHT,
+                        pr,
+                        ReviewState::Commented,
+                        THREAD_REVIEW,
+                        &[(path, body)],
+                    )
+                    .await?;
+            }
             // GitHub refuses a line comment on a line the pull request's
             // diff lacks, as it may until it has worked out the diff of a
             // pull request just opened, and asks a `COMMENT` review for a

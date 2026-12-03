@@ -594,7 +594,7 @@ async fn a_merged_pull_request_is_read_with_who_a_review_is_requested_of(
     let reviewer = sandbox.reviewer();
     sandbox
         .store()
-        .request_review(pr, std::slice::from_ref(&reviewer))
+        .request_review(pr, std::slice::from_ref(&reviewer), &[])
         .await?;
     let method = sandbox.merge_method().await?;
 

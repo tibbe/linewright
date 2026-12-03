@@ -35,6 +35,7 @@ mod phrase;
 mod pipeline_runs;
 mod pipeline_waits;
 mod polling;
+mod pull_outputs;
 mod redaction;
 mod repository_files;
 mod runs;

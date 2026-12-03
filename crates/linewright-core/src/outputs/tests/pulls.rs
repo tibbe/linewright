@@ -1,0 +1,752 @@
+//! The outputs on pull requests.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+use super::{can_of, planned_where, repo, run_on_issue, sent_back};
+use crate::domain::{Check, CheckState, Login, MergeMethod, Number};
+use crate::outputs::*;
+use crate::store::changes::{Approval, ThreadIds};
+use crate::store::json::{PullState, ReviewState};
+use crate::store::operations::{Reason, RunFacts, Write};
+use crate::store::{NewReview, ReviewComment, ReviewEvent, Side};
+
+/// A run on the issue #7 with the pull request #8.
+fn run_with_pull() -> RunFacts {
+    RunFacts {
+        pull: Some(Number(8)),
+        ..run_on_issue()
+    }
+}
+
+/// The pull request #8 from `linewright/7-fix` into `main`, open and ready
+/// to merge.
+fn mergeable() -> PullShown {
+    PullShown {
+        state: PullState::Open,
+        draft: false,
+        base: "main".into(),
+        head: "linewright/7-fix".into(),
+        head_commit: "c0ffee".into(),
+        conflicting: Some(false),
+        reviews: vec![],
+        approvals: vec![],
+        checks: vec![],
+        threads: vec![],
+    }
+}
+
+fn showing(pull: PullShown) -> Shown {
+    Shown {
+        pulls: BTreeMap::from([(Number(8), pull)]),
+        ..Shown::default()
+    }
+}
+
+/// What a `merge_pull_request` from `can`, giving `merge`, comes to where
+/// the store shows #8 as `pull`.
+fn merging(can: &str, merge: &Value, pull: PullShown) -> Result<Planned, OutputError> {
+    let mut output = merge.clone();
+    output["type"] = json!("merge_pull_request");
+    planned_where(
+        can,
+        &json!([output]),
+        &run_with_pull(),
+        &Made::default(),
+        &showing(pull),
+    )
+}
+
+const MERGE: &str = "merge_pull_request: { allowed-base-branches: [main] }\n";
+
+#[test_log::test]
+fn a_merge_is_of_the_head_that_was_checked_by_the_method_given_or_merge() {
+    assert_eq!(
+        merging(MERGE, &json!({}), mergeable()),
+        Ok(Planned::Writes(vec![Write::Merge {
+            pull: Number(8),
+            method: MergeMethod::Merge,
+            head: "c0ffee".into(),
+        }]))
+    );
+    assert_eq!(
+        merging(MERGE, &json!({ "merge_method": "squash" }), mergeable()),
+        Ok(Planned::Writes(vec![Write::Merge {
+            pull: Number(8),
+            method: MergeMethod::Squash,
+            head: "c0ffee".into(),
+        }]))
+    );
+}
+
+#[test_log::test]
+fn a_merge_by_a_method_that_the_repository_does_not_allow_fails() {
+    let planned = merging(MERGE, &json!({ "merge_method": "rebase" }), mergeable());
+
+    assert_eq!(
+        planned,
+        Err(OutputError::Refused {
+            reason: "the repository does not allow the merge method `rebase`".into()
+        })
+    );
+}
+
+#[test_log::test]
+fn a_merged_pull_request_is_done_and_a_closed_one_fails() {
+    assert_eq!(
+        merging(
+            MERGE,
+            &json!({}),
+            PullShown {
+                state: PullState::Merged,
+                ..mergeable()
+            }
+        ),
+        Ok(Planned::Writes(vec![]))
+    );
+    assert_eq!(
+        merging(
+            MERGE,
+            &json!({}),
+            PullShown {
+                state: PullState::Closed,
+                ..mergeable()
+            }
+        ),
+        Err(OutputError::Refused {
+            reason: "#8 is closed without a merge".into()
+        })
+    );
+}
+
+#[test_log::test]
+fn each_condition_of_the_merge_skips_it_and_says_why() {
+    let skipped = |can: &str, pull: PullShown| match merging(can, &json!({}), pull) {
+        Ok(Planned::Skip(why)) => why,
+        other => panic!("not skipped: {other:?}"),
+    };
+    let approved = |by: &str, commit: &str| Approval {
+        by: Login::new(by),
+        commit: commit.into(),
+    };
+
+    assert_eq!(
+        skipped(
+            MERGE,
+            PullShown {
+                draft: true,
+                ..mergeable()
+            }
+        ),
+        "#8 is a draft"
+    );
+    assert_eq!(
+        skipped(
+            MERGE,
+            PullShown {
+                conflicting: Some(true),
+                ..mergeable()
+            }
+        ),
+        "#8 conflicts with its base branch"
+    );
+    assert_eq!(
+        skipped(
+            MERGE,
+            PullShown {
+                reviews: vec![
+                    (Login::new("alice"), ReviewState::Approved),
+                    (Login::new("bob"), ReviewState::ChangesRequested),
+                    (Login::new("bob"), ReviewState::Commented),
+                ],
+                ..mergeable()
+            }
+        ),
+        "a review of `bob` asks for changes to #8"
+    );
+    assert_eq!(
+        skipped(
+            MERGE,
+            PullShown {
+                threads: vec![ThreadIds {
+                    id: "T1".into(),
+                    resolved: false,
+                    comments: vec!["C1".into()],
+                }],
+                ..mergeable()
+            }
+        ),
+        "#8 has a review thread that is not resolved"
+    );
+    assert_eq!(
+        skipped(
+            "merge_pull_request: { allowed-base-branches: [\"release/*\"] }\n",
+            mergeable()
+        ),
+        "`allowed-base-branches` does not allow the base branch `main` of #8"
+    );
+    assert_eq!(
+        skipped(
+            "merge_pull_request: { allowed-base-branches: [main], allowed-branches: [\"dependabot/*\"] }\n",
+            mergeable()
+        ),
+        "`allowed-branches` does not allow the branch `linewright/7-fix` of #8"
+    );
+    assert_eq!(
+        skipped(
+            "merge_pull_request: { allowed-base-branches: [main], required-checks: [build, test] }\n",
+            PullShown {
+                checks: vec![
+                    Check {
+                        name: "build".into(),
+                        state: CheckState::Passed,
+                    },
+                    Check {
+                        name: "test".into(),
+                        state: CheckState::Failed,
+                    },
+                ],
+                ..mergeable()
+            }
+        ),
+        "the check `test` has not succeeded on the head of #8"
+    );
+    assert_eq!(
+        skipped(
+            "merge_pull_request: { allowed-base-branches: [main], required-approvers: [carol, dan] }\n",
+            PullShown {
+                approvals: vec![approved("carol", "0ld"), approved("erin", "c0ffee")],
+                ..mergeable()
+            }
+        ),
+        "none of `carol`, `dan` has approved the head of #8"
+    );
+}
+
+#[test_log::test]
+fn a_merge_that_fits_every_condition_is_made() {
+    let pull = PullShown {
+        reviews: vec![
+            (Login::new("bob"), ReviewState::ChangesRequested),
+            (Login::new("bob"), ReviewState::Approved),
+        ],
+        threads: vec![ThreadIds {
+            id: "T1".into(),
+            resolved: true,
+            comments: vec!["C1".into()],
+        }],
+        checks: vec![Check {
+            name: "build".into(),
+            state: CheckState::Passed,
+        }],
+        approvals: vec![Approval {
+            by: Login::new("Dan"),
+            commit: "c0ffee".into(),
+        }],
+        ..mergeable()
+    };
+
+    let planned = merging(
+        "merge_pull_request: { allowed-base-branches: [\"ma*\"], allowed-branches: [\"linewright/*\"], \
+         required-checks: [build], required-approvers: [carol, dan] }\n",
+        &json!({}),
+        pull,
+    );
+
+    assert_eq!(
+        planned,
+        Ok(Planned::Writes(vec![Write::Merge {
+            pull: Number(8),
+            method: MergeMethod::Merge,
+            head: "c0ffee".into(),
+        }]))
+    );
+}
+
+/// The writes of the last output of `outputs`, from `can`, on the run's
+/// pull request #8, whose body is `Old.`.
+fn writes(can: &str, outputs: &Value) -> Vec<Write> {
+    match planned_where(
+        can,
+        outputs,
+        &run_with_pull(),
+        &Made::default(),
+        &Shown {
+            items: BTreeMap::from([(
+                Number(8),
+                ItemShown {
+                    labels: vec![],
+                    title: "Fix".into(),
+                    body: "Old.".into(),
+                    author: Login::new("linewright-bot"),
+                    open: true,
+                    comments: vec![],
+                },
+            )]),
+            ..showing(mergeable())
+        },
+    ) {
+        Ok(Planned::Writes(writes)) => writes,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test_log::test]
+fn an_update_brings_the_branch_up_to_date_first_then_changes_the_title_and_the_body() {
+    let update = |can: &str, update: Value| {
+        let mut output = update;
+        output["type"] = json!("update_pull_request");
+        writes(can, &json!([output]))
+    };
+    let edited = |body: &str| Write::EditBody {
+        pull: Number(8),
+        body: body.into(),
+    };
+    let up_to_date = Write::UpdateBranch {
+        pull: Number(8),
+        method: crate::domain::UpdateMethod::Merge,
+    };
+
+    assert_eq!(
+        update(
+            "update_pull_request: {}\n",
+            json!({ "title": "New", "body": "Now." })
+        ),
+        [
+            Write::EditTitle {
+                pull: Number(8),
+                title: "New".into(),
+            },
+            edited("Now."),
+        ],
+        "the body replaces the old one by default"
+    );
+    assert_eq!(
+        update(
+            "update_pull_request: { operation: append }\n",
+            json!({ "body": "Now.", "update_branch": true })
+        ),
+        [up_to_date.clone(), edited("Old.\n\nNow.")]
+    );
+    assert_eq!(
+        update(
+            "update_pull_request: { update-branch: true, title: false }\n",
+            json!({ "title": "New", "body": "Now.", "operation": "prepend" })
+        ),
+        [up_to_date, edited("Now.\n\nOld.")]
+    );
+}
+
+#[test_log::test]
+fn closing_a_pull_request_comments_its_body_or_the_settings_comment_then_closes_it() {
+    let close = json!([{ "type": "close_pull_request", "body": "Superseded." }]);
+    let comment = |body: &str| Write::Comment {
+        on: Number(8),
+        body: body.into(),
+    };
+    let closed = Write::ClosePull { pull: Number(8) };
+
+    assert_eq!(
+        writes("close_pull_request: {}\n", &close),
+        [comment("Superseded."), closed.clone()]
+    );
+    assert_eq!(
+        writes(
+            "close_pull_request: { allow-body: false, comment: \"Closed by the pipeline.\" }\n",
+            &close
+        ),
+        [comment("Closed by the pipeline."), closed.clone()]
+    );
+    assert_eq!(
+        writes("close_pull_request: { allow-body: false }\n", &close),
+        [closed]
+    );
+}
+
+#[test_log::test]
+fn reviewers_are_asked_by_login_and_team_and_max_counts_each() {
+    let add = json!([{ "type": "add_reviewer", "reviewers": ["@alice", "bob"],
+        "team_reviewers": ["core"] }]);
+
+    assert_eq!(
+        writes("add_reviewer: {}\n", &add),
+        [Write::RequestReview {
+            pull: Number(8),
+            reviewers: vec![Login::new("alice"), Login::new("bob")],
+            teams: vec!["core".into()],
+        }]
+    );
+    assert_eq!(
+        sent_back("add_reviewer: { max: 2 }\n", &add),
+        ["it asks for 3 `add_reviewer` outputs, and the stage may ask for at most 2"]
+    );
+}
+
+#[test_log::test]
+fn a_review_that_asks_for_changes_without_a_body_goes_back() {
+    let reasons = sent_back(
+        "submit_pull_request_review: {}\n",
+        &json!([{ "type": "submit_pull_request_review", "event": "REQUEST_CHANGES" }]),
+    );
+
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0].contains("a review that asks for changes needs a `body`"),
+        "{reasons:?}"
+    );
+}
+
+/// The comment on line 3 of `src/a.rs`, on `side`, saying `body`.
+fn on_line_3(body: &str, side: Side) -> ReviewComment {
+    ReviewComment {
+        path: "src/a.rs".into(),
+        line: 3,
+        start_line: None,
+        side,
+        body: body.into(),
+    }
+}
+
+#[test_log::test]
+fn a_review_comment_is_held_on_the_side_given_or_its_settings() {
+    let held = |can: &str, comment: Value| {
+        let mut output = json!({ "type": "create_pull_request_review_comment",
+            "path": "src/a.rs", "line": "3", "body": "Why?" });
+        for (key, value) in comment.as_object().unwrap() {
+            output[key] = value.clone();
+        }
+        planned_where(
+            can,
+            &json!([output]),
+            &run_with_pull(),
+            &Made::default(),
+            &Shown::default(),
+        )
+    };
+
+    assert_eq!(
+        held("create_pull_request_review_comment: {}\n", json!({})),
+        Ok(Planned::Held {
+            pull: Number(8),
+            comment: on_line_3("Why?", Side::Right),
+        })
+    );
+    assert_eq!(
+        held(
+            "create_pull_request_review_comment: { side: LEFT }\n",
+            json!({})
+        ),
+        Ok(Planned::Held {
+            pull: Number(8),
+            comment: on_line_3("Why?", Side::Left),
+        })
+    );
+    assert_eq!(
+        held(
+            "create_pull_request_review_comment: { side: LEFT }\n",
+            json!({ "side": "RIGHT", "start_line": 1 })
+        ),
+        Ok(Planned::Held {
+            pull: Number(8),
+            comment: ReviewComment {
+                start_line: Some(1),
+                ..on_line_3("Why?", Side::Right)
+            },
+        })
+    );
+}
+
+const REVIEWS: &str =
+    "create_pull_request_review_comment: {}\nsubmit_pull_request_review: {}\nadd_comment: {}\n";
+
+fn comment(body: &str) -> Value {
+    json!({ "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+        "body": body })
+}
+
+#[test_log::test]
+fn the_review_comes_after_its_comments_wherever_it_is_in_the_list() {
+    let asked = super::asked(
+        REVIEWS,
+        &json!([
+            { "type": "submit_pull_request_review", "event": "APPROVE" },
+            { "type": "add_comment", "body": "Reviewed." },
+            comment("One."),
+            comment("Two."),
+        ]),
+    );
+
+    assert_eq!(asked.order(), [1, 2, 3, 0]);
+    assert!((0..4).all(|index| !asked.posts_review(index)));
+}
+
+#[test_log::test]
+fn comments_without_a_review_come_after_the_other_outputs_and_the_last_posts_them() {
+    let asked = super::asked(
+        REVIEWS,
+        &json!([
+            comment("One."),
+            comment("Two."),
+            { "type": "add_comment", "body": "Reviewed." },
+        ]),
+    );
+
+    assert_eq!(asked.order(), [2, 0, 1]);
+    assert_eq!(
+        (0..3)
+            .filter(|&index| asked.posts_review(index))
+            .collect::<Vec<_>>(),
+        [1]
+    );
+}
+
+#[test_log::test]
+fn held_comments_are_posted_with_the_review_or_else_as_a_comment_review() {
+    let mut made = Made::default();
+    assert_eq!(
+        made.hold(Number(8), on_line_3("One.", Side::Right), false),
+        []
+    );
+    let review = planned_where(
+        REVIEWS,
+        &json!([{ "type": "submit_pull_request_review", "event": "APPROVE", "body": "Good." }]),
+        &run_with_pull(),
+        &made,
+        &Shown::default(),
+    );
+    assert_eq!(
+        review,
+        Ok(Planned::Writes(vec![Write::Review {
+            pull: Number(8),
+            review: NewReview {
+                event: ReviewEvent::Approve,
+                body: "Good.".into(),
+                comments: vec![on_line_3("One.", Side::Right)],
+            },
+        }]))
+    );
+
+    let mut posting = Made::default();
+    posting.hold(Number(8), on_line_3("One.", Side::Right), false);
+    let posted = posting.hold(Number(8), on_line_3("Two.", Side::Right), true);
+
+    assert_eq!(
+        posted,
+        [Write::Review {
+            pull: Number(8),
+            review: NewReview {
+                event: ReviewEvent::Comment,
+                body: String::new(),
+                comments: vec![
+                    on_line_3("One.", Side::Right),
+                    on_line_3("Two.", Side::Right)
+                ],
+            },
+        }]
+    );
+    assert_eq!(posting.held, BTreeMap::new());
+}
+
+#[test_log::test]
+fn a_review_is_a_comment_by_default() {
+    let review = planned_where(
+        "submit_pull_request_review: {}\n",
+        &json!([{ "type": "submit_pull_request_review", "body": "Looks fine." }]),
+        &run_with_pull(),
+        &Made::default(),
+        &Shown::default(),
+    );
+
+    assert_eq!(
+        review,
+        Ok(Planned::Writes(vec![Write::Review {
+            pull: Number(8),
+            review: NewReview {
+                event: ReviewEvent::Comment,
+                body: "Looks fine.".into(),
+                comments: vec![],
+            },
+        }]))
+    );
+}
+
+#[test_log::test]
+fn a_review_must_give_its_event_where_allowed_events_lacks_comment() {
+    let shape = |can: &str| schema(&can_of(can)).unwrap()["items"]["oneOf"][0].clone();
+    let requires_event = |of: &Value| of["required"].as_array().unwrap().contains(&json!("event"));
+
+    let approving = shape("submit_pull_request_review: { allowed-events: [APPROVE] }\n");
+    let commenting = shape("submit_pull_request_review: { allowed-events: [COMMENT] }\n");
+
+    assert_eq!(approving["properties"]["event"]["enum"], json!(["APPROVE"]));
+    assert!(requires_event(&approving));
+    assert!(!requires_event(&commenting));
+}
+
+#[test_log::test]
+fn a_review_comment_whose_start_line_is_not_before_its_line_goes_back() {
+    let reasons = sent_back(
+        "create_pull_request_review_comment: {}\n",
+        &json!([{ "type": "create_pull_request_review_comment", "path": "src/a.rs",
+            "line": 3, "start_line": 3, "body": "Why?" }]),
+    );
+
+    assert_eq!(
+        reasons,
+        ["`outputs[0]`: its `start_line` 3 does not come before its `line` 3"]
+    );
+}
+
+#[test_log::test]
+fn a_review_comment_that_needs_its_own_review_goes_back() {
+    let reasons = sent_back(
+        REVIEWS,
+        &json!([
+            { "type": "submit_pull_request_review", "body": "B.", "output_id": "review" },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "depends-on": "review" }
+        ]),
+    );
+
+    assert_eq!(
+        reasons,
+        ["`outputs[1]`: a review comment needs the review that posts it, `outputs[0]`"]
+    );
+}
+
+#[test_log::test]
+fn a_held_comment_that_fails_fails_the_output_that_posts_it_and_a_resume_makes_both_again() {
+    let with_review = super::asked(
+        "create_pull_request_review_comment: { max: 2 }\nsubmit_pull_request_review: {}\nadd_comment: {}\n",
+        &json!([
+            { "type": "add_comment", "body": "A.", "output_id": "first" },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "depends-on": "first" },
+            { "type": "submit_pull_request_review", "body": "B." }
+        ]),
+    );
+    let without = super::asked(
+        "create_pull_request_review_comment: { max: 2 }\nadd_comment: {}\n",
+        &json!([comment("One."), comment("Two.")]),
+    );
+
+    assert_eq!(
+        with_review.unmet(2, &[false, false, false]),
+        Some(OutputError::CommentFailed)
+    );
+    assert_eq!(with_review.unmet(2, &[true, true, false]), None);
+    assert_eq!(with_review.with_dependents(&[1].into()), [1, 2].into());
+    assert_eq!(
+        without.unmet(1, &[false, false]),
+        Some(OutputError::CommentFailed)
+    );
+    assert_eq!(without.with_dependents(&[0].into()), [0, 1].into());
+}
+
+fn with_threads() -> PullShown {
+    PullShown {
+        threads: vec![
+            ThreadIds {
+                id: "T1".into(),
+                resolved: false,
+                comments: vec!["C1".into(), "C2".into()],
+            },
+            ThreadIds {
+                id: "T2".into(),
+                resolved: true,
+                comments: vec!["C3".into()],
+            },
+        ],
+        ..mergeable()
+    }
+}
+
+#[test_log::test]
+fn a_reply_is_posted_in_the_thread_of_its_comment_and_a_resolved_thread_is_already_so() {
+    let planned = |can: &str, output: Value| {
+        planned_where(
+            can,
+            &json!([output]),
+            &run_with_pull(),
+            &Made::default(),
+            &showing(with_threads()),
+        )
+    };
+
+    assert_eq!(
+        planned(
+            "reply_to_pull_request_review_comment: {}\n",
+            json!({ "type": "reply_to_pull_request_review_comment", "comment_id": "C2",
+                "body": "Done." })
+        ),
+        Ok(Planned::Writes(vec![Write::Reply {
+            pull: Number(8),
+            thread: "T1".into(),
+            body: "Done.".into(),
+        }]))
+    );
+    assert_eq!(
+        planned(
+            "resolve_pull_request_review_thread: {}\n",
+            json!({ "type": "resolve_pull_request_review_thread", "thread_id": "T1" })
+        ),
+        Ok(Planned::Writes(vec![Write::Resolve {
+            pull: Number(8),
+            thread: "T1".into(),
+        }]))
+    );
+    assert_eq!(
+        planned(
+            "resolve_pull_request_review_thread: {}\n",
+            json!({ "type": "resolve_pull_request_review_thread", "thread_id": "T2" })
+        ),
+        Ok(Planned::Writes(vec![]))
+    );
+}
+
+#[test_log::test]
+fn a_comment_or_a_thread_that_the_pull_request_lacks_goes_back_with_its_part() {
+    let can = can_of(
+        "reply_to_pull_request_review_comment: { max: 2 }\nresolve_pull_request_review_thread: { max: 2 }\n",
+    );
+    let asked = check(
+        &json!({ "outcome": "done", "outputs": [
+            { "type": "reply_to_pull_request_review_comment", "comment_id": "C3", "body": "A." },
+            { "type": "reply_to_pull_request_review_comment", "comment_id": 99, "body": "B." },
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T2" },
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T9" }
+        ] }),
+        &can,
+        &repo(),
+        &run_with_pull(),
+    )
+    .unwrap();
+
+    let pulls = referenced_pulls(&asked, &can, &run_with_pull());
+    let reasons: Vec<String> =
+        unknown_references(&asked, &can, &run_with_pull(), &showing(with_threads()))
+            .iter()
+            .map(Reason::to_string)
+            .collect();
+
+    assert_eq!(pulls, [Number(8)]);
+    assert_eq!(
+        reasons,
+        [
+            "no review comment of the pull request has the ID `99`",
+            "no thread of the pull request has the ID `T9`",
+        ]
+    );
+}
+
+#[test_log::test]
+fn the_outputs_on_pull_requests_are_outputs_a_stage_can_ask_for() {
+    let can = can_of(
+        "update_pull_request: {}\nclose_pull_request: {}\nmerge_pull_request: { allowed-base-branches: [main] }\n\
+         add_reviewer: {}\ncreate_pull_request_review_comment: {}\nsubmit_pull_request_review: {}\n\
+         reply_to_pull_request_review_comment: {}\nresolve_pull_request_review_thread: {}\n",
+    );
+
+    assert_eq!(can.iter().count(), 8);
+}

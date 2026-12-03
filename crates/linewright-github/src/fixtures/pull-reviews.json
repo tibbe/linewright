@@ -1,0 +1,202 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "nodes": [
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T17:45:25Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Is this because when we compile the std library we accidentally unremap it?\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..223cda28ec16a4253c36dfc914a56880bc941a8d)*"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T17:48:48Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "https://github.com/rust-lang/rust/blob/701bd4f5996f63654abb452e6c2886580d2c552e/compiler/rustc_metadata/src/rmeta/decoder.rs#L1809-L1813\n\nshould handle this, so I don't understand why this is necessary.\n\nAre we somehow missing a `--remap-path-prefix`?"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T18:40:25Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "> Are we somehow missing a `--remap-path-prefix`?\r\n\r\nThere is something real weird happening. I added `debug!` and apparently Cargo only sets partial remapping?\r\n\r\n```text\r\n DEBUG rustc_metadata::rmeta::decoder try_to_translate_virtual_to_real: `/rustc/1.102.0/library/rustc-std-workspace-core/lib.rs` -> `/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs` -> Real(RealFileName { local: Some(InnerRealFileName { name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\", working_directory: \"\", embeddable_name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\" }), maybe_remapped: InnerRealFileName { name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\", working_directory: \"\", embeddable_name: \"/home/gh-Urgau/rust/library/rustc-std-workspace-core/lib.rs\" }, scopes: RemapPathScopeComponents(0x0) })\r\n DEBUG rustc_metadata::rmeta::decoder path_mapping: FilePathMapping {\r\n       mapping: [\r\n           (\r\n               \"/home/gh-Urgau/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f\",\r\n               \"/cargo/registry/25cdd57fae9f0462\",\r\n           ),\r\n           (\r\n               \"/home/gh-Urgau/rust/build/aarch64-unknown-linux-gnu/stage1-std\",\r\n               \"/cargo/build-dir\",\r\n           ),\r\n           (\r\n               \"/home/gh-Urgau/rust/build/aarch64-unknown-linux-gnu/stage1/lib/rustlib/src/rust\",\r\n               \"/rustc/unknown\",\r\n           ),\r\n       ],\r\n       filename_remapping_scopes: RemapPathScopeComponents(\r\n           MACRO | DIAGNOSTICS | DEBUGINFO | COVERAGE | DOCUMENTATION,\r\n       ),\r\n   }\r\n```\r\n\r\n@weihanglo any idea what's going on here? I would expect to see a remapping for `/home/gh-Urgau/rust/library`."
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "weihanglo"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T20:16:19Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "I guess before #161049 every rustc invocation get the same remap rules through `RUSTC_DEBUGINFO_MAP`. After that rules becomes per-unit. So, for registry deps, we don't get any local remap through `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP`.\n\nAnd local build doesn't have git hash, so Cargo's remap is `/rustc/unknown` while bootstrap maps to `/rustc/1.102.0`. And due to mismatch I guess that triggerred the local translation, and and somehow the resolved location translation is a symlink so no remap rule is able to translate back to vritual prefix.\n\nThat was my guess though "
+                  },
+                  {
+                    "body": "Probaly instead of poking at std only, we should add something here?\n\n```suggestion\n            cargo.env(\"__CARGO_RUSTC_BOOTSTRAP_WS_REMAP\", ws_remap);\n            // trim-paths only adds remap rules for the unit's own package.\n            // Things like `core` inlined in the unit's rlib may not be covered by any rule,\n            // so we should just keep their virtual `/rustc/<x>` paths\n            // instead of translating back to local and leaking checkout path.\n            rustflags.arg(\"-Ztranslate-remapped-path-to-local-path=no\")\n            hostflags.arg(\"-Ztranslate-remapped-path-to-local-path=no\");\n```\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..223cda28ec16a4253c36dfc914a56880bc941a8d)*"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T20:33:38Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "`__CARGO_RUSTC_BOOTSTRAP_WS_REMAP` is already being set above.\r\n\r\nIt's value is `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP=/rustc/1.102.0`"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T20:38:30Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "I've put: `eprintln!(\"__CARGO_RUSTC_BOOTSTRAP_WS_REMAP: {:?}\", std::env::var(\"__CARGO_RUSTC_BOOTSTRAP_WS_REMAP\"));` in `rustc` and I can also verify that the remapping we ask is `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP: Ok(\"/rustc/1.102.0\")`."
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T20:49:58Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Regarding using `-Ztranslate-remapped-path-to-local-path=no`, I don't think it's really a solution, it's a supposed to be a debugging flag for rustc own test suite, it's should be required to build std."
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T21:10:16Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "It's the sysroot remapping that kick in: https://github.com/rust-lang/cargo/blob/bc60185f3df06de1974a5f906df77e684ceb2e7c/src/compiler/trim_paths.rs#L141-L159\r\n\r\nThat explains why `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP` is not being used."
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T21:54:29Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Could add an explanation for why we use \"unknown\" or maybe just a link to https://github.com/rust-lang/rust/pull/166923#issuecomment-7359431343.\n\nThe value is tricky, better be document this stuff.\n\n*[View changes since the review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..0675b0ae921489f0a6597cc88e2c4525063c56a4)*"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T22:08:36Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "DONE :)"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "paradoxicalguy"
+              },
+              "body": "",
+              "submittedAt": "2026-12-02T22:11:12Z",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "resolving this"
+                  }
+                ]
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "Urgau"
+              },
+              "body": "Thanks!\n\n@bors r+ rollup\n\n*[View changes since this review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..c5a8f826858721561e47fb8027c2b2c8c7e5b8f5)*",
+              "submittedAt": "2026-12-02T22:47:00Z",
+              "comments": {
+                "nodes": []
+              }
+            },
+            {
+              "author": {
+                "__typename": "User",
+                "login": "weihanglo"
+              },
+              "body": "Thank you both for fixing my oversight 🙇🏾‍♂️ \n\n*[View changes since this review](https://triage.rust-lang.org/gh-changes-since/rust-lang/rust/166923/701bd4f5996f63654abb452e6c2886580d2c552e..c5a8f826858721561e47fb8027c2b2c8c7e5b8f5)*",
+              "submittedAt": "2026-12-02T22:48:09Z",
+              "comments": {
+                "nodes": []
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

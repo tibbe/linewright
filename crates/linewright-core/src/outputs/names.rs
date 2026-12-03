@@ -99,31 +99,6 @@ impl OutputName {
             .find(|output| output.name() == name)
     }
 
-    /// Whether Linewright makes it. A pipeline whose stage can ask for one
-    /// that it does not make is refused as asking for no output.
-    pub fn is_made(self) -> bool {
-        matches!(
-            self,
-            OutputName::CreateIssue
-                | OutputName::UpdateIssue
-                | OutputName::CloseIssue
-                | OutputName::LinkSubIssue
-                | OutputName::AddComment
-                | OutputName::HideComment
-                | OutputName::AddLabels
-                | OutputName::RemoveLabels
-                | OutputName::AssignMilestone
-                | OutputName::AssignToUser
-                | OutputName::UnassignFromUser
-                | OutputName::SetIssueType
-                | OutputName::SetIssueStatus
-                | OutputName::SetIssueField
-                | OutputName::CreatePullRequest
-                | OutputName::PushToPullRequestBranch
-                | OutputName::MarkPullRequestAsReadyForReview
-        )
-    }
-
     /// How many of it an agent may ask for in one result where `max` is
     /// left out.
     pub fn default_max(self) -> u32 {

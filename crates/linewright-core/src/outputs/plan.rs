@@ -4,19 +4,26 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::asked::Asked;
 use super::asked::{
-    Accounts, AssignToUser, BodyOperation, FieldRef, FieldValue, IssueField, ItemNumber, ItemRef,
-    MilestoneRef, Output, Requested, StateReason, StatusRef, TemporaryId, UnassignFromUser,
-    with_numbers,
+    Accounts, AddReviewer, AssignToUser, BodyOperation, ClosePullRequest, CreateReviewComment,
+    FieldRef, FieldValue, IssueField, ItemNumber, ItemRef, MarkReady, MergePullRequest,
+    MilestoneRef, Output, ReplyToReviewComment, Requested, StateReason, StatusRef, SubmitReview,
+    TemporaryId, UnassignFromUser, UpdatePullRequest, with_numbers,
 };
 use super::names::{Needs, OutputName, SettingName};
 use super::schema::glob_fits;
-use super::settings::{Settings, Target};
-use crate::domain::{Item, Login, Number};
+use super::settings::{Can, Settings, Target};
+use crate::domain::{Check, CheckState, Item, Login, MergeMethod, Number, UpdateMethod};
+use crate::store::changes::{Approval, ThreadIds};
+use crate::store::json::{PullState, ReviewState};
 use crate::store::operations::{
-    CloseAs, FileIssue, IssueUpdate, OpenPull, RepoFacts, RunFacts, Write,
+    CloseAs, FileIssue, IssueUpdate, OpenPull, Reason, RepoFacts, RunFacts, Write,
 };
-use crate::store::{HideReason, IssueFieldDefinition, IssueStatus, Milestone, StatusCategory};
+use crate::store::{
+    HideReason, IssueFieldDefinition, IssueStatus, Milestone, NewReview, ReviewComment,
+    ReviewEvent, Side, StatusCategory,
+};
 
 /// What the outputs of a result made so far that later ones use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +33,9 @@ pub struct Made {
     /// Each issue filed blocked by the `temporary_id` of an issue not yet
     /// filed then, which it is linked to once that one is.
     pub blocked: Vec<(Number, TemporaryId)>,
+    /// The review comments held so far for the review of each pull
+    /// request, in order.
+    pub held: BTreeMap<Number, Vec<ReviewComment>>,
 }
 
 impl Made {
@@ -45,6 +55,129 @@ impl Made {
             self.filed.insert(id.clone(), number);
         }
     }
+}
+
+impl Made {
+    /// Holds `comment` for the review of the pull request `pull`: the
+    /// writes that post the comments held for it as a `COMMENT` review
+    /// where it `posts` them, and none otherwise.
+    pub fn hold(&mut self, pull: Number, comment: ReviewComment, posts: bool) -> Vec<Write> {
+        let held = self.held.entry(pull).or_default();
+        held.push(comment);
+        if !posts {
+            return vec![];
+        }
+        vec![Write::Review {
+            pull,
+            review: NewReview {
+                event: ReviewEvent::Comment,
+                body: String::new(),
+                comments: self.held.remove(&pull).unwrap_or_default(),
+            },
+        }]
+    }
+
+    /// Takes in that `writes` are made: the comments that a review of them
+    /// posts are held no more.
+    pub fn record_posted(&mut self, writes: &[Write]) {
+        for write in writes {
+            if let Write::Review { pull, .. } = write {
+                self.held.remove(pull);
+            }
+        }
+    }
+}
+
+/// The pull requests whose review comments and threads the outputs of
+/// `asked`, from `can`, name, which [`unknown_references`] reads.
+pub fn referenced_pulls(asked: &Asked, can: &Can, run: &RunFacts) -> Vec<Number> {
+    let mut pulls = Vec::new();
+    for (requested, _) in references(asked) {
+        if let Some(pull) = referenced_pull(requested, can, run)
+            && !pulls.contains(&pull)
+        {
+            pulls.push(pull);
+        }
+    }
+    pulls
+}
+
+/// The pull request whose review comment or thread `requested`, from
+/// `can`, names: `None` where it cannot be told.
+fn referenced_pull(requested: &Requested, can: &Can, run: &RunFacts) -> Option<Number> {
+    let settings = can.get(requested.output.name())?;
+    item_of(&requested.output, settings, run, &Made::default()).ok()
+}
+
+/// The reason for each review comment and each thread that an output of
+/// `asked`, from `can`, names and its pull request, as `shown` shows it,
+/// does not have, in the order of the result.
+pub fn unknown_references(asked: &Asked, can: &Can, run: &RunFacts, shown: &Shown) -> Vec<Reason> {
+    let mut reasons = Vec::new();
+    for (requested, reference) in references(asked) {
+        let Some(pull) =
+            referenced_pull(requested, can, run).and_then(|number| shown.pulls.get(&number))
+        else {
+            continue;
+        };
+        match reference {
+            Reference::Comment(id) if pull.thread_of(id).is_none() => {
+                reasons.push(Reason::UnknownReviewComment { id: id.to_string() });
+            }
+            Reference::Thread(id) if !pull.threads.iter().any(|thread| thread.id == id) => {
+                reasons.push(Reason::UnknownThread {
+                    thread: id.to_string(),
+                });
+            }
+            Reference::Comment(_) | Reference::Thread(_) => {}
+        }
+    }
+    reasons
+}
+
+/// A review comment or a thread that an output names, by its ID.
+enum Reference<'a> {
+    Comment(&'a str),
+    Thread(&'a str),
+}
+
+/// Each output of `asked` that names a review comment or a thread, with
+/// what it names.
+fn references(asked: &Asked) -> impl Iterator<Item = (&Requested, Reference<'_>)> {
+    asked
+        .requested()
+        .iter()
+        .filter_map(|requested| match &requested.output {
+            Output::ReplyToPullRequestReviewComment(reply) => {
+                Some((requested, Reference::Comment(&reply.comment_id.0)))
+            }
+            Output::ResolvePullRequestReviewThread(resolve) => {
+                Some((requested, Reference::Thread(&resolve.thread_id)))
+            }
+            Output::CreateIssue(_)
+            | Output::UpdateIssue(_)
+            | Output::CloseIssue(_)
+            | Output::LinkSubIssue(_)
+            | Output::AddComment(_)
+            | Output::HideComment(_)
+            | Output::AddLabels(_)
+            | Output::RemoveLabels(_)
+            | Output::AssignMilestone(_)
+            | Output::AssignToUser(_)
+            | Output::UnassignFromUser(_)
+            | Output::SetIssueType(_)
+            | Output::SetIssueStatus(_)
+            | Output::SetIssueField(_)
+            | Output::CreatePullRequest(_)
+            | Output::PushToPullRequestBranch(_)
+            | Output::MarkPullRequestAsReadyForReview(_)
+            | Output::UpdatePullRequest(_)
+            | Output::ClosePullRequest(_)
+            | Output::MergePullRequest(_)
+            | Output::AddReviewer(_)
+            | Output::CreatePullRequestReviewComment(_)
+            | Output::SubmitPullRequestReview(_) => None,
+        })
 }
 
 /// What becomes of an output whose push found nothing to push, by its
@@ -74,6 +207,8 @@ pub enum OutputError {
     NotFiled { id: TemporaryId },
     /// The run lacks what the output writes to.
     Lacks { needs: Needs },
+    /// A review comment that the output posts did not succeed.
+    CommentFailed,
     /// There was nothing to push, and `if-no-changes` is `error`.
     NothingToPush,
     /// What the output gives cannot be made, for `reason`.
@@ -93,6 +228,9 @@ impl fmt::Display for OutputError {
                 Needs::Pull => "the run has no pull request",
             }),
             OutputError::NothingToPush => f.write_str("there is nothing to push"),
+            OutputError::CommentFailed => {
+                f.write_str("a review comment that it posts did not succeed")
+            }
             OutputError::Refused { reason } => f.write_str(reason),
         }
     }
@@ -201,7 +339,15 @@ pub fn requirements(
         | Output::SetIssueStatus(_)
         | Output::SetIssueField(_)
         | Output::PushToPullRequestBranch(_)
-        | Output::MarkPullRequestAsReadyForReview(_)) => {
+        | Output::MarkPullRequestAsReadyForReview(_)
+        | Output::UpdatePullRequest(_)
+        | Output::ClosePullRequest(_)
+        | Output::MergePullRequest(_)
+        | Output::AddReviewer(_)
+        | Output::CreatePullRequestReviewComment(_)
+        | Output::SubmitPullRequestReview(_)
+        | Output::ReplyToPullRequestReviewComment(_)
+        | Output::ResolvePullRequestReviewThread(_)) => {
             let item = item_of(other, settings, run, made)?;
             vec![required(
                 item,
@@ -227,6 +373,8 @@ pub struct Reads {
     pub statuses: bool,
     /// Whether to read the repository's issue fields.
     pub fields: bool,
+    /// The pull requests to read in full.
+    pub pulls: Vec<Number>,
 }
 
 /// What the store shows, as [`Reads`] asks for it.
@@ -236,6 +384,115 @@ pub struct Shown {
     pub milestones: Vec<Milestone>,
     pub statuses: Vec<IssueStatus>,
     pub fields: Vec<IssueFieldDefinition>,
+    pub pulls: BTreeMap<Number, PullShown>,
+}
+
+/// A pull request as the store shows it, as [`plan`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullShown {
+    pub state: PullState,
+    pub draft: bool,
+    /// The branch that it is to merge into.
+    pub base: String,
+    /// The branch that it is opened from.
+    pub head: String,
+    /// The commit at the head of its branch.
+    pub head_commit: String,
+    /// Whether it conflicts with its base: `None` while the store has not
+    /// worked it out.
+    pub conflicting: Option<bool>,
+    /// Who reviewed it, with what each review concluded, oldest first;
+    /// dismissed reviews left out.
+    pub reviews: Vec<(Login, ReviewState)>,
+    pub approvals: Vec<Approval>,
+    /// The checks on its head.
+    pub checks: Vec<Check>,
+    pub threads: Vec<ThreadIds>,
+}
+
+impl PullShown {
+    /// Why it may not be merged by an output of `settings`, if it may not.
+    fn why_unmergeable(&self, number: Number, settings: &Settings) -> Option<String> {
+        if self.draft {
+            return Some(format!("{number} is a draft"));
+        }
+        if self.conflicting == Some(true) {
+            return Some(format!("{number} conflicts with its base branch"));
+        }
+        let mut latest: Vec<(&Login, ReviewState)> = Vec::new();
+        for (by, state) in &self.reviews {
+            if *state == ReviewState::Commented {
+                continue;
+            }
+            match latest
+                .iter_mut()
+                .find(|(known, _)| known.as_str().eq_ignore_ascii_case(by.as_str()))
+            {
+                Some(known) => known.1 = *state,
+                None => latest.push((by, *state)),
+            }
+        }
+        if let Some((by, _)) = latest
+            .iter()
+            .find(|(_, state)| *state == ReviewState::ChangesRequested)
+        {
+            return Some(format!("a review of `{by}` asks for changes to {number}"));
+        }
+        if self.threads.iter().any(|thread| !thread.resolved) {
+            return Some(format!("{number} has a review thread that is not resolved"));
+        }
+        if !globs_fit(settings.texts(SettingName::AllowedBaseBranches), &self.base) {
+            return Some(format!(
+                "`allowed-base-branches` does not allow the base branch `{}` of {number}",
+                self.base
+            ));
+        }
+        if settings.has(SettingName::AllowedBranches)
+            && !globs_fit(settings.texts(SettingName::AllowedBranches), &self.head)
+        {
+            return Some(format!(
+                "`allowed-branches` does not allow the branch `{}` of {number}",
+                self.head
+            ));
+        }
+        if let Some(check) = settings
+            .texts(SettingName::RequiredChecks)
+            .iter()
+            .find(|name| {
+                !self
+                    .checks
+                    .iter()
+                    .any(|check| &check.name == *name && check.state == CheckState::Passed)
+            })
+        {
+            return Some(format!(
+                "the check `{check}` has not succeeded on the head of {number}"
+            ));
+        }
+        let approvers = settings.texts(SettingName::RequiredApprovers);
+        if !approvers.is_empty()
+            && !self.approvals.iter().any(|approval| {
+                approval.commit == self.head_commit
+                    && approvers
+                        .iter()
+                        .any(|login| login.eq_ignore_ascii_case(approval.by.as_str()))
+            })
+        {
+            let named: Vec<String> = approvers.iter().map(|login| format!("`{login}`")).collect();
+            return Some(format!(
+                "none of {} has approved the head of {number}",
+                named.join(", ")
+            ));
+        }
+        None
+    }
+
+    /// The thread that holds the review comment `id`.
+    fn thread_of(&self, id: &str) -> Option<&ThreadIds> {
+        self.threads
+            .iter()
+            .find(|thread| thread.comments.iter().any(|comment| comment == id))
+    }
 }
 
 /// What [`plan`] needs the store to show to plan `requested`, with
@@ -255,7 +512,8 @@ pub fn reads(
         Output::UpdateIssue(update) => Reads {
             items: if update.body.is_some()
                 && settings.flag(SettingName::Body)
-                && body_operation(update, settings) != BodyOperation::Replace
+                && body_operation(update.operation, settings, BodyOperation::Append)
+                    != BodyOperation::Replace
             {
                 vec![item()?]
             } else {
@@ -281,6 +539,24 @@ pub fn reads(
             fields: matches!(set.field, FieldRef::NodeId(_)),
             ..Reads::default()
         },
+        Output::UpdatePullRequest(update) => Reads {
+            items: if update.body.is_some()
+                && settings.flag(SettingName::Body)
+                && body_operation(update.operation, settings, BodyOperation::Replace)
+                    != BodyOperation::Replace
+            {
+                vec![item()?]
+            } else {
+                vec![]
+            },
+            ..Reads::default()
+        },
+        Output::MergePullRequest(_)
+        | Output::ReplyToPullRequestReviewComment(_)
+        | Output::ResolvePullRequestReviewThread(_) => Reads {
+            pulls: vec![item()?],
+            ..Reads::default()
+        },
         Output::CreateIssue(_)
         | Output::CloseIssue(_)
         | Output::LinkSubIssue(_)
@@ -293,7 +569,11 @@ pub fn reads(
         | Output::SetIssueType(_)
         | Output::CreatePullRequest(_)
         | Output::PushToPullRequestBranch(_)
-        | Output::MarkPullRequestAsReadyForReview(_) => Reads::default(),
+        | Output::MarkPullRequestAsReadyForReview(_)
+        | Output::ClosePullRequest(_)
+        | Output::AddReviewer(_)
+        | Output::CreatePullRequestReviewComment(_)
+        | Output::SubmitPullRequestReview(_) => Reads::default(),
     })
 }
 
@@ -304,6 +584,12 @@ pub enum Planned {
     Writes(Vec<Write>),
     /// No write: the output is skipped, for this reason.
     Skip(String),
+    /// No write: the comment is held for the review of the pull request
+    /// `pull`.
+    Held {
+        pull: Number,
+        comment: ReviewComment,
+    },
 }
 
 /// What makes `requested`, with `settings`, where the store shows `shown`,
@@ -328,7 +614,8 @@ pub fn plan(
             let issue = item()?;
             let body = match &update.body {
                 Some(body) if settings.flag(SettingName::Body) => {
-                    let operation = body_operation(update, settings);
+                    let operation =
+                        body_operation(update.operation, settings, BodyOperation::Append);
                     let old = match operation {
                         BodyOperation::Replace => "",
                         BodyOperation::Append
@@ -523,6 +810,158 @@ pub fn plan(
                 },
             }]
         }
+        Output::UpdatePullRequest(update) => {
+            let pull = item()?;
+            let mut writes = Vec::new();
+            if update.update_branch || settings.flag(SettingName::UpdateBranch) {
+                writes.push(Write::UpdateBranch {
+                    pull,
+                    method: UpdateMethod::Merge,
+                });
+            }
+            if let Some(title) = update
+                .title
+                .as_ref()
+                .filter(|_| settings.flag(SettingName::Title))
+            {
+                writes.push(Write::EditTitle {
+                    pull,
+                    title: title.clone(),
+                });
+            }
+            if let Some(body) = update
+                .body
+                .as_ref()
+                .filter(|_| settings.flag(SettingName::Body))
+            {
+                let operation = body_operation(update.operation, settings, BodyOperation::Replace);
+                let old = match operation {
+                    BodyOperation::Replace => "",
+                    BodyOperation::Append
+                    | BodyOperation::Prepend
+                    | BodyOperation::ReplaceIsland => &shown_item(shown, pull)?.body,
+                };
+                writes.push(Write::EditBody {
+                    pull,
+                    body: edited(old, &text(body), operation),
+                });
+            }
+            writes
+        }
+        Output::ClosePullRequest(close) => {
+            let pull = item()?;
+            let body = if settings.flag(SettingName::AllowBody) && !close.body.trim().is_empty() {
+                Some(text(&close.body))
+            } else {
+                settings.text(SettingName::Comment).map(str::to_string)
+            };
+            let mut writes: Vec<Write> = body
+                .map(|body| Write::Comment { on: pull, body })
+                .into_iter()
+                .collect();
+            writes.push(Write::ClosePull { pull });
+            writes
+        }
+        Output::MergePullRequest(merge) => {
+            let number = item()?;
+            let pull = shown_pull(shown, number)?;
+            match pull.state {
+                PullState::Merged => return Ok(Planned::Writes(vec![])),
+                PullState::Closed => {
+                    return Err(OutputError::Refused {
+                        reason: format!("{number} is closed without a merge"),
+                    });
+                }
+                PullState::Open => {}
+            }
+            if let Some(why) = pull.why_unmergeable(number, settings) {
+                return Ok(Planned::Skip(why));
+            }
+            let method = merge.merge_method.unwrap_or(MergeMethod::Merge);
+            if !repo.merge_methods.contains(method) {
+                return Err(OutputError::Refused {
+                    reason: format!("the repository does not allow the merge method `{method}`"),
+                });
+            }
+            vec![Write::Merge {
+                pull: number,
+                method,
+                head: pull.head_commit.clone(),
+            }]
+        }
+        Output::AddReviewer(add) => {
+            let pull = item()?;
+            if add.reviewers.is_empty() && add.team_reviewers.is_empty() {
+                vec![]
+            } else {
+                vec![Write::RequestReview {
+                    pull,
+                    reviewers: add.reviewers.clone(),
+                    teams: add.team_reviewers.clone(),
+                }]
+            }
+        }
+        Output::CreatePullRequestReviewComment(given) => {
+            let side = given
+                .side
+                .or_else(|| settings.text(SettingName::Side).and_then(Side::from_name))
+                .unwrap_or(Side::Right);
+            return Ok(Planned::Held {
+                pull: item()?,
+                comment: ReviewComment {
+                    path: given.path.clone(),
+                    line: given.line,
+                    start_line: given.start_line,
+                    side,
+                    body: text(&given.body),
+                },
+            });
+        }
+        Output::SubmitPullRequestReview(review) => {
+            let pull = item()?;
+            vec![Write::Review {
+                pull,
+                review: NewReview {
+                    event: review.event,
+                    body: text(&review.body),
+                    comments: made.held.get(&pull).cloned().unwrap_or_default(),
+                },
+            }]
+        }
+        Output::ReplyToPullRequestReviewComment(reply) => {
+            let number = item()?;
+            let thread = shown_pull(shown, number)?
+                .thread_of(&reply.comment_id.0)
+                .ok_or_else(|| OutputError::Refused {
+                    reason: format!(
+                        "no review comment of {number} has the ID `{}`",
+                        reply.comment_id.0
+                    ),
+                })?;
+            vec![Write::Reply {
+                pull: number,
+                thread: thread.id.clone(),
+                body: text(&reply.body),
+            }]
+        }
+        Output::ResolvePullRequestReviewThread(resolve) => {
+            let number = item()?;
+            let thread = shown_pull(shown, number)?
+                .threads
+                .iter()
+                .find(|thread| thread.id == resolve.thread_id)
+                .ok_or_else(|| OutputError::Refused {
+                    reason: format!("no thread of {number} has the ID `{}`", resolve.thread_id),
+                })?;
+            if thread.resolved {
+                vec![]
+            } else {
+                vec![Write::Resolve {
+                    pull: number,
+                    thread: thread.id.clone(),
+                }]
+            }
+        }
         Output::CreateIssue(issue) => {
             let mut names: Vec<String> = issue.labels.clone();
             names.extend(settings.texts(SettingName::Labels).iter().cloned());
@@ -692,16 +1131,20 @@ const ISLAND_START: &str = "<!-- linewright:island -->";
 /// The line that ends it.
 const ISLAND_END: &str = "<!-- /linewright:island -->";
 
-/// The `operation` of `update`, by its settings where it gives none.
-fn body_operation(update: &super::asked::UpdateIssue, settings: &Settings) -> BodyOperation {
-    update
-        .operation
+/// The `operation` that an output gives as `given`, by its settings where
+/// it gives none, and else `default`.
+fn body_operation(
+    given: Option<BodyOperation>,
+    settings: &Settings,
+    default: BodyOperation,
+) -> BodyOperation {
+    given
         .or_else(|| {
             settings
                 .text(SettingName::Operation)
                 .and_then(BodyOperation::from_name)
         })
-        .unwrap_or(BodyOperation::Append)
+        .unwrap_or(default)
 }
 
 /// The body `old` with `text` put in it by `operation`.
@@ -742,6 +1185,16 @@ fn shown_item(shown: &Shown, number: Number) -> Result<&ItemShown, OutputError> 
         .get(&number)
         .ok_or_else(|| OutputError::Refused {
             reason: format!("there is no item {number}"),
+        })
+}
+
+/// The pull request #`number` as `shown` holds it.
+fn shown_pull(shown: &Shown, number: Number) -> Result<&PullShown, OutputError> {
+    shown
+        .pulls
+        .get(&number)
+        .ok_or_else(|| OutputError::Refused {
+            reason: format!("there is no pull request {number}"),
         })
 }
 
@@ -819,13 +1272,43 @@ fn item_of(
         Output::PushToPullRequestBranch(push) => push
             .pull_request_number
             .map(|ItemNumber(n)| ItemRef::Number(n)),
-        Output::MarkPullRequestAsReadyForReview(ready) => ready
-            .pull_request_number
-            .map(|ItemNumber(n)| ItemRef::Number(n)),
+        Output::MarkPullRequestAsReadyForReview(MarkReady {
+            pull_request_number,
+            ..
+        })
+        | Output::UpdatePullRequest(UpdatePullRequest {
+            pull_request_number,
+            ..
+        })
+        | Output::ClosePullRequest(ClosePullRequest {
+            pull_request_number,
+            ..
+        })
+        | Output::MergePullRequest(MergePullRequest {
+            pull_request_number,
+            ..
+        })
+        | Output::AddReviewer(AddReviewer {
+            pull_request_number,
+            ..
+        })
+        | Output::CreatePullRequestReviewComment(CreateReviewComment {
+            pull_request_number,
+            ..
+        })
+        | Output::SubmitPullRequestReview(SubmitReview {
+            pull_request_number,
+            ..
+        })
+        | Output::ReplyToPullRequestReviewComment(ReplyToReviewComment {
+            pull_request_number,
+            ..
+        }) => pull_request_number.map(|ItemNumber(n)| ItemRef::Number(n)),
         Output::CreateIssue(_)
         | Output::LinkSubIssue(_)
         | Output::HideComment(_)
-        | Output::CreatePullRequest(_) => None,
+        | Output::CreatePullRequest(_)
+        | Output::ResolvePullRequestReviewThread(_) => None,
     };
     let needs = output.name().writes_to().unwrap_or(Needs::Item);
     target(settings.target(), given.as_ref(), needs, run, made)

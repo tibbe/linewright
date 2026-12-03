@@ -175,7 +175,7 @@ async fn each_write_leaves_one_numbered_entry_in_call_order_and_reaches_the_stor
         })
         .await
         .unwrap();
-    journal.request_review(pr, &maintainer).await.unwrap();
+    journal.request_review(pr, &maintainer, &[]).await.unwrap();
     store
         .review_as(
             "maintainer",
@@ -184,6 +184,7 @@ async fn each_write_leaves_one_numbered_entry_in_call_order_and_reaches_the_stor
             "",
             &[("gadgets.md", "Why?")],
         )
+        .await
         .unwrap();
     let thread = format!("T{}-1", pr.0);
     journal

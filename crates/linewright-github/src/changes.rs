@@ -12,8 +12,8 @@ use futures_util::future::try_join_all;
 use linewright_core::domain::{Check, Login, Number, Timestamp};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::{
-    Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, StoreIssue, StorePull,
-    Watched,
+    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, StoreIssue,
+    StorePull, ThreadIds, Watched,
 };
 use linewright_core::store::events::ATTEMPTS_KEPT;
 use linewright_core::store::json::{
@@ -70,7 +70,7 @@ const ITEM_FIELDS: Fragment = Fragment {
     mergedBy { __typename login }
     files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path } }
     comments(last: 100) { nodes { id url author { __typename login } body createdAt publishedAt } }
-    reviews(last: 100) { nodes { id author { __typename login } state body submittedAt } }
+    reviews(last: 100) { nodes { id author { __typename login } state body submittedAt commit { oid } } }
     reviewThreads(first: 100) {
       nodes { id path line isOutdated isResolved comments(first: 100) { nodes { id url author { __typename login } body createdAt publishedAt } } }
     }
@@ -303,6 +303,9 @@ struct GqlStoreReview {
     body: String,
     /// `None` for a review not yet submitted.
     submitted_at: Option<Timestamp>,
+    /// The commit that it reviewed: `None` where it is gone, or not read.
+    #[serde(default)]
+    commit: Option<GqlTarget>,
 }
 
 #[derive(Deserialize)]
@@ -398,6 +401,18 @@ impl GqlStorePull {
             GqlMergeState::Unstable => MergeState::Unstable,
             GqlMergeState::Unknown => MergeState::Unknown,
         };
+        let approvals = self
+            .reviews
+            .nodes
+            .iter()
+            .filter(|r| matches!(r.state, GqlReviewState::Approved) && r.submitted_at.is_some())
+            .filter_map(|r| {
+                Some(Approval {
+                    by: login(r.author.clone()),
+                    commit: r.commit.as_ref()?.oid.clone(),
+                })
+            })
+            .collect();
         let reviews = self
             .reviews
             .nodes
@@ -415,6 +430,16 @@ impl GqlStorePull {
                     body: r.body,
                     created_at: r.submitted_at?,
                 })
+            })
+            .collect();
+        let review_threads = self
+            .review_threads
+            .nodes
+            .iter()
+            .map(|t| ThreadIds {
+                id: t.id.clone(),
+                resolved: t.is_resolved,
+                comments: t.comments.nodes.iter().map(|c| c.id.clone()).collect(),
             })
             .collect();
         let threads = self
@@ -475,6 +500,8 @@ impl GqlStorePull {
             mergeable,
             merge_state,
             checks,
+            approvals,
+            review_threads,
         }
     }
 }
@@ -849,6 +876,50 @@ mod tests {
         assert_eq!(checks.len(), 14);
         assert_eq!(checks[0], ("markdown", CheckState::Passed));
         assert_eq!(checks[10], ("base-image", CheckState::Passed));
+    }
+
+    /// rust-lang/rust's #166923 as GitHub gave it on 2026-12-03.
+    const APPROVED: &str = include_str!("fixtures/changes-items-approved.json");
+
+    #[test_log::test]
+    fn a_pull_request_is_read_with_the_commit_of_each_approval_and_every_thread() {
+        let items = read(APPROVED);
+
+        let read = pull(&items[&166_923]);
+
+        let head = "c5a8f826858721561e47fb8027c2b2c8c7e5b8f5";
+        assert_eq!(read.head_commit, head);
+        assert_eq!(
+            read.approvals,
+            [
+                Approval {
+                    by: Login::new("Urgau"),
+                    commit: head.into(),
+                },
+                Approval {
+                    by: Login::new("weihanglo"),
+                    commit: head.into(),
+                },
+            ]
+        );
+        assert_eq!(read.json.threads, [], "every thread is resolved");
+        let threads: Vec<(&str, bool, usize)> = read
+            .review_threads
+            .iter()
+            .map(|t| (t.id.as_str(), t.resolved, t.comments.len()))
+            .collect();
+        assert_eq!(
+            threads,
+            [
+                ("PRRT_kwDOAAsO6M6-vr-s", true, 5),
+                ("PRRT_kwDOAAsO6M6-0GCP", true, 5),
+                ("PRRT_kwDOAAsO6M6-22MS", true, 2),
+            ]
+        );
+        assert_eq!(
+            read.review_threads[2].comments,
+            ["PRRC_kwDOAAsO6M8AAAABHLWHog", "PRRC_kwDOAAsO6M8AAAABHLfz1g"]
+        );
     }
 
     #[test_log::test]

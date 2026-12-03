@@ -11,9 +11,9 @@ use futures_util::future::try_join_all;
 use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
 use linewright_core::store::{
     API_VERSION, AnyItem, AttachError, Blob, HideReason, IssueChange, IssueDetails,
-    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, PeoplesPullRead,
-    Property, PushError, PushMode, RecordedItem, RecordedProperties, Resource, Store, holds,
-    hour_of, properties,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
+    PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem, RecordedProperties,
+    Resource, Store, holds, hour_of, properties,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -477,6 +477,90 @@ struct ListedComment {
     body: Option<String>,
     user: RestUser,
     created_at: Timestamp,
+}
+
+/// The reviews of a pull request, as the query of
+/// [`Store::linewright_reviews`] reads them.
+#[derive(Deserialize)]
+struct ReviewsData {
+    repository: ReviewsRepository,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewsRepository {
+    pull_request: ReviewsPull,
+}
+
+#[derive(Deserialize)]
+struct ReviewsPull {
+    reviews: Nodes<ListedReview>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedReview {
+    /// `None` for an account that is gone.
+    author: Option<Actor>,
+    body: String,
+    /// `None` for a review not yet submitted.
+    submitted_at: Option<Timestamp>,
+    comments: Nodes<ListedReviewComment>,
+}
+
+#[derive(Deserialize)]
+struct ListedReviewComment {
+    body: String,
+}
+
+/// The reviews among `listed` that `linewright` submitted at or after
+/// `since`, in their order.
+fn reviews_since(
+    listed: Vec<ListedReview>,
+    linewright: &Login,
+    since: Timestamp,
+) -> Vec<PostedReview> {
+    listed
+        .into_iter()
+        .filter(|review| {
+            review
+                .author
+                .as_ref()
+                .is_some_and(|author| Login::new(author.login.as_str()) == *linewright)
+                && review.submitted_at.is_some_and(|at| at >= since)
+        })
+        .map(|review| PostedReview {
+            body: review.body,
+            comments: review.comments.nodes.into_iter().map(|c| c.body).collect(),
+        })
+        .collect()
+}
+
+/// What GitHub takes to create `review`
+/// (<https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request>).
+fn review_request(review: &NewReview) -> Value {
+    let comments: Vec<Value> = review
+        .comments
+        .iter()
+        .map(|comment| {
+            let mut posted = json!({
+                "path": comment.path,
+                "line": comment.line,
+                "side": comment.side,
+                "body": comment.body,
+            });
+            if let Some(start) = comment.start_line {
+                posted["start_line"] = json!(start);
+                posted["start_side"] = json!(comment.side);
+            }
+            posted
+        })
+        .collect();
+    let mut request = json!({"event": review.event, "comments": comments});
+    if !review.body.is_empty() {
+        request["body"] = json!(review.body);
+    }
+    request
 }
 
 /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
@@ -4107,6 +4191,16 @@ impl Store for GitHub {
         .await
     }
 
+    /// <https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request>
+    async fn edit_title(&self, pr: Number, title: &str) -> Result<()> {
+        self.rest_ok(
+            Method::PATCH,
+            &self.repo_path(&format!("/pulls/{}", pr.0)),
+            Some(json!({"title": title})),
+        )
+        .await
+    }
+
     async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
         let reason = match reason {
             IssueCloseReason::Completed => "completed",
@@ -4457,12 +4551,17 @@ impl Store for GitHub {
         .await
     }
 
-    async fn request_review(&self, pr: Number, reviewers: &[Login]) -> Result<()> {
+    async fn request_review(
+        &self,
+        pr: Number,
+        reviewers: &[Login],
+        teams: &[String],
+    ) -> Result<()> {
         let answer = self
             .answer_retried(
                 Method::POST,
                 &self.repo_path(&format!("/pulls/{}/requested_reviewers", pr.0)),
-                Some(json!({"reviewers": reviewers})),
+                Some(json!({"reviewers": reviewers, "team_reviewers": teams})),
             )
             .await?;
         // A reviewer who is not a collaborator cannot be requested:
@@ -4479,6 +4578,44 @@ impl Store for GitHub {
             );
         }
         Ok(())
+    }
+
+    /// <https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request>
+    async fn submit_review(&self, pr: Number, review: &NewReview) -> Result<()> {
+        let path = self.repo_path(&format!("/pulls/{}/reviews", pr.0));
+        let since = since_sent();
+        let IgnoredAny = self
+            .make(&path, review_request(review), || async {
+                let posted = self.linewright_reviews(pr, since).await?;
+                Ok(posted
+                    .iter()
+                    .any(|posted| posted.is(review))
+                    .then_some(IgnoredAny))
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn linewright_reviews(&self, pr: Number, since: Timestamp) -> Result<Vec<PostedReview>> {
+        let data: ReviewsData = self
+            .graphql(
+                "query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      reviews(last: 100) {
+                        nodes { author { __typename login } body submittedAt comments(first: 100) { nodes { body } } }
+                      }
+                    }
+                  }
+                }",
+                json!({"owner": self.owner, "name": self.name, "number": pr.0}),
+            )
+            .await?;
+        Ok(reviews_since(
+            data.repository.pull_request.reviews.nodes,
+            &self.linewright(),
+            since,
+        ))
     }
 
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()> {
@@ -6471,6 +6608,8 @@ mod retry_tests {
     use std::cell::Cell;
     use std::time::Duration;
 
+    use linewright_core::store::{ReviewComment, ReviewEvent, Side};
+
     use super::*;
 
     const CREATE: &str = "POST /repos/tibbe/linewright/issues";
@@ -6768,6 +6907,114 @@ mod retry_tests {
             HANDED_BACK,
             at("2026-11-01T09:31:00Z")
         ));
+    }
+
+    /// `fixtures/pull-reviews.json` is what GitHub returned for the reviews
+    /// of <https://github.com/rust-lang/rust/pull/166923> on 2026-12-03.
+    fn reviews_of_166923() -> Vec<ListedReview> {
+        let response: GqlResponse<ReviewsData> =
+            serde_json::from_str(include_str!("fixtures/pull-reviews.json")).unwrap();
+        gql_data(response)
+            .unwrap()
+            .repository
+            .pull_request
+            .reviews
+            .nodes
+    }
+
+    #[test_log::test]
+    fn the_reviews_an_account_submitted_since_a_time_are_read_with_their_comments_in_order() {
+        let since = at("2026-12-02T22:11:12Z");
+
+        let earlier = reviews_since(
+            reviews_of_166923(),
+            &Login::new("paradoxicalguy"),
+            at("2026-12-02T22:00:00Z"),
+        );
+        let since_then = reviews_since(reviews_of_166923(), &Login::new("paradoxicalguy"), since);
+        let approved = reviews_since(reviews_of_166923(), &Login::new("weihanglo"), since);
+
+        assert_eq!(earlier.len(), 2, "{earlier:?}");
+        assert_eq!(
+            since_then.len(),
+            1,
+            "a review submitted at the time is since it: {since_then:?}"
+        );
+        assert_eq!(since_then[0].body, "");
+        assert_eq!(since_then[0].comments.len(), 1, "{since_then:?}");
+        assert_eq!(approved.len(), 1, "{approved:?}");
+        assert!(
+            approved[0]
+                .body
+                .starts_with("Thank you both for fixing my oversight"),
+            "{approved:?}"
+        );
+        assert_eq!(approved[0].comments, Vec::<String>::new());
+        assert_eq!(
+            reviews_since(reviews_of_166923(), &Login::new("tibbe-bot"), since),
+            []
+        );
+    }
+
+    /// The request of the documented example of
+    /// <https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request>,
+    /// without its `commit_id`, for a comment on one line, and a comment on
+    /// several.
+    #[test_log::test]
+    fn a_review_is_requested_with_its_event_body_and_comments_on_their_lines_and_sides() {
+        let review = NewReview {
+            event: ReviewEvent::RequestChanges,
+            body: "This is close to perfect! Please address the suggested inline change.".into(),
+            comments: vec![
+                ReviewComment {
+                    path: "file.md".into(),
+                    line: 6,
+                    start_line: None,
+                    side: Side::Right,
+                    body: "Please add more information here, and fix this typo.".into(),
+                },
+                ReviewComment {
+                    path: "file.md".into(),
+                    line: 9,
+                    start_line: Some(7),
+                    side: Side::Left,
+                    body: "Why?".into(),
+                },
+            ],
+        };
+
+        assert_eq!(
+            review_request(&review),
+            json!({
+                "body": "This is close to perfect! Please address the suggested inline change.",
+                "event": "REQUEST_CHANGES",
+                "comments": [
+                    {
+                        "path": "file.md",
+                        "line": 6,
+                        "side": "RIGHT",
+                        "body": "Please add more information here, and fix this typo."
+                    },
+                    {
+                        "path": "file.md",
+                        "line": 9,
+                        "side": "LEFT",
+                        "start_line": 7,
+                        "start_side": "LEFT",
+                        "body": "Why?"
+                    }
+                ]
+            })
+        );
+        assert_eq!(
+            review_request(&NewReview {
+                event: ReviewEvent::Approve,
+                body: String::new(),
+                comments: vec![],
+            }),
+            json!({ "event": "APPROVE", "comments": [] }),
+            "a review without text sends none"
+        );
     }
 
     /// `fixtures/pulls-by-head.json` is what GitHub returned for the pull

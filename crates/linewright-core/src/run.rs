@@ -23,8 +23,8 @@ use crate::git::CommitId;
 use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
 use crate::input;
 use crate::outputs::{
-    self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, Reads, Required,
-    Shown,
+    self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, PullShown, Reads,
+    Required, Shown,
 };
 use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
@@ -1055,7 +1055,12 @@ impl Run<'_> {
                         );
                     }
                     let result = turn.result.clone().unwrap_or(Value::Null);
-                    match outputs::check(&result, stage.can(), &self.repo_facts()) {
+                    match outputs::check(
+                        &result,
+                        stage.can(),
+                        &self.repo_facts(),
+                        &self.facts(None),
+                    ) {
                         Err(reasons) => texts(&reasons),
                         Ok(_) => {
                             let after = match self.next(Happened::StageEnded(outcome.clone())) {
@@ -1173,6 +1178,7 @@ impl Run<'_> {
             default_branch: self.shell.repo.default_branch.clone(),
             required_label: self.shell.required_label.clone(),
             linewright: self.shell.sessions.identity.login.clone(),
+            merge_methods: self.shell.repo.allowed_merge_methods.clone(),
         }
     }
 
@@ -1191,7 +1197,8 @@ impl Run<'_> {
         visit: Visit,
         attachments: Option<&attachments::Dir>,
     ) -> Result<Making> {
-        let asked = match outputs::check(result, can, &self.repo_facts()) {
+        let asked = match outputs::check(result, can, &self.repo_facts(), &self.facts(attachments))
+        {
             Ok(asked) => asked,
             Err(reasons) => {
                 return Ok(Making::SendBack {
@@ -1209,6 +1216,16 @@ impl Run<'_> {
             .filter(|(key, _)| key.visit == visit)
             .map(|(key, end)| (key.output, end))
             .collect();
+        let started = !ends.is_empty() || self.journal.keys().any(|write| write.visit == visit);
+        if !started {
+            let reasons = self.unknown_references(&asked, can, attachments).await;
+            if !reasons.is_empty() {
+                return Ok(Making::SendBack {
+                    output: None,
+                    reasons,
+                });
+            }
+        }
         if std::mem::take(&mut self.resumed) {
             let failed: std::collections::BTreeSet<usize> = ends
                 .iter()
@@ -1361,9 +1378,13 @@ impl Run<'_> {
         );
         let writes = match planned {
             Ok(Planned::Writes(writes)) => writes,
+            Ok(Planned::Held { pull, comment }) => {
+                making.made.hold(pull, comment, asked.posts_review(index))
+            }
             Ok(Planned::Skip(why)) => return Ok(One::Ended(End::Skipped { why }, vec![])),
             Err(error) => return failed(error),
         };
+        making.made.record_posted(&writes);
         if unchecked {
             match operations::lacking_label(self.store(), &writes).await {
                 Ok(None) => {}
@@ -1471,7 +1492,45 @@ impl Run<'_> {
         if reads.fields {
             shown.fields = self.store().issue_fields().await.map_err(store_error)?;
         }
+        for &number in &reads.pulls {
+            let pull = match self.store().item(number).await.map_err(store_error)? {
+                Some(ItemRead::Pull(pull)) => pull_shown(&pull),
+                Some(ItemRead::Issue(_)) | None => {
+                    return Err(OutputError::Store {
+                        error: format!("there is no pull request {number}"),
+                    });
+                }
+            };
+            shown.pulls.insert(number, pull);
+        }
         Ok(shown)
+    }
+
+    /// The reason for each review comment and thread that `asked`, from
+    /// `can`, names, and that its pull request lacks. A pull request that
+    /// the store does not show is passed over: the outputs on it fail as
+    /// they are made.
+    async fn unknown_references(
+        &self,
+        asked: &Asked,
+        can: &Can,
+        attachments: Option<&attachments::Dir>,
+    ) -> Vec<Reason> {
+        let facts = self.facts(attachments);
+        let mut shown = Shown::default();
+        for number in outputs::referenced_pulls(asked, can, &facts) {
+            let reads = Reads {
+                pulls: vec![number],
+                ..Reads::default()
+            };
+            match self.shown(&reads, &[]).await {
+                Ok(one) => shown.pulls.extend(one.pulls),
+                Err(error) => {
+                    warn!(run = %self.id(), item = %number, %error, "the pull request that a result names cannot be read");
+                }
+            }
+        }
+        outputs::unknown_references(asked, can, &facts, &shown)
     }
 
     /// Makes `write`, journalled as `key`, retried once where a retry could
@@ -1553,6 +1612,27 @@ impl Run<'_> {
                 None
             }
         })
+    }
+}
+
+/// `pull` as [`outputs::plan`] reads it.
+fn pull_shown(pull: &crate::store::changes::StorePull) -> PullShown {
+    PullShown {
+        state: pull.json.state,
+        draft: pull.json.is_draft,
+        base: pull.json.base.clone(),
+        head: pull.json.head.clone(),
+        head_commit: pull.head_commit.clone(),
+        conflicting: pull.conflicting(),
+        reviews: pull
+            .json
+            .reviews
+            .iter()
+            .map(|review| (review.author.clone(), review.state))
+            .collect(),
+        approvals: pull.approvals.clone(),
+        checks: pull.checks.clone(),
+        threads: pull.review_threads.clone(),
     }
 }
 
