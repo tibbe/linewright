@@ -136,6 +136,7 @@ enum Thing {
     Branch(String),
     Issue(Number),
     Pull(Number),
+    Milestone(Number),
 }
 
 /// What a contract made, to close or delete once it ends, whether it passed
@@ -591,6 +592,31 @@ impl Sandbox {
             .push(Thing::Pull(pr));
     }
 
+    /// Gives the repository a milestone titled for `what`, deleted once the
+    /// contract ends, and returns its number and title.
+    pub async fn new_milestone(&self, what: &str) -> Result<(Number, String)> {
+        let title = self.unique(what);
+        let number = match &self.side {
+            Side::Local(local) => local.create_milestone(&title),
+            // <https://docs.github.com/en/rest/issues/milestones#create-a-milestone>
+            Side::GitHub { github, .. } => {
+                let made = github
+                    .repo_request(Method::POST, "/milestones", Some(json!({"title": title})))
+                    .await?;
+                Number(
+                    made["number"]
+                        .as_u64()
+                        .context("a milestone has a number")?,
+                )
+            }
+        };
+        self.made
+            .lock()
+            .expect("not poisoned")
+            .push(Thing::Milestone(number));
+        Ok((number, title))
+    }
+
     /// Deletes `branch` once the contract ends.
     pub fn made_branch(&self, branch: &str) {
         let mut made = self.made.lock().expect("not poisoned");
@@ -697,7 +723,7 @@ impl Made {
     pub async fn clean_up(self) -> Result<()> {
         let store = self.side.store();
         let mut things = std::mem::take(&mut *self.things.lock().expect("not poisoned"));
-        things.sort_by_key(|thing| matches!(thing, Thing::Branch(_)));
+        things.sort_by_key(|thing| matches!(thing, Thing::Branch(_) | Thing::Milestone(_)));
         for thing in things {
             match thing {
                 Thing::Pull(pr) => {
@@ -712,6 +738,19 @@ impl Made {
                         .await?;
                 }
                 Thing::Branch(branch) => store.delete_branch(&branch).await?,
+                // <https://docs.github.com/en/rest/issues/milestones#delete-a-milestone>
+                Thing::Milestone(number) => match &self.side {
+                    Side::Local(_) => {}
+                    Side::GitHub { github, .. } => {
+                        github
+                            .repo_request(
+                                Method::DELETE,
+                                &format!("/milestones/{}", number.0),
+                                None,
+                            )
+                            .await?;
+                    }
+                },
             }
         }
         Ok(())

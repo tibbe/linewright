@@ -8,11 +8,12 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::attachments::{self, Refusal};
-use crate::domain::{Item, Login, MergeMethod, Number, Timestamp, UpdateMethod};
+use crate::domain::{IssueCloseReason, Item, Login, MergeMethod, Number, Timestamp, UpdateMethod};
 use crate::git::CommitId;
 use crate::outputs::{IssueField, TemporaryId};
 use crate::secrets::{Held, Secrets};
-use crate::store::{Categories, FoundSecrets};
+use crate::store::json::IssueState;
+use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus};
 
 pub use execute::{execute, lacking_label};
 
@@ -44,9 +45,24 @@ pub struct RepoFacts {
     pub default_branch: String,
     /// The required label, where `require-label` names one.
     pub required_label: Option<String>,
+    /// Linewright's account, which stays assigned to the items that a run
+    /// holds.
+    pub linewright: Login,
 }
 
 impl RepoFacts {
+    /// The repository's issue type that `name` names, whatever its case:
+    /// `None` where it has none of that name.
+    pub fn issue_type(&self, name: &str) -> Option<&str> {
+        match &self.categories {
+            Categories::IssueTypes(types) => types
+                .iter()
+                .find(|known| known.eq_ignore_ascii_case(name))
+                .map(String::as_str),
+            Categories::Labels => None,
+        }
+    }
+
     /// The label `name`, which an output gives: created where the
     /// repository lacks it if it is `ready-for-human` or the required
     /// label, or `create` says so.
@@ -101,8 +117,18 @@ pub enum Write {
         parent: Number,
         sub: Number,
     },
+    /// Closes the issue as `close_as` says; done where it is closed
+    /// already.
     CloseIssue {
         issue: Number,
+        #[serde(default)]
+        close_as: CloseAs,
+    },
+    UpdateIssue(IssueUpdate),
+    /// Hides the comment `comment`, by its ID as the session was given it.
+    HideComment {
+        comment: String,
+        reason: HideReason,
     },
     ClosePull {
         pull: Number,
@@ -115,13 +141,30 @@ pub enum Write {
         on: Number,
         label: String,
     },
+    /// Gives the issue the type `issue_type`, or none where it is `None`.
     SetType {
         issue: Number,
-        issue_type: String,
+        issue_type: Option<String>,
     },
+    /// Gives the issue the status `status`, which opens or closes it as
+    /// its category says, with `duplicate_of` for a status of duplicates.
+    SetStatus {
+        issue: Number,
+        status: IssueStatus,
+        duplicate_of: Option<Number>,
+    },
+    SetField {
+        issue: Number,
+        field: IssueField,
+    },
+    /// Assigns `people` to the item: failed where the store refuses one.
     Assign {
         on: Number,
-        person: Login,
+        people: Vec<Login>,
+    },
+    Unassign {
+        on: Number,
+        people: Vec<Login>,
     },
     /// Makes the store's `branch` the run's. Where `base` is given, there
     /// is nothing to push where the run's branch holds no commit that
@@ -183,6 +226,69 @@ pub struct FileIssue {
     pub blocks: Vec<Number>,
 }
 
+/// How an issue is closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseAs {
+    #[default]
+    Completed,
+    NotPlanned,
+    /// A duplicate, marked as one of the issue `of` where it is given.
+    Duplicate {
+        of: Option<Number>,
+    },
+}
+
+impl CloseAs {
+    /// The reason that the store records for it.
+    pub fn reason(self) -> IssueCloseReason {
+        match self {
+            CloseAs::Completed => IssueCloseReason::Completed,
+            CloseAs::NotPlanned => IssueCloseReason::NotPlanned,
+            CloseAs::Duplicate { .. } => IssueCloseReason::Duplicate,
+        }
+    }
+}
+
+/// The changes that an output makes to an issue at once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueUpdate {
+    pub issue: Number,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub state: Option<IssueState>,
+    /// The issue's labels, in place of those it has.
+    #[serde(default)]
+    pub labels: Option<Vec<Label>>,
+    /// The issue's assignees, in place of those it has.
+    #[serde(default)]
+    pub assignees: Option<Vec<Login>>,
+    #[serde(default)]
+    pub milestone: Option<Number>,
+}
+
+impl IssueUpdate {
+    /// An update of `issue` that changes nothing.
+    pub fn of(issue: Number) -> IssueUpdate {
+        IssueUpdate {
+            issue,
+            title: None,
+            body: None,
+            state: None,
+            labels: None,
+            assignees: None,
+            milestone: None,
+        }
+    }
+
+    pub fn changes_nothing(&self) -> bool {
+        *self == IssueUpdate::of(self.issue)
+    }
+}
+
 /// A pull request to open from the run's branch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenPull {
@@ -202,7 +308,11 @@ pub struct OpenPull {
 pub fn closed_by(writes: &[Write], item: Number) -> bool {
     writes.iter().any(|write| match write {
         Write::Merge { .. } => true,
-        Write::CloseIssue { issue } => *issue == item,
+        Write::CloseIssue { issue, .. } => *issue == item,
+        Write::UpdateIssue(update) => {
+            update.issue == item && update.state == Some(IssueState::Closed)
+        }
+        Write::SetStatus { issue, status, .. } => *issue == item && status.category.closes(),
         Write::ClosePull { pull } => *pull == item,
         Write::Comment { .. }
         | Write::EditComment { .. }
@@ -212,7 +322,10 @@ pub fn closed_by(writes: &[Write], item: Number) -> bool {
         | Write::AddLabel { .. }
         | Write::RemoveLabel { .. }
         | Write::SetType { .. }
+        | Write::HideComment { .. }
+        | Write::SetField { .. }
         | Write::Assign { .. }
+        | Write::Unassign { .. }
         | Write::Push { .. }
         | Write::OpenPull(_)
         | Write::EditBody { .. }

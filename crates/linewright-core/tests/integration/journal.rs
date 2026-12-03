@@ -154,7 +154,7 @@ async fn each_write_leaves_one_numbered_entry_in_call_order_and_reaches_the_stor
         .edit_body(issue, "Gadgets, designed.")
         .await
         .unwrap();
-    journal.set_issue_type(issue, "Bug").await.unwrap();
+    journal.set_issue_type(issue, None).await.unwrap();
     journal.add_sub_issue(issue, ticket).await.unwrap();
     let subs_added = store.issue(issue).unwrap().sub_issues.len();
     journal.remove_sub_issue(issue, ticket).await.unwrap();

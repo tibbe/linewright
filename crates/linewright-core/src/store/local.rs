@@ -16,8 +16,10 @@ use super::changes::{
 use super::hour_of;
 use super::json::{self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, ThreadJson};
 use super::{
-    AnyItem, AttachError, Blob, Categories, IssueRead, NewIssue, NewPull, PeoplesPullRead,
-    Property, PushError, PushMode, RecordedItem, RecordedProperties, Resource, Store, holds,
+    AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, PeoplesPullRead,
+    Property, PushError, PushMode, RecordedItem, RecordedProperties, Resource, StatusCategory,
+    Store, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -97,6 +99,10 @@ struct State {
     attempts: BTreeMap<AttemptId, CompletedAttempt>,
     /// The names of the issue fields that the repository has.
     issue_fields: BTreeSet<String>,
+    milestones: Vec<Milestone>,
+    statuses: Vec<IssueStatus>,
+    /// Each hidden comment, by its ID, with why it is hidden.
+    hidden: BTreeMap<String, HideReason>,
 }
 
 /// A write of Linewright's that [`LocalStore::pause_after`] can pause a
@@ -206,6 +212,12 @@ struct IssueRecord {
     issue: Issue,
     /// Its issue type, by name.
     issue_type: Option<String>,
+    /// The number of its milestone.
+    milestone: Option<Number>,
+    /// Its status, by name.
+    status: Option<String>,
+    /// The issue that it is marked as a duplicate of.
+    duplicate_of: Option<Number>,
     /// The values of its issue fields, by name.
     fields: BTreeMap<String, FieldValue>,
     blocked_by: Vec<Number>,
@@ -414,6 +426,9 @@ impl LocalStore {
                 pause: None,
                 attempts: BTreeMap::new(),
                 issue_fields: BTreeSet::new(),
+                milestones: vec![],
+                statuses: vec![],
+                hidden: BTreeMap::new(),
             }),
         })
     }
@@ -526,6 +541,9 @@ impl LocalStore {
                         .collect(),
                 },
                 issue_type: None,
+                milestone: None,
+                status: None,
+                duplicate_of: None,
                 fields: BTreeMap::new(),
                 blocked_by: vec![],
                 sub_issues: vec![],
@@ -554,8 +572,31 @@ impl LocalStore {
         self.state().issue_fields.insert(name.to_string());
     }
 
+    /// Gives the repository the milestone titled `title`, and returns its
+    /// number.
+    pub fn create_milestone(&self, title: &str) -> Number {
+        let mut state = self.state();
+        let number = Number(state.milestones.len() as u64 + 1);
+        state.milestones.push(Milestone {
+            number,
+            title: title.to_string(),
+        });
+        number
+    }
+
+    /// Gives the repository the issue status `name`, of `category`.
+    pub fn define_issue_status(&self, name: &str, category: StatusCategory) {
+        let mut state = self.state();
+        let id = state.statuses.len() as u64 + 1;
+        state.statuses.push(IssueStatus {
+            id,
+            name: name.to_string(),
+            category,
+        });
+    }
+
     /// The values of the issue #`number`'s fields, by name.
-    pub fn issue_fields(&self, number: Number) -> Result<BTreeMap<String, FieldValue>> {
+    pub fn field_values(&self, number: Number) -> Result<BTreeMap<String, FieldValue>> {
         Ok(self.state().issue_mut(number)?.fields.clone())
     }
 
@@ -618,9 +659,7 @@ impl LocalStore {
     pub fn reopen_issue_as(&self, issue: Number) -> Result<()> {
         let now = self.now();
         let mut state = self.state();
-        let record = state.issue_written(issue, now)?;
-        record.closing = None;
-        record.issue.events.push(IssueEvent::Reopened { at: now });
+        state.issue_written(issue, now)?.reopen(now);
         Ok(())
     }
 
@@ -1526,6 +1565,9 @@ impl State {
                             closed_by: vec![],
                         },
                         issue_type: item.issue_type.clone(),
+                        milestone: None,
+                        status: None,
+                        duplicate_of: None,
                         fields: BTreeMap::new(),
                         blocked_by: item.blocked_by.clone(),
                         sub_issues: items
@@ -1601,6 +1643,24 @@ impl State {
         self.item_written(number, now)?
             .issue()
             .with_context(|| format!("no issue {number}"))
+    }
+
+    /// The item and the index among its comments of the comment whose ID
+    /// is `id`, as [`issue_comments`] gives it.
+    fn comment_at(&mut self, id: &str) -> Result<(Number, usize)> {
+        let (number, index) = id
+            .strip_prefix("IC_")
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(number, index)| Some((number.parse().ok()?, index.parse::<usize>().ok()?)))
+            .with_context(|| format!("there is no comment `{id}`"))?;
+        let count = match self.item_mut(Number(number))? {
+            Written::Issue(record) => record.issue.comments.len(),
+            Written::Pull(pull) => pull.comments.len(),
+        };
+        if !(1..=count).contains(&index) {
+            bail!("there is no comment `{id}`");
+        }
+        Ok((Number(number), index - 1))
     }
 
     /// The issue #`number`, with its time of last update left where it
@@ -2224,6 +2284,11 @@ impl IssueRecord {
 
     fn is_open(&self) -> bool {
         self.closing.is_none()
+    }
+
+    fn reopen(&mut self, at: Timestamp) {
+        self.closing = None;
+        self.issue.events.push(IssueEvent::Reopened { at });
     }
 
     fn close(
@@ -3049,10 +3114,170 @@ impl Store for LocalStore {
         self.close_issue_by(Some(linewright.as_str()), issue, reason)
     }
 
-    async fn set_issue_type(&self, issue: Number, issue_type: &str) -> Result<()> {
+    async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()> {
         let now = self.now();
-        self.state().issue_written(issue, now)?.issue_type = Some(issue_type.into());
+        let mut state = self.state();
+        if let Some(name) = issue_type
+            && !state
+                .issue_types
+                .as_ref()
+                .is_some_and(|types| types.iter().any(|known| known == name))
+        {
+            bail!("the repository has no issue type `{name}`");
+        }
+        state.issue_written(issue, now)?.issue_type = issue_type.map(str::to_string);
         Ok(())
+    }
+
+    async fn update_issue(&self, issue: Number, change: &IssueChange) -> Result<()> {
+        let now = self.now();
+        let mut state = self.state();
+        let linewright = state.linewright.clone();
+        if let Some(milestone) = change.milestone
+            && !state
+                .milestones
+                .iter()
+                .any(|known| known.number == milestone)
+        {
+            bail!("the repository has no milestone {milestone}");
+        }
+        let record = state.issue_written(issue, now)?;
+        if let Some(title) = &change.title {
+            record.issue.title.clone_from(title);
+        }
+        if let Some(body) = &change.body {
+            record.issue.body.clone_from(body);
+        }
+        if let Some(milestone) = change.milestone {
+            record.milestone = Some(milestone);
+        }
+        let had_labels = record.issue.labels.clone();
+        let had_assignees = record.issue.assignees.clone();
+        match change.state {
+            Some(json::IssueState::Closed) if record.closing.is_none() => {
+                record.close(
+                    now,
+                    Some(linewright.clone()),
+                    None,
+                    IssueCloseReason::Completed,
+                );
+            }
+            Some(json::IssueState::Open) if record.closing.is_some() => record.reopen(now),
+            Some(json::IssueState::Open | json::IssueState::Closed) | None => {}
+        }
+        if let Some(labels) = &change.labels {
+            for label in had_labels.iter().filter(|had| !labels.contains(had)) {
+                state.remove_label(issue, label, now)?;
+            }
+            for label in labels {
+                state.ensure_label(label);
+                state.add_label(issue, label, &linewright, now)?;
+            }
+        }
+        if let Some(assignees) = &change.assignees {
+            for person in had_assignees.iter().filter(|had| !assignees.contains(had)) {
+                state.unassign(issue, person, &linewright, now)?;
+            }
+            let assignable: Vec<Login> = assignees
+                .iter()
+                .filter(|person| !state.unassignable.contains(person))
+                .cloned()
+                .collect();
+            for person in &assignable {
+                state.assign(issue, person, &linewright, now)?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()> {
+        let now = self.now();
+        let mut state = self.state();
+        state.issue_mut(of)?;
+        state.issue_written(issue, now)?.duplicate_of = Some(of);
+        Ok(())
+    }
+
+    async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()> {
+        let mut state = self.state();
+        state.comment_at(id)?;
+        state.hidden.insert(id.to_string(), reason);
+        Ok(())
+    }
+
+    async fn milestones(&self) -> Result<Vec<Milestone>> {
+        Ok(self.state().milestones.clone())
+    }
+
+    async fn issue_statuses(&self) -> Result<Vec<IssueStatus>> {
+        Ok(self.state().statuses.clone())
+    }
+
+    async fn set_issue_status(
+        &self,
+        issue: Number,
+        status: &str,
+        duplicate_of: Option<Number>,
+    ) -> Result<()> {
+        let now = self.now();
+        let mut state = self.state();
+        let linewright = state.linewright.clone();
+        let found = state
+            .statuses
+            .iter()
+            .find(|known| known.name == status)
+            .cloned()
+            .with_context(|| format!("the repository has no issue status `{status}`"))?;
+        if let Some(of) = duplicate_of {
+            state.issue_mut(of)?;
+        }
+        let record = state.issue_written(issue, now)?;
+        record.status = Some(found.name.clone());
+        let reason = match found.category {
+            StatusCategory::Completed => Some(IssueCloseReason::Completed),
+            StatusCategory::NotPlanned => Some(IssueCloseReason::NotPlanned),
+            StatusCategory::Duplicate => {
+                record.duplicate_of = duplicate_of;
+                Some(IssueCloseReason::Duplicate)
+            }
+            StatusCategory::Backlog | StatusCategory::Planned | StatusCategory::Started => None,
+        };
+        match (reason, &mut record.closing) {
+            (Some(reason), Some(closing)) => closing.reason = reason,
+            (Some(reason), None) => record.close(now, Some(linewright), None, reason),
+            (None, Some(_)) => record.reopen(now),
+            (None, None) => {}
+        }
+        Ok(())
+    }
+
+    async fn issue_fields(&self) -> Result<Vec<IssueFieldDefinition>> {
+        Ok(self
+            .state()
+            .issue_fields
+            .iter()
+            .map(|name| IssueFieldDefinition {
+                name: name.clone(),
+                node_id: format!("IFT_{name}"),
+            })
+            .collect())
+    }
+
+    async fn issue_details(&self, number: Number) -> Result<IssueDetails> {
+        self.read_item()?;
+        let mut state = self.state();
+        let record = state.issue_mut(number)?.clone();
+        let hidden = (1..=record.issue.comments.len())
+            .map(|index| format!("IC_{number}-{index}", number = number.0))
+            .filter_map(|id| state.hidden.get(&id).map(|reason| (id, *reason)))
+            .collect();
+        Ok(IssueDetails {
+            milestone: record.milestone,
+            issue_type: record.issue_type,
+            status: record.status,
+            duplicate_of: record.duplicate_of,
+            hidden,
+        })
     }
 
     async fn set_issue_fields(&self, issue: Number, fields: &[IssueField]) -> Result<()> {
@@ -3074,25 +3299,14 @@ impl Store for LocalStore {
     }
 
     async fn edit_comment(&self, id: &str, body: &str) -> Result<()> {
-        let (number, index) = id
-            .strip_prefix("IC_")
-            .and_then(|rest| rest.split_once('-'))
-            .and_then(|(number, index)| Some((number.parse().ok()?, index.parse::<usize>().ok()?)))
-            .with_context(|| format!("there is no comment `{id}`"))?;
         let now = self.now();
         let mut state = self.state();
-        let count = match state.item_mut(Number(number))? {
-            Written::Issue(record) => record.issue.comments.len(),
-            Written::Pull(pull) => pull.comments.len(),
-        };
-        if !(1..=count).contains(&index) {
-            bail!("there is no comment `{id}`");
-        }
-        let comments = match state.item_written(Number(number), now)? {
+        let (number, index) = state.comment_at(id)?;
+        let comments = match state.item_written(number, now)? {
             Written::Issue(record) => &mut record.issue.comments,
             Written::Pull(pull) => &mut pull.comments,
         };
-        comments[index - 1].body = body.to_string();
+        comments[index].body = body.to_string();
         Ok(())
     }
 

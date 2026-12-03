@@ -91,8 +91,8 @@ async fn a_persons_comment_an_issue_type_and_a_reopening_move_when_an_issue_was_
     };
     store.comment_as("alice", issue, "Another.").unwrap();
     written("a person's comment").await;
-    store.set_issue_type(issue, "Bug").await.unwrap();
-    written("an issue type").await;
+    store.set_issue_type(issue, None).await.unwrap();
+    written("an issue type cleared").await;
     store
         .close_issue(issue, IssueCloseReason::NotPlanned)
         .await

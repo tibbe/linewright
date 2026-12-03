@@ -5,9 +5,12 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::{Item, Login, Number};
 use crate::settings_file::{self, Value as Setting};
-use crate::store::Categories;
+use crate::store::json::IssueState;
 use crate::store::operations::{
-    FileIssue, Label, Missing, OpenPull, Reason, RepoFacts, RunFacts, Write,
+    CloseAs, FileIssue, IssueUpdate, Label, Missing, OpenPull, Reason, RepoFacts, RunFacts, Write,
+};
+use crate::store::{
+    Categories, HideReason, IssueFieldDefinition, IssueStatus, Milestone, StatusCategory,
 };
 
 /// The `can` of the mapping `text`, which has no problem.
@@ -24,6 +27,7 @@ fn sent_back(can: &str, outputs: &Value) -> Vec<String> {
     match check(
         &json!({ "outcome": "done", "outputs": outputs }),
         &can_of(can),
+        &repo(),
     ) {
         Ok(asked) => panic!("not sent back: {asked:?}"),
         Err(reasons) => reasons.iter().map(Reason::to_string).collect(),
@@ -34,13 +38,19 @@ fn asked(can: &str, outputs: &Value) -> Asked {
     check(
         &json!({ "outcome": "done", "outputs": outputs }),
         &can_of(can),
+        &repo(),
     )
     .unwrap()
 }
 
 #[test_log::test]
 fn a_result_without_outputs_asks_for_none() {
-    let asked = check(&json!({ "outcome": "done" }), &can_of("add_comment: {}\n")).unwrap();
+    let asked = check(
+        &json!({ "outcome": "done" }),
+        &can_of("add_comment: {}\n"),
+        &repo(),
+    )
+    .unwrap();
 
     assert_eq!(asked.requested(), []);
 }
@@ -198,6 +208,7 @@ fn repo() -> RepoFacts {
         categories: Categories::Labels,
         default_branch: "main".into(),
         required_label: Some("linewright".into()),
+        linewright: Login::new("linewright-bot"),
     }
 }
 
@@ -209,11 +220,31 @@ fn planned(
     run: &RunFacts,
     made: &Made,
 ) -> Result<Vec<Write>, OutputError> {
+    match planned_where(can, outputs, run, made, &Shown::default())? {
+        Planned::Writes(writes) => Ok(writes),
+        Planned::Skip(why) => panic!("skipped: {why}"),
+    }
+}
+
+/// What the last output of `outputs`, from `can`, comes to, with what
+/// `made` filed, where the store shows `shown`.
+fn planned_where(
+    can: &str,
+    outputs: &Value,
+    run: &RunFacts,
+    made: &Made,
+    shown: &Shown,
+) -> Result<Planned, OutputError> {
     let can = can_of(can);
-    let asked = check(&json!({ "outcome": "done", "outputs": outputs }), &can).unwrap();
+    let asked = check(
+        &json!({ "outcome": "done", "outputs": outputs }),
+        &can,
+        &repo(),
+    )
+    .unwrap();
     let requested = asked.requested().last().unwrap();
     let settings = can.get(requested.output.name()).unwrap();
-    plan(requested, settings, run, &repo(), made)
+    plan(requested, settings, run, &repo(), made, shown)
 }
 
 fn label(name: &str, missing: Missing) -> Label {
@@ -300,10 +331,15 @@ fn added(write: &Write) -> (Number, &Label) {
         | Write::FileIssue(_)
         | Write::LinkSubIssue { .. }
         | Write::CloseIssue { .. }
+        | Write::UpdateIssue(_)
+        | Write::HideComment { .. }
         | Write::ClosePull { .. }
         | Write::RemoveLabel { .. }
         | Write::SetType { .. }
+        | Write::SetStatus { .. }
+        | Write::SetField { .. }
         | Write::Assign { .. }
+        | Write::Unassign { .. }
         | Write::Push { .. }
         | Write::PushToPull { .. }
         | Write::OpenPull(_)
@@ -435,6 +471,7 @@ fn an_item_that_does_not_fit_the_required_settings_says_why() {
     let asked = check(
         &json!({ "outcome": "done", "outputs": [{ "type": "add_comment", "body": "B" }] }),
         &can,
+        &repo(),
     )
     .unwrap();
     let requested = &asked.requested()[0];
@@ -448,7 +485,10 @@ fn an_item_that_does_not_fit_the_required_settings_says_why() {
     let shown = |labels: &[&str], title: &str| ItemShown {
         labels: labels.iter().map(ToString::to_string).collect(),
         title: title.into(),
+        body: String::new(),
         author: Login::new("alice"),
+        open: true,
+        comments: vec![],
     };
 
     assert_eq!(required.len(), 1);
@@ -460,5 +500,615 @@ fn an_item_that_does_not_fit_the_required_settings_says_why() {
     assert_eq!(
         required[0].fits(&shown(&["bug"], "Crash")).as_deref(),
         Some("the title of #7 does not start with `[x]`")
+    );
+}
+
+/// The store showing the issue #7, open where `open` says, with `body`.
+fn showing_issue(body: &str, open: bool) -> Shown {
+    Shown {
+        items: BTreeMap::from([(
+            Number(7),
+            ItemShown {
+                labels: vec![],
+                title: "Crash".into(),
+                body: body.into(),
+                author: Login::new("alice"),
+                open,
+                comments: vec!["IC_1".into()],
+            },
+        )]),
+        ..Shown::default()
+    }
+}
+
+/// The body that an `update_issue` from `can` gives #7, whose body is
+/// `old`.
+fn updated_body(can: &str, update: &Value, old: &str) -> Option<String> {
+    let mut output = update.clone();
+    output["type"] = json!("update_issue");
+    match planned_where(
+        can,
+        &json!([output]),
+        &run_on_issue(),
+        &Made::default(),
+        &showing_issue(old, true),
+    ) {
+        Ok(Planned::Writes(writes)) => match &writes[..] {
+            [Write::UpdateIssue(updated)] => updated.body.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test_log::test]
+fn an_issue_update_changes_only_what_its_settings_allow() {
+    let update = json!([{ "type": "update_issue", "title": "New", "body": "More.",
+        "status": "closed", "labels": ["bug"], "assignees": ["@alice"], "milestone": 3 }]);
+    let only = |can: &str| planned(can, &update, &run_on_issue(), &Made::default()).unwrap();
+
+    assert_eq!(
+        only("update_issue: {}\n"),
+        [Write::UpdateIssue(IssueUpdate {
+            issue: Number(7),
+            title: None,
+            body: None,
+            state: None,
+            labels: Some(vec![label("bug", Missing::Fail)]),
+            assignees: Some(vec![Login::new("alice"), Login::new("linewright-bot")]),
+            milestone: Some(Number(3)),
+        })],
+        "`title`, `body` and `status` are `false` by default"
+    );
+    assert_eq!(
+        only("update_issue: { title: true, body: true, status: true, operation: replace }\n"),
+        [Write::UpdateIssue(IssueUpdate {
+            issue: Number(7),
+            title: Some("New".into()),
+            body: Some("More.".into()),
+            state: Some(IssueState::Closed),
+            labels: Some(vec![label("bug", Missing::Fail)]),
+            assignees: Some(vec![Login::new("alice"), Login::new("linewright-bot")]),
+            milestone: Some(Number(3)),
+        })]
+    );
+}
+
+#[test_log::test]
+fn an_issue_update_puts_its_body_where_its_operation_says() {
+    let can = "update_issue: { body: true }\n";
+    let island = "<!-- linewright:island -->\nNow.\n<!-- /linewright:island -->";
+
+    assert_eq!(
+        updated_body(can, &json!({ "body": "Now." }), "Before."),
+        Some("Before.\n\nNow.".into()),
+        "`append` by default"
+    );
+    assert_eq!(
+        updated_body(
+            "update_issue: { body: true, operation: prepend }\n",
+            &json!({ "body": "Now." }),
+            "Before."
+        ),
+        Some("Now.\n\nBefore.".into()),
+        "the setting where the agent gives none"
+    );
+    assert_eq!(
+        updated_body(
+            can,
+            &json!({ "body": "Now.", "operation": "replace-island" }),
+            "Before."
+        ),
+        Some(format!("Before.\n\n{island}"))
+    );
+    assert_eq!(
+        updated_body(
+            can,
+            &json!({ "body": "Now.", "operation": "replace-island" }),
+            "Before.\n\n<!-- linewright:island -->\nThen.\n<!-- /linewright:island -->\n\nAfter."
+        ),
+        Some(format!("Before.\n\n{island}\n\nAfter."))
+    );
+}
+
+#[test_log::test]
+fn a_milestone_is_named_by_its_number_or_its_title() {
+    let shown = Shown {
+        milestones: vec![Milestone {
+            number: Number(2),
+            title: "v1.0".into(),
+        }],
+        ..Shown::default()
+    };
+    let milestone = |given: Value, showing: &Shown| {
+        let mut output = json!({ "type": "assign_milestone", "issue_number": 9 });
+        output
+            .as_object_mut()
+            .unwrap()
+            .extend(given.as_object().unwrap().clone());
+        planned_where(
+            "assign_milestone: {}\n",
+            &json!([output]),
+            &run_on_issue(),
+            &Made::default(),
+            showing,
+        )
+        .map(|planned| match planned {
+            Planned::Writes(writes) => match &writes[..] {
+                [Write::UpdateIssue(update)] => (update.issue, update.milestone),
+                other => panic!("{other:?}"),
+            },
+            Planned::Skip(why) => panic!("skipped: {why}"),
+        })
+    };
+
+    assert_eq!(
+        milestone(json!({ "milestone_number": 5 }), &Shown::default()),
+        Ok((Number(7), Some(Number(5)))),
+        "the triggering issue, not the number the agent gives"
+    );
+    assert_eq!(
+        milestone(json!({ "milestone_title": "v1.0" }), &shown),
+        Ok((Number(7), Some(Number(2))))
+    );
+    assert_eq!(
+        milestone(json!({ "milestone_title": "v2.0" }), &shown),
+        Err(OutputError::Refused {
+            reason: "the repository has no milestone `v2.0`: its milestones are `v1.0`".into()
+        })
+    );
+    let unnamed = sent_back(
+        "assign_milestone: {}\n",
+        &json!([{ "type": "assign_milestone", "issue_number": 9 }]),
+    );
+    assert!(
+        unnamed[0].ends_with("it gives neither `milestone_number` nor `milestone_title`"),
+        "{unnamed:?}"
+    );
+}
+
+#[test_log::test]
+fn closing_an_issue_comments_then_closes_with_its_reason() {
+    let close = |can: &str, output: Value| {
+        planned(can, &json!([output]), &run_on_issue(), &Made::default()).unwrap()
+    };
+    let closed = |close_as| Write::CloseIssue {
+        issue: Number(7),
+        close_as,
+    };
+    let comment = Write::Comment {
+        on: Number(7),
+        body: "Fixed in #8.".into(),
+    };
+
+    assert_eq!(
+        close(
+            "close_issue: {}\n",
+            json!({ "type": "close_issue", "body": "Fixed in #8." })
+        ),
+        [comment.clone(), closed(CloseAs::Completed)]
+    );
+    assert_eq!(
+        close(
+            "close_issue: { state-reason: not_planned }\n",
+            json!({ "type": "close_issue", "body": "Fixed in #8.", "duplicate_of": 3 })
+        ),
+        [comment, closed(CloseAs::NotPlanned)],
+        "`state-reason` where the agent gives none"
+    );
+    assert_eq!(
+        close(
+            "close_issue: { allow-body: false }\n",
+            json!({ "type": "close_issue", "body": "Fixed in #8.", "duplicate_of": 3,
+                "state_reason": "duplicate" })
+        ),
+        [closed(CloseAs::Duplicate {
+            of: Some(Number(3))
+        })]
+    );
+}
+
+#[test_log::test]
+fn a_hidden_comment_is_spam_unless_said_and_skipped_where_its_reason_is_not_allowed() {
+    let hide = |can: &str, output: Value| {
+        planned_where(
+            can,
+            &json!([output]),
+            &run_on_issue(),
+            &Made::default(),
+            &showing_issue("", true),
+        )
+    };
+
+    assert_eq!(
+        hide(
+            "hide_comment: {}\n",
+            json!({ "type": "hide_comment", "comment_id": "IC_1" })
+        ),
+        Ok(Planned::Writes(vec![Write::HideComment {
+            comment: "IC_1".into(),
+            reason: HideReason::Spam,
+        }]))
+    );
+    assert_eq!(
+        hide(
+            "hide_comment: { allowed-reasons: [OUTDATED] }\n",
+            json!({ "type": "hide_comment", "comment_id": "IC_1" })
+        ),
+        Ok(Planned::Skip(
+            "`allowed-reasons` lacks the reason `SPAM`".into()
+        ))
+    );
+    assert_eq!(
+        hide(
+            "hide_comment: { allowed-reasons: [OUTDATED] }\n",
+            json!({ "type": "hide_comment", "comment_id": "IC_1", "reason": "ABUSE" })
+        ),
+        Ok(Planned::Skip(
+            "`allowed-reasons` lacks the reason `ABUSE`".into()
+        )),
+        "a reason that the agent gives is skipped too, not sent back"
+    );
+    assert_eq!(
+        hide(
+            "hide_comment: {}\n",
+            json!({ "type": "hide_comment", "comment_id": "IC_9" })
+        ),
+        Err(OutputError::Refused {
+            reason: "the comment `IC_9` is not on #7".into()
+        }),
+        "the comment is on the item of its `target`"
+    );
+}
+
+#[test_log::test]
+fn assigning_counts_each_account_named_against_its_max() {
+    let assign = json!({ "type": "assign_to_user", "issue_number": 7,
+        "assignees": ["@alice", "bob"], "assignee": "carol" });
+
+    assert_eq!(
+        sent_back("assign_to_user: { max: 2 }\n", &json!([assign])),
+        ["it asks for 3 `assign_to_user` outputs, and the stage may ask for at most 2"]
+    );
+    assert_eq!(
+        planned(
+            "assign_to_user: { max: 3 }\n",
+            &json!([assign]),
+            &run_on_issue(),
+            &Made::default()
+        ),
+        Ok(vec![Write::Assign {
+            on: Number(7),
+            people: vec![Login::new("alice"), Login::new("bob"), Login::new("carol")],
+        }])
+    );
+}
+
+#[test_log::test]
+fn linewright_stays_assigned_to_the_items_that_its_run_holds() {
+    let unassigned = planned(
+        "unassign_from_user: { target: \"*\" }\n",
+        &json!([{ "type": "unassign_from_user", "issue_number": 9,
+            "assignees": ["linewright-bot", "@bob"] }]),
+        &run_on_issue(),
+        &Made::default(),
+    );
+    let held = planned(
+        "unassign_from_user: {}\n",
+        &json!([{ "type": "unassign_from_user", "assignee": "linewright-bot" }]),
+        &run_on_issue(),
+        &Made::default(),
+    );
+    let replaced = planned(
+        "update_issue: {}\n",
+        &json!([{ "type": "update_issue", "assignees": ["alice"] }]),
+        &run_on_issue(),
+        &Made::default(),
+    );
+
+    assert_eq!(
+        unassigned,
+        Ok(vec![Write::Unassign {
+            on: Number(9),
+            people: vec![Login::new("linewright-bot"), Login::new("bob")],
+        }]),
+        "an item that the run does not hold"
+    );
+    assert_eq!(held, Ok(vec![]));
+    assert_eq!(
+        replaced,
+        Ok(vec![Write::UpdateIssue(IssueUpdate {
+            assignees: Some(vec![Login::new("alice"), Login::new("linewright-bot")]),
+            ..IssueUpdate::of(Number(7))
+        })])
+    );
+}
+
+fn with_types(types: &[&str]) -> RepoFacts {
+    RepoFacts {
+        categories: Categories::IssueTypes(types.iter().map(ToString::to_string).collect()),
+        ..repo()
+    }
+}
+
+#[test_log::test]
+fn an_issue_type_that_the_repository_lacks_goes_back_with_its_part() {
+    let typed = |issue_type: &str, repo: &RepoFacts| {
+        check(
+            &json!({ "outcome": "done", "outputs": [
+                { "type": "set_issue_type", "issue_type": issue_type }
+            ] }),
+            &can_of("set_issue_type: {}\n"),
+            repo,
+        )
+        .map(|_| ())
+        .map_err(|reasons| reasons.iter().map(Reason::to_string).collect::<Vec<_>>())
+    };
+
+    assert_eq!(
+        typed("Epic", &with_types(&["Bug", "Feature"])),
+        Err(vec![
+            "its `issue_type` is `Epic`, and the repository's issue types are `Bug`, `Feature`"
+                .to_string()
+        ])
+    );
+    assert_eq!(
+        typed("Epic", &repo()),
+        Err(vec![
+            "its `issue_type` is `Epic`, and the repository has no issue types".to_string()
+        ])
+    );
+    assert_eq!(typed("bug", &with_types(&["Bug"])), Ok(()));
+    assert_eq!(typed("", &repo()), Ok(()), "an empty type clears it");
+}
+
+#[test_log::test]
+fn an_issue_type_is_written_as_the_repository_spells_it_and_empty_clears_it() {
+    let typed = |issue_type: &str| {
+        let can = can_of("set_issue_type: {}\n");
+        let repo = with_types(&["Bug"]);
+        let asked = check(
+            &json!({ "outcome": "done", "outputs": [
+                { "type": "set_issue_type", "issue_type": issue_type }
+            ] }),
+            &can,
+            &repo,
+        )
+        .unwrap();
+        let requested = &asked.requested()[0];
+        plan(
+            requested,
+            can.get(OutputName::SetIssueType).unwrap(),
+            &run_on_issue(),
+            &repo,
+            &Made::default(),
+            &Shown::default(),
+        )
+    };
+
+    assert_eq!(
+        typed("bug"),
+        Ok(Planned::Writes(vec![Write::SetType {
+            issue: Number(7),
+            issue_type: Some("Bug".into()),
+        }]))
+    );
+    assert_eq!(
+        typed(""),
+        Ok(Planned::Writes(vec![Write::SetType {
+            issue: Number(7),
+            issue_type: None,
+        }]))
+    );
+}
+
+#[test_log::test]
+fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
+    let statuses = vec![
+        IssueStatus {
+            id: 1,
+            name: "In progress".into(),
+            category: StatusCategory::Started,
+        },
+        IssueStatus {
+            id: 2,
+            name: "Done".into(),
+            category: StatusCategory::Completed,
+        },
+    ];
+    let status = |can: &str, given: Value, open: bool| {
+        planned_where(
+            can,
+            &json!([{ "type": "set_issue_status", "status": given }]),
+            &run_on_issue(),
+            &Made::default(),
+            &Shown {
+                statuses: statuses.clone(),
+                ..showing_issue("", open)
+            },
+        )
+    };
+    let set = |index: usize| {
+        Ok(Planned::Writes(vec![Write::SetStatus {
+            issue: Number(7),
+            status: statuses[index].clone(),
+            duplicate_of: None,
+        }]))
+    };
+
+    assert_eq!(
+        status("set_issue_status: {}\n", json!("in progress"), true),
+        set(0)
+    );
+    assert_eq!(
+        status("set_issue_status: {}\n", json!(2), true),
+        Ok(Planned::Skip(
+            "the status `Done` would close #7, and `allow-close` is false".into()
+        ))
+    );
+    assert_eq!(
+        status(
+            "set_issue_status: { allow-close: true }\n",
+            json!("Done"),
+            true
+        ),
+        set(1)
+    );
+    assert_eq!(
+        status("set_issue_status: {}\n", json!("In progress"), false),
+        Ok(Planned::Skip(
+            "the status `In progress` would reopen #7, and `allow-reopen` is false".into()
+        ))
+    );
+    assert_eq!(
+        status(
+            "set_issue_status: { allow-reopen: true }\n",
+            json!("In progress"),
+            false
+        ),
+        set(0)
+    );
+    assert_eq!(
+        status(
+            "set_issue_status: { allowed: [\"In *\"] }\n",
+            json!(2),
+            false
+        ),
+        Ok(Planned::Skip(
+            "`allowed` does not allow the status `Done`".into()
+        )),
+        "a status given by its ID is held to `allowed` too"
+    );
+    assert_eq!(
+        status("set_issue_status: {}\n", json!("Blocked"), true),
+        Err(OutputError::Refused {
+            reason: "the repository has no issue status `Blocked`".into()
+        })
+    );
+}
+
+#[test_log::test]
+fn a_field_is_named_by_its_name_or_its_id_and_held_to_the_allowed_fields() {
+    let shown = Shown {
+        fields: vec![IssueFieldDefinition {
+            name: "Priority".into(),
+            node_id: "IFT_1".into(),
+        }],
+        ..Shown::default()
+    };
+    let field = |can: &str, output: Value| {
+        planned_where(
+            can,
+            &json!([output]),
+            &run_on_issue(),
+            &Made::default(),
+            &shown,
+        )
+    };
+    let set = Ok(Planned::Writes(vec![Write::SetField {
+        issue: Number(7),
+        field: IssueField {
+            name: "Priority".into(),
+            value: FieldValue::Text("High".into()),
+        },
+    }]));
+
+    assert_eq!(
+        field(
+            "set_issue_field: {}\n",
+            json!({ "type": "set_issue_field", "field_node_id": "IFT_1", "value": "High" })
+        ),
+        set
+    );
+    assert_eq!(
+        field(
+            "set_issue_field: { allowed-fields: [Priority] }\n",
+            json!({ "type": "set_issue_field", "field_name": "Priority", "value": "High" })
+        ),
+        set
+    );
+    assert_eq!(
+        field(
+            "set_issue_field: {}\n",
+            json!({ "type": "set_issue_field", "field_node_id": "IFT_2", "value": "High" })
+        ),
+        Err(OutputError::Refused {
+            reason: "the repository has no issue field with the ID `IFT_2`".into()
+        })
+    );
+}
+
+#[test_log::test]
+fn the_schema_limits_types_statuses_and_fields_to_those_allowed() {
+    let shape = |can: &str| schema(&can_of(can)).unwrap()["items"]["oneOf"][0].clone();
+
+    let types = shape("set_issue_type: { allowed: [Bug] }\n");
+    let fields = shape("set_issue_field: { allowed-fields: [Priority] }\n");
+
+    assert_eq!(types["properties"]["issue_type"]["pattern"], "^(?:Bug|)$");
+    assert_eq!(
+        fields["properties"]["field_name"]["enum"],
+        json!(["Priority"])
+    );
+    assert_eq!(fields["properties"].get("field_node_id"), None);
+    assert!(
+        fields["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("field_name"))
+    );
+}
+
+#[test_log::test]
+fn a_login_that_an_assignment_gives_with_an_at_is_held_to_allowed_and_blocked() {
+    let assignees = |can: &str| {
+        schema(&can_of(can)).unwrap()["items"]["oneOf"][0]["properties"]["assignees"]["items"]
+            .clone()
+    };
+
+    let blocked = assignees("assign_to_user: { blocked: [\"ali*\"] }\n");
+    let allowed = assignees("assign_to_user: { allowed: [bob] }\n");
+
+    assert_eq!(blocked["not"]["pattern"], "^@?(?:ali.*)$");
+    assert_eq!(allowed["pattern"], "^@?(?:bob)$");
+}
+
+#[test_log::test]
+fn an_output_on_an_issue_that_the_run_lacks_is_refused_and_one_that_does_not_fit_skipped() {
+    let refused = planned(
+        "close_issue: {}\n",
+        &json!([{ "type": "close_issue", "body": "Done." }]),
+        &RunFacts {
+            item: Some(Item::Pull(Number(8))),
+            ..RunFacts::default()
+        },
+        &Made::default(),
+    );
+    let can = can_of("set_issue_type: { required-labels: [bug] }\n");
+    let asked = check(
+        &json!({ "outcome": "done", "outputs": [
+            { "type": "set_issue_type", "issue_type": "" }
+        ] }),
+        &can,
+        &repo(),
+    )
+    .unwrap();
+    let required = requirements(
+        &asked.requested()[0],
+        can.get(OutputName::SetIssueType).unwrap(),
+        &run_on_issue(),
+        &Made::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        refused,
+        Err(OutputError::Lacks {
+            needs: Needs::Issue
+        })
+    );
+    assert_eq!(
+        required[0].fits(&showing_issue("", true).items[&Number(7)]),
+        Some("#7 does not have the label `bug`".into())
     );
 }

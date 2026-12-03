@@ -12,11 +12,16 @@ mod settings;
 mod tests;
 
 pub use asked::{
-    AddComment, Asked, CommentRef, CreateIssue, CreatePullRequest, FieldValue, IssueField,
-    ItemNumber, ItemRef, Labels, LinkSubIssue, MarkReady, Output, OutputId,
-    PushToPullRequestBranch, Requested, TemporaryId, check,
+    Accounts, AddComment, Asked, AssignMilestone, AssignToUser, BodyOperation, CloseIssue,
+    CommentRef, CreateIssue, CreatePullRequest, FieldRef, FieldValue, HideComment, IssueField,
+    ItemNumber, ItemRef, Labels, LinkSubIssue, MarkReady, MilestoneRef, Output, OutputId,
+    PushToPullRequestBranch, Requested, SetIssueField, SetIssueStatus, SetIssueType, StateReason,
+    StatusRef, TemporaryId, UnassignFromUser, UpdateIssue, check,
 };
 pub use names::{Needs, OutputName, SettingName};
-pub use plan::{ItemShown, Made, OutputError, Required, nothing_to_push, plan, requirements};
+pub use plan::{
+    ItemShown, Made, OutputError, Planned, Reads, Required, Shown, nothing_to_push, plan, reads,
+    requirements,
+};
 pub use schema::schema;
 pub use settings::{Can, Settings, Target, can};

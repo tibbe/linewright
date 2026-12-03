@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow};
 
 use super::{
-    Doubt, FileIssue, Label, Missing, OpenPull, Reason, RunFacts, Write, WriteError, Written,
+    CloseAs, Doubt, FileIssue, Label, Missing, OpenPull, Reason, RunFacts, Write, WriteError,
+    Written,
 };
 use crate::attachments::{self, Resolved};
-use crate::domain::{IssueCloseReason, Number, PullState, Timestamp};
+use crate::domain::{Number, PullState, Timestamp};
 use crate::git::{self, CommitId};
 use crate::store::changes::ItemRead;
 use crate::store::json::IssueState;
-use crate::store::{AttachError, NewIssue, NewPull, PushError, PushMode, Store};
+use crate::store::{AttachError, IssueChange, NewIssue, NewPull, PushError, PushMode, Store};
 
 /// Does `write` through `store`, at most once: where the store is already as
 /// the write would make it, the write is done without a request that
@@ -35,7 +36,7 @@ pub async fn execute(
             retried(store.add_sub_issue(*parent, *sub).await)?;
             Ok(Written::Done)
         }
-        Write::CloseIssue { issue } => {
+        Write::CloseIssue { issue, close_as } => {
             let read = retried(store.item(*issue).await)?;
             let open = match read {
                 Some(ItemRead::Issue(read)) => read.json.state == IssueState::Open,
@@ -44,8 +45,35 @@ pub async fn execute(
                 }
             };
             if open {
-                retried(store.close_issue(*issue, IssueCloseReason::Completed).await)?;
+                retried(store.close_issue(*issue, close_as.reason()).await)?;
             }
+            if let CloseAs::Duplicate { of: Some(of) } = close_as {
+                retried(store.mark_duplicate(*issue, *of).await)?;
+            }
+            Ok(Written::Done)
+        }
+        Write::UpdateIssue(update) => {
+            let labels = match &update.labels {
+                Some(labels) => Some(labels_to_add(store, labels).await?),
+                None => None,
+            };
+            let body = match &update.body {
+                Some(body) => Some(uploaded(store, body, run).await?),
+                None => None,
+            };
+            let change = IssueChange {
+                title: update.title.clone(),
+                body,
+                state: update.state,
+                labels,
+                assignees: update.assignees.clone(),
+                milestone: update.milestone,
+            };
+            retried(store.update_issue(update.issue, &change).await)?;
+            Ok(Written::Done)
+        }
+        Write::HideComment { comment, reason } => {
+            retried(store.hide_comment(comment, *reason).await)?;
             Ok(Written::Done)
         }
         Write::ClosePull { pull } => {
@@ -66,14 +94,41 @@ pub async fn execute(
             Ok(Written::Done)
         }
         Write::SetType { issue, issue_type } => {
-            retried(store.set_issue_type(*issue, issue_type).await)?;
+            retried(store.set_issue_type(*issue, issue_type.as_deref()).await)?;
             Ok(Written::Done)
         }
-        Write::Assign { on, person } => {
-            let refused = retried(store.assign_people(*on, std::slice::from_ref(person)).await)?;
-            if !refused.is_empty() {
-                tracing::warn!(item = on.0, person = %person, "the store refused the assignment");
+        Write::SetStatus {
+            issue,
+            status,
+            duplicate_of,
+            ..
+        } => {
+            retried(
+                store
+                    .set_issue_status(*issue, &status.name, *duplicate_of)
+                    .await,
+            )?;
+            Ok(Written::Done)
+        }
+        Write::SetField { issue, field } => {
+            retried(
+                store
+                    .set_issue_fields(*issue, std::slice::from_ref(field))
+                    .await,
+            )?;
+            Ok(Written::Done)
+        }
+        Write::Assign { on, people } => {
+            let refused = retried(store.assign_people(*on, people).await)?;
+            if let Some(person) = refused.first() {
+                return Err(WriteError::Fail(anyhow!(
+                    "the store refused to assign `{person}` to {on}"
+                )));
             }
+            Ok(Written::Done)
+        }
+        Write::Unassign { on, people } => {
+            retried(store.unassign_people(*on, people).await)?;
             Ok(Written::Done)
         }
         Write::Push { branch, base } => push(store, branch, base.as_deref(), run, doubt).await,
@@ -145,6 +200,7 @@ pub async fn lacking_label(store: &dyn Store, writes: &[Write]) -> anyhow::Resul
         let labels: &[Label] = match write {
             Write::AddLabel { label, .. } => std::slice::from_ref(label),
             Write::FileIssue(issue) => &issue.labels,
+            Write::UpdateIssue(update) => update.labels.as_deref().unwrap_or_default(),
             Write::OpenPull(pull) => &pull.labels,
             Write::Comment { .. }
             | Write::EditComment { .. }
@@ -153,7 +209,11 @@ pub async fn lacking_label(store: &dyn Store, writes: &[Write]) -> anyhow::Resul
             | Write::ClosePull { .. }
             | Write::RemoveLabel { .. }
             | Write::SetType { .. }
+            | Write::SetStatus { .. }
+            | Write::SetField { .. }
+            | Write::HideComment { .. }
             | Write::Assign { .. }
+            | Write::Unassign { .. }
             | Write::Push { .. }
             | Write::PushToPull { .. }
             | Write::EditBody { .. }
