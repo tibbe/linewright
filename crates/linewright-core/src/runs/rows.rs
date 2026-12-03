@@ -17,8 +17,9 @@ use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
     AtStart, Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, NotFailed,
-    Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept,
-    StageVisit, StartedBy, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId,
+    SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, StartedBy, State, Visit,
+    WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::made::{self, Made};
@@ -494,6 +495,7 @@ pub(super) async fn keep_session(
     pool: &SqlitePool,
     work_dir: &Path,
     run: RunId,
+    visit: Visit,
     session: &WorkerSession,
 ) -> Result<()> {
     let keeping = || format!("keeping the session of {} in the run {run}", session.worker);
@@ -528,7 +530,50 @@ pub(super) async fn keep_session(
     .execute(&mut *tx)
     .await
     .with_context(keeping)?;
+    name_stage_session(&mut tx, run, visit, SessionNumber(seq))
+        .await
+        .with_context(keeping)?;
     tx.commit().await.with_context(keeping)
+}
+
+pub(super) async fn stage_session(
+    pool: &SqlitePool,
+    run: RunId,
+    visit: Visit,
+    session: StageSession,
+) -> Result<()> {
+    let recording = || format!("recording the session of a stage of the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
+    match session {
+        StageSession::GoesOn(number) => name_stage_session(&mut tx, run, visit, number).await,
+    }
+    .with_context(recording)?;
+    tx.commit().await.with_context(recording)
+}
+
+/// Names the session `number` of run `run` as the one its stage's `visit`
+/// works in.
+async fn name_stage_session(
+    conn: &mut sqlx::SqliteConnection,
+    run: RunId,
+    visit: Visit,
+    SessionNumber(seq): SessionNumber,
+) -> Result<()> {
+    let named = sqlx::query(
+        "UPDATE run_stages SET session = ?1 WHERE run = ?2 AND visit = ?3
+            AND EXISTS (SELECT 1 FROM sessions WHERE run = ?2 AND seq = ?1)",
+    )
+    .bind(seq)
+    .bind(run.row()?)
+    .bind(i64::from(visit.get()))
+    .execute(conn)
+    .await?;
+    anyhow::ensure!(
+        named.rows_affected() == 1,
+        "the run {run} has no visit {} or no session {seq}",
+        visit.get()
+    );
+    Ok(())
 }
 
 pub(super) async fn session(
@@ -536,9 +581,9 @@ pub(super) async fn session(
     work_dir: &Path,
     run: RunId,
     worker: &str,
-) -> Result<Option<WorkerSession>> {
+) -> Result<Option<NumberedSession>> {
     let Some(row) = sqlx::query(
-        "SELECT dir, ran, cost, worker, harness, counted FROM sessions
+        "SELECT seq, dir, ran, cost, worker, harness, counted FROM sessions
             WHERE run = ? AND worker = ?",
     )
     .bind(run.row()?)
@@ -553,7 +598,7 @@ pub(super) async fn session(
     let kept = entry
         .kept
         .with_context(|| format!("the session of {worker} in the run {run} keeps no settings"))?;
-    Ok(Some(WorkerSession {
+    let session = WorkerSession {
         worker: worker.to_owned(),
         harness: row
             .try_get::<Option<String>, _>("harness")?
@@ -564,6 +609,10 @@ pub(super) async fn session(
         )?,
         ran: kept.ran,
         cost: kept.cost,
+    };
+    Ok(Some(NumberedSession {
+        number: SessionNumber(row.try_get("seq")?),
+        session,
     }))
 }
 
@@ -980,43 +1029,59 @@ async fn recorded(
             .or_default()
             .push(made);
     }
-    let stages = sqlx::query(
-        "SELECT visit, stage, round, wait, outcome, started_at, ended_at, cost FROM run_stages
-            WHERE run = ? ORDER BY visit",
+    let stage_rows = sqlx::query(
+        "SELECT visit, stage, round, wait, outcome, started_at, ended_at, cost, session
+            FROM run_stages WHERE run = ? ORDER BY visit",
     )
     .bind(id.row()?)
     .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(|stage| {
-        Ok(StageVisit {
-            stage: stage.try_get("stage")?,
-            round: round(stage)?,
-            wait: stage.try_get("wait")?,
-            outcome: stage.try_get("outcome")?,
-            outputs: outputs
-                .remove(&stage.try_get::<i64, _>("visit")?)
-                .unwrap_or_default(),
-            started_at: parse_time(stage.try_get("started_at")?)?,
-            ended_at: stage
-                .try_get::<Option<&str>, _>("ended_at")?
-                .map(parse_time)
-                .transpose()?,
-            cost: stage
-                .try_get::<Option<&str>, _>("cost")?
-                .map(serde_json::from_str)
-                .transpose()?,
+    .await?;
+    let latest = stage_rows.last();
+    let working: Option<i64> = match latest {
+        Some(visit) if visit.try_get::<Option<&str>, _>("ended_at")?.is_none() => {
+            visit.try_get("session")?
+        }
+        _ => None,
+    };
+    let stages = stage_rows
+        .iter()
+        .map(|stage| {
+            Ok(StageVisit {
+                stage: stage.try_get("stage")?,
+                round: round(stage)?,
+                wait: stage.try_get("wait")?,
+                outcome: stage.try_get("outcome")?,
+                outputs: outputs
+                    .remove(&stage.try_get::<i64, _>("visit")?)
+                    .unwrap_or_default(),
+                started_at: parse_time(stage.try_get("started_at")?)?,
+                ended_at: stage
+                    .try_get::<Option<&str>, _>("ended_at")?
+                    .map(parse_time)
+                    .transpose()?,
+                cost: stage
+                    .try_get::<Option<&str>, _>("cost")?
+                    .map(serde_json::from_str)
+                    .transpose()?,
+            })
         })
-    })
-    .collect::<Result<Vec<_>>>()?;
-    let sessions =
-        sqlx::query("SELECT dir, ran, cost, worker FROM sessions WHERE run = ? ORDER BY seq")
+        .collect::<Result<Vec<_>>>()?;
+    let session_rows =
+        sqlx::query("SELECT seq, dir, ran, cost, worker FROM sessions WHERE run = ? ORDER BY seq")
             .bind(id.row()?)
             .fetch_all(&mut *conn)
-            .await?
-            .iter()
-            .map(|session| session_entry(session, work_dir))
-            .collect::<Result<Vec<_>>>()?;
+            .await?;
+    let seqs = session_rows
+        .iter()
+        .map(|session| session.try_get::<i64, _>("seq"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let working_at = working
+        .and_then(|seq| seqs.iter().position(|&each| each == seq))
+        .map(|i| i + 1);
+    let sessions = session_rows
+        .iter()
+        .map(|session| session_entry(session, work_dir))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Recorded {
         id,
         started_at: parse_time(row.try_get("started_at")?)?,
@@ -1036,6 +1101,7 @@ async fn recorded(
                 .transpose()?,
             row.try_get("reason")?,
             row.try_get("discarded")?,
+            working_at,
         )
         .with_context(|| format!("reading the run {id}"))?,
         stages,

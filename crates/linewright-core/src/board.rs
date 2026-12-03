@@ -778,7 +778,9 @@ fn standing(
     on: &[Number],
 ) -> Option<(Column, Option<CardLine>, Option<Timestamp>)> {
     let runs: Vec<&Recorded> = known.runs_on(on).collect();
-    let working = runs.iter().find(|run| run.state == State::Working);
+    let working = runs
+        .iter()
+        .find(|run| matches!(run.state, State::Working { .. }));
     let last = runs.iter().max_by_key(|run| (run.started_at, run.id));
     if let Some(ended) = ended(item)
         && working.is_none()
@@ -796,7 +798,9 @@ fn standing(
     }
     let failed = last.and_then(|run| match run.state {
         State::Failed { at, .. } => Some(at),
-        State::Working | State::Waiting | State::Done { .. } | State::Cancelled { .. } => None,
+        State::Working { .. } | State::Waiting | State::Done { .. } | State::Cancelled { .. } => {
+            None
+        }
     });
     let labeled = on
         .iter()
@@ -995,6 +999,6 @@ fn holding_run(known: &Known, number: Number) -> Option<RunId> {
     known
         .runs
         .iter()
-        .find(|run| run.held(number) && run.state == State::Working)
+        .find(|run| run.held(number) && matches!(run.state, State::Working { .. }))
         .map(|run| run.id)
 }

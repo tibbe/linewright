@@ -39,7 +39,7 @@ use crate::redaction::Redaction;
 use crate::runs::{self, ListError, RepoWorkDir, RunId, Runs};
 use crate::status::{self, Polling, Serving, Status, StatusSources, TrialsInFlight, View};
 use crate::store::Store;
-use crate::transcript::{self, After, FollowedLine, Made, ReadTo};
+use crate::transcript::{self, FollowedLine, Upto};
 use crate::webhook::Tally;
 use crate::winding_up::Remaining;
 use crate::work_settings::Partial;
@@ -920,17 +920,17 @@ async fn follow_logs(
     let last = headers.get(LAST_EVENT_ID).map(|id| {
         id.to_str()
             .ok()
-            .and_then(|id| id.parse::<Resume>().ok())
+            .and_then(|id| id.parse::<EventId>().ok())
             .ok_or("`Last-Event-ID` is not an event ID of a transcript")
     });
     let (which, after) = match last {
-        None => (query.which, None),
-        Some(Ok(Resume { run, after })) => (
+        None => (query.which, Upto::default()),
+        Some(Ok(EventId { run, given })) => (
             Which::Run {
                 id: run,
                 item: query.which.item(),
             },
-            Some(after),
+            given,
         ),
         Some(Err(e)) => return error_response(StatusCode::BAD_REQUEST, e),
     };
@@ -950,10 +950,10 @@ async fn follow_logs(
             let events: Vec<Event> = match lines {
                 Ok(Some(lines)) => lines
                     .iter()
-                    .map(|FollowedLine { made, line }| {
+                    .map(|FollowedLine { given, line }| {
                         let id = EventId {
                             run: *following.run(),
-                            made: *made,
+                            given: given.clone(),
                         };
                         Event::default()
                             .event(LINE_EVENT)
@@ -986,84 +986,32 @@ async fn follow_logs(
     crate::event_stream::respond(events)
 }
 
+/// Where a followed transcript's line, or what was shown of it, leaves
+/// off: the run, and what of its transcript had been given ([`Upto`]). As
+/// text, the run, `:`, and what was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventId {
     pub run: runs::RunId,
-    pub made: Made,
+    pub given: Upto,
 }
 
 impl std::str::FromStr for EventId {
     type Err = String;
 
     fn from_str(id: &str) -> Result<EventId, String> {
-        match id.parse()? {
-            Resume {
-                run,
-                after: After::Line(made),
-            } => Ok(EventId { run, made }),
-            _ => Err(format!("{id:?} is not an event ID")),
-        }
+        let (run, given) = id
+            .rsplit_once(':')
+            .ok_or_else(|| format!("{id:?} is not an event ID"))?;
+        Ok(EventId {
+            run: run.parse()?,
+            given: given.parse()?,
+        })
     }
 }
 
 impl std::fmt::Display for EventId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        Resume::from(self.clone()).fmt(f)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Resume {
-    pub run: runs::RunId,
-    pub after: After,
-}
-
-impl From<EventId> for Resume {
-    fn from(id: EventId) -> Resume {
-        Resume {
-            run: id.run,
-            after: After::Line(id.made),
-        }
-    }
-}
-
-impl std::str::FromStr for Resume {
-    type Err = String;
-
-    fn from_str(id: &str) -> Result<Resume, String> {
-        let not_one = || format!("{id:?} is not an event ID");
-        let (run, made) = id.rsplit_once(':').ok_or_else(not_one)?;
-        let numbers: Vec<usize> = made
-            .split('.')
-            .map(str::parse)
-            .collect::<Result<_, _>>()
-            .map_err(|_| not_one())?;
-        let after = match numbers[..] {
-            [session, line] => After::Read(ReadTo { session, line }),
-            [session, line, nth] => After::Line(Made {
-                read: ReadTo { session, line },
-                nth,
-            }),
-            _ => return Err(not_one()),
-        };
-        Ok(Resume {
-            run: run.parse()?,
-            after,
-        })
-    }
-}
-
-impl std::fmt::Display for Resume {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.after {
-            After::Read(ReadTo { session, line }) => {
-                write!(f, "{}:{session}.{line}", self.run)
-            }
-            After::Line(Made {
-                read: ReadTo { session, line },
-                nth,
-            }) => write!(f, "{}:{session}.{line}.{nth}", self.run),
-        }
+        write!(f, "{}:{}", self.run, self.given)
     }
 }
 

@@ -1412,37 +1412,77 @@ pub(crate) fn parts(input: &Value, returned: Option<&CallResult>) -> Vec<(&'stat
     parts
 }
 
+/// Whether a run has ended, and while it is in flight, which of its
+/// sessions its stage works in. Only a run in flight names one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Live {
+    Ended,
+    InFlight {
+        /// The session its stage works in, from 1 among its sessions; `None`
+        /// at a wait, and before its stage's session starts.
+        working: Option<usize>,
+    },
+}
+
+impl Live {
+    pub fn ended(self) -> bool {
+        self == Live::Ended
+    }
+}
+
 /// How much of a session's record has been written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Written {
-    /// It may yet grow.
+    /// It may yet grow, as its session works: a line still being written
+    /// waits.
     SoFar,
+    /// Its session rests while its run is in flight: what it has written
+    /// is whole, but a later stage may go on in it, and a line still being
+    /// written as its record was read waits. It ends, when its record says
+    /// or else at a time not known.
+    Resting,
     /// It is whole, and the session has ended, when its record says or else
     /// at a time not known.
     Whole,
 }
 
 impl Written {
-    /// How much has been written of the record of the `session`th of a run's
-    /// `sessions` sessions, from 1: all of it once the run has `ended` or a
-    /// later session has started.
-    pub fn of(session: usize, sessions: usize, ended: bool) -> Written {
-        if ended || session < sessions {
-            Written::Whole
-        } else {
-            Written::SoFar
+    /// How much has been written of the record of a run's `session`th
+    /// session, from 1, as `live` says: all of it once the run has ended,
+    /// and while it is in flight, so far of the session its stage works in.
+    pub fn of(session: usize, live: Live) -> Written {
+        match live {
+            Live::Ended => Written::Whole,
+            Live::InFlight { working } if working == Some(session) => Written::SoFar,
+            Live::InFlight { .. } => Written::Resting,
         }
+    }
+
+    /// What of `text`, the output yet to be read, reads now: all of it once
+    /// the session is whole, else its whole lines.
+    fn readable(self, text: &str) -> &str {
+        match self {
+            Written::Whole => text,
+            Written::SoFar | Written::Resting => whole_lines(text),
+        }
+    }
+
+    /// Whether the session has ended, for now or for good, once what reads
+    /// has been read.
+    fn ends(self) -> bool {
+        self != Written::SoFar
     }
 }
 
-/// Lines that do not read as events, such as one being written, are skipped.
+/// Lines that do not read as events are skipped; a line still being
+/// written waits, unless the record is whole.
 pub fn parse(record: &SessionRecord, written: Written) -> Session {
     let mut parser = Parser::default();
     parser.recorded_maintenance(record);
-    for line in record.output.lines() {
+    for line in written.readable(&record.output).lines() {
         parser.read(line, record);
     }
-    if written == Written::Whole {
+    if written.ends() {
         parser.end(None);
     }
     parser.session
@@ -2064,12 +2104,48 @@ fn call_at<'a>(entries: &'a mut [Entry], path: &[usize]) -> &'a mut Call {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A run in flight, as its transcript was read: the session its stage works
+/// in, and how far each session was read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "InFlightForms")]
+pub struct InFlight {
+    /// The session its stage works in, from 1, if any.
+    pub working: Option<usize>,
+    /// What following it goes on from: each session that the transcript
+    /// shows, read to its whole lines. Empty while it shows none.
+    pub read: Upto,
+}
+
+/// [`InFlight`] as JSON: as this release gives it, or as an earlier
+/// release's `serve` gave it, read to one point of the run's sessions in
+/// order, or to none.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InFlightForms {
+    Now { working: Option<usize>, read: Upto },
+    Earlier(EarlierInFlight),
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum InFlight {
-    /// To no line: none of its sessions has written a whole one yet.
+enum EarlierInFlight {
     Unread,
     ReadTo(ReadTo),
+}
+
+impl From<InFlightForms> for InFlight {
+    fn from(forms: InFlightForms) -> InFlight {
+        match forms {
+            InFlightForms::Now { working, read } => InFlight { working, read },
+            InFlightForms::Earlier(earlier) => InFlight {
+                working: None,
+                read: match earlier {
+                    EarlierInFlight::Unread => Upto::default(),
+                    EarlierInFlight::ReadTo(read) => Upto::through(After::Read(read)),
+                },
+            },
+        }
+    }
 }
 
 /// How far a run's transcript has been read: to the `line`th line of the
@@ -2089,14 +2165,29 @@ pub struct Made {
     pub nth: usize,
 }
 
+/// A line past every line of a session: read to it, a session is read
+/// whole.
+const EVERY_LINE: usize = usize::MAX;
+
+/// What was given of one session of a followed transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum After {
+    /// What was made up to `Made`, and it.
     Line(Made),
+    /// What was made once it was read to no further than `ReadTo`.
     Read(ReadTo),
 }
 
 impl After {
-    /// Whether what was made at `made` comes after `self`.
+    /// The session it is of, from 1.
+    fn session(self) -> usize {
+        match self {
+            After::Line(made) => made.read.session,
+            After::Read(read) => read.session,
+        }
+    }
+
+    /// Whether what was made at `made`, of its session, comes after it.
     fn precedes(self, made: Made) -> bool {
         match self {
             After::Line(line) => made > line,
@@ -2105,32 +2196,187 @@ impl After {
     }
 }
 
+/// What has been given of a followed transcript, so that following it goes
+/// on after it: of each session, what [`After`] says, and nothing of a
+/// session it does not name. A session can go on after a later one has, so
+/// each session is followed from its own point.
+///
+/// As text, each session's point, in order, joined by `,`: `s.l` for what
+/// was made once its `s`th session was read to its `l`th line, and `s.l.n`
+/// for the `n`th thing made then and what came before.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub struct Upto(Vec<After>);
+
+impl Upto {
+    /// What `after` and each session before its own give, whole: as an
+    /// earlier release followed a transcript, through its sessions in
+    /// order.
+    fn through(after: After) -> Upto {
+        let whole = (1..after.session()).map(|session| {
+            After::Read(ReadTo {
+                session,
+                line: EVERY_LINE,
+            })
+        });
+        Upto(whole.chain([after]).collect())
+    }
+
+    /// What `points` give, each of a session of its own, in any order.
+    pub fn of(points: impl IntoIterator<Item = After>) -> Upto {
+        let mut upto = Upto::default();
+        for point in points {
+            upto.set(point);
+        }
+        upto
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether what was made at `made` comes after it.
+    pub fn precedes(&self, made: Made) -> bool {
+        self.point(made.read.session)
+            .is_none_or(|point| point.precedes(made))
+    }
+
+    /// What was given of session `session`, from 1, if anything.
+    fn point(&self, session: usize) -> Option<After> {
+        self.0
+            .iter()
+            .copied()
+            .find(|point| point.session() == session)
+    }
+
+    /// With what was made at `made` given too, unless it was.
+    fn give(&mut self, made: Made) {
+        if self.precedes(made) {
+            self.set(After::Line(made));
+        }
+    }
+
+    /// With `point` in place of what it held of its session.
+    fn set(&mut self, point: After) {
+        let at = self
+            .0
+            .partition_point(|held| held.session() < point.session());
+        match self.0.get_mut(at) {
+            Some(held) if held.session() == point.session() => *held = point,
+            _ => self.0.insert(at, point),
+        }
+    }
+}
+
+impl std::fmt::Display for Upto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, point) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(",")?;
+            }
+            match point {
+                After::Read(ReadTo { session, line }) => write!(f, "{session}.{line}")?,
+                After::Line(Made {
+                    read: ReadTo { session, line },
+                    nth,
+                }) => write!(f, "{session}.{line}.{nth}")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::str::FromStr for Upto {
+    type Err = String;
+
+    /// What `text` says, where a single point of a session after the
+    /// first is what an earlier release gave: that point, through the
+    /// sessions before it, whole. Empty text gives nothing.
+    fn from_str(text: &str) -> Result<Upto, String> {
+        if text.is_empty() {
+            return Ok(Upto::default());
+        }
+        let not_one = || format!("{text:?} is not where a transcript was followed to");
+        let points = text
+            .split(',')
+            .map(|point| {
+                let numbers: Vec<usize> = point
+                    .split('.')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| not_one())?;
+                match numbers[..] {
+                    [session, line] if session > 0 => Ok(After::Read(ReadTo { session, line })),
+                    [session, line, nth] if session > 0 => Ok(After::Line(Made {
+                        read: ReadTo { session, line },
+                        nth,
+                    })),
+                    _ => Err(not_one()),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        match points[..] {
+            [only] if only.session() > 1 => Ok(Upto::through(only)),
+            _ => {
+                let upto = Upto::of(points.iter().copied());
+                if upto.0.len() == points.len() {
+                    Ok(upto)
+                } else {
+                    Err(not_one())
+                }
+            }
+        }
+    }
+}
+
+impl From<Upto> for String {
+    fn from(upto: Upto) -> String {
+        upto.to_string()
+    }
+}
+
+impl TryFrom<String> for Upto {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Upto, String> {
+        text.parse()
+    }
+}
+
 /// Numbers what a layout makes of a followed transcript by where it was
 /// made, giving only what comes after where it follows from.
 pub struct Numbering {
-    after: Option<After>,
-    /// Where the last was made, so that what is made at the same point by a
-    /// later read numbers on from it.
-    last: Option<Made>,
+    /// What has been given, from where it follows from on.
+    given: Upto,
+    /// Where the last of each session was made, so that what is made at
+    /// the same point by a later read numbers on from it.
+    last: HashMap<usize, Made>,
 }
 
 impl Numbering {
-    pub fn new(after: Option<After>) -> Numbering {
-        Numbering { after, last: None }
+    pub fn new(after: Upto) -> Numbering {
+        Numbering {
+            given: after,
+            last: HashMap::new(),
+        }
     }
 
-    /// Where the next thing made once the transcript was read to `read`
-    /// was made, unless it comes no later than where this follows from.
-    pub fn next(&mut self, read: ReadTo) -> Option<Made> {
+    /// What has been given once the next thing made once the transcript
+    /// was read to `read` is, unless it comes no later than what has been
+    /// given.
+    pub fn next(&mut self, read: ReadTo) -> Option<Upto> {
         let nth = self
             .last
+            .get(&read.session)
             .filter(|last| last.read == read)
             .map_or(0, |last| last.nth);
         let made = Made { read, nth: nth + 1 };
-        self.last = Some(made);
-        self.after
-            .is_none_or(|after| after.precedes(made))
-            .then_some(made)
+        self.last.insert(read.session, made);
+        if !self.given.precedes(made) {
+            return None;
+        }
+        self.given.give(made);
+        Some(self.given.clone())
     }
 }
 
@@ -2225,11 +2471,11 @@ impl Feed {
     /// Reads what `records`, a run's sessions in order, hold beyond what was
     /// read before, giving `layout` that the run's transcript began, then each
     /// change with its session's model as the line it was read from left it.
-    /// A line still being written waits, unless the run has `ended` or a
-    /// later session has started, which makes the session whole: it then
-    /// ends, if its record has not said so, at a time not known.
-    pub fn read(&mut self, records: &[SessionRecord], ended: bool, layout: &mut impl Layout) {
-        if !self.began && (!records.is_empty() || ended) {
+    /// How much of each session's record has been written is as `live`
+    /// says ([`Written::of`]): a session that is not still being written
+    /// then ends, if its record has not said so, at a time not known.
+    pub fn read(&mut self, records: &[SessionRecord], live: Live, layout: &mut impl Layout) {
+        if !self.began && (!records.is_empty() || live.ended()) {
             self.began = true;
             layout.began(records.len());
         }
@@ -2240,9 +2486,9 @@ impl Feed {
                 self.sessions.push(Fed::default());
             }
             let fed = &mut self.sessions[i];
-            let whole = Written::of(session, records.len(), ended) == Written::Whole;
+            let written = Written::of(session, live);
             let unread = &record.output[fed.bytes_read.min(record.output.len())..];
-            let complete = if whole { unread } else { whole_lines(unread) };
+            let complete = written.readable(unread);
             fed.parser.recorded_maintenance(record);
             for line in complete.lines() {
                 fed.parser.read(line, record);
@@ -2252,7 +2498,7 @@ impl Feed {
             }
             fed.bytes_read += complete.len();
             fed.give(session, &mut changed);
-            if whole {
+            if written.ends() {
                 fed.parser.end(None);
                 fed.give(session, &mut changed);
                 fed.open(session, &mut changed);

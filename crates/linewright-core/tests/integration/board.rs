@@ -176,7 +176,7 @@ fn closed_with_a_working_run() -> Scene {
                 reason: Some(IssueCloseReason::Completed),
             });
         })],
-        vec![run(1, 1, State::Working)],
+        vec![run(1, 1, State::Working { session: None })],
         vec![],
     )
 }
@@ -186,7 +186,7 @@ fn working_with_ready_for_human() -> Scene {
         vec![issue_with(|issue| {
             issue.labels = vec!["ready-for-human".into()];
         })],
-        vec![run(1, 1, State::Working)],
+        vec![run(1, 1, State::Working { session: None })],
         vec![],
     )
 }
@@ -288,7 +288,7 @@ fn an_item_no_run_held_filed_or_waits_on_has_no_card_and_is_left_alone() {
         vec![issue_with(|issue| {
             issue.labels = vec!["ready-for-human".into()];
         })],
-        vec![run(1, 2, State::Working)],
+        vec![run(1, 2, State::Working { session: None })],
         vec![waits(3, Why::Queued)],
     );
     let required = Work {
@@ -415,7 +415,7 @@ fn working_at_implement() -> Scene {
                 ),
                 visit("implement", "2026-10-01T11:48:00Z", None, vec![]),
             ],
-            ..run(1, 1, State::Working)
+            ..run(1, 1, State::Working { session: None })
         }],
         vec![],
     )
@@ -654,7 +654,7 @@ fn after_the_merge() -> AtStart {
 }
 
 fn working_after_the_merge() -> Scene {
-    on_merged(State::Working, after_the_merge())
+    on_merged(State::Working { session: None }, after_the_merge())
 }
 
 fn failed_after_the_merge() -> Scene {
@@ -1005,7 +1005,7 @@ fn a_pull_request_shows_on_the_card_of_the_issue_it_closes() {
             },
             Recorded {
                 stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
-                ..run(2, 42, State::Working)
+                ..run(2, 42, State::Working { session: None })
             },
             Recorded {
                 pull: Some(Number(43)),
@@ -1065,7 +1065,7 @@ fn a_parent_with_sub_issues() -> Scene {
             Some("2026-10-01T10:10:00Z"),
             vec![Output::Issue(2), Output::Issue(3)],
         )],
-        ..run(1, 1, State::Working)
+        ..run(1, 1, State::Working { session: None })
     };
     Scene::of(
         vec![
@@ -1183,7 +1183,10 @@ fn a_lane_whose_closed_parent_a_run_works_on_is_not_finished() {
     };
     let scene = Scene::of(
         vec![closed(1), closed(2)],
-        vec![run(1, 1, State::Working), run(2, 2, done())],
+        vec![
+            run(1, 1, State::Working { session: None }),
+            run(2, 2, done()),
+        ],
         vec![],
     );
 
@@ -1405,7 +1408,7 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
         ],
         ..Scene::of(
             vec![issue_with(|_| {})],
-            vec![run(3, 1, State::Working)],
+            vec![run(3, 1, State::Working { session: None })],
             vec![],
         )
     };
@@ -1456,7 +1459,7 @@ fn unfinished_lanes_are_latest_changed_first() {
             updated(2, "2026-10-01T11:50:00Z"),
             updated(3, "2026-10-01T09:00:00Z"),
         ],
-        vec![run(1, 3, State::Working)],
+        vec![run(1, 3, State::Working { session: None })],
         vec![waits(1, Why::Queued), waits(2, Why::Queued)],
     );
 
@@ -1500,8 +1503,8 @@ fn an_issue_above_a_lanes_head_keeps_its_card() {
     let scene = Scene::of(
         vec![under(1, None), under(2, Some(1)), under(3, Some(2))],
         vec![
-            run(1, 1, State::Working),
-            run(2, 2, State::Working),
+            run(1, 1, State::Working { session: None }),
+            run(2, 2, State::Working { session: None }),
             run(3, 3, failed()),
         ],
         vec![],

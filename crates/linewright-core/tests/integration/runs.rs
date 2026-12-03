@@ -8,7 +8,7 @@ use linewright_core::domain::Number;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
     self, Layers, ListError, Listing, Output, Position, Query, Ran, Recorded, RunId, Runs,
-    SessionEntry, SessionKept, WorkerSession,
+    SessionEntry, SessionKept, Visit, WorkerSession,
 };
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
@@ -213,6 +213,7 @@ async fn sessions_of_12(runs: &Runs, dir: &Path) {
         ]);
         runs.keep_session(
             run,
+            Visit::new(1).unwrap(),
             &WorkerSession {
                 worker: worker.to_owned(),
                 harness: format!("{worker}-session"),

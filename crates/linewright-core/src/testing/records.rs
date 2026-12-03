@@ -125,7 +125,10 @@ fn item_at_start(at_start: &serde_json::Value) -> Option<String> {
 /// its first round and no wait where its record leaves them out. `files`,
 /// the files that the run started from by their paths, are kept as a run
 /// keeps them. `item_at_start` is left NULL where the record leaves it out,
-/// as a run that an earlier release kept has it.
+/// as a run that an earlier release kept has it. A stage's `session` is the
+/// number, from 1 among the run's sessions, of the session it works in; the
+/// one stage of a working run that a `stage` stands for works in its last
+/// session.
 pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let unusable = |what: &str| -> ! { panic!("the record's {what}: {record}") };
     let id = record["id"].as_i64().unwrap_or_else(|| unusable("id"));
@@ -189,12 +192,16 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         .await
         .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
     }
+    let sessions = record["sessions"]
+        .as_array()
+        .unwrap_or_else(|| unusable("sessions"));
     let stages = match (&record["stages"], record["stage"].as_str()) {
         (serde_json::Value::Array(stages), _) => stages.clone(),
         (_, Some(stage)) => vec![serde_json::json!({
             "stage": stage,
             "started_at": started_at,
             "ended_at": ended_at,
+            "session": (outcome == "working" && !sessions.is_empty()).then_some(sessions.len()),
         })],
         _ => vec![],
     };
@@ -235,9 +242,6 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
             .unwrap_or_else(|e| panic!("keeping a stage's output: {e}"));
         }
     }
-    let sessions = record["sessions"]
-        .as_array()
-        .unwrap_or_else(|| unusable("sessions"));
     for (seq, session) in sessions.iter().enumerate() {
         let (dir, worker, ran) = match session.as_str() {
             Some(dir) => (dir.to_owned(), None, None),
@@ -268,6 +272,18 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
             .execute(&mut *tx)
             .await
             .unwrap_or_else(|e| panic!("keeping a session's record: {e}"));
+    }
+    for (visit, stage) in stages.iter().enumerate() {
+        let Some(session) = stage["session"].as_i64() else {
+            continue;
+        };
+        sqlx::query("UPDATE run_stages SET session = ? WHERE run = ? AND visit = ?")
+            .bind(session - 1)
+            .bind(id)
+            .bind(i64::try_from(visit + 1).unwrap())
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|e| panic!("keeping the session of a run's stage: {e}"));
     }
     tx.commit()
         .await

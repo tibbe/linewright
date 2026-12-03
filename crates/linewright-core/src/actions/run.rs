@@ -419,7 +419,7 @@ mod tests {
         let at_checks = visit("checks", true, ("2026-10-14T12:05:00Z", None), None);
 
         assert_eq!(
-            shown(&run(State::Working, at_implement)),
+            shown(&run(State::Working { session: None }, at_implement)),
             [
                 designed(),
                 (StageOutcome::Run(Outcome::Working), Some(600), true)
@@ -477,7 +477,7 @@ mod tests {
         );
 
         assert_eq!(
-            shown(&run(State::Working, passed)),
+            shown(&run(State::Working { session: None }, passed)),
             [
                 designed(),
                 (StageOutcome::Named(Some("passed".into())), Some(420), false)

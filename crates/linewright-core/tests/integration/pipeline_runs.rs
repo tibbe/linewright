@@ -269,6 +269,16 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
         [("brief.md", "design"), ("followup-1.md", "implement")],
         "each stage's prompt is recorded as that stage's"
     );
+    let worked_in: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT session FROM run_stages WHERE run = 1 ORDER BY visit")
+            .fetch_all(&back_door(&world.work_dir).await)
+            .await
+            .unwrap();
+    assert_eq!(
+        worked_in,
+        [Some(0), Some(0)],
+        "each stage is recorded as working in the worker's session"
+    );
 
     let journal: Vec<String> = runs
         .writes(run(1))

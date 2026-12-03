@@ -1913,3 +1913,38 @@ async fn the_record_of_what_a_release_made_refuses_any_other_name() {
     let error = refused.unwrap_err().to_string();
     assert!(error.contains("CHECK constraint failed"), "{error}");
 }
+
+/// The schema of the release before Linewright kept which session each
+/// stage works in.
+static BEFORE_STAGE_SESSIONS: &[Migration] = MIGRATIONS.split_at(38).0;
+
+#[test_log::test(tokio::test)]
+async fn every_session_an_earlier_release_kept_goes_on_and_every_visit_it_kept_works_in_none() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_STAGE_SESSIONS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO runs (id, started_at, event, entry, item, outcome)
+             VALUES (1, '2026-12-01T09:00:00Z', '{\"labeled\": 7}', 1, 7, 'working');
+         INSERT INTO run_stages (run, visit, stage, round, wait, started_at)
+             VALUES (1, 1, 'implement', 1, 0, '2026-12-01T09:00:01Z');
+         INSERT INTO sessions (run, seq, dir, worker) VALUES (1, 0, 'sessions/1/a', 'builder')",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    let goes_on: i64 = sqlx::query_scalar("SELECT goes_on FROM sessions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let session: Option<i64> = sqlx::query_scalar("SELECT session FROM run_stages")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!((goes_on, session), (1, None));
+}

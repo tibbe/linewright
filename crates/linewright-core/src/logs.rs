@@ -9,7 +9,8 @@ use crate::domain::Number;
 use crate::runs::files::RunFiles;
 use crate::runs::{self, Recorded, RunId, Runs};
 use crate::transcript::{
-    self, After, FollowedLine, Follower, InFlight, ReadTo, SessionRecord, Transcript, Verbosity,
+    self, After, FollowedLine, Follower, InFlight, Live, Made, ReadTo, SessionRecord, Transcript,
+    Upto, Verbosity, Written,
 };
 use crate::trial::scorer;
 
@@ -220,8 +221,10 @@ pub async fn answer(runs: Option<&Runs>, which: &Which) -> Result<Transcript, Lo
     Ok(transcript_of(&run)?)
 }
 
-/// The transcript of `run`, as its sessions' records hold it now.
+/// The transcript of `run`, as its sessions' records hold it now. While the
+/// run is in flight, a line still being written waits.
 pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
+    let live = run.live();
     let mut records = run
         .sessions
         .iter()
@@ -235,33 +238,59 @@ pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let in_flight = run.outcome().in_flight().then(|| {
-        if let Some(last) = records.last_mut() {
-            last.output
-                .truncate(transcript::whole_lines(&last.output).len());
+    if !live.ended() {
+        for record in &mut records {
+            record
+                .output
+                .truncate(transcript::whole_lines(&record.output).len());
         }
-        let written = records.iter().rposition(|record| !record.output.is_empty());
-        written.map_or(InFlight::Unread, |i| {
-            InFlight::ReadTo(ReadTo {
-                session: i + 1,
-                line: records[i].output.lines().count(),
-            })
-        })
-    });
-    let last = records.len();
+    }
     let sessions = records
         .iter()
         .enumerate()
+        .map(|(i, record)| transcript::parse(record, Written::of(i + 1, live)))
+        .collect();
+    let mut transcript = Transcript {
+        run: run.id,
+        in_flight: match live {
+            Live::Ended => None,
+            Live::InFlight { working } => Some(InFlight {
+                working,
+                read: Upto::default(),
+            }),
+        },
+        sessions,
+    };
+    let read = followed_from(&transcript, &records);
+    if let Some(in_flight) = &mut transcript.in_flight {
+        in_flight.read = read;
+    }
+    Ok(transcript)
+}
+
+/// What `transcript`, read from `records`, shows: each session it shows,
+/// read to its whole lines, and the run's line, before the first session's
+/// own; nothing where it shows no session.
+fn followed_from(transcript: &Transcript, records: &[SessionRecord]) -> Upto {
+    let shown: Vec<After> = records
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| transcript::lines::shows_session(transcript, i + 1))
         .map(|(i, record)| {
-            let written = transcript::Written::of(i + 1, last, in_flight.is_none());
-            transcript::parse(record, written)
+            After::Read(ReadTo {
+                session: i + 1,
+                line: record.output.lines().count(),
+            })
         })
         .collect();
-    Ok(Transcript {
-        run: run.id,
-        in_flight,
-        sessions,
-    })
+    if shown.is_empty() {
+        return Upto::default();
+    }
+    let run_line = After::Line(Made {
+        read: transcript::START,
+        nth: 1,
+    });
+    Upto::of([run_line].into_iter().chain(shown))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,7 +340,7 @@ pub struct RunRecords {
     kept: KeptRuns,
     run: RunId,
     sessions: Vec<SessionRecord>,
-    ended: bool,
+    live: Live,
 }
 
 impl RunRecords {
@@ -322,7 +351,7 @@ impl RunRecords {
             kept,
             run,
             sessions: vec![],
-            ended: false,
+            live: Live::InFlight { working: None },
         })
     }
 
@@ -330,15 +359,16 @@ impl RunRecords {
         &self.run
     }
 
-    /// Reads what the run's records hold now: whether it has ended, and
-    /// each of its sessions' records, with what it ran with.
+    /// Reads what the run's records hold now: whether it has ended, the
+    /// session its stage works in, and each of its sessions' records, with
+    /// what it ran with.
     pub async fn read(&mut self) -> anyhow::Result<()> {
         let recorded = self
             .kept
             .read_run(&self.run)
             .await
             .with_context(|| format!("reading the record of {}", self.run))?;
-        self.ended = !recorded.outcome().in_flight();
+        self.live = recorded.live();
         for (i, session) in recorded.sessions.iter().enumerate() {
             if i == self.sessions.len() {
                 self.sessions.push(SessionRecord {
@@ -361,13 +391,13 @@ impl RunRecords {
         &mut self,
         mut made: impl FnMut(&RunRecords) -> Vec<T>,
     ) -> anyhow::Result<Option<Vec<T>>> {
-        if self.ended {
+        if self.ended() {
             return Ok(None);
         }
         loop {
             self.read().await?;
             let made = made(self);
-            if !made.is_empty() || self.ended {
+            if !made.is_empty() || self.ended() {
                 return Ok(Some(made));
             }
             tokio::time::sleep(FOLLOW_EVERY).await;
@@ -379,9 +409,15 @@ impl RunRecords {
         &self.sessions
     }
 
+    /// Whether the run had ended when its records were last read, and if
+    /// not, the session its stage worked in.
+    pub fn live(&self) -> Live {
+        self.live
+    }
+
     /// Whether the run had ended when its records were last read.
     pub fn ended(&self) -> bool {
-        self.ended
+        self.live.ended()
     }
 }
 
@@ -396,7 +432,7 @@ impl Following {
         runs: Option<&Runs>,
         which: &Which,
         verbosity: Verbosity,
-        after: Option<After>,
+        after: Upto,
     ) -> Result<Following, LogsError> {
         let runs = runs.ok_or_else(|| no_run_among_none(which))?;
         let records = RunRecords::start(KeptRuns::Database(runs.clone()), which).await?;
@@ -431,9 +467,5 @@ impl Following {
 
 /// The next lines `follower` makes of `records` as last read.
 fn lines(follower: &mut Follower, records: &RunRecords) -> Vec<FollowedLine> {
-    if records.ended() {
-        follower.end(records.sessions())
-    } else {
-        follower.update(records.sessions())
-    }
+    follower.read(records.sessions(), records.live())
 }

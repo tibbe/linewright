@@ -337,8 +337,8 @@ pub fn read(dir: &Path) -> Result<Option<KeptScore>> {
 }
 
 /// The scorer of the output in `dir` as a run `id` of one session: ended
-/// once the output holds its score, and in flight while it holds none
-/// and the scorer's record is there. `None` when there is neither.
+/// once the output holds its score, and in flight, working in its session,
+/// while it holds none and the scorer's record is there. `None` when there is neither.
 ///
 /// # Errors
 ///
@@ -392,7 +392,7 @@ pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
     let mut recorded = Recorded::new(
         *id,
         started_at(&record).map_or_else(|| modified(&record), Ok)?,
-        State::Working,
+        State::Working { session: Some(1) },
     );
     recorded.sessions = vec![record.into()];
     Ok(Some(recorded))
@@ -453,10 +453,10 @@ impl RecordsSessions for ScorerRecord {
         Ok(self.dir.clone())
     }
 
-    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Reporter {
+    async fn session(&self, _dir: &Path, settings: &SessionSettings) -> Result<Reporter> {
         *lock_set_whole(&self.session) = Some(SessionReports::new(Ran::new(settings)));
         let (reported, ended) = (self.session.clone(), self.session.clone());
-        Reporter::new(move |report| {
+        Ok(Reporter::new(move |report| {
             if let Some(session) = lock_set_whole(&reported).as_mut() {
                 session.reported(report);
             }
@@ -465,7 +465,7 @@ impl RecordsSessions for ScorerRecord {
             if let Some(session) = lock_set_whole(&ended).as_mut() {
                 session.ended(time);
             }
-        })
+        }))
     }
 }
 
@@ -835,5 +835,28 @@ pub fn keep(scoreable: &ScoreableTrial, mut score: Score) -> Result<(), Unscored
             Ok(())
         }
         Err(e) => Err(Unscored::NotKept(e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::Live;
+
+    #[test_log::test]
+    fn a_scorer_in_flight_works_in_its_one_session() {
+        let output = tempfile::tempdir().unwrap();
+        let record = output
+            .path()
+            .join(session::purpose_name(&Purpose::Scorer))
+            .join("20261014T120000Z-scorer");
+        std::fs::create_dir_all(&record).unwrap();
+
+        let recorded = recorded(output.path(), &RunId::new(1).unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(recorded.live(), Live::InFlight { working: Some(1) });
+        assert_eq!(recorded.sessions.len(), 1);
     }
 }

@@ -61,7 +61,7 @@ fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) ->
         },
         Outcome::Done => State::Done { at: ended_at },
         Outcome::Cancelled => State::Cancelled { at: Some(ended_at) },
-        Outcome::Working => State::Working,
+        Outcome::Working => State::Working { session: None },
         Outcome::Waiting => State::Waiting,
     };
     let mut run = Recorded::new(RunId::new(id).unwrap(), at(started), state);

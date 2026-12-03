@@ -2,8 +2,9 @@ use linewright_core::domain::Timestamp;
 use linewright_core::runs::RunId;
 use linewright_core::testing::{json_objects, output_of};
 use linewright_core::transcript::{
-    self, After, End, EntryAt, Follower, Lasted, MaintenanceRecord, MaintenanceStatus, Place,
-    SessionLasted, SessionRecord, Transcript, Verbosity, Wait, WaitPlace, Written,
+    self, After, End, EntryAt, FollowedLine, Follower, Lasted, Live, MaintenanceRecord,
+    MaintenanceStatus, Place, SessionLasted, SessionRecord, Transcript, Upto, Verbosity, Wait,
+    WaitPlace, Written,
 };
 use serde_json::json;
 
@@ -21,6 +22,27 @@ fn recorded() -> SessionRecord {
         ran: None,
         maintenance_output: None,
         maintenance: None,
+    }
+}
+
+/// Following a run's sessions as they are read.
+trait Follows {
+    /// The next lines of `sessions`, of a run in flight whose stage works in
+    /// its last session.
+    fn update(&mut self, sessions: &[SessionRecord]) -> Vec<FollowedLine>;
+
+    /// The next lines of `sessions`, of a run that has ended.
+    fn end(&mut self, sessions: &[SessionRecord]) -> Vec<FollowedLine>;
+}
+
+impl Follows for Follower {
+    fn update(&mut self, sessions: &[SessionRecord]) -> Vec<FollowedLine> {
+        let working = Some(sessions.len()).filter(|&n| n > 0);
+        self.read(sessions, Live::InFlight { working })
+    }
+
+    fn end(&mut self, sessions: &[SessionRecord]) -> Vec<FollowedLine> {
+        self.read(sessions, Live::Ended)
     }
 }
 
@@ -45,10 +67,13 @@ fn of(sessions: &[SessionRecord]) -> Transcript {
 fn in_flight(record: &SessionRecord) -> Transcript {
     Transcript {
         run: item_run(105),
-        in_flight: Some(transcript::InFlight::ReadTo(transcript::ReadTo {
-            session: 1,
-            line: record.output.lines().count(),
-        })),
+        in_flight: Some(transcript::InFlight {
+            working: Some(1),
+            read: Upto::of([After::Read(transcript::ReadTo {
+                session: 1,
+                line: record.output.lines().count(),
+            })]),
+        }),
         sessions: vec![transcript::parse(record, Written::SoFar)],
     }
 }
@@ -410,7 +435,7 @@ fn json(lines: &[transcript::FollowedLine]) -> Vec<serde_json::Value> {
 fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_and_when_it_returns()
 {
     let record = recorded();
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
     let mut shown = vec![];
     let mut at_each_line = vec![];
 
@@ -466,7 +491,7 @@ session 1: started 2026-10-13 10:09:08 UTC
 fn following_shows_the_same_lines_whatever_pieces_the_output_is_written_in() {
     let record = recorded();
     let follow = |ends: Vec<usize>| {
-        let mut follower = Follower::new(item_run(105), Verbosity::Full, None);
+        let mut follower = Follower::new(item_run(105), Verbosity::Full, Upto::default());
         let mut shown = vec![];
         for end in ends {
             shown.extend(follower.update(&[written(&record, end)]));
@@ -503,11 +528,11 @@ fn following_after_a_line_gives_the_lines_after_it() {
         let mut follower = Follower::new(item_run(105), Verbosity::Compact, after);
         follower.end(std::slice::from_ref(&record))
     };
-    let all = follow(None);
+    let all = follow(Upto::default());
     let at = |session, line| transcript::ReadTo { session, line };
 
-    let after_the_third = follow(Some(After::Line(all[2].made)));
-    let after_line_3 = follow(Some(After::Read(at(1, 3))));
+    let after_the_third = follow(all[2].given.clone());
+    let after_line_3 = follow(Upto::of([After::Read(at(1, 3))]));
 
     assert_eq!(after_the_third, all[3..]);
     assert_eq!(
@@ -521,7 +546,7 @@ fn following_a_run_that_ends_shows_each_of_its_sessions_as_logs_does() {
     let record = recorded();
     let wrote_nothing = SessionRecord::default();
     let sessions = [wrote_nothing.clone(), record, wrote_nothing];
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
 
     let mut shown = follower.update(&sessions[..1]);
     shown.extend(follower.update(&sessions[..2]));
@@ -571,11 +596,11 @@ fn following_shows_a_tool_call_as_running_as_soon_as_it_is_made() {
             "message": {"content": [{"type": "text", "text": "Starting over."}]},
         }),
     ]);
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
 
     let one = text(&follower.update(std::slice::from_ref(&first)));
     let two = text(&follower.update(&[first, second]));
-    let mut nothing = Follower::new(item_run(106), Verbosity::Compact, None);
+    let mut nothing = Follower::new(item_run(106), Verbosity::Compact, Upto::default());
 
     assert_eq!(
         one,
@@ -624,7 +649,7 @@ fn following_shows_a_tool_call_again_once_it_ends_in_the_background() {
         .collect(),
         ..SessionRecord::default()
     };
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
 
     let lines = follower.end(&[record]);
     let shown = text(&lines);
@@ -725,7 +750,7 @@ fn json_ties_each_tool_call_and_sub_agent_object_to_the_agents_call_ids() {
         )
     };
     let followed = |verbosity| {
-        let mut follower = Follower::new(item_run(105), verbosity, None);
+        let mut follower = Follower::new(item_run(105), verbosity, Upto::default());
         let mut shown = vec![];
         for (end, _) in record.output.match_indices('\n') {
             shown.extend(follower.update(&[written(&record, end + 1)]));
@@ -789,7 +814,7 @@ fn json_ties_each_tool_call_and_sub_agent_object_to_the_agents_call_ids() {
 #[test_log::test]
 fn an_entry_that_says_no_time_shows_the_time_of_the_one_the_agent_wrote_before_it() {
     let shown = transcript::render(&of(&[recorded()]), Verbosity::Full, false);
-    let mut follower = Follower::new(item_run(105), Verbosity::Full, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Full, Upto::default());
     let followed = text(&follower.end(&[recorded()]));
 
     let started = |text: &str| {
@@ -1033,7 +1058,7 @@ fn following_gives_a_tool_call_as_the_object_it_has_running_then_the_one_it_has_
             .take(1)
             .collect()
     };
-    let mut follower = Follower::new(item_run(105), Verbosity::Full, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Full, Upto::default());
 
     let mut followed = json(&follower.update(std::slice::from_ref(&running)));
     followed.extend(json(&follower.update(std::slice::from_ref(&recorded))));
@@ -1094,7 +1119,7 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
         ..written(&succeeded, started)
     };
     let follow = |after| Follower::new(item_run(105), Verbosity::Compact, after);
-    let mut follower = follow(None);
+    let mut follower = follow(Upto::default());
 
     let before = follower.update(&[written(&running, 0)]);
     let once_started = follower.update(std::slice::from_ref(&running));
@@ -1130,12 +1155,15 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
          0:03  maintenance: npm ci → exit 1, 3s\n         \
          npm ERR! missing lockfile\n"
     );
-    let at_once = follow(None).end(&[succeeded.clone(), failed.clone()]);
+    let at_once = follow(Upto::default()).end(&[succeeded.clone(), failed.clone()]);
     assert_eq!(all[1..], at_once[1..]);
-    let after_running =
-        follow(Some(After::Line(all[2].made))).end(&[succeeded.clone(), failed.clone()]);
+    let after_running = follow(all[2].given.clone()).end(&[succeeded.clone(), failed.clone()]);
     assert_eq!(after_running, all[3..]);
-    let after_read = follow(Some(After::Read(all[2].made.read))).end(&[succeeded, failed]);
+    let read_to_it = transcript::ReadTo {
+        session: 1,
+        line: 1,
+    };
+    let after_read = follow(Upto::of([After::Read(read_to_it)])).end(&[succeeded, failed]);
     assert_eq!(after_read, all[3..]);
 }
 
@@ -1169,8 +1197,10 @@ fn a_maintenance_command_recorded_before_its_start_and_end_were_shows_with_no_ti
         Verbosity::Compact,
         false,
     );
-    let followed =
-        text(&Follower::new(item_run(105), Verbosity::Compact, None).end(&[succeeded, failed]));
+    let followed = text(
+        &Follower::new(item_run(105), Verbosity::Compact, Upto::default())
+            .end(&[succeeded, failed]),
+    );
 
     let shown: Vec<&str> = shown.lines().collect();
     assert_eq!(
@@ -1303,7 +1333,7 @@ fn a_run_that_started_no_session_says_so() {
 #[test_log::test]
 fn following_a_session_yet_to_write_anything_shows_the_runs_header_once() {
     let record = recorded();
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
     let third_line = record.output.match_indices('\n').nth(2).unwrap().0 + 1;
 
     let before = text(&follower.update(&[SessionRecord::default()]));
@@ -1469,7 +1499,7 @@ fn json_gives_the_clone_with_how_long_it_took_and_its_error_null_until_it_is_mad
 fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
     let [made, failed] = after_cloning();
     let started = made.output.find('\n').unwrap() + 1;
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
 
     let once_started = follower.update(&[written(&made, started)]);
     let mut rest = follower.update(std::slice::from_ref(&made));
@@ -1962,7 +1992,7 @@ fn following_shows_each_entry_still_running_again_as_interrupted_once_its_sessio
         output: cloning("2026-10-13T11:00:00Z", None),
         ..SessionRecord::default()
     };
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
 
     let ended_itself = text(&follower.update(std::slice::from_ref(&cut)));
     let so_far = text(&follower.update(&[cut.clone(), cloning_only.clone()]));
@@ -2152,7 +2182,7 @@ fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known
     let shown = |record: &SessionRecord| {
         let shown =
             transcript::render(&of(std::slice::from_ref(record)), Verbosity::Compact, false);
-        let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+        let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
         let last_two = |text: &str| {
             let lines: Vec<&str> = text.lines().collect();
             lines[lines.len() - 2..].join("\n")
@@ -2247,7 +2277,7 @@ fn a_turn_goes_on_from_its_prompt_until_it_ends() {
 #[test_log::test]
 fn following_shows_a_thought_once_it_ends_and_a_turns_length_once_it_ends() {
     let record = thinking_between_calls();
-    let mut follower = Follower::new(item_run(105), Verbosity::Compact, None);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
     let mut at_each_line = vec![];
 
     for (end, _) in record.output.match_indices('\n') {
@@ -2591,7 +2621,7 @@ fn following_shows_each_wait_once_it_has_ended_where_logs_shows_it() {
             (record, Verbosity::Full),
         ]
     }) {
-        let mut follower = Follower::new(item_run(105), verbosity, None);
+        let mut follower = Follower::new(item_run(105), verbosity, Upto::default());
         let mut followed = String::new();
         for (end, _) in record.output.match_indices('\n') {
             followed += &text(&follower.update(&[written(&record, end + 1)]));
@@ -2696,5 +2726,121 @@ fn a_prompt_that_no_stage_sent_begins_with_prompt() {
     assert!(
         full.contains(" 0:00  prompt: # Design the issue\n"),
         "{full}"
+    );
+}
+
+/// A session's record whose output is `events`, each a line.
+fn of_events(events: &[serde_json::Value]) -> SessionRecord {
+    SessionRecord {
+        output: output_of(events),
+        ..SessionRecord::default()
+    }
+}
+
+/// A turn started at `at`, by the brief or a follow-up as `by` says, with a
+/// call of `cargo test` as the tool use `id`.
+fn turn_calling(at: &str, by: &str, id: &str) -> [serde_json::Value; 2] {
+    [
+        json!({"type": "linewright-turn", "started_at": at, "started_by": by}),
+        json!({
+            "type": "assistant",
+            "timestamp": at,
+            "message": {"content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "cargo test"}},
+            ]},
+        }),
+    ]
+}
+
+/// The implementer's session, which went on after the reviewer's, as its
+/// record grows: first its first stage, ended, then its second stage's
+/// turn and call.
+fn gone_on() -> (SessionRecord, SessionRecord, SessionRecord) {
+    let first = turn_calling("2026-10-14T12:00:05Z", "brief", "t1");
+    let ended = json!({"type": "linewright-session-ended", "at": "2026-10-14T12:00:10Z"});
+    let implemented = of_events(&[first[0].clone(), first[1].clone(), ended.clone()]);
+    let again = turn_calling("2026-10-14T12:01:00Z", "follow-up", "t2");
+    let reworking = of_events(&[
+        first[0].clone(),
+        first[1].clone(),
+        ended,
+        again[0].clone(),
+        again[1].clone(),
+    ]);
+    let reviewed = of_events(&turn_calling("2026-10-14T12:00:30Z", "brief", "r1"));
+    (implemented, reworking, reviewed)
+}
+
+#[test_log::test]
+fn following_a_session_that_goes_on_after_a_later_one_shows_its_call_running_and_loses_no_line_written_in_halves()
+ {
+    let (implemented, reworking, reviewed) = gone_on();
+    let working = |session| Live::InFlight {
+        working: Some(session),
+    };
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, Upto::default());
+    follower.read(&[implemented.clone(), reviewed.clone()], working(2));
+    follower.read(&[implemented, reviewed.clone()], working(1));
+    let cut = reworking.output.len() - 20;
+
+    let half = follower.read(&[written(&reworking, cut), reviewed.clone()], working(1));
+    let whole = follower.read(&[reworking, reviewed], working(1));
+
+    assert_eq!(
+        text(&half),
+        " 0:55  follow-up: \n",
+        "the call's line, being written, waits"
+    );
+    assert_eq!(text(&whole), " 0:55  Bash(cargo test) → running\n");
+    assert_eq!(
+        json(&whole)[0]["account"],
+        "running",
+        "as `logs --follow --json` gives it"
+    );
+}
+
+#[test_log::test]
+fn following_on_from_where_a_transcript_was_shown_gives_what_a_session_that_goes_on_after_a_later_one_writes()
+ {
+    let (implemented, reworking, reviewed) = gone_on();
+    let working = Live::InFlight { working: Some(1) };
+    let printed = Upto::of([
+        After::Read(transcript::ReadTo {
+            session: 1,
+            line: implemented.output.lines().count(),
+        }),
+        After::Read(transcript::ReadTo {
+            session: 2,
+            line: reviewed.output.lines().count(),
+        }),
+    ]);
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, printed);
+
+    let before = follower.read(&[implemented, reviewed.clone()], working);
+    let after = follower.read(&[reworking, reviewed], working);
+
+    assert_eq!(text(&before), "");
+    assert_eq!(
+        text(&after),
+        " 0:55  follow-up: \n 0:55  Bash(cargo test) → running\n"
+    );
+    let given = after.last().unwrap().given.to_string();
+    assert_eq!(given, "1.5.1,2.2");
+    assert_eq!(given.parse::<Upto>().unwrap(), after.last().unwrap().given);
+}
+
+#[test_log::test]
+fn where_an_earlier_release_followed_a_transcript_to_takes_each_session_before_its_own_as_given() {
+    let earlier: Upto = "2.2.1".parse().unwrap();
+    let (implemented, _, reviewed) = gone_on();
+    let mut follower = Follower::new(item_run(105), Verbosity::Compact, earlier);
+
+    let shown = follower.read(&[implemented, reviewed], Live::Ended);
+
+    assert_eq!(
+        text(&shown),
+        " 0:00  Bash(cargo test) → interrupted\n 0:00  worked for, interrupted\n",
+        "nothing of the first session, and of the second, what came after the first \
+         thing made at its second line"
     );
 }
