@@ -14,7 +14,7 @@ use crate::testing::{Answer, REPO, Serving, World, at, runs_in};
 use crate::trial::Configuration;
 use crate::webhook::Pending;
 
-/// A scorer's structured result: a pass, and no leak.
+/// A scorer's result: a pass, and no leak.
 pub fn passes() -> Answer {
     json!({
         "outcome": "judged",

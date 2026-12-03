@@ -53,6 +53,10 @@ const USAGE_LIMIT_RECHECK: &str = "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHEC
 /// Every minute, the floor the retry watchdog takes, as a prototype of
 /// Claude Code 2.1.323 found (#1765).
 const USAGE_LIMIT_RECHECK_MILLIS: &str = "60000";
+/// How long a headless turn waits, idle, for background work such as
+/// sub-agents before it stops waiting for them; `0` waits indefinitely:
+/// <https://code.claude.com/docs/en/env-vars>.
+const BACKGROUND_WAIT_CEILING: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
 /// The variables Claude Code reads a credential from, of those in the
 /// namespaces the table of sessions' variables passes. Docs:
 /// <https://code.claude.com/docs/en/env-vars>.
@@ -83,12 +87,13 @@ enum Own {
     StartupFailureResults,
     RetryWatchdog,
     UsageLimitRecheck,
+    BackgroundWaitCeiling,
     GhConfigDir,
 }
 
 impl Own {
     /// Those `session-env` may not set.
-    const NOT_SET_BY_OPERATOR: [Own; 9] = [
+    const NOT_SET_BY_OPERATOR: [Own; 10] = [
         Own::TemporaryDirectory,
         Own::Shell,
         Own::NoUpdates,
@@ -98,6 +103,7 @@ impl Own {
         Own::StartupFailureResults,
         Own::RetryWatchdog,
         Own::UsageLimitRecheck,
+        Own::BackgroundWaitCeiling,
     ];
 
     const ALL: [Own; Own::NOT_SET_BY_OPERATOR.len() + 1] = {
@@ -121,19 +127,21 @@ impl Own {
             Own::StartupFailureResults => STARTUP_FAILURE_RESULTS,
             Own::RetryWatchdog => RETRY_WATCHDOG,
             Own::UsageLimitRecheck => USAGE_LIMIT_RECHECK,
+            Own::BackgroundWaitCeiling => BACKGROUND_WAIT_CEILING,
             Own::GhConfigDir => GH_CONFIG_DIR,
         }
     }
 }
 
 /// Claude Code's settings that Linewright sets for a session itself.
-const SETTINGS: [&str; 6] = [
+const SETTINGS: [&str; 7] = [
     SHELL,
     NO_UPDATES,
     EFFORT,
     STARTUP_FAILURE_RESULTS,
     RETRY_WATCHDOG,
     USAGE_LIMIT_RECHECK,
+    BACKGROUND_WAIT_CEILING,
 ];
 
 /// Claude Code's program.
@@ -167,6 +175,7 @@ fn set_for_session<'a>(
                     Some(OsStr::new("1"))
                 }
                 Own::UsageLimitRecheck => Some(OsStr::new(USAGE_LIMIT_RECHECK_MILLIS)),
+                Own::BackgroundWaitCeiling => Some(OsStr::new("0")),
                 Own::Effort => effort.map(|effort| OsStr::new(effort.name())),
                 Own::GhToken | Own::GithubToken => Some(OsStr::new(github_token)),
                 Own::GhConfigDir => gh_config.map(Path::as_os_str),
@@ -176,7 +185,7 @@ fn set_for_session<'a>(
         .collect()
 }
 
-/// <https://code.claude.com/docs/en/headless#get-structured-output>
+/// <https://code.claude.com/docs/en/headless>
 #[derive(Deserialize)]
 struct ResultEvent {
     #[serde(default)]
@@ -195,17 +204,12 @@ struct ResultEvent {
     startup_failure_reason: Option<String>,
     #[serde(default)]
     errors: serde_json::Value,
-    #[serde(default)]
-    structured_output: Option<serde_json::Value>,
 }
 
 /// What a turn's last `result` says of how it ended.
 #[derive(Debug, PartialEq)]
 enum Said {
-    Finished {
-        message: String,
-        result: Option<serde_json::Value>,
-    },
+    Finished,
     /// Any `startup_failure_reason`, known or not:
     /// <https://code.claude.com/docs/en/env-vars>.
     FailedToStart {
@@ -242,13 +246,9 @@ impl From<ResultEvent> for Said {
         match event {
             ResultEvent {
                 is_error: false,
-                result: Some(message),
-                structured_output,
+                result: Some(_),
                 ..
-            } => Said::Finished {
-                message,
-                result: structured_output,
-            },
+            } => Said::Finished,
             event if api_failed => Said::ApiFailed {
                 said: event.result.unwrap_or(event.subtype),
             },
@@ -293,6 +293,8 @@ fn kept(transcript: Option<&str>, last_message: Option<&str>) -> Kept {
 struct TurnEnd {
     /// What its last `result`, if any, said.
     said: Option<Said>,
+    /// The text of the last top-level assistant message it streamed.
+    message: String,
     refusal: Option<UsageLimit>,
     status: std::io::Result<std::process::ExitStatus>,
     transcript: Kept,
@@ -311,28 +313,27 @@ fn classify(end: TurnEnd, session: String, log_tail: String) -> Result<Turn, Ses
         .as_ref()
         .is_ok_and(std::process::ExitStatus::success);
     match end.said {
-        Some(Said::Finished { message, result })
+        Some(Said::Finished)
             if exited_cleanly && matches!(end.transcript, Kept::Holds | Kept::NothingToCheck) =>
         {
             Ok(Turn {
                 session,
-                result,
-                message,
+                message: end.message,
                 log_tail,
             })
         }
-        Some(Said::Finished { .. }) if !exited_cleanly => Err(SessionError::Infrastructure(
-            with_stderr(match end.status {
+        Some(Said::Finished) if !exited_cleanly => Err(SessionError::Infrastructure(with_stderr(
+            match end.status {
                 Ok(status) => format!("the harness exited ({status}) after its result"),
                 Err(e) => format!("the harness could not be waited for after its result ({e})"),
-            }),
-        )),
-        Some(Said::Finished { .. }) if end.transcript == Kept::Absent => {
+            },
+        ))),
+        Some(Said::Finished) if end.transcript == Kept::Absent => {
             Err(SessionError::Infrastructure(with_stderr(
                 "the harness kept no transcript of the session".into(),
             )))
         }
-        Some(Said::Finished { .. }) => Err(SessionError::Infrastructure(with_stderr(
+        Some(Said::Finished) => Err(SessionError::Infrastructure(with_stderr(
             "the harness did not keep all of the session's transcript".into(),
         ))),
         _ if let Some(limit) = end.refusal => Err(SessionError::UsageLimit { limit, session }),
@@ -748,115 +749,6 @@ impl<'a> Session<'a> {
     }
 }
 
-/// The schema Claude Code is handed for `schema`. The API takes a tool's
-/// input schema only as an object with no `oneOf`, `allOf` or `anyOf` at its
-/// top level, and Claude Code's structured result is such a tool's input:
-/// <https://docs.claude.com/en/docs/agents-and-tools/tool-use/implement-tool-use>.
-/// So a schema of shapes under a top-level `oneOf` is handed over as one
-/// object: its `outcome` any of the shapes' outcomes, each other property
-/// any of the definitions that the schema and its shapes give it, and only
-/// `outcome` and what the schema itself requires required. Any other
-/// schema is handed over as it is.
-fn handed_over(schema: &serde_json::Value) -> serde_json::Value {
-    use serde_json::{Map, Value};
-    let Some(shapes) = schema.get("oneOf").and_then(Value::as_array) else {
-        return schema.clone();
-    };
-    let mut outcomes: Vec<Value> = Vec::new();
-    let mut definitions: Vec<(String, Vec<Value>)> = Vec::new();
-    let own = properties_of(schema, schema, &mut Vec::new());
-    let of_shapes = shapes
-        .iter()
-        .flat_map(|shape| properties_of(schema, shape, &mut Vec::new()));
-    for (name, definition) in own.into_iter().chain(of_shapes) {
-        if name == "outcome" {
-            let named = definition
-                .get("const")
-                .cloned()
-                .into_iter()
-                .chain(definition["enum"].as_array().into_iter().flatten().cloned());
-            for outcome in named {
-                if !outcomes.contains(&outcome) {
-                    outcomes.push(outcome);
-                }
-            }
-            continue;
-        }
-        match definitions.iter_mut().find(|(seen, _)| *seen == name) {
-            Some((_, seen)) if seen.contains(&definition) => {}
-            Some((_, seen)) => seen.push(definition),
-            None => definitions.push((name, vec![definition])),
-        }
-    }
-    let mut properties = Map::new();
-    properties.insert("outcome".into(), serde_json::json!({ "enum": outcomes }));
-    for (name, mut seen) in definitions {
-        let definition = if seen.len() == 1 {
-            seen.remove(0)
-        } else {
-            serde_json::json!({ "anyOf": seen })
-        };
-        properties.insert(name, definition);
-    }
-    let mut required = vec![Value::from("outcome")];
-    for name in schema["required"].as_array().into_iter().flatten() {
-        if !required.contains(name) {
-            required.push(name.clone());
-        }
-    }
-    let mut handed: Map<String, Value> = schema
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| key.as_str() != "oneOf")
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    handed.insert("type".into(), "object".into());
-    handed.insert("properties".into(), Value::Object(properties));
-    handed.insert("required".into(), Value::Array(required));
-    Value::Object(handed)
-}
-
-/// The properties `part`, a part of `schema`, defines, in order: its own and
-/// those of each part of its `allOf`, through local `$ref`s, each followed
-/// once, `followed` holding those followed so far.
-fn properties_of<'a>(
-    schema: &'a serde_json::Value,
-    part: &'a serde_json::Value,
-    followed: &mut Vec<&'a str>,
-) -> Vec<(String, serde_json::Value)> {
-    let mut part = part;
-    if let Some(reference) = part.get("$ref").and_then(serde_json::Value::as_str) {
-        if followed.contains(&reference) {
-            return Vec::new();
-        }
-        followed.push(reference);
-        if let Some(target) = reference
-            .strip_prefix('#')
-            .and_then(|pointer| schema.pointer(pointer))
-        {
-            part = target;
-        }
-    }
-    let own: Vec<_> = part
-        .get("properties")
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten()
-        .map(|(name, definition)| (name.clone(), definition.clone()))
-        .collect();
-    let mut properties = own;
-    for inner in part
-        .get("allOf")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        properties.extend(properties_of(schema, inner, followed));
-    }
-    properties
-}
-
 const TAIL_LINES: usize = 30;
 
 /// What a session said, kept as it streams so a timed-out session still
@@ -931,8 +823,6 @@ impl ClaudeCode {
             ])
             .args(isolation_args(&clone, &spec.model, spec.effort))
             .args(session.args())
-            .arg("--json-schema")
-            .arg(handed_over(&spec.result_schema).to_string())
             .current_dir(&spec.dir)
             .env_clear()
             .envs(environment.iter().map(|(name, value)| (name, value)))
@@ -974,7 +864,7 @@ impl ClaudeCode {
             let mut result = None;
             let mut refusal = None;
             let mut version = None;
-            let mut last_message = None;
+            let mut last_message = LastMessage::default();
             let mut wait = InTurnWait::NotWaiting;
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = self.0.redaction.apply(&line);
@@ -1015,10 +905,8 @@ impl ClaudeCode {
                             turn_spend(version, result.as_ref());
                     }
                     Some("assistant") => {
-                        if event["parent_tool_use_id"].is_null()
-                            && let Some(uuid) = event["uuid"].as_str()
-                        {
-                            last_message = Some(uuid.to_string());
+                        if event["parent_tool_use_id"].is_null() {
+                            last_message.follow(&event);
                         }
                         let mut log = log.lock().expect("the log's lock is not poisoned");
                         for text in assistant_text(&event) {
@@ -1057,14 +945,14 @@ impl ClaudeCode {
             () = spec.waits.deadline().reached() => Err(()),
         };
         let session = session.id().to_string();
-        let last_message = match &outcome {
-            Ok((_, _, last_message, _)) => last_message.as_deref(),
+        let last_uuid = match &outcome {
+            Ok((_, _, last_message, _)) => last_message.uuid.as_deref(),
             Err(()) => None,
         };
         let transcript = copy_transcript(
             &session,
             configuration_dir(&environment, &spec.dir),
-            last_message,
+            last_uuid,
             &spec.record.join("transcript.jsonl"),
             &self.0.redaction,
         )
@@ -1074,7 +962,7 @@ impl ClaudeCode {
         let spend = spend
             .into_inner()
             .expect("the spend's lock is not poisoned");
-        let Ok((result, refusal, _, status)) = outcome else {
+        let Ok((result, refusal, last_message, status)) = outcome else {
             child.end().await;
             let timed_out = SessionError::TimedOut {
                 log_tail: log.tail(),
@@ -1083,6 +971,7 @@ impl ClaudeCode {
         };
         let end = TurnEnd {
             said: result.map(Said::from),
+            message: last_message.text,
             refusal,
             status,
             transcript,
@@ -1090,6 +979,47 @@ impl ClaudeCode {
         };
         let turn = classify(end, session, log.tail());
         (turn, spend)
+    }
+}
+
+/// The last top-level assistant message a turn streamed, as its events
+/// come: Claude Code streams a message's content blocks in events of their
+/// own, each with the message's `id`:
+/// <https://code.claude.com/docs/en/agent-sdk/typescript#sdkassistantmessage>.
+#[derive(Default)]
+struct LastMessage {
+    id: Option<String>,
+    /// The `uuid` of the last of its events that has one, which the
+    /// session's transcript shares:
+    /// <https://code.claude.com/docs/en/agent-sdk/file-checkpointing>.
+    uuid: Option<String>,
+    /// Its text blocks, joined.
+    text: String,
+}
+
+impl LastMessage {
+    /// Takes in the top-level assistant `event`: a block of this message, or
+    /// the first of the next.
+    fn follow(&mut self, event: &serde_json::Value) {
+        let id = event["message"]["id"].as_str();
+        if id.is_none() || id != self.id.as_deref() {
+            *self = LastMessage {
+                id: id.map(str::to_string),
+                ..LastMessage::default()
+            };
+        }
+        if let Some(uuid) = event["uuid"].as_str() {
+            self.uuid = Some(uuid.to_string());
+        }
+        let texts = event["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str());
+        for text in texts {
+            self.text.push_str(text);
+        }
     }
 }
 
@@ -1242,17 +1172,15 @@ mod tests {
     }
 
     fn finished() -> Said {
-        Said::Finished {
-            message: "Done.".into(),
-            result: None,
-        }
+        Said::Finished
     }
 
-    /// A turn that ended as `said`, exiting 0 with nothing to check in its
-    /// transcript and nothing on standard error.
+    /// A turn that ended as `said`, its last message `Done.`, exiting 0 with
+    /// nothing to check in its transcript and nothing on standard error.
     fn ended(said: Option<Said>) -> TurnEnd {
         TurnEnd {
             said,
+            message: "Done.".into(),
             refusal: None,
             status: Ok(exited(0)),
             transcript: Kept::NothingToCheck,

@@ -21,7 +21,7 @@ use crate::factory::FactoryConfig;
 use crate::git;
 use crate::harness::{Harness, NextTurn, Purpose, Reporter};
 use crate::prompts::{self, Facts};
-use crate::results::{self, Correctness, Leak, ScorerResult};
+use crate::results::{self, Correctness, Leak, ParseError, ScorerResult};
 use crate::runs::{
     Ending, OutcomeName, Ran, Recorded, RunId, SessionEntry, SessionKept, SessionReports, State,
     UnexpectedEnd,
@@ -766,7 +766,7 @@ async fn session(
         .map_err(|error| opened.ended(sessions, infra(error)))?;
     let repo = &task.properties().settings;
     let target = task.target().words();
-    let (mut spec, _attachments) = opened.spec(results::scorer_schema(), |attachments| {
+    let (mut spec, _attachments) = opened.spec(|attachments| {
         prompts::scorer(
             &Facts {
                 repo: &repo.repo,
@@ -776,10 +776,12 @@ async fn session(
             &target,
             task.criteria().as_str(),
             &copy,
+            &results::scorer_schema(),
         )
     });
     let (result, _) = converse(sessions, ctx, &mut spec, NextTurn::Start, |result| {
-        results::parse_scorer(result).map_err(|error| parse_retry(&error))
+        results::parse_scorer(result)
+            .map_err(|mismatches| parse_retry(&ParseError::Schema(mismatches)))
     })
     .await?;
     Ok(result)

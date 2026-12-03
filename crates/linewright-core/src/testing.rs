@@ -60,10 +60,10 @@
 //!
 //! - `VARIABLES`: the variables of the scripted harness's program.
 //! - `Call`: what a script is called with: the session spec, session and follow-up.
-//! - `Answer`: how a scripted turn ends: a structured result or none, and a
-//!   message.
+//! - `Answer`: how a scripted turn ends: its last message, the result's JSON
+//!   text where it is made from a value.
 //! - `ScriptedTurn`: what a scripted turn was given: its purpose, the session
-//!   it went on in, its prompt and its result schema.
+//!   it went on in and its prompt.
 //! - `ScriptedHarness`: a harness whose turns run the script of their purpose.
 //!   - `on_scorer`, `on_stage`: sets the scorer's script, or a stage's.
 //!   - `reports_model`, `reports_spend`: what each turn reports.

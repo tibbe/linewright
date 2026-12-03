@@ -28,7 +28,7 @@ use crate::outputs::{
 };
 use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
-use crate::results;
+use crate::results::{self, ParseError};
 use crate::runs::{
     self, End, Journalled, Next, NumberedSession, Output, OutputKey, Ran, RunId, Runs,
     SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
@@ -1008,22 +1008,19 @@ impl Run<'_> {
             .to_string();
         let repo = &shell.repo;
         let event = self.event.clone();
-        let (mut spec, attachments) = opened.spec_of(
-            session_id.clone(),
-            contract.schema().clone(),
-            |attachments| {
-                prompts::stage(
-                    &text,
-                    &prompts::Facts {
-                        repo: &repo.repo,
-                        default_branch: &repo.default_branch,
-                        attachments,
-                    },
-                    &item,
-                    &event,
-                )
-            },
-        );
+        let (mut spec, attachments) = opened.spec_of(session_id.clone(), |attachments| {
+            prompts::stage(
+                &text,
+                &prompts::Facts {
+                    repo: &repo.repo,
+                    default_branch: &repo.default_branch,
+                    attachments,
+                },
+                &item,
+                &event,
+                contract.schema(),
+            )
+        });
         let forked = self
             .only_at(&position.stage)
             .and_then(|only| only.session.clone());
@@ -1044,23 +1041,19 @@ impl Run<'_> {
                 Err(failure) => break Err(failure),
             };
             records.turned_in(&turn.session);
-            let reasons = match results::check_stage(contract, turn.result.as_ref()) {
+            let checked =
+                results::read(&turn.message, sessions.secrets.redaction()).and_then(|object| {
+                    let outcome =
+                        results::check_stage(contract, &object).map_err(ParseError::Schema)?;
+                    Ok((object, outcome))
+                });
+            let reasons = match checked {
                 Err(error) => prompts::parse_reasons(&error),
-                Ok(outcome) => {
-                    if let Some(json) = &turn.result {
-                        session::record(
-                            &spec,
-                            "result.json",
-                            &serde_json::to_string_pretty(json).unwrap_or_default(),
-                        );
-                    }
-                    let result = turn.result.clone().unwrap_or(Value::Null);
-                    match outputs::check(
-                        &result,
-                        stage.can(),
-                        &self.repo_facts(),
-                        &self.facts(None),
-                    ) {
+                Ok((object, outcome)) => {
+                    session::record(&spec, "result.json", &object.pretty());
+                    let result = object.as_value();
+                    match outputs::check(result, stage.can(), &self.repo_facts(), &self.facts(None))
+                    {
                         Err(reasons) => texts(&reasons),
                         Ok(_) => {
                             let after = match self.next(Happened::StageEnded(outcome.clone())) {
@@ -1072,7 +1065,7 @@ impl Run<'_> {
                                 }
                                 Err(error) => break Ok(Conversed::Broken(error)),
                             };
-                            if let Err(error) = self.accepted(visit, &result, records).await {
+                            if let Err(error) = self.accepted(visit, result, records).await {
                                 break Ok(Conversed::Broken(error));
                             }
                             if self.stops.now().is_some() {
@@ -1081,7 +1074,7 @@ impl Run<'_> {
                             self.state.at = At::Acting(after);
                             let making = spec.waits.deadline().paused();
                             let made = self
-                                .make_outputs(stage.can(), &result, visit, Some(&attachments))
+                                .make_outputs(stage.can(), result, visit, Some(&attachments))
                                 .await;
                             drop(making);
                             let made = match made {

@@ -154,8 +154,15 @@ pub fn facts(facts: &Facts) -> String {
 }
 
 /// `prompts/scorer.md`, filled in for a trial of `target`, such as "the
-/// stage triage", against `criteria`, with the trial's output in `trial`.
-pub fn scorer(facts: &Facts, target: &str, criteria: &str, trial: &TrialCopy) -> String {
+/// stage triage", against `criteria`, with the trial's output in `trial`,
+/// followed by [`result`] for the scorer's `schema`.
+pub fn scorer(
+    facts: &Facts,
+    target: &str,
+    criteria: &str,
+    trial: &TrialCopy,
+    schema: &Value,
+) -> String {
     let trial = fill(
         TRIAL_OUTPUT,
         &[
@@ -164,7 +171,7 @@ pub fn scorer(facts: &Facts, target: &str, criteria: &str, trial: &TrialCopy) ->
             ("writes", &trial.writes().display().to_string()),
         ],
     );
-    fill(
+    let prompt = fill(
         SCORER,
         &[
             ("facts", self::facts(facts).trim_end()),
@@ -172,20 +179,34 @@ pub fn scorer(facts: &Facts, target: &str, criteria: &str, trial: &TrialCopy) ->
             ("criteria", criteria.trim_end()),
             ("trial", trial.trim_end()),
         ],
-    )
+    );
+    followed_by_result(&prompt, schema)
 }
 
 /// A repository's prompt `text`, with `{{facts}}` filled from `facts`, and
-/// `{{item}}` and `{{event}}` with `item` and `event` as their JSON.
-pub fn stage(text: &str, facts: &Facts, item: &ItemJson, event: &EventJson) -> String {
-    fill(
+/// `{{item}}` and `{{event}}` with `item` and `event` as their JSON,
+/// followed by [`result`] for the stage's result `schema`.
+pub fn stage(
+    text: &str,
+    facts: &Facts,
+    item: &ItemJson,
+    event: &EventJson,
+    schema: &Value,
+) -> String {
+    let prompt = fill(
         text,
         &[
             ("facts", self::facts(facts).trim_end()),
             ("item", &json::render(item)),
             ("event", &json::render(event)),
         ],
-    )
+    );
+    followed_by_result(&prompt, schema)
+}
+
+/// `prompt`, then a blank line and [`result`] for `schema`.
+fn followed_by_result(prompt: &str, schema: &Value) -> String {
+    format!("{}\n\n{}", prompt.trim_end(), result(schema))
 }
 
 /// `prompts/parts/result.md`, with `schema`, the result schema that the
@@ -304,7 +325,7 @@ fn attachment(refusal: &Refusal) -> String {
 /// any other mismatch.
 pub fn parse_reasons(error: &ParseError) -> Vec<String> {
     match error {
-        ParseError::NoResult => vec![part(NO_JSON_OBJECT, &[])],
+        ParseError::NotAnObject => vec![part(NO_JSON_OBJECT, &[])],
         ParseError::Schema(mismatches) => mismatches
             .iter()
             .map(|mismatch| match mismatch {
@@ -401,7 +422,7 @@ mod tests {
             "Your final message could not be used: its `outcome` is `finished`, which is not one of `judged` and `gave-up`; it has no `outcome`, which is one of `judged` and `gave-up`; `/leak`: \"found\" is a required property\n\nAnswer again with only the result JSON object.\n"
         );
         assert_eq!(
-            parse_reasons(&ParseError::NoResult),
+            parse_reasons(&ParseError::NotAnObject),
             ["it is not a JSON object alone"]
         );
     }

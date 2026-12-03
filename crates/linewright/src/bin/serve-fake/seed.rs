@@ -2110,10 +2110,10 @@ fn paced(pace_millis: u64, work: Vec<Value>) -> Vec<Step> {
         .collect()
 }
 
-/// The session's end, answering with the structured result `result`.
+/// The session's end, its last message the result `result`.
 fn finished(result: &Value) -> Step {
     Step::Answer {
-        structured_output: result.clone(),
+        result: result.clone(),
     }
 }
 
