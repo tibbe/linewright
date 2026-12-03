@@ -102,7 +102,12 @@ _Avoid_: phase
 
 **Wait**:
 A stage at which a run pauses until something happens in the store, such as
-the checks of a pull request finishing.
+the checks of a pull request settling. A run at a wait holds no item.
+
+**Settled**:
+Of the checks on a commit: all of them have reported, and nothing more is to
+come.
+_Avoid_: green, done, finished
 
 **Loop**:
 A group of stages that a run can go through more than once, up to a limit.

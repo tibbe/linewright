@@ -67,7 +67,7 @@ table that fits the item.
     ends the wait, such as "the usage limit, until 14:30 UTC", "the drain,
     until `serve` restarts" or "the environment, until it is built"
     ([Holds](runs.md#holds));
-  - its run in flight, with the stage that it is at;
+  - its runs in flight, each with the stage that it is at;
   - a failed run on it that can be resumed
     ([A failed run](runs.md#a-failed-run));
   - its latest three past runs, as `runs N` lists them.
@@ -90,7 +90,7 @@ table that fits the item.
   | "pull requests" | the pull requests that close #N, as "#A, #B" |
   | "closes" | the issues that #N closes, as "#A, #B" |
   | "filed by" | "run ID" |
-  | "run in flight" | the run, as `lw runs` writes it ([`lw runs`](runs.md#lw-runs)) |
+  | "run in flight" | the run, as `lw runs` writes it ([`lw runs`](runs.md#lw-runs)), one line for each |
   | "failed run" | "ID, which `lw resume ID` resumes" |
   | "past run" | a past run, as `lw runs` writes it, one line for each, then the line "left out: N earlier runs; show them with lw runs N" where it cut the list |
 
@@ -227,7 +227,7 @@ add is its title and number alone.
 | | "paused until" what ends the hold ([Holds](runs.md#holds)), such as "paused until the environment is built" | its run would start, but for a hold | paused or queued |
 | | "queued" | its run would start, but the working runs are at `max-runs` | paused or queued |
 | | nothing but the time | otherwise | |
-| Working | the stage that its run is at and for how long, such as "implement · 12m" | always | in flight |
+| Working | the stage that the run that works on it is at and for how long, such as "implement · 12m" | always | in flight |
 | In review | its pull request, where the card is not the pull request itself, then what stops it merging, the first of the table below that holds | always; a pull request opened by someone else is "#42 by alice" | that of what stops it merging |
 | Done | "closed in #42", the pull request whose merge made it done | an issue a merged pull request made done | |
 | | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known | an issue closed otherwise | |
