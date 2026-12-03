@@ -342,6 +342,52 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
     store.close_issue_as_completed(SHORTEN)
 }
 
+/// The design run of [`TASKS_ISSUE`] that an earlier release kept, which
+/// filed a spec gap as the clock started.
+const FILED_GAP_RUN: u32 = 90;
+
+/// Opens, as Linewright, the spec gap that [`FILED_GAP_RUN`] filed, and
+/// records the run in the database of `work_dir` with its session's result,
+/// the database lacking the record of what earlier runs filed, as one an
+/// earlier release upgraded leaves it.
+///
+/// # Errors
+///
+/// When the database or the session's record cannot be written.
+pub async fn earlier_filed_gap(store: &LocalStore, work_dir: &Path) -> Result<()> {
+    let title = "Say what an empty column holds";
+    store.open_issue(
+        LINEWRIGHT,
+        title,
+        &format!(
+            "The spec does not say what a column with no card shows.\n\nFound while working on {TASKS_ISSUE}."
+        ),
+        &[label::READY_FOR_HUMAN],
+    );
+    let dir = format!("sessions/issue-{}/20260302T085000Z-design", TASKS_ISSUE.0);
+    std::fs::create_dir_all(work_dir.join(&dir))?;
+    let result = json!({
+        "outcome": "designed",
+        "design": "Each column says which stage it holds.",
+        "spec_gaps": [{"title": title, "body": "What does an empty column show?"}],
+    });
+    std::fs::write(work_dir.join(&dir).join("result.json"), result.to_string())?;
+    let run = DesignRun {
+        n: FILED_GAP_RUN,
+        started_at: "2026-03-02T08:50:00Z",
+        ended_at: "2026-03-02T09:01:00Z",
+        ending: "done",
+    };
+    run.record(work_dir, &dir).await?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::query("DELETE FROM made").execute(&pool).await?;
+    pool.close().await;
+    Ok(())
+}
+
 /// The issue whose runs the seed's benchmark holds tasks of: the one closed as
 /// done.
 const TASKS_ISSUE: Number = Number(3);
