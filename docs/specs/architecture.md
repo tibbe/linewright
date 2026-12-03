@@ -119,9 +119,9 @@ session.
   ([Isolation](sessions.md#isolation)).
 - **A later stage of a worker.** Linewright resumes the worker's session in
   the harness.
-- **The result schema goes to the harness.** Linewright gives Claude Code the
-  schema through its option for a structured result, and reads the result
-  that the harness returns ([Contract](runs.md#contract)).
+- **The result is the session's last message.** Linewright reads the result
+  from the last message of the session's turn, and checks it against the
+  schema itself ([Contract](runs.md#contract)).
 - **In a trial, `gh` sends its requests to Linewright.** The configuration
   that Linewright gives a session's `gh` sets `http_unix_socket` to a Unix
   socket of Linewright
