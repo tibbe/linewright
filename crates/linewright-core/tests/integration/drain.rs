@@ -23,7 +23,11 @@ impl Served {
         )
         .await
         .unwrap();
-        let serving = Serving::start(factory, Duration::from_millis(10), Pending::default());
+        let serving = Serving::start(
+            Box::new(factory),
+            Duration::from_millis(10),
+            Pending::default(),
+        );
         let mut served = serving.served.clone();
         tokio::time::timeout(Duration::from_secs(10), served.wait_for(Option::is_some))
             .await

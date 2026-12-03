@@ -76,7 +76,7 @@ pub struct World {
     pub store: Arc<LocalStore>,
     pub harness: Arc<ScriptedHarness>,
     pub clock: Arc<FakeClock>,
-    pub factory: Factory,
+    pub factory: Box<Factory>,
     pub dir: tempfile::TempDir,
     /// The work directory its factory was started with: `work` under `dir`
     /// unless the start set another.
@@ -260,7 +260,7 @@ impl World {
             store,
             harness,
             clock,
-            factory,
+            factory: Box::new(factory),
             dir,
             work_dir,
         })
@@ -271,7 +271,7 @@ impl World {
         adjust(&mut config);
         config.database = Database::open(&config.work_dir).await.unwrap();
         self.work_dir.clone_from(&config.work_dir);
-        self.factory = Factory::start(
+        *self.factory = Factory::start(
             self.store.clone(),
             self.harness.clone(),
             self.clock.clone(),
@@ -428,7 +428,7 @@ pub struct Serving {
 
 impl Serving {
     pub fn start(
-        mut factory: Factory,
+        mut factory: Box<Factory>,
         poll_interval: std::time::Duration,
         pending: Pending,
     ) -> Serving {
