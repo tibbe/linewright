@@ -63,6 +63,7 @@ pub mod session_env;
 pub mod settings_file;
 pub mod stage;
 pub mod status;
+mod steps;
 pub mod store;
 pub mod task;
 #[cfg(feature = "test-utils")]
