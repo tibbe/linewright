@@ -174,6 +174,54 @@ fn a_working_item_shows_its_card_its_run_in_flight_its_parent_and_the_run_that_f
 }
 
 #[test_log::test]
+fn a_pull_request_with_a_working_and_a_waiting_run_shows_the_working_one_first() {
+    let read = ItemSeen::Pull(pull(43, &[42]));
+    let mut waiting = recorded(7, 42, "review", "2026-10-01T11:00:00Z", Outcome::Waiting);
+    waiting.pull = Some(Number(43));
+    waiting.stages[0].wait = true;
+    let working = recorded(8, 43, "rework", "2026-10-01T11:50:30Z", Outcome::Working);
+
+    let explanation = explain(&view(), &[waiting, working], &read, at(NOW));
+
+    assert_eq!(
+        render(&explanation, false).lines().collect::<Vec<_>>()[3..],
+        [
+            "closes: #42",
+            "run in flight: 8: working — #43 rework, started 2026-10-01 11:50:30 UTC, ran 10m",
+            "run in flight: 7: waiting — #42 review, started 2026-10-01 11:00:00 UTC, ran 1h 30s",
+        ]
+    );
+    let json = serde_json::to_value(&explanation).unwrap();
+    let ids: Vec<&serde_json::Value> = json["runs_in_flight"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| &run["id"])
+        .collect();
+    assert_eq!(ids, [8, 7]);
+    assert_eq!(
+        serde_json::from_value::<Explanation>(json).unwrap(),
+        explanation
+    );
+}
+
+#[test_log::test]
+fn an_older_serves_one_run_in_flight_reads_as_a_list_of_it() {
+    let read = ItemSeen::Issue(issue(42));
+    let working = recorded(7, 42, "implement", "2026-10-01T11:48:30Z", Outcome::Working);
+    let explanation = explain(&view(), &[working], &read, at(NOW));
+    let mut json = serde_json::to_value(&explanation).unwrap();
+    let object = json.as_object_mut().unwrap();
+    let runs = object.remove("runs_in_flight").unwrap();
+    object.insert("run_in_flight".into(), runs[0].clone());
+
+    assert_eq!(
+        serde_json::from_value::<Explanation>(json).unwrap(),
+        explanation
+    );
+}
+
+#[test_log::test]
 fn an_issue_with_sub_issues_and_pull_requests_shows_them_and_how_many_are_closed() {
     let read = ItemSeen::Issue(IssueSeen {
         sub_issues: vec![
