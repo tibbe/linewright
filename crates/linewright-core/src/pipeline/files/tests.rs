@@ -217,97 +217,99 @@ fn next_has_an_entry_for_each_outcome_of_the_schema_and_no_other() {
 }
 
 #[test_log::test]
-fn a_reference_outside_linewright_or_to_no_file_or_to_no_json_has_that_problem() {
-    let refers = |to: &str| {
-        format!(
-            r#"{{"type": "object", "properties": {{"outcome": {{"const": "done"}},
-                "summary": {{"$ref": "{to}"}}}}, "required": ["outcome"]}}"#
-        )
-    };
-    for (reference, other, problem) in [
-        (
-            "../../outside.json",
-            None,
-            "refers to `../../outside.json`, outside `.linewright/`",
-        ),
-        (
-            "https://example.com/s.json",
-            None,
-            "refers to `https://example.com/s.json`, outside `.linewright/`",
-        ),
-        (
-            "linewright:nothing",
-            None,
-            "refers to `linewright:nothing`, outside `.linewright/`",
-        ),
-        (
-            "common.json",
-            None,
-            "refers to `common.json`, and `results/common.json` is not a file under \
-             `.linewright/`",
-        ),
-        (
-            "common.json",
-            Some("not json"),
-            "refers to `common.json`, and `results/common.json` is not JSON",
-        ),
-        (
-            "common.json#/definitions/summary",
-            Some("{}"),
-            "refers to `common.json#/definitions/summary`, which `results/common.json` does not \
-             hold",
-        ),
-        (
-            "#/definitions/summary",
-            None,
-            "refers to `#/definitions/summary`, which `results/r.json` does not hold",
-        ),
-        (
-            "linewright:issue#/definitions/nothing",
-            None,
-            "refers to `linewright:issue#/definitions/nothing`, which `linewright:issue` does \
-             not hold",
-        ),
+fn a_ref_that_does_not_start_with_a_hash_points_outside_the_schemas_file() {
+    for reference in [
+        "other.json#/definitions/x",
+        "other.json",
+        "../../outside.json",
+        "https://example.com/s.json",
+        "linewright:outputs#/definitions/output_id",
     ] {
-        let pipeline = pipeline_asking("").replace("r.json", "results/r.json");
-        let schema = refers(reference);
-        let mut files = vec![
-            (PIPELINE_FILE, pipeline.as_str()),
-            ("r.json", ""),
-            ("results/r.json", schema.as_str()),
-        ];
-        files.extend(other.map(|text| ("results/common.json", text)));
+        let schema = format!(
+            r#"{{"type": "object", "properties": {{"outcome": {{"const": "done"}},
+                "summary": {{"$ref": "{reference}"}}}}, "required": ["outcome"]}}"#
+        );
 
         assert_eq!(
-            problems(&with(&files)),
-            [format!("results/r.json: {problem}")],
+            problems(&with(&[
+                ("r.json", &schema),
+                ("other.json", r#"{"type": 5}"#),
+            ])),
+            [
+                "other.json: is no file that Linewright uses: the pipeline does not name it"
+                    .to_string(),
+                format!(
+                    "r.json: has the `$ref` `{reference}`, which points outside the schema's file"
+                ),
+            ],
             "{reference}"
         );
     }
 }
 
 #[test_log::test]
-fn a_file_that_a_schema_refers_to_is_one_of_the_pipelines_files_and_has_its_own_problems() {
+fn a_ref_to_no_part_of_the_file_points_to_no_part_of_the_schema() {
+    for (reference, in_unused) in [
+        ("#/definitions/missing", false),
+        ("#/definitions/missing", true),
+        ("#/definitions/a%ff", false),
+        ("#/definitions/a~2", false),
+        ("#/properties/list/items/01", false),
+        ("#definitions", false),
+        ("#/definitions/a/$id", false),
+    ] {
+        let (summary, unused) = if in_unused {
+            ("#/definitions/a", reference)
+        } else {
+            (reference, "#/definitions/a")
+        };
+        let schema = format!(
+            r#"{{"type": "object", "properties": {{"outcome": {{"const": "done"}},
+                "summary": {{"$ref": "{summary}"}},
+                "list": {{"items": [{{"type": "string"}}, {{"type": "integer"}}]}}}},
+                "required": ["outcome"],
+                "definitions": {{"a": {{"$id": "a", "type": "string"}}, "a~2": {{}}, "a%ff": {{}},
+                    "unused": {{"$ref": "{unused}"}}}}}}"#
+        );
+
+        assert_eq!(
+            schema_problems(&schema, "      done: {}\n"),
+            [format!(
+                "r.json: has the `$ref` `{reference}`, which points to no part of the schema"
+            )],
+            "{reference}, in an unused definition: {in_unused}"
+        );
+    }
+}
+
+#[test_log::test]
+fn every_bad_ref_has_its_problem_in_the_order_found() {
+    let schema = r##"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "a": {"$ref": "#/definitions/x"}, "b": {"$ref": "y.json"},
+        "c": {"$ref": "#/definitions/a%20b"}, "d": {"$ref": "#/properties/list/items/1"},
+        "list": {"items": [{}, {}]}},
+        "required": ["outcome"], "definitions": {"a b": {}}}"##;
+
+    assert_eq!(
+        schema_problems(schema, "      done: {}\n"),
+        [
+            "r.json: has the `$ref` `#/definitions/x`, which points to no part of the schema",
+            "r.json: has the `$ref` `y.json`, which points outside the schema's file",
+        ]
+    );
+}
+
+#[test_log::test]
+fn a_file_that_only_a_schema_refers_to_is_no_file_that_linewright_uses() {
     let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
-        "summary": {"$ref": "common.json#/definitions/summary"},
-        "comment": {"$ref": "linewright:issue#/definitions/comment"}},
-        "required": ["outcome"]}"#;
-    let common = r#"{"definitions": {"summary": {"$ref": "deeper.json"}}}"#;
+        "summary": {"$ref": "common.json"}}, "required": ["outcome"]}"#;
 
     assert_problems(
-        &with(&[("r.json", schema), ("common.json", common)]),
+        &with(&[("r.json", schema), ("common.json", r#"{"type": "string"}"#)]),
         &[
-            "common.json: refers to `deeper.json`, and `deeper.json` is not a file under \
-           `.linewright/`",
+            "common.json: is no file that Linewright uses: the pipeline does not name it",
+            "r.json: has the `$ref` `common.json`, which points outside the schema's file",
         ],
-    );
-    assert_problems(
-        &with(&[
-            ("r.json", schema),
-            ("common.json", common),
-            ("deeper.json", r#"{"type": "string"}"#),
-        ]),
-        &[],
     );
 }
 
@@ -381,14 +383,14 @@ fn a_contract_holds_the_outputs_that_can_allows_and_no_others() {
         assert_eq!(contract.validator().is_valid(&result), valid, "{result}");
     }
 
-    let bundled = contract.harness_schema();
-    let refs = references(bundled);
+    let composed = contract.schema();
+    let refs = references(composed);
     assert_ne!(refs, Vec::<String>::new());
     assert!(
         refs.iter().all(|reference| reference.starts_with('#')),
         "{refs:?}"
     );
-    let alone = jsonschema::draft7::new(bundled).unwrap();
+    let alone = jsonschema::draft7::new(composed).unwrap();
     assert!(alone.is_valid(&json!({"outcome": "done", "outputs": [comment]})));
     assert!(!alone.is_valid(&json!({"outcome": "done", "outputs": [{"type": "add_comment"}]})));
 }
@@ -397,7 +399,7 @@ fn a_contract_holds_the_outputs_that_can_allows_and_no_others() {
 fn a_stage_that_can_ask_for_no_output_has_no_outputs_in_its_contract() {
     let contract = contract_of("", DONE);
 
-    assert_eq!(contract.harness_schema()["properties"].get("outputs"), None);
+    assert_eq!(contract.schema()["properties"].get("outputs"), None);
 }
 
 #[test_log::test]
@@ -481,15 +483,66 @@ fn references(schema: &Value) -> Vec<String> {
 }
 
 #[test_log::test]
-fn a_bundled_schema_of_shapes_holds_the_files_it_refers_to() {
-    let schema = r#"{"oneOf": [
+fn a_contract_holds_only_the_stores_parts_that_its_outputs_reach() {
+    let contract = contract_of("      add_comment: {}\n      create_issue: {}\n", DONE);
+    let schema = contract.schema();
+
+    let keys: Vec<&String> = schema["definitions"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["linewright:depends-on", "linewright:output_id"]);
+    let refs = references(schema);
+    assert!(
+        refs.contains(&"#/definitions/linewright:output_id".to_string()),
+        "{refs:?}"
+    );
+    for reference in &refs {
+        let pointer = reference.strip_prefix('#').unwrap();
+        assert!(schema.pointer(pointer).is_some(), "{reference}");
+    }
+    assert_eq!(schema.get("$id"), None);
+    assert_eq!(schema.get("$schema"), None);
+    assert_eq!(schema.get("title"), None);
+    assert_eq!(schema["type"], json!("object"));
+}
+
+#[test_log::test]
+fn a_repository_definition_named_like_a_stores_part_keeps_its_meaning() {
+    let schema = r##"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "next": {"$ref": "#/definitions/linewright:depends-on"}},
+        "required": ["outcome", "next"],
+        "definitions": {"linewright:depends-on": {"type": "integer"}}}"##;
+    let contract = contract_of("      add_comment: {}\n", schema);
+    let composed = contract.schema();
+
+    assert_eq!(
+        composed["definitions"]["linewright:depends-on"],
+        json!({"type": "integer"})
+    );
+    assert_ne!(composed["definitions"].get("linewright:depends-on-2"), None);
+    assert!(references(composed).contains(&"#/definitions/linewright:depends-on-2".to_string()));
+    let comment = |depends: Value| {
+        json!({"outcome": "done", "next": 3,
+            "outputs": [{"type": "add_comment", "body": "B", "depends-on": depends}]})
+    };
+    for validator in [
+        contract.validator(),
+        &jsonschema::draft7::new(composed).unwrap(),
+    ] {
+        assert!(validator.is_valid(&comment(json!("x"))));
+        assert!(!validator.is_valid(&comment(json!(3))));
+        assert!(!validator.is_valid(&json!({"outcome": "done", "next": "x"})));
+    }
+}
+
+#[test_log::test]
+fn a_recursive_schema_passes_and_its_contract_means_what_it_says() {
+    let schema = r##"{"oneOf": [
         {"type": "object", "properties": {"outcome": {"const": "done"},
-         "summary": {"$ref": "common.json#/definitions/summary"}},
-         "required": ["outcome", "summary"]},
-        {"type": "object", "properties": {"outcome": {"const": "stuck"}},
-         "required": ["outcome"]}]}"#;
-    let common = r##"{"definitions": {"summary": {"$ref": "#/definitions/text"},
-        "text": {"type": "string", "minLength": 3}}}"##;
+         "tree": {"$ref": "#/definitions/tree"}}, "required": ["outcome", "tree"]},
+        {"type": "object", "properties": {"outcome": {"const": "stuck"},
+         "why": {"$ref": "#"}}, "required": ["outcome"]}],
+        "definitions": {"tree": {"type": "object", "required": ["name"],
+            "properties": {"name": {"type": "string"},
+                "children": {"type": "array", "items": {"$ref": "#/definitions/tree"}}}}}}"##;
     let read = with(&[
         (
             PIPELINE_FILE,
@@ -497,34 +550,41 @@ fn a_bundled_schema_of_shapes_holds_the_files_it_refers_to() {
                 .replace("      done: {}\n", "      done: {}\n      stuck: {}\n"),
         ),
         ("r.json", schema),
-        ("common.json", common),
     ]);
     let files = check(&read, None).unwrap();
     let contract = files.contract(&StageName::new("a").unwrap()).unwrap();
-    let alone = jsonschema::draft7::new(contract.harness_schema()).unwrap();
+    let alone = jsonschema::draft7::new(contract.schema()).unwrap();
 
     for (result, valid) in [
         (
-            json!({"outcome": "done", "summary": "Fine",
+            json!({"outcome": "done", "tree": {"name": "a", "children": [{"name": "b",
+                "children": [{"name": "c"}]}]},
                 "outputs": [{"type": "add_comment", "body": "Done."}]}),
             true,
         ),
         (
-            json!({"outcome": "done", "summary": "No",
-                "outputs": [{"type": "add_comment", "body": "Done."}]}),
+            json!({"outcome": "done", "tree": {"name": "a", "children": [{"name": "b",
+                "children": [{"children": []}]}]}}),
             false,
         ),
         (
-            json!({"outcome": "done", "summary": "Fine", "outputs": [{"type": "add_comment"}]}),
+            json!({"outcome": "done", "tree": {"name": "a"}, "outputs": [{"type": "add_comment"}]}),
             false,
         ),
-        (json!({"outcome": "stuck", "outputs": []}), true),
+        (
+            json!({"outcome": "stuck", "why": {"outcome": "done", "tree": {"name": "a"}}}),
+            true,
+        ),
+        (
+            json!({"outcome": "stuck", "why": {"outcome": "done"}}),
+            false,
+        ),
         (json!({"outcome": "other"}), false),
     ] {
         assert_eq!(contract.validator().is_valid(&result), valid, "{result}");
         assert_eq!(alone.is_valid(&result), valid, "{result}");
     }
-    assert_eq!(contract.harness_schema()["type"], json!("object"));
+    assert_eq!(contract.schema()["type"], json!("object"));
 }
 
 #[test_log::test]
@@ -775,31 +835,6 @@ fn a_ref_that_leads_back_to_itself_is_a_problem() {
 }
 
 #[test_log::test]
-fn a_shape_in_another_file_resolves_its_own_refs_in_that_file() {
-    let schema = r#"{"oneOf": [{"$ref": "shapes.json#/done"}]}"#;
-    let shapes = r##"{"definitions": {"outcome": {"const": "done"}},
-        "done": {"type": "object", "required": ["outcome"],
-                 "properties": {"outcome": {"$ref": "#/definitions/outcome"}}}}"##;
-    let read = with(&[
-        (PIPELINE_FILE, &pipeline_asking("      add_comment: {}\n")),
-        ("r.json", schema),
-        ("shapes.json", shapes),
-    ]);
-
-    let files = check(&read, None).unwrap();
-
-    let contract = files.contract(&StageName::new("a").unwrap()).unwrap();
-    assert!(contract.validator().is_valid(
-        &json!({"outcome": "done", "outputs": [{"type": "add_comment", "body": "Done."}]})
-    ));
-    assert!(
-        !contract
-            .validator()
-            .is_valid(&json!({"outcome": "done", "outputs": [{"type": "add_comment"}]}))
-    );
-}
-
-#[test_log::test]
 fn a_ref_into_a_shape_still_leads_there_in_the_contract() {
     let schema = r##"{"oneOf": [
         {"type": "object", "properties": {"outcome": {"const": "done"},
@@ -825,16 +860,33 @@ fn a_ref_into_a_shape_still_leads_there_in_the_contract() {
 }
 
 #[test_log::test]
-fn a_percent_encoded_ref_names_the_file_and_the_definition_it_encodes() {
-    let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
-        "summary": {"$ref": "my%20defs.json#/definitions/a%20b"}}, "required": ["outcome"]}"#;
-    let read = with(&[
-        ("r.json", schema),
-        (
-            "my defs.json",
-            r#"{"definitions": {"a b": {"type": "string"}}}"#,
-        ),
-    ]);
+fn a_shape_with_a_ref_keeps_the_refs_that_point_into_it_in_the_contract() {
+    let schema = r##"{"$ref": "#/definitions/main", "type": "object",
+        "properties": {"outcome": {"const": "done"}}, "required": ["outcome"],
+        "definitions": {"main": {"type": "object", "properties": {"outcome": {"const": "done"},
+            "size": {"$ref": "#/definitions/size"}}, "required": ["outcome"]},
+            "size": {"type": "integer", "maximum": 3}}}"##;
+    let contract = contract_of("      add_comment: {}\n", schema);
+    let comment = json!([{"type": "add_comment", "body": "Done."}]);
+
+    for validator in [
+        contract.validator(),
+        &jsonschema::draft7::new(contract.schema()).unwrap(),
+    ] {
+        assert!(validator.is_valid(&json!({"outcome": "done", "size": 2, "outputs": comment})));
+        assert!(!validator.is_valid(&json!({"outcome": "done", "size": 4})));
+        assert!(
+            !validator.is_valid(&json!({"outcome": "done", "outputs": [{"type": "add_comment"}]}))
+        );
+    }
+}
+
+#[test_log::test]
+fn a_percent_encoded_ref_names_the_definition_it_encodes() {
+    let schema = r##"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "summary": {"$ref": "#/definitions/a%20b~1c"}}, "required": ["outcome"],
+        "definitions": {"a b/c": {"type": "string"}}}"##;
+    let read = with(&[("r.json", schema)]);
 
     let files = check(&read, None).unwrap();
 
@@ -872,37 +924,6 @@ fn an_outcome_given_twice_in_one_enum_is_in_one_shape() {
     assert_eq!(
         schema_problems(schema, "      done: {}\n"),
         Vec::<String>::new()
-    );
-}
-
-#[test_log::test]
-fn the_files_that_a_schema_with_a_problem_refers_to_are_still_named() {
-    let schema = r#"{"type": 5, "properties": {"summary": {"$ref": "common.json"}}}"#;
-    let found = problems(&with(&[
-        ("r.json", schema),
-        ("common.json", r#"{"type": "string"}"#),
-    ]));
-
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("r.json: is not a JSON Schema: "),
-        "{found:?}"
-    );
-}
-
-#[test_log::test]
-fn a_file_that_a_schema_refers_to_that_is_no_json_schema_has_that_problem() {
-    let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
-        "summary": {"$ref": "common.json"}}, "required": ["outcome"]}"#;
-    let found = problems(&with(&[
-        ("r.json", schema),
-        ("common.json", r#"{"type": 5}"#),
-    ]));
-
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("common.json: is not a JSON Schema: "),
-        "{found:?}"
     );
 }
 

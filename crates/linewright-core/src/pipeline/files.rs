@@ -1,6 +1,6 @@
 //! A pipeline's files as one whole: the pipeline file, the prompts and
-//! result schemas that it names, the files that the schemas refer to and
-//! `config.yaml`, checked into what a run uses, or every problem they have.
+//! result schemas that it names and `config.yaml`, checked into what a run
+//! uses, or every problem they have.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -100,7 +100,7 @@ pub struct Contract {
     /// index in `oneOf` of its shape, `None` for the root.
     shapes: Vec<(Outcome, Option<usize>)>,
     validator: Arc<Validator>,
-    harness_schema: Arc<Value>,
+    schema: Arc<Value>,
 }
 
 impl Contract {
@@ -122,10 +122,12 @@ impl Contract {
         &self.validator
     }
 
-    /// The same schema as the validator's, each `$ref` local and with
-    /// `type: object` at its root, as the harness takes it.
-    pub fn harness_schema(&self) -> &Arc<Value> {
-        &self.harness_schema
+    /// The schema that the validator checks against: the stage's result
+    /// schema with the `outputs` that its `can` allows and the parts of the
+    /// store's outputs schema that those reach, each `$ref` pointing within
+    /// it, and with `type: object` at its root.
+    pub fn schema(&self) -> &Arc<Value> {
+        &self.schema
     }
 }
 
@@ -133,7 +135,7 @@ impl fmt::Debug for Contract {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Contract")
             .field("outcomes", &self.outcomes)
-            .field("harness_schema", &self.harness_schema)
+            .field("schema", &self.schema)
             .finish_non_exhaustive()
     }
 }
@@ -230,7 +232,6 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
                 schema
             });
             named.insert(path.clone());
-            named.extend(schema.refers_to.iter().cloned());
             let (Some(checked), Some(next)) = (&schema.checked, stage.next) else {
                 continue;
             };
@@ -268,7 +269,7 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
                 .checked
                 .as_ref()
                 .expect("a schema without problems is checked");
-            match contract(checked, can, read) {
+            match contract(checked, can) {
                 Ok(contract) => {
                     contracts.extend(name.map(|name| (name.clone(), contract)));
                 }
@@ -302,10 +303,10 @@ fn file_named(read: &FilesRead, path: &str) -> Option<String> {
 /// # Errors
 ///
 /// The problem of the schema where its validator cannot be built.
-fn contract(schema: &Checked, can: &Can, read: &FilesRead) -> Result<Contract, String> {
-    let harness_schema = schema.contract(can, read);
-    let validator = schemas::validator(&harness_schema)
-        .map_err(|error| format!("is not a JSON Schema: {error}"))?;
+fn contract(schema: &Checked, can: &Can) -> Result<Contract, String> {
+    let composed = schema.contract(can);
+    let validator =
+        schemas::validator(&composed).map_err(|error| format!("is not a JSON Schema: {error}"))?;
     Ok(Contract {
         outcomes: schema
             .outcomes()
@@ -318,7 +319,7 @@ fn contract(schema: &Checked, can: &Can, read: &FilesRead) -> Result<Contract, S
             .map(|(outcome, index)| (Outcome(outcome.to_string()), index))
             .collect(),
         validator: Arc::new(validator),
-        harness_schema: Arc::new(harness_schema),
+        schema: Arc::new(composed),
     })
 }
 
@@ -417,7 +418,7 @@ fn placeholder_problems(prompt: &str) -> Vec<String> {
 
 /// The path under `.linewright/` that `relative`, given in the file at
 /// `from`, names, `None` where it leaves `.linewright/`.
-pub(super) fn under(from: &str, relative: &str) -> Option<String> {
+fn under(from: &str, relative: &str) -> Option<String> {
     if relative.starts_with('/') {
         return None;
     }
