@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-use crate::domain::{ItemKind, Login, Number, Timestamp};
+use crate::domain::{ItemKind, Login, Number, Openness, Timestamp};
 use crate::pipeline::{Entry, Overlap, Pipeline, Trigger};
 use crate::runs::RunId;
 use crate::store::events::EventFacts;
@@ -16,7 +16,7 @@ use super::{Event, Observed, RunState};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemObserved {
     pub kind: ItemKind,
-    pub open: bool,
+    pub openness: Openness,
     pub labels: Vec<String>,
     pub assignees: Vec<Login>,
     /// The open issues that block it.

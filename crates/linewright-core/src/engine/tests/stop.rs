@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::runs::Closing;
 
 /// A working run on issue #7 that opened pull request #8.
 fn on_7_with_8(id_n: u64) -> RunState {
@@ -16,16 +17,16 @@ fn on_7_with_8(id_n: u64) -> RunState {
 
 fn open() -> HeldRead {
     HeldRead {
-        open: Openness::Open,
+        closing: Closing::Open,
+        closed_by_the_run: false,
         assigned: true,
         was_assigned: true,
-        was_open: true,
     }
 }
 
 fn closed() -> HeldRead {
     HeldRead {
-        open: Openness::Closed,
+        closing: Closing::SinceStart,
         ..open()
     }
 }
@@ -72,8 +73,8 @@ fn linewright_never_shown_assigned_is_not_unassigned() {
 #[test_log::test]
 fn an_item_closed_before_the_run_took_it_stops_nothing() {
     let closed_all_along = HeldRead {
-        was_open: false,
-        ..closed()
+        closing: Closing::BeforeStart,
+        ..open()
     };
 
     assert_eq!(
@@ -85,8 +86,8 @@ fn an_item_closed_before_the_run_took_it_stops_nothing() {
 #[test_log::test]
 fn what_the_runs_own_actions_closed_or_merged_stops_nothing() {
     let merged_by_the_run = HeldRead {
-        open: Openness::ClosedByTheRun,
-        ..open()
+        closed_by_the_run: true,
+        ..closed()
     };
 
     assert_eq!(

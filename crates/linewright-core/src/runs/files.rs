@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Outcome, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy, State, cost_of,
+    AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy,
+    State, cost_of,
 };
 use crate::cost::{RunCost, SessionCost};
 use crate::domain::{Number, Timestamp};
@@ -21,6 +22,8 @@ pub(super) struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     started_by: Option<StartedBy>,
     item: Option<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item_at_start: Option<AtStart>,
     pull: Option<Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
@@ -42,6 +45,7 @@ impl Record {
             started_at: self.started_at,
             started_by: self.started_by,
             item: self.item,
+            at_start: self.item_at_start,
             pull: self.pull,
             branch: self.branch,
             files: None,
@@ -63,6 +67,7 @@ impl Record {
             started_at: recorded.started_at,
             started_by: recorded.started_by.clone(),
             item: recorded.item,
+            item_at_start: recorded.at_start,
             pull: recorded.pull,
             branch: recorded.branch.clone(),
             outcome: recorded.outcome(),

@@ -891,3 +891,87 @@ async fn a_person_who_closes_the_item_of_a_run_taken_up_after_a_restart_stops_it
 
     assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Cancelled);
 }
+
+/// [`PIPELINE`], with `implement` started by labeling a closed issue.
+fn on_a_closed_issue() -> String {
+    PIPELINE.replacen(
+        "      labels: [ready-for-agent]\n",
+        "      labels: [ready-for-agent]\n      states: [closed]\n",
+        1,
+    )
+}
+
+/// A world whose run 1 waits, started by labeling the closed issue that it
+/// gives.
+async fn waiting_on_a_closed_issue() -> (World, Number) {
+    let mut world = with(&on_a_closed_issue(), &[], 4).await;
+    scripted(&world);
+    let issue = world
+        .store
+        .open_issue("alice", "Follow up on the export", "Please.", &[]);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .close_issue_by(Some("alice"), issue, IssueCloseReason::Completed)
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .label_as("alice", issue, "ready-for-agent")
+        .unwrap();
+    world.poll().await;
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
+    (world, issue)
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_a_label_started_on_a_closed_issue_is_not_taken_as_stopped_after_a_restart() {
+    let (mut world, issue) = waiting_on_a_closed_issue().await;
+
+    world.restart(|_| {}).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.label_as("bob", issue, "export").unwrap();
+    world.poll().await;
+
+    assert_eq!(
+        recorded(&world, 1).await.outcome(),
+        Outcome::Waiting,
+        "the issue was closed before the run took it"
+    );
+}
+
+/// [`PIPELINE`], with `implement` started by closing an issue.
+fn on_closing() -> String {
+    PIPELINE.replacen(
+        "  - event: issue_labeled\n    filter:\n      labels: [ready-for-agent]\n",
+        "  - event: issue_closed\n",
+        1,
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_of_an_earlier_release_that_its_items_close_started_is_not_taken_as_stopped() {
+    let mut world = with(&on_closing(), &[], 4).await;
+    scripted(&world);
+    let issue = world
+        .store
+        .open_issue("alice", "Follow up on the export", "Please.", &[]);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .close_issue_by(Some("alice"), issue, IssueCloseReason::Completed)
+        .unwrap();
+    world.poll().await;
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
+    as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
+
+    world.restart(|_| {}).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.store.label_as("bob", issue, "export").unwrap();
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
+}

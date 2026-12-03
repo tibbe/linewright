@@ -18,7 +18,7 @@ pub use dispatch::{
     Waits, Why, dispatch, first_entry, holder,
 };
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};
-pub use stop::{HeldRead, Openness, stopped};
+pub use stop::{HeldRead, stopped};
 pub use wait::{PullObserved, wait_outcome};
 
 use crate::domain::{Number, Timestamp};

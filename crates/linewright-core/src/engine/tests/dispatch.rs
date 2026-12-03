@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::domain::ItemKind;
+use crate::domain::{ItemKind, Openness};
 use crate::pipeline::check_pipeline;
 use crate::store::events::{Actor, EventFacts, ItemState};
 use crate::store::json::{ReviewState, WorkflowRunJson};
@@ -10,7 +10,7 @@ use crate::workflow_run::{AttemptConclusion, Conclusion};
 fn issue(labels: &[&str]) -> ItemObserved {
     ItemObserved {
         kind: ItemKind::Issue,
-        open: true,
+        openness: Openness::Open,
         labels: labels.iter().map(ToString::to_string).collect(),
         assignees: Vec::new(),
         open_blockers: Vec::new(),
@@ -237,7 +237,7 @@ fn an_event_that_fits_no_entry_starts_nothing_and_does_not_wait() {
         (
             5,
             ItemObserved {
-                open: false,
+                openness: Openness::Closed { at: at(10, 0) },
                 ..pull_request()
             },
         ),
@@ -259,7 +259,7 @@ fn an_event_on_a_closed_item_starts_a_run_where_the_entrys_states_allow_it() {
         merged_changing(5, at(10, 2), &["docs/guide.md"]),
     ];
     let closed_issue = |labels| ItemObserved {
-        open: false,
+        openness: Openness::Closed { at: at(10, 0) },
         ..issue(labels)
     };
     given.observed = observed(&[
@@ -268,7 +268,7 @@ fn an_event_on_a_closed_item_starts_a_run_where_the_entrys_states_allow_it() {
         (
             5,
             ItemObserved {
-                open: false,
+                openness: Openness::Closed { at: at(10, 0) },
                 ..pull_request()
             },
         ),

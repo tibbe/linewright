@@ -273,7 +273,7 @@ const IN_REVIEW_PULL: Number = Number(9);
 ///
 /// When the database or the store cannot be written.
 pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    use linewright_core::runs::{Begin, Output, Position, StartedBy};
+    use linewright_core::runs::{AtStart, Begin, Output, Position, StartedBy, StartedItem};
     let runs = Runs::new(Database::open(work_dir).await?);
     let on_phone = linewright_core::runs::Query {
         item: Some(PHONE),
@@ -323,7 +323,10 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                     event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
                     entry: NonZeroU32::MIN,
                 },
-                item: Some(item),
+                item: Some(StartedItem {
+                    number: item,
+                    at_start: AtStart::Open,
+                }),
                 pull,
                 branch: Some(format!("linewright/{}", item.0)),
                 files,

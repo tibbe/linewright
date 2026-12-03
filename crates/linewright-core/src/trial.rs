@@ -34,7 +34,8 @@ use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, OnlyStage, Shell, Stop, Stopping};
 use crate::runs::files::RunFiles;
 use crate::runs::{
-    Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StartedBy,
+    AtStart, Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StartedBy,
+    StartedItem,
 };
 
 use crate::domain::Number;
@@ -817,7 +818,10 @@ async fn run_in(
                 event: serde_json::to_value(&start.event).context("writing the event as JSON")?,
                 entry: start.entry,
             },
-            item,
+            item: item.map(|number| StartedItem {
+                number,
+                at_start: AtStart::Open,
+            }),
             pull,
             branch: branch.clone(),
             files: files_id,

@@ -16,8 +16,8 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, NotFailed, Outcome,
-    Output, OutputKey, Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept,
+    AtStart, Begin, Beside, EarlierRun, End, Files, FilesId, InFlight, Journalled, NotFailed,
+    Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId, SessionEntry, SessionKept,
     StageVisit, StartedBy, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
@@ -79,16 +79,38 @@ pub(super) async fn files(pool: &SqlitePool, id: FilesId) -> Result<Option<Files
         .context("reading a run's files")
 }
 
+/// How `item_at_start` keeps how a run's item stood at its start: `open`,
+/// `closed` at an unknown time, or the time it closed.
+fn at_start_text(at_start: AtStart) -> String {
+    match at_start {
+        AtStart::Open => "open".to_owned(),
+        AtStart::Closed { at: None } => "closed".to_owned(),
+        AtStart::Closed { at: Some(at) } => time_text(at),
+    }
+}
+
+fn at_start_of(text: &str) -> Result<AtStart> {
+    Ok(match text {
+        "open" => AtStart::Open,
+        "closed" => AtStart::Closed { at: None },
+        at => AtStart::Closed {
+            at: Some(parse_time(at).context("reading how a run's item stood at its start")?),
+        },
+    })
+}
+
 pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO runs (started_at, event, entry, item, pull, branch, files, outcome)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'working')
+        "INSERT INTO runs (started_at, event, entry, item, item_at_start, pull, branch, files,
+                outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'working')
             RETURNING id",
     )
     .bind(time_text(begin.at))
     .bind(json(&begin.started_by.event)?)
     .bind(i64::from(begin.started_by.entry.get()))
-    .bind(begin.item.map(number_row).transpose()?)
+    .bind(begin.item.map(|item| number_row(item.number)).transpose()?)
+    .bind(begin.item.map(|item| at_start_text(item.at_start)))
     .bind(begin.pull.map(number_row).transpose()?)
     .bind(&begin.branch)
     .bind(begin.files.0)
@@ -795,7 +817,7 @@ pub(super) async fn stages(pool: &SqlitePool) -> Result<Vec<String>> {
 }
 
 /// A run's row.
-const SELECT_RUNS: &str = "SELECT id, started_at, event, entry, item, pull, branch, files, \
+const SELECT_RUNS: &str = "SELECT id, started_at, event, entry, item, item_at_start, pull, branch, files, \
     outcome, discarded, ended_at, reason FROM runs";
 
 /// Adds to `query` the conditions of `wanted`, after a `WHERE`.
@@ -1000,6 +1022,10 @@ async fn recorded(
         started_at: parse_time(row.try_get("started_at")?)?,
         started_by: started_by(row)?,
         item: number_of(row.try_get("item")?)?,
+        at_start: row
+            .try_get::<Option<&str>, _>("item_at_start")?
+            .map(at_start_of)
+            .transpose()?,
         pull: number_of(row.try_get("pull")?)?,
         branch: row.try_get("branch")?,
         files: row.try_get::<Option<i64>, _>("files")?.map(FilesId),
