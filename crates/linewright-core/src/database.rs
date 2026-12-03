@@ -18,6 +18,7 @@ use crate::domain::Timestamp;
 mod benchmark_ids;
 mod benchmark_names;
 mod clean_names;
+pub mod made;
 mod moves;
 mod numbered_runs;
 
@@ -112,6 +113,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OBSERVED_CONFLICTS),
     Migration::Sql(OUTPUT_ENDS),
     Migration::Sql(OBSERVED_MARKS),
+    Migration::Sql(made::TABLE),
 ];
 
 /// The pushes, check suites and commits' statuses that Linewright remembers
