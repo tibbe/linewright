@@ -265,6 +265,10 @@ impl Store for Journal {
         self.inner.pull(number).await
     }
 
+    async fn pull_head(&self, number: Number) -> Result<CommitId> {
+        self.inner.pull_head(number).await
+    }
+
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
         self.inner.any_item(number).await
     }

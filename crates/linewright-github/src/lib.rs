@@ -787,6 +787,39 @@ struct PullBranches {
     head_ref_oid: git::CommitId,
 }
 
+/// A pull request's head, as GitHub gives it, with its head branch's ref
+/// where GitHub still has the branch
+/// (<https://docs.github.com/en/graphql/reference/objects#pullrequest>).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullHead {
+    head_ref_oid: git::CommitId,
+    is_cross_repository: bool,
+    head_ref: Option<HeadRef>,
+}
+
+#[derive(Deserialize)]
+struct HeadRef {
+    target: RefTarget,
+}
+
+#[derive(Deserialize)]
+struct RefTarget {
+    oid: git::CommitId,
+}
+
+impl PullHead {
+    /// The head: the commit that its branch's ref points to, for a pull
+    /// request from the repository whose branch is there; else
+    /// `headRefOid`.
+    fn head(self) -> git::CommitId {
+        match self.head_ref {
+            Some(head_ref) if !self.is_cross_repository => head_ref.target.oid,
+            Some(_) | None => self.head_ref_oid,
+        }
+    }
+}
+
 /// Whether `listed` holds the issue whose id is `id`.
 fn linked_already(listed: &[ListedIssueId], id: u64) -> bool {
     listed.iter().any(|issue| issue.id == id)
@@ -4742,6 +4775,28 @@ impl Store for GitHub {
         Ok(head)
     }
 
+    /// <https://docs.github.com/en/graphql/reference/objects#pullrequest>
+    async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OfPull {
+            pull_request: PullHead,
+        }
+        let data: RepoData<OfPull> = self
+            .graphql(
+                "query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      headRefOid isCrossRepository headRef { target { oid } }
+                    }
+                  }
+                }",
+                json!({"owner": self.owner, "name": self.name, "number": number.0}),
+            )
+            .await?;
+        Ok(data.repository.pull_request.head())
+    }
+
     /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
     async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>> {
         let head = format!("{}:{branch}", self.owner);
@@ -7272,6 +7327,32 @@ mod retry_tests {
         );
         assert!(!compared(include_str!("fixtures/compare-behind.json")).holds_the_base());
         assert!(compared(include_str!("fixtures/compare-ahead.json")).holds_the_base());
+    }
+
+    /// `fixtures/pull-head-1950.json`, `fixtures/pull-head-1845.json` and
+    /// `fixtures/pull-head-from-fork.json` are what GitHub returned for the
+    /// head of <https://github.com/tibbe/linewright/pull/1950>, open, of
+    /// <https://github.com/tibbe/linewright/pull/1845>, whose branch is
+    /// deleted, and of <https://github.com/cli/cli/pull/14017>, from a fork.
+    #[test_log::test]
+    fn a_pull_requests_head_is_its_branchs_ref_where_the_branch_is_in_the_repository() {
+        let head = |text: &str| serde_json::from_str::<PullHead>(text).unwrap().head();
+
+        assert_eq!(
+            head(include_str!("fixtures/pull-head-1950.json")),
+            git::CommitId::from("580ec58e05fc85d62e3ea36f2aae628cf4f4b84c"),
+            "the ref"
+        );
+        assert_eq!(
+            head(include_str!("fixtures/pull-head-1845.json")),
+            git::CommitId::from("31859654f564891332c6299a483b8e11c0be1484"),
+            "`headRefOid`, where the branch is gone"
+        );
+        assert_eq!(
+            head(include_str!("fixtures/pull-head-from-fork.json")),
+            git::CommitId::from("3681470c9baa7044a0918ee3630f306074bb5b40"),
+            "`headRefOid`, for a pull request from a fork"
+        );
     }
 
     /// `fixtures/sub-issues-listed.json` and `fixtures/blocked-by.json` are

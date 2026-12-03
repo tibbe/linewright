@@ -5,11 +5,11 @@
 use anyhow::{Context, Result, ensure};
 use linewright_core::domain::{Number, Timestamp, UpdateMethod};
 use linewright_core::store::changes::ItemRead;
-use linewright_core::store::{NewIssue, OpenedIssue};
+use linewright_core::store::{NewIssue, OpenedIssue, PushMode};
 
 use crate::check::{contracts, equal};
 use crate::merges::{file, move_on};
-use crate::sandbox::{NewCommit, Opened, Sandbox};
+use crate::sandbox::{NewCommit, Opened, Sandbox, commit};
 
 contracts![
     the_open_pull_request_of_a_branch_is_found_until_it_closes,
@@ -21,6 +21,7 @@ contracts![
     a_branch_behind_the_default_branch_is_brought_up_to_date_by_rebase,
     a_branch_behind_the_default_branch_is_brought_up_to_date_by_merge,
     a_branch_up_to_date_is_left_as_it_is,
+    a_pull_requests_head_is_the_commit_last_pushed_to_its_branch_as_soon_as_the_push_returns,
 ];
 
 /// Pushes a branch named for `what`, adding a file of its own, and opens a
@@ -412,4 +413,35 @@ async fn a_branch_up_to_date_is_left_as_it_is(sandbox: Sandbox) -> Result<()> {
             )
         })
         .await
+}
+
+async fn a_pull_requests_head_is_the_commit_last_pushed_to_its_branch_as_soon_as_the_push_returns(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let Opened { branch, pr } = opened(&sandbox, "pull-head").await?;
+    equal(
+        "the head as opened",
+        sandbox.store().pull_head(pr).await?.as_str(),
+        branch.head.as_str(),
+    )?;
+    let clone = sandbox.clone(&branch.name).await?;
+    let pushed = commit(
+        &clone,
+        &[NewCommit {
+            message: "Change it",
+            files: &[(&file(&sandbox, "pull-head-pushed"), b"pushed\n")],
+        }],
+    )
+    .await?;
+
+    let expected = branch.head.clone();
+    sandbox
+        .push(&clone, &branch.name, PushMode::Lease { expected })
+        .await?;
+
+    equal(
+        "the head straight after the push",
+        sandbox.store().pull_head(pr).await?.as_str(),
+        pushed.as_str(),
+    )
 }

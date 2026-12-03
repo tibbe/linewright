@@ -663,6 +663,10 @@ pub trait Store: Send + Sync {
     /// holds ([`Snapshot::keeps_closed`](crate::domain::Snapshot::keeps_closed)).
     async fn issue(&self, number: Number) -> Result<IssueRead>;
     async fn pull(&self, number: Number) -> Result<Pull>;
+    /// The head of the pull request #`number` now, which a push to its
+    /// branch has moved as soon as the push has returned, unlike the
+    /// [`Pull::head_sha`] that [`Store::pull`] gives, which can lag it.
+    async fn pull_head(&self, number: Number) -> Result<CommitId>;
     /// The issue or pull request #`number`, open or not, whoever opened it:
     /// `None` when the store has neither.
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>>;
