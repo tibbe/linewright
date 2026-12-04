@@ -99,6 +99,7 @@ async fn serve() -> Result<()> {
     seed::board_runs(&store, &config.work_dir.join(seed::REPO)).await?;
     seed::earlier_filed_gap(&store, &config.work_dir.join(seed::REPO)).await?;
     seed::merged_runs(&store, &config.work_dir.join(seed::REPO)).await?;
+    seed::phone_lane(&store, &config.work_dir.join(seed::REPO)).await?;
     if std::env::var_os(UNUSABLE_CONFIG).is_some() {
         seed::break_settings(&store).await?;
     }

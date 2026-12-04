@@ -425,6 +425,90 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Makes the tracking issue [`PHONE`] head a lane, with a pull request that
+/// closes it at work: records in the database of `work_dir` a run on its
+/// sub-issue [`STACK`] that failed at 08:42, opens Linewright's pull request
+/// that closes it, and records a run on that, working at `sketch` since
+/// 08:55, which stays in flight.
+///
+/// # Errors
+///
+/// When the store or the database cannot be written.
+pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
+    use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
+    let branch = "fit-a-phone";
+    store
+        .commit(
+            LINEWRIGHT,
+            branch,
+            &[("src/lanes.rs", "// stacked\n")],
+            "Fit the board to a phone",
+        )
+        .await?;
+    let pull = store.open_linewrights_pull(
+        branch,
+        "Fit the board to a phone",
+        &format!("Closes {PHONE}"),
+    );
+    let runs = Runs::new(Database::open(work_dir).await?);
+    let files = runs
+        .keep_files(&BTreeMap::from([(
+            ".linewright/pipeline.yaml".to_string(),
+            PIPELINE.to_string(),
+        )]))
+        .await?;
+    let stacked = runs
+        .begin(&Begin {
+            started_by: StartedBy {
+                event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
+                entry: NonZeroU32::MIN,
+            },
+            item: Some(StartedItem {
+                number: STACK,
+                at_start: AtStart::Open,
+            }),
+            pull: None,
+            branch: Some(format!("linewright/{}", STACK.0)),
+            files,
+            operator_env: SessionEnv::default(),
+            at: "2026-03-02T08:12:00Z".parse()?,
+        })
+        .await?;
+    runs.at(
+        stacked,
+        "sketch",
+        NonZeroU32::MIN,
+        "2026-03-02T08:12:00Z".parse()?,
+    )
+    .await?;
+    runs.fail(
+        stacked,
+        &"it timed out after 30m",
+        "2026-03-02T08:42:00Z".parse()?,
+    )
+    .await?;
+    let at: Timestamp = "2026-03-02T08:55:00Z".parse()?;
+    let id = runs
+        .begin(&Begin {
+            started_by: StartedBy {
+                event: json!({"event": "pull_request_opened", "actor": LINEWRIGHT}),
+                entry: NonZeroU32::MIN,
+            },
+            item: Some(StartedItem {
+                number: pull,
+                at_start: AtStart::Open,
+            }),
+            pull: None,
+            branch: Some(branch.to_string()),
+            files,
+            operator_env: SessionEnv::default(),
+            at,
+        })
+        .await?;
+    runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
+    forget_what_started(work_dir, id).await
+}
+
 /// Has the record in `work_dir` keep nothing of the event that started run
 /// `id`. Linewright cannot take such a run up again, so it stays in flight
 /// while `serve-fake` runs.
