@@ -1216,7 +1216,7 @@ fn trial_output(output: &Path, task: &SeedTask) -> Result<()> {
             transcript(
                 "2026-03-01T16:10:00Z",
                 "The trial passes, and it read nothing it should not.",
-            ),
+            )?,
         ),
         (
             format!("{SCORER}/brief.md"),
@@ -1270,7 +1270,7 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
         (format!("runs/{run}.json"), record.to_string()),
         (
             format!("{session}/output.jsonl"),
-            transcript("2026-03-01T16:00:05Z", said),
+            transcript("2026-03-01T16:00:05Z", said)?,
         ),
         (
             format!("{session}/brief.md"),
@@ -1280,8 +1280,11 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
     write_files(output, files)
 }
 
-/// A session's transcript in which the agent, started at `at`, says `text`.
-fn transcript(at: &str, text: &str) -> String {
+/// A session's transcript of one turn, started at `at`, in which the agent
+/// says `text`.
+fn transcript(at: &str, text: &str) -> Result<String> {
+    use linewright_core::transcript::{StartedBy, turn_ended_marker, turn_marker};
+    let turn_at: Timestamp = at.parse()?;
     let started = json!({
         "type": "system", "subtype": "init", "model": "claude-opus-5-5", "timestamp": at,
     });
@@ -1289,7 +1292,11 @@ fn transcript(at: &str, text: &str) -> String {
         "type": "assistant", "timestamp": at,
         "message": {"content": [{"type": "text", "text": text}]},
     });
-    format!("{started}\n{said}\n")
+    Ok(format!(
+        "{}\n{started}\n{said}\n{}\n",
+        turn_marker(turn_at, StartedBy::Brief),
+        turn_ended_marker(turn_at),
+    ))
 }
 
 /// Writes each file of `files`, a path under `output` and its text.
@@ -1601,7 +1608,7 @@ async fn record_run(work_dir: &Path, task: &SeedTask, start: Timestamp, input: &
         work_dir,
         [(
             format!("{dir}/output.jsonl"),
-            transcript(&text(start), "The board names each column after its stage."),
+            transcript(&text(start), "The board names each column after its stage.")?,
         )],
     )?;
     insert_run(
@@ -1639,6 +1646,7 @@ const INTERRUPTED_RUN: u32 = 3;
 ///
 /// When the database or the session's output cannot be written.
 pub async fn interrupted_run(work_dir: &Path) -> Result<()> {
+    use linewright_core::transcript::{StartedBy, turn_marker};
     let dir = format!("sessions/issue-{}/20260301T180000Z-design", TASKS_ISSUE.0);
     let call = json!({
         "type": "assistant",
@@ -1651,10 +1659,11 @@ pub async fn interrupted_run(work_dir: &Path) -> Result<()> {
         "type": "system", "subtype": "init", "model": "claude-opus-5-5",
         "timestamp": "2026-03-01T18:00:00Z",
     });
+    let marker = turn_marker("2026-03-01T18:00:00Z".parse()?, StartedBy::Brief);
     std::fs::create_dir_all(work_dir.join(&dir))?;
     std::fs::write(
         work_dir.join(&dir).join("output.jsonl"),
-        format!("{started}\n{call}\n"),
+        format!("{marker}\n{started}\n{call}\n"),
     )?;
     let run = DesignRun {
         n: INTERRUPTED_RUN,
@@ -2153,7 +2162,7 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         work_dir,
         [(
             format!("{waiting_sketcher}/output.jsonl"),
-            transcript("2026-03-02T08:20:00Z", "The review asks for one more test."),
+            transcript("2026-03-02T08:20:00Z", "The review asks for one more test.")?,
         )],
     )?;
     for (run, seq, session) in [
@@ -2383,7 +2392,7 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
             work_dir,
             [(
                 format!("{dir}/output.jsonl"),
-                transcript(&started, "The issue is ready for design."),
+                transcript(&started, "The issue is ready for design.")?,
             )],
         )?;
         insert_run(&pool, (id, &dir), &triage, &started, &ended, "done").await?;

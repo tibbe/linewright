@@ -1063,9 +1063,10 @@ async fn the_run_page_shows_an_entry_its_session_ends_first_as_interrupted() {
     pages.write(&[(
         &format!("{dir}/output.jsonl"),
         &format!(
-            "{}\n{}\n{call}\n",
+            "{}\n{}\n{}\n{call}\n",
             clone_started(start),
             clone_ended(start + chrono::TimeDelta::seconds(2), 2.0, None),
+            turn_marker(start + chrono::TimeDelta::seconds(3), StartedBy::Brief),
         ),
     )]);
     pages
@@ -1165,7 +1166,11 @@ async fn the_run_page_shows_no_duration_for_an_entry_interrupted_where_its_sessi
             {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}},
         ]},
     });
-    pages.write(&[(&format!("{dir}/output.jsonl"), &format!("{call}\n"))]);
+    let marker = turn_marker(at("2026-10-14T12:00:00Z"), StartedBy::Brief);
+    pages.write(&[(
+        &format!("{dir}/output.jsonl"),
+        &format!("{marker}\n{call}\n"),
+    )]);
     pages
         .record(&json!({
             "item": 1,

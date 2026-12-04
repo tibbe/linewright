@@ -176,6 +176,7 @@ async fn a_run_recorded_before_sessions_kept_what_they_ran_with_shows_its_transc
             "message": {"content": [{"type": "text", "text": "Renamed it."}]},
         }),
         json!({"type": "result", "subtype": "success", "is_error": false, "result": "Renamed it."}),
+        json!({"type": "linewright-turn-ended", "at": "2026-10-14T12:00:09Z"}),
     ]);
     let (_base, work_dir) =
         work_dir_keeping(&[&record], &[("sessions/5/rework-1/output.jsonl", &output)]).await;
