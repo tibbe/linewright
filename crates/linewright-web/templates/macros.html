@@ -1,9 +1,8 @@
-{#- A status among a page's facts: a daisyUI `status` dot in its colour, then
-    its icon, named by the status, then its words, `gap-1` apart. The words and
-    the dot sit on the line's baseline, and the icon on the words' first
+{#- A status in a line of text: its icon, in its colour and named by the
+    status, then its words, `gap-1` apart, the icon on the words' first
     line. -#}
 {%- macro status_text(status, words) -%}
-<span class="status-text inline-flex items-baseline gap-1"><span class="{{ status.dot() }}" aria-hidden="true"></span>{{ crate::icons::named_status_icon(status) }}<span>{{ words|safe }}</span></span>
+<span class="status-text inline-flex items-start gap-1">{{ crate::icons::named_status_icon(status) }}<span>{{ words|safe }}</span></span>
 {%- endmacro -%}
 
 {#- A page's facts, in a card, each a row of its label at the start, in

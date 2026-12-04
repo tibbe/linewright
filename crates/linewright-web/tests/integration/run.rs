@@ -1837,6 +1837,13 @@ async fn a_failed_runs_page_shows_its_badge_why_it_failed_and_each_stage_it_came
     );
     assert_eq!(failed.len(), 1, "failed is a status text");
     assert_eq!(
+        status_shown(failed[0]),
+        StatusShown {
+            tone: "error".into(),
+            reads_as: "failed".into(),
+        }
+    );
+    assert_eq!(
         alignments(&html, "#stages")[1],
         ["start", "start", "start", "start", "end"]
     );
@@ -1884,13 +1891,26 @@ async fn a_cancelled_runs_page_shows_its_last_stage_cancelled() {
         .map(text)
         .collect();
     assert_eq!(words, ["cancelled"]);
+    assert_eq!(
+        status_shown(select(&html, "#stages .status-text")[0]),
+        StatusShown {
+            tone: "neutral".into(),
+            reads_as: "cancelled".into(),
+        }
+    );
 }
 
 #[test_log::test(tokio::test)]
 async fn a_runs_page_shows_the_stage_it_is_at_working_or_waiting_for_as_long_as_so_far() {
-    for (outcome, stage, word) in [
-        ("working", "implement", "working"),
-        ("waiting", "checks-again", "waiting"),
+    for (outcome, stage, word, tone, reads_as) in [
+        ("working", "implement", "working", "info", "in flight"),
+        (
+            "waiting",
+            "checks-again",
+            "waiting",
+            "base-content/60",
+            "paused",
+        ),
     ] {
         let pages = through_the_pipeline(outcome).await;
 
@@ -1900,7 +1920,16 @@ async fn a_runs_page_shows_the_stage_it_is_at_working_or_waiting_for_as_long_as_
         let rows = stages_shown(&html);
         assert_eq!(rows[2][..3], [stage, word, ""], "{outcome}");
         let at = select(&html, "#stages tbody tr:last-child");
-        assert_eq!(select_in(at[0], ".status-text").len(), 1, "{outcome}");
+        let shown = select_in(at[0], ".status-text");
+        assert_eq!(shown.len(), 1, "{outcome}");
+        assert_eq!(
+            status_shown(shown[0]),
+            StatusShown {
+                tone: tone.into(),
+                reads_as: reads_as.into()
+            },
+            "{outcome}"
+        );
         let ticking = select_in(at[0], "time.duration[data-since]");
         assert_eq!(
             ticking.first().and_then(|time| time.attr("data-since")),
