@@ -80,7 +80,9 @@ maintainer could want either answer, the answer changes what a user sees, and
 the spec's wording doesn't already settle it. Anything else is yours to
 decide, as the spec and the code support best:
 
-- the spec's wording already answers it, read for what it says;
+- the spec's wording already answers it, read for what it says. Look across
+  the whole spec: a rule in another area, such as a principle in
+  `product.md` or a rule in `architecture.md`, settles its cases;
 - one answer is the obvious one, and no maintainer would pick the other;
 - it is about how the code works rather than what a user sees, such as the
   order work is picked in or when a message is posted again.
@@ -91,7 +93,10 @@ For a spec gap:
   and the question the maintainer must answer. Commit what you have first.
 - If it doesn't block the ticket, choose the reading the spec and the code
   support best, carry on, and file the gap as an issue for the maintainer
-  describing the spec change needed.
+  describing the spec change needed. A gap is one missing rule: file one
+  issue for it, however many places its lack shows in. In the issue, quote
+  the sentence of the spec that falls short, and name the rule that is
+  missing.
 
 ## When you cannot finish
 
