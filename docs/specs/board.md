@@ -34,17 +34,24 @@ table that fits the item.
 | Status         | When                                                                                 |
 | -------------- | ------------------------------------------------------------------------------------ |
 | Done           | The item is closed or merged, except as under "Work on a closed item" below.         |
-| Working        | A run is working on the item.                                                        |
+| Working        | One of its runs is working.                                                          |
 | Needs a person | The item has the `ready-for-human` label, or its last run failed.                    |
-| In review      | The item is an open pull request, an open pull request closes it, or its run waits.  |
+| In review      | The item is an open pull request, an open pull request closes it, or one of its runs is waiting. |
 | Ready          | An event waits to start a run on the item.                                           |
 
 - **Linewright's work.** An item is Linewright's work if a run has held it,
   if a run filed it, or if an event waits to start a run on it
   ([One run at a time](runs.md#one-run-at-a-time)). No other item has a
   status.
-- **Work on a closed item.** A closed or merged item is not Done while a
-  run works on it. A failed run on it does not keep it from Done.
+- **Its runs.** For an item's status, its runs are the runs that have held
+  it. An issue's runs are also the runs of each pull request that closes it.
+  A run that started while that pull request was closed or merged is not one
+  of them. For example, pull request #50 closes issue #43. A run that started
+  on #50 while #50 was open is a run of #43 too. A run that started on #50
+  after #50 merged is a run of #50 alone. An item's last run is the one of
+  its runs that started last.
+- **Work on a closed item.** A closed or merged item is not Done while one of
+  its runs is working. One of its runs that failed does not keep it from Done.
 - **No status.** An item that fits no row has no status and no card.
 - **An event that waits.** An event waits to start a run while an open issue
   blocks the item ([What starts a run](pipeline.md#what-starts-a-run)),
@@ -69,6 +76,9 @@ table that fits the item.
   - a failed run on it that can be resumed
     ([A failed run](runs.md#a-failed-run));
   - its latest three past runs, as `runs N` lists them.
+- **The runs that it lists.** Only the runs that have held #N
+  ([`lw runs`](runs.md#lw-runs)). It lists no run of a pull request that
+  closes #N.
 - **An item without a status.** `serve` reads #N from GitHub. `explain` says
   that the item has no status. For an item that lacks the required label
   ([Labels](repository.md#labels)), it also says that no run starts on the
@@ -139,9 +149,10 @@ table that fits the item.
 - **What has a card.** Each item that has a status ([Statuses](#statuses)).
   An issue whose sub-issues have cards has no card of its own: it is the
   head of their lane ([Lanes](#lanes)).
-- **One card per piece of work.** The card is the issue. A pull request, and
-  a run on it, show on the card of each issue that it closes and that has a
-  card. A pull request that closes no issue with a card has its own card.
+- **One card per piece of work.** The card is the issue. A pull request
+  shows on the card of each issue that it closes and that has a card. A pull
+  request has its own card if it closes no issue with a card. It also has
+  its own card if one of its runs started while it was closed or merged.
 - **Order in a column.** Ascending by number, within each lane.
 
 #### Lanes
@@ -176,9 +187,10 @@ table that fits the item.
 - **Order of lanes.** The unfinished lanes come first, latest changed first,
   then the finished lanes, latest finished first. Lanes changed at the same
   time are in number order.
-- **A lane's last change.** The latest thing that happened, on GitHub or in
-  Linewright, to any of its cards or to a pull request that closes one. A
-  run in flight counts as a change at the current time.
+- **A lane's last change.** The latest thing that happened on GitHub to any
+  of its cards or to a pull request that closes one, or in Linewright to a
+  run of one of its cards' items ([Statuses](#statuses)). Such a run in
+  flight counts as a change at the current time.
 
 #### Cards
 
@@ -202,6 +214,8 @@ add is its title and number alone.
     `git-pull-request`, `size-[1em]`, `gap-1` before its number.
 - **The first that holds.** Where more than one row of a column holds, the
   line is the first.
+- **More than one working run.** Where more than one of an item's runs is
+  working, the line in Working is for the run that started last.
 - **Card status.** A card whose line has a card status shows it. Card
   statuses, most pressing first: failed, waiting for a person, in flight,
   paused or queued. Each shows as a status
@@ -226,7 +240,7 @@ add is its title and number alone.
 | | "paused until" what ends the hold ([Holds](runs.md#holds)), such as "paused until the environment is built" | its run would start, but for a hold | paused or queued |
 | | "queued" | its run would start, but the working runs are at `max-runs` | paused or queued |
 | | nothing but the time | otherwise | |
-| Working | the stage that the run that works on it is at and for how long, such as "implement · 12m" | always | in flight |
+| Working | the stage that its working run is at and for how long, such as "implement · 12m" | always | in flight |
 | In review | its pull request, where the card is not the pull request itself, then what stops it merging, the first of the table below that holds | always; a pull request opened by someone else is "#42 by alice" | that of what stops it merging |
 | Done | "closed in #42", the pull request whose merge made it done | an issue a merged pull request made done | |
 | | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known | an issue closed otherwise | |
@@ -301,7 +315,8 @@ parent issue: a person who opened it, is assigned to it or reviews it.
     - "Status": the value of the stat "Status" on the Item of the item.
     - "Detail": the description of the stat "Status" on the Item of the item.
   - A row's screen: the Item of the item.
-- **Runs.** A [table](components.md#table) of #N's latest ten runs:
+- **Runs.** A [table](components.md#table) of the latest ten runs that have
+  held #N:
   - Icon: `command-line`.
   - Name: "Runs".
   - Columns and rows: those of the list of runs on [Runs](runs.md#runs-1),
