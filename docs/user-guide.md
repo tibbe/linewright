@@ -44,20 +44,29 @@ run that started on an issue, the label goes on the issue.
   Filter it by a person to see the work that they opened, are assigned to or
   review. An issue whose sub-issues have cards heads a lane of them. A card is
   in the first of these columns that fits it:
-  - **Done:** it is closed or merged, and no run works on it. A closed or
+  - **Done:** it is closed or merged, and none of its runs works. A closed or
     merged item whose last run started after it closed and failed is in Needs
     a person instead, until you discard that run.
-  - **Working:** a run is working on it. The card says the stage that the run
-    is at and for how long, such as "implement · 12m".
+  - **Working:** one of its runs is working. The card says the stage that the
+    run is at and for how long, such as "implement · 12m": where more than one
+    works, the run that started last.
   - **Needs a person:** it has the `ready-for-human` label, or its last run
     failed. The screen's title counts these cards.
   - **In review:** it is an open pull request, an open pull request will close
-    it, or its run is waiting.
+    it, or one of its runs is waiting.
   - **Ready:** an event waits to start a run on it, because an open issue
     blocks it, a hold is in force, or `max-runs` runs are working.
+
+  An item's runs are the runs that held it. An issue's runs are also those of
+  each pull request that closes it, where the run started while that pull
+  request was open. A run that started on a pull request after it closed or
+  merged, such as the design of a merged spec change, is the pull request's
+  alone: the pull request gets a card and a lane of its own, and the issues
+  that its merge closed stay in Done.
 - **Item,** reached from a card's title, shows where one item stands, what
   Linewright waits for before it acts on it next, the items that it relates to
-  and its runs. On the command line: `lw explain N`.
+  and the runs that held it, not those of the pull requests that close it. On
+  the command line: `lw explain N`.
 - **Runs** lists every run, newest first. **Run** shows one: why it failed, if
   it did, its stages with each one's outcome and the issues and pull requests
   that its outputs made, and the agents' transcripts, which follow a run in
