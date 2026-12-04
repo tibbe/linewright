@@ -245,6 +245,23 @@ async fn an_items_runs_add_a_line_for_each_session_with_its_worker_model_and_eff
     );
 }
 
+/// Run 1 on #12 opened pull request #14, which closes #12; run 5 works on
+/// #14. #12's runs, as Item and `lw runs 12` list them, are those that held
+/// #12 alone, not run 5.
+#[test_log::test(tokio::test)]
+async fn an_items_runs_leave_out_those_of_a_pull_request_that_closes_it() {
+    let (_dir, runs) = mornings().await;
+    runs.hold_pull(RunId::new(1).unwrap(), Number(14))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        lines(&runs, &of_item(12)).await,
+        "4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n\
+         1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
+    );
+}
+
 #[test_log::test(tokio::test)]
 async fn an_items_runs_are_those_that_held_it_as_their_pull_request_too() {
     let (_dir, runs) = mornings().await;

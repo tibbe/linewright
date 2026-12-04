@@ -457,12 +457,33 @@ impl<'a> Known<'a> {
     }
 
     /// The runs of #`number`: those that held it, and for an issue, those
-    /// that held a pull request that closes it.
+    /// that held a pull request that closes it, but for those that started
+    /// while that pull request stood closed or merged.
     fn runs_of(&self, number: Number) -> impl Iterator<Item = &'a Recorded> + '_ {
         let closing = self.closing(number);
+        self.runs.iter().filter(move |run| {
+            run.on(number)
+                || closing
+                    .iter()
+                    .any(|&pull| run.on(pull) && !self.started_closed(pull, run))
+        })
+    }
+
+    /// Whether the pull request #`pull` has a card of its own for its runs:
+    /// one of them started while it stood closed or merged.
+    fn card_of_its_own(&self, pull: Number) -> bool {
         self.runs
             .iter()
-            .filter(move |run| run.on(number) || closing.iter().any(|&pull| run.on(pull)))
+            .any(|run| run.on(pull) && self.started_closed(pull, run))
+    }
+
+    /// Whether `run` started while the pull request #`pull` stood closed or
+    /// merged, as Linewright last read it; one it has not read counts as
+    /// open.
+    fn started_closed(&self, pull: Number, run: &Recorded) -> bool {
+        self.item(pull)
+            .and_then(ItemSeen::pull)
+            .is_some_and(|pull| pull.stood_closed(run.started_at))
     }
 
     /// The events that wait to start a run on any of `on`.
@@ -511,7 +532,8 @@ impl<'a> Known<'a> {
 
 /// The board at `now`, from `work` and the run record `runs`. A pull request
 /// shows on the card of each issue that it closes and that has a card, and
-/// has a card of its own otherwise. An issue whose sub-issues have cards
+/// has a card of its own otherwise, or where one of its runs started while
+/// it stood closed or merged. An issue whose sub-issues have cards
 /// heads their lane and has no card of its own. A lane that finished before
 /// the Done window opened is left off.
 pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
@@ -531,7 +553,7 @@ fn board_of(known: &Known) -> Board {
             .closing(issue.number)
             .iter()
             .copied()
-            .filter(|pull| numbers.contains(pull))
+            .filter(|&pull| numbers.contains(&pull) && !known.card_of_its_own(pull))
             .collect();
         if let Some(card) = card_of(known, n, &folded) {
             issues.push((card, folded));
@@ -859,7 +881,7 @@ fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, 
             pull_request: item.is_pull(),
             line,
             entered,
-            changed: last_change(known, number, &changed_on),
+            changed: last_change(known, &on, &changed_on),
             people,
         },
     ))
@@ -876,7 +898,8 @@ fn standing(
     let runs: Vec<&Recorded> = known.runs_of(item.number()).collect();
     let working = runs
         .iter()
-        .find(|run| matches!(run.state, State::Working { .. }));
+        .filter(|run| matches!(run.state, State::Working { .. }))
+        .max_by_key(|run| (run.started_at, run.id));
     let last = runs.iter().max_by_key(|run| (run.started_at, run.id));
     if let Some(ended) = ended(item)
         && working.is_none()
@@ -1068,15 +1091,15 @@ fn merge_stop(known: &Known, pull_request: Number, waits: &[&Waiting]) -> Option
     .next()
 }
 
-/// When anything last happened to the card of #`number`: as GitHub last
-/// updated the items `updated`, and as the runs of #`number` started and
-/// ended. A run in flight is happening now.
-fn last_change(known: &Known, number: Number, updated: &[Number]) -> Timestamp {
+/// When anything last happened to a card of the items `on`: as GitHub last
+/// updated the items `updated`, and as the runs of the items `on` started
+/// and ended. A run in flight is happening now.
+fn last_change(known: &Known, on: &[Number], updated: &[Number]) -> Timestamp {
     let updated_at = updated
         .iter()
         .filter_map(|&n| known.item(n))
         .map(ItemSeen::updated_at);
-    let runs = known.runs_of(number).flat_map(|run| {
+    let runs = on.iter().flat_map(|&n| known.runs_of(n)).flat_map(|run| {
         let end = if run.outcome().in_flight() {
             Some(known.now)
         } else {

@@ -3,8 +3,12 @@
 
 use std::num::NonZeroU32;
 
-use linewright_core::board::{ClosingSeen, IssueSeen, ItemSeen, PullSeen, SubIssueSeen, Waiting};
-use linewright_core::domain::{Login, Mergeability, Number, PullState, UndoneCloses};
+use linewright_core::board::{
+    ClosingSeen, IssueClosed, IssueSeen, ItemSeen, PullSeen, SubIssueSeen, Waiting,
+};
+use linewright_core::domain::{
+    IssueCloseReason, Login, Mergeability, Number, PullState, UndoneCloses,
+};
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::explain::{Explanation, explain, render};
 use linewright_core::repo_files::FileError;
@@ -457,4 +461,47 @@ fn json_that_leaves_runs_out_before_showing_three_does_not_read_as_an_answer() {
     json["past_runs"].as_array_mut().unwrap().truncate(1);
 
     assert!(serde_json::from_value::<Explanation>(json).is_err());
+}
+
+/// #50 merged at 11:45 and closed #43. A run that started
+/// on #50 after the merge leaves #43 Done, and `explain 43` lists only the
+/// runs that held #43, none of #50's.
+#[test_log::test]
+fn a_run_on_a_merged_pull_request_leaves_the_issue_it_closed_done_and_unlisted() {
+    let merged = PullState::Merged {
+        at: at("2026-10-01T11:45:00Z"),
+    };
+    let read = ItemSeen::Issue(IssueSeen {
+        closed_by: vec![ClosingSeen {
+            number: Number(50),
+            author: linewright(),
+            state: merged,
+        }],
+        closed: Some(IssueClosed {
+            at: Some(at("2026-10-01T11:45:00Z")),
+            merged_in: Some(Number(50)),
+            reason: Some(IssueCloseReason::Completed),
+        }),
+        ..issue(43)
+    });
+    let pull_50 = ItemSeen::Pull(PullSeen {
+        state: merged,
+        ..pull(50, &[43])
+    });
+    let mut implemented = recorded(1, 43, "implement", "2026-10-01T10:00:00Z", Outcome::Done);
+    implemented.pull = Some(Number(50));
+    let reworked = recorded(2, 50, "rework", "2026-10-01T11:00:00Z", Outcome::Done);
+    let designing = recorded(3, 50, "design", "2026-10-01T11:50:00Z", Outcome::Working);
+    let view = view_of(vec![read.clone(), pull_50], vec![]);
+
+    assert_eq!(
+        lines(&view, &[implemented, reworked, designing], &read),
+        [
+            "#43: Issue 43",
+            "status: Done — closed in #50 · 2026-10-01 11:45:00 UTC",
+            "last read: 2026-10-01 12:00:30 UTC",
+            "pull requests: #50",
+            "past run: 1: done — #43 implement, started 2026-10-01 10:00:00 UTC, ran 1m",
+        ]
+    );
 }
