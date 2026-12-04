@@ -16,7 +16,10 @@
 //! its hold. With `SERVE_FAKE_TWO_NOTICES` set, the default branch's
 //! `config.yaml` has a setup command that runs until `setup.timeout`, in place
 //! of the seed's, and its pipeline file has a problem, so that the notices of
-//! the environment and of the file show together.
+//! the environment and of the file show together. With `SERVE_FAKE_WAITS`
+//! set, the seed has a ticket ready for a run, which waits for any hold in
+//! force, such as `SERVE_FAKE_UNUSABLE_CONFIG`'s, and one that two issues
+//! block.
 //!
 //! The seed's pipeline runs on its issue labeled `ready-for-agent` as
 //! `serve-fake` starts, through its two stages to its end.
@@ -103,6 +106,9 @@ async fn serve() -> Result<()> {
     if std::env::var_os(UNUSABLE_CONFIG).is_some() {
         seed::break_settings(&store).await?;
     }
+    if std::env::var_os(WAITS).is_some() {
+        seed::waits(&store).await?;
+    }
     if std::env::var_os(TWO_NOTICES).is_some() {
         seed::two_notices(&store).await?;
     }
@@ -187,6 +193,10 @@ const UNUSABLE_CONFIG: &str = "SERVE_FAKE_UNUSABLE_CONFIG";
 /// The variable that, set, has the environment build until `setup.timeout`
 /// and the pipeline file hold a problem.
 const TWO_NOTICES: &str = "SERVE_FAKE_TWO_NOTICES";
+
+/// The variable that, set, has the seed hold a ticket ready for a run and one
+/// that two issues block.
+const WAITS: &str = "SERVE_FAKE_WAITS";
 
 /// Serving the seed's repository from `dir` on `ui_port`, at the public URL
 /// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, and the

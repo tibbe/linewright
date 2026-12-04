@@ -170,6 +170,29 @@ pub async fn two_notices(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
+/// Opens a ticket labeled `ready-for-agent`, whose run waits for any hold in
+/// force, and one labeled `ready-for-agent` that two open issues block.
+///
+/// # Errors
+///
+/// When the store refuses a write.
+pub async fn waits(store: &LocalStore) -> Result<()> {
+    use linewright_core::store::Store;
+    store.open_issue(
+        MAINTAINER,
+        "Show the stage's cost in its heading",
+        "",
+        &[label::READY_FOR_AGENT],
+    );
+    let blocked = store.open_issue(MAINTAINER, "Chart the stages' costs", "", &[]);
+    for title in ["Record each stage's cost", "Add a chart to the run's page"] {
+        let blocker = store.open_issue(MAINTAINER, title, "", &[]);
+        store.add_blocked_by(blocked, blocker).await?;
+    }
+    store.label_as(MAINTAINER, blocked, label::READY_FOR_AGENT)?;
+    Ok(())
+}
+
 /// # Errors
 ///
 /// When the store refuses a write.
