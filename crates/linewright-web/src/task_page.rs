@@ -116,14 +116,17 @@ impl TaskView {
             Stat {
                 label: "Captured from",
                 value: self.captured_from.clone(),
+                description: None,
             },
             Stat {
                 label: "Item",
                 value: item,
+                description: None,
             },
             Stat {
                 label: "Started",
                 value: started,
+                description: None,
             },
         ]
     }

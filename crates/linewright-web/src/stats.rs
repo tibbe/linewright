@@ -2,10 +2,12 @@
 
 use super::html::{self, Html};
 
-/// A fact: its label, and its value, [`ABSENT`] where the value is absent.
+/// A fact: its label, its value, [`ABSENT`] where the value is absent, and
+/// its description, where the use gives one.
 pub(super) struct Stat {
     pub(super) label: &'static str,
     pub(super) value: Html,
+    pub(super) description: Option<Html>,
 }
 
 /// What a screen shows of a figure that is absent.

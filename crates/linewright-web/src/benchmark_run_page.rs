@@ -507,12 +507,14 @@ fn facts(benchmark_run: &BenchmarkRunScreen, naming: &Naming) -> Vec<Stat> {
     let mut facts = vec![Stat {
         label: "Launched",
         value: html::time(benchmark_run.launched_at),
+        description: None,
     }];
     let open = benchmark_run.open;
     if !open {
         facts.push(Stat {
             label: "Ended",
             value: benchmark_run.ended_at.map_or_else(absent, html::time),
+            description: None,
         });
     }
     let running = open.then_some(benchmark_run.launched_at);
@@ -521,25 +523,30 @@ fn facts(benchmark_run: &BenchmarkRunScreen, naming: &Naming) -> Vec<Stat> {
         value: benchmark_run
             .duration_seconds
             .map_or_else(absent, |seconds| html::duration(None, seconds, running)),
+        description: None,
     });
     facts.push(Stat {
         label: "Trials",
         value: html::escape(&format!("{} of {}", results.trials_ended, results.all)),
+        description: None,
     });
     let mut cost = dollars(results.cost.total);
     without(&mut cost, results.cost.none, "a cost");
     facts.push(Stat {
         label: "Cost",
         value: html::escape(&cost),
+        description: None,
     });
     facts.push(Stat {
         label: "Scorers",
         value: html::escape(&dollars(results.scorers.total)),
+        description: None,
     });
     if let Shown::Waiting(waiting_for) = &benchmark_run.shown {
         facts.push(Stat {
             label: "Waiting for",
             value: html::phrase(&waiting_for.phrase(), naming),
+            description: None,
         });
     }
     facts

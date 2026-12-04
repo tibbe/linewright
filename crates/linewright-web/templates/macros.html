@@ -295,6 +295,9 @@
 <div class="stat">
 <div class="stat-title">{{ stat.label }}</div>
 <div class="stat-value text-xl font-semibold">{{ stat.value }}</div>
+{%- if let Some(description) = stat.description %}
+<div class="stat-desc text-sm">{{ description }}</div>
+{%- endif %}
 </div>
 {%- endfor %}
 </div>
