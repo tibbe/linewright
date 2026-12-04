@@ -69,7 +69,7 @@ pub(super) fn assert_drawn_as_a_card(element: ElementRef<'_>, colour: &str, cont
 }
 
 /// A card is a daisyUI `card` in `bg-base-200`, with daisyUI's `shadow-xs` and
-/// no border. Tables, the heading, Item's and Server's facts, Benchmark run's
+/// no border. Tables, the heading, Item's stats, Server's facts, Benchmark run's
 /// `stats` and its chart are each such a card.
 #[test_log::test(tokio::test)]
 async fn every_card_is_in_base_200_with_a_light_shadow_and_no_border() {
@@ -77,7 +77,7 @@ async fn every_card_is_in_base_200_with_a_light_shadow_and_no_border() {
 
     for (path, cards) in [
         ("/runs", vec![".table-card"]),
-        ("/items/1", vec!["#heading", "#item dl", ".table-card"]),
+        ("/items/1", vec!["#heading", "#item .stats", ".table-card"]),
         ("/server", vec!["#server dl"]),
         ("/tasks/1", vec!["#heading", "#task .stats", "#criteria"]),
         (

@@ -2,8 +2,27 @@
 {%- import "macros.html" as ui -%}
 {%- block main -%}
 {% block item -%}
-<section id="item">
+<section id="item" class="flex flex-col gap-6">
+{% call ui::stats(item.stats) %}{% endcall %}
+{%- if !item.waits.is_empty() %}
+{%- call(part) ui::table_card("Waiting for", Some(crate::icons::CardIcon::WaitingFor), shows_name = true) %}
+{%- if part == crate::table::Part::Table %}
+<div class="overflow-x-auto">
+<table id="waiting-for" class="table">
+<thead><tr><th class="text-left">Waiting for</th><th class="text-left">Until</th></tr></thead>
+<tbody>
+{%- for wait in item.waits %}
+<tr><th class="text-left">{{ wait.thing }}</th><td class="text-left">{{ wait.until }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
+{%- endcall %}
+{%- endif %}
+{%- if !item.facts.is_empty() %}
 {% call ui::facts(item.facts) %}{% endcall %}
+{%- endif %}
 </section>
 {%- endblock %}
 {%- call(part) ui::table_card("Runs", Some(crate::icons::CardIcon::CommandLine), shows_name = true) %}

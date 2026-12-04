@@ -322,6 +322,8 @@ pub(super) enum CardIcon {
     Criteria,
     /// One's own authorizations.
     Authorizations,
+    /// What an item waits for.
+    WaitingFor,
 }
 
 impl CardIcon {
@@ -336,6 +338,7 @@ impl CardIcon {
             CardIcon::Chart => Icon::ChartBar,
             CardIcon::Criteria => Icon::ClipboardDocumentCheck,
             CardIcon::Authorizations => Icon::Key,
+            CardIcon::WaitingFor => Icon::PauseCircle,
         }
     }
 
@@ -351,7 +354,8 @@ impl CardIcon {
             | CardIcon::Cost
             | CardIcon::Chart
             | CardIcon::Criteria
-            | CardIcon::Authorizations => self.icon().svg(IconSize::CardTitle),
+            | CardIcon::Authorizations
+            | CardIcon::WaitingFor => self.icon().svg(IconSize::CardTitle),
         }
     }
 }

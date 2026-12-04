@@ -1,15 +1,19 @@
 //! The action that shows an item, and what it shows: the model that the page
 //! renders and the tool returns.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::access::{Permit, Read};
 use crate::api::{self, Sources, Unexplained};
-use crate::board::{self, CardStatus, Column, ItemFacts, ItemSeen, Related, StatusFact, SubIssues};
+use crate::board::{
+    self, CardStatus, Column, ItemFacts, ItemSeen, Related, StatusFact, SubIssues, WaitFor,
+};
 use crate::domain::{Number, Timestamp};
+use crate::engine::Hold;
 use crate::phrase::Phrase;
-use crate::repo_files::FileError;
 use crate::runs::{self, Run, RunId};
 
 use super::board::LaneHeadScreen;
@@ -34,55 +38,185 @@ pub struct ItemFactsScreen {
     pub pull_request: bool,
     /// When `serve` last read it.
     pub last_read: Timestamp,
-    pub status: StatusScreen,
-    /// Each thing Linewright waits for before it acts on it next.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub waiting_for: Vec<Phrase>,
-    /// The issue that it is a sub-issue of.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent_issue: Option<RelatedScreen>,
+    pub status: StatusStat,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_issues: Option<SubIssuesScreen>,
+    /// The issue that it is a sub-issue of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_issue: Option<Number>,
     /// The run that filed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filed_by: Option<RunId>,
+    /// Each thing Linewright waits for before it acts on it next.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting_for: Vec<WaitRow>,
     /// The open or merged pull requests that close it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<RelatedScreen>,
     /// The issues that it closes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub closes: Vec<RelatedScreen>,
-    /// The files of the repository's Linewright cannot use, by path.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub unusable_files: Vec<FileError>,
 }
 
-/// Where an item stands.
+/// An item's Status, as its Item shows it: the value, and the description,
+/// where it has one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct StatusStat {
+    #[serde(flatten)]
+    pub value: StatusValue,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<Phrase>,
+}
+
+/// The value of an item's Status.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "form", rename_all = "kebab-case")]
-pub enum StatusScreen {
-    /// An item with a status that heads no lane, with its card's line and
-    /// card status.
-    Card {
+pub enum StatusValue {
+    /// Its status, with the card status that its card shows, if any. An issue
+    /// that heads a lane shows none.
+    Status {
         status: Column,
         #[serde(skip_serializing_if = "Option::is_none")]
-        line: Option<Phrase>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         card_status: Option<CardStatus>,
-        /// For an item in Done, whether it shows as done, rather than as
-        /// cancelled.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        done: Option<bool>,
     },
-    /// An issue that heads a lane: its status, `None` where it has none.
-    LaneHead {
-        status: Option<Column>,
-        no_required_label: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        finished: Option<Timestamp>,
+    /// No status: Linewright leaves it alone.
+    LeftAlone,
+}
+
+impl StatusStat {
+    /// The Status of an item that stands as `fact` says.
+    pub fn of(fact: &StatusFact) -> StatusStat {
+        let value = match fact {
+            StatusFact::Card { column, card } => StatusValue::Status {
+                status: *column,
+                card_status: card.status(),
+            },
+            StatusFact::LaneHead {
+                column: Some(column),
+                ..
+            } => StatusValue::Status {
+                status: *column,
+                card_status: None,
+            },
+            StatusFact::LaneHead { column: None, .. } | StatusFact::LeftAlone { .. } => {
+                StatusValue::LeftAlone
+            }
+        };
+        StatusStat {
+            value,
+            description: board::status_description(fact),
+        }
+    }
+}
+
+/// A row of Waiting for: the thing waited for, and until what.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct WaitRow {
+    pub thing: Waited,
+    pub until: Phrase,
+}
+
+/// A thing an item waits for, as the first cell of its row names it, in the
+/// order of the rows: the run, the blocking issues by number, then the
+/// things by name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Waited {
+    /// The run that holds it.
+    Run {
+        run_id: RunId,
     },
-    /// An item without a status, which Linewright leaves alone.
-    LeftAlone { no_required_label: bool },
+    /// An open issue that blocks it, its title `None` where Linewright has
+    /// not read it.
+    Issue {
+        number: Number,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    Named {
+        name: Named,
+    },
+}
+
+/// A thing an item waits for that is named by its words alone: the holds,
+/// ranked as they are, then a place among the working runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub enum Named {
+    #[serde(rename = "The drain")]
+    Drain,
+    #[serde(rename = "The usage limit")]
+    UsageLimit,
+    #[serde(rename = "The environment")]
+    Environment,
+    #[serde(rename = "The repository's files")]
+    Files,
+    #[serde(rename = "A place among the working runs")]
+    Place,
+}
+
+impl Named {
+    pub fn words(self) -> &'static str {
+        match self {
+            Named::Drain => "The drain",
+            Named::UsageLimit => "The usage limit",
+            Named::Environment => "The environment",
+            Named::Files => "The repository's files",
+            Named::Place => "A place among the working runs",
+        }
+    }
+}
+
+impl WaitRow {
+    /// The rows of `waits`, one for each thing, in the order of [`Waited`].
+    /// A blocker is titled as Linewright read it in `read`.
+    pub fn rows(waits: &[WaitFor], read: &BTreeMap<Number, ItemSeen>) -> Vec<WaitRow> {
+        let mut rows: Vec<WaitRow> = waits.iter().flat_map(|wait| rows_of(wait, read)).collect();
+        rows.sort_by(|a, b| a.thing.cmp(&b.thing));
+        rows.dedup_by(|a, b| a.thing == b.thing);
+        rows
+    }
+}
+
+/// The rows of `wait`, a blocker titled as Linewright read it in `read`.
+fn rows_of(wait: &WaitFor, read: &BTreeMap<Number, ItemSeen>) -> Vec<WaitRow> {
+    let named = |name| Waited::Named { name };
+    match wait {
+        WaitFor::Run(run_id) => vec![WaitRow {
+            thing: Waited::Run { run_id: *run_id },
+            until: "the run ends or comes to a wait".into(),
+        }],
+        WaitFor::Blocked(blockers) => blockers
+            .iter()
+            .map(|number| WaitRow {
+                thing: Waited::Issue {
+                    number: *number,
+                    title: read.get(number).map(|item| item.title().to_string()),
+                },
+                until: "the issue is closed".into(),
+            })
+            .collect(),
+        WaitFor::Hold(hold) => {
+            let (name, until) = match hold {
+                Hold::Drain => (Named::Drain, board::ends(*hold)),
+                Hold::UsageLimit {
+                    resets_at: Some(at),
+                } => (Named::UsageLimit, Phrase::default().time(*at)),
+                Hold::UsageLimit { resets_at: None } => (Named::UsageLimit, board::ends(*hold)),
+                Hold::Environment => (Named::Environment, board::ends(*hold)),
+                Hold::Files => (Named::Files, board::ends(*hold)),
+            };
+            vec![WaitRow {
+                thing: named(name),
+                until,
+            }]
+        }
+        WaitFor::Queued => vec![WaitRow {
+            thing: named(Named::Place),
+            until: Phrase::from("fewer than ")
+                .code("max-runs")
+                .text(" runs work"),
+        }],
+    }
 }
 
 /// An issue's sub-issues, with how many are closed.
@@ -182,54 +316,30 @@ pub async fn get_item(
 /// that Linewright knows nothing more of.
 pub async fn item_facts(_: &Permit<Read>, sources: &Sources, read: &ItemRead) -> ItemFactsScreen {
     let Some(view) = api::view(sources) else {
-        return ItemFactsScreen::of(&read.seen, read.at, &ItemFacts::alone(), vec![]);
+        return ItemFactsScreen::of(&read.seen, read.at, &ItemFacts::alone(), &BTreeMap::new());
     };
     let runs = sources.runs.read_or_none().await;
     let seen = ItemSeen::newer(view.work.items.get(&read.seen.number()), &read.seen);
     let facts = board::item_facts(&view.work, &runs, seen, sources.clock.now());
-    ItemFactsScreen::of(seen, read.at, &facts, view.unusable)
+    ItemFactsScreen::of(seen, read.at, &facts, &view.work.items)
 }
 
 impl ItemFactsScreen {
+    /// The facts of `seen`, read at `last_read`, from `facts`, with the items
+    /// they name as Linewright read them in `read`.
     fn of(
         seen: &ItemSeen,
         last_read: Timestamp,
         facts: &ItemFacts,
-        unusable_files: Vec<FileError>,
+        read: &BTreeMap<Number, ItemSeen>,
     ) -> ItemFactsScreen {
-        let status = match &facts.status {
-            StatusFact::Card { column, card } => StatusScreen::Card {
-                status: *column,
-                line: board::card_line(card),
-                card_status: card.status(),
-                done: card.done(),
-            },
-            StatusFact::LaneHead {
-                column,
-                no_required_label,
-                finished,
-            } => StatusScreen::LaneHead {
-                status: *column,
-                no_required_label: *no_required_label,
-                finished: *finished,
-            },
-            StatusFact::LeftAlone { no_required_label } => StatusScreen::LeftAlone {
-                no_required_label: *no_required_label,
-            },
-        };
         let related = |items: &[Related]| items.iter().map(RelatedScreen::of).collect();
         ItemFactsScreen {
             number: seen.number(),
             title: seen.title().to_string(),
             pull_request: seen.is_pull(),
             last_read,
-            status,
-            waiting_for: facts
-                .waiting_for
-                .iter()
-                .map(board::waiting_for_line)
-                .collect(),
-            parent_issue: facts.parent.as_ref().map(RelatedScreen::of),
+            status: StatusStat::of(&facts.status),
             sub_issues: facts
                 .sub_issues
                 .as_ref()
@@ -238,10 +348,11 @@ impl ItemFactsScreen {
                     total: items.len(),
                     items: related(items),
                 }),
+            parent_issue: facts.parent.as_ref().map(Related::number),
             filed_by: facts.filed_by,
+            waiting_for: WaitRow::rows(&facts.waiting_for, read),
             pull_requests: related(&facts.pull_requests),
             closes: related(&facts.closes),
-            unusable_files,
         }
     }
 }
