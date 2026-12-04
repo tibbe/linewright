@@ -3,8 +3,9 @@
 
 use askama::Template;
 use askama_web::WebTemplate;
-use axum::extract::Path;
+use axum::extract::{Path, Query};
 use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
 
 use linewright_core::actions::{
     self, ItemFactsScreen, RelatedScreen, StatusStat, StatusValue, WaitRow, Waited,
@@ -16,23 +17,24 @@ use linewright_core::runs::RunId;
 
 use super::caller::Reader;
 use super::cards::{self, line_html};
-use super::facts::{Fact, Piece, RelatedItem};
 use super::html::{self, Html};
 use super::icons;
 use super::icons::CardIcon;
 use super::item_parts::{ItemNumberLink, OneLineItem, TextItem, Weight};
 use super::names::Naming;
+use super::pages::{PageHref, Pages, PagesShown, Requested};
 use super::runs_table::{RunsRegion, RunsShown};
 use super::shell::{self, Frame, Heading, Navigation, Place};
 use super::stats::Stat;
-use super::{ErrorPage, Page, events, nothing_there, render};
+use super::table::View;
+use super::{ErrorPage, Page, events, nothing_there, render, with_filters};
 
 /// #N's facts, ready for the page: its stats, what Linewright waits for,
-/// and the facts that list the items it relates to.
+/// and the tables of the items it relates to that have rows.
 struct ItemShown {
     stats: Vec<Stat>,
     waits: Vec<WaitShown>,
-    facts: Vec<Fact>,
+    related: Vec<RelatedShown>,
 }
 
 /// A row of Waiting for: the thing, and until what.
@@ -42,7 +44,8 @@ struct WaitShown {
 }
 
 impl ItemShown {
-    fn of(facts: &ItemFactsScreen, naming: &Naming) -> ItemShown {
+    /// #N's `facts`, each related table on the page `paging` asks for.
+    fn of(facts: &ItemFactsScreen, naming: &Naming, paging: Paging) -> ItemShown {
         ItemShown {
             stats: stats(facts, naming),
             waits: facts
@@ -50,9 +53,222 @@ impl ItemShown {
                 .iter()
                 .map(|row| WaitShown::of(row, naming))
                 .collect(),
-            facts: shown_facts(facts, naming.repo()),
+            related: RelatedTable::ALL
+                .into_iter()
+                .filter_map(|table| RelatedShown::of(table, facts, naming, paging))
+                .collect(),
         }
     }
+}
+
+/// A table of the items #N relates to.
+#[derive(Clone, Copy)]
+enum RelatedTable {
+    SubIssues,
+    PullRequests,
+    Closes,
+}
+
+impl RelatedTable {
+    /// The tables, in the order the page shows them.
+    const ALL: [RelatedTable; 3] = [
+        RelatedTable::SubIssues,
+        RelatedTable::PullRequests,
+        RelatedTable::Closes,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            RelatedTable::SubIssues => "Sub-issues",
+            RelatedTable::PullRequests => "Pull requests",
+            RelatedTable::Closes => "Closes",
+        }
+    }
+
+    fn icon(self) -> CardIcon {
+        CardIcon::Item(self.kind())
+    }
+
+    /// The kind of the items in its rows.
+    fn kind(self) -> ItemKind {
+        match self {
+            RelatedTable::SubIssues | RelatedTable::Closes => ItemKind::Issue,
+            RelatedTable::PullRequests => ItemKind::PullRequest,
+        }
+    }
+
+    /// The head of its first column, the item's.
+    fn head(self) -> &'static str {
+        match self {
+            RelatedTable::SubIssues => "Sub-issue",
+            RelatedTable::PullRequests => "Pull request",
+            RelatedTable::Closes => "Issue",
+        }
+    }
+
+    /// What its rows are, in the plural, as its pages count them.
+    fn noun(self) -> &'static str {
+        match self {
+            RelatedTable::SubIssues => "sub-issues",
+            RelatedTable::PullRequests => "pull requests",
+            RelatedTable::Closes => "issues",
+        }
+    }
+
+    /// Its rows' items, in the order of its rows.
+    fn items(self, facts: &ItemFactsScreen) -> &[RelatedScreen] {
+        match self {
+            RelatedTable::SubIssues => facts
+                .sub_issues
+                .as_ref()
+                .map_or(&[], |sub_issues| &sub_issues.items),
+            RelatedTable::PullRequests => &facts.pull_requests,
+            RelatedTable::Closes => &facts.closes,
+        }
+    }
+}
+
+/// The page of each related table that the item page's address asks for.
+#[derive(Clone, Copy, Default, Deserialize)]
+pub(super) struct Paging {
+    #[serde(rename = "sub-issues-page", default)]
+    sub_issues: Requested,
+    #[serde(rename = "pull-requests-page", default)]
+    pull_requests: Requested,
+    #[serde(rename = "closes-page", default)]
+    closes: Requested,
+}
+
+impl Paging {
+    /// The page of `table` asked for.
+    fn of(self, table: RelatedTable) -> Requested {
+        match table {
+            RelatedTable::SubIssues => self.sub_issues,
+            RelatedTable::PullRequests => self.pull_requests,
+            RelatedTable::Closes => self.closes,
+        }
+    }
+
+    /// These pages, with `table` on `page`.
+    fn with(self, table: RelatedTable, page: Requested) -> Paging {
+        match table {
+            RelatedTable::SubIssues => Paging {
+                sub_issues: page,
+                ..self
+            },
+            RelatedTable::PullRequests => Paging {
+                pull_requests: page,
+                ..self
+            },
+            RelatedTable::Closes => Paging {
+                closes: page,
+                ..self
+            },
+        }
+    }
+
+    /// `path` with these pages as its query.
+    fn path(self, path: &str) -> String {
+        with_filters(
+            path,
+            &[
+                ("sub-issues-page", &self.sub_issues.field()),
+                ("pull-requests-page", &self.pull_requests.field()),
+                ("closes-page", &self.closes.field()),
+            ],
+        )
+    }
+}
+
+/// A table of related items, with a page of its rows, and its pages where it
+/// has more rows than one shows.
+struct RelatedShown {
+    table: RelatedTable,
+    rows: Vec<RelatedRow>,
+    pages: Option<PagesShown>,
+}
+
+/// A row of a table of related items: the item, its Status and its Detail,
+/// each empty where Linewright has not read it, and its "View".
+struct RelatedRow {
+    item: Html,
+    status: Html,
+    detail: Html,
+    view: View,
+}
+
+impl RelatedShown {
+    /// `table` of #N's `facts`, on the page `paging` asks for, while it has
+    /// rows.
+    fn of(
+        table: RelatedTable,
+        facts: &ItemFactsScreen,
+        naming: &Naming,
+        paging: Paging,
+    ) -> Option<RelatedShown> {
+        let items = table.items(facts);
+        let pages = Pages::of(items.len(), paging.of(table));
+        (!items.is_empty()).then(|| RelatedShown {
+            table,
+            rows: items[pages.range()]
+                .iter()
+                .map(|item| RelatedRow::of(table, item, naming))
+                .collect(),
+            pages: pages.shown(table.noun(), |page| {
+                PageHref::at(paging.with(table, page).path(&item_path(facts.number)))
+            }),
+        })
+    }
+}
+
+impl RelatedRow {
+    /// The row of `related` in `table`.
+    fn of(table: RelatedTable, related: &RelatedScreen, naming: &Naming) -> RelatedRow {
+        let repo = naming.repo();
+        let (number, item, status, detail) = match related {
+            RelatedScreen::Read {
+                number,
+                title,
+                status,
+            } => {
+                let (value, description) = status_shown(status, naming);
+                (
+                    *number,
+                    html::rendered(&OneLineItem::of(*number, title, repo, Weight::Normal)),
+                    value,
+                    description.unwrap_or_default(),
+                )
+            }
+            RelatedScreen::Unread { number } => (
+                *number,
+                html::rendered(&ItemNumberLink::alone_as(*number, repo, Weight::Normal)),
+                Html::default(),
+                Html::default(),
+            ),
+        };
+        RelatedRow {
+            item,
+            status,
+            detail,
+            view: View {
+                href: item_path(number),
+                name: format!("{} {}", kind_word(table.kind()), number.0),
+            },
+        }
+    }
+}
+
+/// An item of `kind`, as a row's name calls it.
+fn kind_word(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Issue => "issue",
+        ItemKind::PullRequest => "pull request",
+    }
+}
+
+/// The path of item `number`'s page.
+fn item_path(number: Number) -> String {
+    format!("/items/{}", number.0)
 }
 
 impl WaitShown {
@@ -178,65 +394,6 @@ fn heading(facts: &ItemFactsScreen, repo: &str) -> Heading {
     }
 }
 
-/// The facts that list the items #N relates to, each while it lists one.
-fn shown_facts(facts: &ItemFactsScreen, repo: &str) -> Vec<Fact> {
-    let fact = |label, items: &[RelatedScreen]| {
-        (!items.is_empty()).then(|| Fact {
-            label,
-            lines: vec![vec![Piece::Items(
-                items.iter().map(|item| related(item, repo)).collect(),
-            )]],
-        })
-    };
-    [
-        facts
-            .sub_issues
-            .as_ref()
-            .and_then(|sub_issues| fact("Sub-issues", &sub_issues.items)),
-        fact("Pull requests", &facts.pull_requests),
-        fact("Closes", &facts.closes),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-/// An item a fact lists: its icon, its card status, if its card shows one,
-/// its title and its number, with the rest of its lane's head after them for
-/// an issue that heads a lane; or its number alone where its title is not
-/// known.
-fn related(item: &RelatedScreen, repo: &str) -> RelatedItem {
-    match item {
-        RelatedScreen::Item {
-            number,
-            title,
-            pull_request,
-            card_status,
-        } => match title {
-            Some(title) => RelatedItem::Read {
-                kind: ItemKind::of(*pull_request),
-                status: card_status.map(cards::status),
-                number: *number,
-                title: title.clone(),
-                repo: repo.to_owned(),
-                rest: None,
-            },
-            None => RelatedItem::Unread {
-                number: *number,
-                repo: repo.to_owned(),
-            },
-        },
-        RelatedScreen::LaneHead(lane) => RelatedItem::Read {
-            kind: ItemKind::of(lane.pull_request),
-            status: None,
-            number: lane.number,
-            title: lane.title.clone(),
-            repo: repo.to_owned(),
-            rest: cards::lane_rest(lane),
-        },
-    }
-}
-
 #[derive(Template, WebTemplate)]
 #[template(path = "item.html")]
 struct ItemPage {
@@ -257,14 +414,21 @@ fn item_events_path(number: Number) -> String {
     format!("/events/items/{}", number.0)
 }
 
-/// Item `number`'s page, under `heading`.
-fn page(number: Number, heading: Heading, navigation: Navigation) -> Page {
-    Page::new(Place::Alone(heading), item_events_path(number), navigation).filling_the_viewport()
+/// Item `number`'s page, under `heading`, its stream's on the pages `paging`
+/// asks for.
+fn page(number: Number, heading: Heading, navigation: Navigation, paging: Paging) -> Page {
+    Page::new(
+        Place::Alone(heading),
+        paging.path(&item_events_path(number)),
+        navigation,
+    )
+    .filling_the_viewport()
 }
 
 pub(super) async fn item_page(
     Reader { permit, sources }: Reader,
     Path(number): Path<Number>,
+    Query(paging): Query<Paging>,
     navigation: Navigation,
 ) -> Response {
     let frame = Frame::of(&permit, &sources).await;
@@ -272,8 +436,13 @@ pub(super) async fn item_page(
         Ok(item) => {
             let naming = naming(&sources);
             ItemPage {
-                page: page(number, heading(&item.facts, naming.repo()), navigation),
-                item: ItemShown::of(&item.facts, &naming),
+                page: page(
+                    number,
+                    heading(&item.facts, naming.repo()),
+                    navigation,
+                    paging,
+                ),
+                item: ItemShown::of(&item.facts, &naming, paging),
                 runs: RunsShown::of_item(&item.runs, number, &naming),
                 frame,
             }
@@ -295,7 +464,12 @@ fn error_page(number: Number, frame: Frame, e: &Unexplained, navigation: Navigat
         return nothing_there(item_events_path(number), navigation, frame, "item");
     }
     let page = ErrorPage {
-        page: page(number, Heading::named(number.to_string()), navigation),
+        page: page(
+            number,
+            Heading::named(number.to_string()),
+            navigation,
+            Paging::default(),
+        ),
         frame,
         region: "item",
         error: e.to_string(),
@@ -303,13 +477,15 @@ fn error_page(number: Number, frame: Frame, e: &Unexplained, navigation: Navigat
     (e.status(), page).into_response()
 }
 
-/// The item page's regions: the shell's, the item and its runs. The item is
-/// read from GitHub once, as the stream opens; each update takes its facts
+/// The item page's regions: the shell's, the item, each related table on the
+/// page `paging` asks for, and its runs. The item is read from GitHub once, as
+/// the stream opens; each update takes its facts
 /// from the board as it is then, and the item's runs as they are then.
 pub(super) async fn item_events(
     Reader { permit, sources }: Reader,
     watch: super::caller::Watch,
     Path(number): Path<Number>,
+    Query(paging): Query<Paging>,
     navigation: Navigation,
 ) -> Response {
     let read = actions::read_item(&permit, &sources, number).await.ok();
@@ -322,8 +498,8 @@ pub(super) async fn item_events(
             match read {
                 Some(read) => {
                     let facts = actions::item_facts(&permit, &sources, &read).await;
-                    let shown = ItemShown::of(&facts, &naming);
-                    let page = page(number, heading(&facts, naming.repo()), navigation);
+                    let shown = ItemShown::of(&facts, &naming, paging);
+                    let page = page(number, heading(&facts, naming.repo()), navigation, paging);
                     regions.extend(shell::regions(&frame, &page));
                     regions.push(("item", render(&ItemRegion { item: &shown })));
                 }

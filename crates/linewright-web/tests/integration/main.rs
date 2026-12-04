@@ -932,18 +932,6 @@ fn text(element: ElementRef) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The item page's facts, each label and its value's text, in order.
-fn item_facts(html: &Html) -> Vec<(String, String)> {
-    let labels = select(html, "#item dl > div > dt");
-    let values = select(html, "#item dl > div > dd");
-    assert_eq!(labels.len(), values.len(), "{}", html.html());
-    labels
-        .into_iter()
-        .map(text)
-        .zip(values.into_iter().map(text))
-        .collect()
-}
-
 /// The view `serve` holds after a poll, with nothing in it but the time.
 fn a_ticket() -> linewright_core::status::View {
     view()

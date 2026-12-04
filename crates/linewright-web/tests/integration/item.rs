@@ -1,3 +1,4 @@
+use linewright_core::domain::Number;
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::repo_files::FileError;
 use linewright_core::runs::RunId;
@@ -631,21 +632,396 @@ async fn the_usage_limit_without_a_reset_time_waits_until_no_session_waits_for_i
     );
 }
 
-/// Until the related items are tables, a card lists the sub-issues, the pull
-/// requests and the closed issues, and nothing else.
+/// A table of related items as the item page shows it: its name, the icon
+/// before it, its heads, and each row: the item, its Status and its Detail,
+/// with where its "View" leads.
+#[derive(Debug, PartialEq, Eq)]
+struct RelatedShown {
+    name: String,
+    icon: String,
+    heads: Vec<String>,
+    rows: Vec<RelatedRow>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RelatedRow {
+    item: String,
+    status: String,
+    detail: String,
+    view: String,
+}
+
+/// A row of a table of related items, from its cells' text.
+fn related_row(item: &str, status: &str, detail: &str, view: &str) -> RelatedRow {
+    RelatedRow {
+        item: item.into(),
+        status: status.into(),
+        detail: detail.into(),
+        view: view.into(),
+    }
+}
+
+/// The tables of related items on `html`, in order.
+fn related_shown(html: &Html) -> Vec<RelatedShown> {
+    select(html, "#item .table-card")
+        .into_iter()
+        .filter(|card| !select_in(*card, "table.related-items").is_empty())
+        .map(|card| {
+            let title = select_in(card, ".card-title")[0];
+            RelatedShown {
+                name: text(title),
+                icon: select_in(title, "svg[data-icon]")[0]
+                    .value()
+                    .attr("data-icon")
+                    .unwrap()
+                    .to_string(),
+                heads: select_in(card, "thead th").into_iter().map(text).collect(),
+                rows: select_in(card, "tbody tr")
+                    .into_iter()
+                    .map(|row| {
+                        let item = select_in(row, ":scope > th");
+                        let cells = select_in(row, ":scope > td");
+                        assert_eq!((item.len(), cells.len()), (1, 3), "{}", row.html());
+                        for cell in item.iter().chain(&cells) {
+                            assert!(has_classes(*cell, &["text-left"]), "{}", cell.html());
+                        }
+                        let view = select_in(cells[2], "a.row-view");
+                        assert_eq!(view.len(), 1, "{}", row.html());
+                        assert_eq!(text(view[0]), "View");
+                        RelatedRow {
+                            item: text(item[0]),
+                            status: text(cells[0]),
+                            detail: text(cells[1]),
+                            view: view[0].value().attr("href").unwrap().to_string(),
+                        }
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The Status and the Detail that a row shows of `number` are the Status stat
+/// of its own Item: its value, drawn alike, and its description.
+async fn assert_status_is_its_own_items(pages: &Pages, of: &Html, number: u64) {
+    let own = pages.page(&format!("/items/{number}")).await;
+    let row = select(of, "#item table.related-items tbody tr")
+        .into_iter()
+        .find(|row| {
+            select_in(*row, "a.row-view")[0].value().attr("href")
+                == Some(&format!("/items/{number}"))
+        })
+        .unwrap_or_else(|| panic!("no row of #{number}: {}", of.html()));
+    let cells = select_in(row, ":scope > td");
+    let stat = the_stat(&own, "Status");
+    let value = select_in(stat, ".stat-value")[0];
+    let description = select_in(stat, ".stat-desc");
+    assert_eq!(
+        untimed(&cells[0].inner_html()),
+        untimed(&value.inner_html()),
+        "#{number}'s Status"
+    );
+    assert_eq!(
+        untimed(&cells[1].inner_html()),
+        untimed(
+            &description
+                .first()
+                .map(ElementRef::inner_html)
+                .unwrap_or_default()
+        ),
+        "#{number}'s Detail"
+    );
+}
+
+/// `html` without the words of its `time`s, which say how long ago their
+/// `data-since` was as the page was drawn, so that two pages drawn moments
+/// apart compare alike.
+fn untimed(html: &str) -> String {
+    let mut untimed = String::new();
+    let mut rest = html.trim();
+    while let Some(start) = rest.find("<time") {
+        let open = start + rest[start..].find('>').unwrap() + 1;
+        let close = open + rest[open..].find("</time>").unwrap();
+        untimed.push_str(&rest[..open]);
+        rest = &rest[close..];
+    }
+    untimed.push_str(rest);
+    untimed
+}
+
+/// An issue's sub-issues are a table, in GitHub's order, of each one's item
+/// name, its Status and its Detail, which are the Status stat of its own
+/// Item, and a "View" to that Item; an issue no pull request closes has no
+/// Pull requests, and one with no sub-issues no Sub-issues.
 #[test_log::test(tokio::test)]
-async fn the_facts_card_lists_only_the_related_items() {
+async fn the_sub_issues_are_a_table_of_each_ones_status_as_its_own_item_shows_it() {
     let pages = with_work(None).await;
 
     let invoices = pages.page("/items/1").await;
     let bill = pages.page("/items/2").await;
 
+    let shown = related_shown(&invoices);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let sub_issues = &shown[0];
     assert_eq!(
-        item_facts(&invoices),
-        [(
-            "Sub-issues".to_string(),
-            "Bill a customer #2Send an invoice #3".to_string()
-        )]
+        (&sub_issues.name[..], &sub_issues.icon[..]),
+        ("Sub-issues", "issue-opened")
     );
-    assert!(item_facts(&bill).is_empty(), "{}", bill.html());
+    assert_eq!(sub_issues.heads, ["Sub-issue", "Status", "Detail", ""]);
+    let rows: Vec<_> = sub_issues
+        .rows
+        .iter()
+        .map(|row| (&row.item[..], &row.status[..], &row.view[..]))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Bill a customer #2", "Working", "/items/2"),
+            ("Send an invoice #3", "Needs a person", "/items/3"),
+        ]
+    );
+    assert!(
+        sub_issues.rows[0].detail.starts_with("implement · 12m"),
+        "{shown:?}"
+    );
+    for number in [2, 3] {
+        assert_status_is_its_own_items(&pages, &invoices, number).await;
+    }
+    assert_eq!(related_shown(&bill), []);
+}
+
+/// #1, "Invoices", heading its sub-issues #2 and #3, with Linewright's pull
+/// request #5, "Bill by mail", closing #1 and #2, which a run works on; as
+/// [`with_work`] has them, the pull request held by `serve` too.
+pub(super) async fn with_a_pull_request() -> Pages {
+    let pages = with_work(None).await;
+    pages
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[("README.md", "Invoices\n")],
+            "Start",
+        )
+        .await
+        .unwrap();
+    pages
+        .store
+        .commit(
+            LINEWRIGHT,
+            "bill-by-mail",
+            &[("src/bill.rs", "// by mail\n")],
+            "Bill by mail",
+        )
+        .await
+        .unwrap();
+    let pull =
+        pages
+            .store
+            .open_linewrights_pull("bill-by-mail", "Bill by mail", "Closes #2\n\nCloses #1");
+    let run = linewright_core::testing::runs::begun(
+        &pages.sources.runs,
+        Some(pull.0),
+        "2026-10-01T11:50:00Z",
+    )
+    .await;
+    pages
+        .sources
+        .runs
+        .at(
+            run,
+            "review",
+            std::num::NonZeroU32::MIN,
+            at("2026-10-01T11:50:00Z"),
+        )
+        .await
+        .unwrap();
+    publish_items(
+        &pages,
+        &[Number(1), Number(2), Number(3), Number(4), pull],
+        None,
+        vec![],
+        vec![],
+    )
+    .await;
+    pages
+}
+
+/// The pull requests that close an issue are a table, and so are the issues a
+/// pull request closes, in number order, each one's Status that of its own
+/// Item, an issue that heads a lane's included.
+#[test_log::test(tokio::test)]
+async fn the_pull_requests_and_the_closed_issues_are_tables_in_number_order() {
+    let pages = with_a_pull_request().await;
+
+    let bill = pages.page("/items/2").await;
+    let pull = pages.page("/items/5").await;
+
+    let shown = related_shown(&bill);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(
+        (&shown[0].name[..], &shown[0].icon[..], &shown[0].heads[..]),
+        (
+            "Pull requests",
+            "git-pull-request",
+            &["Pull request", "Status", "Detail", ""].map(str::to_string)[..]
+        )
+    );
+    assert_eq!(
+        shown[0]
+            .rows
+            .iter()
+            .map(|row| (&row.item[..], &row.view[..]))
+            .collect::<Vec<_>>(),
+        [("Bill by mail #5", "/items/5")]
+    );
+    assert_status_is_its_own_items(&pages, &bill, 5).await;
+    assert_eq!(
+        select(&bill, "a.row-view[aria-label='View pull request 5']").len(),
+        1,
+        "a row's View is named by its item's kind and number"
+    );
+    assert_eq!(
+        select(&pull, "a.row-view[aria-label='View issue 2']").len(),
+        1,
+        "{}",
+        pull.html()
+    );
+
+    let closes = related_shown(&pull);
+    assert_eq!(closes.len(), 1, "{closes:?}");
+    assert_eq!(
+        (
+            &closes[0].name[..],
+            &closes[0].icon[..],
+            &closes[0].heads[..]
+        ),
+        (
+            "Closes",
+            "issue-opened",
+            &["Issue", "Status", "Detail", ""].map(str::to_string)[..]
+        )
+    );
+    assert_eq!(
+        closes[0]
+            .rows
+            .iter()
+            .map(|row| &row.item[..])
+            .collect::<Vec<_>>(),
+        ["Invoices #1", "Bill a customer #2"]
+    );
+    for number in [1, 2] {
+        assert_status_is_its_own_items(&pages, &pull, number).await;
+    }
+}
+
+/// A sub-issue that `serve` holds no copy of is read with the issue, so its
+/// row has its title, and the Status and Detail of its own Item.
+#[test_log::test(tokio::test)]
+async fn a_sub_issue_serve_has_not_read_is_read_with_the_issue() {
+    let pages = with_work(Some("linewright")).await;
+    let unread = pages
+        .store
+        .open_issue("alice", "Someone else's work", "", &[]);
+    pages
+        .store
+        .add_sub_issue_as("alice", Number(1), unread)
+        .unwrap();
+
+    let html = pages.page("/items/1").await;
+
+    assert_eq!(
+        related_shown(&html)[0].rows[2],
+        related_row(
+            "Someone else's work #5",
+            "Left alone",
+            "no required label",
+            "/items/5"
+        )
+    );
+    assert_status_is_its_own_items(&pages, &html, 5).await;
+}
+
+/// The item page's stream sends the item's related tables, with a sub-issue
+/// that `serve` holds no copy of read as the stream opens.
+#[test_log::test(tokio::test)]
+async fn the_item_pages_stream_sends_the_related_items_read_with_it() {
+    let pages = with_work(None).await;
+    let unread = pages
+        .store
+        .open_issue("alice", "Someone else's work", "", &[]);
+    pages
+        .store
+        .add_sub_issue_as("alice", Number(1), unread)
+        .unwrap();
+    let mut events = stream(&pages, "/events/items/1").await;
+
+    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let item = regions(&first)
+        .into_iter()
+        .find(|(id, _)| id == "item")
+        .map(|(_, html)| html)
+        .expect("the item's region");
+    assert_eq!(
+        related_shown(&item)[0].rows[2],
+        related_row("Someone else's work #5", "Left alone", "", "/items/5")
+    );
+}
+
+/// A related table with more than 25 rows shows them 25 at a time, its page
+/// in the address and in its stream's, which keeps the other tables' pages.
+#[test_log::test(tokio::test)]
+async fn a_related_table_of_more_than_25_rows_shows_them_25_at_a_time() {
+    let pages = Pages::of(view()).await;
+    let store = &pages.store;
+    let parent = store.open_issue("maintainer", "Many things", "", &[]);
+    for n in 1..=26 {
+        let sub_issue = store.open_issue("maintainer", &format!("Thing {n}"), "", &[]);
+        store
+            .add_sub_issue_as("maintainer", parent, sub_issue)
+            .unwrap();
+    }
+
+    let first = pages.page("/items/1").await;
+    let second = pages.page("/items/1?sub-issues-page=2").await;
+    let mut events = stream(&pages, "/events/items/1?sub-issues-page=2").await;
+    let streamed = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let items = |html: &Html| {
+        related_shown(html)[0]
+            .rows
+            .iter()
+            .map(|row| row.item.clone())
+            .collect::<Vec<_>>()
+    };
+    let first_items = items(&first);
+    assert_eq!(first_items.len(), 25);
+    assert_eq!(first_items[0], "Thing 1 #2");
+    assert_eq!(items(&second), ["Thing 26 #27"]);
+    let nav = pages_nav(&first, "#item").expect("pages under the sub-issues");
+    assert_eq!(
+        (&nav.label[..], &nav.showing[..]),
+        ("Pages of sub-issues", "Showing 1–25 of 26 sub-issues")
+    );
+    assert_eq!(
+        nav.items.last(),
+        Some(&page_link(
+            "Next",
+            "/items/1?sub-issues-page=2",
+            "/events/items/1?sub-issues-page=2"
+        ))
+    );
+    let item = regions(&streamed)
+        .into_iter()
+        .find(|(id, _)| id == "item")
+        .map(|(_, html)| html)
+        .expect("the item's region");
+    assert_eq!(items(&item), ["Thing 26 #27"]);
 }
