@@ -132,11 +132,14 @@ is a fact, and holds its label at its start and its value at its end, at least
 ## Stats
 
 Facts about a thing: a daisyUI `stats` that is also a [card](#card). Each
-fact is a daisyUI `stat`, which holds the label, then the value:
+fact is a daisyUI `stat`, which holds the label, the value, then the
+description:
 
 - Label: the fact's label, as the `stat-title`.
 - Value: the fact's value, as the `stat-value`, in `text-xl` and
   `font-semibold`.
+- Description (optional): what the use gives, as the `stat-desc`, in
+  `text-sm`.
 
 ## Table
 

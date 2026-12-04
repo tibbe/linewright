@@ -115,7 +115,7 @@ table that fits the item.
 | Screen | Reached from                                                    | Purpose                                                                             |
 | ------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | Board  | the navigation ([Shell](shell.md)), and opening the UI | see where each item stands, and which need a person                        |
-| Item   | an item's title on Board, Item, Runs, Run or Task | see where one item stands, what it waits for, the items it relates to and its runs |
+| Item   | an item's title on Board, Item, Runs, Run or Task; on Item, the number in "Parent" and a row of a table of related items | see where one item stands, what the item waits for, the items that the item relates to, and the runs on the item |
 
 ### Board
 
@@ -272,15 +272,35 @@ parent issue: a person who opened it, is assigned to it or reviews it.
 ### Item
 
 - **Address.** `/items/N`.
-- **Layout.** #N's heading at the top, then its facts in the order below, then
-  its runs.
+- **Layout.** The heading of #N at the top, then Facts, then Waiting for, then
+  Related items, then Runs.
 - **Heading.** A [heading](components.md#heading):
   - Icon: #N's icon ([Icons](design_system.md#icons)).
   - Title: #N, an [item name in text](components.md#item-name-in-text), whose
     title links to this screen.
   - Line: when `serve` last read #N, such as "as of 2 minutes ago".
-- **Facts.** [Facts](components.md#facts) in a [card](components.md#card),
-  from the table below.
+- **Facts.** [Stats](components.md#stats), one stat for each fact in the facts
+  below whose condition in the column Shown holds, in the order of the facts.
+  Where more than one row of a fact fits #N, the first row that fits applies.
+- **Waiting for.** A [table](components.md#table) of the things that
+  Linewright waits for before Linewright acts on #N next
+  ([Holds](runs.md#holds)). The table shows while Linewright waits for one or
+  more things:
+  - Icon: `pause-circle`.
+  - Name: "Waiting for".
+  - Columns: "Waiting for", then "Until", both aligned left, from the first
+    row of the waits below that fits the thing.
+  - Rows: one row for each thing, in the order of the waits below. The open
+    issues that block #N are in number order.
+- **Related items.** One [table](components.md#table) for each row of the
+  related items below. Each table shows while the table has one or more rows:
+  - Icon, name and rows: from the row of the related items.
+  - Columns: three, each aligned left:
+    - The first column, with the head from the row of the related items: the
+      item, an [item name](components.md#item-name).
+    - "Status": the value of the stat "Status" on the Item of the item.
+    - "Detail": the description of the stat "Status" on the Item of the item.
+  - A row's screen: the Item of the item.
 - **Runs.** A [table](components.md#table) of #N's latest ten runs:
   - Icon: `command-line`.
   - Name: "Runs".
@@ -288,35 +308,43 @@ parent issue: a person who opened it, is assigned to it or reviews it.
     without the Item column.
   - A last row, across the table, that says how many earlier runs were left
     out and links to Runs narrowed to #N.
-- **Its card.** On this screen, an item without a card of its own, such as a
-  pull request on the card of the issue that it closes, has the card it
-  would have on its own. The card of an issue that heads a lane is its lane
-  head.
-- **Related items.** An item that a fact lists is one line. The items that one
-  fact lists are `gap-4` apart. The line holds, `gap-1` apart:
-  - Icon: the item's icon ([Icons](design_system.md#icons)), `size-[1em]`.
-  - Status icon: the icon of the card status that its card shows
-    ([Cards](#cards)), `size-[1em]`, in that status's colour. An item whose
-    card shows no card status has no status icon.
-  - Item: an [item name](components.md#item-name).
-  - For an issue that heads a lane, the rest of its lane head
-    ([Lanes](#lanes)).
-- **Items in Waiting for.** An item named in Waiting for is an
-  [item name in text](components.md#item-name-in-text), which wraps with the
-  rest of its sentence.
+- **The card of #N.** On this screen, an item without a card of the item's
+  own, such as a pull request on the card of the issue that the pull request
+  closes, has the card that the item would have alone.
 
-| Fact | Holds | Shown |
+The facts:
+
+| Label | Value | Description | Shown |
+| --- | --- | --- | --- |
+| "Status" | the status of #N ([Statuses](#statuses)), as a [status text](components.md#status-text) of the card status that the card of #N shows ([Cards](#cards)). Where the card shows no card status, the status alone. | the line of the card | for an item with a status that heads no lane |
+| | the status of #N. For an issue without a status, "Left alone". | "no required label", where #N does not have the required label ([Labels](repository.md#labels)). When the lane of #N is finished, "finished" and the time when the lane finished, such as "finished 2 days ago". Where the description has both texts, " · " is between "no required label" and "finished". | for an issue that heads a lane |
+| | "Left alone" | "no required label" | for an item that has no status and does not have the required label |
+| | "Left alone" | | for an item that has no status |
+| "Sub-issues" | "C of T closed", where C is the number of closed sub-issues of #N, and T is the number of all the sub-issues of #N, such as "3 of 5 closed" | | while #N has one or more sub-issues |
+| "Parent" | the icon of the parent issue of #N ([Icons](design_system.md#icons)), `size-[1em]`. Then, `gap-1` after the icon, "#" and the number of the parent issue, such as "#1741". The number is a daisyUI `link`, `link-hover`, to the Item of the parent issue. | | while #N has a parent issue |
+| "Filed by" | "Run" and the ID of the run that filed #N, such as "Run 1234", a daisyUI `link`, `link-hover`, to the [Run](runs.md#run) of the run | | while a run filed #N |
+
+The waits, where TIME is the time when the wait ends, and the end of a hold
+is the text in the column "Ends when" of [Holds](runs.md#holds) for the hold:
+
+| The thing | Waiting for | Until |
 | --- | --- | --- |
-| Status | #N's status ([Statuses](#statuses)), then its card's line where it says more, as a [status text](components.md#status-text) of its card status ([Cards](#cards)), such as "Working · implement · 12m" | for an item with a status that heads no lane |
-| | its status, or, without one, "Left alone", then "· no required label" where it lacks the required label, then, once its lane is finished, when it finished, such as "Done · finished 2 days ago" | for an issue that heads a lane |
-| | "Left alone · no required label" | for any other item without a status that lacks the required label ([Labels](repository.md#labels)) |
-| | "Left alone" | for any other item without a status |
-| Waiting for | each thing Linewright waits for before it acts on #N next, one per line, naming what ends it ([Holds](runs.md#holds)), such as "the usage limit, until 14:30" | while it waits for any |
-| Parent issue | the issue that #N is a sub-issue of | while there is one |
-| Sub-issues | #N's sub-issues, with how many are closed of the total, such as "3 of 5 closed" | while it has any |
-| Filed by | the run that filed #N: "Run" and its run ID, such as "Run 1234", a daisyUI `link`, `link-hover`, to its [Run](runs.md#run) | while a run filed it |
-| Pull requests | the open or merged pull requests that close #N | while there are any |
-| Closes | the issues a pull request closes | while there are any |
+| a run that holds #N | "Run" and the ID of the run, such as "Run 1234", a daisyUI `link`, `link-hover`, to the [Run](runs.md#run) of the run | "the run ends or comes to a wait" |
+| an open issue that blocks #N | the issue, an [item name](components.md#item-name) | "the issue is closed" |
+| the drain | "The drain" | the end of the drain |
+| the usage limit, with a reset time | "The usage limit" | TIME |
+| the usage limit, with no reset time | "The usage limit" | the end of the usage limit |
+| the environment | "The environment" | the end of the environment |
+| the files | "The repository's files" | the end of the files |
+| a place among the working runs | "A place among the working runs" | "fewer than `max-runs` runs work" |
+
+The related items:
+
+| Table | Icon | Name | Head of the first column | Rows |
+| --- | --- | --- | --- | --- |
+| Sub-issues | Octicons' `issue-opened` | "Sub-issues" | "Sub-issue" | #N's sub-issues, in GitHub's order |
+| Pull requests | Octicons' `git-pull-request` | "Pull requests" | "Pull request" | the open or merged pull requests that close #N, in number order |
+| Closes | Octicons' `issue-opened` | "Closes" | "Issue" | the issues that #N closes, in number order |
 
 ## Out of scope
 
