@@ -21,7 +21,7 @@ use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
     OpenedIssue, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, Resource, ReviewEvent, StatusCategory, Store, holds,
+    RecordedProperties, Resource, ReviewEvent, Store, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -38,8 +38,10 @@ use crate::task::{IssueState, Task, TaskItem, TaskItemKind, TaskPull, TaskPullSt
 use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
 mod history;
+mod statuses;
 
 use history::{MergeOf, NewCommit, Replayed, Signature};
+use statuses::{Named, OpenStatus};
 
 /// The directory, under the store's root, that keeps the attachments.
 const ATTACHMENTS: &str = "attachments";
@@ -111,7 +113,6 @@ struct State {
     /// The names of the issue fields that the repository has.
     issue_fields: BTreeSet<String>,
     milestones: Vec<Milestone>,
-    statuses: Vec<IssueStatus>,
     /// Each hidden comment, by its ID, with why it is hidden.
     hidden: BTreeMap<String, HideReason>,
     /// Every push to a branch, by anyone, oldest first.
@@ -233,16 +234,24 @@ struct IssueRecord {
     issue_type: Option<String>,
     /// The number of its milestone.
     milestone: Option<Number>,
-    /// Its status, by name.
-    status: Option<String>,
     /// The issue that it is marked as a duplicate of.
     duplicate_of: Option<Number>,
     /// The values of its issue fields, by name.
     fields: BTreeMap<String, FieldValue>,
     blocked_by: Vec<Number>,
     sub_issues: Vec<Added>,
-    /// Set while the issue is closed.
-    closing: Option<Closing>,
+    /// Whether it is open or closed, with its status.
+    life: Life,
+}
+
+/// Whether an issue is open or closed, with what each state carries.
+#[derive(Clone, Serialize)]
+enum Life {
+    Open {
+        /// Its status: `None` where it has none.
+        status: Option<OpenStatus>,
+    },
+    Closed(Closing),
 }
 
 /// A sub-issue, with who added it, where known.
@@ -264,8 +273,25 @@ struct Closing {
 
 impl IssueRecord {
     /// Its closing, while it is closed.
+    fn closing(&self) -> Option<&Closing> {
+        match &self.life {
+            Life::Open { .. } => None,
+            Life::Closed(closing) => Some(closing),
+        }
+    }
+
+    /// Its status: its open status while it is open, and its close
+    /// reason's while it is closed.
+    fn status(&self) -> Option<IssueStatus> {
+        match &self.life {
+            Life::Open { status } => status.map(OpenStatus::status),
+            Life::Closed(closing) => Some(statuses::closed(closing.reason)),
+        }
+    }
+
+    /// Its closing, as the store reads it, while it is closed.
     fn issue_closing(&self) -> Option<IssueClosing> {
-        self.closing.as_ref().map(|closing| IssueClosing {
+        self.closing().map(|closing| IssueClosing {
             at: closing.at,
             merged_by: closing.merged_by,
             reason: Some(closing.reason),
@@ -478,7 +504,6 @@ impl LocalStore {
                 attempts: BTreeMap::new(),
                 issue_fields: BTreeSet::new(),
                 milestones: vec![],
-                statuses: vec![],
                 hidden: BTreeMap::new(),
                 branch_pushes: vec![],
                 suites: BTreeMap::new(),
@@ -599,12 +624,11 @@ impl LocalStore {
                 },
                 issue_type: None,
                 milestone: None,
-                status: None,
                 duplicate_of: None,
                 fields: BTreeMap::new(),
                 blocked_by: vec![],
                 sub_issues: vec![],
-                closing: None,
+                life: Life::Open { status: None },
             },
         );
         number
@@ -639,17 +663,6 @@ impl LocalStore {
             title: title.to_string(),
         });
         number
-    }
-
-    /// Gives the repository the issue status `name`, of `category`.
-    pub fn define_issue_status(&self, name: &str, category: StatusCategory) {
-        let mut state = self.state();
-        let id = state.statuses.len() as u64 + 1;
-        state.statuses.push(IssueStatus {
-            id,
-            name: name.to_string(),
-            category,
-        });
     }
 
     /// The values of the issue #`number`'s fields, by name.
@@ -1876,7 +1889,6 @@ impl State {
                         },
                         issue_type: item.issue_type.clone(),
                         milestone: None,
-                        status: None,
                         duplicate_of: None,
                         fields: BTreeMap::new(),
                         blocked_by: item.blocked_by.clone(),
@@ -1889,9 +1901,9 @@ impl State {
                                 by: None,
                             })
                             .collect(),
-                        closing: match *state {
-                            IssueState::Open => None,
-                            IssueState::Closed { at, reason } => Some(Closing {
+                        life: match *state {
+                            IssueState::Open => Life::Open { status: None },
+                            IssueState::Closed { at, reason } => Life::Closed(Closing {
                                 at,
                                 by: None,
                                 merged_by: None,
@@ -2061,7 +2073,7 @@ impl State {
                 | IssueEvent::Reopened { .. }
                 | IssueEvent::Commented { .. } => None,
             })
-            .chain(record.closing.as_ref().map(|closing| Happened::Closed {
+            .chain(record.closing().map(|closing| Happened::Closed {
                 by: closing.by.clone(),
                 at: closing.at,
             }))
@@ -2086,8 +2098,7 @@ impl State {
             created_at: issue.created_at,
             updated_at: issue.updated_at,
             openness: record
-                .closing
-                .as_ref()
+                .closing()
                 .map_or(Openness::Open, |closing| Openness::Closed {
                     at: closing.at,
                 }),
@@ -2110,7 +2121,7 @@ impl State {
                         number: *number,
                         author: sub_issue.issue.author.clone(),
                         added_by: by.clone(),
-                        state: match &sub_issue.closing {
+                        state: match sub_issue.closing() {
                             None => SubIssueState::Open,
                             Some(closing) => SubIssueState::Closed {
                                 at: Some(closing.at),
@@ -2239,12 +2250,7 @@ impl State {
         resource.extend([
             (
                 "state_reason".into(),
-                json!(
-                    record
-                        .closing
-                        .as_ref()
-                        .map(|closing| state_reason(closing.reason))
-                ),
+                json!(record.closing().map(|closing| state_reason(closing.reason))),
             ),
             (
                 "type".into(),
@@ -2594,16 +2600,16 @@ impl IssueRecord {
             open: self.is_open(),
             created_at: issue.created_at,
             updated_at: issue.updated_at,
-            closed_at: self.closing.as_ref().map(|closing| closing.at),
+            closed_at: self.closing().map(|closing| closing.at),
         }
     }
 
     fn is_open(&self) -> bool {
-        self.closing.is_none()
+        self.closing().is_none()
     }
 
     fn reopen(&mut self, at: Timestamp) {
-        self.closing = None;
+        self.life = Life::Open { status: None };
         self.issue.events.push(IssueEvent::Reopened { at });
     }
 
@@ -2614,7 +2620,7 @@ impl IssueRecord {
         merged_by: Option<Number>,
         reason: IssueCloseReason,
     ) {
-        self.closing = Some(Closing {
+        self.life = Life::Closed(Closing {
             at,
             by,
             merged_by,
@@ -3535,7 +3541,7 @@ impl Store for LocalStore {
         let reason = close_as.reason();
         let by = Some(state.linewright.clone());
         let Some(of) = close_as.duplicate_of() else {
-            if state.issue_mut(issue)?.closing.is_none() {
+            if state.issue_mut(issue)?.is_open() {
                 state
                     .issue_written(issue, now)?
                     .close(now, by, None, reason);
@@ -3544,9 +3550,9 @@ impl Store for LocalStore {
         };
         state.issue_mut(of)?;
         let record = state.issue_written(issue, now)?;
-        match &mut record.closing {
-            Some(closing) => closing.reason = reason,
-            None => record.close(now, by, None, reason),
+        match &mut record.life {
+            Life::Closed(closing) => closing.reason = reason,
+            Life::Open { .. } => record.close(now, by, None, reason),
         }
         record.duplicate_of = Some(of);
         Ok(())
@@ -3592,7 +3598,7 @@ impl Store for LocalStore {
         let had_labels = record.issue.labels.clone();
         let had_assignees = record.issue.assignees.clone();
         match change.state {
-            Some(json::IssueState::Closed) if record.closing.is_none() => {
+            Some(json::IssueState::Closed) if record.is_open() => {
                 record.close(
                     now,
                     Some(linewright.clone()),
@@ -3600,7 +3606,7 @@ impl Store for LocalStore {
                     IssueCloseReason::Completed,
                 );
             }
-            Some(json::IssueState::Open) if record.closing.is_some() => record.reopen(now),
+            Some(json::IssueState::Open) if !record.is_open() => record.reopen(now),
             Some(json::IssueState::Open | json::IssueState::Closed) | None => {}
         }
         if let Some(labels) = &change.labels {
@@ -3640,7 +3646,7 @@ impl Store for LocalStore {
     }
 
     async fn issue_statuses(&self) -> Result<Vec<IssueStatus>> {
-        Ok(self.state().statuses.clone())
+        Ok(statuses::listed())
     }
 
     async fn set_issue_status(
@@ -3652,31 +3658,28 @@ impl Store for LocalStore {
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
-        let found = state
-            .statuses
-            .iter()
-            .find(|known| known.name == status)
-            .cloned()
+        let named = statuses::named(status)
             .with_context(|| format!("the repository has no issue status `{status}`"))?;
         if let Some(of) = duplicate_of {
             state.issue_mut(of)?;
         }
         let record = state.issue_written(issue, now)?;
-        record.status = Some(found.name.clone());
-        let reason = match found.category {
-            StatusCategory::Completed => Some(IssueCloseReason::Completed),
-            StatusCategory::NotPlanned => Some(IssueCloseReason::NotPlanned),
-            StatusCategory::Duplicate => {
-                record.duplicate_of = duplicate_of;
-                Some(IssueCloseReason::Duplicate)
+        match named {
+            Named::Open(open) => {
+                if !record.is_open() {
+                    record.reopen(now);
+                }
+                record.life = Life::Open { status: Some(open) };
             }
-            StatusCategory::Backlog | StatusCategory::Planned | StatusCategory::Started => None,
-        };
-        match (reason, &mut record.closing) {
-            (Some(reason), Some(closing)) => closing.reason = reason,
-            (Some(reason), None) => record.close(now, Some(linewright), None, reason),
-            (None, Some(_)) => record.reopen(now),
-            (None, None) => {}
+            Named::Closed(reason) => {
+                if reason == IssueCloseReason::Duplicate {
+                    record.duplicate_of = duplicate_of;
+                }
+                match &mut record.life {
+                    Life::Closed(closing) => closing.reason = reason,
+                    Life::Open { .. } => record.close(now, Some(linewright), None, reason),
+                }
+            }
         }
         Ok(())
     }
@@ -3697,6 +3700,7 @@ impl Store for LocalStore {
         self.read_item()?;
         let mut state = self.state();
         let record = state.issue_mut(number)?.clone();
+        let status = record.status().map(|status| status.name);
         let hidden = (1..=record.issue.comments.len())
             .map(|index| format!("IC_{number}-{index}", number = number.0))
             .filter_map(|id| state.hidden.get(&id).map(|reason| (id, *reason)))
@@ -3704,7 +3708,7 @@ impl Store for LocalStore {
         Ok(IssueDetails {
             milestone: record.milestone,
             issue_type: record.issue_type,
-            status: record.status,
+            status,
             duplicate_of: record.duplicate_of,
             hidden,
         })

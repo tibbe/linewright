@@ -1420,19 +1420,17 @@ async fn a_hidden_comment_is_hidden_for_its_reason() {
 #[test_log::test(tokio::test)]
 async fn a_status_sets_the_issues_status_and_closes_it_where_its_category_says() {
     let repo = Repository::new().await;
-    repo.store
-        .define_issue_status("Done", StatusCategory::Completed);
     let done = repo
         .store
         .issue_statuses()
         .await
         .unwrap()
         .into_iter()
-        .find(|status| status.name == "Done")
+        .find(|status| status.category == StatusCategory::Completed)
         .unwrap();
     let write = Write::SetStatus {
         issue: Number(1),
-        status: done,
+        status: done.clone(),
         duplicate_of: None,
     };
 
@@ -1441,7 +1439,7 @@ async fn a_status_sets_the_issues_status_and_closes_it_where_its_category_says()
     assert!(!repo.store.issue(Number(1)).unwrap().open);
     assert_eq!(
         repo.store.issue_details(Number(1)).await.unwrap().status,
-        Some("Done".to_string())
+        Some(done.name)
     );
 }
 
