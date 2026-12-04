@@ -94,7 +94,7 @@ mod tests {
 
     use super::*;
     use crate::board::{IssueSeen, ItemSeen, PullSeen};
-    use crate::domain::{Login, Mergeability, PullState};
+    use crate::domain::{Login, Mergeability, PullState, UndoneCloses};
 
     fn at(hour: u32) -> crate::domain::Timestamp {
         chrono::Utc
@@ -131,6 +131,7 @@ mod tests {
             assignees: vec![],
             ready_for_human_since: None,
             state: PullState::Merged { at: at(11) },
+            undone_closes: UndoneCloses::default(),
             closes: vec![Number(2)],
             checks: vec![],
             mergeability: Mergeability::Clean,
