@@ -380,7 +380,7 @@ impl RunScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runs::State;
+    use crate::runs::{AfterFailing, State};
 
     fn at(time: &str) -> Timestamp {
         time.parse().unwrap()
@@ -466,7 +466,7 @@ mod tests {
         let failed = State::Failed {
             at: ended,
             reason: "it failed".into(),
-            discarded: false,
+            then: AfterFailing::Kept,
         };
         let at_implement = || visit("implement", false, ("2026-10-14T12:05:00Z", None), None);
 

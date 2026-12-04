@@ -35,7 +35,8 @@ use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageN
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
 use crate::runs::{
-    AtStart, Begin, Closing, InFlight, Query, RunId, Runs, Standing, StartedBy, StartedItem,
+    AfterFailing, AtStart, Begin, Closing, InFlight, Query, RunId, Runs, Standing, StartedBy,
+    StartedItem,
 };
 use crate::secrets::Secrets;
 use crate::session::Sessions;
@@ -1552,7 +1553,8 @@ impl Pipelines {
 
     /// Takes up the runs that the record has in flight, as a start finds
     /// them: a waiting run waits on, and a working run's drive goes on
-    /// from where it was at the next dispatch.
+    /// from where it was at the next dispatch. Then each run that a person
+    /// resumed is taken up again, to go on once it may.
     async fn restore(&mut self) -> Result<()> {
         for recorded in self.runs.in_flight().await? {
             let id = recorded.id;
@@ -1564,6 +1566,7 @@ impl Pipelines {
                 );
             }
         }
+        self.restore_resumes().await?;
         Ok(())
     }
 
@@ -1692,9 +1695,9 @@ impl Pipelines {
         })
     }
 
-    /// Takes a person's resume of the failed run `id` at `now`: it goes on
-    /// once a dispatch lets it, and only then does the record have it in
-    /// flight again.
+    /// Takes a person's resume of the failed run `id` at `now`: the record
+    /// keeps it resuming, and it goes on once a dispatch lets it, also after
+    /// a restart; only then does the record have it in flight again.
     async fn resume(&mut self, id: RunId, now: Timestamp) -> Result<(), NotDone> {
         let recorded = self.failed(id).await?;
         if self.stopping.contains_key(&id) {
@@ -1708,28 +1711,67 @@ impl Pipelines {
         if let Some((other, item)) = engine::holder(&runs, id, &held) {
             return Err(NotDone::Held { other, item });
         }
-        let missing = || NotDone::Error(anyhow::anyhow!("the record has no run {id}"));
-        let kept = self
+        let begun = self.resumed_from(id).await.map_err(NotDone::Error)?;
+        let since = self
             .runs
-            .as_it_goes_on(id)
+            .ask_resume(id, now)
             .await
             .map_err(NotDone::Error)?
-            .ok_or_else(missing)?;
-        let taken = self.take_up(kept).await.map_err(NotDone::Error)?;
-        let mut begun = taken.begun;
-        begun.state.failed = true;
-        if let run::Whence::Restart(restored) = begun.whence {
-            begun.whence = run::Whence::Resume(restored);
-        }
+            .map_err(|not| NotDone::of(id, not))?;
         info!(run = %id, "a person resumed the failed run; it goes on once it may");
+        self.queue_resume(id, begun, since);
+        Ok(())
+    }
+
+    /// Has the resumed run `id`, which goes on from `begun`, go on once a
+    /// dispatch lets it, in its place since `since`.
+    fn queue_resume(&mut self, id: RunId, begun: run::Begun, since: Timestamp) {
         self.resumes.insert(
             id,
             Resumed {
                 state: begun.state.clone(),
                 begun,
-                at: now,
+                at: since,
             },
         );
+    }
+
+    /// What the failed run `id` goes on from once it is resumed.
+    async fn resumed_from(&mut self, id: RunId) -> Result<run::Begun> {
+        let kept = self
+            .runs
+            .as_it_goes_on(id)
+            .await?
+            .with_context(|| format!("the record has no run {id}"))?;
+        let mut begun = self.take_up(kept).await?.begun;
+        begun.state.failed = true;
+        if let run::Whence::Restart(restored) = begun.whence {
+            begun.whence = run::Whence::Resume(restored);
+        }
+        Ok(begun)
+    }
+
+    /// Takes up each failed run that the record has resuming, as it was
+    /// before a restart: it goes on once a dispatch lets it, in its place
+    /// since a person resumed it. One that cannot be taken up is kept
+    /// failed, no longer resuming, so that it holds nothing.
+    async fn restore_resumes(&mut self) -> Result<()> {
+        for (id, since) in self.runs.resuming().await? {
+            match self.resumed_from(id).await {
+                Ok(begun) => {
+                    info!(run = %id, "the resumed run goes on once it may");
+                    self.queue_resume(id, begun, since);
+                }
+                Err(error) => {
+                    warn!(
+                        run = %id,
+                        error = format!("{error:#}"),
+                        "the resumed run cannot be taken up again; it stays failed until a person resumes it again"
+                    );
+                    self.runs.keep_failed(id).await?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1804,7 +1846,8 @@ impl Pipelines {
             .ok_or(NotDone::NoSuchRun(id))?;
         match recorded.state {
             crate::runs::State::Failed {
-                discarded: true, ..
+                then: AfterFailing::Discarded,
+                ..
             } => Err(NotDone::Discarded(id)),
             crate::runs::State::Failed { .. } => Ok(recorded),
             crate::runs::State::Working { .. }
@@ -1828,13 +1871,7 @@ impl Pipelines {
                 .await?;
             let failed = runs.into_iter().filter(|run| {
                 run.item_number() == Some(item.number())
-                    && matches!(
-                        run.state,
-                        crate::runs::State::Failed {
-                            discarded: false,
-                            ..
-                        }
-                    )
+                    && run.state.failed_not_discarded()
                     && run.closing(item.number(), item.openness()) == Closing::SinceStart
             });
             for run in failed {

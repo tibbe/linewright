@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, StageVisit, StartedBy, StartedItem, State,
+    AfterFailing, AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, StageVisit, StartedBy,
+    StartedItem, State,
 };
 use crate::cost::{RunCost, SessionCost};
 use crate::domain::{Number, Timestamp};
@@ -42,7 +43,7 @@ impl Record {
             self.outcome,
             self.ended_at,
             self.reason,
-            self.discarded,
+            AfterFailing::of_parts(self.discarded, None)?,
             None,
         )?;
         let item = match (self.item, self.item_at_start) {

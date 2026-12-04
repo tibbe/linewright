@@ -118,7 +118,14 @@ static MIGRATIONS: &[Migration] = &[
     removed_records::OF_UNRELEASED_BUILDS,
     Migration::Sql(OPERATOR_ENVS),
     Migration::Sql(WHOLE_RUNS),
+    Migration::Sql(RESUMES),
 ];
+
+/// Since when each failed run that a person resumed has waited to go on,
+/// until it does or is discarded: NULL for every other run, and for each
+/// run that an earlier release kept, as none of them is resuming.
+const RESUMES: &str = "ALTER TABLE runs ADD COLUMN resuming_since TEXT
+        CHECK (resuming_since IS NULL OR (outcome = 'failed' AND discarded = 0));";
 
 /// The operator's `session-env` and `session-pass-env` that each run
 /// started with, kept once for every run that started with the same, as

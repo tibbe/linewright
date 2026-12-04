@@ -7,7 +7,7 @@ use linewright_core::domain::Number;
 use linewright_core::environment::shown::{BuiltShown, EnvironmentShown};
 use linewright_core::holds::Memory;
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{Recorded, RunId, StageVisit, State};
+use linewright_core::runs::{AfterFailing, Recorded, RunId, StageVisit, State};
 use linewright_core::status::{FailedPolls, Polling};
 use linewright_core::status::{
     Serving, Status, StatusSources, TrialsInFlight, View, linewright, render, status, working_runs,
@@ -450,7 +450,7 @@ fn with_runs() -> (View, Vec<Recorded>) {
     let failed = State::Failed {
         at: at("2026-10-01T11:00:00Z"),
         reason: "it timed out after 30m".into(),
-        discarded: false,
+        then: AfterFailing::Kept,
     };
     let done = State::Done {
         at: at("2026-10-01T11:00:00Z"),

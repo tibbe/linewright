@@ -14,7 +14,7 @@ use linewright_core::cost::{Figures, Spend, TurnSpend, Usd};
 use linewright_core::database::Database;
 use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
-use linewright_core::runs::{Outcome, Output, RunId, Runs, StageVisit};
+use linewright_core::runs::{AfterFailing, Outcome, Output, RunId, Runs, StageVisit};
 use linewright_core::store::events::OVERLAP;
 use linewright_core::store::local::Write;
 use linewright_core::testing::*;
@@ -1537,6 +1537,169 @@ async fn a_resumed_run_waiting_for_its_place_stays_failed_and_closing_its_item_d
     assert_eq!(
         world.harness.turns().len(),
         3,
+        "the discarded run does not go on: {:?}",
+        world.harness.turns()
+    );
+}
+
+/// Has design time out on its first turn and finish on every later one,
+/// and implement finish.
+fn design_times_out_once(world: &World) {
+    let turns = Arc::new(AtomicUsize::new(0));
+    world.harness.on_stage("design", move |_| {
+        if turns.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(SessionError::TimedOut {
+                log_tail: String::new(),
+            });
+        }
+        Ok(json!({ "outcome": "designed", "outputs": [] }).into())
+    });
+    world.harness.on_stage("implement", |_| {
+        Ok(json!({ "outcome": "done", "outputs": [] }).into())
+    });
+}
+
+/// What follows the failure of run `n`, as the record keeps it.
+async fn after_failing(world: &World, n: u64) -> AfterFailing {
+    let state = runs_of(world)
+        .await
+        .get(run(n))
+        .await
+        .unwrap()
+        .unwrap()
+        .state;
+    let linewright_core::runs::State::Failed { then, .. } = state else {
+        panic!("run {n} is failed: {state:?}");
+    };
+    then
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_resumed_during_a_drain_stays_failed_and_goes_on_after_serve_restarts() {
+    let mut world = with_the_pipeline().await;
+    design_times_out_once(&world);
+    ask_for_work(&world);
+    world.poll().await;
+    world.factory.draining().cancel();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.cycle().await.unwrap();
+
+    world.factory.resume(run(1)).await.unwrap();
+    let resuming = after_failing(&world, 1).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.resume(run(1)).await.unwrap();
+
+    assert!(
+        matches!(resuming, AfterFailing::Resuming { .. }),
+        "the drain keeps it failed: {resuming:?}"
+    );
+    assert_eq!(
+        after_failing(&world, 1).await,
+        resuming,
+        "resuming it again changes nothing"
+    );
+    world.factory.stop().await;
+    world.restart(|_| {}).await;
+    assert_eq!(
+        after_failing(&world, 1).await,
+        resuming,
+        "a restart keeps the resume"
+    );
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(
+        recorded.outcome(),
+        Outcome::Done,
+        "{:?}",
+        recorded.state.reason()
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_run_resumed_while_max_runs_work_goes_on_once_one_stops_across_a_restart() {
+    let mut world = with_the_pipeline().await;
+    world.restart(|config| config.max_runs = 1).await;
+    design_times_out_once(&world);
+    ask_for_work(&world);
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let before_restart = world.harness.hold();
+    before_restart.writes("designing\n");
+    world
+        .store
+        .open_issue("alice", "Import it", "Too.", &["ready-for-agent"]);
+    world.factory.cycle().await.unwrap();
+    let design_records = world.work_dir.join("sessions/2/stage-design");
+    eventually(|| {
+        std::fs::read_dir(&design_records).is_ok_and(|records| {
+            records.flatten().any(|record| {
+                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
+                    .is_ok_and(|output| output.contains("designing"))
+            })
+        })
+    })
+    .await;
+
+    world.factory.resume(run(1)).await.unwrap();
+
+    assert!(
+        matches!(
+            after_failing(&world, 1).await,
+            AfterFailing::Resuming { .. }
+        ),
+        "run 2 works, so run 1 stays failed, resuming"
+    );
+    world.factory.stop().await;
+    drop(before_restart);
+    world.restart(|config| config.max_runs = 1).await;
+    let after_restart = world.harness.hold();
+    world.factory.cycle().await.unwrap();
+    assert!(
+        matches!(
+            after_failing(&world, 1).await,
+            AfterFailing::Resuming { .. }
+        ),
+        "after the restart run 2 works again, so run 1 stays failed, resuming"
+    );
+
+    drop(after_restart);
+    world.factory.settle().await;
+
+    let runs = runs_of(&world).await;
+    for n in [1, 2] {
+        let recorded = runs.get(run(n)).await.unwrap().unwrap();
+        assert_eq!(
+            recorded.outcome(),
+            Outcome::Done,
+            "run {n}: {:?}",
+            recorded.state.reason()
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_discarded_while_it_waits_for_its_place_never_goes_on() {
+    let mut world = with_the_pipeline().await;
+    design_times_out_once(&world);
+    ask_for_work(&world);
+    world.poll().await;
+    world.factory.draining().cancel();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.cycle().await.unwrap();
+    world.factory.resume(run(1)).await.unwrap();
+
+    world.factory.discard(run(1)).await.unwrap();
+
+    assert_eq!(after_failing(&world, 1).await, AfterFailing::Discarded);
+    world.factory.stop().await;
+    world.restart(|_| {}).await;
+    world.poll().await;
+    assert_eq!(after_failing(&world, 1).await, AfterFailing::Discarded);
+    assert_eq!(
+        world.harness.turns().len(),
+        1,
         "the discarded run does not go on: {:?}",
         world.harness.turns()
     );
