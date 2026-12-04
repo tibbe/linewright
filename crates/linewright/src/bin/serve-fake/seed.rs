@@ -24,7 +24,7 @@ use linewright_core::fake_claude::scenario::{Scenario, Step};
 use linewright_core::input::{self, Wanted};
 use linewright_core::name::Name;
 use linewright_core::results::Verdict;
-use linewright_core::runs::{Ending, OutcomeName, RunId, Runs};
+use linewright_core::runs::{Ending, FilesId, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
 use linewright_core::session_env::SessionEnv;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
@@ -418,8 +418,6 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
 ///
 /// When the store or the database cannot be written.
 pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
-    use linewright_core::store::Store;
     let runs = Runs::new(Database::open(work_dir).await?);
     let files = runs.keep_files(&seed_files()).await?;
     let held = runs.keep_files(&held_files()).await?;
@@ -434,32 +432,8 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
         let pull = store
             .merge_change(MAINTAINER, title, "", &[(path, "# Spec\n")])
             .await?;
-        let read = store
-            .item(pull)
-            .await?
-            .with_context(|| format!("the store holds no #{pull}"))?;
-        let openness = read.openness();
-        let Openness::Closed { at } = openness else {
-            anyhow::bail!("#{pull} is open once merged");
-        };
-        let id = runs
-            .begin(&Begin {
-                started_by: StartedBy {
-                    event: json!({"event": "pull_request_merged", "actor": MAINTAINER}),
-                    entry: NonZeroU32::MIN,
-                },
-                item: Some(StartedItem {
-                    number: pull,
-                    at_start: AtStart::of(openness),
-                }),
-                pull: None,
-                branch: None,
-                files: if failed { files } else { held },
-                operator_env: SessionEnv::default(),
-                at,
-            })
-            .await?;
-        runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
+        let (id, at) =
+            sketch_once_merged(store, &runs, pull, if failed { files } else { held }).await?;
         if failed {
             runs.fail(id, &"it timed out after 30m", at).await?;
         }
@@ -550,6 +524,116 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
         .await?;
     runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
     Ok(())
+}
+
+/// Opens an issue that a merged pull request closed, and a run on that pull
+/// request that started once it had merged: records in the database of
+/// `work_dir` a run on the issue, done at 08:20, that opened Linewright's
+/// pull request closing it, merges that, and records a run on it, working
+/// at `sketch` since the merge, which stays in flight as it started from
+/// [`held_files`]. The run is the pull request's alone: the issue stays in
+/// Done, and the pull request has a card and a lane of its own.
+///
+/// # Errors
+///
+/// When the store or the database cannot be written.
+pub async fn merged_closing_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
+    use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
+    let issue = store.open_issue(
+        MAINTAINER,
+        "Say in the spec which runs count for an issue",
+        "A run on a merged pull request moves the issues it closed.",
+        &[],
+    );
+    let branch = format!("linewright/{}", issue.0);
+    store
+        .commit(
+            LINEWRIGHT,
+            &branch,
+            &[("docs/runs.md", "# Runs\n")],
+            "Say which runs count for an issue",
+        )
+        .await?;
+    let pull = store.open_linewrights_pull(
+        &branch,
+        "Say which runs count for an issue",
+        &format!("Closes {issue}"),
+    );
+    let runs = Runs::new(Database::open(work_dir).await?);
+    let files = runs
+        .keep_files(&BTreeMap::from([(
+            ".linewright/pipeline.yaml".to_string(),
+            PIPELINE.to_string(),
+        )]))
+        .await?;
+    let held = runs.keep_files(&held_files()).await?;
+    let (start, end): (Timestamp, Timestamp) = (
+        "2026-03-02T08:00:00Z".parse()?,
+        "2026-03-02T08:20:00Z".parse()?,
+    );
+    let sketched = runs
+        .begin(&Begin {
+            started_by: StartedBy {
+                event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
+                entry: NonZeroU32::MIN,
+            },
+            item: Some(StartedItem {
+                number: issue,
+                at_start: AtStart::Open,
+            }),
+            pull: Some(pull),
+            branch: Some(branch.clone()),
+            files,
+            operator_env: SessionEnv::default(),
+            at: start,
+        })
+        .await?;
+    let visit = runs.at(sketched, "sketch", NonZeroU32::MIN, start).await?;
+    runs.stage_ended(sketched, visit, "sketch", &[], None, end)
+        .await?;
+    runs.done(sketched, end).await?;
+    store.merge_pull(pull).await?;
+    sketch_once_merged(store, &runs, pull, held).await?;
+    Ok(())
+}
+
+/// Records a run on the merged pull request #`pull` that its merge started,
+/// from `files`, at `sketch` since the merge: its id, and when it started.
+async fn sketch_once_merged(
+    store: &LocalStore,
+    runs: &Runs,
+    pull: Number,
+    files: FilesId,
+) -> Result<(RunId, Timestamp)> {
+    use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
+    use linewright_core::store::Store;
+    let read = store
+        .item(pull)
+        .await?
+        .with_context(|| format!("the store holds no #{pull}"))?;
+    let openness = read.openness();
+    let Openness::Closed { at } = openness else {
+        anyhow::bail!("#{pull} is open once merged");
+    };
+    let id = runs
+        .begin(&Begin {
+            started_by: StartedBy {
+                event: json!({"event": "pull_request_merged", "actor": MAINTAINER}),
+                entry: NonZeroU32::MIN,
+            },
+            item: Some(StartedItem {
+                number: pull,
+                at_start: AtStart::of(openness),
+            }),
+            pull: None,
+            branch: None,
+            files,
+            operator_env: SessionEnv::default(),
+            at,
+        })
+        .await?;
+    runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
+    Ok((id, at))
 }
 
 /// The issue whose runs the seed's benchmark holds tasks of: the one closed as
