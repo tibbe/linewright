@@ -21,6 +21,7 @@ mod clean_names;
 pub mod made;
 mod moves;
 mod numbered_runs;
+pub(crate) mod removal;
 
 /// The database's file, in the work directory.
 const DATABASE_FILE: &str = "linewright.db";
@@ -67,6 +68,16 @@ pub(crate) enum Migration {
         query: &'static str,
         change: WorkDirChange,
     },
+    /// A removal of records, run on the schema as the change has made it so
+    /// far, which gives what it removed. Its paths are removed, and what it
+    /// removed is logged, only once the change is committed, so no later
+    /// change of the work directory in the list may move what is at them or
+    /// put anything there.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no migration of the list removes records yet")
+    )]
+    Removes(fn(&mut sqlx::SqliteConnection) -> BoxFuture<'_, anyhow::Result<removal::Removal>>),
 }
 
 /// A change of the files of the work directory, given the work directory and
@@ -809,6 +820,20 @@ pub enum OpenError {
         "the database's schema (version {version}) was made by Linewright {release}, a newer release: to run this release, restore a backup of the work directory from before {release}"
     )]
     Newer { version: u32, release: String },
+    #[error(
+        "{} belongs to records that the database's schema change removed, and could not be removed: make it removable and start again",
+        path.display()
+    )]
+    Unremoved {
+        path: PathBuf,
+        #[source]
+        error: anyhow::Error,
+    },
+    #[error(
+        "another Linewright process has the database open, and the files of records that the database's schema change removed are still to be removed, as {} plans: stop the other Linewright processes and start again",
+        plan.display()
+    )]
+    RemovalPending { plan: PathBuf },
     #[error(transparent)]
     Failed(#[from] anyhow::Error),
 }
@@ -967,18 +992,51 @@ async fn settle(
     held: Held,
     migrations: &'static [Migration],
 ) -> Result<(), OpenError> {
+    let target = schema_version(migrations);
     match standing(pool, migrations).await? {
-        Standing::Current if held == Held::Shared => return Ok(()),
-        Standing::Current => {}
+        Standing::Current if held == Held::Shared => return none_pending(work_dir, target),
+        Standing::Current => carry_out_removals(work_dir, lock, target).await?,
         Standing::Behind(_) if held == Held::Shared && !lock.try_exclusive()? => {
             return Err(OpenError::OthersOpen);
         }
-        Standing::Behind(version) => migrate(pool, work_dir, lock, version, migrations).await?,
+        Standing::Behind(version) => {
+            carry_out_removals(work_dir, lock, version).await?;
+            migrate(pool, work_dir, lock, version, migrations).await?;
+            carry_out_removals(work_dir, lock, target).await?;
+        }
     }
     lock.shared().await?;
     match standing(pool, migrations).await? {
-        Standing::Current => Ok(()),
+        Standing::Current => none_pending(work_dir, target),
         Standing::Behind(_) => Err(OpenError::OthersOpen),
+    }
+}
+
+/// Carries out, off the runtime's threads, the removals in `work_dir` of
+/// the migrations up to `version`, which are committed, holding `lock` until
+/// they end. What they log goes where the caller's log goes, in its span.
+async fn carry_out_removals(work_dir: &Path, lock: &Lock, version: u32) -> Result<(), OpenError> {
+    let (work_dir, held) = (work_dir.to_path_buf(), lock.clone());
+    let (dispatch, span) = (
+        tracing::dispatcher::get_default(Clone::clone),
+        tracing::Span::current(),
+    );
+    tokio::task::spawn_blocking(move || {
+        let _held = held;
+        tracing::dispatcher::with_default(&dispatch, || {
+            span.in_scope(|| removal::carry_out(&work_dir, version))
+        })
+    })
+    .await
+    .context("waiting for the work directory")?
+}
+
+/// Refuses a database whose migrations up to `version` left a removal in
+/// `work_dir` that is not carried out.
+fn none_pending(work_dir: &Path, version: u32) -> Result<(), OpenError> {
+    match removal::first_pending(work_dir, version)? {
+        None => Ok(()),
+        Some(plan) => Err(OpenError::RemovalPending { plan }),
     }
 }
 
@@ -998,6 +1056,7 @@ async fn migrate(
     migrations: &'static [Migration],
 ) -> anyhow::Result<()> {
     moves::clear(work_dir, version);
+    removal::discard_rolled_back(work_dir, version)?;
     let mut conn = pool
         .acquire()
         .await
@@ -1081,6 +1140,15 @@ async fn migrate_on(
                 }
             }
             Migration::Rows(change) => change(&mut tx).await.with_context(changing)?,
+            Migration::Removes(step) => {
+                let removed = step(&mut tx).await.with_context(changing)?;
+                on_work_dir(work_dir, lock, move |work_dir| {
+                    removal::plan(work_dir, to, &removed)
+                })
+                .await
+                .context("planning the removal of the work directory's files")
+                .with_context(changing)?;
+            }
             Migration::WorkDirRows { query, change } => {
                 foreign_keys_met(&mut tx).await.with_context(changing)?;
                 let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(*query))
