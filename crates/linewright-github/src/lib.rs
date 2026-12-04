@@ -4,16 +4,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use base64::Engine;
 use futures_util::future::try_join_all;
 use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
 use linewright_core::store::{
-    API_VERSION, AnyItem, AttachError, Blob, HideReason, IssueChange, IssueDetails,
+    API_VERSION, AnyItem, AttachError, Blob, FailedBy, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
     OpenedIssue, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, Resource, Store, holds, hour_of, properties,
+    RecordedProperties, RequestFailed, Resource, Store, holds, hour_of, properties,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -70,12 +70,20 @@ pub struct GitHub {
     runs_listed: Arc<RunsListed>,
 }
 
+/// How long a request to the API waits for GitHub to connect, or to answer
+/// it whole, before GitHub has failed it. GitHub ends a request that takes
+/// it longer than 10 seconds
+/// (<https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#timeouts>),
+/// so the rest is for the network. An upload of an attachment, whose time
+/// grows with its size, waits only to connect.
+const NO_ANSWER: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The most requests in flight at once. GitHub takes at most 100 and asks
 /// clients to keep fewer
 /// (<https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits>).
 const IN_FLIGHT: usize = 16;
 
-/// How a store's requests are sent ([`waiting_out_rate_limits`]): at most
+/// How a store's requests are sent ([`answer_once`]): at most
 /// [`IN_FLIGHT`] at once, and none while a rate limit GitHub gave one of
 /// them is in force, since GitHub may ban an integration that keeps sending
 /// then
@@ -222,11 +230,36 @@ macro_rules! work_timeline {
     };
 }
 
+/// GitHub's failure of a request, or its refusal of it, as GitHub answered.
 #[derive(Debug)]
 struct ErrorResponse {
     request: String,
     status: StatusCode,
     body: String,
+    fault: Fault,
+    /// Whose fault it was, and what GitHub gave: the status and the body.
+    failed: RequestFailed,
+}
+
+/// Why GitHub did not do what a request asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    /// GitHub refused the request, and would refuse it again.
+    Refused,
+    /// GitHub limited the rate of requests, and every request is held back
+    /// until the limit is waited out ([`Sending`]).
+    RateLimited,
+    /// GitHub failed otherwise, as with a server error.
+    GitHub,
+}
+
+impl Fault {
+    fn by(self) -> FailedBy {
+        match self {
+            Fault::Refused => FailedBy::Request,
+            Fault::RateLimited | Fault::GitHub => FailedBy::GitHub,
+        }
+    }
 }
 
 impl ErrorResponse {
@@ -281,32 +314,54 @@ impl ErrorResponse {
 
 impl std::fmt::Display for ErrorResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}: {}", self.request, self.status, self.body)
+        write!(f, "{}", self.request)
     }
 }
 
-impl std::error::Error for ErrorResponse {}
+impl std::error::Error for ErrorResponse {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.failed)
+    }
+}
 
-/// One answer GitHub gave.
+/// One answer GitHub gave to `request`.
 struct Answer {
+    request: String,
     status: StatusCode,
     headers: reqwest::header::HeaderMap,
     body: String,
 }
 
 impl Answer {
-    /// GitHub's refusal of `request` this answer gives, or its failure to
-    /// carry it out.
-    fn refusal(self, request: String) -> ErrorResponse {
+    /// GitHub's refusal of the request, which this answer gives.
+    fn refusal(self) -> ErrorResponse {
+        self.failing(Fault::Refused)
+    }
+
+    /// GitHub's refusal of the request, which this answer gives, as an
+    /// error of `doing` what it says.
+    fn refusal_in(self, doing: String) -> anyhow::Error {
+        anyhow::Error::from(self.refusal()).context(doing)
+    }
+
+    /// The failure of the request this answer gives, by `fault`.
+    fn failing(self, fault: Fault) -> ErrorResponse {
+        let failed = RequestFailed {
+            by: fault.by(),
+            error: format!("{}: {}", self.status, self.body),
+        };
         ErrorResponse {
-            request,
+            request: self.request,
             status: self.status,
             body: self.body,
+            fault,
+            failed,
         }
     }
 
-    async fn read(response: reqwest::Response) -> Result<Answer> {
+    async fn read(request: &str, response: reqwest::Response) -> Result<Answer, reqwest::Error> {
         Ok(Answer {
+            request: request.to_string(),
             status: response.status(),
             headers: response.headers().clone(),
             body: response.text().await?,
@@ -314,51 +369,69 @@ impl Answer {
     }
 }
 
-/// The answer to `request`, which `send` makes as `sending` lets it, made
-/// again once each rate limit is waited out by `timer`, at most
-/// [`rate_limit::RETRIES`] times: a rate limit still in force after them
-/// fails it. A rate limit holds back every request of `sending` until it is
-/// waited out.
-async fn waiting_out_rate_limits<F, Fut>(
+/// `request` that got no answer, as `error` says: GitHub's failure, unless
+/// the request could not be built.
+fn unanswered(request: &str, error: &reqwest::Error) -> anyhow::Error {
+    let mut causes = vec![error.to_string()];
+    let mut cause = std::error::Error::source(error);
+    while let Some(next) = cause {
+        causes.push(next.to_string());
+        cause = next.source();
+    }
+    let failed = RequestFailed {
+        by: if error.is_builder() {
+            FailedBy::Request
+        } else {
+            FailedBy::GitHub
+        },
+        error: causes.join(": "),
+    };
+    anyhow::Error::new(failed).context(request.to_string())
+}
+
+/// The answer to `request`, which `send` sends once, as `sending` lets it:
+/// an error where GitHub fails it, and where GitHub limits the rate of
+/// requests, every request of `sending` is held back until the limit is
+/// waited out by `timer`. Any other answer, a refusal among them, is given
+/// as it is.
+async fn answer_once<F, Fut>(
     request: &str,
     sending: &Sending,
     timer: &dyn Timer,
-    mut send: F,
+    send: F,
 ) -> Result<Answer>
 where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<Answer>>,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<reqwest::Response, reqwest::Error>>,
 {
-    let mut retries = 0;
-    loop {
-        sending.limits_waited_out(timer).await;
-        let answer = {
-            let _in_flight = sending.in_flight.acquire().await?;
-            send().await?
-        };
-        let wait = rate_limit::wait(
-            answer.status,
-            &answer.headers,
-            &answer.body,
-            retries,
-            SystemTime::now(),
-        );
-        match wait {
-            None => return Ok(answer),
-            Some(wait) if retries < rate_limit::RETRIES => {
-                tracing::warn!(request, wait = %humantime::format_duration(wait), "rate limited");
-                sending.limit_for(timer, wait);
-                retries += 1;
-            }
-            Some(_) => {
-                return Err(answer.refusal(request.to_string()).into());
-            }
+    sending.limits_waited_out(timer).await;
+    let answer = {
+        let _in_flight = sending.in_flight.acquire().await?;
+        match send().await {
+            Ok(response) => Answer::read(request, response).await,
+            Err(error) => Err(error),
         }
+    };
+    let answer = answer.map_err(|error| unanswered(request, &error))?;
+    let limit = rate_limit::wait(
+        answer.status,
+        &answer.headers,
+        &answer.body,
+        SystemTime::now(),
+    );
+    if let Some(wait) = limit {
+        tracing::warn!(request, wait = %humantime::format_duration(wait), "rate limited");
+        sending.limit_for(timer, wait);
+        return Err(answer.failing(Fault::RateLimited).into());
     }
+    if answer.status.is_server_error() {
+        return Err(answer.failing(Fault::GitHub).into());
+    }
+    Ok(answer)
 }
 
-/// How long a failed request waits before it is made again: GitHub asks for
-/// at least a second between writes
+/// How long a request that GitHub failed other than by a rate limit waits
+/// before it is made again: GitHub asks for at least a second between writes
 /// (<https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#pause-between-mutative-requests>).
 const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -366,25 +439,28 @@ const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// for the difference between this host's clock and GitHub's.
 const CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
 
-/// Whether a retry could end `error` differently (runs.md, Ending,
-/// **Retries**): GitHub gave no answer, as when the connection closed before
-/// it, or answered with a server error. A refusal (4xx) would be given again.
-fn retryable(error: &anyhow::Error) -> bool {
+/// Whether GitHub failed the request of `error`, so that a retry could end
+/// it differently.
+fn githubs_failure(error: &anyhow::Error) -> bool {
+    RequestFailed::in_chain(error).is_some_and(|failed| failed.by == FailedBy::GitHub)
+}
+
+/// Whether GitHub limited the rate of the request of `error`.
+fn rate_limited(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(|e| !e.is_builder())
-            || cause
-                .downcast_ref::<ErrorResponse>()
-                .is_some_and(|r| r.status.is_server_error())
+            .downcast_ref::<ErrorResponse>()
+            .is_some_and(|r| r.fault == Fault::RateLimited)
     })
 }
 
-/// What `attempt`, the requests of `request`, gives, attempted once more
-/// [`RETRY_WAIT`] by `timer` after it fails as a retry could end differently
-/// ([`retryable`]). GitHub may have made what a write asked for though its
-/// answer was lost, so before the second attempt `look` looks for it, and
-/// what it finds stands in for that attempt.
+/// What `attempt`, one request of `request`, gives, attempted once more
+/// where GitHub failed it ([`githubs_failure`]): after a rate limit, once
+/// the limit is waited out, however long that is; after any other failure,
+/// [`RETRY_WAIT`] by `timer` later. GitHub may have made what a write asked
+/// for though its answer was lost, so before the second attempt `look`
+/// looks for it, and what it finds stands in for that attempt. A refusal is
+/// not attempted again.
 async fn retried_once<T, A, AFut, L, LFut>(
     request: &str,
     timer: &dyn Timer,
@@ -398,11 +474,13 @@ where
     LFut: Future<Output = Result<Option<T>>>,
 {
     let first = match attempt().await {
-        Err(e) if retryable(&e) => e,
+        Err(e) if githubs_failure(&e) => e,
         done => return done,
     };
     tracing::warn!(request, error = format!("{first:#}"), "retrying");
-    timer.sleep(RETRY_WAIT).await;
+    if !rate_limited(&first) {
+        timer.sleep(RETRY_WAIT).await;
+    }
     let found = look().await.with_context(|| {
         format!("{request} failed ({first:#}), and looking for what it made failed")
     })?;
@@ -429,8 +507,8 @@ async fn finds_nothing<T>() -> Result<Option<T>> {
     Ok(None)
 }
 
-/// The URL of the attachment GitHub gave `answer` to `request`, an upload
-/// that is not rate limited. GitHub answers a token that cannot write to the
+/// The URL of the attachment GitHub gave `answer` to `request`, an upload.
+/// GitHub answers a token that cannot write to the
 /// repository with 404, as gh says (`uploadPermissions` in
 /// `internal/attachments` of <https://github.com/cli/cli>).
 fn attached(request: &str, answer: Answer) -> Result<String, AttachError> {
@@ -443,11 +521,7 @@ fn attached(request: &str, answer: Answer) -> Result<String, AttachError> {
             serde_json::from_str(&answer.body).with_context(|| format!("decoding {request}"))?;
         return Ok(uploaded.url);
     }
-    let refusal = ErrorResponse {
-        request: request.to_string(),
-        status: answer.status,
-        body: answer.body,
-    };
+    let refusal = answer.refusal();
     match refusal.status {
         StatusCode::UNPROCESSABLE_ENTITY => Err(AttachError::RefusedFile {
             reason: refusal.reasons(),
@@ -827,9 +901,14 @@ fn linked_already(listed: &[ListedIssueId], id: u64) -> bool {
     listed.iter().any(|issue| issue.id == id)
 }
 
+/// GitHub's refusal of a GraphQL request that it answered with `errors`.
+fn graphql_refused(errors: Vec<Value>) -> anyhow::Error {
+    RequestFailed::refused(format!("GraphQL errors: {}", Value::Array(errors))).into()
+}
+
 fn gql_data<T>(response: GqlResponse<T>) -> Result<T> {
     if !response.errors.is_empty() {
-        bail!("GraphQL errors: {}", Value::Array(response.errors));
+        return Err(graphql_refused(response.errors));
     }
     response.data.context("GraphQL returned no data")
 }
@@ -890,6 +969,7 @@ impl GitHub {
     pub async fn connect(repo: &Repo, token: String) -> Result<GitHub> {
         let http = client_builder_trusting_the_host_store_alone()
             .user_agent("linewright")
+            .connect_timeout(NO_ANSWER)
             .build()?;
         let mut github = GitHub {
             http,
@@ -913,15 +993,15 @@ impl GitHub {
     }
 
     /// GitHub's answer to a REST request of `method` to `path` under the
-    /// repository, such as `/issues`, sending `body`, if any: made once, with each rate limit
-    /// waited out.
+    /// repository, such as `/issues`, sending `body`, if any, sent again
+    /// once where GitHub fails it, as a request that makes nothing is.
     pub async fn repo_request(
         &self,
         method: Method,
         path: &str,
         body: Option<Value>,
     ) -> Result<Value> {
-        self.rest_once(method, &self.repo_path(path), body).await
+        self.rest(method, &self.repo_path(path), body).await
     }
 
     pub fn full_name(&self) -> String {
@@ -978,6 +1058,7 @@ impl GitHub {
         let request = self
             .http
             .request(method, &url)
+            .timeout(NO_ANSWER)
             .bearer_auth(&self.token)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", version);
@@ -987,34 +1068,17 @@ impl GitHub {
         }
     }
 
-    async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> Result<reqwest::Response> {
-        self.request(method.clone(), path, body.as_ref())
-            .send()
-            .await
-            .with_context(|| format!("{method} {path}"))
-    }
-
-    /// The answer to `request`, which `build` builds, with each rate limit
-    /// waited out.
+    /// The answer to `request`, which `build` builds, sent once
+    /// ([`answer_once`]).
     async fn answer_to(
         &self,
         request: &str,
-        build: impl Fn() -> reqwest::RequestBuilder,
+        build: impl FnOnce() -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
-        waiting_out_rate_limits(request, &self.sending, &*self.timer, || async {
-            let response = build().send().await.with_context(|| request.to_string())?;
-            Answer::read(response).await
-        })
-        .await
+        answer_once(request, &self.sending, &*self.timer, || build().send()).await
     }
 
-    /// The answer to the request, of the API's `version`, with each rate
-    /// limit waited out.
+    /// The answer to the request, of the API's `version`, sent once.
     async fn answer_of(
         &self,
         method: &Method,
@@ -1029,9 +1093,8 @@ impl GitHub {
     }
 
     /// The answer to `request`, which `build` builds and which makes
-    /// nothing, made again once when a retry could end it differently
-    /// ([`retried_once`]): when GitHub gives none or a server error, which
-    /// fails it.
+    /// nothing, sent again once where GitHub fails it ([`retried_once`]).
+    /// A refusal is given as GitHub answered it.
     async fn answer_retried_to(
         &self,
         request: &str,
@@ -1040,13 +1103,7 @@ impl GitHub {
         retried_once(
             request,
             &*self.timer,
-            || async {
-                let answer = self.answer_to(request, &build).await?;
-                if answer.status.is_server_error() {
-                    return Err(answer.refusal(request.to_string()).into());
-                }
-                Ok(answer)
-            },
+            || self.answer_to(request, &build),
             finds_nothing,
         )
         .await
@@ -1066,7 +1123,7 @@ impl GitHub {
         .await
     }
 
-    /// The request, made again once when a retry could end it differently
+    /// The request, made again once where GitHub fails it
     /// ([`retried_once`]); not for a request that makes something.
     async fn rest<T: DeserializeOwned>(
         &self,
@@ -1084,7 +1141,7 @@ impl GitHub {
         let request = format!("GET {path}");
         let answer = self.answer_retried(Method::GET, path, None).await?;
         if !answer.status.is_success() {
-            return Err(answer.refusal(request).into());
+            return Err(answer.refusal().into());
         }
         let next = header(&answer.headers, "link").and_then(|link| next_link(&link));
         let page =
@@ -1125,12 +1182,11 @@ impl GitHub {
         body: Option<Value>,
         version: &str,
     ) -> Result<T> {
-        let request = format!("{method} {path}");
         let answer = self
             .answer_of(&method, path, body.as_ref(), version)
             .await?;
         if !answer.status.is_success() {
-            return Err(answer.refusal(request).into());
+            return Err(answer.refusal().into());
         }
         let text = if answer.body.is_empty() {
             "null"
@@ -1183,7 +1239,7 @@ impl GitHub {
             return Ok(None);
         }
         if !answer.status.is_success() {
-            return Err(answer.refusal(request).into());
+            return Err(answer.refusal().into());
         }
         let found =
             serde_json::from_str(&answer.body).with_context(|| format!("decoding {request}"))?;
@@ -1249,7 +1305,7 @@ impl GitHub {
                 return Ok(vec![]);
             }
             if !answer.status.is_success() {
-                return Err(answer.refusal(format!("GET {path}")).into());
+                return Err(answer.refusal().into());
             }
             serde_json::from_str(&answer.body).with_context(|| format!("decoding GET {path}"))
         })
@@ -1273,13 +1329,13 @@ impl GitHub {
     }
 
     /// The data GitHub's GraphQL API answers `query` with, given
-    /// `variables`, asked again once when a retry could end it differently;
-    /// not for a mutation that makes something.
+    /// `variables`, asked again once where GitHub fails it; not for a
+    /// mutation that makes something.
     pub async fn graphql<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Result<T> {
         gql_data(self.graphql_response(query, variables).await?)
     }
 
-    /// The answer to a mutation that makes something, made once.
+    /// The answer to a mutation that makes something, sent once.
     async fn graphql_once<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Result<T> {
         gql_data(
             self.rest_once(
@@ -1304,7 +1360,7 @@ impl GitHub {
             return Ok(None);
         }
         if !response.errors.is_empty() {
-            bail!("GraphQL errors: {}", Value::Array(response.errors));
+            return Err(graphql_refused(response.errors));
         }
         let data = response.data.context("GraphQL returned no data")?;
         Ok(Some(serde_json::from_value(data)?))
@@ -1360,8 +1416,9 @@ impl GitHub {
         Ok(issue.id)
     }
 
-    /// What a `POST` of `body` to `path` makes, made at most once: when its
-    /// answer is lost, `look` finds what it made ([`retried_once`]).
+    /// What a `POST` of `body` to `path` makes, made at most once: where
+    /// GitHub fails it, `look` finds what it may have made before it is sent
+    /// again ([`retried_once`]).
     async fn make<T, L, LFut>(&self, path: &str, body: Value, look: L) -> Result<T>
     where
         T: DeserializeOwned,
@@ -1434,9 +1491,7 @@ impl GitHub {
         }
         self.repository_id
             .get_or_try_init(|| async {
-                let repo: Id = self
-                    .rest_once(Method::GET, &self.repo_path(""), None)
-                    .await?;
+                let repo: Id = self.rest(Method::GET, &self.repo_path(""), None).await?;
                 Ok(repo.id)
             })
             .await
@@ -1794,7 +1849,7 @@ impl GitHub {
                 next: header(&answer.headers, "link").and_then(|link| next_link(&link)),
                 body: answer.body,
             },
-            _ => return Err(answer.refusal(request).into()),
+            _ => return Err(answer.refusal().into()),
         };
         self.runs_listed.keep(url, page.clone());
         Ok(page)
@@ -1859,18 +1914,18 @@ impl GitHub {
     }
 
     async fn failed_step_output(&self, job: u64) -> Option<String> {
-        let response = self
-            .send(
+        let answer = self
+            .answer_retried(
                 Method::GET,
                 &self.repo_path(&format!("/actions/jobs/{job}/logs")),
                 None,
             )
             .await
             .ok()?;
-        if !response.status().is_success() {
+        if !answer.status.is_success() {
             return None;
         }
-        Some(job_log::failed_step_output(&response.text().await.ok()?))
+        Some(job_log::failed_step_output(&answer.body))
     }
 }
 
@@ -2372,18 +2427,21 @@ fn files_listed(tree: GitTree) -> Result<Vec<String>> {
 /// A branch GitHub does not have is deleted already; GitHub answers 422 for
 /// it, as it does for a branch it refuses to delete
 /// (<https://docs.github.com/en/rest/git/refs#delete-a-reference>).
-fn branch_deleted(branch: &str, status: StatusCode, body: &str) -> Result<()> {
+fn branch_deleted(branch: &str, answer: Answer) -> Result<()> {
     #[derive(Deserialize)]
     struct Error {
         message: String,
     }
     let missing = || {
-        serde_json::from_str::<Error>(body).is_ok_and(|e| e.message == "Reference does not exist")
+        serde_json::from_str::<Error>(&answer.body)
+            .is_ok_and(|e| e.message == "Reference does not exist")
     };
-    if status.is_success() || (status == StatusCode::UNPROCESSABLE_ENTITY && missing()) {
+    if answer.status.is_success()
+        || (answer.status == StatusCode::UNPROCESSABLE_ENTITY && missing())
+    {
         Ok(())
     } else {
-        bail!("deleting branch {branch}: {status}: {body}")
+        Err(answer.refusal_in(format!("deleting branch {branch}")))
     }
 }
 
@@ -2876,7 +2934,7 @@ fn found_of_numbered<T>(
     response: GqlResponse<RepoData<BTreeMap<String, Option<T>>>>,
 ) -> Result<Vec<T>> {
     if !response.errors.iter().all(|e| e["type"] == "NOT_FOUND") {
-        bail!("GraphQL errors: {}", Value::Array(response.errors));
+        return Err(graphql_refused(response.errors));
     }
     let items = response.data.context("GraphQL returned no data")?;
     Ok(items.repository.into_values().flatten().collect())
@@ -3570,20 +3628,22 @@ impl Store for GitHub {
             Ok(()) => Ok(()),
             Err(e) => match e.downcast_ref::<ErrorResponse>() {
                 Some(response)
-                    if [
-                        StatusCode::UNAUTHORIZED,
-                        StatusCode::FORBIDDEN,
-                        StatusCode::NOT_FOUND,
-                    ]
-                    .contains(&response.status) =>
+                    if response.fault == Fault::Refused
+                        && [
+                            StatusCode::UNAUTHORIZED,
+                            StatusCode::FORBIDDEN,
+                            StatusCode::NOT_FOUND,
+                        ]
+                        .contains(&response.status) =>
                 {
-                    bail!(
+                    Err(RequestFailed::refused(format!(
                         "the token cannot read {}/{}: it needs read access to the repository \
                          ({})",
                         self.owner,
                         self.name,
                         response.message()
-                    )
+                    ))
+                    .into())
                 }
                 _ => Err(e),
             },
@@ -3631,13 +3691,12 @@ impl Store for GitHub {
     }
 
     async fn label_exists(&self, name: &str) -> Result<bool> {
-        let response = self
-            .send(Method::GET, &self.repo_path(&label_path(name)), None)
-            .await?;
-        match response.status() {
+        let path = self.repo_path(&label_path(name));
+        let answer = self.answer_retried(Method::GET, &path, None).await?;
+        match answer.status {
             s if s.is_success() => Ok(true),
             StatusCode::NOT_FOUND => Ok(false),
-            s => bail!("looking up label {name}: {s}: {}", response.text().await?),
+            _ => Err(answer.refusal_in(format!("looking up label {name}"))),
         }
     }
 
@@ -4004,11 +4063,10 @@ impl Store for GitHub {
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        let text = answer.body;
         if !status.is_success() {
-            bail!("reading {path} on {branch}: {status}: {text}");
+            return Err(answer.refusal_in(format!("reading {path} on {branch}")));
         }
-        let contents: Contents = serde_json::from_str(&text)
+        let contents: Contents = serde_json::from_str(&answer.body)
             .with_context(|| format!("reading {path} on {branch}: not a file"))?;
         if contents.encoding != "base64" {
             bail!(
@@ -4045,11 +4103,10 @@ impl Store for GitHub {
         if status == StatusCode::NOT_FOUND || status == StatusCode::UNPROCESSABLE_ENTITY {
             return Ok(vec![]);
         }
-        let text = answer.body;
         if !status.is_success() {
-            bail!("listing {dir} on {branch}: {status}: {text}");
+            return Err(answer.refusal_in(format!("listing {dir} on {branch}")));
         }
-        let tree = serde_json::from_str(&text)
+        let tree = serde_json::from_str(&answer.body)
             .with_context(|| format!("listing {dir} on {branch}: not a tree"))?;
         files_listed(tree).with_context(|| format!("listing {dir} on {branch}"))
     }
@@ -4105,10 +4162,16 @@ impl Store for GitHub {
             .await
             .with_context(|| format!("reading {}", file.display()))?;
         let request = format!("POST {ATTACHMENTS}");
-        let answer = waiting_out_rate_limits(&request, &self.sending, &*self.timer, || async {
-            let upload = self.attach_request(repository_id, name, content_type, bytes.clone());
-            Answer::read(upload.send().await.with_context(|| request.clone())?).await
-        })
+        let answer = retried_once(
+            &request,
+            &*self.timer,
+            || {
+                self.answer_to(&request, || {
+                    self.attach_request(repository_id, name, content_type, bytes.clone())
+                })
+            },
+            finds_nothing,
+        )
         .await?;
         attached(&request, answer)
     }
@@ -4139,11 +4202,9 @@ impl Store for GitHub {
     }
 
     async fn delete_branch(&self, branch: &str) -> Result<()> {
-        let path = format!("/git/refs/heads/{}", percent_encode(branch));
-        let answer = self
-            .answer_retried(Method::DELETE, &self.repo_path(&path), None)
-            .await?;
-        branch_deleted(branch, answer.status, &answer.body)
+        let path = self.repo_path(&format!("/git/refs/heads/{}", percent_encode(branch)));
+        let answer = self.answer_retried(Method::DELETE, &path, None).await?;
+        branch_deleted(branch, answer)
     }
 
     async fn add_label(&self, number: Number, label: &str) -> Result<()> {
@@ -4156,20 +4217,15 @@ impl Store for GitHub {
     }
 
     async fn remove_label(&self, number: Number, label: &str) -> Result<()> {
-        let answer = self
-            .answer_retried(
-                Method::DELETE,
-                &self.repo_path(&format!(
-                    "/issues/{}/labels/{}",
-                    number.0,
-                    percent_encode(label)
-                )),
-                None,
-            )
-            .await?;
+        let path = self.repo_path(&format!(
+            "/issues/{}/labels/{}",
+            number.0,
+            percent_encode(label)
+        ));
+        let answer = self.answer_retried(Method::DELETE, &path, None).await?;
         match answer.status {
             s if s.is_success() || s == StatusCode::NOT_FOUND => Ok(()),
-            s => bail!("removing {label} from {number}: {s}: {}", answer.body),
+            _ => Err(answer.refusal_in(format!("removing {label} from {number}"))),
         }
     }
 
@@ -4652,10 +4708,11 @@ impl Store for GitHub {
         reviewers: &[Login],
         teams: &[String],
     ) -> Result<()> {
+        let path = self.repo_path(&format!("/pulls/{}/requested_reviewers", pr.0));
         let answer = self
             .answer_retried(
                 Method::POST,
-                &self.repo_path(&format!("/pulls/{}/requested_reviewers", pr.0)),
+                &path,
                 Some(json!({"reviewers": reviewers, "team_reviewers": teams})),
             )
             .await?;
@@ -4666,11 +4723,7 @@ impl Store for GitHub {
             return Ok(());
         }
         if !answer.status.is_success() {
-            bail!(
-                "requesting review on {pr}: {}: {}",
-                answer.status,
-                answer.body
-            );
+            return Err(answer.refusal_in(format!("requesting review on {pr}")));
         }
         Ok(())
     }
@@ -4714,17 +4767,46 @@ impl Store for GitHub {
     }
 
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()> {
-        self.rest_once::<Value>(
-            Method::PUT,
-            &self.repo_path(&format!("/pulls/{}/merge", pr.0)),
-            Some(json!({"sha": head, "merge_method": method})),
+        #[derive(Deserialize)]
+        struct Merged {
+            merged: bool,
+        }
+        let path = self.repo_path(&format!("/pulls/{}/merge", pr.0));
+        retried_once(
+            &format!("PUT {path}"),
+            &*self.timer,
+            || async {
+                let merged = self
+                    .rest_once::<IgnoredAny>(
+                        Method::PUT,
+                        &path,
+                        Some(json!({"sha": head, "merge_method": method})),
+                    )
+                    .await;
+                merged.map_err(|e| match e.downcast_ref::<ErrorResponse>() {
+                    Some(refused) if refused.fault == Fault::Refused => {
+                        RequestFailed::refused(refused.message()).into()
+                    }
+                    _ => e,
+                })
+            },
+            // <https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request>
+            || async {
+                let pull = self.found(&format!("pulls/{}", pr.0)).await?;
+                let merged = pull
+                    .map(serde_json::from_value::<Merged>)
+                    .transpose()
+                    .with_context(|| {
+                        format!(
+                            "decoding GET {}",
+                            self.repo_path(&format!("/pulls/{}", pr.0))
+                        )
+                    })?;
+                Ok(merged.is_some_and(|read| read.merged).then_some(IgnoredAny))
+            },
         )
         .await
-        .map(|_| ())
-        .map_err(|e| match e.downcast::<ErrorResponse>() {
-            Ok(refused) => anyhow!(refused.message()),
-            Err(e) => e,
-        })
+        .map(|IgnoredAny| ())
     }
 
     async fn reply_in_thread(&self, _pr: Number, thread: &str, body: &str) -> Result<()> {
@@ -4771,13 +4853,23 @@ impl Store for GitHub {
             UpdateMethod::Rebase => "REBASE",
             UpdateMethod::Merge => "MERGE",
         };
-        self.graphql_once::<Value>(
-            "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
-              updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method}) {
-                clientMutationId
-              }
-            }",
-            json!({"id": pull.id, "head": pull.head_ref_oid, "method": method}),
+        retried_once(
+            "POST /graphql updatePullRequestBranch",
+            &*self.timer,
+            || {
+                self.graphql_once::<Value>(
+                    "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
+                      updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method}) {
+                        clientMutationId
+                      }
+                    }",
+                    json!({"id": pull.id, "head": pull.head_ref_oid, "method": method}),
+                )
+            },
+            || async {
+                let head = self.pull_branches(pr).await?.head_ref_oid;
+                Ok((head != pull.head_ref_oid).then_some(Value::Null))
+            },
         )
         .await?;
         let head = head_once_moved_from(pr, &pull.head_ref_oid, &*self.timer, || async {
@@ -6238,6 +6330,7 @@ mod tests {
             map.insert(*name, value.parse().unwrap());
         }
         Answer {
+            request: UPLOAD.into(),
             status: StatusCode::from_u16(status).unwrap(),
             headers: map,
             body: body.to_string(),
@@ -6332,34 +6425,13 @@ mod tests {
         assert_eq!(reason, "Resource not accessible by personal access token");
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
-    async fn a_rate_limited_upload_is_sent_again_once_the_limit_is_waited_out() {
-        let start = tokio::time::Instant::now();
-
-        let mut answers = vec![
-            answer(
-                429,
-                &[("retry-after", "120")],
-                include_str!("fixtures/attachment-rate-limited.json"),
-            ),
-            answer(201, &[], include_str!("fixtures/attachment-uploaded.json")),
-        ]
-        .into_iter();
-        let mut sent = 0;
-
-        let answered = waiting_out_rate_limits(UPLOAD, &Sending::default(), &timer::Tokio, || {
-            sent += 1;
-            std::future::ready(Ok(answers.next().expect("an answer left")))
-        })
-        .await
-        .unwrap();
-
-        assert_eq!(
-            attached(UPLOAD, answered).unwrap(),
-            "https://github.com/user-attachments/assets/be9b3920"
-        );
-        assert_eq!(sent, 2);
-        assert!(start.elapsed() >= std::time::Duration::from_secs(120));
+    /// GitHub's `answer` as reqwest gives it.
+    fn response(answer: Answer) -> reqwest::Response {
+        let mut response = axum::http::Response::builder().status(answer.status);
+        for (name, value) in &answer.headers {
+            response = response.header(name, value);
+        }
+        reqwest::Response::from(response.body(answer.body).unwrap())
     }
 
     /// A rate limit GitHub gives one request holds back the requests sent
@@ -6369,35 +6441,37 @@ mod tests {
     async fn a_rate_limit_holds_back_the_requests_sent_after_it_until_it_is_waited_out() {
         let start = tokio::time::Instant::now();
         let sending = Sending::default();
-        let mut answers = vec![
-            answer(
+        let limited = answer_once(UPLOAD, &sending, &timer::Tokio, || {
+            std::future::ready(Ok(response(answer(
                 429,
                 &[("retry-after", "120")],
                 include_str!("fixtures/attachment-rate-limited.json"),
-            ),
-            answer(201, &[], include_str!("fixtures/attachment-uploaded.json")),
-        ]
-        .into_iter();
-        let limited = waiting_out_rate_limits(UPLOAD, &sending, &timer::Tokio, || {
-            std::future::ready(Ok(answers.next().expect("an answer left")))
+            ))))
         });
         let mut sent_at = None;
         let after = async {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            waiting_out_rate_limits(UPLOAD, &sending, &timer::Tokio, || {
+            answer_once(UPLOAD, &sending, &timer::Tokio, || {
                 sent_at = Some(start.elapsed());
-                std::future::ready(Ok(answer(
+                std::future::ready(Ok(response(answer(
                     201,
                     &[],
                     include_str!("fixtures/attachment-uploaded.json"),
-                )))
+                ))))
             })
             .await
         };
 
         let (limited, after) = tokio::join!(limited, after);
 
-        limited.unwrap();
+        let Err(limited) = limited else {
+            panic!("the rate limited request was answered");
+        };
+        assert_eq!(
+            RequestFailed::in_chain(&limited).map(|failed| failed.by),
+            Some(FailedBy::GitHub),
+            "{limited:#}"
+        );
         after.unwrap();
         let sent_at = sent_at.unwrap();
         assert!(
@@ -6405,6 +6479,7 @@ mod tests {
             "{sent_at:?}"
         );
     }
+
     /// [`Store::completed_attempts`] against a fake GitHub serving recorded
     /// workflow runs, as [`attempts_read`] checks it on each store.
     mod workflow_runs {
@@ -6791,12 +6866,15 @@ mod retry_tests {
         }
     }
 
-    fn answered(status: u16) -> anyhow::Error {
-        ErrorResponse {
+    /// GitHub's answer of `status` to [`CREATE`], as the error of `fault`.
+    fn answered(status: u16, fault: Fault) -> anyhow::Error {
+        Answer {
             request: CREATE.into(),
             status: StatusCode::from_u16(status).unwrap(),
+            headers: reqwest::header::HeaderMap::new(),
             body: String::new(),
         }
+        .failing(fault)
         .into()
     }
 
@@ -6841,7 +6919,7 @@ mod retry_tests {
 
     #[test_log::test(tokio::test(start_paused = true))]
     async fn a_server_error_is_retried_once() {
-        let mut tries = vec![Err(answered(502)), Ok(Number(934))].into_iter();
+        let mut tries = vec![Err(answered(502, Fault::GitHub)), Ok(Number(934))].into_iter();
 
         let made = retried_once(
             CREATE,
@@ -6856,7 +6934,7 @@ mod retry_tests {
 
     #[test_log::test(tokio::test(start_paused = true))]
     async fn a_refusal_is_not_retried() {
-        let mut tries = vec![Err(answered(422))].into_iter();
+        let mut tries = vec![Err(answered(422, Fault::Refused))].into_iter();
         let looked = Cell::new(false);
 
         let made: Result<Number> = retried_once(
@@ -6880,7 +6958,8 @@ mod retry_tests {
 
     #[test_log::test(tokio::test(start_paused = true))]
     async fn a_second_failure_fails_saying_both() {
-        let mut tries = vec![Err(lost_answer().await), Err(answered(503))].into_iter();
+        let mut tries =
+            vec![Err(lost_answer().await), Err(answered(503, Fault::GitHub))].into_iter();
 
         let made: Result<Number> = retried_once(
             CREATE,
@@ -6910,7 +6989,7 @@ mod retry_tests {
             CREATE,
             &timer::Tokio,
             || std::future::ready(tries.next().expect("a try left")),
-            || async { Err(answered(500)) },
+            || async { Err(answered(500, Fault::GitHub)) },
         )
         .await;
 
@@ -7975,5 +8054,439 @@ mod recording_tests {
                 git::CommitId::from("907d6f89ea31d416ede8b5230526b6d9b02c3901")
             )])
         );
+    }
+}
+
+#[cfg(test)]
+mod failing_tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use linewright_core::store::{FailedBy, RequestFailed};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::Instant;
+
+    use super::*;
+
+    /// How far the store's timer sleeps before it fails the test.
+    const HORIZON: Duration = Duration::from_hours(2);
+
+    /// How long the store's client waits for an answer in these tests.
+    const NO_ANSWER_HERE: Duration = Duration::from_millis(300);
+
+    /// What the fake GitHub does with a request.
+    #[derive(Clone)]
+    enum Scripted {
+        /// Answers with the status, the headers and the body.
+        Answer(u16, Vec<(&'static str, String)>, String),
+        /// Closes the connection without answering.
+        Close,
+        /// Holds the connection open without answering.
+        Hang,
+    }
+
+    fn answer(status: u16, headers: &[(&'static str, &str)], body: &str) -> Scripted {
+        Scripted::Answer(
+            status,
+            headers
+                .iter()
+                .map(|(name, value)| (*name, value.to_string()))
+                .collect(),
+            body.to_string(),
+        )
+    }
+
+    const VIEWER: &str = r#"{"data":{"viewer":{"login":"tibbe-bot"}}}"#;
+
+    const REPOSITORY: &str = linewright_core::store::fixtures::REST_REPOSITORY;
+
+    /// GitHub's documented answer to a merge
+    /// (<https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request>).
+    const MERGED: &str = r#"{"sha":"6dcb09b5b57875f334f61aebed695e2e4193db5e","merged":true,"message":"Pull Request successfully merged"}"#;
+
+    const BEFORE_MERGE: &str = "31859654f564891332c6299a483b8e11c0be1484";
+
+    /// GitHub's message for a secondary rate limit
+    /// (<https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits>).
+    const SECONDARY_LIMIT: &str = r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.","documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}"#;
+
+    /// GitHub's answer to a GraphQL query over the rate limit
+    /// (<https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#exceeding-the-rate-limit>).
+    const GRAPHQL_LIMITED: &str = r#"{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}"#;
+
+    /// GitHub's message for a token that lacks a permission
+    /// (<https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#resource-not-accessible>).
+    const NOT_ACCESSIBLE: &str = r#"{"message":"Resource not accessible by personal access token","documentation_url":"https://docs.github.com/rest/issues/labels#add-labels-to-an-issue","status":"403"}"#;
+
+    /// A GitHub store on tibbe/linewright, served by a fake GitHub that
+    /// does with each request the next of `script`, and the time by the
+    /// store's timer at which each request came. The store waits by the
+    /// [`timer::Skipping`] it gives too.
+    async fn scripted(
+        script: Vec<Scripted>,
+    ) -> (GitHub, Arc<Mutex<Vec<Instant>>>, Arc<timer::Skipping>) {
+        let timer = Arc::new(timer::Skipping::new(HORIZON));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("serving GitHub: {e}"));
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let sent = Arc::new(Mutex::new(vec![]));
+        tokio::spawn({
+            let sent = sent.clone();
+            let timer = timer.clone();
+            async move {
+                let mut script = script.into_iter();
+                loop {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    read_request(&mut stream).await;
+                    sent.lock().unwrap().push(timer.now());
+                    match script.next().expect("a scripted answer left") {
+                        Scripted::Answer(status, headers, body) => {
+                            let mut response = format!(
+                                "HTTP/1.1 {status} {}\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n",
+                                StatusCode::from_u16(status)
+                                    .unwrap()
+                                    .canonical_reason()
+                                    .unwrap_or("Status"),
+                                body.len()
+                            );
+                            for (name, value) in headers {
+                                response.push_str(&format!("{name}: {value}\r\n"));
+                            }
+                            response.push_str("\r\n");
+                            response.push_str(&body);
+                            stream.write_all(response.as_bytes()).await.unwrap();
+                            stream.shutdown().await.unwrap();
+                        }
+                        Scripted::Close => drop(stream),
+                        Scripted::Hang => {
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_secs(60)).await;
+                                drop(stream);
+                            });
+                        }
+                    }
+                }
+            }
+        });
+        let github = GitHub {
+            http: reqwest::Client::builder()
+                .read_timeout(NO_ANSWER_HERE)
+                .build()
+                .unwrap(),
+            api: base,
+            token: "token".into(),
+            owner: "tibbe".into(),
+            name: "linewright".into(),
+            viewer: Viewer {
+                login: "tibbe-bot".into(),
+            },
+            repository_id: Arc::default(),
+            sending: Arc::default(),
+            timer: timer.clone(),
+            runs_listed: Arc::default(),
+        };
+        (github, sent, timer)
+    }
+
+    /// Reads a request whole: its head, and as much body as its
+    /// `content-length` says.
+    async fn read_request(stream: &mut tokio::net::TcpStream) {
+        let mut read = vec![];
+        let mut buffer = [0; 4096];
+        let head_end = loop {
+            let n = stream.read(&mut buffer).await.unwrap();
+            assert!(n > 0, "the request ended before its head did");
+            read.extend_from_slice(&buffer[..n]);
+            if let Some(at) = read.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&read[..head_end]).to_lowercase();
+        let length: usize = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map_or(0, |length| length.trim().parse().unwrap());
+        while read.len() < head_end + length {
+            let n = stream.read(&mut buffer).await.unwrap();
+            assert!(n > 0, "the request ended before its body did");
+            read.extend_from_slice(&buffer[..n]);
+        }
+    }
+
+    /// A REST read of the repository, which makes nothing.
+    async fn read_repository(github: &GitHub) -> Result<Value> {
+        github.repo_request(Method::GET, "", None).await
+    }
+
+    async fn read_viewer(github: &GitHub) -> Result<Value> {
+        github
+            .graphql("query { viewer { login } }", json!({}))
+            .await
+    }
+
+    fn failed(error: &anyhow::Error) -> RequestFailed {
+        RequestFailed::in_chain(error)
+            .unwrap_or_else(|| panic!("no failed request in {error:#}"))
+            .clone()
+    }
+
+    /// Each way GitHub fails a request, by the request that reads it.
+    fn githubs_failures() -> Vec<(&'static str, Scripted)> {
+        vec![
+            ("no answer: a closed connection", Scripted::Close),
+            ("no answer: a timeout", Scripted::Hang),
+            ("500", answer(500, &[], "")),
+            ("502", answer(502, &[], "<html>Bad gateway</html>")),
+            ("503", answer(503, &[], "")),
+            ("429", answer(429, &[("retry-after", "5")], "")),
+            (
+                "403 for a secondary rate limit, by its message",
+                answer(403, &[], SECONDARY_LIMIT),
+            ),
+            (
+                "403 for a spent rate limit, by its headers",
+                answer(
+                    403,
+                    &[("x-ratelimit-remaining", "0")],
+                    r#"{"message":"API rate limit exceeded"}"#,
+                ),
+            ),
+        ]
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn each_failure_of_githubs_is_retried_once() {
+        for (failure, scripted_failure) in githubs_failures() {
+            let (github, sent, _) =
+                scripted(vec![scripted_failure, answer(200, &[], REPOSITORY)]).await;
+
+            let read = read_repository(&github).await;
+
+            assert_eq!(
+                read.unwrap_or_else(|e| panic!("{failure}: {e:#}"))["id"],
+                json!(1_408_918_149),
+                "{failure}"
+            );
+            assert_eq!(sent.lock().unwrap().len(), 2, "{failure}");
+        }
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_graphql_answer_that_is_rate_limited_is_retried_once() {
+        let (github, sent, _) = scripted(vec![
+            answer(200, &[("retry-after", "5")], GRAPHQL_LIMITED),
+            answer(200, &[], VIEWER),
+        ])
+        .await;
+
+        let read = read_viewer(&github).await.unwrap();
+
+        assert_eq!(read, json!({"viewer": {"login": "tibbe-bot"}}));
+        assert_eq!(sent.lock().unwrap().len(), 2);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_failure_of_githubs_that_the_retry_meets_too_fails_as_githubs_with_what_it_gave() {
+        for (failure, scripted_failure) in githubs_failures() {
+            let (github, sent, _) =
+                scripted(vec![scripted_failure.clone(), scripted_failure]).await;
+
+            let error = read_repository(&github).await.unwrap_err();
+
+            assert_eq!(failed(&error).by, FailedBy::GitHub, "{failure}: {error:#}");
+            assert_eq!(sent.lock().unwrap().len(), 2, "{failure}");
+        }
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn githubs_error_is_what_github_gave() {
+        let (github, _, _) = scripted(vec![
+            answer(502, &[], "<html>Bad gateway</html>"),
+            answer(502, &[], "<html>Bad gateway</html>"),
+        ])
+        .await;
+
+        let error = read_repository(&github).await.unwrap_err();
+
+        assert_eq!(
+            failed(&error),
+            RequestFailed {
+                by: FailedBy::GitHub,
+                error: "502 Bad Gateway: <html>Bad gateway</html>".into(),
+            }
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_graphql_answer_rate_limited_on_the_retry_too_fails_as_githubs() {
+        let (github, _, _) = scripted(vec![
+            answer(200, &[("retry-after", "5")], GRAPHQL_LIMITED),
+            answer(200, &[("retry-after", "5")], GRAPHQL_LIMITED),
+        ])
+        .await;
+
+        let error = read_viewer(&github).await.unwrap_err();
+
+        assert_eq!(failed(&error).by, FailedBy::GitHub, "{error:#}");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_refusal_is_not_retried_and_fails_as_the_requests() {
+        let refusals = [
+            ("404", answer(404, &[], r#"{"message":"Not Found"}"#)),
+            (
+                "422",
+                answer(422, &[], r#"{"message":"Validation Failed","errors":[]}"#),
+            ),
+            (
+                "403 for a permission",
+                answer(403, &[("x-ratelimit-remaining", "4999")], NOT_ACCESSIBLE),
+            ),
+        ];
+        for (refusal, scripted_refusal) in refusals {
+            let (github, sent, _) = scripted(vec![scripted_refusal]).await;
+
+            let error = read_repository(&github).await.unwrap_err();
+
+            assert_eq!(failed(&error).by, FailedBy::Request, "{refusal}: {error:#}");
+            assert_eq!(sent.lock().unwrap().len(), 1, "{refusal}");
+        }
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn graphql_errors_other_than_a_rate_limit_fail_as_the_requests() {
+        let (github, sent, _) = scripted(vec![answer(
+            200,
+            &[],
+            r#"{"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node with the global id of 'x'."}]}"#,
+        )])
+        .await;
+
+        let error = read_viewer(&github).await.unwrap_err();
+
+        assert_eq!(failed(&error).by, FailedBy::Request, "{error:#}");
+        assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    /// How long after the first request the fake GitHub got the second.
+    fn waited(sent: &Mutex<Vec<Instant>>) -> Duration {
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        sent[1] - sent[0]
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_merge_whose_answer_is_lost_is_not_sent_again_where_the_pull_request_merged() {
+        let (github, sent, _) = scripted(vec![
+            Scripted::Close,
+            answer(200, &[], linewright_core::store::fixtures::REST_PULL_1155),
+        ])
+        .await;
+
+        let merged = github
+            .merge(Number(1155), BEFORE_MERGE, MergeMethod::Squash)
+            .await;
+
+        merged.unwrap();
+        assert_eq!(sent.lock().unwrap().len(), 2);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_merge_whose_answer_is_lost_is_sent_again_where_the_pull_request_did_not_merge() {
+        let unmerged = linewright_core::store::fixtures::REST_PULL_1155
+            .replace(r#""merged":true"#, r#""merged":false"#);
+        let (github, sent, _) = scripted(vec![
+            Scripted::Close,
+            answer(200, &[], &unmerged),
+            answer(200, &[], MERGED),
+        ])
+        .await;
+
+        let merged = github
+            .merge(Number(1155), BEFORE_MERGE, MergeMethod::Squash)
+            .await;
+
+        merged.unwrap();
+        assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_retry_after_a_rate_limit_waits_for_retry_after() {
+        let (github, sent, _) = scripted(vec![
+            answer(
+                403,
+                &[("retry-after", "30"), ("x-ratelimit-remaining", "0")],
+                SECONDARY_LIMIT,
+            ),
+            answer(200, &[], REPOSITORY),
+        ])
+        .await;
+
+        read_repository(&github).await.unwrap();
+
+        assert_eq!(waited(&sent), Duration::from_secs(30));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_retry_after_a_spent_rate_limit_waits_until_it_resets() {
+        let reset = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            + Duration::from_secs(600);
+        let reset = reset.as_secs().to_string();
+        let (github, sent, _) = scripted(vec![
+            answer(
+                403,
+                &[
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset", &reset),
+                ],
+                r#"{"message":"API rate limit exceeded for user ID 1."}"#,
+            ),
+            answer(200, &[], REPOSITORY),
+        ])
+        .await;
+
+        read_repository(&github).await.unwrap();
+
+        let waited = waited(&sent);
+        assert!(
+            Duration::from_secs(598) <= waited && waited <= Duration::from_secs(600),
+            "{waited:?}"
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_retry_after_a_rate_limit_that_gives_no_time_waits_a_minute() {
+        let (github, sent, _) =
+            scripted(vec![answer(429, &[], ""), answer(200, &[], REPOSITORY)]).await;
+
+        read_repository(&github).await.unwrap();
+
+        assert_eq!(waited(&sent), Duration::from_mins(1));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_retry_after_a_server_error_waits_a_second() {
+        let (github, sent, _) =
+            scripted(vec![answer(502, &[], ""), answer(200, &[], REPOSITORY)]).await;
+
+        read_repository(&github).await.unwrap();
+
+        assert_eq!(waited(&sent), Duration::from_secs(1));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_retry_waits_as_long_as_github_says_however_long() {
+        let (github, sent, _) = scripted(vec![
+            answer(429, &[("retry-after", "3600")], ""),
+            answer(200, &[], REPOSITORY),
+        ])
+        .await;
+
+        read_repository(&github).await.unwrap();
+
+        assert_eq!(waited(&sent), Duration::from_hours(1));
     }
 }

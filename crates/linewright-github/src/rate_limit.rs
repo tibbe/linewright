@@ -7,18 +7,18 @@ use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde::Deserialize;
 
-pub const RETRIES: u32 = 5;
+/// The wait GitHub asks for when it gives no time
+/// (<https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit>).
+const NO_TIME_GIVEN: Duration = Duration::from_mins(1);
 
-/// The shortest wait, which GitHub asks for when it gives no time.
-const MINIMUM: Duration = Duration::from_mins(1);
-
-/// How long to wait before trying a request again, if its response says it
-/// was rate limited. `retries` is how many times it was tried again already.
+/// How long to wait, from `now`, before trying a request again, if its
+/// response says it was rate limited: for `retry-after`; failing that, until
+/// `x-ratelimit-reset` where `x-ratelimit-remaining` is 0; failing both, a
+/// minute.
 pub fn wait(
     status: StatusCode,
     headers: &HeaderMap,
     body: &str,
-    retries: u32,
     now: SystemTime,
 ) -> Option<Duration> {
     let seconds = |name: &str| -> Option<u64> { headers.get(name)?.to_str().ok()?.parse().ok() };
@@ -39,9 +39,9 @@ pub fn wait(
     }
     if spent && let Some(reset) = seconds("x-ratelimit-reset") {
         let until = SystemTime::UNIX_EPOCH + Duration::from_secs(reset);
-        return Some(until.duration_since(now).unwrap_or_default().max(MINIMUM));
+        return Some(until.duration_since(now).unwrap_or_default());
     }
-    Some(MINIMUM * 2u32.pow(retries))
+    Some(NO_TIME_GIVEN)
 }
 
 fn says_rate_limit(body: &str) -> bool {
