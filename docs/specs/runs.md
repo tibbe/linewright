@@ -514,9 +514,9 @@ start, or go on, once the hold ends.
 | Hold            | In force                                                                      | Applies to                  | Ends when                |
 | --------------- | ----------------------------------------------------------------------------- | --------------------------- | ------------------------ |
 | a drain         | `serve` is draining or stopping ([Stopping](operation.md#stopping))           | every run                   | `serve` restarts         |
-| the usage limit | a session waits for it ([Usage limit](#usage-limit))                          | every run                   | no session waits for it  |
+| the usage limit | a session waits for the usage limit ([Usage limit](#usage-limit))                          | every run                   | no session waits for the usage limit |
 | the environment | there is a setup command and no environment ([Building](sessions.md#building)) | every run                  | the environment is built |
-| the files       | the repository has never had files that Linewright could use ([Linewright's files](repository.md#linewrights-files)) | every run that is about to start | the default branch has files that it can use |
+| the files       | the repository has never had files that Linewright could use ([Linewright's files](repository.md#linewrights-files)) | every run that is about to start | the default branch has files that Linewright can use |
 
 - **Rank.** The holds are ranked as the table lists them. Where more than one
   is in force, a line with room for one hold names the first, and a list
@@ -719,7 +719,7 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
 | Screen | Reached from                                                                                 | Purpose                                                                    |
 | ------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Runs   | the navigation ([Shell](shell.md)), and the last row of Item's runs ([Item](board.md#item)) | find a run                                                                 |
-| Run    | a run in a list of runs, on Benchmark, or "Filed by" on Item ([Item](board.md#item))         | read a run's stages and transcripts, follow a run in flight, resume or discard a failed run, and capture a run as a task |
+| Run    | a run in a list of runs, on Benchmark, or "Filed by" or Waiting for on Item ([Item](board.md#item)) | read a run's stages and transcripts, follow a run in flight, resume or discard a failed run, and capture a run as a task |
 | Discard run | "Discard" on Run                                                                        | confirm discarding a failed run                                            |
 
 ### Runs
