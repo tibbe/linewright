@@ -12,11 +12,11 @@ const SESSION: &str = "sessions/issue-1/20261013T100908Z-implement";
 
 /// How a session that ran with the operator's model, Linewright's own
 /// effort and the operator's implementing prompt is kept in its run's
-/// record, its own record in `dir`: a record kept before `maintenance` was
-/// named, which names it `setup`, and before sessions had workers.
+/// record, its own record in `dir`, a session of the worker `builder`.
 fn ran(dir: &str) -> serde_json::Value {
     json!({
         "dir": dir,
+        "worker": "builder",
         "model": "claude-opus-5-5",
         "effort": "medium",
         "layers": {
@@ -24,13 +24,13 @@ fn ran(dir: &str) -> serde_json::Value {
                 "model": "operator",
                 "effort": "linewright",
                 "session-timeout": "operator",
-                "setup": "linewright",
+                "maintenance": "linewright",
                 "session-env": "linewright",
                 "session-pass-env": "linewright",
             },
-            "prompts": {
-                "follow-ups/result-error.md": "linewright",
-                "implement.md": "operator",
+            "briefs": {
+                "prompts/follow-ups/result-error.md": "linewright",
+                "prompts/implement.md": "operator",
             },
         },
     })
@@ -588,7 +588,7 @@ async fn the_run_page_heads_an_items_run_with_its_whole_id_and_names_its_item_un
 #[test_log::test(tokio::test)]
 async fn the_run_page_names_an_item_linewright_does_not_hold_by_its_number_alone() {
     let pages = Pages::of(a_ticket()).await;
-    record_unended(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
+    record_cancelled(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
 
     let html = pages.page("/runs/9").await;
 
@@ -627,12 +627,9 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
     for (id, started_by) in [
         (1, by("cron_fired")),
         (2, by("workflow_run_completed")),
-        (3, serde_json::Value::Null),
-        (4, by("schedule")),
-        (5, by("workflow-run.completed")),
-        (6, by("check_suite_completed")),
-        (7, by("commit_status")),
-        (8, by("push")),
+        (3, by("check_suite_completed")),
+        (4, by("commit_status")),
+        (5, by("push")),
     ] {
         pages
             .record(&json!({
@@ -647,7 +644,7 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
     }
 
     let mut lines: Vec<(Vec<String>, Vec<String>)> = vec![];
-    for id in [1, 2, 3, 4, 5, 6, 7, 8] {
+    for id in [1, 2, 3, 4, 5] {
         let html = pages.page(&format!("/runs/{id}")).await;
         let line = select(&html, "#heading .line")
             .into_iter()
@@ -667,29 +664,19 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
                 vec!["Run 2 (it started no session)".to_string()],
                 vec!["workflow run".to_string()]
             ),
-            (vec!["Run 3 (it started no session)".to_string()], vec![]),
             (
-                vec!["Run 4 (it started no session)".to_string()],
-                vec!["schedule".to_string()]
-            ),
-            (
-                vec!["Run 5 (it started no session)".to_string()],
-                vec!["workflow run".to_string()]
-            ),
-            (
-                vec!["Run 6 (it started no session)".to_string()],
+                vec!["Run 3 (it started no session)".to_string()],
                 vec!["check suite".to_string()]
             ),
             (
-                vec!["Run 7 (it started no session)".to_string()],
+                vec!["Run 4 (it started no session)".to_string()],
                 vec!["commit status".to_string()]
             ),
             (
-                vec!["Run 8 (it started no session)".to_string()],
+                vec!["Run 5 (it started no session)".to_string()],
                 vec!["push".to_string()]
             ),
-        ],
-        "a run that an earlier release kept names what started it in the names it gave them"
+        ]
     );
     let html = pages.page("/runs/1").await;
     assert_eq!(text(select(&html, "#stages")[0]), "No stages");
@@ -2017,7 +2004,7 @@ async fn a_run_that_did_not_fail_or_was_discarded_offers_neither_resume_nor_disc
         .record(&json!({
             "id": 1, "item": 1, "outcome": "failed", "discarded": true,
             "started_at": "2026-10-14T12:00:00Z", "ended_at": "2026-10-14T12:30:00Z",
-            "reason": "it ended before runs could be resumed", "sessions": [],
+            "reason": "it timed out after 30m", "sessions": [],
         }))
         .await;
 
@@ -2116,22 +2103,6 @@ async fn each_refusal_to_resume_or_discard_shows_as_a_failed_notice_with_its_mes
         said(&unlinked),
         "Not discarded: `serve` took no request: it is exiting"
     );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_failed_run_whose_record_keeps_nothing_to_go_on_from_offers_discard_and_not_resume() {
-    let pages = Pages::of(view()).await;
-    pages
-        .record(&json!({
-            "id": 1, "item": 1, "outcome": "failed",
-            "started_at": "2026-10-14T12:00:00Z", "ended_at": "2026-10-14T12:30:00Z",
-            "reason": "the harness stopped without a result", "sessions": [],
-        }))
-        .await;
-
-    let html = pages.page("/runs/1").await;
-
-    assert_eq!(screen_buttons(&html), ["Discard"]);
 }
 
 #[test_log::test(tokio::test)]

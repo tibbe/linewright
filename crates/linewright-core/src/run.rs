@@ -876,7 +876,7 @@ impl Run<'_> {
             .only_at(&position.stage)
             .is_some_and(|only| only.session.is_some());
         let before = match (&had, copied) {
-            (Some(had), _) => SessionBefore::GoesOn(had.session.cost.as_ref()),
+            (Some(had), _) => SessionBefore::GoesOn(&had.session.cost),
             (None, true) => SessionBefore::Copy,
             (None, false) => SessionBefore::New,
         };
@@ -2016,10 +2016,10 @@ impl StageRecords {
             record,
             counted,
             ran: reports.ran().clone(),
-            cost: Some(SessionCost {
+            cost: SessionCost {
                 time: Some(counted),
                 ..reports.cost()
-            }),
+            },
         }
     }
 }

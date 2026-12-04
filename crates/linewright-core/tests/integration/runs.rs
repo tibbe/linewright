@@ -8,8 +8,8 @@ use linewright_core::domain::Number;
 use linewright_core::git::CommitId;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
-    self, Layers, ListError, Listing, Next, NumberedSession, Output, Query, Ran, Recorded, RunId,
-    Runs, SessionEntry, SessionKept, StageSession, Visit, WorkerSession,
+    self, ListError, Listing, Next, NumberedSession, Output, Query, RunId, Runs, StageSession,
+    Visit, WorkerSession,
 };
 use linewright_core::testing::runs::*;
 use linewright_core::testing::*;
@@ -201,7 +201,7 @@ async fn sessions_of_12(runs: &Runs, dir: &Path) {
             Layer::Operator,
         ),
     ] {
-        let mut ran = ran(Some("opus"), Some(model), Some(effort));
+        let mut ran = ran("opus", Some(model), effort);
         ran.layers.settings = BTreeMap::from([
             (Setting::MODEL, source),
             (Setting::EFFORT, Layer::Repository),
@@ -212,7 +212,7 @@ async fn sessions_of_12(runs: &Runs, dir: &Path) {
             record: dir.join(format!("sessions/issue-12/{worker}")),
             counted: Duration::from_secs(60),
             ran,
-            cost: Some(SessionCost::default()),
+            cost: SessionCost::default(),
         };
         let number = runs
             .stage_session(run, Visit::new(1).unwrap(), StageSession::New(&session))
@@ -361,175 +361,6 @@ async fn a_stage_that_a_run_made_issues_in_keeps_them() {
     assert_eq!(
         json["runs"][0]["stages"][0]["outputs"],
         json!([{"issue": 2}, {"pull_request": 3}])
-    );
-}
-
-/// What `Runs` reads of the run 1, on #5 at `rework`, done in a minute,
-/// whose record gives its sessions as `sessions`.
-async fn rework_of_5_read(sessions: &serde_json::Value) -> (tempfile::TempDir, Vec<Recorded>) {
-    let record = item_run_record(1, 5, "rework", Some("done"), sessions);
-    let (base, work_dir) = work_dir_keeping(&[&record], &[]).await;
-    let recorded = runs_in(&work_dir.resolve())
-        .await
-        .read()
-        .await
-        .unwrap_or_else(|e| panic!("reading the runs: {e:#}"));
-    (base, recorded)
-}
-
-#[test_log::test(tokio::test)]
-async fn a_record_from_before_sessions_kept_what_they_ran_with_reads_none_of_it() {
-    let (base, recorded) = rework_of_5_read(&json!(["sessions/5/rework-1"])).await;
-
-    let [run] = &recorded[..] else {
-        panic!("one run: {recorded:#?}");
-    };
-    assert_eq!(
-        run.sessions,
-        [SessionEntry {
-            dir: base.path().join(REPO).join("sessions/5/rework-1"),
-            worker: None,
-            kept: None,
-        }]
-    );
-}
-
-/// What the one session of #5's rework ran with, as read from a record
-/// giving its sessions as `sessions`.
-async fn ran_as_read(sessions: &serde_json::Value) -> Ran {
-    let (_base, recorded) = rework_of_5_read(sessions).await;
-    let [run] = &recorded[..] else {
-        panic!("one run: {recorded:#?}");
-    };
-    let [
-        SessionEntry {
-            kept: Some(SessionKept { ran, .. }),
-            ..
-        },
-    ] = &run.sessions[..]
-    else {
-        panic!("one session with what it ran with: {run:#?}");
-    };
-    ran.clone()
-}
-
-#[test_log::test(tokio::test)]
-async fn a_record_from_before_the_harness_was_a_source_reads_a_model_and_effort_none_set_as_not_recorded()
- {
-    let read = ran_as_read(&json!([{
-        "dir": "sessions/5/rework-1",
-        "model": null,
-        "effort": null,
-        "layers": {
-            "settings": {
-                "model": "linewright",
-                "effort": "linewright",
-                "session-timeout": "linewright",
-                "session-env": "linewright"
-            },
-            "prompts": {"rework.md": "linewright"}
-        }
-    }]))
-    .await;
-
-    assert_eq!(
-        read,
-        Ran {
-            layers: Layers {
-                settings: BTreeMap::from([
-                    (Setting::SESSION_TIMEOUT, Layer::Linewright),
-                    (Setting::SESSION_ENV, Layer::Linewright),
-                ]),
-                briefs: BTreeMap::from([("prompts/rework.md".to_string(), Layer::Linewright)]),
-            },
-            ..ran(None, None, None)
-        }
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_record_from_when_the_harness_was_a_source_reads_what_it_left_to_the_harness_as_not_recorded()
- {
-    let read = ran_as_read(&json!([{
-        "dir": "sessions/5/rework-1",
-        "model": "opus",
-        "reported_model": "claude-opus-5-5",
-        "effort": null,
-        "layers": {
-            "settings": {
-                "model": "operator",
-                "effort": "harness",
-                "session-timeout": "linewright"
-            },
-            "briefs": {"prompts/rework.md": "linewright"}
-        }
-    }]))
-    .await;
-
-    assert_eq!(
-        read.layers.settings,
-        BTreeMap::from([
-            (Setting::MODEL, Layer::Operator),
-            (Setting::SESSION_TIMEOUT, Layer::Linewright),
-        ])
-    );
-    assert_eq!(
-        runs::describe_ran(Some(&read)),
-        "model claude-opus-5-5, effort not recorded"
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_record_from_when_only_the_prompts_came_in_layers_reads_them_by_their_paths_under_briefs()
-{
-    let ran = ran_as_read(&json!([{
-        "dir": "sessions/5/rework-1",
-        "model": "opus",
-        "effort": null,
-        "layers": {
-            "settings": {"model": "operator", "effort": "linewright"},
-            "prompts": {
-                "rework.md": "operator",
-                "follow-ups/result-error.md": "repository"
-            }
-        }
-    }]))
-    .await;
-
-    assert_eq!(
-        ran.layers.briefs,
-        BTreeMap::from([
-            ("prompts/rework.md".to_string(), Layer::Operator),
-            (
-                "prompts/follow-ups/result-error.md".to_string(),
-                Layer::Repository
-            ),
-        ])
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_record_from_when_skills_came_in_layers_reads_its_layers_as_kept() {
-    let ran = ran_as_read(&json!([{
-        "dir": "sessions/5/rework-1",
-        "model": "opus",
-        "effort": null,
-        "layers": {
-            "settings": {"model": "operator", "effort": "linewright"},
-            "briefs": {
-                "prompts/rework.md": "operator",
-                "plugin/skills/tdd/SKILL.md": "linewright"
-            }
-        }
-    }]))
-    .await;
-
-    assert_eq!(
-        ran.layers.briefs,
-        BTreeMap::from([
-            ("prompts/rework.md".to_string(), Layer::Operator),
-            ("plugin/skills/tdd/SKILL.md".to_string(), Layer::Linewright),
-        ])
     );
 }
 

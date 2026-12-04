@@ -1,5 +1,5 @@
-//! Creation Methods: each writes into the fakes the state that a run of an
-//! earlier release left.
+//! Creation Methods: each writes into the fakes, through the back door, the
+//! state that a run left, as this release records it.
 
 use serde_json::json;
 

@@ -18,8 +18,8 @@ use crate::benchmarks::{
     BenchmarkRunId, BenchmarkRunRecord, ConfigurationId, TaskId, TrialName, keyed_trials,
 };
 use crate::logs::{self, KeptRuns, Which};
+use crate::runs::RunId;
 use crate::runs::files::RunFiles;
-use crate::runs::{Recorded, RunId};
 use crate::task::CapturedFrom;
 use crate::transcript::lines::{Stamped, Verbosity};
 use crate::trial;
@@ -217,20 +217,23 @@ pub async fn get_trial(
         Ok(found) => found,
         Err(no_trial) => return Ok(Err(no_trial)),
     };
-    let read = async |transcript| match found.transcript(transcript) {
-        Some(kept) => logs::picked(&kept.kept, &kept.which).await,
-        None => Ok(None),
+    let run = match found.transcript(TrialTranscript::Run) {
+        Some(kept) => logs::picked_recorded(&kept.kept, &kept.which).await?,
+        None => None,
     };
-    let run = read(TrialTranscript::Run).await?;
-    let scorer = read(TrialTranscript::Scorer).await?;
+    let scorer = match found.transcript(TrialTranscript::Scorer) {
+        Some(kept) => logs::picked(&kept.kept, &kept.which).await?,
+        None => None,
+    };
     let now = sources.clock.now();
     let Some(run) = run else {
         return Ok(Ok(TrialTranscriptsScreen::NotBegun));
     };
-    let screen = |recorded: &Recorded| RunScreen::of(recorded, verbosity, now).map(Box::new);
     Ok(Ok(TrialTranscriptsScreen::Begun {
-        run: screen(&run)?,
-        scorer: scorer.as_ref().map(screen).transpose()?,
+        run: Box::new(RunScreen::of(&run, verbosity, now)?),
+        scorer: scorer
+            .map(|scorer| RunScreen::of_scorer(&scorer, verbosity, now).map(Box::new))
+            .transpose()?,
     }))
 }
 

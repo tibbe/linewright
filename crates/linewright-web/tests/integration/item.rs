@@ -75,7 +75,7 @@ async fn the_item_page_of_no_item_is_no_such_thing() {
 async fn the_item_page_shows_the_latest_ten_runs_and_links_to_all_of_them_on_the_runs_page() {
     let pages = with_the_thing(view()).await;
     for n in 1..=12 {
-        record_unended(&pages, n, 1, &format!("2026-10-01T{:02}:00:00Z", n - 1)).await;
+        record_cancelled(&pages, n, 1, &format!("2026-10-01T{:02}:00:00Z", n - 1)).await;
     }
 
     let html = pages.page("/items/1").await;
@@ -89,7 +89,7 @@ async fn the_item_page_shows_the_latest_ten_runs_and_links_to_all_of_them_on_the
             "12",
             "triage",
             "2026-10-01 11:00:00 UTC",
-            "",
+            "1m",
             "View"
         ]
     );
@@ -157,7 +157,7 @@ async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_th
         .map(|(_, html)| text(select(&html, "#runs")[0]));
     assert_eq!(none.as_deref(), Some("No runs"));
 
-    record_unended(&pages, 1, closed.0, "2026-10-01T11:00:00Z").await;
+    record_cancelled(&pages, 1, closed.0, "2026-10-01T11:00:00Z").await;
     let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
@@ -175,7 +175,7 @@ async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_th
             "1",
             "triage",
             "2026-10-01 11:00:00 UTC",
-            "",
+            "1m",
             "View"
         ]]
     );

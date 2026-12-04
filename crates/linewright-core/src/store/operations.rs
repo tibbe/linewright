@@ -96,7 +96,6 @@ pub struct Label {
 #[serde(rename_all = "kebab-case")]
 pub enum Missing {
     Create,
-    #[serde(alias = "leave-out")]
     Fail,
 }
 

@@ -109,8 +109,8 @@ pub async fn record_as_before_the_properties(work: &Path) {
     pool.close().await;
 }
 
-/// The ticket "Gadgets", assigned to Linewright as an earlier release's
-/// implement stage left it before its run recorded its input: the ticket,
+/// The ticket "Gadgets", assigned to Linewright as an implement stage left
+/// it before its run recorded its input: the ticket,
 /// the ID of its implement run, 1, and the branches that run was given,
 /// the default branch and the ticket's.
 pub async fn gadgets_claimed(world: &World) -> (Number, String, [String; 2]) {
@@ -144,13 +144,18 @@ pub fn benchmark(name: &str) -> Name {
     name.parse().unwrap()
 }
 
-/// Keeps the run 1 of an earlier release's automation `hourly.md`, with no
-/// item and no stage, ended done, in the database of `work_dir`.
+/// Keeps the run 1, with no item and no stage, ended done, in the database
+/// of `work_dir`: what a schedule started.
 pub async fn hourly_run_kept(work_dir: &Path) {
     keep_record(
         work_dir,
         &serde_json::json!({
             "id": 1,
+            "started_by": {
+                "event": {"event": "cron_fired", "schedule": "0 * * * *",
+                    "time": "2026-10-01T13:00:00Z"},
+                "entry": 1,
+            },
             "started_at": "2026-10-01T13:00:01Z",
             "ended_at": "2026-10-01T13:00:05Z",
             "sessions": ["sessions/automation-hourly.md/20261001T130002Z-automation"],

@@ -265,7 +265,7 @@ async fn a_run_waits_for_checks_without_a_clone_or_a_place_has_them_fixed_and_en
     world.poll().await;
     let second = recorded(&world, 2).await;
     assert_eq!(
-        second.item,
+        second.item_number(),
         Some(other),
         "the waiting run holds no place under max-runs"
     );
@@ -482,9 +482,9 @@ async fn a_review_on_a_waiting_runs_pull_request_starts_the_feedbacks_run_at_onc
     let first = runs.get(run(1)).await.unwrap().unwrap();
     assert_eq!(first.outcome(), Outcome::Waiting);
     let second = runs.get(run(2)).await.unwrap().unwrap();
-    assert_eq!(second.item, Some(pull));
+    assert_eq!(second.item_number(), Some(pull));
     assert_eq!(
-        second.started_by.as_ref().and_then(|by| by.event_name()),
+        second.started_by.event_name(),
         Some("pull_request_review_submitted")
     );
     assert_eq!(
@@ -619,10 +619,10 @@ async fn a_conflict_on_a_pull_request_that_a_run_waits_on_starts_its_update_at_o
 
     let second = recorded(&world, 2).await;
     assert_eq!(
-        second.started_by.as_ref().and_then(|by| by.event_name()),
+        second.started_by.event_name(),
         Some("pull_request_conflicted")
     );
-    assert_eq!(second.item, Some(pull));
+    assert_eq!(second.item_number(), Some(pull));
     assert_eq!(
         recorded(&world, 1).await.outcome(),
         Outcome::Waiting,
@@ -851,9 +851,7 @@ async fn two_workflow_runs_that_complete_start_their_runs_without_an_item_one_af
 
     let first = runs.get(run(1)).await.unwrap().unwrap();
     let second = runs.get(run(2)).await.unwrap().unwrap();
-    let link = |run: &linewright_core::runs::Recorded| {
-        run.started_by.as_ref().unwrap().event["url"].clone()
-    };
+    let link = |run: &linewright_core::runs::Recorded| run.started_by.event["url"].clone();
     assert_eq!(
         (link(&first), link(&second)),
         (
@@ -967,47 +965,6 @@ async fn a_run_that_a_restart_left_waiting_keeps_the_commit_that_its_wait_is_abo
             )
             .as_str()
         )
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_wait_that_an_earlier_release_kept_without_its_commit_is_about_the_head_at_a_restart() {
-    let mut world = with(PIPELINE, &[], 4).await;
-    scripted(&world);
-    ask_for_work(&world, "Build the report");
-    world.poll().await;
-    let pull = the_pull(&world);
-    waits_as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
-    world.clock.advance(TimeDelta::minutes(1));
-    bob_pushes_and_the_checks_pass(&world, pull).await;
-
-    world.restart(|_| {}).await;
-    world.poll().await;
-
-    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
-    assert_eq!(
-        stages_of(&world, 1).await.last(),
-        Some(&stage("checks", 1, Some("passed"))),
-        "the checks on bob's commit, the head at the restart"
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_wait_kept_without_its_commit_whose_head_cannot_be_read_at_a_restart_fails_the_run() {
-    let mut world = with(PIPELINE, &[], 4).await;
-    scripted(&world);
-    ask_for_work(&world, "Build the report");
-    world.poll().await;
-    waits_as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
-    world.store.fail_pull_reads("502 Bad Gateway");
-
-    world.restart(|_| {}).await;
-
-    let the_run = recorded(&world, 1).await;
-    assert_eq!(the_run.outcome(), Outcome::Failed);
-    assert_eq!(
-        the_run.state.reason(),
-        Some("the request to GitHub failed: 502 Bad Gateway")
     );
 }
 
@@ -1222,10 +1179,10 @@ async fn a_review_of_a_pull_request_that_a_working_run_holds_waits_and_starts_it
     reworking.begun().await;
     let second = recorded(&world, 2).await;
     assert_eq!(
-        second.started_by.unwrap().event_name(),
+        second.started_by.event_name(),
         Some("pull_request_review_submitted")
     );
-    assert_eq!(second.item, Some(pull));
+    assert_eq!(second.item_number(), Some(pull));
     assert!(
         Store::pull(&*world.store, pull)
             .await
@@ -1301,7 +1258,7 @@ async fn a_run_that_a_closed_issue_starts_works_on_it_and_is_not_taken_as_stoppe
     world.factory.settle().await;
 
     let the_run = recorded(&world, 1).await;
-    assert_eq!(the_run.item, Some(issue));
+    assert_eq!(the_run.item_number(), Some(issue));
     assert_eq!(
         the_run.outcome(),
         Outcome::Done,
@@ -1376,38 +1333,4 @@ async fn a_run_that_a_label_started_on_a_closed_issue_is_not_taken_as_stopped_af
         Outcome::Waiting,
         "the issue was closed before the run took it"
     );
-}
-
-/// [`PIPELINE`], with `implement` started by closing an issue.
-fn on_closing() -> String {
-    PIPELINE.replacen(
-        "  - event: issue_labeled\n    filter:\n      labels: [ready-for-agent]\n",
-        "  - event: issue_closed\n",
-        1,
-    )
-}
-
-#[test_log::test(tokio::test)]
-async fn a_run_of_an_earlier_release_that_its_items_close_started_is_not_taken_as_stopped() {
-    let mut world = with(&on_closing(), &[], 4).await;
-    scripted(&world);
-    let issue = world
-        .store
-        .open_issue("alice", "Follow up on the export", "Please.", &[]);
-    world.poll().await;
-    world.clock.advance(TimeDelta::minutes(1));
-    world
-        .store
-        .close_issue_by(Some("alice"), issue, IssueCloseReason::Completed)
-        .unwrap();
-    world.poll().await;
-    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
-    as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
-
-    world.restart(|_| {}).await;
-    world.clock.advance(TimeDelta::minutes(1));
-    world.store.label_as("bob", issue, "export").unwrap();
-    world.poll().await;
-
-    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Waiting);
 }

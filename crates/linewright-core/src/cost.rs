@@ -252,8 +252,8 @@ pub enum SessionBefore<'a> {
     /// A session that the stage starts: nothing.
     New,
     /// A session that goes on from earlier stages, with its cost as its
-    /// run's record keeps it, `None` where it keeps none.
-    GoesOn(Option<&'a SessionCost>),
+    /// run's record keeps it.
+    GoesOn(&'a SessionCost),
     /// A copy of another's session, such as a task's: not known.
     Copy,
 }
@@ -280,7 +280,7 @@ impl StageSpend {
         StageSpend {
             before: match session {
                 SessionBefore::New => Some(Figures::default()),
-                SessionBefore::GoesOn(cost) => cost.and_then(|cost| cost.spend.clone()),
+                SessionBefore::GoesOn(cost) => cost.spend.clone(),
                 SessionBefore::Copy => None,
             },
             kept: kept.cloned().unwrap_or_default(),
@@ -566,8 +566,8 @@ mod tests {
     #[test_log::test]
     fn a_stage_costs_the_turns_that_it_started_whatever_the_harness_reports() {
         let had = going_on(figures(&[("opus", spent(tokens(10, 100, 0, 0), 1.0))]));
-        let mut by_turn = StageSpend::new(SessionBefore::GoesOn(Some(&had)), None);
-        let mut so_far = StageSpend::new(SessionBefore::GoesOn(Some(&had)), None);
+        let mut by_turn = StageSpend::new(SessionBefore::GoesOn(&had), None);
+        let mut so_far = StageSpend::new(SessionBefore::GoesOn(&had), None);
         for (turn, session) in [
             (
                 spent(tokens(1, 10, 0, 0), 0.25),
@@ -593,7 +593,7 @@ mod tests {
     fn a_stage_that_goes_on_after_a_restart_adds_its_new_turns_to_those_it_kept() {
         let had = going_on(figures(&[("opus", spent(tokens(10, 100, 0, 0), 1.0))]));
         let kept = figures(&[("opus", spent(tokens(4, 40, 0, 0), 0.5))]);
-        let mut stage = StageSpend::new(SessionBefore::GoesOn(Some(&had)), Some(&kept));
+        let mut stage = StageSpend::new(SessionBefore::GoesOn(&had), Some(&kept));
 
         stage.turn_started();
         stage.turn_ended(TurnSpend::OfSessionSoFar(figures(&[(
@@ -613,7 +613,7 @@ mod tests {
             ("haiku", spent(tokens(5, 5, 0, 0), 0.5)),
             ("opus", spent(tokens(1, 1, 0, 0), 1.0)),
         ]));
-        let mut stage = StageSpend::new(SessionBefore::GoesOn(Some(&had)), None);
+        let mut stage = StageSpend::new(SessionBefore::GoesOn(&had), None);
 
         stage.turn_started();
         stage.turn_ended(TurnSpend::OfSessionSoFar(figures(&[
@@ -641,8 +641,7 @@ mod tests {
         };
 
         assert_eq!(ended(SessionBefore::Copy, &so_far), None);
-        assert_eq!(ended(SessionBefore::GoesOn(Some(&unknown)), &so_far), None);
-        assert_eq!(ended(SessionBefore::GoesOn(None), &so_far), None);
+        assert_eq!(ended(SessionBefore::GoesOn(&unknown), &so_far), None);
         assert_eq!(
             ended(SessionBefore::Copy, &by_turn),
             Some(figures(&[("opus", spent(tokens(1, 1, 1, 1), 1.0))]))

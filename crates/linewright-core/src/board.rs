@@ -503,7 +503,7 @@ impl<'a> Known<'a> {
             if item.author() != &self.work.linewright {
                 return BTreeSet::from([item.author().clone()]);
             }
-            next = self.filed_by(n).and_then(|run| run.item);
+            next = self.filed_by(n).and_then(Recorded::item_number);
         }
         BTreeSet::new()
     }
@@ -628,7 +628,7 @@ pub fn needing_a_person(work: &Work, runs: &[Recorded], now: Timestamp) -> Vec<C
 pub fn work_items(runs: &[Recorded], waiting: &[Waiting]) -> BTreeSet<Number> {
     let mut numbers: BTreeSet<Number> = BTreeSet::new();
     for run in runs {
-        numbers.extend(run.item);
+        numbers.extend(run.item_number());
         numbers.extend(run.pull);
         numbers.extend(
             run.stages
@@ -961,7 +961,7 @@ fn started_after_its_item_closed_and_failed(known: &Known, run: &Recorded) -> bo
     else {
         return false;
     };
-    run.item.is_some_and(|number| {
+    run.item_number().is_some_and(|number| {
         known
             .item(number)
             .and_then(ItemSeen::openness)

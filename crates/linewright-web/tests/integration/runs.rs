@@ -175,33 +175,9 @@ async fn the_runs_page_leaves_the_item_and_stage_of_a_run_without_them_empty() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_page_leaves_the_duration_of_a_run_that_ended_at_no_known_time_empty() {
-    let pages = Pages::of(a_ticket()).await;
-    record_unended(&pages, 1, 1, "2026-10-01T11:00:00Z").await;
-
-    let html = pages.page("/runs").await;
-
-    let shown = runs_shown(&html);
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    assert_eq!(
-        shown[0],
-        [
-            "cancelled",
-            "1",
-            "#1",
-            "triage",
-            "2026-10-01 11:00:00 UTC",
-            "",
-            "View"
-        ]
-    );
-    assert_no_status_by_colour_alone(&html);
-}
-
-#[test_log::test(tokio::test)]
 async fn the_runs_page_names_an_item_linewright_does_not_hold_by_its_number_alone() {
     let pages = Pages::of(a_ticket()).await;
-    record_unended(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
+    record_cancelled(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
 
     let html = pages.page("/runs").await;
 
@@ -479,8 +455,8 @@ async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
 #[test_log::test(tokio::test)]
 async fn the_item_column_is_a_number_alone_in_secondary_text() {
     let pages = Pages::of(a_ticket()).await;
-    record_unended(&pages, 1, 1, "2026-10-01T10:00:00Z").await;
-    record_unended(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
+    record_cancelled(&pages, 1, 1, "2026-10-01T10:00:00Z").await;
+    record_cancelled(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
 
     let html = pages.page("/runs").await;
 

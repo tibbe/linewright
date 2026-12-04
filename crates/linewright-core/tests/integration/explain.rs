@@ -8,8 +8,9 @@ use linewright_core::domain::{Login, Mergeability, Number, PullState};
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::explain::{Explanation, explain, render};
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{Outcome, Output, Recorded, RunId, StageVisit, StartedBy, State};
+use linewright_core::runs::{Outcome, Output, Recorded, RunId, StageVisit, State};
 use linewright_core::status::View;
+use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{NOW, at, issue_seen as issue, linewright, view};
 use rstest::rstest;
 
@@ -60,23 +61,18 @@ fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) ->
             discarded: false,
         },
         Outcome::Done => State::Done { at: ended_at },
-        Outcome::Cancelled => State::Cancelled { at: Some(ended_at) },
+        Outcome::Cancelled => State::Cancelled { at: ended_at },
         Outcome::Working => State::Working { session: None },
         Outcome::Waiting => State::Waiting,
     };
-    let mut run = Recorded::new(RunId::new(id).unwrap(), at(started), state);
-    run.item = Some(Number(item));
+    let mut run = Recorded::new(
+        RunId::new(id).unwrap(),
+        labeled("ready-for-agent"),
+        at(started),
+        state,
+    );
+    run.item = Some(open_item(item));
     run.stages = vec![visit(stage, started, !outcome.in_flight())];
-    run
-}
-
-/// `run`, keeping what it goes on from, so that it can be resumed.
-fn goes_on_from(mut run: Recorded) -> Recorded {
-    run.started_by = Some(StartedBy {
-        event: serde_json::json!({ "event": "issue_labeled" }),
-        entry: NonZeroU32::MIN,
-    });
-    run.files = Some(serde_json::from_value(serde_json::json!(1)).unwrap());
     run
 }
 
@@ -130,6 +126,7 @@ fn explain_shows_the_status_and_its_card_when_serve_read_it_and_the_latest_three
             "#42: Issue 42",
             "status: Needs a person — run failed · 2026-10-01 11:01:00 UTC",
             "last read: 2026-10-01 12:00:30 UTC",
+            "failed run: 5, which `lw resume 5` resumes",
             "past run: 5: failed — #42 implement, started 2026-10-01 11:00:00 UTC, ran 1m",
             "past run: 4: failed — #42 implement, started 2026-10-01 10:00:00 UTC, ran 1m",
             "past run: 3: failed — #42 implement, started 2026-10-01 09:00:00 UTC, ran 1m",
@@ -281,13 +278,7 @@ fn a_pull_request_shows_the_issues_it_closes_and_its_own_runs() {
 #[test_log::test]
 fn a_failed_run_that_can_be_resumed_says_how() {
     let read = ItemSeen::Issue(issue(42));
-    let failed = goes_on_from(recorded(
-        5,
-        42,
-        "implement",
-        "2026-10-01T11:00:00Z",
-        Outcome::Failed,
-    ));
+    let failed = recorded(5, 42, "implement", "2026-10-01T11:00:00Z", Outcome::Failed);
 
     let shown = lines(&view_of(vec![read.clone()], vec![]), &[failed], &read);
 
@@ -303,13 +294,7 @@ fn a_failed_run_that_can_be_resumed_says_how() {
 #[test_log::test]
 fn a_failed_run_that_was_discarded_is_no_failed_run_to_resume() {
     let read = ItemSeen::Issue(issue(42));
-    let mut discarded = goes_on_from(recorded(
-        5,
-        42,
-        "implement",
-        "2026-10-01T10:00:00Z",
-        Outcome::Failed,
-    ));
+    let mut discarded = recorded(5, 42, "implement", "2026-10-01T10:00:00Z", Outcome::Failed);
     discarded.state = State::Failed {
         at: at("2026-10-01T10:01:00Z"),
         reason: "it failed".into(),
@@ -324,26 +309,10 @@ fn a_failed_run_that_was_discarded_is_no_failed_run_to_resume() {
 #[test_log::test]
 fn a_failed_run_whose_item_another_run_holds_is_no_failed_run_to_resume() {
     let read = ItemSeen::Issue(issue(42));
-    let held = goes_on_from(recorded(
-        6,
-        42,
-        "implement",
-        "2026-10-01T10:30:00Z",
-        Outcome::Failed,
-    ));
+    let held = recorded(6, 42, "implement", "2026-10-01T10:30:00Z", Outcome::Failed);
     let working = recorded(7, 42, "design", "2026-10-01T11:00:00Z", Outcome::Working);
 
     let explanation = explain(&view(), &[held, working], &read, at(NOW));
-
-    assert_eq!(explanation.failed_run, None);
-}
-
-#[test_log::test]
-fn a_failed_run_that_keeps_nothing_to_go_on_from_is_no_failed_run_to_resume() {
-    let read = ItemSeen::Issue(issue(42));
-    let kept_nothing = recorded(5, 42, "implement", "2026-10-01T10:00:00Z", Outcome::Failed);
-
-    let explanation = explain(&view(), &[kept_nothing], &read, at(NOW));
 
     assert_eq!(explanation.failed_run, None);
 }

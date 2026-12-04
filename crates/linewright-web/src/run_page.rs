@@ -91,10 +91,9 @@ struct RunView {
 struct SessionView {
     number: usize,
     started_at: Option<Timestamp>,
-    /// `None` for a session of no worker, and for one recorded before
-    /// Linewright kept it.
+    /// `None` for a trial's scorer, which no worker runs.
     worker: Option<String>,
-    /// `None` for a session recorded before Linewright kept it.
+    /// `None` for a trial's scorer until it keeps its score.
     ran: Option<Ran>,
     /// In the order they were added: the `k`th's ID is `s{number}-e{k}`.
     entries: Vec<EntryView>,
@@ -572,14 +571,19 @@ fn maintenance(model: &Session) -> &Maintenance {
 }
 
 /// A session's worker, model and effort, opening to where each of its
-/// settings came from; open from the start with `verbose`.
+/// settings came from; open from the start with `verbose`. A trial's
+/// scorer has no worker, and nothing of what it runs with until it keeps
+/// its score: then there is no line.
 fn settings_html(worker: Option<&str>, ran: Option<&Ran>, verbose: bool) -> String {
+    let Some(ran) = ran else {
+        return String::new();
+    };
     let worker = worker.map_or(String::new(), |worker| format!("worker {worker}, "));
     let said = format!(
         r#"<span class="ran text-base-content/60">{}</span>"#,
         html::escape(&format!("{worker}{}", runs::describe_ran(ran)))
     );
-    let fold = ran.map(|ran| {
+    let fold = {
         let settings: String = ran
             .layers
             .settings
@@ -596,12 +600,12 @@ fn settings_html(worker: Option<&str>, ran: Option<&Ran>, verbose: bool) -> Stri
             open: verbose,
             body: format!(r#"<div class="layers text-base-content/60"><ul>{settings}</ul></div>"#),
         }
-    });
+    };
     let row = entry_row(&Row {
         id: None,
         text: said,
         lasted: None,
-        fold,
+        fold: Some(fold),
     });
     format!(r#"<div class="settings mb-1 text-sm">{row}</div>"#)
 }
@@ -1339,8 +1343,7 @@ struct StageRow {
     /// Each an item name.
     outputs: Vec<Html>,
     started: Html,
-    /// `None` where the stage ended at no known time.
-    duration: Option<Html>,
+    duration: Html,
 }
 
 /// A stage's Outcome cell.
@@ -1384,13 +1387,11 @@ impl StageRow {
                 .map(|output| names::titled_item(repo, Output::number(*output)))
                 .collect(),
             started: html::time(stage.started_at),
-            duration: stage.duration_seconds.map(|seconds| {
-                html::duration(
-                    Some("duration"),
-                    u64::try_from(seconds).unwrap_or_default(),
-                    since,
-                )
-            }),
+            duration: html::duration(
+                Some("duration"),
+                u64::try_from(stage.duration_seconds).unwrap_or_default(),
+                since,
+            ),
         }
     }
 }
@@ -1553,17 +1554,13 @@ async fn failed_run_write(
 /// The run's item, under its heading, or for a run without one, what started
 /// it: "schedule" for `cron_fired`, "workflow run" for
 /// `workflow_run_completed`, "check suite" for `check_suite_completed`,
-/// "commit status" for `commit_status` and "push" for `push`, or for a run
-/// that an earlier release kept, the names it gave them, `schedule` and
-/// `workflow-run.completed`. A run that an earlier release kept without what
-/// started it has no line.
+/// "commit status" for `commit_status` and "push" for `push`. A trial's
+/// scorer, which no event started, has no line.
 fn item_line(sources: &Sources, heading: &RunHeading) -> Option<Html> {
     match (heading.item, heading.event.as_deref()) {
         (Some(item), _) => Some(names::titled_item(&sources.work_dir.repo, item)),
-        (None, Some("cron_fired" | "schedule")) => Some(html::escape("schedule")),
-        (None, Some("workflow_run_completed" | "workflow-run.completed")) => {
-            Some(html::escape("workflow run"))
-        }
+        (None, Some("cron_fired")) => Some(html::escape("schedule")),
+        (None, Some("workflow_run_completed")) => Some(html::escape("workflow run")),
         (None, Some("check_suite_completed")) => Some(html::escape("check suite")),
         (None, Some("commit_status")) => Some(html::escape("commit status")),
         (None, Some("push")) => Some(html::escape("push")),

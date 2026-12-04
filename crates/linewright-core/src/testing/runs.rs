@@ -3,10 +3,10 @@ use std::num::NonZeroU32;
 
 use chrono::TimeDelta;
 
+use crate::cost::SessionCost;
 use crate::domain::Number;
 use crate::runs::{
-    AtStart, Begin, Layers, Ran, Recorded, RunId, Runs, SessionEntry, SessionKept, StartedBy,
-    StartedItem, State,
+    AtStart, Begin, Layers, Ran, Recorded, RunId, Runs, SessionEntry, StartedBy, StartedItem, State,
 };
 use crate::testing::at;
 use crate::work_settings::Effort;
@@ -16,6 +16,7 @@ use crate::work_settings::Effort;
 pub fn ended_done(id: u64, start: &str, sessions: Vec<SessionEntry>) -> Recorded {
     let mut recorded = Recorded::new(
         RunId::new(id).unwrap(),
+        labeled("ready-for-agent"),
         at(start),
         State::Done {
             at: at(start) + TimeDelta::minutes(1),
@@ -23,6 +24,14 @@ pub fn ended_done(id: u64, start: &str, sessions: Vec<SessionEntry>) -> Recorded
     );
     recorded.sessions = sessions;
     recorded
+}
+
+/// The item #`number`, open as a run started on it.
+pub fn open_item(number: u64) -> StartedItem {
+    StartedItem {
+        number: Number(number),
+        at_start: AtStart::Open,
+    }
 }
 
 /// What started a run in a test: `issue_labeled` with `label`, which the
@@ -61,9 +70,9 @@ pub async fn begun(runs: &Runs, item: Option<u64>, start: &str) -> RunId {
     .unwrap_or_else(|e| panic!("beginning a run: {e:#}"))
 }
 
-pub fn ran(model: Option<&str>, reported_model: Option<&str>, effort: Option<Effort>) -> Ran {
+pub fn ran(model: &str, reported_model: Option<&str>, effort: Effort) -> Ran {
     Ran {
-        model: model.map(str::to_string),
+        model: model.to_owned(),
         reported_model: reported_model.map(str::to_string),
         effort,
         layers: Layers {
@@ -73,11 +82,14 @@ pub fn ran(model: Option<&str>, reported_model: Option<&str>, effort: Option<Eff
     }
 }
 
-pub fn session(n: usize, ran: Option<Ran>) -> SessionEntry {
+/// The `n`th session of a run, of `worker`, which ran with `ran` and kept
+/// no figures of its cost.
+pub fn session(n: usize, worker: &str, ran: Ran) -> SessionEntry {
     SessionEntry {
         dir: format!("sessions/1/{n}").into(),
-        worker: None,
-        kept: ran.map(|ran| SessionKept { ran, cost: None }),
+        worker: worker.to_owned(),
+        ran,
+        cost: SessionCost::default(),
     }
 }
 

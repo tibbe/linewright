@@ -16,13 +16,12 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    AtStart, Begin, Beside, CameToWait, EarlierRun, End, Files, FilesId, InFlight, Journalled,
-    Next, NotFailed, NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded,
-    RunId, SessionEntry, SessionKept, SessionNumber, StageSession, StageVisit, Standing, StartedBy,
-    State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    AtStart, Begin, Beside, CameToWait, End, Files, FilesId, InFlight, Journalled, Next, NotFailed,
+    NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId,
+    SessionEntry, SessionNumber, StageSession, StageVisit, Standing, StartedBy, StartedItem, State,
+    Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
-use crate::database::made::{self, Made};
 use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;
@@ -81,21 +80,19 @@ pub(super) async fn files(pool: &SqlitePool, id: FilesId) -> Result<Option<Files
 }
 
 /// How `item_at_start` keeps how a run's item stood at its start: `open`,
-/// `closed` at an unknown time, or the time it closed.
+/// or the time it closed.
 fn at_start_text(at_start: AtStart) -> String {
     match at_start {
         AtStart::Open => "open".to_owned(),
-        AtStart::Closed { at: None } => "closed".to_owned(),
-        AtStart::Closed { at: Some(at) } => time_text(at),
+        AtStart::Closed { at } => time_text(at),
     }
 }
 
 fn at_start_of(text: &str) -> Result<AtStart> {
     Ok(match text {
         "open" => AtStart::Open,
-        "closed" => AtStart::Closed { at: None },
         at => AtStart::Closed {
-            at: Some(parse_time(at).context("reading how a run's item stood at its start")?),
+            at: parse_time(at).context("reading how a run's item stood at its start")?,
         },
     })
 }
@@ -298,30 +295,6 @@ async fn cancel_waiting_beside(
     cancelled.into_iter().map(RunId::of_row).collect()
 }
 
-pub(super) async fn pin_wait(
-    pool: &SqlitePool,
-    run: RunId,
-    visit: Visit,
-    commit: &CommitId,
-) -> Result<()> {
-    let pinned = sqlx::query(
-        "UPDATE run_stages SET wait_commit = COALESCE(wait_commit, ?)
-            WHERE run = ? AND visit = ? AND wait = 1",
-    )
-    .bind(commit.as_str())
-    .bind(run.row()?)
-    .bind(i64::from(visit.get()))
-    .execute(pool)
-    .await
-    .with_context(|| format!("recording the commit of the wait of the run {run}"))?;
-    anyhow::ensure!(
-        pinned.rows_affected() == 1,
-        "the run {run} came to no wait at its visit {}",
-        visit.get()
-    );
-    Ok(())
-}
-
 pub(super) async fn stage_ended(
     pool: &SqlitePool,
     run: RunId,
@@ -366,36 +339,6 @@ pub(super) async fn stage_ended(
         .with_context(recording)?;
     }
     tx.commit().await.with_context(recording)
-}
-
-pub(super) async fn make_filed(
-    pool: &SqlitePool,
-    filed: &BTreeMap<EarlierRun, Vec<Number>>,
-) -> Result<bool> {
-    let making = "making the record of the issues that earlier runs filed";
-    let mut tx = pool.begin_with(WRITING).await.context(making)?;
-    if made::is_made(&mut *tx, Made::Filed).await? {
-        return Ok(false);
-    }
-    let visit = 1_i64;
-    for (run, numbers) in filed {
-        for (seq, number) in numbers.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO run_outputs (run, visit, seq, kind, number) VALUES (?, ?, ?, ?, ?)",
-            )
-            .bind(run.id().row()?)
-            .bind(visit)
-            .bind(i64::try_from(seq)?)
-            .bind(ISSUE)
-            .bind(number_row(*number)?)
-            .execute(&mut *tx)
-            .await
-            .with_context(|| format!("recording what the run {} filed", run.id()))?;
-        }
-    }
-    made::mark(&mut tx, Made::Filed).await?;
-    tx.commit().await.context(making)?;
-    Ok(true)
 }
 
 const ISSUE: &str = "issue";
@@ -654,7 +597,7 @@ pub(super) async fn keep_session(
     )
     .bind(relative(work_dir, &session.record)?)
     .bind(json(&session.ran)?)
-    .bind(session.cost.as_ref().map(json).transpose()?)
+    .bind(json(&session.cost)?)
     .bind(&session.worker)
     .bind(&session.harness)
     .bind(session.counted.as_secs_f64())
@@ -709,7 +652,7 @@ async fn add_session(
     .bind(run.row()?)
     .bind(relative(work_dir, &session.record)?)
     .bind(json(&session.ran)?)
-    .bind(session.cost.as_ref().map(json).transpose()?)
+    .bind(json(&session.cost)?)
     .bind(&session.worker)
     .bind(&session.harness)
     .bind(session.counted.as_secs_f64())
@@ -762,20 +705,13 @@ pub(super) async fn session(
         return Ok(None);
     };
     let entry = session_entry(&row, work_dir)?;
-    let kept = entry
-        .kept
-        .with_context(|| format!("the session of {worker} in the run {run} keeps no settings"))?;
     let session = WorkerSession {
-        worker: worker.to_owned(),
-        harness: row
-            .try_get::<Option<String>, _>("harness")?
-            .with_context(|| format!("the session of {worker} in the run {run} has no ID"))?,
+        worker: entry.worker,
+        harness: row.try_get("harness")?,
         record: entry.dir,
-        counted: Duration::try_from_secs_f64(
-            row.try_get::<Option<f64>, _>("counted")?.unwrap_or(0.0),
-        )?,
-        ran: kept.ran,
-        cost: kept.cost,
+        counted: Duration::try_from_secs_f64(row.try_get("counted")?)?,
+        ran: entry.ran,
+        cost: entry.cost,
     };
     Ok(Some(NumberedSession {
         number: SessionNumber(row.try_get("seq")?),
@@ -933,8 +869,8 @@ async fn going_on(
 ) -> Result<InFlight> {
     let reading = || "reading what a run goes on from".to_owned();
     let run = recorded(tx, work_dir, row).await?;
-    let (clone, taken): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT clone, taken FROM runs WHERE id = ?")
+    let (files, clone, taken): (i64, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT files, clone, taken FROM runs WHERE id = ?")
             .bind(run.id.row()?)
             .fetch_one(&mut **tx)
             .await
@@ -971,6 +907,7 @@ async fn going_on(
     InFlight::of(
         run,
         Beside {
+            files: FilesId(files),
             result,
             wait_commit: wait_commit.as_deref().map(CommitId::from),
             clone,
@@ -984,16 +921,23 @@ fn round(row: &SqliteRow) -> Result<NonZeroU32> {
     NonZeroU32::new(u32::try_from(row.try_get::<i64, _>("round")?)?).context("a round is 0")
 }
 
-fn started_by(row: &SqliteRow) -> Result<Option<StartedBy>> {
-    let event = row.try_get::<Option<&str>, _>("event")?;
-    let entry = row.try_get::<Option<i64>, _>("entry")?;
-    Ok(match (event, entry) {
-        (Some(event), Some(entry)) => Some(StartedBy {
-            event: serde_json::from_str(event).context("reading what started a run")?,
-            entry: NonZeroU32::new(u32::try_from(entry)?).context("an entry of `on` is 0")?,
-        }),
-        _ => None,
+fn started_by(row: &SqliteRow) -> Result<StartedBy> {
+    Ok(StartedBy {
+        event: serde_json::from_str(row.try_get("event")?).context("reading what started a run")?,
+        entry: NonZeroU32::new(u32::try_from(row.try_get::<i64, _>("entry")?)?)
+            .context("an entry of `on` is 0")?,
     })
+}
+
+/// The run's item, with how it stood at the run's start.
+fn started_item(row: &SqliteRow) -> Result<Option<StartedItem>> {
+    let Some(number) = number_of(row.try_get("item")?)? else {
+        return Ok(None);
+    };
+    Ok(Some(StartedItem {
+        number,
+        at_start: at_start_of(row.try_get("item_at_start")?)?,
+    }))
 }
 
 pub(super) async fn wait_event(
@@ -1289,14 +1233,9 @@ async fn recorded(
         id,
         started_at: parse_time(row.try_get("started_at")?)?,
         started_by: started_by(row)?,
-        item: number_of(row.try_get("item")?)?,
-        at_start: row
-            .try_get::<Option<&str>, _>("item_at_start")?
-            .map(at_start_of)
-            .transpose()?,
+        item: started_item(row)?,
         pull: number_of(row.try_get("pull")?)?,
         branch: row.try_get("branch")?,
-        files: row.try_get::<Option<i64>, _>("files")?.map(FilesId),
         state: State::of_parts(
             Outcome::parse(row.try_get("outcome")?)?,
             row.try_get::<Option<&str>, _>("ended_at")?
@@ -1314,21 +1253,15 @@ async fn recorded(
 
 fn session_entry(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {
     let dir = work_dir.join(PathBuf::from(row.try_get::<&str, _>("dir")?));
-    let ran = row
-        .try_get::<Option<&str>, _>("ran")?
-        .map(serde_json::from_str::<Ran>)
-        .transpose()
+    let ran = serde_json::from_str::<Ran>(row.try_get("ran")?)
         .with_context(|| format!("reading what the session in {} ran with", dir.display()))?;
-    let cost = row
-        .try_get::<Option<&str>, _>("cost")?
-        .map(serde_json::from_str::<SessionCost>)
-        .transpose()
+    let cost = serde_json::from_str::<SessionCost>(row.try_get("cost")?)
         .with_context(|| format!("reading what the session in {} cost", dir.display()))?;
-    let kept = ran.map(|ran| SessionKept { ran, cost });
     Ok(SessionEntry {
         dir,
         worker: row.try_get("worker")?,
-        kept,
+        ran,
+        cost,
     })
 }
 

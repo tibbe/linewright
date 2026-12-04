@@ -293,7 +293,7 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
         1,
         "one session for the worker: {sessions:?}"
     );
-    assert_eq!(sessions[0].worker.as_deref(), Some("builder"));
+    assert_eq!(sessions[0].worker, "builder");
     let record = SessionRecord::read(&sessions[0].dir).unwrap();
     let prompts: Vec<(&str, &str)> = record
         .stages
@@ -401,7 +401,7 @@ async fn an_event_on_an_item_that_a_working_run_holds_waits_and_starts_its_run_w
     let second = runs.get(run(2)).await.unwrap().unwrap();
     assert_eq!(first.outcome(), Outcome::Done);
     assert_eq!(second.outcome(), Outcome::Done);
-    assert_eq!(second.item, Some(issue));
+    assert_eq!(second.item_number(), Some(issue));
     assert!(
         second.started_at >= first.state.ended_at().unwrap(),
         "the second run starts once the first ends"
@@ -875,7 +875,7 @@ async fn a_workers_first_session_is_in_the_runs_record_while_it_works() {
     let [working] = &recorded.sessions[..] else {
         panic!("the working session: {:?}", recorded.sessions);
     };
-    assert_eq!(working.worker.as_deref(), Some("builder"));
+    assert_eq!(working.worker, "builder");
     assert!(working.dir.starts_with(&design_records), "{working:?}");
     let transcript = linewright_core::logs::answer(
         Some(&runs),

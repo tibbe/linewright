@@ -10,9 +10,9 @@ use serde::Serialize;
 use crate::access::{Permit, Read};
 use crate::api::Sources;
 use crate::domain::{Number, Timestamp};
-use crate::logs;
+use crate::logs::{self, Followed};
 
-use crate::runs::{Outcome, Output, Ran, Recorded, RunId, StageVisit, StartedBy};
+use crate::runs::{Outcome, Output, Ran, Recorded, RunId, StageVisit};
 use crate::transcript::lines::{self, Stamped, Verbosity};
 use crate::transcript::{Session, Working};
 
@@ -54,9 +54,8 @@ pub struct RunHeading {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     pub started_at: Timestamp,
-    /// From its start to its end, waits included, or so far; `None` for a
-    /// run that ended at no known time.
-    pub duration_seconds: Option<i64>,
+    /// From its start to its end, waits included, or so far.
+    pub duration_seconds: i64,
     pub outcome: Outcome,
     /// Whether the failed run was discarded.
     pub discarded: bool,
@@ -78,16 +77,13 @@ pub struct RunOutline {
     /// For a failed run, the run in flight that holds its item or its pull
     /// request, if one does.
     pub held_by: Option<RunId>,
-    /// Whether the record keeps what the run goes on from: what started it
-    /// and its files.
-    pub goes_on_from: bool,
 }
 
 impl RunOutline {
     /// Whether a person can resume it: it failed, was not discarded, and
     /// no other run holds what it held.
     pub fn resumable(&self) -> bool {
-        self.discardable() && self.held_by.is_none() && self.goes_on_from
+        self.discardable() && self.held_by.is_none()
     }
 
     /// Whether a person can discard it: it failed, and was not discarded.
@@ -109,17 +105,16 @@ pub struct StageScreen {
     pub outputs: Vec<Output>,
     /// When the run came to it.
     pub started_at: Timestamp,
-    /// How long the run was at it, or has been so far; `None` where it
-    /// ended at no known time.
-    pub duration_seconds: Option<i64>,
+    /// How long the run was at it, or has been so far.
+    pub duration_seconds: i64,
 }
 
 /// A stage's outcome as Stages shows it: by its name in the pipeline, or,
 /// for the last stage of a run that did not end done, the run's own there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageOutcome {
-    /// By its name in the pipeline; `None` for the stage of a run an
-    /// earlier release kept.
+    /// By its name in the pipeline; `None` for a stage that the run's end
+    /// ended, failed or cancelled, before the run went on from it.
     Named(Option<String>),
     /// The run's: working at an agent stage, waiting at a wait, failed or
     /// cancelled.
@@ -160,11 +155,12 @@ impl StageScreen {
         };
         let at_it = last && run.in_flight() && visit.outcome.is_none();
         let ended_at = if at_it {
-            Some(now)
+            now
         } else {
             visit
                 .ended_at
                 .or_else(|| last.then(|| recorded.state.ended_at()).flatten())
+                .unwrap_or(now)
         };
         StageScreen {
             stage: visit.stage.clone(),
@@ -172,7 +168,7 @@ impl StageScreen {
             outcome,
             outputs: visit.outputs.clone(),
             started_at: visit.started_at,
-            duration_seconds: ended_at.map(|ended_at| (ended_at - visit.started_at).num_seconds()),
+            duration_seconds: (ended_at - visit.started_at).num_seconds(),
         }
     }
 }
@@ -188,7 +184,7 @@ pub struct SessionScreen {
     /// How long it has run, leaving out its waits for the usage limit;
     /// `None` where when it started is not known.
     pub duration_seconds: Option<f64>,
-    /// `None` for a session recorded before Linewright kept it.
+    /// `None` for a trial's scorer until it keeps its score.
     #[serde(flatten)]
     pub ran: Option<Ran>,
     /// While it waits for the usage limit, in its turn or between turns.
@@ -235,20 +231,34 @@ impl RunHeading {
     pub fn of(recorded: &Recorded, now: Timestamp) -> RunHeading {
         RunHeading {
             id: recorded.id,
-            item: recorded.item,
+            item: recorded.item_number(),
             pull: recorded.pull,
             stage: recorded.stage().map(str::to_owned),
-            event: recorded
-                .started_by
-                .as_ref()
-                .and_then(StartedBy::event_name)
-                .map(str::to_owned),
+            event: recorded.started_by.event_name().map(str::to_owned),
             started_at: recorded.started_at,
-            duration_seconds: recorded.duration(now).map(|span| span.num_seconds()),
+            duration_seconds: recorded.duration(now).num_seconds(),
             outcome: recorded.outcome(),
             discarded: recorded.state.discarded(),
             reason: recorded.state.reason().map(str::to_owned),
             started_no_session: !recorded.outcome().in_flight() && recorded.sessions.is_empty(),
+        }
+    }
+
+    /// The heading of a trial's scorer, followed as `scorer`, as of `now`:
+    /// on no item and at no stage, which nothing started.
+    pub fn of_scorer(scorer: &Followed, now: Timestamp) -> RunHeading {
+        RunHeading {
+            id: scorer.id,
+            item: None,
+            pull: None,
+            stage: None,
+            event: None,
+            started_at: scorer.started_at,
+            duration_seconds: scorer.state.lasted(scorer.started_at, now).num_seconds(),
+            outcome: scorer.state.outcome(),
+            discarded: false,
+            reason: None,
+            started_no_session: false,
         }
     }
 }
@@ -274,10 +284,7 @@ pub async fn run_outline(
     };
     let now = sources.clock.now();
     let held_by = if recorded.outcome() == Outcome::Failed && !recorded.state.discarded() {
-        let held: Vec<Number> = [recorded.item, recorded.pull]
-            .into_iter()
-            .flatten()
-            .collect();
+        let held = recorded.held();
         sources
             .runs
             .in_flight()
@@ -297,7 +304,6 @@ pub async fn run_outline(
         heading: RunHeading::of(&recorded, now),
         stages: StageScreen::all_of(&recorded, now),
         held_by,
-        goes_on_from: recorded.goes_on_from(),
     }))
 }
 
@@ -323,11 +329,36 @@ impl RunScreen {
     ///
     /// When the records of its sessions cannot be read.
     pub fn of(recorded: &Recorded, verbosity: Verbosity, now: Timestamp) -> Result<RunScreen> {
-        let transcript = logs::transcript_of(recorded)?;
+        RunScreen::followed(
+            RunHeading::of(recorded, now),
+            &Followed::from(recorded),
+            verbosity,
+            now,
+        )
+    }
+
+    /// A trial's scorer, followed as `scorer`, as its screen shows it as of
+    /// `now`, its transcript in the view `verbosity` says.
+    ///
+    /// # Errors
+    ///
+    /// When the scorer's record cannot be read.
+    pub fn of_scorer(scorer: &Followed, verbosity: Verbosity, now: Timestamp) -> Result<RunScreen> {
+        RunScreen::followed(RunHeading::of_scorer(scorer, now), scorer, verbosity, now)
+    }
+
+    /// The screen of `followed` under `heading`.
+    fn followed(
+        heading: RunHeading,
+        followed: &Followed,
+        verbosity: Verbosity,
+        now: Timestamp,
+    ) -> Result<RunScreen> {
+        let transcript = logs::transcript_of(followed)?;
         let sessions = transcript
             .sessions
             .iter()
-            .zip(&recorded.sessions)
+            .zip(&followed.sessions)
             .enumerate()
             .filter(|(i, _)| lines::shows_session(&transcript, i + 1))
             .map(|(i, (session, entry))| {
@@ -339,7 +370,7 @@ impl RunScreen {
             .map(|(entry, line)| EntryScreen { id: entry, line })
             .collect();
         Ok(RunScreen {
-            heading: RunHeading::of(recorded, now),
+            heading,
             sessions,
             entries,
         })
@@ -378,7 +409,12 @@ mod tests {
     /// A run that `state` stands as, which came to `design`, ended
     /// `designed` at 12:05, then to `last`, from 12:05.
     fn run(state: State, last: StageVisit) -> Recorded {
-        let mut run = Recorded::new(RunId::new(1).unwrap(), at("2026-10-14T12:00:00Z"), state);
+        let mut run = Recorded::new(
+            RunId::new(1).unwrap(),
+            crate::testing::runs::labeled("ready-for-agent"),
+            at("2026-10-14T12:00:00Z"),
+            state,
+        );
         run.stages = vec![
             visit(
                 "design",
@@ -392,7 +428,7 @@ mod tests {
     }
 
     /// Each stage's outcome and duration, and whether it is current.
-    fn shown(run: &Recorded) -> Vec<(StageOutcome, Option<i64>, bool)> {
+    fn shown(run: &Recorded) -> Vec<(StageOutcome, i64, bool)> {
         StageScreen::all_of(run, at("2026-10-14T12:15:00Z"))
             .into_iter()
             .map(|stage| {
@@ -405,12 +441,8 @@ mod tests {
             .collect()
     }
 
-    fn designed() -> (StageOutcome, Option<i64>, bool) {
-        (
-            StageOutcome::Named(Some("designed".into())),
-            Some(300),
-            false,
-        )
+    fn designed() -> (StageOutcome, i64, bool) {
+        (StageOutcome::Named(Some("designed".into())), 300, false)
     }
 
     #[test_log::test]
@@ -420,17 +452,11 @@ mod tests {
 
         assert_eq!(
             shown(&run(State::Working { session: None }, at_implement)),
-            [
-                designed(),
-                (StageOutcome::Run(Outcome::Working), Some(600), true)
-            ]
+            [designed(), (StageOutcome::Run(Outcome::Working), 600, true)]
         );
         assert_eq!(
             shown(&run(State::Waiting, at_checks)),
-            [
-                designed(),
-                (StageOutcome::Run(Outcome::Waiting), Some(600), true)
-            ]
+            [designed(), (StageOutcome::Run(Outcome::Waiting), 600, true)]
         );
     }
 
@@ -446,23 +472,13 @@ mod tests {
 
         assert_eq!(
             shown(&run(failed, at_implement())),
-            [
-                designed(),
-                (StageOutcome::Run(Outcome::Failed), Some(300), false)
-            ]
+            [designed(), (StageOutcome::Run(Outcome::Failed), 300, false)]
         );
         assert_eq!(
-            shown(&run(State::Cancelled { at: Some(ended) }, at_implement())),
+            shown(&run(State::Cancelled { at: ended }, at_implement())),
             [
                 designed(),
-                (StageOutcome::Run(Outcome::Cancelled), Some(300), false)
-            ]
-        );
-        assert_eq!(
-            shown(&run(State::Cancelled { at: None }, at_implement())),
-            [
-                designed(),
-                (StageOutcome::Run(Outcome::Cancelled), None, false)
+                (StageOutcome::Run(Outcome::Cancelled), 300, false)
             ]
         );
     }
@@ -480,7 +496,7 @@ mod tests {
             shown(&run(State::Working { session: None }, passed)),
             [
                 designed(),
-                (StageOutcome::Named(Some("passed".into())), Some(420), false)
+                (StageOutcome::Named(Some("passed".into())), 420, false)
             ]
         );
     }
@@ -503,7 +519,7 @@ mod tests {
             )),
             [
                 designed(),
-                (StageOutcome::Named(Some("done".into())), Some(180), false)
+                (StageOutcome::Named(Some("done".into())), 180, false)
             ]
         );
     }

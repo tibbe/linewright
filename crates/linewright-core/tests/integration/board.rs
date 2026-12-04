@@ -14,7 +14,8 @@ use linewright_core::domain::{
     ReviewDecision, Timestamp,
 };
 use linewright_core::engine::{Hold, Holder, Why};
-use linewright_core::runs::{AtStart, Output, Recorded, RunId, StageVisit, State};
+use linewright_core::runs::{AtStart, Output, Recorded, RunId, StageVisit, StartedItem, State};
+use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{at, issue_seen as issue, linewright, work};
 use rstest::rstest;
 
@@ -57,8 +58,13 @@ fn closed_by(issue: IssueSeen, pull: u64, author: &str) -> IssueSeen {
 /// Run `id` on `item`, started at 10:00, standing as `state`.
 fn run(id: u64, item: u64, state: State) -> Recorded {
     Recorded {
-        item: Some(Number(item)),
-        ..Recorded::new(RunId::new(id).unwrap(), at("2026-10-01T10:00:00Z"), state)
+        item: Some(open_item(item)),
+        ..Recorded::new(
+            RunId::new(id).unwrap(),
+            labeled("ready-for-agent"),
+            at("2026-10-01T10:00:00Z"),
+            state,
+        )
     }
 }
 
@@ -640,7 +646,10 @@ fn on_merged(state: State, at_start: AtStart) -> Scene {
             ..pull(1, &[])
         })],
         vec![Recorded {
-            at_start: Some(at_start),
+            item: Some(StartedItem {
+                number: Number(1),
+                at_start,
+            }),
             ..run(1, 1, state)
         }],
         vec![],
@@ -650,9 +659,7 @@ fn on_merged(state: State, at_start: AtStart) -> Scene {
 /// As the run that its merge started found the pull request of
 /// [`on_merged`].
 fn after_the_merge() -> AtStart {
-    AtStart::Closed {
-        at: Some(at(MERGED_AT)),
-    }
+    AtStart::Closed { at: at(MERGED_AT) }
 }
 
 fn working_after_the_merge() -> Scene {
@@ -676,25 +683,6 @@ fn failed_after_the_merge_and_discarded() -> Scene {
 
 fn failed_and_started_before_the_merge() -> Scene {
     on_merged(failed(), AtStart::Open)
-}
-
-/// An issue closed at a time its read did not give, whose run, which its
-/// close started, failed.
-fn closed_at_no_time_with_a_failed_run() -> Scene {
-    Scene::of(
-        vec![issue_with(|issue| {
-            issue.closed = Some(IssueClosed {
-                at: None,
-                merged_in: None,
-                reason: Some(IssueCloseReason::Completed),
-            });
-        })],
-        vec![Recorded {
-            at_start: Some(AtStart::Closed { at: None }),
-            ..run(1, 1, failed())
-        }],
-        vec![],
-    )
 }
 
 fn waits_after_the_merge() -> Scene {
@@ -727,11 +715,6 @@ fn ready_for_human_after_the_merge() -> Scene {
     failed_and_started_before_the_merge,
     Column::Done,
     Some("merged · 2026-10-01 11:45:00 UTC")
-)]
-#[case::closed_at_a_time_not_read(
-    closed_at_no_time_with_a_failed_run,
-    Column::Done,
-    Some("closed as completed · 2026-10-01 09:00:00 UTC")
 )]
 #[case::its_run_waits(
     waits_after_the_merge,
@@ -1239,7 +1222,9 @@ fn a_lane_whose_closed_parent_a_run_works_on_is_not_finished() {
 #[test_log::test]
 fn a_lane_whose_parent_is_open_is_not_finished() {
     let mut scene = a_parent_with_sub_issues();
-    scene.runs.retain(|run| run.item != Some(Number(2)));
+    scene
+        .runs
+        .retain(|run| run.item_number() != Some(Number(2)));
     scene.items.retain(|item| item.number() != Number(2));
     scene.waiting.clear();
     scene.items.retain(|item| item.number() != Number(5));

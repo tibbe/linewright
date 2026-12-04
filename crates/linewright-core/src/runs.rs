@@ -28,7 +28,6 @@ use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
 use crate::session_env::SessionEnv;
 use crate::status::Paint;
-use crate::store::filters::EventName;
 use crate::transcript::Live;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
 
@@ -218,10 +217,6 @@ impl fmt::Display for Outcome {
     }
 }
 
-/// The reason of each run that an earlier release kept as handed back or
-/// failed, which this release keeps as failed and discarded.
-pub const ENDED_BEFORE_RESUMING: &str = "it ended before runs could be resumed";
-
 /// Where a run stands: in flight, working or at a wait, or how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -235,9 +230,8 @@ pub enum State {
     Done {
         at: Timestamp,
     },
-    /// `at` is `None` for a run an earlier release kept that never ended.
     Cancelled {
-        at: Option<Timestamp>,
+        at: Timestamp,
     },
     Failed {
         at: Timestamp,
@@ -267,7 +261,7 @@ impl State {
             (Outcome::Working, None, None, false) => State::Working { session: working },
             (Outcome::Waiting, None, None, false) => State::Waiting,
             (Outcome::Done, Some(at), None, false) => State::Done { at },
-            (Outcome::Cancelled, at, None, false) => State::Cancelled { at },
+            (Outcome::Cancelled, Some(at), None, false) => State::Cancelled { at },
             (Outcome::Failed, Some(at), Some(reason), discarded) => State::Failed {
                 at,
                 reason,
@@ -290,13 +284,17 @@ impl State {
         }
     }
 
-    /// When the run ended; `None` in flight, and for a run that ended at no
-    /// known time.
+    /// The time from `started_at` to the run's end, or for a run in flight,
+    /// as of `now`.
+    pub fn lasted(&self, started_at: Timestamp, now: Timestamp) -> TimeDelta {
+        self.ended_at().unwrap_or(now) - started_at
+    }
+
+    /// When the run ended; `None` in flight.
     pub fn ended_at(&self) -> Option<Timestamp> {
         match self {
             State::Working { .. } | State::Waiting => None,
-            State::Done { at } | State::Failed { at, .. } => Some(*at),
-            State::Cancelled { at } => *at,
+            State::Done { at } | State::Cancelled { at } | State::Failed { at, .. } => Some(*at),
         }
     }
 
@@ -337,17 +335,6 @@ impl StartedBy {
     pub fn event_name(&self) -> Option<&str> {
         self.event["event"].as_str()
     }
-
-    /// Whether its event was the close or the merge of the run's item.
-    fn closed_the_item(&self) -> bool {
-        [
-            EventName::IssueClosed,
-            EventName::PullRequestClosed,
-            EventName::PullRequestMerged,
-        ]
-        .iter()
-        .any(|closing| self.event_name() == Some(closing.name()))
-    }
 }
 
 /// How a run's item stood when the run started, as Linewright last read it.
@@ -355,12 +342,7 @@ impl StartedBy {
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum AtStart {
     Open,
-    /// `at` is `None` for a run of an earlier release that its item's close
-    /// or merge started.
-    Closed {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<Timestamp>,
-    },
+    Closed { at: Timestamp },
 }
 
 impl AtStart {
@@ -369,31 +351,18 @@ impl AtStart {
     pub fn of(read: Openness) -> AtStart {
         match read {
             Openness::Open => AtStart::Open,
-            Openness::Closed { at } => AtStart::Closed { at: Some(at) },
-        }
-    }
-
-    /// How the item stood at the start of a run that an earlier release
-    /// kept, which recorded nothing of it: closed at an unknown time where
-    /// its close or merge started the run, as `started_by` says, and open
-    /// otherwise.
-    fn earlier(started_by: Option<&StartedBy>) -> AtStart {
-        if started_by.is_some_and(StartedBy::closed_the_item) {
-            AtStart::Closed { at: None }
-        } else {
-            AtStart::Open
+            Openness::Closed { at } => AtStart::Closed { at },
         }
     }
 
     /// How an item that stood as this at a run's start stands now, as `now`.
-    /// An item closed by the close it was closed by at the start, any close
-    /// where that is unknown, was closed before the start; one closed by
-    /// another close, after a reopening, was closed since.
+    /// An item closed by the close it was closed by at the start was closed
+    /// before the start; one closed by another close, after a reopening, was
+    /// closed since.
     fn closing(self, now: Openness) -> Closing {
         match (self, now) {
             (_, Openness::Open) => Closing::Open,
-            (AtStart::Closed { at: None }, Openness::Closed { .. }) => Closing::BeforeStart,
-            (AtStart::Closed { at: Some(then) }, Openness::Closed { at }) if then == at => {
+            (AtStart::Closed { at: then }, Openness::Closed { at }) if then == at => {
                 Closing::BeforeStart
             }
             (AtStart::Open | AtStart::Closed { .. }, Openness::Closed { .. }) => {
@@ -486,25 +455,6 @@ pub enum Standing {
     Waiting(CommitId),
 }
 
-/// Where a run in flight is, as the record keeps it: as a [`Position`], but
-/// a wait that an earlier release recorded has no commit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptPosition {
-    pub stage: String,
-    /// From 1; 1 outside a loop.
-    pub round: NonZeroU32,
-    pub standing: KeptStanding,
-}
-
-/// Whether a run works at a stage, or waits there, as the record keeps it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeptStanding {
-    Working,
-    /// At a wait about this commit; `None` for a wait that an earlier
-    /// release recorded.
-    Waiting(Option<CommitId>),
-}
-
 /// A run that came to a wait: the visit of the wait, and the runs that
 /// waited on its pull request, which its coming cancelled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -564,7 +514,8 @@ pub struct StageVisit {
     /// Whether the stage is a wait.
     pub wait: bool,
     /// The stage's outcome, by its name in the pipeline; `None` until it
-    /// ends, and for the stage of a run an earlier release kept.
+    /// ends, and for the stage that the run's end ended, failed or
+    /// cancelled, which ends with no outcome of its own.
     pub outcome: Option<String>,
     /// What the outputs of its result made, in order.
     pub outputs: Vec<Output>,
@@ -644,7 +595,7 @@ pub struct WorkerSession {
     pub counted: Duration,
     /// What it ran with, and where each setting came from.
     pub ran: Ran,
-    pub cost: Option<SessionCost>,
+    pub cost: SessionCost,
 }
 
 /// A session's number in its run, which names it in the run's record.
@@ -683,16 +634,16 @@ pub enum Next {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InFlight {
     pub id: RunId,
-    pub started_by: Option<StartedBy>,
+    pub started_by: StartedBy,
     pub item: Option<StartedItem>,
     pub pull: Option<Number>,
     pub branch: Option<String>,
-    pub files: Option<FilesId>,
+    pub files: FilesId,
     /// The operator's `session-env` and `session-pass-env` as it started.
     pub operator_env: SessionEnv,
     /// Its stage, the time it came to it, and the stage's visit; `None`
     /// before its first.
-    pub at: Option<(Visit, KeptPosition, Timestamp)>,
+    pub at: Option<(Visit, Position, Timestamp)>,
     /// The outcome of its stage, once the stage has ended: its outputs are
     /// made.
     pub stage_outcome: Option<String>,
@@ -709,6 +660,7 @@ pub struct InFlight {
 
 /// What the record keeps of a run in flight beside its row and its stages.
 struct Beside {
+    files: FilesId,
     result: Option<serde_json::Value>,
     /// The commit of its last stage, where that is a wait.
     wait_commit: Option<CommitId>,
@@ -718,15 +670,6 @@ struct Beside {
 }
 
 impl InFlight {
-    /// The items that it is on: its item, and its pull request where that
-    /// is another.
-    pub fn on(&self) -> Vec<Number> {
-        let item = self.item.map(|item| item.number);
-        item.into_iter()
-            .chain(self.pull.filter(|pull| Some(*pull) != item))
-            .collect()
-    }
-
     /// How `number`, which it holds, stands now, as `now`, against its
     /// start.
     pub fn closing(&self, number: Number, now: Openness) -> Closing {
@@ -740,13 +683,15 @@ impl InFlight {
         let at = match (run.stages.last(), Visit::new(visits)) {
             (Some(last), Some(visit)) => Some((
                 visit,
-                KeptPosition {
+                Position {
                     stage: last.stage.clone(),
                     round: last.round,
                     standing: if last.wait {
-                        KeptStanding::Waiting(beside.wait_commit)
+                        Standing::Waiting(beside.wait_commit.with_context(|| {
+                            format!("the wait of the run {} has no commit", run.id)
+                        })?)
                     } else {
-                        KeptStanding::Working
+                        Standing::Working
                     },
                 },
                 last.started_at,
@@ -755,11 +700,11 @@ impl InFlight {
         };
         Ok(InFlight {
             id: run.id,
-            item: run.started_item(),
+            item: run.item,
             started_by: run.started_by,
             pull: run.pull,
             branch: run.branch,
-            files: run.files,
+            files: beside.files,
             operator_env: beside.operator_env,
             stage_outcome: run.stages.last().and_then(|last| last.outcome.clone()),
             stage_cost: run.stages.last().and_then(|last| last.cost.clone()),
@@ -903,42 +848,14 @@ impl fmt::Display for UnexpectedEnd {
     }
 }
 
-/// A session of a run: where its records are, and what Linewright kept of
-/// it.
+/// A session of a run: where its records are, its worker, what it ran
+/// with and what it cost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionEntry {
     pub dir: PathBuf,
-    /// Its worker; `None` for a session of a run an earlier release kept.
-    pub worker: Option<String>,
-    /// `None` for a session recorded before Linewright kept what it ran
-    /// with.
-    pub kept: Option<SessionKept>,
-}
-
-impl SessionEntry {
-    /// What it ran with, `None` for a session recorded before Linewright
-    /// kept it.
-    pub fn ran(&self) -> Option<&Ran> {
-        self.kept.as_ref().map(|kept| &kept.ran)
-    }
-}
-
-impl From<PathBuf> for SessionEntry {
-    fn from(dir: PathBuf) -> SessionEntry {
-        SessionEntry {
-            dir,
-            worker: None,
-            kept: None,
-        }
-    }
-}
-
-/// What Linewright kept of a session: what it ran with, and what it cost.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SessionKept {
+    pub worker: String,
     pub ran: Ran,
-    /// `None` for a session recorded before Linewright kept it.
-    pub cost: Option<SessionCost>,
+    pub cost: SessionCost,
 }
 
 /// What the reports of a session make of what it ran with and what it
@@ -962,13 +879,11 @@ impl SessionReports {
     }
 
     /// A session that goes on with `ran` from what it cost so far, `cost`.
-    pub(crate) fn resumed(ran: Ran, cost: Option<SessionCost>) -> SessionReports {
+    pub(crate) fn resumed(ran: Ran, cost: SessionCost) -> SessionReports {
         SessionReports {
             ran,
-            spend: cost.as_ref().map_or_else(SessionSpend::new, |cost| {
-                SessionSpend::resumed(cost.spend.clone())
-            }),
-            time: cost.and_then(|cost| cost.time),
+            spend: SessionSpend::resumed(cost.spend),
+            time: cost.time,
         }
     }
 
@@ -1001,53 +916,16 @@ impl SessionReports {
 /// the model as the harness reported it ran, and where each of its settings
 /// and brief files came from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(from = "KeptRan")]
 pub struct Ran {
-    /// `None` only in a record kept before every session had a model.
-    pub model: Option<String>,
+    pub model: String,
     /// `None` until the harness reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_model: Option<String>,
-    /// `None` only in a record kept before every session had an effort.
-    pub effort: Option<Effort>,
+    pub effort: Effort,
     pub layers: Layers,
 }
 
-/// A [`Ran`] as a record holds it.
-#[derive(Deserialize, schemars::JsonSchema)]
-struct KeptRan {
-    model: Option<String>,
-    #[serde(default)]
-    reported_model: Option<String>,
-    effort: Option<Effort>,
-    layers: Layers,
-}
-
-/// A model or effort a record does not hold has no source. A record kept
-/// before every session had both gives one it does not hold a source
-/// anyway, Linewright's or the harness's, which no layer was.
-impl From<KeptRan> for Ran {
-    fn from(kept: KeptRan) -> Ran {
-        let mut layers = kept.layers;
-        for (setting, set) in [
-            (Setting::MODEL, kept.model.is_some()),
-            (Setting::EFFORT, kept.effort.is_some()),
-        ] {
-            if !set {
-                layers.settings.remove(&setting);
-            }
-        }
-        Ran {
-            model: kept.model,
-            reported_model: kept.reported_model,
-            effort: kept.effort,
-            layers,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(from = "KeptLayers")]
 pub struct Layers {
     pub settings: BTreeMap<Setting, Layer>,
     /// By the file's path under `briefs/`, such as `prompts/triage.md` or
@@ -1055,68 +933,13 @@ pub struct Layers {
     pub briefs: BTreeMap<String, Layer>,
 }
 
-/// [`Layers`] as a record holds it: its brief files under `briefs`, or
-/// under `prompts` by their paths under `briefs/prompts/`.
-#[derive(Deserialize, schemars::JsonSchema)]
-struct KeptLayers {
-    settings: BTreeMap<Setting, KeptSource>,
-    briefs: Option<BTreeMap<String, Layer>>,
-    prompts: Option<BTreeMap<String, Layer>>,
-}
-
-impl From<KeptLayers> for Layers {
-    fn from(kept: KeptLayers) -> Layers {
-        let briefs = match (kept.briefs, kept.prompts) {
-            (Some(briefs), _) => briefs,
-            (None, prompts) => prompts
-                .into_iter()
-                .flatten()
-                .map(|(path, layer)| (format!("prompts/{path}"), layer))
-                .collect(),
-        };
-        Layers {
-            settings: kept
-                .settings
-                .into_iter()
-                .filter_map(|(setting, source)| match source {
-                    KeptSource::Layer(layer) => Some((setting, layer)),
-                    KeptSource::Harness => None,
-                })
-                .collect(),
-            briefs,
-        }
-    }
-}
-
-/// Where a setting came from, as a record holds it: a layer, or, in a
-/// record kept before every session had a model and effort, `harness`,
-/// for a model or effort none set.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(try_from = "String")]
-enum KeptSource {
-    Layer(Layer),
-    Harness,
-}
-
-/// The error is `Layer`'s, naming the source and the layers.
-impl TryFrom<String> for KeptSource {
-    type Error = serde::de::value::Error;
-
-    fn try_from(name: String) -> Result<KeptSource, Self::Error> {
-        if name == "harness" {
-            return Ok(KeptSource::Harness);
-        }
-        Layer::deserialize(serde::de::value::StrDeserializer::new(&name)).map(KeptSource::Layer)
-    }
-}
-
 impl Ran {
     /// What a session ran with `settings`.
     pub fn new(settings: &SessionSettings) -> Ran {
         Ran {
-            model: Some(settings.model.value.to_string()),
+            model: settings.model.value.to_string(),
             reported_model: None,
-            effort: Some(settings.effort.value),
+            effort: settings.effort.value,
             layers: Layers {
                 settings: settings.sources(),
                 briefs: BTreeMap::new(),
@@ -1125,8 +948,8 @@ impl Ran {
     }
 
     /// The model the harness reported the session ran, else the one set.
-    pub fn model_ran(&self) -> Option<&str> {
-        self.reported_model.as_deref().or(self.model.as_deref())
+    pub fn model_ran(&self) -> &str {
+        self.reported_model.as_deref().unwrap_or(&self.model)
     }
 }
 
@@ -1191,13 +1014,6 @@ impl Runs {
             standing: Standing::Working,
         };
         rows::at(self.db.pool(), run, &position, at).await
-    }
-
-    /// Records `commit` as what the wait of `visit` of run `run` is about,
-    /// where an earlier release recorded the wait without one; a wait that
-    /// has its commit keeps it.
-    pub async fn pin_wait(&self, run: RunId, visit: Visit, commit: &CommitId) -> Result<()> {
-        rows::pin_wait(self.db.pool(), run, visit, commit).await
     }
 
     /// Records that the stage of `visit` ended at `at` with `outcome`, the
@@ -1542,36 +1358,6 @@ impl Runs {
     pub async fn stages(&self) -> Result<Vec<String>> {
         rows::stages(self.db.pool()).await
     }
-
-    /// Makes the record of the issues that the runs an earlier release kept
-    /// filed: `filed` gives, for each run, the issues its visit 1 made, in
-    /// order. It writes them and marks the record made at once, or nothing,
-    /// and writes nothing where the record is made already. Gives whether it
-    /// made it.
-    ///
-    /// # Errors
-    ///
-    /// When the database cannot be written, such as where a run already
-    /// has outputs at its visit 1, having written nothing.
-    pub async fn make_filed(&self, filed: &BTreeMap<EarlierRun, Vec<Number>>) -> Result<bool> {
-        rows::make_filed(self.db.pool(), filed).await
-    }
-}
-
-/// A run that an earlier release kept, with the stage visit 1 that holds
-/// what it made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct EarlierRun(RunId);
-
-impl EarlierRun {
-    /// `run`, where an earlier release kept it and it has a stage visit 1.
-    pub fn of(run: &Recorded) -> Option<EarlierRun> {
-        (run.started_by.is_none() && !run.stages.is_empty()).then_some(EarlierRun(run.id))
-    }
-
-    pub fn id(self) -> RunId {
-        self.0
-    }
 }
 
 /// The directory of a work directory that keeps the records of the
@@ -1583,17 +1369,11 @@ pub(crate) const SESSIONS: &str = "sessions";
 pub struct Recorded {
     pub id: RunId,
     pub started_at: Timestamp,
-    /// `None` for a run that an earlier release kept.
-    pub started_by: Option<StartedBy>,
-    pub item: Option<Number>,
-    /// How its item stood when it started: `None` for a run without an
-    /// item, and for one that an earlier release kept, whose item reads as
-    /// closed at an unknown time where its close or merge started the run,
-    /// and as open otherwise.
-    pub at_start: Option<AtStart>,
+    pub started_by: StartedBy,
+    /// Its item, with how it stood when it started.
+    pub item: Option<StartedItem>,
     pub pull: Option<Number>,
     pub branch: Option<String>,
-    pub files: Option<FilesId>,
     pub state: State,
     /// The stages it came to, in order.
     pub stages: Vec<StageVisit>,
@@ -1602,38 +1382,31 @@ pub struct Recorded {
 }
 
 impl Recorded {
-    /// A run with no item, no stage and no session, that started at
-    /// `started_at` and stands as `state`.
-    pub fn new(id: RunId, started_at: Timestamp, state: State) -> Recorded {
+    /// A run with no item, no stage and no session, that `started_by`
+    /// started at `started_at` and stands as `state`.
+    pub fn new(id: RunId, started_by: StartedBy, started_at: Timestamp, state: State) -> Recorded {
         Recorded {
             id,
             started_at,
-            started_by: None,
+            started_by,
             item: None,
-            at_start: None,
             pull: None,
             branch: None,
-            files: None,
             state,
             stages: vec![],
             sessions: vec![],
         }
     }
 
-    /// Its item, with how it stood when the run started.
-    pub fn started_item(&self) -> Option<StartedItem> {
-        self.item.map(|number| StartedItem {
-            number,
-            at_start: self
-                .at_start
-                .unwrap_or_else(|| AtStart::earlier(self.started_by.as_ref())),
-        })
+    /// The number of its item.
+    pub fn item_number(&self) -> Option<Number> {
+        self.item.map(|item| item.number)
     }
 
     /// How `number`, which it holds, stands now, as `now`, against its
     /// start.
     pub fn closing(&self, number: Number, now: Openness) -> Closing {
-        closing(self.started_item(), number, now)
+        closing(self.item, number, now)
     }
 
     pub fn outcome(&self) -> Outcome {
@@ -1652,7 +1425,7 @@ impl Recorded {
 
     /// Whether it is, or was, on `item`: its item, or its pull request.
     pub fn on(&self, item: Number) -> bool {
-        self.item == Some(item) || self.pull == Some(item)
+        self.item_number() == Some(item) || self.pull == Some(item)
     }
 
     /// The stage it is at, or for a run that ended, the last it was at.
@@ -1660,27 +1433,27 @@ impl Recorded {
         self.stages.last().map(|visit| visit.stage.as_str())
     }
 
-    /// Whether its record keeps what it goes on from: what started it and
-    /// its files.
-    pub fn goes_on_from(&self) -> bool {
-        self.started_by.is_some() && self.files.is_some()
+    /// What it holds, or held: its item and its pull request.
+    pub fn held(&self) -> Vec<Number> {
+        [self.item_number(), self.pull]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Whether a person can resume it, among `all` the runs: it failed, was
-    /// not discarded, keeps what it goes on from, and no run in flight holds
-    /// what it held.
+    /// not discarded, and no run in flight holds what it held.
     pub fn resumable(&self, all: &[Recorded]) -> bool {
-        let held: Vec<Number> = [self.item, self.pull].into_iter().flatten().collect();
+        let held = self.held();
         matches!(
             self.state,
             State::Failed {
                 discarded: false,
                 ..
             }
-        ) && self.goes_on_from()
-            && !all
-                .iter()
-                .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.on(n)))
+        ) && !all
+            .iter()
+            .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.on(n)))
     }
 
     /// Whether it went through `stage`.
@@ -1689,41 +1462,28 @@ impl Recorded {
     }
 
     /// The time from its start to its end, or for a run in flight, as of
-    /// `now`; `None` for a run that ended at no known time.
-    pub fn duration(&self, now: Timestamp) -> Option<TimeDelta> {
-        match (self.outcome().in_flight(), self.state.ended_at()) {
-            (true, _) => Some(now - self.started_at),
-            (false, Some(ended_at)) => Some(ended_at - self.started_at),
-            (false, None) => None,
-        }
+    /// `now`.
+    pub fn duration(&self, now: Timestamp) -> TimeDelta {
+        self.state.lasted(self.started_at, now)
     }
 
-    /// What the run cost: the sum of its sessions' costs. A session with no
-    /// cost kept counts as one with no figures.
+    /// What the run cost: the sum of its sessions' costs.
     pub fn cost(&self) -> RunCost {
-        cost_of(&self.sessions)
-    }
-
-    /// What each of its sessions ran with, `None` for one recorded before
-    /// Linewright kept it.
-    pub fn ran(&self) -> Vec<Option<Ran>> {
-        self.sessions
-            .iter()
-            .map(|session| session.ran().cloned())
-            .collect()
+        RunCost::of(self.sessions.iter().map(|session| &session.cost))
     }
 
     /// As a list of runs shows it, as of `now`, with its sessions where
     /// `sessions`.
     pub fn listed(self, now: Timestamp, sessions: bool) -> Run {
-        let duration_seconds = self.duration(now).map(|span| span.num_seconds());
+        let duration_seconds = self.duration(now).num_seconds();
+        let item = self.item_number();
         let stage = self.stage().map(str::to_owned);
         Run {
             id: self.id,
             outcome: self.state.outcome(),
             discarded: self.state.discarded(),
             reason: self.state.reason().map(str::to_owned),
-            item: self.item,
+            item,
             pull: self.pull,
             stage,
             started_at: self.started_at,
@@ -1734,7 +1494,7 @@ impl Recorded {
                     .into_iter()
                     .map(|session| SessionListed {
                         worker: session.worker,
-                        ran: session.kept.map(|kept| kept.ran),
+                        ran: session.ran,
                     })
                     .collect()
             }),
@@ -1774,9 +1534,8 @@ pub struct Run {
     /// The stage it is at, or that it was last at.
     pub stage: Option<String>,
     pub started_at: Timestamp,
-    /// From its start to its end, waits included, or so far; `None` for a
-    /// run that ended at no known time.
-    pub duration_seconds: Option<i64>,
+    /// From its start to its end, waits included, or so far.
+    pub duration_seconds: i64,
     /// The stages it went through, in order.
     pub stages: Vec<StageListed>,
     /// Its sessions, in a list of one item's runs.
@@ -1788,11 +1547,9 @@ pub struct Run {
 /// with and where each setting came from, and its cost.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SessionListed {
-    /// `None` for a session of a run an earlier release kept.
-    pub worker: Option<String>,
-    /// `None` for a session recorded before Linewright kept it.
+    pub worker: String,
     #[serde(flatten)]
-    pub ran: Option<Ran>,
+    pub ran: Ran,
 }
 
 /// A stage that a run came to, as a list of runs gives it: without what it
@@ -1861,12 +1618,8 @@ pub fn render(listing: &Listing, colour: bool) -> String {
     let mut text = String::new();
     for run in &listing.runs {
         let _ = writeln!(text, "{}", render_run(run, paint));
-        for (i, session) in run.sessions.iter().flatten().enumerate() {
-            let worker = session
-                .worker
-                .clone()
-                .unwrap_or_else(|| format!("session {}", i + 1));
-            let _ = writeln!(text, " {worker}: {}", describe_ran(session.ran.as_ref()));
+        for session in run.sessions.iter().flatten() {
+            let _ = writeln!(text, " {}: {}", session.worker, describe_ran(&session.ran));
         }
     }
     if listing.left_out > 0 {
@@ -1880,34 +1633,11 @@ pub fn render(listing: &Listing, colour: bool) -> String {
     text
 }
 
-/// The sum of the costs of `sessions`, as [`Recorded::cost`] gives it.
-fn cost_of(sessions: &[SessionEntry]) -> RunCost {
-    let unkept = SessionCost::default();
-    RunCost::of(sessions.iter().map(|session| {
-        session
-            .kept
-            .as_ref()
-            .and_then(|kept| kept.cost.as_ref())
-            .unwrap_or(&unkept)
-    }))
-}
-
 /// A session's model, as the harness reported it ran or else as set, and
 /// its effort as set.
-pub fn describe_ran(ran: Option<&Ran>) -> String {
-    let Some(ran) = ran else {
-        return "model and effort not recorded".into();
-    };
-    format!(
-        "model {}, effort {}",
-        ran.model_ran().unwrap_or(NOT_RECORDED),
-        ran.effort.map_or(NOT_RECORDED, Effort::name)
-    )
+pub fn describe_ran(ran: &Ran) -> String {
+    format!("model {}, effort {}", ran.model_ran(), ran.effort.name())
 }
-
-/// A model or effort a record kept before every session had one does not
-/// hold.
-const NOT_RECORDED: &str = "not recorded";
 
 pub(crate) fn render_left_out(left_out: usize, how: &str) -> String {
     format!("left out: {}", left_out_phrase(left_out, how))
@@ -1956,11 +1686,11 @@ pub(crate) fn render_run(run: &Run, paint: Paint) -> String {
 
 /// Where a run is, when it started and how long it ran, after its outcome.
 pub fn describe_run(run: &Run) -> Phrase {
-    let phrase = describe_where(run).text(", started ").time(run.started_at);
-    match duration(run) {
-        Some(duration) => phrase.text(", ran ").then(duration),
-        None => phrase,
-    }
+    describe_where(run)
+        .text(", started ")
+        .time(run.started_at)
+        .text(", ran ")
+        .then(duration(run))
 }
 
 /// The run's item, or "no item", then its stage where it has one.
@@ -1976,12 +1706,11 @@ pub fn describe_where(run: &Run) -> Phrase {
     }
 }
 
-/// How long a run ran, running on while it is in flight; `None` for a run
-/// that ended at no known time.
-pub fn duration(run: &Run) -> Option<Phrase> {
-    let span = TimeDelta::seconds(run.duration_seconds?);
+/// How long a run ran, running on while it is in flight.
+pub fn duration(run: &Run) -> Phrase {
+    let span = TimeDelta::seconds(run.duration_seconds);
     let since = run.outcome.in_flight().then_some(run.started_at);
-    Some(Phrase::default().span(span, since))
+    Phrase::default().span(span, since)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -2059,8 +1788,8 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use crate::cost::{Spend, Tokens, Usd};
+    use crate::testing::at;
     use crate::testing::runs::{begun, labeled, ran};
-    use crate::testing::{at, keep_record};
 
     async fn runs_in(work_dir: &Path) -> Runs {
         Runs::new(
@@ -2188,8 +1917,8 @@ mod tests {
             harness: format!("{worker}-session"),
             record: work_dir.join(format!("sessions/issue-42/{worker}")),
             counted: Duration::from_secs(60),
-            ran: ran(Some("opus"), Some("claude-opus-5-5"), Some(Effort::High)),
-            cost: None,
+            ran: ran("opus", Some("claude-opus-5-5"), Effort::High),
+            cost: SessionCost::default(),
         }
     }
 
@@ -2281,10 +2010,10 @@ mod tests {
             "no later stage goes on in it yet"
         );
         let mut cost_so_far = started.clone();
-        cost_so_far.cost = Some(SessionCost {
+        cost_so_far.cost = SessionCost {
             time: Some(Duration::from_secs(90)),
             spend: Some(figures()),
-        });
+        };
         let first = NumberedSession {
             number,
             session: cost_so_far,
@@ -2294,11 +2023,7 @@ mod tests {
             .unwrap();
         assert_eq!(runs.session(run, "designer").await.unwrap(), None);
         assert_eq!(
-            runs.get(run).await.unwrap().unwrap().sessions[0]
-                .kept
-                .as_ref()
-                .unwrap()
-                .cost,
+            runs.get(run).await.unwrap().unwrap().sessions[0].cost,
             first.session.cost,
             "a session that the stage starts anew after keeps its cost"
         );
@@ -2370,11 +2095,14 @@ mod tests {
     /// `at_start` when it started.
     fn on_42_with_50(at_start: AtStart) -> Recorded {
         Recorded {
-            item: Some(Number(42)),
-            at_start: Some(at_start),
+            item: Some(StartedItem {
+                number: Number(42),
+                at_start,
+            }),
             pull: Some(Number(50)),
             ..Recorded::new(
                 RunId(1),
+                labeled("ready-for-agent"),
                 at("2026-10-14T12:00:00Z"),
                 State::Working { session: None },
             )
@@ -2429,94 +2157,6 @@ mod tests {
         );
     }
 
-    #[test_log::test]
-    fn a_run_of_an_earlier_release_reads_as_closed_at_its_start_only_where_its_items_close_started_it()
-     {
-        let earlier = |event: serde_json::Value| Recorded {
-            started_by: Some(StartedBy {
-                event,
-                entry: NonZeroU32::MIN,
-            }),
-            at_start: None,
-            ..on_42_with_50(AtStart::Open)
-        };
-        let closed = AtStart::Closed { at: None };
-        let cases = [
-            (serde_json::json!({"event": "issue_closed"}), closed),
-            (serde_json::json!({"event": "pull_request_closed"}), closed),
-            (serde_json::json!({"event": "pull_request_merged"}), closed),
-            (serde_json::json!({"event": "issue_labeled"}), AtStart::Open),
-            (
-                serde_json::json!({"event": "issue_commented"}),
-                AtStart::Open,
-            ),
-        ];
-        for (event, at_start) in cases {
-            let run = earlier(event.clone());
-
-            assert_eq!(
-                run.started_item(),
-                Some(StartedItem {
-                    number: Number(42),
-                    at_start
-                }),
-                "{event}"
-            );
-        }
-        let closed_by_a_close = earlier(serde_json::json!({"event": "issue_closed"}));
-        assert_eq!(
-            closed_by_a_close.closing(Number(42), closed_at("2026-10-14T13:00:00Z")),
-            Closing::BeforeStart,
-            "any close"
-        );
-        let unknown = Recorded {
-            started_by: None,
-            at_start: None,
-            ..on_42_with_50(AtStart::Open)
-        };
-        assert_eq!(
-            unknown.started_item().map(|item| item.at_start),
-            Some(AtStart::Open)
-        );
-        let without_an_item = Recorded {
-            item: None,
-            ..earlier(serde_json::json!({"event": "cron_fired"}))
-        };
-        assert_eq!(without_an_item.started_item(), None);
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_run_that_kept_nothing_of_its_item_at_its_start_reads_as_an_earlier_releases() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let runs = runs_in(work_dir.path()).await;
-        keep_record(
-            work_dir.path(),
-            &serde_json::json!({
-                "id": 1,
-                "started_by": {
-                    "event": {"event": "pull_request_merged", "actor": "alice"},
-                    "entry": 1,
-                },
-                "item": 50,
-                "started_at": "2026-10-14T12:00:00Z",
-                "outcome": "working",
-                "stages": [],
-                "sessions": [],
-            }),
-        )
-        .await;
-
-        let in_flight = runs.in_flight().await.unwrap();
-
-        assert_eq!(
-            in_flight[0].item,
-            Some(StartedItem {
-                number: Number(50),
-                at_start: AtStart::Closed { at: None },
-            })
-        );
-    }
-
     #[test_log::test(tokio::test)]
     async fn the_record_keeps_each_part_of_a_run_across_a_reopen() {
         let work_dir = tempfile::tempdir().unwrap();
@@ -2533,7 +2173,7 @@ mod tests {
                 item: Some(StartedItem {
                     number: Number(42),
                     at_start: AtStart::Closed {
-                        at: Some(at("2026-10-14T11:00:00Z")),
+                        at: at("2026-10-14T11:00:00Z"),
                     },
                 }),
                 pull: None,
@@ -2632,11 +2272,11 @@ mod tests {
             harness: "0b0e0f3c".to_owned(),
             record: work_dir.path().join("sessions/issue-42/designer"),
             counted: Duration::from_secs(600),
-            ran: ran(Some("opus"), Some("claude-opus-5-5"), Some(Effort::High)),
-            cost: Some(SessionCost {
+            ran: ran("opus", Some("claude-opus-5-5"), Effort::High),
+            cost: SessionCost {
                 time: Some(Duration::from_secs(600)),
                 spend: Some(figures()),
-            }),
+            },
         };
         let mut later = kept_as_it_goes_on(&runs, run, design, &session).await;
         later.session.counted = Duration::from_mins(15);
@@ -2678,21 +2318,20 @@ mod tests {
             (
                 recorded.started_by.clone(),
                 recorded.item,
-                recorded.at_start,
                 recorded.pull,
                 recorded.branch.as_deref(),
-                recorded.files,
                 recorded.state.clone(),
             ),
             (
-                Some(labeled("ready-for-agent")),
-                Some(Number(42)),
-                Some(AtStart::Closed {
-                    at: Some(at("2026-10-14T11:00:00Z")),
+                labeled("ready-for-agent"),
+                Some(StartedItem {
+                    number: Number(42),
+                    at_start: AtStart::Closed {
+                        at: at("2026-10-14T11:00:00Z"),
+                    },
                 }),
                 Some(Number(50)),
                 Some("linewright/42-gadgets"),
-                Some(kept),
                 State::Waiting,
             )
         );
@@ -2773,23 +2412,23 @@ mod tests {
             reopened.in_flight().await.unwrap(),
             [InFlight {
                 id: run,
-                started_by: Some(labeled("ready-for-agent")),
+                started_by: labeled("ready-for-agent"),
                 item: Some(StartedItem {
                     number: Number(42),
                     at_start: AtStart::Closed {
-                        at: Some(at("2026-10-14T11:00:00Z")),
+                        at: at("2026-10-14T11:00:00Z"),
                     },
                 }),
                 pull: Some(Number(50)),
                 branch: Some("linewright/42-gadgets".to_owned()),
-                files: Some(kept),
+                files: kept,
                 operator_env: crate::testing::runs::operator_env(&["CARGO_*"], "old"),
                 at: Some((
                     checks,
-                    KeptPosition {
+                    Position {
                         stage: "checks".to_owned(),
                         round: round(2),
-                        standing: KeptStanding::Waiting(Some(wait_commit())),
+                        standing: Standing::Waiting(wait_commit()),
                     },
                     at("2026-10-14T12:20:00Z")
                 )),
@@ -2943,7 +2582,7 @@ mod tests {
         assert_eq!(
             state(earlier).await,
             State::Cancelled {
-                at: Some(at("2026-10-14T13:00:00Z"))
+                at: at("2026-10-14T13:00:00Z")
             }
         );
         assert_eq!(state(elsewhere).await, State::Waiting);
@@ -2991,7 +2630,7 @@ mod tests {
         assert_eq!(
             state(waiting).await,
             State::Cancelled {
-                at: Some(at("2026-10-14T20:00:00Z"))
+                at: at("2026-10-14T20:00:00Z")
             }
         );
     }
@@ -3059,7 +2698,7 @@ mod tests {
                 (
                     cancelled,
                     State::Cancelled {
-                        at: Some(at("2026-10-14T12:06:00Z"))
+                        at: at("2026-10-14T12:06:00Z")
                     }
                 ),
                 (
@@ -3205,10 +2844,9 @@ mod back_door {
         )
         .await;
 
-        let mut through_the_front = runs.get(run).await.unwrap().unwrap();
+        let through_the_front = runs.get(run).await.unwrap().unwrap();
         let through_the_back = back_runs.get(run).await.unwrap().unwrap();
 
-        through_the_front.files = None;
         assert_eq!(through_the_back, through_the_front);
     }
 }

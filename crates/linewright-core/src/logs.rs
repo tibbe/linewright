@@ -5,9 +5,9 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::domain::Number;
+use crate::domain::{Number, Timestamp};
 use crate::runs::files::RunFiles;
-use crate::runs::{self, Recorded, RunId, Runs};
+use crate::runs::{self, Ran, Recorded, RunId, Runs, State};
 use crate::transcript::{
     self, After, FollowedLine, Follower, InFlight, Live, Made, ReadTo, SessionRecord, Transcript,
     Upto, Verbosity, Written,
@@ -68,6 +68,86 @@ impl Which {
         match self {
             Which::Item(item) => Some(*item),
             Which::Run { item, .. } => *item,
+        }
+    }
+}
+
+/// A run as its transcript follows it: when it started, how it stands, and
+/// its sessions. A trial's scorer is followed as a run of one session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Followed {
+    pub id: RunId,
+    pub started_at: Timestamp,
+    pub state: State,
+    pub sessions: Vec<FollowedSession>,
+}
+
+/// A session as a transcript follows it: where its record is, and what its
+/// run's record keeps of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FollowedSession {
+    pub dir: PathBuf,
+    pub of: SessionOf,
+}
+
+/// Whose a followed session is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionOf {
+    /// A run's worker's, with what it ran with.
+    Worker { worker: String, ran: Ran },
+    /// A trial's scorer's, which no worker runs, with what it ran with
+    /// once it keeps its score.
+    Scorer { ran: Option<Ran> },
+}
+
+impl FollowedSession {
+    /// Its worker; `None` for a trial's scorer.
+    pub fn worker(&self) -> Option<&str> {
+        match &self.of {
+            SessionOf::Worker { worker, .. } => Some(worker),
+            SessionOf::Scorer { .. } => None,
+        }
+    }
+
+    /// What it ran with; `None` for a trial's scorer until it keeps its
+    /// score.
+    pub fn ran(&self) -> Option<&Ran> {
+        match &self.of {
+            SessionOf::Worker { ran, .. } => Some(ran),
+            SessionOf::Scorer { ran } => ran.as_ref(),
+        }
+    }
+}
+
+impl Followed {
+    /// Whether it has ended, and while it is in flight, which of its
+    /// sessions works.
+    pub fn live(&self) -> Live {
+        match self.state {
+            State::Working { session } => Live::InFlight { working: session },
+            State::Waiting => Live::InFlight { working: None },
+            State::Done { .. } | State::Cancelled { .. } | State::Failed { .. } => Live::Ended,
+        }
+    }
+}
+
+impl From<&Recorded> for Followed {
+    fn from(recorded: &Recorded) -> Followed {
+        Followed {
+            id: recorded.id,
+            started_at: recorded.started_at,
+            state: recorded.state.clone(),
+            sessions: recorded
+                .sessions
+                .iter()
+                .map(|session| FollowedSession {
+                    dir: session.dir.clone(),
+                    of: SessionOf::Worker {
+                        worker: session.worker.clone(),
+                        ran: session.ran.clone(),
+                    },
+                })
+                .collect(),
         }
     }
 }
@@ -146,31 +226,37 @@ pub enum KeptRuns {
 impl KeptRuns {
     /// Run `id`, or `None` if it has no record; a record that does not read
     /// fails.
-    async fn try_read_run(&self, id: &RunId) -> anyhow::Result<Option<Recorded>> {
+    async fn try_read_run(&self, id: &RunId) -> anyhow::Result<Option<Followed>> {
+        match self {
+            KeptRuns::Scorer(output) => scorer::followed(output, id),
+            KeptRuns::Database(_) | KeptRuns::Files(_) => {
+                Ok(self.read_recorded(id).await?.as_ref().map(Followed::from))
+            }
+        }
+    }
+
+    /// The record of run `id`, or `None` if it has none, as of a trial's
+    /// scorer, which is no recorded run; a record that does not read fails.
+    async fn read_recorded(&self, id: &RunId) -> anyhow::Result<Option<Recorded>> {
         match self {
             KeptRuns::Database(runs) => runs.get(*id).await,
             KeptRuns::Files(files) => files.read(*id),
-            KeptRuns::Scorer(output) => scorer::recorded(output, id),
+            KeptRuns::Scorer(_) => Ok(None),
         }
     }
 
     /// As [`KeptRuns::try_read_run`], with a record that does not read
     /// logged and taken as none.
-    async fn read_run(&self, id: &RunId) -> Option<Recorded> {
-        match self {
-            KeptRuns::Database(runs) => runs.read_run(*id).await,
-            KeptRuns::Files(_) | KeptRuns::Scorer(_) => self
-                .try_read_run(id)
-                .await
-                .inspect_err(
-                    |e| warn!(run = %id, error = format!("{e:#}"), "ignoring a run's record"),
-                )
-                .ok()
-                .flatten(),
-        }
+    async fn read_run(&self, id: &RunId) -> Option<Followed> {
+        self.try_read_run(id)
+            .await
+            .inspect_err(|e| warn!(run = %id, error = format!("{e:#}"), "ignoring a run's record"))
+            .ok()
+            .flatten()
     }
 
-    /// The runs among which `which` is picked.
+    /// The runs among which `which` is picked, where they are recorded
+    /// runs.
     async fn read_for(&self, which: &Which) -> anyhow::Result<Vec<Recorded>> {
         match (self, which) {
             (KeptRuns::Database(runs), Which::Item(item)) => {
@@ -183,7 +269,7 @@ impl KeptRuns {
             (KeptRuns::Files(files), Which::Item(_)) => files.read_all(),
             (KeptRuns::Scorer(_), Which::Item(_)) => Ok(vec![]),
             (_, Which::Run { id, .. }) => Ok(self
-                .try_read_run(id)
+                .read_recorded(id)
                 .await
                 .with_context(|| format!("reading the record of {id}"))?
                 .into_iter()
@@ -194,25 +280,53 @@ impl KeptRuns {
 
 /// The run `which` names. A run named by its ID whose record does not read
 /// is an error, not a run that is missing. Its record is read once, so a
-/// record that stops reading in between is never taken as missing.
-async fn pick_from(kept: &KeptRuns, which: &Which) -> Result<Recorded, LogsError> {
+/// record that stops reading in between is never taken as missing. A
+/// trial's scorer is on no item.
+async fn pick_from(kept: &KeptRuns, which: &Which) -> Result<Followed, LogsError> {
+    if let (KeptRuns::Scorer(_), Which::Run { id, item }) = (kept, which) {
+        let scorer = kept
+            .try_read_run(id)
+            .await
+            .with_context(|| format!("reading the record of {id}"))?
+            .ok_or(NoSuchRun::NoRun(*id))?;
+        return match item {
+            Some(item) => Err(NoSuchRun::NotOf {
+                run: *id,
+                item: *item,
+            }
+            .into()),
+            None => Ok(scorer),
+        };
+    }
     let recorded = kept.read_for(which).await?;
-    Ok(pick(&recorded, which)?)
+    Ok(Followed::from(&pick(&recorded, which)?))
 }
 
-/// The record of the run `which` names of the runs `kept`, `None` where
-/// there is no such run.
+/// The run `which` names of the runs `kept`, as its transcript follows it,
+/// `None` where there is no such run.
 ///
 /// # Errors
 ///
 /// When the runs cannot be read, or the record of a run named by its ID
 /// does not read.
-pub async fn picked(kept: &KeptRuns, which: &Which) -> anyhow::Result<Option<Recorded>> {
+pub async fn picked(kept: &KeptRuns, which: &Which) -> anyhow::Result<Option<Followed>> {
     match pick_from(kept, which).await {
-        Ok(recorded) => Ok(Some(recorded)),
+        Ok(followed) => Ok(Some(followed)),
         Err(LogsError::NoSuchRun(_)) => Ok(None),
         Err(LogsError::Other(e)) => Err(e),
     }
+}
+
+/// The record of the run `which` names of the runs `kept`: never a trial's
+/// scorer, which is no recorded run, and `None` where there is no such run.
+///
+/// # Errors
+///
+/// When the runs cannot be read, or the record of a run named by its ID
+/// does not read.
+pub async fn picked_recorded(kept: &KeptRuns, which: &Which) -> anyhow::Result<Option<Recorded>> {
+    let recorded = kept.read_for(which).await?;
+    Ok(pick(&recorded, which).ok())
 }
 
 /// The transcript of the run `which` names of `runs`, or of none where there
@@ -225,7 +339,7 @@ pub async fn answer(runs: Option<&Runs>, which: &Which) -> Result<Transcript, Lo
 
 /// The transcript of `run`, as its sessions' records hold it now. While the
 /// run is in flight, a line still being written waits.
-pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
+pub fn transcript_of(run: &Followed) -> anyhow::Result<Transcript> {
     let live = run.live();
     let mut records = run
         .sessions
@@ -234,7 +348,7 @@ pub fn transcript_of(run: &Recorded) -> anyhow::Result<Transcript> {
             let record = SessionRecord::read(&session.dir)
                 .with_context(|| format!("reading the session in {}", session.dir.display()))?;
             Ok(SessionRecord {
-                worker: session.worker.clone(),
+                worker: session.worker().map(str::to_owned),
                 ran: session.ran().cloned(),
                 ..record
             })
@@ -374,7 +488,7 @@ impl RunRecords {
         for (i, session) in recorded.sessions.iter().enumerate() {
             if i == self.sessions.len() {
                 self.sessions.push(SessionRecord {
-                    worker: session.worker.clone(),
+                    worker: session.worker().map(str::to_owned),
                     ran: session.ran().cloned(),
                     ..SessionRecord::default()
                 });

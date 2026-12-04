@@ -25,7 +25,7 @@
 </td>
 <td class="text-left"><div class="flex flex-col gap-1">{% for output in stage.outputs %}<span class="output">{{ output|safe }}</span>{% endfor %}</div></td>
 <td class="text-left"><span class="whitespace-nowrap">{{ stage.started|safe }}</span></td>
-<td class="text-right">{% if let Some(duration) = stage.duration %}<span class="whitespace-nowrap">{{ duration|safe }}</span>{% endif %}</td>
+<td class="text-right"><span class="whitespace-nowrap">{{ stage.duration|safe }}</span></td>
 </tr>
 {%- endfor %}
 </tbody>

@@ -18,7 +18,6 @@ use crate::domain::Timestamp;
 mod benchmark_ids;
 mod benchmark_names;
 mod clean_names;
-pub mod made;
 mod moves;
 mod numbered_runs;
 pub(crate) mod removal;
@@ -109,7 +108,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OBSERVED_CONFLICTS),
     Migration::Sql(OUTPUT_ENDS),
     Migration::Sql(OBSERVED_MARKS),
-    Migration::Sql(made::TABLE),
+    Migration::Sql(MADE_TABLE),
     Migration::Sql(ITEMS_AT_START),
     Migration::Sql(STAGE_SESSIONS),
     Migration::Sql(SESSIONS_OF_WORKERS),
@@ -118,6 +117,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(WAIT_COMMITS),
     removed_records::OF_UNRELEASED_BUILDS,
     Migration::Sql(OPERATOR_ENVS),
+    Migration::Sql(WHOLE_RUNS),
 ];
 
 /// The operator's `session-env` and `session-pass-env` that each run
@@ -133,6 +133,111 @@ const OPERATOR_ENVS: &str = "CREATE TABLE operator_envs (
         run INTEGER PRIMARY KEY REFERENCES runs (id) ON DELETE CASCADE,
         env INTEGER NOT NULL REFERENCES operator_envs (id)
     ) STRICT;";
+
+/// The record of runs as this release keeps it, each field that a run of
+/// this release has required, or required where it applies: what started
+/// each run, its files, how its item stood at its start, to the time where
+/// it closed, its end once it ended, the commit of each wait and no session
+/// for one, and what each session ran with, its worker, its ID in its
+/// harness, its cost and the time its timeout counted. A row that lacks one
+/// fails the change. `runs`, `run_stages` and `sessions` are
+/// made again, as their columns and CHECK constraints change; `runs` keeps
+/// the last ID it gave. The record of what a release made once goes.
+/// <https://www.sqlite.org/lang_altertable.html#otheralter>
+const WHOLE_RUNS: &str = "CREATE TEMP TABLE last_run AS
+        SELECT seq FROM sqlite_sequence WHERE name = 'runs';
+    CREATE TABLE runs_whole (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
+        started_at TEXT NOT NULL,
+        event TEXT NOT NULL,
+        entry INTEGER NOT NULL CHECK (entry > 0),
+        item INTEGER CHECK (item > 0),
+        item_at_start TEXT CHECK (item_at_start <> 'closed'),
+        pull INTEGER CHECK (pull > 0),
+        branch TEXT,
+        files INTEGER NOT NULL REFERENCES run_files (id),
+        outcome TEXT NOT NULL
+            CHECK (outcome IN ('done', 'failed', 'cancelled', 'working', 'waiting')),
+        discarded INTEGER NOT NULL DEFAULT 0 CHECK (discarded IN (0, 1)),
+        ended_at TEXT,
+        reason TEXT,
+        clone TEXT,
+        taken TEXT,
+        CHECK ((item IS NULL) = (item_at_start IS NULL)),
+        CHECK ((reason IS NOT NULL) = (outcome = 'failed')),
+        CHECK (discarded = 0 OR outcome = 'failed'),
+        CHECK ((ended_at IS NULL) = (outcome IN ('working', 'waiting')))
+    ) STRICT;
+    INSERT INTO runs_whole (id, started_at, event, entry, item, item_at_start, pull, branch,
+            files, outcome, discarded, ended_at, reason, clone, taken)
+        SELECT id, started_at, event, entry, item, item_at_start, pull, branch, files, outcome,
+            discarded, ended_at, reason, clone, taken
+        FROM runs;
+    DROP TABLE runs;
+    ALTER TABLE runs_whole RENAME TO runs;
+    DELETE FROM sqlite_sequence WHERE name = 'runs';
+    INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'runs', MAX(seq) FROM (SELECT seq FROM last_run UNION ALL SELECT MAX(id) FROM runs)
+        HAVING MAX(seq) IS NOT NULL;
+    DROP TABLE last_run;
+    CREATE INDEX runs_by_item ON runs (item);
+    CREATE INDEX runs_by_pull ON runs (pull);
+    CREATE INDEX runs_by_start ON runs (started_at, id);
+    CREATE INDEX runs_in_flight ON runs (outcome) WHERE outcome IN ('working', 'waiting');
+    CREATE UNIQUE INDEX one_waiting_run_per_pull ON runs (pull) WHERE outcome = 'waiting';
+    CREATE TABLE run_stages_whole (
+        run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+        visit INTEGER NOT NULL CHECK (visit > 0),
+        stage TEXT NOT NULL,
+        round INTEGER NOT NULL CHECK (round > 0),
+        wait INTEGER NOT NULL CHECK (wait IN (0, 1)),
+        wait_commit TEXT,
+        session INTEGER,
+        outcome TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        cost TEXT,
+        result TEXT,
+        PRIMARY KEY (run, visit),
+        CHECK ((wait = 1) = (wait_commit IS NOT NULL)),
+        CHECK (wait = 0 OR session IS NULL),
+        CHECK (outcome IS NULL OR ended_at IS NOT NULL)
+    ) STRICT;
+    INSERT INTO run_stages_whole (run, visit, stage, round, wait, wait_commit, session, outcome,
+            started_at, ended_at, cost, result)
+        SELECT run, visit, stage, round, wait, wait_commit, session, outcome, started_at,
+            ended_at, cost, result
+        FROM run_stages;
+    DROP TABLE run_stages;
+    ALTER TABLE run_stages_whole RENAME TO run_stages;
+    CREATE INDEX run_stages_by_stage ON run_stages (stage, run);
+    CREATE TABLE sessions_whole (
+        run INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        dir TEXT NOT NULL,
+        worker TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        ran TEXT NOT NULL,
+        cost TEXT NOT NULL,
+        counted REAL NOT NULL CHECK (counted >= 0),
+        goes_on INTEGER NOT NULL CHECK (goes_on IN (0, 1)),
+        PRIMARY KEY (run, seq)
+    ) STRICT;
+    INSERT INTO sessions_whole (run, seq, dir, worker, harness, ran, cost, counted, goes_on)
+        SELECT run, seq, dir, worker, harness, ran, cost, counted, goes_on FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_whole RENAME TO sessions;
+    CREATE INDEX sessions_of_workers ON sessions (run, worker, seq);
+    DROP TABLE made;";
+
+/// The table of the records that a release made once from what earlier
+/// releases stored, and the migration that makes it: a database with no run
+/// kept without what started it has them all.
+const MADE_TABLE: &str = "CREATE TABLE made (
+        record TEXT PRIMARY KEY CHECK (record IN ('filed'))
+    ) STRICT;
+    INSERT INTO made (record)
+        SELECT 'filed' WHERE NOT EXISTS (SELECT 1 FROM runs WHERE event IS NULL);";
 
 /// At most one run waits on a pull request: of those that an earlier
 /// release left waiting on one, all but the last begun are cancelled now.
@@ -150,8 +255,8 @@ const ONE_WAITING_RUN_PER_PULL: &str = "
     CREATE UNIQUE INDEX one_waiting_run_per_pull ON runs (pull) WHERE outcome = 'waiting';";
 
 /// The commit that each wait is about: the head of its run's pull request
-/// when the run came to it. NULL for an agent stage, and for a wait that an
-/// earlier release kept.
+/// when the run came to it. NULL for an agent stage, and for a wait kept
+/// before waits kept their commits.
 const WAIT_COMMITS: &str = "ALTER TABLE run_stages ADD COLUMN wait_commit TEXT
         CHECK (wait = 1 OR wait_commit IS NULL);";
 
@@ -170,16 +275,16 @@ const SESSIONS_OF_WORKERS: &str = "DROP INDEX sessions_of_workers;
     CREATE INDEX sessions_of_workers ON sessions (run, worker, seq) WHERE worker IS NOT NULL;";
 
 /// Which session each stage visit works in, by its `seq` in the run: NULL
-/// for a wait, and for a visit that an earlier release kept. And whether a
-/// later stage of a session's worker goes on in it: each session that an
-/// earlier release kept does.
+/// for a wait, and for a visit kept before visits kept their sessions. And
+/// whether a later stage of a session's worker goes on in it: each session
+/// kept before then does.
 const STAGE_SESSIONS: &str = "ALTER TABLE run_stages ADD COLUMN session INTEGER;
     ALTER TABLE sessions ADD COLUMN goes_on INTEGER NOT NULL DEFAULT 1
         CHECK (goes_on IN (0, 1));";
 
 /// How each run's item stood when the run started: `open`, `closed` at an
 /// unknown time, or the time it closed. NULL for a run without an item, and
-/// for one that an earlier release kept.
+/// for one kept before runs kept it.
 const ITEMS_AT_START: &str = "ALTER TABLE runs ADD COLUMN item_at_start TEXT;";
 
 /// The pushes, check suites and commits' statuses that Linewright remembers
