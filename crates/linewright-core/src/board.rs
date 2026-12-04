@@ -404,9 +404,26 @@ struct Known<'a> {
     work: &'a Work,
     runs: &'a [Recorded],
     now: Timestamp,
+    /// The pull requests that close each issue, by their own read.
+    closing: BTreeMap<Number, Vec<Number>>,
 }
 
 impl<'a> Known<'a> {
+    fn new(work: &'a Work, runs: &'a [Recorded], now: Timestamp) -> Known<'a> {
+        let mut closing: BTreeMap<Number, Vec<Number>> = BTreeMap::new();
+        for pull in work.items.values().filter_map(ItemSeen::pull) {
+            for &issue in &pull.closes {
+                closing.entry(issue).or_default().push(pull.number);
+            }
+        }
+        Known {
+            work,
+            runs,
+            now,
+            closing,
+        }
+    }
+
     fn item(&self, number: Number) -> Option<&'a ItemSeen> {
         self.work.items.get(&number)
     }
@@ -434,9 +451,18 @@ impl<'a> Known<'a> {
         })
     }
 
-    /// The runs that were on any of `on`.
-    fn runs_on<'b>(&'b self, on: &'b [Number]) -> impl Iterator<Item = &'a Recorded> + 'b {
-        self.runs.iter().filter(|run| on.iter().any(|&n| run.on(n)))
+    /// The pull requests that close the issue #`issue`, by their own read.
+    fn closing(&self, issue: Number) -> &[Number] {
+        self.closing.get(&issue).map_or(&[], Vec::as_slice)
+    }
+
+    /// The runs of #`number`: those that held it, and for an issue, those
+    /// that held a pull request that closes it.
+    fn runs_of(&self, number: Number) -> impl Iterator<Item = &'a Recorded> + '_ {
+        let closing = self.closing(number);
+        self.runs
+            .iter()
+            .filter(move |run| run.on(number) || closing.iter().any(|&pull| run.on(pull)))
     }
 
     /// The events that wait to start a run on any of `on`.
@@ -489,27 +515,29 @@ impl<'a> Known<'a> {
 /// heads their lane and has no card of its own. A lane that finished before
 /// the Done window opened is left off.
 pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
-    let known = Known { work, runs, now };
-    let numbers = work_numbers(&known);
-    let pulls: Vec<&PullSeen> = numbers
-        .iter()
-        .filter_map(|n| known.item(*n).and_then(ItemSeen::pull))
-        .collect();
+    board_of(&Known::new(work, runs, now))
+}
+
+/// The board of what `known` holds.
+fn board_of(known: &Known) -> Board {
+    let (work, now) = (known.work, known.now);
+    let numbers = work_numbers(known);
     let mut issues: Vec<((Column, Card), Vec<Number>)> = vec![];
     for &n in &numbers {
         let Some(ItemSeen::Issue(issue)) = known.item(n) else {
             continue;
         };
-        let folded: Vec<Number> = pulls
+        let folded: Vec<Number> = known
+            .closing(issue.number)
             .iter()
-            .filter(|pull| pull.closes.contains(&issue.number))
-            .map(|pull| pull.number)
+            .copied()
+            .filter(|pull| numbers.contains(pull))
             .collect();
-        if let Some(card) = card_of(&known, n, &folded) {
+        if let Some(card) = card_of(known, n, &folded) {
             issues.push((card, folded));
         }
     }
-    let parents = lane_heads(&known, issues.iter().map(|((_, card), _)| card.number));
+    let parents = lane_heads(known, issues.iter().map(|((_, card), _)| card.number));
     let mut cards: Vec<(Column, Card)> = vec![];
     let mut folded_on_a_card: BTreeSet<Number> = BTreeSet::new();
     let mut unfinished_heads: BTreeSet<Number> = BTreeSet::new();
@@ -523,11 +551,14 @@ pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
         folded_on_a_card.extend(folded);
         cards.push(card);
     }
-    for pull in &pulls {
-        if folded_on_a_card.contains(&pull.number) {
+    let pulls = numbers
+        .iter()
+        .filter(|&&n| known.item(n).is_some_and(ItemSeen::is_pull));
+    for &pull in pulls {
+        if folded_on_a_card.contains(&pull) {
             continue;
         }
-        if let Some(card) = card_of(&known, pull.number, &[]) {
+        if let Some(card) = card_of(known, pull, &[]) {
             cards.push(card);
         }
     }
@@ -535,7 +566,7 @@ pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
 
     let mut lanes: BTreeMap<Number, (LaneHead, [Vec<Card>; Column::ALL.len()])> = BTreeMap::new();
     for (column, mut card) in cards {
-        let head = match parent_of(&known, card.number) {
+        let head = match parent_of(known, card.number) {
             Some(parent) => {
                 card.people.extend(known.party_to(parent.number));
                 parent_head(parent)
@@ -577,8 +608,8 @@ pub fn board(work: &Work, runs: &[Recorded], now: Timestamp) -> Board {
 /// The card of each item whose status is Needs a person, by number: those
 /// on the board, and those of the issues that head a lane.
 pub fn needing_a_person(work: &Work, runs: &[Recorded], now: Timestamp) -> Vec<Card> {
-    let board = board(work, runs, now);
-    let known = Known { work, runs, now };
+    let known = Known::new(work, runs, now);
+    let board = board_of(&known);
     let heads = board.lanes.iter().filter_map(|lane| match lane.head {
         LaneHead::Parent { number, .. } => card_of(&known, number, &[]),
         LaneHead::Item { .. } => None,
@@ -796,7 +827,10 @@ fn lane_of(head: LaneHead, head_unfinished: bool, columns: [Vec<Card>; Column::A
 }
 
 /// The card of #`number`, with the pull requests `folded` on it, and its
-/// column; `None` where it has no status.
+/// column; `None` where it has no status. Its runs are those of #`number`.
+/// The labels and the waits of `folded` count for it, and the people and
+/// GitHub's changes of `folded` and of the pull requests that the issue's
+/// own read says close it.
 fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, Card)> {
     if !known.is_work(number) {
         return None;
@@ -805,18 +839,18 @@ fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, 
     let mut on = vec![number];
     on.extend_from_slice(folded);
     let (column, line, entered) = standing(known, item, &on)?;
-    let closing: Vec<Number> = item
+    let closed_by: Vec<Number> = item
         .issue()
         .into_iter()
         .flat_map(|issue| issue.closed_by.iter().map(|pull| pull.number))
         .chain(folded.iter().copied())
         .collect();
     let mut people = known.party_to(number);
-    for &pull in &closing {
+    for &pull in &closed_by {
         people.extend(known.party_to(pull));
     }
     let mut changed_on = on.clone();
-    changed_on.extend(closing);
+    changed_on.extend(closed_by);
     Some((
         column,
         Card {
@@ -825,20 +859,21 @@ fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, 
             pull_request: item.is_pull(),
             line,
             entered,
-            changed: last_change(known, &changed_on),
+            changed: last_change(known, number, &changed_on),
             people,
         },
     ))
 }
 
-/// The status of `item`, the card of the items `on`, its line, and when it
-/// entered its column where its line says so.
+/// The status of `item`, from its runs and from the labels and the waits of
+/// the items `on` its card, its line, and when it entered its column where
+/// its line says so.
 fn standing(
     known: &Known,
     item: &ItemSeen,
     on: &[Number],
 ) -> Option<(Column, Option<CardLine>, Option<Timestamp>)> {
-    let runs: Vec<&Recorded> = known.runs_on(on).collect();
+    let runs: Vec<&Recorded> = known.runs_of(item.number()).collect();
     let working = runs
         .iter()
         .find(|run| matches!(run.state, State::Working { .. }));
@@ -1036,15 +1071,15 @@ fn merge_stop(known: &Known, pull_request: Number, waits: &[&Waiting]) -> Option
     .next()
 }
 
-/// When anything last happened to `on`, a card's items: as GitHub last
-/// updated them, and as Linewright's runs on them started and ended. A run
-/// in flight is happening now.
-fn last_change(known: &Known, on: &[Number]) -> Timestamp {
-    let read = on
+/// When anything last happened to the card of #`number`: as GitHub last
+/// updated the items `updated`, and as the runs of #`number` started and
+/// ended. A run in flight is happening now.
+fn last_change(known: &Known, number: Number, updated: &[Number]) -> Timestamp {
+    let updated_at = updated
         .iter()
         .filter_map(|&n| known.item(n))
         .map(ItemSeen::updated_at);
-    let runs = known.runs_on(on).flat_map(|run| {
+    let runs = known.runs_of(number).flat_map(|run| {
         let end = if run.outcome().in_flight() {
             Some(known.now)
         } else {
@@ -1052,7 +1087,7 @@ fn last_change(known: &Known, on: &[Number]) -> Timestamp {
         };
         [Some(run.started_at), end].into_iter().flatten()
     });
-    read.chain(runs).max().unwrap_or_default()
+    updated_at.chain(runs).max().unwrap_or_default()
 }
 
 /// The working run that holds #`number`.

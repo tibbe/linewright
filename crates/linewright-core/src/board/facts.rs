@@ -6,7 +6,7 @@ use crate::engine::{Hold, Holder, Why};
 use crate::runs::{Recorded, RunId};
 
 use super::{
-    Board, Card, CardStatus, Column, ItemSeen, Known, LaneHeading, Work, board, card_of,
+    Board, Card, CardStatus, Column, ItemSeen, Known, LaneHeading, Work, board_of, card_of,
     holding_run, parent_head,
 };
 
@@ -110,12 +110,8 @@ pub fn item_facts(work: &Work, runs: &[Recorded], read: &ItemSeen, now: Timestam
     let number = read.number();
     let mut work = work.clone();
     work.items.insert(number, read.clone());
-    let board = board(&work, runs, now);
-    let known = Known {
-        work: &work,
-        runs,
-        now,
-    };
+    let known = Known::new(&work, runs, now);
+    let board = board_of(&known);
     let status = status_fact(&known, &board, read);
     let related = |n: Number| related(&known, &board, n);
     let (parent, sub_issues, pull_requests, closes) = match read {
