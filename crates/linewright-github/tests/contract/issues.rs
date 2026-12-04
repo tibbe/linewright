@@ -5,14 +5,14 @@
 //! so [`Store::set_issue_type`] has no contract, and nor do issue fields,
 //! which are an organization's
 //! (<https://docs.github.com/en/rest/orgs/issue-fields>), but where the
-//! repository lacks them. Issue statuses are in public preview
-//! (<https://github.github.com/gh-aw/reference/safe-outputs/>), and
-//! [`Store::set_issue_status`] has no contract until the sandbox has them.
+//! repository lacks them. Issue statuses, in public preview, are on every
+//! repository, and GitHub says to match a status on its ID or category,
+//! never on its name, which may change
+//! (<https://docs.github.com/en/rest/issues/issues>).
 //!
 //! [`Store::set_issue_type`]: linewright_core::store::Store::set_issue_type
-//! [`Store::set_issue_status`]: linewright_core::store::Store::set_issue_status
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use linewright_core::domain::{
     Assignment, CloseAs, ClosedKind, Issue, IssueCloseReason, IssueClosing, IssueEvent, Linked,
     Login, Number, SubIssue, SubIssueState,
@@ -20,7 +20,10 @@ use linewright_core::domain::{
 use linewright_core::outputs::{FieldValue, IssueField};
 use linewright_core::store::changes::ItemRead;
 use linewright_core::store::json::IssueState;
-use linewright_core::store::{AnyItem, HideReason, IssueChange, IssueDetails, IssueRead, NewIssue};
+use linewright_core::store::{
+    AnyItem, HideReason, IssueChange, IssueDetails, IssueRead, IssueStatus, NewIssue,
+    StatusCategory,
+};
 
 use crate::check::{contracts, equal};
 use crate::sandbox::Sandbox;
@@ -50,6 +53,14 @@ contracts![
     an_issue_closed_as_completed_reads_back_closed_as_completed,
     an_issue_closed_as_not_planned_reads_back_closed_as_not_planned,
     an_issue_closed_as_a_duplicate_reads_back_closed_as_a_duplicate,
+    the_issue_statuses_are_githubs_by_id_and_category_in_its_order,
+    an_issue_closed_as_completed_has_a_completed_status,
+    an_issue_closed_as_not_planned_has_a_not_planned_status,
+    an_issue_closed_as_a_duplicate_has_a_duplicate_status,
+    an_update_that_closes_an_issue_gives_it_a_completed_status,
+    an_open_status_set_on_an_open_issue_reads_back,
+    an_open_status_set_on_a_closed_issue_reads_back_and_reopens_it,
+    a_closing_status_set_on_an_open_issue_reads_back_and_closes_it_for_its_reason,
     a_sub_issue_and_its_parent_name_each_other_with_who_added_it,
     a_removed_sub_issue_and_its_parent_no_longer_name_each_other,
     a_blocker_is_listed_open_until_it_closes,
@@ -450,6 +461,215 @@ async fn an_issue_closed_as_a_duplicate_reads_back_closed_as_a_duplicate(
     sandbox: Sandbox,
 ) -> Result<()> {
     closed_as(sandbox, "duplicate", CloseAs::Duplicate { of: None }).await
+}
+
+/// The repository's status of `category`: the first, where it has more.
+async fn status_of(sandbox: &Sandbox, category: StatusCategory) -> Result<IssueStatus> {
+    sandbox
+        .store()
+        .issue_statuses()
+        .await?
+        .into_iter()
+        .find(|status| status.category == category)
+        .ok_or_else(|| anyhow!("the repository has no status of category {category:?}"))
+}
+
+/// The category of the issue #`number`'s status, found by its name in the
+/// repository's statuses: `None` where it has none.
+async fn status_category(sandbox: &Sandbox, number: Number) -> Result<Option<StatusCategory>> {
+    let Some(name) = sandbox.store().issue_details(number).await?.status else {
+        return Ok(None);
+    };
+    let statuses = sandbox.store().issue_statuses().await?;
+    match statuses.iter().find(|status| status.name == name) {
+        Some(status) => Ok(Some(status.category)),
+        None => bail!("the status `{name}` is not among the repository's: {statuses:?}"),
+    }
+}
+
+/// GitHub's statuses are fixed
+/// (<https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>),
+/// as `GET /repos/{owner}/{repo}/planning-statuses` gave them on 2026-12-04.
+async fn the_issue_statuses_are_githubs_by_id_and_category_in_its_order(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let statuses = sandbox.store().issue_statuses().await?;
+
+    let listed: Vec<_> = statuses
+        .iter()
+        .map(|status| (status.id, status.category))
+        .collect();
+    equal(
+        "the statuses",
+        &listed,
+        &vec![
+            (2, StatusCategory::Backlog),
+            (3, StatusCategory::Planned),
+            (4, StatusCategory::Started),
+            (8, StatusCategory::Started),
+            (5, StatusCategory::Completed),
+            (6, StatusCategory::NotPlanned),
+            (7, StatusCategory::Duplicate),
+        ],
+    )
+}
+
+/// Waits until the issue #`number`'s status is of `category`.
+pub(crate) async fn has_status_of(
+    sandbox: &Sandbox,
+    number: Number,
+    category: StatusCategory,
+) -> Result<()> {
+    sandbox
+        .eventually(async || {
+            equal(
+                "the status's category",
+                &status_category(sandbox, number).await?,
+                &Some(category),
+            )
+        })
+        .await
+}
+
+/// Closes an issue opened for `what` as `close_as`, and checks that its
+/// status reads back of `category`.
+async fn closed_with_status(
+    sandbox: Sandbox,
+    what: &str,
+    close_as: CloseAs,
+    category: StatusCategory,
+) -> Result<()> {
+    let number = open(&sandbox, what).await?;
+
+    sandbox.store().close_issue(number, close_as).await?;
+
+    has_status_of(&sandbox, number, category).await
+}
+
+async fn an_issue_closed_as_completed_has_a_completed_status(sandbox: Sandbox) -> Result<()> {
+    closed_with_status(
+        sandbox,
+        "completed status",
+        CloseAs::Completed,
+        StatusCategory::Completed,
+    )
+    .await
+}
+
+async fn an_issue_closed_as_not_planned_has_a_not_planned_status(sandbox: Sandbox) -> Result<()> {
+    closed_with_status(
+        sandbox,
+        "not-planned status",
+        CloseAs::NotPlanned,
+        StatusCategory::NotPlanned,
+    )
+    .await
+}
+
+async fn an_issue_closed_as_a_duplicate_has_a_duplicate_status(sandbox: Sandbox) -> Result<()> {
+    closed_with_status(
+        sandbox,
+        "duplicate status",
+        CloseAs::Duplicate { of: None },
+        StatusCategory::Duplicate,
+    )
+    .await
+}
+
+async fn an_update_that_closes_an_issue_gives_it_a_completed_status(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "an update's status").await?;
+
+    sandbox
+        .store()
+        .update_issue(
+            number,
+            &IssueChange {
+                state: Some(IssueState::Closed),
+                ..IssueChange::default()
+            },
+        )
+        .await?;
+
+    has_status_of(&sandbox, number, StatusCategory::Completed).await
+}
+
+/// Waits until the issue #`number` reads back with `status`, and open, or
+/// closed for `reason` where it is given.
+async fn reads_back_with(
+    sandbox: &Sandbox,
+    number: Number,
+    status: &IssueStatus,
+    reason: Option<IssueCloseReason>,
+) -> Result<()> {
+    sandbox
+        .eventually(async || {
+            let details = sandbox.store().issue_details(number).await?;
+            equal("the status", &details.status, &Some(status.name.clone()))?;
+            match (sandbox.store().issue(number).await?, reason) {
+                (IssueRead::Held { .. } | IssueRead::LeftOut { open: true }, None) => Ok(()),
+                (IssueRead::Closed(closed), Some(reason)) => match closed.kind {
+                    ClosedKind::Issue { reason: read, .. } => {
+                        equal("the reason", &read, &Some(reason))
+                    }
+                    ClosedKind::Pull { .. } => bail!("read as a pull request"),
+                },
+                (read, reason) => bail!("{number} is read {read:?}, not closed for {reason:?}"),
+            }
+        })
+        .await
+}
+
+async fn an_open_status_set_on_an_open_issue_reads_back(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "an open status").await?;
+    let planned = status_of(&sandbox, StatusCategory::Planned).await?;
+
+    sandbox
+        .store()
+        .set_issue_status(number, &planned.name, None)
+        .await?;
+
+    reads_back_with(&sandbox, number, &planned, None).await
+}
+
+async fn an_open_status_set_on_a_closed_issue_reads_back_and_reopens_it(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "a reopening status").await?;
+    sandbox
+        .store()
+        .close_issue(number, CloseAs::Completed)
+        .await?;
+    has_status_of(&sandbox, number, StatusCategory::Completed).await?;
+    let started = status_of(&sandbox, StatusCategory::Started).await?;
+
+    sandbox
+        .store()
+        .set_issue_status(number, &started.name, None)
+        .await?;
+
+    reads_back_with(&sandbox, number, &started, None).await
+}
+
+async fn a_closing_status_set_on_an_open_issue_reads_back_and_closes_it_for_its_reason(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let number = open(&sandbox, "a closing status").await?;
+    let not_planned = status_of(&sandbox, StatusCategory::NotPlanned).await?;
+
+    sandbox
+        .store()
+        .set_issue_status(number, &not_planned.name, None)
+        .await?;
+
+    reads_back_with(
+        &sandbox,
+        number,
+        &not_planned,
+        Some(IssueCloseReason::NotPlanned),
+    )
+    .await
 }
 
 async fn a_sub_issue_and_its_parent_name_each_other_with_who_added_it(

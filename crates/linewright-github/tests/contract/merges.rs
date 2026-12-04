@@ -4,9 +4,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{MergeMethod, Mergeability, Number, PullState};
 use linewright_core::git;
-use linewright_core::store::{AnyItem, PushMode};
+use linewright_core::store::{AnyItem, PushMode, StatusCategory};
 
 use crate::check::{contracts, equal};
+use crate::issues::has_status_of;
 use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
 
 contracts![
@@ -24,6 +25,7 @@ contracts![
     the_diff_of_a_merged_pull_request_holds_its_changes_to_the_paths_asked,
     a_pull_request_the_default_branch_moved_past_without_a_conflict_reads_clean,
     a_merge_moves_when_the_pull_request_and_then_the_issue_it_closed_were_last_updated,
+    an_issue_closed_by_a_merge_has_a_completed_status,
 ];
 
 /// Who GitHub commits a merge commit or a squash as.
@@ -789,4 +791,15 @@ async fn a_merge_moves_when_the_pull_request_and_then_the_issue_it_closed_were_l
             Ok(())
         })
         .await
+}
+
+async fn an_issue_closed_by_a_merge_has_a_completed_status(sandbox: Sandbox) -> Result<()> {
+    let (issue, Opened { branch, pr }) = sandbox.open_pull_closing_an_issue("merge-status").await?;
+    sandbox.store().mark_ready(pr).await?;
+    sandbox.linked(pr, issue).await?;
+    let method = sandbox.merge_method().await?;
+
+    merge(&sandbox, pr, &branch.head, method).await?;
+
+    has_status_of(&sandbox, issue, StatusCategory::Completed).await
 }
