@@ -8,6 +8,22 @@ async fn pull_read(world: &World, pr: Number) -> Pull {
     Store::pull(&*world.store, pr).await.unwrap()
 }
 
+/// The contracts reopen an issue through the trait, as Linewright: this is
+/// a person reopening it, which the trait can't do.
+#[test_log::test(tokio::test)]
+async fn an_issue_a_person_reopens_has_the_status_backlog() {
+    let world = World::new().await;
+    let store = &world.store;
+    let issue = store.open_issue("maintainer", "Do the thing", "Please.", &[]);
+    store.set_issue_status(issue, "Todo", None).await.unwrap();
+    store.close_issue(issue, CloseAs::NotPlanned).await.unwrap();
+
+    store.reopen_issue_as(issue).unwrap();
+
+    let details = store.issue_details(issue).await.unwrap();
+    assert_eq!(details.status.as_deref(), Some("Backlog"));
+}
+
 /// Seeding goes through git fast-import, which no contract reaches: they
 /// push through the trait.
 #[test_log::test(tokio::test)]
