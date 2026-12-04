@@ -1936,6 +1936,30 @@ pub enum IssueCloseReason {
     Duplicate,
 }
 
+/// How an issue is closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseAs {
+    #[default]
+    Completed,
+    NotPlanned,
+    /// A duplicate, of the issue `of` where it is given.
+    Duplicate {
+        of: Option<Number>,
+    },
+}
+
+impl CloseAs {
+    /// The reason that the store records for it.
+    pub fn reason(self) -> IssueCloseReason {
+        match self {
+            CloseAs::Completed => IssueCloseReason::Completed,
+            CloseAs::NotPlanned => IssueCloseReason::NotPlanned,
+            CloseAs::Duplicate { .. } => IssueCloseReason::Duplicate,
+        }
+    }
+}
+
 /// An item as a snapshot holds it, of whichever kind.
 #[derive(Clone, Copy)]
 enum Held<'a> {
