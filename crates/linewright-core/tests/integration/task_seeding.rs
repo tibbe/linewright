@@ -11,7 +11,7 @@ use linewright_core::store::{NewIssue, NewPull, Store};
 use linewright_core::task::{Merge, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState};
 use linewright_core::testing::*;
 
-/// A design run of an earlier release on a ticket, a sub-issue of its
+/// A design run on a ticket, a sub-issue of its
 /// tracking issue, given its parent, a spec change merged and an open issue
 /// besides, written as the task a capture of it leaves.
 struct DesignTask {

@@ -41,7 +41,7 @@ use super::run_page::{
     PageOf, RUN_REGION, RunOwn, RunQuery, Transcribed, transcript_events, transcript_page,
 };
 use super::shell::{self, Area, Frame, Heading, Navigation, Place, Within};
-use super::stats::{ABSENT, Stat, absent};
+use super::stats::{ABSENT, Stat};
 use super::table::{Align, Fold, TableRows};
 use super::write::{Refused, Write, alert};
 use super::{
@@ -462,7 +462,7 @@ impl BenchmarkRunView {
             id: benchmark_run.id,
             status,
             state,
-            cancel: benchmark_run.open.then(|| Confirmation {
+            cancel: benchmark_run.open().then(|| Confirmation {
                 id: "cancel-benchmark-run".into(),
                 verb: Verb::CancelWork,
                 question: format!(
@@ -509,20 +509,18 @@ fn facts(benchmark_run: &BenchmarkRunScreen, naming: &Naming) -> Vec<Stat> {
         value: html::time(benchmark_run.launched_at),
         description: None,
     }];
-    let open = benchmark_run.open;
-    if !open {
+    let open = benchmark_run.open();
+    if let Some(ended_at) = benchmark_run.ended_at {
         facts.push(Stat {
             label: "Ended",
-            value: benchmark_run.ended_at.map_or_else(absent, html::time),
+            value: html::time(ended_at),
             description: None,
         });
     }
     let running = open.then_some(benchmark_run.launched_at);
     facts.push(Stat {
         label: "Duration",
-        value: benchmark_run
-            .duration_seconds
-            .map_or_else(absent, |seconds| html::duration(None, seconds, running)),
+        value: html::duration(None, benchmark_run.duration_seconds, running),
         description: None,
     });
     facts.push(Stat {
@@ -1159,7 +1157,7 @@ pub(super) async fn benchmark_run_page(
     let frame = Frame::of(&permit, &sources).await;
     match screen_of(&permit, &sources, &id, &Outputs::default()).await {
         Ok(screen) => {
-            let cancels = screen.open;
+            let cancels = screen.open();
             let benchmark_run = BenchmarkRunView::of(&permit, &sources, &screen, paging, cancels);
             BenchmarkRunPage {
                 page: benchmark_run.page(&screen.benchmark, cancels, paging, navigation),

@@ -23,12 +23,9 @@ pub struct Input {
     /// Each branch the run was given that existed at the start, with its
     /// head.
     pub heads: BTreeMap<String, CommitId>,
-    /// `None` in a record that lacks them.
-    #[serde(default)]
-    pub properties: Option<RecordedProperties>,
-    /// What started the run, as its JSON; `None` in a record that lacks it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub event: Option<Value>,
+    pub properties: RecordedProperties,
+    /// What started the run, as its JSON.
+    pub event: Value,
     /// For an agent stage that went on in a session of its worker, where
     /// that session's record stood as the stage started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,8 +84,8 @@ pub async fn record(
         start,
         items: cut_comments_at(items, start),
         heads,
-        properties: Some(properties),
-        event: Some(event),
+        properties,
+        event,
         session: None,
     })
 }

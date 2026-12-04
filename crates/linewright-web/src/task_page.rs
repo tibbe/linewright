@@ -68,7 +68,7 @@ impl TaskView {
         TaskView {
             captured_from: html::built(format!(
                 r#"<a class="link link-hover" href="{}">{}</a>"#,
-                html::escape(&run_path(&task.run)),
+                html::escape(&run_path(task.run)),
                 html::escape(&task.run.to_string()),
             )),
             item_and_start: match &shown.facts {

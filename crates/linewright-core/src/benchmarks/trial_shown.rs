@@ -137,7 +137,11 @@ mod tests {
         shown_in(BenchmarkRunState::Open, state)
     }
 
-    const CANCELLED: BenchmarkRunState = BenchmarkRunState::Cancelled { at: None };
+    fn cancelled() -> BenchmarkRunState {
+        BenchmarkRunState::Cancelled {
+            at: "2026-11-17T12:30:00Z".parse().unwrap(),
+        }
+    }
 
     /// Each row of the table, in its order, with its name and status.
     #[test_log::test]
@@ -145,7 +149,7 @@ mod tests {
         let rows = [
             (
                 "it is cancelled",
-                CANCELLED,
+                cancelled(),
                 TrialState::Ended(TrialEnd::Cancelled(Cancelled::AfterRun(ended("done")))),
             ),
             (
@@ -272,7 +276,7 @@ mod tests {
             unscored(NoScore::Outcome(ended("failed"))),
         ];
 
-        let shown = states.map(|state| shown_in(CANCELLED, &state));
+        let shown = states.map(|state| shown_in(cancelled(), &state));
 
         assert_eq!(
             shown,
@@ -290,8 +294,8 @@ mod tests {
 
     /// As its run's outcome does.
     #[test_log::test]
-    fn a_trial_whose_run_is_not_done_or_handed_back_shows_no_score_as_its_runs_outcome() {
-        let outcomes = ["failed", "cancelled", "usage-limit", "interrupted"];
+    fn a_trial_whose_run_failed_or_was_stopped_shows_no_score_as_its_runs_outcome() {
+        let outcomes = ["failed", "cancelled", "interrupted"];
 
         let shown = outcomes.map(|outcome| shown(&unscored(NoScore::Outcome(ended(outcome)))));
 
@@ -299,7 +303,6 @@ mod tests {
             shown,
             [
                 ("no score", Status::Failed),
-                ("no score", Status::Cancelled),
                 ("no score", Status::Cancelled),
                 ("no score", Status::Cancelled),
             ]
@@ -313,7 +316,7 @@ mod tests {
                 time: Duration::from_secs(5),
             },
             NoScore::Outcome(ended("failed")),
-            NoScore::Outcome(ended("usage-limit")),
+            NoScore::Outcome(ended("cancelled")),
             NoScore::Scorer {
                 run: ended("done"),
                 why: "The scorer gave up: the task has no criteria".into(),

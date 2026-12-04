@@ -578,7 +578,7 @@ async fn an_output_is_refused_naming_its_outcome_or_its_task_part() {
         std::fs::remove_file(copy.join("task")).unwrap();
     });
     let other = changed("other", &|copy| {
-        std::fs::write(copy.join("task"), "99/triage-1\n").unwrap();
+        std::fs::write(copy.join("task"), "99\n").unwrap();
     });
     let waiting = changed("waiting", &|copy| {
         std::fs::write(copy.join("outcome"), "waiting\n").unwrap();
@@ -612,7 +612,7 @@ async fn an_output_is_refused_naming_its_outcome_or_its_task_part() {
     assert!(refusals[0].contains("`interrupted`"), "{}", refusals[0]);
     assert!(refusals[1].contains("`failed`"), "{}", refusals[1]);
     assert!(refusals[2].contains("no `task` part"), "{}", refusals[2]);
-    assert!(refusals[3].contains("99/triage-1"), "{}", refusals[3]);
+    assert!(refusals[3].contains("the run 99,"), "{}", refusals[3]);
     assert!(refusals[3].contains(&run), "{}", refusals[3]);
     assert_eq!(refusals[4], "");
     assert_eq!(refusals[5], "");

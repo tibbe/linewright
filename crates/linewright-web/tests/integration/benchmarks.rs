@@ -24,11 +24,11 @@ pub(super) async fn with_benchmarks() -> Pages {
         &work_dir,
         "board",
         "columns",
-        "2",
+        2,
         "Names the columns.\nAnd orders them.\n",
     )
     .await;
-    keep_task(&work_dir, "board", "lanes", "3", "Stacks them.\n").await;
+    keep_task(&work_dir, "board", "lanes", 3, "Stacks them.\n").await;
     pages
 }
 
@@ -530,7 +530,7 @@ async fn the_benchmark_pages_tables_each_show_their_rows_25_at_a_time_on_a_page_
                 &pages.path(""),
                 "board",
                 &format!("task-{n:02}"),
-                "2",
+                2,
                 "Does it.\n",
             )
             .await,
@@ -768,7 +768,7 @@ async fn the_benchmark_pages_tab_links_carry_its_pages_and_open_on_the_page_aske
                 &pages.path(""),
                 "board",
                 &format!("task-{n:02}"),
-                "2",
+                2,
                 "Does it.\n",
             )
             .await,
@@ -882,7 +882,7 @@ async fn the_benchmark_page_shows_each_task_in_capture_order_with_the_first_line
         &pages.path(""),
         "board",
         "aisles",
-        "2",
+        2,
         "\n  Walks the aisles.\nSlowly.\n",
     )
     .await;
@@ -999,6 +999,7 @@ async fn record_run(pages: &Pages, id: u64, stage: &str, started: &str, head: Op
                     "items": [{"number": 1, "resources": {"issues/1": {"number": 1, "title": "Ship gh"}}}],
                     "heads": {"main": head},
                     "properties": {"resources": {"account": {"login": "factory", "id": 7}}},
+                    "event": linewright_core::testing::labeled_event(),
                 }),
             )
             .await;
@@ -1356,32 +1357,6 @@ async fn a_task_of_a_run_that_recorded_no_input_is_refused_saying_so() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_task_of_a_run_whose_record_lacks_a_part_is_refused_naming_it() {
-    let pages = with_runs().await;
-    let head = committed(&pages).await;
-    record_run(&pages, 4, "implement", "2026-10-13T11:10:00Z", None).await;
-    pages
-        .input(
-            "4",
-            &json!({
-                "api_version": linewright_core::store::API_VERSION,
-                "start": "2026-10-13T11:10:00Z",
-                "items": [{"number": 1, "resources": {"issues/1": {"number": 1, "title": "Ship gh"}}}],
-                "heads": {"main": head},
-            }),
-        )
-        .await;
-
-    let (status, form) = add(&pages, "4", "Ships gh.\n").await;
-
-    assert_eq!(
-        (status, new_task_form(&form).1),
-        (422, Some("The record of run 4 lacks properties.".into()))
-    );
-    assert_eq!(tasks(&pages), ["1", "2"]);
-}
-
-#[test_log::test(tokio::test)]
 async fn before_the_first_poll_add_task_is_offered_and_a_task_refused() {
     let pages = with_runs().await;
     pages.served.send_replace(None);
@@ -1486,14 +1461,7 @@ async fn the_benchmark_pages_stream_offers_new_benchmark_run_once_it_has_a_task_
     let head = committed(&pages).await;
     record_run(&pages, 6, "triage", "2026-10-13T09:00:00Z", Some(&head)).await;
     let ready = next_region(&mut events, "new-task-ready").await;
-    keep_task(
-        &pages.path(""),
-        "triage-basics",
-        "sorts",
-        "6",
-        "Sorts it.\n",
-    )
-    .await;
+    keep_task(&pages.path(""), "triage-basics", "sorts", 6, "Sorts it.\n").await;
     let offer = next_region(&mut events, "new-benchmark-run-offer").await;
 
     let add = select(&ready, "button[type=submit]");
@@ -1516,7 +1484,7 @@ async fn the_benchmark_pages_stream_offers_new_benchmark_run_once_it_has_a_task_
 #[test_log::test(tokio::test)]
 async fn a_task_whose_criteria_do_not_read_says_so_in_secondary_text_after_faileds_icon() {
     let pages = with_benchmarks().await;
-    keep_task(&pages.path(""), "board", "blank", "2", "  \n").await;
+    keep_task(&pages.path(""), "board", "blank", 2, "  \n").await;
 
     let html = pages.page("/benchmarks/1").await;
 

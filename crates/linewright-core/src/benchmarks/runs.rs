@@ -177,13 +177,12 @@ impl fmt::Display for TrialName {
 pub type Repetitions = NonZeroU32;
 
 /// A benchmark run's state as it is kept: whether `serve` runs it or waits to
-/// is not kept. A benchmark run that ended or was cancelled before ends were
-/// kept has no end, `None`.
+/// is not kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchmarkRunState {
     Open,
-    Ended { at: Option<Timestamp> },
-    Cancelled { at: Option<Timestamp> },
+    Ended { at: Timestamp },
+    Cancelled { at: Timestamp },
 }
 
 impl BenchmarkRunState {
@@ -195,11 +194,11 @@ impl BenchmarkRunState {
         }
     }
 
-    /// When it ended or was cancelled, if it has and that was kept.
+    /// When it ended or was cancelled, if it has.
     pub fn ended_at(self) -> Option<Timestamp> {
         match self {
             BenchmarkRunState::Open => None,
-            BenchmarkRunState::Ended { at } | BenchmarkRunState::Cancelled { at } => at,
+            BenchmarkRunState::Ended { at } | BenchmarkRunState::Cancelled { at } => Some(at),
         }
     }
 
@@ -209,8 +208,11 @@ impl BenchmarkRunState {
         match (name, at) {
             ("open", None) => Ok(BenchmarkRunState::Open),
             ("open", Some(_)) => anyhow::bail!("an open benchmark run has an end"),
-            ("ended", at) => Ok(BenchmarkRunState::Ended { at }),
-            ("cancelled", at) => Ok(BenchmarkRunState::Cancelled { at }),
+            ("ended", Some(at)) => Ok(BenchmarkRunState::Ended { at }),
+            ("cancelled", Some(at)) => Ok(BenchmarkRunState::Cancelled { at }),
+            ("ended" | "cancelled", None) => {
+                anyhow::bail!("a benchmark run that is {name} has no end")
+            }
             (name, _) => anyhow::bail!("{name:?} is not a benchmark run's state"),
         }
     }
@@ -453,15 +455,10 @@ pub struct BenchmarkRunRecord {
 }
 
 impl BenchmarkRunRecord {
-    /// The time from its launch to its end, or to `now` while it is open;
-    /// `None` when its end was not kept.
-    pub fn duration(&self, now: Timestamp) -> Option<Duration> {
-        let end = if self.state == BenchmarkRunState::Open {
-            now
-        } else {
-            self.state.ended_at()?
-        };
-        Some((end - self.launched_at).to_std().unwrap_or_default())
+    /// The time from its launch to its end, or to `now` while it is open.
+    pub fn duration(&self, now: Timestamp) -> Duration {
+        let end = self.state.ended_at().unwrap_or(now);
+        (end - self.launched_at).to_std().unwrap_or_default()
     }
 
     /// What its trial `key` is of; `None` when it lacks the trial's
@@ -1536,7 +1533,7 @@ struct Columns {
     scorer_money: Option<f64>,
     unscored: Option<&'static str>,
     reason: Option<String>,
-    /// [`TrialFigures::stages`] as JSON, `None` where there are none.
+    /// [`TrialFigures::stages`] as JSON, where it has a run.
     stages: Option<String>,
 }
 
@@ -1559,11 +1556,10 @@ fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
             outcome: serde_json::from_value(serde_json::Value::String(outcome))?,
             money: money(row.try_get("money")?)?,
             time: Duration::try_from_secs_f64(seconds)?,
-            stages: row
-                .try_get::<Option<String>, _>("stages")?
-                .map(|stages| serde_json::from_str(&stages))
-                .transpose()?
-                .unwrap_or_default(),
+            stages: serde_json::from_str(
+                &row.try_get::<Option<String>, _>("stages")?
+                    .context("a trial with a run has no stages")?,
+            )?,
         }),
         _ => None,
     };
@@ -1699,8 +1695,8 @@ impl Columns {
             columns.outcome = Some(outcome_name(run.outcome));
             columns.money = run.money.map(f64::from);
             columns.seconds = Some(run.time.as_secs_f64());
-            columns.stages = (!run.stages.is_empty())
-                .then(|| serde_json::to_string(&run.stages).expect("the stages' costs serialize"));
+            columns.stages =
+                Some(serde_json::to_string(&run.stages).expect("the stages' costs serialize"));
         }
         columns
     }
@@ -1920,7 +1916,7 @@ mod tests {
         assert_eq!(
             state_of(&benchmark_runs, trial(id, 1)).await,
             (
-                BenchmarkRunState::Ended { at: Some(later()) },
+                BenchmarkRunState::Ended { at: later() },
                 TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
                     run: figures(Ending::Done),
                     why: "it gave up".into(),
@@ -2033,12 +2029,13 @@ mod tests {
         for (run, cancelled) in cases {
             sqlx::query(
                 "UPDATE trials SET state = 'unscored', unscored = 'cancelled',
-                     outcome = ?, money = ?, seconds = ?
+                     outcome = ?, money = ?, seconds = ?, stages = ?
                  WHERE benchmark_run = ? AND task_seq = 0",
             )
             .bind(run.map(|(outcome, ..)| outcome))
             .bind(run.map(|(_, money, _)| money))
             .bind(run.map(|(.., seconds)| seconds))
+            .bind(run.map(|_| "[]"))
             .bind(id.0)
             .execute(benchmark_runs.db.pool())
             .await
@@ -2145,7 +2142,7 @@ mod tests {
         assert_eq!(
             state_of(&benchmark_runs, trial(id, 0)).await,
             (
-                BenchmarkRunState::Cancelled { at: Some(later()) },
+                BenchmarkRunState::Cancelled { at: later() },
                 TrialState::Ended(TrialEnd::Cancelled(Cancelled::RunStopped(TrialFigures {
                     outcome: OutcomeName::Unended(Unended::Interrupted),
                     money: Usd::new(0.25),
@@ -2232,13 +2229,10 @@ mod tests {
         let now: Timestamp = "2026-11-17T12:30:00Z".parse().unwrap();
 
         let open = record.duration(now);
-        record.state = BenchmarkRunState::Ended { at: Some(later()) };
+        record.state = BenchmarkRunState::Ended { at: later() };
         let ended = record.duration(now);
-        record.state = BenchmarkRunState::Cancelled { at: None };
-        let unrecorded = record.duration(now);
 
-        assert_eq!(open, Some(Duration::from_mins(30)));
-        assert_eq!(ended, Some(Duration::from_hours(1)));
-        assert_eq!(unrecorded, None);
+        assert_eq!(open, Duration::from_mins(30));
+        assert_eq!(ended, Duration::from_hours(1));
     }
 }

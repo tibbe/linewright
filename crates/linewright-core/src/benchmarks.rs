@@ -33,7 +33,7 @@ use crate::database::Database;
 use crate::name::{self, Name};
 use crate::pipeline::StageName;
 use crate::runs::RunId;
-use crate::task::{self, CaptureError, CapturedFrom, Criteria, Target, TaskFacts, TaskRefusal};
+use crate::task::{self, CaptureError, Criteria, Target, TaskFacts, TaskRefusal};
 
 /// An ID that Linewright gives: a positive number, the next of its counter.
 macro_rules! given_id {
@@ -169,7 +169,7 @@ pub struct TaskEntry {
     pub id: TaskId,
     pub name: Name,
     /// The run it was captured from.
-    pub run: CapturedFrom,
+    pub run: RunId,
     /// Its criteria, or why they do not read, such as once a person
     /// emptied them.
     pub criteria: Result<Criteria, TaskRefusal>,
@@ -182,7 +182,7 @@ pub struct TaskShown {
     pub name: Name,
     pub benchmark: Benchmark,
     /// The run it was captured from.
-    pub run: CapturedFrom,
+    pub run: RunId,
     /// Its target, item and start, or why they do not read.
     pub facts: Result<TaskFacts, TaskRefusal>,
     /// Its criteria, or why they do not read.
@@ -390,7 +390,7 @@ impl Benchmarks {
         let Some(benchmark) = self.find(id).await? else {
             return Ok(None);
         };
-        let rows: Vec<(i64, String, String)> =
+        let rows: Vec<(i64, String, i64)> =
             sqlx::query_as("SELECT id, name, run FROM tasks WHERE benchmark = ? ORDER BY seq")
                 .bind(id.row())
                 .fetch_all(self.db.pool())
@@ -403,7 +403,7 @@ impl Benchmarks {
                 Ok(TaskEntry {
                     id: task,
                     name: Name::parse(&name)?,
-                    run: run.parse().map_err(anyhow::Error::msg)?,
+                    run: RunId::of_row(run)?,
                     criteria: task::read_criteria(&self.task_dir(task)),
                 })
             })
@@ -420,7 +420,7 @@ impl Benchmarks {
     /// The task `id` with its benchmark, and what its directory gives of it
     /// now; `None` when there is no such task, such as once it is removed.
     pub async fn task(&self, id: TaskId) -> Result<Option<TaskShown>> {
-        let row: Option<(String, String, i64, String, Option<String>)> = sqlx::query_as(
+        let row: Option<(String, i64, i64, String, Option<String>)> = sqlx::query_as(
             "SELECT tasks.name, tasks.run, benchmarks.id, benchmarks.name, benchmarks.stage
              FROM tasks JOIN benchmarks ON benchmarks.id = tasks.benchmark
              WHERE tasks.id = ?",
@@ -437,7 +437,7 @@ impl Benchmarks {
             id,
             name: Name::parse(&name).context(READING)?,
             benchmark: benchmark_of(benchmark, &benchmark_name, stage.as_deref())?,
-            run: run.parse().map_err(anyhow::Error::msg).context(READING)?,
+            run: RunId::of_row(run).context(READING)?,
             facts: task::read_facts(&dir),
             criteria: task::read_criteria(&dir),
         }))
@@ -661,7 +661,7 @@ impl Benchmarks {
         .bind(id.row())
         .bind(name.as_str())
         .bind(benchmark.id.row())
-        .bind(run.to_string())
+        .bind(run.row()?)
         .execute(&mut *tx)
         .await;
         match inserted {
@@ -840,7 +840,7 @@ pub struct BenchmarkAnswer {
 pub struct TaskAnswer {
     pub id: TaskId,
     pub name: Name,
-    pub run: CapturedFrom,
+    pub run: RunId,
     #[serde(flatten)]
     pub criteria: CriteriaAnswer,
 }
@@ -868,7 +868,7 @@ impl From<&TaskEntry> for TaskAnswer {
         TaskAnswer {
             id: task.id,
             name: task.name.clone(),
-            run: task.run.clone(),
+            run: task.run,
             criteria: CriteriaAnswer::of(&task.criteria),
         }
     }

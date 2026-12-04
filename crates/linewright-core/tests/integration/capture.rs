@@ -5,9 +5,7 @@ use linewright_core::domain::Number;
 use linewright_core::git::{self, CommitId};
 use linewright_core::name::Name;
 use linewright_core::store::{API_VERSION, Store};
-use linewright_core::task::{
-    self, BenchmarkChoice, CaptureError, Criteria, Refusal, Target, TaskPart,
-};
+use linewright_core::task::{self, BenchmarkChoice, CaptureError, Criteria, Refusal, Target};
 use linewright_core::testing::captures::*;
 use linewright_core::testing::*;
 use rstest::rstest;
@@ -201,7 +199,7 @@ async fn an_implement_run_is_captured_with_its_items_its_heads_and_its_criteria(
         .unwrap();
     assert_eq!(
         read_json(&dir.join("properties.json")),
-        serde_json::to_value(input.properties.unwrap()).unwrap()
+        serde_json::to_value(input.properties).unwrap()
     );
     assert_eq!(
         read_json(&dir.join("properties.json"))["resources"]["account"]["login"],
@@ -304,9 +302,9 @@ async fn a_run_id_that_names_no_run_is_refused() {
 #[test_log::test(tokio::test)]
 async fn a_run_that_did_not_go_through_the_benchmarks_stage_is_refused() {
     let world = World::new().await;
-    hourly_run_kept(&world.work_dir).await;
+    triage_run_kept(&world.work_dir).await;
 
-    let refused = capture(&world, "1", "hourly", "Gadgets.\n").await;
+    let refused = capture(&world, "1", "triaged", "Gadgets.\n").await;
 
     assert!(
         matches!(refused, Err(CaptureError::OtherStage { .. })),
@@ -349,25 +347,6 @@ async fn a_run_that_recorded_no_input_is_refused() {
     assert_eq!(
         refused.unwrap_err().to_string(),
         format!("the run {run} recorded no input, so it cannot be captured")
-    );
-    assert_eq!(entries(&tasks(&world)), BTreeSet::new());
-}
-
-#[test_log::test(tokio::test)]
-async fn a_run_recorded_without_its_properties_is_refused_naming_them() {
-    let world = World::new().await;
-    let run = implemented(&world).await;
-    record_as_before_the_properties(&world.work_dir).await;
-
-    let refused = capture(&world, &run, "gadgets", "Gadgets.\n").await;
-
-    assert!(
-        matches!(refused, Err(CaptureError::Lacks { .. })),
-        "{refused:?}"
-    );
-    assert_eq!(
-        refused.unwrap_err().to_string(),
-        format!("the run {run}'s record lacks the properties, so it cannot be captured")
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
 }
@@ -793,7 +772,7 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
     let world = World::new().await;
     let run = implemented(&world).await;
     let capturable = gadgets_capturable(&world, &run).await;
-    keep_task_row(&world.work_dir, IMPLEMENTS, "gadgets", "9").await;
+    keep_task_row(&world.work_dir, IMPLEMENTS, "gadgets", 9).await;
 
     let refused = task::capture(
         &*world.store,
@@ -819,13 +798,7 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
 #[case::no_such_run(CaptureError::NoSuchRun(id("7")), Refusal::NoSuch)]
 #[case::no_such_benchmark(CaptureError::NoSuchBenchmark("9".parse().unwrap()), Refusal::NoSuch)]
 #[case::no_input(CaptureError::NoInput(id("7")), Refusal::Refused)]
-#[case::lacking_a_part(
-    CaptureError::Lacks {
-        run: id("7"),
-        part: TaskPart::Properties,
-    },
-    Refusal::Refused
-)]
+#[case::lacking_its_session(CaptureError::LacksSession(id("7")), Refusal::Refused)]
 #[case::a_task_name_taken(
     CaptureError::Taken {
         task: "gadgets".parse().unwrap(),

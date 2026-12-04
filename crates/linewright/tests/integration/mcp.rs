@@ -48,7 +48,7 @@ impl Rested {
         let since = clock.now();
         let serving = serve(factory);
         rests(&benchmark_runs, id, |record| {
-            matches!(record.state, BenchmarkRunState::Ended { at: Some(_) })
+            matches!(record.state, BenchmarkRunState::Ended { .. })
         })
         .await;
         let served = RepoWorkDir {

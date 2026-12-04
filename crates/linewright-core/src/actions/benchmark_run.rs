@@ -33,19 +33,14 @@ pub struct BenchmarkRunScreen {
     pub benchmark: BenchmarkOfRun,
     pub target: Target,
     pub launched_at: Timestamp,
-    /// When it ended or was cancelled, if it has and that was kept.
+    /// When it ended or was cancelled, if it has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Timestamp>,
     /// Its state, with what it waits for while it waits.
     #[serde(flatten)]
     pub shown: Shown,
-    /// Whether it is kept as open, neither ended nor cancelled, whatever
-    /// `serve` shows of it.
-    #[serde(skip)]
-    pub open: bool,
-    /// From its launch to its end, or up to now while it is open; `None`
-    /// where its end was not kept.
-    pub duration_seconds: Option<u64>,
+    /// From its launch to its end, or up to now while it is open.
+    pub duration_seconds: u64,
     pub repetitions: NonZeroU32,
     /// In the order of the benchmark at its launch.
     pub tasks: Vec<RunTask>,
@@ -54,6 +49,14 @@ pub struct BenchmarkRunScreen {
     /// Every trial, in the order they start.
     pub trials: Vec<TrialScreen>,
     pub results: Results,
+}
+
+impl BenchmarkRunScreen {
+    /// Whether it is kept as open, neither ended nor cancelled, whatever
+    /// `serve` shows of it.
+    pub fn open(&self) -> bool {
+        self.ended_at.is_none()
+    }
 }
 
 /// A trial of a benchmark run.
@@ -169,10 +172,7 @@ pub async fn get_benchmark_run(
         launched_at,
         ended_at,
         shown,
-        open: record.state == BenchmarkRunState::Open,
-        duration_seconds: record
-            .duration(sources.clock.now())
-            .map(|duration| duration.as_secs()),
+        duration_seconds: record.duration(sources.clock.now()).as_secs(),
         repetitions,
         tasks,
         configurations,

@@ -23,7 +23,6 @@ const DESIGNS_ID: &str = "2";
 /// What run 1 recorded of its input.
 pub(super) enum Recorded {
     Nothing,
-    WithoutProperties,
     Whole,
 }
 
@@ -44,37 +43,29 @@ pub(super) async fn implemented(recorded: Recorded) -> Pages {
             "sessions": [],
         }))
         .await;
-    let properties = match recorded {
-        Recorded::Nothing => return pages,
-        Recorded::WithoutProperties => None,
-        Recorded::Whole => Some(properties()),
-    };
+    if let Recorded::Nothing = recorded {
+        return pages;
+    }
     let head = pages
         .store
         .commit("maintainer", "main", &[("README.md", "Gadgets\n")], "Start")
         .await
         .unwrap_or_else(|e| panic!("committing on main: {e:#}"));
-    record_input(&pages, &head, properties).await;
+    record_input(&pages, &head).await;
     pages
 }
 
-/// Properties as a run records them.
-fn properties() -> serde_json::Value {
-    json!({"resources": {"account": {"login": "factory", "id": 7}}})
-}
-
 /// Writes the input #1's implement run 1 recorded: `main` at `head`, with
-/// `properties`, if any.
-async fn record_input(pages: &Pages, head: &str, properties: Option<serde_json::Value>) {
-    let mut input = json!({
+/// the repository's properties and the label that started the run.
+async fn record_input(pages: &Pages, head: &str) {
+    let input = json!({
         "api_version": linewright_core::store::API_VERSION,
         "start": "2026-10-13T10:09:00Z",
         "items": [{"number": 1, "resources": {"issues/1": {"number": 1, "title": "Ship gh"}}}],
         "heads": {"main": head},
+        "properties": {"resources": {"account": {"login": "factory", "id": 7}}},
+        "event": linewright_core::testing::labeled_event(),
     });
-    if let Some(properties) = properties {
-        input["properties"] = properties;
-    }
     pages.input("1", &input).await;
 }
 
@@ -291,22 +282,6 @@ async fn a_run_with_no_input_offers_no_capture() {
     assert!(capture_form(&html).is_none());
 }
 
-#[test_log::test(tokio::test)]
-async fn a_run_whose_record_lacks_the_properties_offers_no_capture_and_refuses_one_naming_them() {
-    let pages = implemented(Recorded::WithoutProperties).await;
-
-    let html = pages.page(RUN_PAGE).await;
-    let (status, answer) = submit(&pages, "gadgets", CRITERIA).await;
-
-    assert!(capture_form(&html).is_none());
-    assert_eq!(status, 422);
-    assert_eq!(
-        placed(&answer),
-        above_buttons("The record of run 1 lacks properties.")
-    );
-    assert_eq!(tasks(&pages), Vec::<String>::new());
-}
-
 /// Submits the capture form of #1's implement run, naming the task `name`
 /// with `criteria`, into the benchmark [`IMPLEMENTS`], as a page of the web
 /// UI's own does: the status and the fragment it answers with.
@@ -484,7 +459,7 @@ async fn empty_fields_are_each_refused_as_required_at_once() {
 async fn a_failed_capture_says_why_above_the_buttons() {
     let pages = implemented(Recorded::Nothing).await;
     let missing = "0123456789abcdef0123456789abcdef01234567";
-    record_input(&pages, missing, Some(properties())).await;
+    record_input(&pages, missing).await;
 
     let (status, answer) = submit(&pages, "gadgets", CRITERIA).await;
 

@@ -46,8 +46,7 @@ use crate::store::json::EventJson;
 use crate::store::local::LocalStore;
 use crate::store::{RepoSettings, Store};
 use crate::task::{
-    CapturedFrom, IssueState, Target, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState,
-    TaskRefusal,
+    IssueState, Target, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState, TaskRefusal,
 };
 use crate::usage_limit::UsageLimitWaits;
 use crate::winding_up::WindingUp;
@@ -138,7 +137,6 @@ struct TrialCost {
     seconds: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<RunCost>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     stages: Vec<KeptStageCost>,
 }
 
@@ -195,7 +193,6 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
     struct KeptCost {
         seconds: f64,
         run: Option<KeptRunCost>,
-        #[serde(default)]
         stages: Vec<KeptStageCost>,
     }
     /// The part of [`RunCost`] that [`Spent`] holds.
@@ -406,7 +403,7 @@ pub fn began(dir: &Path) -> bool {
 /// # Errors
 ///
 /// When the part cannot be read.
-pub fn task_run(dir: &Path) -> Result<Option<CapturedFrom>> {
+pub fn task_run(dir: &Path) -> Result<Option<RunId>> {
     let path = dir.join(TASK);
     match std::fs::read_to_string(&path) {
         Ok(text) => text
@@ -568,13 +565,12 @@ async fn run_unfinished(
     .await?
 }
 
-/// The outcome of a run that ended as `ending`, [`Ending::HandedBack`]
-/// counting as failed.
+/// The outcome of a run that ended as `ending`.
 fn outcome_of(ending: Ending) -> Outcome {
     match ending {
         Ending::Done => Outcome::Done,
         Ending::Waiting => Outcome::Waiting,
-        Ending::Failed | Ending::HandedBack => Outcome::Failed,
+        Ending::Failed => Outcome::Failed,
         Ending::Cancelled => Outcome::Cancelled,
     }
 }

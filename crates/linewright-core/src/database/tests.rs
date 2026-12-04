@@ -10,16 +10,11 @@ use crate::access::people::PersonId;
 use crate::access::providers::Provider;
 use crate::access::sign_ins::{After, SignIns};
 use crate::access::tokens::hashed;
-use crate::benchmarks::{
-    BenchmarkRunId, BenchmarkRunState, Cancelled, NoScore, ScoreFigures, TrialEnd, TrialFigures,
-    TrialState,
-};
-use crate::cost::Usd;
+use crate::benchmarks::{BenchmarkRunState, TrialEnd, TrialState};
 use crate::domain::Number;
 use crate::environment::kept::Builds;
 use crate::host::PublicUrl;
 use crate::name::Name;
-use crate::results::Verdict;
 use crate::runs::{OutcomeName, RunId};
 use crate::testing::runs::operator_env;
 use serde_json::json;
@@ -342,32 +337,20 @@ async fn a_database_from_before_ends_and_order_were_kept_opens_with_ends_unknown
         .await
         .unwrap();
 
-    let benchmark = crate::benchmarks::Benchmarks::new(db.clone())
-        .show("1".parse().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    let tasks: Vec<&str> = benchmark
-        .tasks
-        .iter()
-        .map(|task| task.name.as_str())
-        .collect();
-    assert_eq!(tasks, ["lanes", "columns"]);
-    let benchmark_runs = crate::benchmarks::BenchmarkRuns::new(db);
-    let state = async |id: &str| {
-        benchmark_runs
-            .show(id.parse().unwrap())
+    let tasks: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM tasks WHERE benchmark = 1 ORDER BY seq")
+            .fetch_all(db.pool())
             .await
-            .unwrap()
-            .unwrap()
-            .state
-    };
+            .unwrap();
+    assert_eq!(tasks, ["lanes", "columns"]);
+    let states: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT state, ended_at FROM benchmark_runs ORDER BY id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     assert_eq!(
-        (state("1").await, state("2").await),
-        (
-            BenchmarkRunState::Ended { at: None },
-            BenchmarkRunState::Open
-        )
+        states,
+        [("ended".to_owned(), None), ("open".to_owned(), None)]
     );
 }
 
@@ -479,6 +462,62 @@ fn assert_files_under_benchmark_names(work_dir: &Path) {
     }
 }
 
+/// Each task of `benchmark` in `db`, in its order, by its ID, its name and
+/// its run, as its row keeps them.
+async fn task_rows(db: &Database, benchmark: i64) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT CAST(id AS TEXT), name, CAST(run AS TEXT) FROM tasks WHERE benchmark = ?
+            ORDER BY seq",
+    )
+    .bind(benchmark)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
+/// Each task of the benchmark run `id` in `db`, in its order, by its ID and
+/// its name, also once removed, as its rows keep them.
+async fn run_task_rows(db: &Database, id: i64) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT CAST(benchmark_run_tasks.task AS TEXT),
+                COALESCE(tasks.name, removed_tasks.name)
+            FROM benchmark_run_tasks
+            LEFT JOIN tasks ON tasks.id = benchmark_run_tasks.task
+            LEFT JOIN removed_tasks ON removed_tasks.id = benchmark_run_tasks.task
+            WHERE benchmark_run = ? ORDER BY benchmark_run_tasks.seq",
+    )
+    .bind(id)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
+/// A trial's row: its state, its run's
+/// outcome, money and seconds, its correctness and leak, and why it has no
+/// score.
+type TrialRow = (
+    String,
+    Option<String>,
+    Option<f64>,
+    Option<f64>,
+    Option<String>,
+    Option<bool>,
+    Option<String>,
+);
+
+/// Each trial of the benchmark run `id` in `db`, in the order of its
+/// repetition, its task and its configuration, as its row keeps it.
+async fn trial_rows(db: &Database, id: i64) -> Vec<TrialRow> {
+    sqlx::query_as(
+        "SELECT state, outcome, money, seconds, correctness, leak, unscored FROM trials
+            WHERE benchmark_run = ? ORDER BY repetition, task_seq, configuration_seq",
+    )
+    .bind(id)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
 #[test_log::test(tokio::test)]
 async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_as_benchmarks_tasks_and_benchmark_runs()
  {
@@ -531,101 +570,106 @@ async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_
         .map(|listed| (listed.benchmark.name.to_string(), listed.tasks))
         .collect();
     assert_eq!(listed, [("board".into(), 2), ("rows".into(), 1)]);
-    let board = benchmarks
-        .show("1".parse().unwrap())
+    let tasks: Vec<(String, String)> = task_rows(&db, 1)
         .await
-        .unwrap()
-        .unwrap();
-    let tasks: Vec<(&str, String)> = board
-        .tasks
-        .iter()
-        .map(|task| (task.name.as_str(), task.run.to_string()))
+        .into_iter()
+        .map(|(_, name, run)| (name, run))
         .collect();
     assert_eq!(
         tasks,
         [
-            ("lanes", "4/design-1".into()),
-            ("columns", "3/design-1".into())
+            ("lanes".into(), "4/design-1".into()),
+            ("columns".into(), "3/design-1".into())
         ]
     );
-    let benchmark_runs = crate::benchmarks::BenchmarkRuns::new(db.clone());
-    let of_board: Vec<BenchmarkRunId> = benchmark_runs
-        .of_benchmark("1".parse().unwrap())
-        .await
-        .unwrap()
-        .iter()
-        .map(|record| record.id)
-        .collect();
-    assert_eq!(of_board, ["2".parse().unwrap(), "1".parse().unwrap()]);
-    let record = benchmark_runs
-        .show("1".parse().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
+    let benchmark_runs: Vec<(i64, i64, String, Option<String>)> =
+        sqlx::query_as("SELECT id, benchmark, state, ended_at FROM benchmark_runs ORDER BY id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     assert_eq!(
-        (
-            record
-                .tasks
-                .iter()
-                .map(|task| task.name.as_str())
-                .collect::<Vec<_>>(),
-            record
-                .configurations
-                .iter()
-                .map(Name::as_str)
-                .collect::<Vec<_>>(),
-            record.state,
-        ),
-        (
-            vec!["lanes"],
-            vec!["as-is", "short"],
-            BenchmarkRunState::Open
-        )
-    );
-    let figures = |outcome: &str, money: Option<f64>, seconds: u64| TrialFigures {
-        outcome: serde_json::from_value::<OutcomeName>(serde_json::json!(outcome)).unwrap(),
-        money: money.map(|money| Usd::new(money).unwrap()),
-        time: Duration::from_secs(seconds),
-        stages: vec![],
-    };
-    assert_eq!(
-        record.trials.values().cloned().collect::<Vec<_>>(),
+        benchmark_runs,
         [
-            TrialState::Ended(TrialEnd::Scored {
-                run: figures("done", Some(1.5), 60),
-                score: ScoreFigures {
-                    correctness: Verdict::Pass,
-                    leak: false,
-                    scorer_money: Usd::new(0.25),
-                },
-            }),
-            TrialState::Ended(TrialEnd::Scored {
-                run: figures("handed-back", None, 30),
-                score: ScoreFigures {
-                    correctness: Verdict::Fail,
-                    leak: true,
-                    scorer_money: None,
-                },
-            }),
-            TrialState::Ended(TrialEnd::Unscored(NoScore::Outcome(figures(
-                "failed",
+            (1, 1, "open".into(), None),
+            (2, 1, "ended".into(), Some("2026-11-17T14:00:00Z".into()))
+        ]
+    );
+    let configurations: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM benchmark_run_configurations WHERE benchmark_run = 1 ORDER BY seq",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(configurations, ["as-is", "short"]);
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        trial_rows(&db, 1).await,
+        [
+            (
+                "scored".into(),
+                some("done"),
+                Some(1.5),
+                Some(60.0),
+                some("pass"),
+                Some(false),
+                None
+            ),
+            (
+                "scored".into(),
+                some("handed-back"),
+                None,
+                Some(30.0),
+                some("fail"),
+                Some(true),
+                None
+            ),
+            (
+                "unscored".into(),
+                some("failed"),
                 Some(0.5),
-                10,
-            )))),
-            TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
-                run: figures("done", Some(0.75), 20),
-                why: "it gave up".into(),
-                scorer_money: Usd::new(0.125),
-            })),
-            TrialState::Ended(TrialEnd::Cancelled(Cancelled::BeforeRun)),
-            TrialState::Scoring {
-                run: figures("done", Some(2.0), 40),
-            },
-            TrialState::Ran {
-                run: figures("handed-back", Some(1.0), 50),
-            },
-            TrialState::Running,
-            TrialState::Pending,
+                Some(10.0),
+                None,
+                None,
+                some("outcome")
+            ),
+            (
+                "unscored".into(),
+                some("done"),
+                Some(0.75),
+                Some(20.0),
+                None,
+                None,
+                some("scorer")
+            ),
+            (
+                "unscored".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                some("cancelled")
+            ),
+            (
+                "scoring".into(),
+                some("done"),
+                Some(2.0),
+                Some(40.0),
+                None,
+                None,
+                None
+            ),
+            (
+                "ran".into(),
+                some("handed-back"),
+                Some(1.0),
+                Some(50.0),
+                None,
+                None,
+                None
+            ),
+            ("running".into(), None, None, None, None, None, None),
+            ("pending".into(), None, None, None, None, None, None),
         ]
     );
     let environments: Vec<String> = sqlx::query_scalar("SELECT dir FROM environments ORDER BY dir")
@@ -839,51 +883,44 @@ async fn a_work_directory_from_before_ids_opens_with_each_benchmark_task_copy_an
         listed,
         [("1".into(), "board".into()), ("2".into(), "rows".into())]
     );
-    let board = benchmarks
-        .show("1".parse().unwrap())
+    let tasks: Vec<(String, String, String)> = task_rows(&db, 1)
         .await
-        .unwrap()
-        .unwrap();
-    let tasks: Vec<(String, &str, String)> = board
-        .tasks
-        .iter()
-        .map(|task| {
-            (
-                task.id.to_string(),
-                task.name.as_str(),
-                task.criteria.as_ref().unwrap().as_str().to_string(),
-            )
+        .into_iter()
+        .map(|(id, name, _)| {
+            let criteria =
+                std::fs::read_to_string(work_dir.path().join(format!("tasks/{id}/criteria.md")))
+                    .unwrap();
+            (id, name, criteria)
         })
         .collect();
     assert_eq!(
         tasks,
         [
-            ("1".into(), "lanes", "tasks/lanes/criteria.md".into()),
-            ("3".into(), "columns", "tasks/columns/criteria.md".into())
+            ("1".into(), "lanes".into(), "tasks/lanes/criteria.md".into()),
+            (
+                "3".into(),
+                "columns".into(),
+                "tasks/columns/criteria.md".into()
+            )
         ]
     );
-    let record = crate::benchmarks::BenchmarkRuns::new(db)
-        .show("1".parse().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    let run_tasks: Vec<(String, &str)> = record
-        .tasks
-        .iter()
-        .map(|task| (task.id.to_string(), task.name.as_str()))
-        .collect();
-    assert_eq!(run_tasks, [("1".into(), "lanes"), ("4".into(), "gone")]);
     assert_eq!(
-        (
-            record.benchmark.id.to_string(),
-            record
-                .configurations
-                .iter()
-                .map(Name::as_str)
-                .collect::<Vec<_>>(),
-            record.trials.len()
-        ),
-        ("1".into(), vec!["as-is", "short"], 4)
+        run_task_rows(&db, 1).await,
+        [("1".into(), "lanes".into()), ("4".into(), "gone".into())]
+    );
+    let benchmark: i64 = sqlx::query_scalar("SELECT benchmark FROM benchmark_runs WHERE id = 1")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let configurations: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM benchmark_run_configurations WHERE benchmark_run = 1 ORDER BY seq",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (benchmark, configurations, trial_rows(&db, 1).await.len()),
+        (1, vec!["as-is".to_owned(), "short".to_owned()], 4)
     );
     assert_eq!(
         benchmarks
@@ -963,19 +1000,12 @@ async fn a_move_to_ids_that_fails_part_way_leaves_the_schema_as_it_was_and_the_n
         .await
         .unwrap();
     assert_eq!(files_with_text(work_dir.path()), files_by_ids());
-    let record = crate::benchmarks::BenchmarkRuns::new(db)
-        .show("1".parse().unwrap())
+    let names: Vec<String> = run_task_rows(&db, 1)
         .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        record
-            .tasks
-            .iter()
-            .map(|task| task.name.as_str())
-            .collect::<Vec<_>>(),
-        ["lanes", "gone"]
-    );
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(names, ["lanes", "gone"]);
 }
 
 /// A later change of the schema that makes `tasks` again, as it is.
@@ -1089,17 +1119,15 @@ async fn a_task_gets_no_id_that_names_a_directory_of_no_task() {
         ]
         .map(|(path, text)| (path.to_string(), text.to_string()))
     );
-    let board = crate::benchmarks::Benchmarks::new(db)
-        .show("1".parse().unwrap())
+    let tasks: Vec<(String, String)> = task_rows(&db, 1)
         .await
-        .unwrap()
-        .unwrap();
-    let tasks: Vec<(String, &str)> = board
-        .tasks
-        .iter()
-        .map(|task| (task.id.to_string(), task.name.as_str()))
+        .into_iter()
+        .map(|(id, name, _)| (id, name))
         .collect();
-    assert_eq!(tasks, [("2".into(), "lanes"), ("3".into(), "columns")]);
+    assert_eq!(
+        tasks,
+        [("2".into(), "lanes".into()), ("3".into(), "columns".into())]
+    );
 }
 
 #[test_log::test(tokio::test)]
@@ -1269,29 +1297,22 @@ async fn a_database_from_before_names_were_clean_opens_with_each_name_clean_or_n
             ("5".into(), "Benchmark 4".into()),
         ]
     );
-    let tasks_of = |benchmark: &'static str| {
-        let benchmarks = benchmarks.clone();
-        async move {
-            benchmarks
-                .show(benchmark.parse().unwrap())
-                .await
-                .unwrap()
-                .unwrap()
-                .tasks
-                .iter()
-                .map(|task| (task.id.to_string(), task.name.to_string()))
-                .collect::<Vec<_>>()
-        }
+    let tasks_of = async |benchmark: i64| {
+        task_rows(&db, benchmark)
+            .await
+            .into_iter()
+            .map(|(id, name, _)| (id, name))
+            .collect::<Vec<(String, String)>>()
     };
     assert_eq!(
-        tasks_of("1").await,
+        tasks_of(1).await,
         [
             ("1".into(), "lanes".into()),
             ("2".into(), "Task 2".into()),
             ("6".into(), "stacks".into())
         ]
     );
-    assert_eq!(tasks_of("3").await, [("3".into(), "lanes".into())]);
+    assert_eq!(tasks_of(3).await, [("3".into(), "lanes".into())]);
     for (task, name) in [("4", "Task 4"), ("5", "gone away")] {
         assert_eq!(
             benchmarks
@@ -2590,4 +2611,150 @@ async fn a_database_from_before_resumes_were_kept_opens_with_its_failed_runs_kep
         ]
     );
     assert_eq!(runs.resuming().await.unwrap(), []);
+}
+
+/// The schema of the build before the record of benchmarks was whole.
+static BEFORE_WHOLE_BENCHMARKS: &[Migration] = MIGRATIONS.split_at(47).0;
+
+/// A benchmark with a task captured from run 4, a benchmark run of it that
+/// ended, whose one trial was scored, and one that is open, as the build
+/// before kept them.
+const BENCHMARKS_BEFORE_WHOLE: &str = "
+    INSERT INTO benchmarks (id, name, stage) VALUES (1, 'implements', 'implement');
+    UPDATE ids SET last = 1 WHERE of IN ('benchmarks', 'tasks');
+    INSERT INTO tasks (id, benchmark, name, run, seq) VALUES (1, 1, 'gadgets', '4', 1);
+    INSERT INTO benchmark_runs (id, benchmark, launched_at, repetitions, state, ended_at)
+        VALUES (1, 1, '2026-12-02T09:00:00Z', 1, 'ended', '2026-12-02T10:00:00Z'),
+            (2, 1, '2026-12-02T11:00:00Z', 1, 'open', NULL);
+    INSERT INTO benchmark_run_tasks (benchmark_run, seq, task) VALUES (1, 0, 1), (2, 0, 1);
+    INSERT INTO benchmark_run_configurations (benchmark_run, seq, name)
+        VALUES (1, 0, 'as-is'), (2, 0, 'as-is');
+    INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state, outcome,
+            money, seconds, correctness, leak, stages)
+        VALUES (1, 1, 0, 0, 'scored', 'done', 0.5, 60.0, 'pass', 0,
+            '[{\"stage\": \"implement\", \"money\": 0.5}]');
+    INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state)
+        VALUES (2, 1, 0, 0, 'pending');";
+
+/// A database at [`BEFORE_WHOLE_BENCHMARKS`] in `work_dir`, keeping
+/// [`BENCHMARKS_BEFORE_WHOLE`] changed by `change`.
+async fn benchmarks_before_whole(work_dir: &Path, change: &str) {
+    let before = Database::open_in(work_dir, BEFORE_WHOLE_BENCHMARKS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(BENCHMARKS_BEFORE_WHOLE)
+        .execute(before.pool())
+        .await
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(change.to_owned()))
+        .execute(before.pool())
+        .await
+        .unwrap();
+}
+
+/// The scored trial of [`BENCHMARKS_BEFORE_WHOLE`], its run's stages
+/// `stages`.
+fn scored_before_whole(stages: Vec<crate::trial::StageSpent>) -> TrialState {
+    TrialState::Ended(TrialEnd::Scored {
+        run: crate::benchmarks::TrialFigures {
+            outcome: OutcomeName::Ended(crate::runs::Ending::Done),
+            money: crate::cost::Usd::new(0.5),
+            time: std::time::Duration::from_secs(60),
+            stages,
+        },
+        score: crate::benchmarks::ScoreFigures {
+            correctness: crate::results::Verdict::Pass,
+            leak: false,
+            scorer_money: None,
+        },
+    })
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_from_before_benchmarks_were_whole_opens_with_each_task_benchmark_run_and_trial()
+{
+    for (stages, kept) in [
+        (
+            "",
+            vec![crate::trial::StageSpent {
+                stage: "implement".into(),
+                money: crate::cost::Usd::new(0.5),
+            }],
+        ),
+        (
+            "UPDATE trials SET stages = NULL WHERE benchmark_run = 1",
+            vec![],
+        ),
+    ] {
+        let work_dir = tempfile::tempdir().unwrap();
+        benchmarks_before_whole(work_dir.path(), stages).await;
+
+        let db = Database::open(work_dir.path()).await.unwrap();
+
+        let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
+        let shown = benchmarks
+            .show("1".parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(shown.tasks[0].run, RunId::new(4).unwrap());
+        let benchmark_runs = crate::benchmarks::BenchmarkRuns::new(db);
+        let ended = benchmark_runs
+            .show("1".parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ended.state,
+            BenchmarkRunState::Ended {
+                at: "2026-12-02T10:00:00Z".parse().unwrap()
+            }
+        );
+        assert_eq!(
+            ended.trials.values().cloned().collect::<Vec<_>>(),
+            [scored_before_whole(kept)],
+            "{stages}"
+        );
+        let open = benchmark_runs
+            .show("2".parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(open.state, BenchmarkRunState::Open);
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_benchmark_record_that_lacks_what_this_release_keeps_fails_the_upgrade_and_is_left_as_it_was()
+ {
+    for (lacking, change) in [
+        ("a task's run ID", "UPDATE tasks SET run = '4/implement-1'"),
+        (
+            "a benchmark run's end",
+            "UPDATE benchmark_runs SET ended_at = NULL WHERE id = 1",
+        ),
+        (
+            "a trial's outcome of a run",
+            "UPDATE trials SET outcome = 'handed-back' WHERE benchmark_run = 1",
+        ),
+    ] {
+        let work_dir = tempfile::tempdir().unwrap();
+        benchmarks_before_whole(work_dir.path(), change).await;
+
+        let failed = Database::open(work_dir.path()).await;
+
+        assert!(
+            matches!(failed, Err(OpenError::Failed(_))),
+            "lacking {lacking}: {:?}",
+            failed.map(|_| ())
+        );
+        let left = Database::open_in(work_dir.path(), BEFORE_WHOLE_BENCHMARKS, Absent::Leave)
+            .await
+            .unwrap();
+        let trials: i64 = sqlx::query_scalar("SELECT count(*) FROM trials")
+            .fetch_one(left.pool())
+            .await
+            .unwrap();
+        assert_eq!(trials, 2, "lacking {lacking}");
+    }
 }

@@ -64,31 +64,31 @@ pub(super) async fn with_benchmark_run() -> Pages {
     let trials: [((i64, i64, i64), &'static str); 7] = [
         (
             (1, 0, 0),
-            "state = 'scored', outcome = 'done', money = 0.3, seconds = 90, \
+            "state = 'scored', outcome = 'done', stages = '[]', money = 0.3, seconds = 90, \
          correctness = 'pass', leak = 0, scorer_money = 0.05",
         ),
         (
             (1, 0, 1),
-            "state = 'scored', outcome = 'handed-back', money = 0.1, seconds = 10, \
+            "state = 'scored', outcome = 'waiting', stages = '[]', money = 0.1, seconds = 10, \
          correctness = 'fail', leak = 1, scorer_money = 0.02",
         ),
         (
             (1, 1, 0),
-            "state = 'unscored', outcome = 'failed', seconds = 30, unscored = 'outcome'",
+            "state = 'unscored', outcome = 'failed', stages = '[]', seconds = 30, unscored = 'outcome'",
         ),
         (
             (1, 1, 1),
-            "state = 'scored', outcome = 'done', money = 0.2, seconds = 20, \
+            "state = 'scored', outcome = 'done', stages = '[]', money = 0.2, seconds = 20, \
          correctness = 'fail', leak = 0, scorer_money = 0.03",
         ),
         (
             (2, 0, 0),
-            "state = 'scored', outcome = 'done', money = 0.5, seconds = 30, \
+            "state = 'scored', outcome = 'done', stages = '[]', money = 0.5, seconds = 30, \
          correctness = 'pass', leak = 0",
         ),
         (
             (2, 0, 1),
-            "state = 'unscored', outcome = 'done', money = 0.4, seconds = 40, \
+            "state = 'unscored', outcome = 'done', stages = '[]', money = 0.4, seconds = 40, \
          unscored = 'scorer', reason = 'it gave up', scorer_money = 0.01",
         ),
         ((2, 1, 0), "state = 'running'"),
@@ -409,7 +409,7 @@ async fn an_ended_benchmark_run_says_when_it_ended_and_how_long_it_took() {
             &pages.path(""),
             1,
             key,
-            "state = 'unscored', outcome = 'failed', seconds = 5, unscored = 'outcome'",
+            "state = 'unscored', outcome = 'failed', stages = '[]', seconds = 5, unscored = 'outcome'",
         )
         .await;
     }
@@ -441,23 +441,6 @@ async fn an_ended_benchmark_run_says_when_it_ended_and_how_long_it_took() {
         select(&html, "#benchmark-run .stat time[data-since]"),
         [] as [scraper::ElementRef<'_>; 0]
     );
-}
-
-/// A benchmark run that ended before its end was kept.
-#[test_log::test(tokio::test)]
-async fn a_benchmark_run_whose_end_was_not_kept_shows_its_end_and_duration_absent() {
-    let pages = with_benchmark_run().await;
-    let pool = back_door(&pages.path("")).await;
-    sqlx::query("UPDATE benchmark_runs SET state = 'ended', ended_at = NULL WHERE id = 1")
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let html = pages.page("/benchmark-runs/1").await;
-
-    let facts = benchmark_run_facts(&html);
-    assert_eq!(facts[1], ("Ended".into(), "–".into()));
-    assert_eq!(facts[2], ("Duration".into(), "–".into()));
 }
 
 #[test_log::test(tokio::test)]
@@ -1153,8 +1136,8 @@ async fn configurations_are_in_the_order_of_their_pass_rates_in_the_table_and_th
     let pages = with_benchmarks().await;
     board_run(&pages, 1, &["a", "b", "c"], 1, "2026-11-17T12:00:00Z").await;
     let work_dir = pages.path("");
-    let pass = "state = 'scored', outcome = 'done', seconds = 10, correctness = 'pass', leak = 0";
-    let fail = "state = 'scored', outcome = 'done', seconds = 10, correctness = 'fail', leak = 0";
+    let pass = "state = 'scored', outcome = 'done', stages = '[]', seconds = 10, correctness = 'pass', leak = 0";
+    let fail = "state = 'scored', outcome = 'done', stages = '[]', seconds = 10, correctness = 'fail', leak = 0";
     for (key, set) in [
         ((1, 0, 1), pass),
         ((1, 1, 1), fail),
@@ -1210,7 +1193,7 @@ async fn the_configurations_and_the_grid_each_show_their_rows_25_at_a_time_on_a_
                 &pages.path(""),
                 "board",
                 &format!("task-{n:02}"),
-                "1",
+                1,
                 "Does it.\n",
             )
             .await,
@@ -1732,16 +1715,6 @@ async fn a_trials_entries_are_its_runs_then_its_scorers_each_named_by_its_transc
 }
 
 #[test_log::test(tokio::test)]
-async fn a_trial_whose_output_names_a_run_by_an_earlier_id_is_no_trial() {
-    let pages = with_benchmark_run().await;
-    pages.write(&[("benchmark-runs/1/2/2/2/task", "weekly.md/3\n")]);
-
-    let (status, body) = pages.get("/benchmark-runs/1/2/2/2/run").await;
-
-    super::shell::assert_not_found(status, &body, "/benchmark-runs/1/2/2/2/run");
-}
-
-#[test_log::test(tokio::test)]
 async fn the_page_of_no_benchmark_run_is_no_such_thing() {
     let pages = with_benchmark_run().await;
 
@@ -1765,7 +1738,7 @@ async fn the_benchmark_run_pages_stream_sends_the_benchmark_run_as_it_changes() 
         &pages.path(""),
         1,
         (2, 1, 0),
-        "state = 'unscored', outcome = 'failed', seconds = 5, unscored = 'outcome'",
+        "state = 'unscored', outcome = 'failed', stages = '[]', seconds = 5, unscored = 'outcome'",
     )
     .await;
 

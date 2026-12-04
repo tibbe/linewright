@@ -1114,7 +1114,7 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
     extend(&mut session_entry, &ran())?;
     let (outcome, ended_at) = match ending {
         Ending::Done => ("done", Some("2026-03-01T16:09:40Z")),
-        Ending::Failed | Ending::HandedBack => ("failed", Some("2026-03-01T16:09:40Z")),
+        Ending::Failed => ("failed", Some("2026-03-01T16:09:40Z")),
         Ending::Cancelled => ("cancelled", Some("2026-03-01T16:09:40Z")),
         Ending::Waiting => ("waiting", None),
     };

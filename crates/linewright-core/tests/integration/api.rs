@@ -343,10 +343,7 @@ fn each_refusal_exits_with_its_own_status() {
             },
             3,
         ),
-        (
-            RequestError::NotFound("there is no run 1/triage-2".into()),
-            4,
-        ),
+        (RequestError::NotFound("there is no run 7".into()), 4),
         (
             RequestError::Refused("a benchmark is already named board".into()),
             1,

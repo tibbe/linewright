@@ -434,12 +434,10 @@ pub async fn recorded_input(
         heads: Store::heads(store, &branches)
             .await
             .unwrap_or_else(|e| read("heads", e)),
-        properties: Some(
-            Store::record_properties(store)
-                .await
-                .unwrap_or_else(|e| read("properties", e)),
-        ),
-        event: Some(labeled_event()),
+        properties: Store::record_properties(store)
+            .await
+            .unwrap_or_else(|e| read("properties", e)),
+        event: labeled_event(),
         session: None,
     }
 }
@@ -681,7 +679,7 @@ fn kept_time(at: &str) -> String {
 /// `run`, in the database of `work_dir`, with the next task's ID, without its
 /// directory, last in the benchmark's order as a capture keeps it, and gives
 /// its ID.
-pub async fn keep_task_row(work_dir: &Path, benchmark: &str, name: &str, run: &str) -> i64 {
+pub async fn keep_task_row(work_dir: &Path, benchmark: &str, name: &str, run: i64) -> i64 {
     let pool = back_door(work_dir).await;
     let mut tx = pool.begin().await.unwrap();
     let id: i64 =
@@ -714,7 +712,7 @@ pub async fn keep_task(
     work_dir: &Path,
     benchmark: &str,
     name: &str,
-    run: &str,
+    run: i64,
     criteria: &str,
 ) -> i64 {
     let id = keep_task_row(work_dir, benchmark, name, run).await;

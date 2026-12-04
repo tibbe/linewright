@@ -453,7 +453,7 @@ impl NotCaptured {
             CaptureError::BenchmarkTaken(_) | CaptureError::NoSuchBenchmark(_) => F::naming(choice),
             CaptureError::NoSuchRun(_)
             | CaptureError::NoInput(_)
-            | CaptureError::Lacks { .. }
+            | CaptureError::LacksSession(_)
             | CaptureError::OtherStage { .. }
             | CaptureError::Failed(_) => None,
         };
