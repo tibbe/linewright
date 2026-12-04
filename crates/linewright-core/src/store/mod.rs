@@ -129,6 +129,50 @@ impl PushError {
     }
 }
 
+/// A request to GitHub that failed, after its retry where it had one, and
+/// whose fault it was. It is in the chain of every error of a request the
+/// store sends; [`RequestFailed::in_chain`] finds it.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{error}")]
+pub struct RequestFailed {
+    pub by: FailedBy,
+    /// What GitHub gave.
+    pub error: String,
+}
+
+/// Whose fault a [`RequestFailed`] was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedBy {
+    /// GitHub at that moment: it gave no answer, answered with a server
+    /// error, or limited the requests' rate.
+    GitHub,
+    /// The request: GitHub refused it, and would refuse it again.
+    Request,
+}
+
+impl RequestFailed {
+    /// GitHub failing a request, giving `error`.
+    pub fn github(error: impl Into<String>) -> RequestFailed {
+        RequestFailed {
+            by: FailedBy::GitHub,
+            error: error.into(),
+        }
+    }
+
+    /// GitHub refusing a request, giving `error`.
+    pub fn refused(error: impl Into<String>) -> RequestFailed {
+        RequestFailed {
+            by: FailedBy::Request,
+            error: error.into(),
+        }
+    }
+
+    /// The outermost failed request in `error`'s chain, if any.
+    pub fn in_chain(error: &anyhow::Error) -> Option<&RequestFailed> {
+        error.chain().find_map(|cause| cause.downcast_ref())
+    }
+}
+
 /// Why the store did not attach a file.
 #[derive(Debug, thiserror::Error)]
 pub enum AttachError {
