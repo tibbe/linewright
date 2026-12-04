@@ -5,7 +5,7 @@
 use anyhow::{Context, Result, ensure};
 use linewright_core::domain::{Number, Timestamp, UpdateMethod};
 use linewright_core::store::changes::ItemRead;
-use linewright_core::store::{NewIssue, OpenedIssue, PushMode};
+use linewright_core::store::{NewIssue, PushMode};
 
 use crate::check::{contracts, equal};
 use crate::merges::{file, move_on};
@@ -16,7 +16,6 @@ contracts![
     no_open_pull_request_is_found_for_a_branch_without_one,
     linewrights_comments_since_a_time_are_its_comments_posted_then_or_later,
     linewrights_issues_are_found_by_their_title_from_when_they_were_opened,
-    the_issues_linewright_opened_since_a_time_are_listed_oldest_first_without_pull_requests,
     linewrights_replies_in_a_thread_since_a_time_are_its_replies_posted_then_or_later,
     a_branch_behind_the_default_branch_is_brought_up_to_date_by_rebase,
     a_branch_behind_the_default_branch_is_brought_up_to_date_by_merge,
@@ -191,75 +190,6 @@ async fn linewrights_issues_are_found_by_their_title_from_when_they_were_opened(
             .store()
             .linewright_issues(&sandbox.unique("titled-otherwise"), read.created_at)
             .await?,
-        &vec![],
-    )
-}
-
-/// Opens an issue titled for `what`, and gives it as it reads back.
-async fn opened_issue(sandbox: &Sandbox, what: &str) -> Result<OpenedIssue> {
-    let title = sandbox.unique(what);
-    let issue = sandbox
-        .store()
-        .create_issue(NewIssue {
-            title: title.clone(),
-            body: "Opened to be listed.".into(),
-            labels: vec![],
-        })
-        .await?;
-    sandbox.made_issue(issue);
-    let ItemRead::Issue(read) = sandbox
-        .store()
-        .item(issue)
-        .await?
-        .context("the issue reads back")?
-    else {
-        anyhow::bail!("{issue} reads as a pull request");
-    };
-    Ok(OpenedIssue {
-        number: issue,
-        title,
-        created_at: read.created_at,
-    })
-}
-
-async fn the_issues_linewright_opened_since_a_time_are_listed_oldest_first_without_pull_requests(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let Opened { pr, .. } = opened(&sandbox, "opened-pull").await?;
-    let ItemRead::Pull(pull) = sandbox
-        .store()
-        .item(pr)
-        .await?
-        .context("the pull request reads back")?
-    else {
-        anyhow::bail!("{pr} reads as an issue");
-    };
-    let first = opened_issue(&sandbox, "opened-first").await?;
-    let second = opened_issue(&sandbox, "opened-second").await?;
-    let ours = [pr, first.number, second.number];
-    let listed = async |since: Timestamp| -> Result<Vec<OpenedIssue>> {
-        Ok(sandbox
-            .store()
-            .issues_opened(since)
-            .await?
-            .into_iter()
-            .filter(|issue| ours.contains(&issue.number))
-            .collect())
-    };
-
-    sandbox
-        .eventually(async || {
-            equal(
-                "the issues opened since the pull request",
-                &listed(pull.created_at).await?,
-                &vec![first.clone(), second.clone()],
-            )
-        })
-        .await?;
-    let after = second.created_at + chrono::TimeDelta::minutes(5);
-    equal(
-        "the issues opened since later",
-        &listed(after).await?,
         &vec![],
     )
 }

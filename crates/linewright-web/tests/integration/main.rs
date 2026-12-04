@@ -1337,15 +1337,19 @@ fn classes<'a>(html: &'a Html, selector: &str) -> Vec<Vec<&'a str>> {
 }
 
 /// Records the run `id`, #`item`'s triage, as started at `started_at` and
-/// never ended: cancelled at no known time, as an earlier release's run that
-/// its process's death left unended is kept.
-async fn record_unended(pages: &Pages, id: u64, item: u64, started_at: &str) {
+/// cancelled a minute later, before it started a session.
+async fn record_cancelled(pages: &Pages, id: u64, item: u64, started_at: &str) {
+    let ended_at = started_at
+        .parse::<linewright_core::domain::Timestamp>()
+        .unwrap()
+        + chrono::TimeDelta::minutes(1);
     let record = serde_json::json!({
         "item": item,
         "stage": "triage",
         "id": id,
         "started_at": started_at,
         "outcome": "cancelled",
+        "ended_at": ended_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         "sessions": [],
     });
     pages.record(&record).await;

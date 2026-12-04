@@ -12,8 +12,8 @@ use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
 use linewright_core::store::{
     API_VERSION, AnyItem, AttachError, Blob, FailedBy, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
-    OpenedIssue, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, RequestFailed, Resource, Store, holds, hour_of, properties,
+    PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem, RecordedProperties,
+    RequestFailed, Resource, Store, holds, hour_of, properties,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -697,30 +697,6 @@ fn issue_made(
         .map(|listed| Number(listed.number))
 }
 
-/// The issues among `listed`, newest first, that `linewright` opened since
-/// `since`, oldest first.
-fn issues_opened(
-    listed: Vec<ListedIssue>,
-    linewright: &Login,
-    since: Timestamp,
-) -> Vec<OpenedIssue> {
-    let mut opened: Vec<OpenedIssue> = listed
-        .into_iter()
-        .filter(|listed| {
-            listed.pull_request.is_none()
-                && Login::new(listed.user.login.as_str()) == *linewright
-                && listed.created_at >= since
-        })
-        .map(|listed| OpenedIssue {
-            number: Number(listed.number),
-            title: listed.title,
-            created_at: listed.created_at,
-        })
-        .collect();
-    opened.reverse();
-    opened
-}
-
 /// The issues among `listed`, newest first, titled `title` that
 /// `linewright` opened since `since`, oldest first.
 fn issues_titled(
@@ -729,11 +705,18 @@ fn issues_titled(
     title: &str,
     since: Timestamp,
 ) -> Vec<Number> {
-    issues_opened(listed, linewright, since)
+    let mut titled: Vec<Number> = listed
         .into_iter()
-        .filter(|opened| opened.title == title)
-        .map(|opened| opened.number)
-        .collect()
+        .filter(|listed| {
+            listed.pull_request.is_none()
+                && Login::new(listed.user.login.as_str()) == *linewright
+                && listed.created_at >= since
+                && listed.title == title
+        })
+        .map(|listed| Number(listed.number))
+        .collect();
+    titled.reverse();
+    titled
 }
 
 /// The open pull request among `listed`, those from one branch.
@@ -4956,11 +4939,6 @@ impl Store for GitHub {
         Ok(issues_titled(listed, &self.linewright(), title, since))
     }
 
-    async fn issues_opened(&self, since: Timestamp) -> Result<Vec<OpenedIssue>> {
-        let listed = self.listed_since(since).await?;
-        Ok(issues_opened(listed, &self.linewright(), since))
-    }
-
     async fn linewright_replies(
         &self,
         _pr: Number,
@@ -7340,47 +7318,6 @@ mod retry_tests {
                 at("2026-11-01T09:00:00Z")
             ),
             [Number(931)]
-        );
-    }
-
-    #[test_log::test]
-    fn the_issues_linewright_opened_since_a_time_are_listed_oldest_first_without_pull_requests() {
-        assert_eq!(
-            issues_opened(
-                issues_created(),
-                &Login::new("tibbe-bot"),
-                at("2026-11-01T09:30:08Z")
-            ),
-            [
-                OpenedIssue {
-                    number: Number(932),
-                    title: "Work a pull request as the Working a pull request table gives".into(),
-                    created_at: at("2026-11-01T09:30:08Z"),
-                },
-                OpenedIssue {
-                    number: Number(933),
-                    title: "Leave a merged pull request alone except to take up a spec change"
-                        .into(),
-                    created_at: at("2026-11-01T09:30:11Z"),
-                },
-                OpenedIssue {
-                    number: Number(934),
-                    title: "Which comments count as \"Linewright has commented on it this round\" for a blocked merge".into(),
-                    created_at: at("2026-11-01T09:30:22Z"),
-                },
-            ]
-        );
-    }
-
-    #[test_log::test]
-    fn the_issues_others_opened_are_not_listed_as_linewrights() {
-        assert_eq!(
-            issues_opened(
-                issues_created(),
-                &Login::new("tibbe"),
-                at("2026-11-01T09:00:00Z")
-            ),
-            []
         );
     }
 

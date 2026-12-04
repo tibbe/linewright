@@ -178,7 +178,8 @@ impl Snapshot {
             recorded.sessions.push(SessionEntry {
                 dir: dir.join(&snapshot.in_output),
                 worker: snapshot.session.worker,
-                kept: snapshot.session.kept,
+                ran: snapshot.session.ran,
+                cost: snapshot.session.cost,
             });
         }
         RunFiles::new(dir).write(&recorded)?;
@@ -257,7 +258,7 @@ mod tests {
         json!({
             "dir": dir,
             "model": "opus",
-            "effort": null,
+            "effort": "high",
             "layers": {"settings": {}, "briefs": {}},
         })
     }

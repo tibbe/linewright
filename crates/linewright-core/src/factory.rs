@@ -24,8 +24,8 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Position, Ready, RunState,
-    Start, WaitRead, Waited,
+    self, After, At, Dispatching, HeldRead, Hold, LastTimes, Position, Ready, RunState, Start,
+    WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -35,8 +35,7 @@ use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageN
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
 use crate::runs::{
-    AtStart, Begin, Closing, InFlight, KeptStanding, Query, RunId, Runs, StartedBy, StartedItem,
-    Visit,
+    AtStart, Begin, Closing, InFlight, Query, RunId, Runs, Standing, StartedBy, StartedItem,
 };
 use crate::secrets::Secrets;
 use crate::session::Sessions;
@@ -369,12 +368,6 @@ impl Factory {
             info!(
                 runs = given,
                 "the runs of an earlier release are given the operator's settings as they are now"
-            );
-        }
-        if let Err(e) = crate::upgrades::make_once(&runs, &*store).await {
-            warn!(
-                error = format!("{e:#}"),
-                "the record of the issues that earlier runs filed is not made yet: the next start tries again"
             );
         }
         let usage_limit = UsageLimitWaits::default();
@@ -1559,33 +1552,17 @@ impl Pipelines {
 
     /// Takes up the runs that the record has in flight, as a start finds
     /// them: a waiting run waits on, and a working run's drive goes on
-    /// from where it was at the next dispatch. A run whose take-up needed a
-    /// read of GitHub that failed fails, once every other run is taken up,
-    /// so that it lets go only of what none of them holds.
+    /// from where it was at the next dispatch.
     async fn restore(&mut self) -> Result<()> {
-        let mut failing = Vec::new();
         for recorded in self.runs.in_flight().await? {
             let id = recorded.id;
-            let item = recorded.item.map(|item| item.number);
-            let on = recorded.on();
-            let Err(error) = self.restore_one(recorded).await else {
-                continue;
-            };
-            match RequestFailed::in_chain(&error) {
-                Some(failed) => failing.push((id, item, on, FailReason::from(failed))),
-                None => warn!(
+            if let Err(error) = self.restore_one(recorded).await {
+                warn!(
                     run = %id,
                     error = format!("{error:#}"),
                     "the run in flight cannot be taken up again; it stays in flight"
-                ),
+                );
             }
-        }
-        for (id, item, on, reason) in failing {
-            if let Err(error) = run::fail(&self.shell, id, item, &reason, None).await {
-                warn!(run = %id, error = format!("{error:#}"), "failing a run whose take-up read of GitHub failed; it stays in flight");
-                continue;
-            }
-            self.ended(id, on).await;
         }
         Ok(())
     }
@@ -1627,17 +1604,10 @@ impl Pipelines {
     /// disagree.
     async fn take_up(&self, recorded: InFlight) -> Result<Taken> {
         let id = recorded.id;
-        let started_by = recorded
-            .started_by
-            .clone()
-            .context("the record keeps nothing of what started the run")?;
+        let started_by = recorded.started_by.clone();
         let kept = self
             .runs
-            .files(
-                recorded
-                    .files
-                    .context("the record keeps no files of the run")?,
-            )
+            .files(recorded.files)
             .await?
             .context("the record lacks the run's files")?;
         let read = FilesRead::new(
@@ -1670,15 +1640,10 @@ impl Pipelines {
                     })
                     .map(Outcome::new);
                 let stood = match (&at.standing, outcome) {
-                    (KeptStanding::Working, Some(outcome)) => engine::Stood::Accepted(outcome),
-                    (KeptStanding::Waiting(_), Some(outcome)) => engine::Stood::WaitEnded(outcome),
-                    (KeptStanding::Working, None) => engine::Stood::Working,
-                    (KeptStanding::Waiting(Some(commit)), None) => {
-                        engine::Stood::Waiting(commit.clone())
-                    }
-                    (KeptStanding::Waiting(None), None) => {
-                        engine::Stood::Waiting(self.pin_wait(id, *visit, recorded.pull).await?)
-                    }
+                    (Standing::Working, Some(outcome)) => engine::Stood::Accepted(outcome),
+                    (Standing::Waiting(_), Some(outcome)) => engine::Stood::WaitEnded(outcome),
+                    (Standing::Working, None) => engine::Stood::Working,
+                    (Standing::Waiting(commit), None) => engine::Stood::Waiting(commit.clone()),
                 };
                 Some((
                     *visit,
@@ -1727,28 +1692,6 @@ impl Pipelines {
         })
     }
 
-    /// Records the head of `pull` now as what the wait of `visit` of the run
-    /// `id` is about, for a wait that the record keeps without its commit,
-    /// and gives it.
-    async fn pin_wait(
-        &self,
-        id: RunId,
-        visit: Visit,
-        pull: Option<Number>,
-    ) -> Result<crate::git::CommitId> {
-        let pull = pull.context("the run waits without a pull request")?;
-        let commit = self
-            .shell
-            .sessions
-            .store
-            .pull_head(pull)
-            .await
-            .with_context(|| format!("reading the head of {pull} that the run waits on"))?;
-        self.runs.pin_wait(id, visit, &commit).await?;
-        info!(run = %id, %commit, "a wait kept without its commit is about the head of its pull request now");
-        Ok(commit)
-    }
-
     /// Takes a person's resume of the failed run `id` at `now`: it goes on
     /// once a dispatch lets it, and only then does the record have it in
     /// flight again.
@@ -1760,10 +1703,7 @@ impl Pipelines {
         if self.resumes.contains_key(&id) {
             return Ok(());
         }
-        let held: Vec<Number> = [recorded.item, recorded.pull]
-            .into_iter()
-            .flatten()
-            .collect();
+        let held = recorded.held();
         let runs = self.runs_in_flight();
         if let Some((other, item)) = engine::holder(&runs, id, &held) {
             return Err(NotDone::Held { other, item });
@@ -1887,7 +1827,7 @@ impl Pipelines {
                 })
                 .await?;
             let failed = runs.into_iter().filter(|run| {
-                run.item == Some(item.number())
+                run.item_number() == Some(item.number())
                     && matches!(
                         run.state,
                         crate::runs::State::Failed {

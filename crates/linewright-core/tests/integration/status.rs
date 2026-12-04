@@ -12,6 +12,7 @@ use linewright_core::status::{FailedPolls, Polling};
 use linewright_core::status::{
     Serving, Status, StatusSources, TrialsInFlight, View, linewright, render, status, working_runs,
 };
+use linewright_core::testing::runs::open_item;
 use linewright_core::testing::{at, draining_since, issue_seen, limited_until, view};
 use linewright_core::usage_limit::UsageLimitHeld;
 use linewright_core::webhook::Received;
@@ -414,8 +415,13 @@ fn issue(n: u64, labels: &[&str]) -> ItemSeen {
 /// Run `id` on #`item`, started at 10:00 and at `stage` since, standing as
 /// `state`.
 fn run(id: u64, item: u64, stage: &str, state: State) -> Recorded {
-    let mut run = Recorded::new(RunId::new(id).unwrap(), at("2026-10-01T10:00:00Z"), state);
-    run.item = Some(Number(item));
+    let mut run = Recorded::new(
+        RunId::new(id).unwrap(),
+        linewright_core::testing::runs::labeled("ready-for-agent"),
+        at("2026-10-01T10:00:00Z"),
+        state,
+    );
+    run.item = Some(open_item(item));
     run.stages = vec![StageVisit {
         stage: stage.to_owned(),
         round: NonZeroU32::MIN,

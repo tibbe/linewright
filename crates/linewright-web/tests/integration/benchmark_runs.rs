@@ -97,9 +97,9 @@ pub(super) async fn with_benchmark_run() -> Pages {
         trial(&work_dir, 1, key, set).await;
     }
     let ran = json!({
-        "model": null,
-        "effort": null,
-        "layers": {"settings": {"model": "harness"}, "prompts": {}},
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}},
     });
     let mut record = trial_run_record(
         "2026-11-17T12:00:05Z",
@@ -1004,7 +1004,7 @@ async fn a_trial_opens_to_its_score_or_its_reason_and_the_transcripts_that_have_
             "found": true,
             "calls": ["gh pr view 7", "git log origin/7-columns"],
         },
-        "session": {"record": "scorer/20261117T120200Z-scorer", "cost": {}, "model": null, "effort": null, "layers": {"settings": {"model": "harness"}, "prompts": {}}},
+        "session": {"record": "scorer/20261117T120200Z-scorer", "cost": {}, "model": "claude-opus-5-5", "effort": "medium", "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}}},
         "linewright": "0.1.0",
     });
     pages.write(&[
@@ -1546,7 +1546,9 @@ fn trial_run_record(started_at: &str, ended_at: &str, session: &str) -> serde_js
     json!({
         "id": 1,
         "started_at": started_at,
+        "started_by": {"event": {"event": "issue_labeled", "label": "ready-for-agent"}, "entry": 1},
         "item": 1,
+        "item_at_start": {"state": "open"},
         "pull": null,
         "outcome": "done",
         "discarded": false,
@@ -1561,7 +1563,7 @@ fn trial_run_record(started_at: &str, ended_at: &str, session: &str) -> serde_js
             "ended_at": ended_at,
             "cost": null,
         }],
-        "sessions": [{"dir": session}],
+        "sessions": [{"dir": session, "worker": "builder", "cost": {}}],
     })
 }
 
@@ -1579,9 +1581,9 @@ fn running_trial(pages: &Pages) -> &'static str {
             );
             record["sessions"][0].as_object_mut().unwrap().extend(
                 json!({
-                    "model": null,
-                    "effort": null,
-                    "layers": {"settings": {"model": "harness"}, "prompts": {}},
+                    "model": "claude-opus-5-5",
+                    "effort": "medium",
+                    "layers": {"settings": {"model": "operator", "effort": "linewright"}, "briefs": {}},
                 })
                 .as_object()
                 .unwrap()

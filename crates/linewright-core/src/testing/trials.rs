@@ -8,7 +8,7 @@ use crate::domain::Number;
 use crate::name::Name;
 use crate::task::{self, BenchmarkChoice, Criteria, Target, Task};
 
-/// A triage run on an issue that an earlier release recorded in `world`,
+/// A triage run on an issue, recorded in `world` through the back door,
 /// captured as a task: the issue and the task's directory.
 pub async fn triage_task(world: &mut World) -> (Number, PathBuf) {
     let issue =

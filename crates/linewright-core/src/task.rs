@@ -470,7 +470,7 @@ async fn captured_input(
                 .sessions
                 .iter()
                 .rev()
-                .find(|session| session.worker.as_deref() == Some(up_to.worker.as_str()))
+                .find(|session| session.worker == up_to.worker)
                 .ok_or(CaptureError::Lacks {
                     run,
                     part: TaskPart::Session,
@@ -479,7 +479,7 @@ async fn captured_input(
         }
     };
     Ok(CapturedInput {
-        item: recorded.item,
+        item: recorded.item_number(),
         input,
         session,
     })

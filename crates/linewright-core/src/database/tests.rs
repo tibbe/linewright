@@ -1159,15 +1159,11 @@ async fn a_database_from_before_automations_were_named_by_their_paths_opens_with
         .await
         .unwrap();
 
-    let mut ids: Vec<String> = crate::runs::Runs::new(db)
-        .read()
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM runs ORDER BY id")
+        .fetch_all(db.pool())
         .await
-        .unwrap()
-        .iter()
-        .map(|run| run.id.to_string())
-        .collect();
-    ids.sort();
-    assert_eq!(ids, ["1", "2"]);
+        .unwrap();
+    assert_eq!(ids, [1, 2]);
 }
 
 static BEFORE_WORKFLOW_RUN_TRIGGERS: &[Migration] = MIGRATIONS.split_at(17).0;
@@ -1196,15 +1192,14 @@ async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessio
         .await
         .unwrap();
 
-    let runs = crate::runs::Runs::new(db.clone()).read().await.unwrap();
-    let read: Vec<(String, Option<Number>, usize)> = runs
-        .iter()
-        .map(|run| (run.id.to_string(), run.item, run.sessions.len()))
-        .collect();
-    assert_eq!(
-        read,
-        [("2".into(), Some(Number(7)), 1), ("1".into(), None, 0)]
-    );
+    let read: Vec<(i64, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT id, item, (SELECT count(*) FROM sessions WHERE run = runs.id) FROM runs
+            ORDER BY id DESC",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(read, [(2, Some(7), 1), (1, None, 0)]);
     sqlx::query("DELETE FROM runs WHERE id = 2")
         .execute(db.pool())
         .await
@@ -1510,15 +1505,15 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
 }
 
 /// The migrations of this release, but with [`FIXED_STAGES_REMOVED`] in
-/// place of the removal of the records of 0.27, and no removal of those of
-/// the builds after it, so that they keep the records that they meet. The
-/// tests of the earlier changes open with these, to check what each change
-/// makes of the records that it meets, as the upgrade fails where one fails
-/// on them.
+/// place of the removal of the records of 0.27, and ending before the
+/// removal of those of the builds after it, so that they keep the records
+/// that they meet. The tests of the earlier changes open with these, to
+/// check what each change makes of the records that it meets, as the upgrade
+/// fails where one fails on them.
 static KEEPING_RECORDS: std::sync::LazyLock<Vec<Migration>> = std::sync::LazyLock::new(|| {
     let mut migrations = MIGRATIONS.to_vec();
     migrations[SCHEMA_OF_0_27.len()] = Migration::Sql(FIXED_STAGES_REMOVED);
-    migrations.remove(BEFORE_UNRELEASED_RECORDS_REMOVED.len());
+    migrations.truncate(BEFORE_UNRELEASED_RECORDS_REMOVED.len());
     migrations
 });
 
@@ -1959,8 +1954,9 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
     let mut begun = Vec::new();
     for (item, pull) in [(7, 8), (8, 8), (9, 10)] {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO runs (started_at, item, pull, outcome)
-                VALUES ('2026-11-16T10:00:00.000Z', ?, ?, 'waiting') RETURNING id",
+            "INSERT INTO runs (started_at, event, entry, item, item_at_start, pull, outcome)
+                VALUES ('2026-11-16T10:00:00.000Z', '{}', 1, ?, 'open', ?, 'waiting')
+                RETURNING id",
         )
         .bind(item)
         .bind(pull)
@@ -2048,53 +2044,6 @@ async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_t
         ]
     );
     assert_eq!(whole.id.to_string(), "2");
-}
-
-/// The schema of the release before Linewright kept which records it made
-/// once.
-static BEFORE_MADE: &[Migration] = MIGRATIONS.split_at(36).0;
-
-#[test_log::test(tokio::test)]
-async fn a_database_whose_runs_this_release_kept_has_the_record_of_what_they_filed() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_MADE, Absent::Make)
-        .await
-        .unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO runs (id, started_at, event, entry, item, outcome, ended_at)
-             VALUES (1, '2026-12-01T09:00:00Z', '{\"labeled\": 7}', 1, 7, 'done',
-                 '2026-12-01T09:10:00Z')",
-    )
-    .execute(before.pool())
-    .await
-    .unwrap();
-    drop(before);
-
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    assert!(!made::lacks(&db, made::Made::Filed).await.unwrap());
-}
-
-#[test_log::test(tokio::test)]
-async fn a_new_database_has_the_record_of_what_earlier_runs_filed() {
-    let work_dir = tempfile::tempdir().unwrap();
-
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    assert!(!made::lacks(&db, made::Made::Filed).await.unwrap());
-}
-
-#[test_log::test(tokio::test)]
-async fn the_record_of_what_a_release_made_refuses_any_other_name() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    let refused = sqlx::query("INSERT INTO made (record) VALUES ('kept')")
-        .execute(db.pool())
-        .await;
-
-    let error = refused.unwrap_err().to_string();
-    assert!(error.contains("CHECK constraint failed"), "{error}");
 }
 
 const PAGES: Migration = Migration::Sql(
@@ -2391,8 +2340,9 @@ async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_t
     let mut kept = Vec::new();
     for outcome in ["working", "failed"] {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO runs (started_at, event, entry, item, files, outcome, ended_at, reason)
-                VALUES ('2026-11-16T10:00:00.000Z', '{}', 1, 7, ?, ?,
+            "INSERT INTO runs (started_at, event, entry, item, item_at_start, files, outcome,
+                    ended_at, reason)
+                VALUES ('2026-11-16T10:00:00.000Z', '{}', 1, 7, 'open', ?, ?,
                     CASE ? WHEN 'failed' THEN '2026-11-16T11:00:00.000Z' END,
                     CASE ? WHEN 'failed' THEN 'it timed out after 30m' END)
                 RETURNING id",
@@ -2482,4 +2432,112 @@ async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_r
         .await
         .unwrap();
     assert_eq!(kept, 2, "kept once for the runs that began with the same");
+}
+
+/// The schema of the build before the record of runs was whole.
+static BEFORE_WHOLE_RUNS: &[Migration] = MIGRATIONS.split_at(45).0;
+
+/// A run done through an agent stage in one session, and one that waits,
+/// as the build before kept them; and a run 6, removed, after them.
+const RUNS_BEFORE_WHOLE: &str = "
+    INSERT INTO run_files (id, hash, files) VALUES (1, 'h1', '{}');
+    INSERT INTO runs (id, started_at, event, entry, item, item_at_start, outcome, ended_at, files)
+        VALUES (4, '2026-12-01T09:00:00Z', '{\"event\": \"issue_labeled\"}', 1, 7, 'open', 'done',
+            '2026-12-01T09:10:00Z', 1);
+    INSERT INTO run_stages (run, visit, stage, round, wait, outcome, started_at, ended_at, session)
+        VALUES (4, 1, 'implement', 1, 0, 'done', '2026-12-01T09:00:01Z', '2026-12-01T09:10:00Z', 0);
+    INSERT INTO sessions (run, seq, dir, worker, harness, ran, cost, counted, goes_on)
+        VALUES (4, 0, 'sessions/4/builder', 'builder', 'h-1',
+            '{\"model\": \"claude-opus-5-5\", \"effort\": \"high\",
+                \"layers\": {\"settings\": {}, \"briefs\": {}}}',
+            '{\"seconds\": 60.0}', 60.0, 0);
+    INSERT INTO runs (id, started_at, event, entry, item, item_at_start, pull, outcome, files)
+        VALUES (5, '2026-12-01T10:00:00Z', '{\"event\": \"issue_labeled\"}', 1, 9,
+            '2026-11-30T10:00:00Z', 10, 'waiting', 1);
+    INSERT INTO run_stages (run, visit, stage, round, wait, wait_commit, started_at)
+        VALUES (5, 1, 'review', 1, 1, 'abc123', '2026-12-01T10:00:01Z');
+    INSERT INTO runs (id, started_at, event, entry, outcome, files)
+        VALUES (6, '2026-12-01T11:00:00Z', '{\"event\": \"cron_fired\"}', 1, 'working', 1);
+    DELETE FROM runs WHERE id = 6;";
+
+#[test_log::test(tokio::test)]
+async fn a_database_whose_runs_are_whole_opens_with_each_of_them_and_gives_no_run_id_again() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_WHOLE_RUNS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(RUNS_BEFORE_WHOLE)
+        .execute(before.pool())
+        .await
+        .unwrap();
+    drop(before);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    let runs = crate::runs::Runs::new(db.clone());
+    let done = runs.get(RunId::new(4).unwrap()).await.unwrap().unwrap();
+    assert_eq!(done.outcome(), crate::runs::Outcome::Done);
+    assert_eq!(done.sessions[0].worker, "builder");
+    assert_eq!(done.sessions[0].ran.model, "claude-opus-5-5");
+    let waiting = runs.get(RunId::new(5).unwrap()).await.unwrap().unwrap();
+    assert_eq!(waiting.outcome(), crate::runs::Outcome::Waiting);
+    let last: i64 = sqlx::query_scalar("SELECT seq FROM sqlite_sequence WHERE name = 'runs'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(last, 6);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_that_lacks_what_this_release_keeps_of_it_fails_the_upgrade_and_is_left_as_it_was() {
+    for (lacking, change) in [
+        (
+            "what started it",
+            "UPDATE runs SET event = NULL, entry = NULL WHERE id = 4",
+        ),
+        (
+            "its end",
+            "UPDATE runs SET outcome = 'cancelled' WHERE id = 5",
+        ),
+        (
+            "its item at its start",
+            "UPDATE runs SET item_at_start = NULL WHERE id = 4",
+        ),
+        (
+            "its wait's commit",
+            "UPDATE run_stages SET wait_commit = NULL WHERE run = 5",
+        ),
+        ("its session's worker", "UPDATE sessions SET worker = NULL"),
+        ("its session's cost", "UPDATE sessions SET cost = NULL"),
+    ] {
+        let work_dir = tempfile::tempdir().unwrap();
+        let before = Database::open_in(work_dir.path(), BEFORE_WHOLE_RUNS, Absent::Make)
+            .await
+            .unwrap();
+        sqlx::raw_sql(RUNS_BEFORE_WHOLE)
+            .execute(before.pool())
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+            .execute(before.pool())
+            .await
+            .unwrap();
+        drop(before);
+
+        let failed = Database::open(work_dir.path()).await;
+
+        assert!(
+            matches!(failed, Err(OpenError::Failed(_))),
+            "a run lacking {lacking}: {:?}",
+            failed.map(|_| ())
+        );
+        let left = Database::open_in(work_dir.path(), BEFORE_WHOLE_RUNS, Absent::Leave)
+            .await
+            .unwrap();
+        let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs")
+            .fetch_one(left.pool())
+            .await
+            .unwrap();
+        assert_eq!(runs, 2, "a run lacking {lacking}");
+    }
 }

@@ -27,8 +27,8 @@ pub fn passes() -> Answer {
 /// A world whose factory runs `max_trials` trials and scorers at once,
 /// its work directory `REPO`'s in the directory given with it, holding the
 /// triage benchmark `triage`, 1, of the tasks `export`, 1, and `import`, 2,
-/// captured from the triage runs of two issues that an earlier release
-/// recorded, then closed. Each scorer passes.
+/// captured from the triage runs of two issues, recorded through the back
+/// door, then closed. Each scorer passes.
 pub async fn with_benchmark(max_trials: usize) -> (World, tempfile::TempDir) {
     let work_dir = tempfile::tempdir().unwrap();
     let repo = work_dir.path().join(REPO);

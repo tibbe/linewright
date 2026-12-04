@@ -2,11 +2,9 @@
 //! went through. Each earlier run keeps its row's number as its ID and gets a
 //! stage row for its stage, with no outcome. `done` stays `done`;
 //! `handed-back` and `failed` become failed and discarded, with the reason
-//! [`ENDED_BEFORE_RESUMING`]; `cancelled`, and a run that never ended, become
-//! `cancelled`. A task names a run by its earlier ID, as `7/implement-2`: it
-//! names it by its number.
-//!
-//! [`ENDED_BEFORE_RESUMING`]: crate::runs::ENDED_BEFORE_RESUMING
+//! "it ended before runs could be resumed"; `cancelled`, and a run that never
+//! ended, become `cancelled`. A task names a run by its earlier ID, as
+//! `7/implement-2`: it names it by its number.
 
 use super::Migration;
 

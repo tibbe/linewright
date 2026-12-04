@@ -7,8 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, SessionKept, StageVisit, StartedBy,
-    State, cost_of,
+    AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, StageVisit, StartedBy, StartedItem, State,
 };
 use crate::cost::{RunCost, SessionCost};
 use crate::domain::{Number, Timestamp};
@@ -19,10 +18,10 @@ use crate::records;
 pub(super) struct Record {
     id: RunId,
     started_at: Timestamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    started_by: Option<StartedBy>,
+    started_by: StartedBy,
     item: Option<Number>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Where it has an item.
+    #[serde(skip_serializing_if = "Option::is_none")]
     item_at_start: Option<AtStart>,
     pull: Option<Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -46,15 +45,21 @@ impl Record {
             self.discarded,
             None,
         )?;
+        let item = match (self.item, self.item_at_start) {
+            (Some(number), Some(at_start)) => Some(StartedItem { number, at_start }),
+            (None, None) => None,
+            (Some(number), None) => {
+                anyhow::bail!("the record keeps nothing of how {number} stood at the run's start")
+            }
+            (None, Some(_)) => anyhow::bail!("the record keeps how no item stood at its start"),
+        };
         Ok(Recorded {
             id: self.id,
             started_at: self.started_at,
             started_by: self.started_by,
-            item: self.item,
-            at_start: self.item_at_start,
+            item,
             pull: self.pull,
             branch: self.branch,
-            files: None,
             state,
             stages: self.stages,
             sessions: self
@@ -72,8 +77,8 @@ impl Record {
             id: recorded.id,
             started_at: recorded.started_at,
             started_by: recorded.started_by.clone(),
-            item: recorded.item,
-            item_at_start: recorded.at_start,
+            item: recorded.item_number(),
+            item_at_start: recorded.item.map(|item| item.at_start),
             pull: recorded.pull,
             branch: recorded.branch.clone(),
             outcome: recorded.outcome(),
@@ -93,60 +98,36 @@ impl Record {
 /// A session as its run's record keeps it, its directory relative to the
 /// directory of [`RunFiles`] that the record is under.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-enum RecordedSession {
-    Ran {
-        dir: PathBuf,
-        /// Absent from the sessions of runs an earlier release kept.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        worker: Option<String>,
-        #[serde(flatten)]
-        ran: Ran,
-        /// Absent from those recorded before costs were kept.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<SessionCost>,
-    },
-    /// As records kept before they kept what a session ran with.
-    Dir(PathBuf),
+struct RecordedSession {
+    dir: PathBuf,
+    worker: String,
+    #[serde(flatten)]
+    ran: Ran,
+    cost: SessionCost,
 }
 
 impl RecordedSession {
     /// `session`, its directory relative to `dir` where it is under it.
     fn of(session: &SessionEntry, dir: &Path) -> RecordedSession {
-        let SessionEntry {
-            dir: session,
-            worker,
-            kept,
-        } = session;
-        let session = session.strip_prefix(dir).unwrap_or(session).to_path_buf();
-        match kept {
-            Some(SessionKept { ran, cost }) => RecordedSession::Ran {
-                dir: session,
-                worker: worker.clone(),
-                ran: ran.clone(),
-                cost: cost.clone(),
-            },
-            None => RecordedSession::Dir(session),
+        RecordedSession {
+            dir: session
+                .dir
+                .strip_prefix(dir)
+                .unwrap_or(&session.dir)
+                .to_path_buf(),
+            worker: session.worker.clone(),
+            ran: session.ran.clone(),
+            cost: session.cost.clone(),
         }
     }
 
     /// The session, its directory under `dir`.
     fn entry(&self, dir: &Path) -> SessionEntry {
-        match self {
-            RecordedSession::Ran {
-                dir: session,
-                worker,
-                ran,
-                cost,
-            } => SessionEntry {
-                dir: dir.join(session),
-                worker: worker.clone(),
-                kept: Some(SessionKept {
-                    ran: ran.clone(),
-                    cost: cost.clone(),
-                }),
-            },
-            RecordedSession::Dir(session) => dir.join(session).into(),
+        SessionEntry {
+            dir: dir.join(&self.dir),
+            worker: self.worker.clone(),
+            ran: self.ran.clone(),
+            cost: self.cost.clone(),
         }
     }
 }
@@ -230,7 +211,7 @@ impl RunFiles {
         let recorded = record
             .recorded(&self.dir)
             .with_context(|| format!("reading {}", path.display()))?;
-        Ok(cost_of(&recorded.sessions))
+        Ok(recorded.cost())
     }
 
     /// Where the record of run `id` is kept here.

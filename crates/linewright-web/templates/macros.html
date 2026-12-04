@@ -377,7 +377,7 @@ card {% call card_surface(colour) %}{% endcall %}
 {%- when crate::runs_table::RunsColumn::Started -%}
 <span class="whitespace-nowrap">{{ row.started|safe }}</span>
 {%- when crate::runs_table::RunsColumn::Duration -%}
-{%- if let Some(duration) = row.duration %}<span class="whitespace-nowrap">{{ duration|safe }}</span>{% endif -%}
+<span class="whitespace-nowrap">{{ row.duration|safe }}</span>
 {%- when crate::runs_table::RunsColumn::View -%}
 {% call row_view(row.view) %}{% endcall %}
 {%- endmatch -%}

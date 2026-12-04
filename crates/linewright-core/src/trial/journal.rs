@@ -18,8 +18,8 @@ use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
 use crate::store::{
     AnyItem, AttachError, Blob, HideReason, Identity, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
-    OpenedIssue, PeoplesPullRead, PostedReview, PushError, PushMode, RecordedItem,
-    RecordedProperties, RepoSettings, Store,
+    PeoplesPullRead, PostedReview, PushError, PushMode, RecordedItem, RecordedProperties,
+    RepoSettings, Store,
 };
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -694,10 +694,6 @@ impl Store for Journal {
 
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
         self.inner.linewright_issues(title, since).await
-    }
-
-    async fn issues_opened(&self, since: Timestamp) -> Result<Vec<OpenedIssue>> {
-        self.inner.issues_opened(since).await
     }
 
     async fn linewright_replies(

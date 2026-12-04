@@ -41,8 +41,7 @@ pub(super) struct RunRow {
     /// `None` for a run that came to no stage.
     pub(super) stage: Option<String>,
     pub(super) started: Html,
-    /// `None` for a run that ended at no known time.
-    pub(super) duration: Option<Html>,
+    pub(super) duration: Html,
 }
 
 /// A column of a list of runs.
@@ -182,7 +181,7 @@ impl RunRow {
             },
             stage: run.stage.clone(),
             started: html::time(run.started_at),
-            duration: runs::duration(run).map(|duration| html::phrase(&duration, naming)),
+            duration: html::phrase(&runs::duration(run), naming),
         }
     }
 }

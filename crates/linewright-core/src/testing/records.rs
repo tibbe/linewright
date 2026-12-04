@@ -96,16 +96,6 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
         .unwrap_or_else(|e| panic!("opening the database: {e}"))
 }
 
-/// Has the record of run `run` in the database of `work_dir` keep nothing of
-/// how its item stood at its start, as a run that an earlier release kept.
-pub async fn as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
-    sqlx::query("UPDATE runs SET item_at_start = NULL WHERE id = ?")
-        .bind(i64::try_from(run.get()).unwrap_or_else(|e| panic!("{run}: {e}")))
-        .execute(&back_door(work_dir).await)
-        .await
-        .unwrap_or_else(|e| panic!("forgetting how a run's item stood at its start: {e}"));
-}
-
 /// Has the record of run `run` in the database of `work_dir` keep none of
 /// the operator's settings that it started with, as a run that an earlier
 /// release kept.
@@ -117,40 +107,62 @@ pub async fn settings_as_kept_by_an_earlier_release(work_dir: &Path, run: RunId)
         .unwrap_or_else(|e| panic!("forgetting the operator's settings of a run: {e}"));
 }
 
-/// Has the record of run `run` in the database of `work_dir` keep no commit
-/// for its waits, as a wait that an earlier release kept.
-pub async fn waits_as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
-    sqlx::query("UPDATE run_stages SET wait_commit = NULL WHERE run = ?")
-        .bind(i64::try_from(run.get()).unwrap_or_else(|e| panic!("{run}: {e}")))
-        .execute(&back_door(work_dir).await)
-        .await
-        .unwrap_or_else(|e| panic!("forgetting the commits of a run's waits: {e}"));
-}
-
-/// The column that keeps how a run's item stood at its start, as the
-/// record's file form gives it in `item_at_start`.
-fn item_at_start(at_start: &serde_json::Value) -> Option<String> {
-    match (at_start["state"].as_str()?, at_start["at"].as_str()) {
-        ("open", _) => Some("open".to_owned()),
-        ("closed", None) => Some("closed".to_owned()),
-        ("closed", Some(at)) => Some(at.to_owned()),
+/// The column that keeps how a run's item, if it has one, stood at its
+/// start, as the record's file form gives it in `item_at_start`: open where
+/// it leaves it out.
+fn item_at_start(item: Option<i64>, at_start: &serde_json::Value) -> Option<String> {
+    item?;
+    match (at_start["state"].as_str(), at_start["at"].as_str()) {
+        (None | Some("open"), _) => Some("open".to_owned()),
+        (Some("closed"), Some(at)) => Some(at.to_owned()),
         _ => panic!("how a run's item stood at its start: {at_start}"),
     }
 }
 
+/// What started a run whose record leaves it out: its item's label
+/// `ready-for-agent`, which the first entry of `on` fitted.
+fn started_by_default() -> serde_json::Value {
+    serde_json::json!({
+        "event": super::runs::labeled("ready-for-agent").event,
+        "entry": 1,
+    })
+}
+
+/// What a session whose record leaves it out ran with: the operator's
+/// model and effort.
+fn ran_default() -> serde_json::Value {
+    serde_json::json!({
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "layers": {
+            "settings": {"model": "operator", "effort": "operator"},
+            "briefs": {},
+        },
+    })
+}
+
+/// The worker of a session whose record leaves it out.
+const WORKER: &str = "worker";
+
+/// The commit of a wait whose record leaves it out.
+const WAIT_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
 /// Keeps `record`, a run's record in the form a run's record file has, in
 /// the database of `work_dir` as Linewright keeps it, in place of any
-/// record of the same run. `outcome` is `done` where it is left out, and
-/// `stage` stands for one stage, from the run's start to its end, with no
-/// outcome, as a run that an earlier release kept has. A run's stage is in
-/// its first round and no wait where its record leaves them out. `files`,
-/// the files that the run started from by their paths, are kept as a run
-/// keeps them. `item_at_start` is left NULL where the record leaves it out,
-/// as a run that an earlier release kept has it. The run keeps the
+/// record of the same run. Where the record leaves a part out, it is kept as
+/// a run of this release has it: `outcome` is `done`; what started the run
+/// is its item's label `ready-for-agent`; its `files`, the files that the
+/// run started from by their paths, are none; its item was open at its
+/// start; and `stage` stands for one stage, from the run's start to its
+/// end, with the outcome `done` where the run ended done, and none where
+/// the run's end ended it. A run's stage is in its first round and no wait
+/// where its record leaves them out, and a wait is about [`WAIT_COMMIT`]. A
+/// stage's `session` is the number, from 1 among the run's sessions, of the
+/// session it works in; the one stage of a working run that a `stage`
+/// stands for works in its last session. A session given by its directory
+/// alone is of [`WORKER`], and ran with [`ran_default`]. The run keeps the
 /// operator's `session-env` and `session-pass-env` as a run that started
-/// with neither. A stage's `session` is the number, from 1 among the run's
-/// sessions, of the session it works in; the one stage of a working run that
-/// a `stage` stands for works in its last session.
+/// with neither.
 pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let unusable = |what: &str| -> ! { panic!("the record's {what}: {record}") };
     let id = record["id"].as_i64().unwrap_or_else(|| unusable("id"));
@@ -169,21 +181,38 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|e| panic!("removing a run's record: {e}"));
-    let started_by = &record["started_by"];
+    let given = |part: &str| {
+        Some(&record[part])
+            .filter(|given| !given.is_null())
+            .cloned()
+    };
+    let started_by = given("started_by").unwrap_or_else(started_by_default);
+    let files = given("files").unwrap_or_else(|| serde_json::json!({}));
+    let files = files.to_string();
+    sqlx::query("INSERT INTO run_files (hash, files) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING")
+        .bind(format!("kept: {files}"))
+        .bind(&files)
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
     sqlx::query(
         "INSERT INTO runs
-            (id, started_at, event, entry, item, item_at_start, pull, branch, outcome, discarded,
-                ended_at, reason)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, started_at, event, entry, item, item_at_start, pull, branch, files, outcome,
+                discarded, ended_at, reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM run_files WHERE hash = ?), ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(started_at)
-    .bind((!started_by.is_null()).then(|| started_by["event"].to_string()))
+    .bind(started_by["event"].to_string())
     .bind(started_by["entry"].as_i64())
     .bind(record["item"].as_i64())
-    .bind(item_at_start(&record["item_at_start"]))
+    .bind(item_at_start(
+        record["item"].as_i64(),
+        &record["item_at_start"],
+    ))
     .bind(record["pull"].as_i64())
     .bind(record["branch"].as_str())
+    .bind(format!("kept: {files}"))
     .bind(outcome)
     .bind(record["discarded"].as_bool().unwrap_or(false))
     .bind(ended_at)
@@ -217,25 +246,6 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     .execute(&mut *tx)
     .await
     .unwrap_or_else(|e| panic!("keeping the operator's settings of a run: {e}"));
-    if let Some(files) = record["files"].as_object() {
-        let files = serde_json::Value::Object(files.clone()).to_string();
-        sqlx::query(
-            "INSERT INTO run_files (hash, files) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING",
-        )
-        .bind(format!("record of run {id}: {files}"))
-        .bind(&files)
-        .execute(&mut *tx)
-        .await
-        .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
-        sqlx::query(
-            "UPDATE runs SET files = (SELECT id FROM run_files WHERE files = ?) WHERE id = ?",
-        )
-        .bind(&files)
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
-    }
     let sessions = record["sessions"]
         .as_array()
         .unwrap_or_else(|| unusable("sessions"));
@@ -245,21 +255,24 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
             "stage": stage,
             "started_at": started_at,
             "ended_at": ended_at,
+            "outcome": (outcome == "done").then_some("done"),
             "session": (outcome == "working" && !sessions.is_empty()).then_some(sessions.len()),
         })],
         _ => vec![],
     };
     for (visit, stage) in stages.iter().enumerate() {
+        let wait = stage["wait"].as_bool().unwrap_or(false);
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, stage, round, wait, outcome, started_at, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (run, visit, stage, round, wait, wait_commit, outcome, started_at, ended_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(i64::try_from(visit + 1).unwrap())
         .bind(stage["stage"].as_str().unwrap_or_else(|| unusable("stage")))
         .bind(stage["round"].as_i64().unwrap_or(1))
-        .bind(stage["wait"].as_bool().unwrap_or(false))
+        .bind(wait)
+        .bind(wait.then(|| stage["wait_commit"].as_str().unwrap_or(WAIT_COMMIT)))
         .bind(stage["outcome"].as_str())
         .bind(stage["started_at"].as_str().unwrap_or(started_at))
         .bind(stage["ended_at"].as_str())
@@ -287,8 +300,13 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         }
     }
     for (seq, session) in sessions.iter().enumerate() {
-        let (dir, worker, ran) = match session.as_str() {
-            Some(dir) => (dir.to_owned(), None, None),
+        let (dir, worker, ran, cost) = match session.as_str() {
+            Some(dir) => (
+                dir.to_owned(),
+                WORKER.to_owned(),
+                ran_default().to_string(),
+                "{}".to_owned(),
+            ),
             None => {
                 let mut ran = session.clone();
                 let ran_fields = ran.as_object_mut().unwrap_or_else(|| unusable("session"));
@@ -297,25 +315,35 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
                     .unwrap_or_else(|| unusable("session's directory"));
                 let worker = ran_fields
                     .remove("worker")
-                    .and_then(|worker| worker.as_str().map(str::to_owned));
+                    .and_then(|worker| worker.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| WORKER.to_owned());
+                let cost = ran_fields
+                    .remove("cost")
+                    .unwrap_or_else(|| serde_json::json!({}));
                 (
                     dir.as_str()
                         .unwrap_or_else(|| unusable("session's directory"))
                         .to_owned(),
                     worker,
-                    Some(ran.to_string()),
+                    ran.to_string(),
+                    cost.to_string(),
                 )
             }
         };
-        sqlx::query("INSERT INTO sessions (run, seq, dir, ran, worker) VALUES (?, ?, ?, ?, ?)")
-            .bind(id)
-            .bind(i64::try_from(seq).unwrap_or_else(|_| unusable("sessions")))
-            .bind(dir)
-            .bind(ran)
-            .bind(worker)
-            .execute(&mut *tx)
-            .await
-            .unwrap_or_else(|e| panic!("keeping a session's record: {e}"));
+        sqlx::query(
+            "INSERT INTO sessions (run, seq, dir, ran, cost, worker, harness, counted, goes_on)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)",
+        )
+        .bind(id)
+        .bind(i64::try_from(seq).unwrap_or_else(|_| unusable("sessions")))
+        .bind(dir)
+        .bind(ran)
+        .bind(cost)
+        .bind(worker)
+        .bind(format!("session-{seq}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|e| panic!("keeping a session's record: {e}"));
     }
     for (visit, stage) in stages.iter().enumerate() {
         let Some(session) = stage["session"].as_i64() else {

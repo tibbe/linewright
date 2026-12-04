@@ -8,7 +8,7 @@ use crate::programs::*;
 /// work directory.
 const SESSION: &str = "sessions/issue-1/20261013T100906Z-implement";
 
-/// #1 implemented in a run of an earlier release, its one session's
+/// #1 implemented in a run recorded through the back door, its one session's
 /// transcript the recorded one: its clone made, then its two turns.
 async fn implemented_as_recorded() -> (World, tempfile::TempDir) {
     let (world, work_dir) = world_in_work_dir().await;

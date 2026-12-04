@@ -52,7 +52,6 @@ mod transcript;
 mod trial;
 mod trial_environments;
 mod trial_state;
-mod upgrades;
 mod usage_limit_waits;
 mod webhook;
 mod winding_up;

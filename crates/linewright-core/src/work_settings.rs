@@ -213,17 +213,15 @@ pub const MAINTENANCE: &str = "maintenance";
 /// The key of the operator's mapping of a scorer's session settings.
 pub const SCORER: &str = "scorer";
 
-/// The key of the `setup` mapping, and `maintenance`'s other name: a run's
-/// record may name `maintenance` so.
+/// The key of the `setup` mapping.
 pub const SETUP: &str = "setup";
 
-/// A run's record may name `maintenance` as [`SETUP`].
 impl std::str::FromStr for Setting {
     type Err = String;
 
     fn from_str(name: &str) -> Result<Setting, String> {
         match name {
-            MAINTENANCE | SETUP => Ok(Setting::Maintenance),
+            MAINTENANCE => Ok(Setting::Maintenance),
             name => SessionSetting::named(name)
                 .map(Setting::Session)
                 .ok_or_else(|| format!("{name:?} is not a session's setting")),

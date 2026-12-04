@@ -20,12 +20,10 @@ use crate::domain::Timestamp;
 use crate::factory::FactoryConfig;
 use crate::git;
 use crate::harness::{Harness, NextTurn, Purpose, Reporter};
+use crate::logs::{Followed, FollowedSession, SessionOf};
 use crate::prompts::{self, Facts};
 use crate::results::{self, Correctness, Leak, ParseError, ScorerResult};
-use crate::runs::{
-    Ending, OutcomeName, Ran, Recorded, RunId, SessionEntry, SessionKept, SessionReports, State,
-    UnexpectedEnd,
-};
+use crate::runs::{Ending, OutcomeName, Ran, RunId, SessionReports, State, UnexpectedEnd};
 use crate::session::{
     self, Beside, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions,
     converse, infra, lock_set_whole, open_session, parse_retry, retries_infrastructure_failure,
@@ -336,14 +334,15 @@ pub fn read(dir: &Path) -> Result<Option<KeptScore>> {
         .with_context(|| format!("reading {}", path.display()))
 }
 
-/// The scorer of the output in `dir` as a run `id` of one session: ended
-/// once the output holds its score, and in flight, working in its session,
-/// while it holds none and the scorer's record is there. `None` when there is neither.
+/// The scorer of the output in `dir` as its transcript follows it, as a run
+/// `id` of one session: ended once the output holds its score, and in
+/// flight, working in its session, while it holds none and the scorer's
+/// record is there. `None` when there is neither.
 ///
 /// # Errors
 ///
 /// When the score or the scorers' directory cannot be read.
-pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
+pub fn followed(dir: &Path, id: &RunId) -> Result<Option<Followed>> {
     let modified = |path: &Path| -> Result<Timestamp> {
         let at = std::fs::metadata(path)
             .and_then(|metadata| metadata.modified())
@@ -352,23 +351,19 @@ pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
     };
     if let Some(kept) = read(dir)? {
         let record = dir.join(&kept.session.record);
-        let session = SessionEntry {
-            kept: Some(SessionKept {
-                ran: kept.session.ran,
-                cost: Some(kept.session.cost),
-            }),
-            dir: record.clone(),
-            worker: None,
-        };
-        let mut recorded = Recorded::new(
-            *id,
-            started_at(&record).map_or_else(|| modified(&record), Ok)?,
-            State::Done {
+        return Ok(Some(Followed {
+            id: *id,
+            started_at: started_at(&record).map_or_else(|| modified(&record), Ok)?,
+            state: State::Done {
                 at: modified(&dir.join(SCORE))?,
             },
-        );
-        recorded.sessions = vec![session];
-        return Ok(Some(recorded));
+            sessions: vec![FollowedSession {
+                dir: record,
+                of: SessionOf::Scorer {
+                    ran: Some(kept.session.ran),
+                },
+            }],
+        }));
     }
     let scorers = dir.join(session::purpose_name(&Purpose::Scorer));
     let entries = match std::fs::read_dir(&scorers) {
@@ -389,13 +384,15 @@ pub fn recorded(dir: &Path, id: &RunId) -> Result<Option<Recorded>> {
     let Some(record) = records.pop() else {
         return Ok(None);
     };
-    let mut recorded = Recorded::new(
-        *id,
-        started_at(&record).map_or_else(|| modified(&record), Ok)?,
-        State::Working { session: Some(1) },
-    );
-    recorded.sessions = vec![record.into()];
-    Ok(Some(recorded))
+    Ok(Some(Followed {
+        id: *id,
+        started_at: started_at(&record).map_or_else(|| modified(&record), Ok)?,
+        state: State::Working { session: Some(1) },
+        sessions: vec![FollowedSession {
+            dir: record,
+            of: SessionOf::Scorer { ran: None },
+        }],
+    }))
 }
 
 /// When the scorer whose record is in `dir` started, as the record's name
@@ -854,11 +851,11 @@ mod tests {
             .join("20261014T120000Z-scorer");
         std::fs::create_dir_all(&record).unwrap();
 
-        let recorded = recorded(output.path(), &RunId::new(1).unwrap())
+        let followed = followed(output.path(), &RunId::new(1).unwrap())
             .unwrap()
             .unwrap();
 
-        assert_eq!(recorded.live(), Live::InFlight { working: Some(1) });
-        assert_eq!(recorded.sessions.len(), 1);
+        assert_eq!(followed.live(), Live::InFlight { working: Some(1) });
+        assert_eq!(followed.sessions.len(), 1);
     }
 }

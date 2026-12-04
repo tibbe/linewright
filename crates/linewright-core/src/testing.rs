@@ -52,9 +52,9 @@
 //!
 //! # `back_door`: Creation Methods
 //!
-//! - `World::run_recorded`: a triage, design or implement run an earlier
-//!   release recorded, ended done, with one session and the input it
-//!   recorded, read from the store as it is.
+//! - `World::run_recorded`: a triage, design or implement run, written
+//!   through the back door as this release records it, ended done, with
+//!   one session and the input it recorded, read from the store as it is.
 //!
 //! # `harness`: the scripted agent
 //!
@@ -188,8 +188,8 @@
 //!
 //! # `trials`: tasks and the outputs of trials
 //!
-//! - `triage_task`: a triage run an earlier release recorded, captured as a
-//!   task.
+//! - `triage_task`: a triage run recorded through the back door, captured
+//!   as a task.
 //! - `task`: a run of a world, captured as a task.
 //! - `triage_output`: a triage task, and the output of a trial of it.
 

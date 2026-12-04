@@ -1,5 +1,6 @@
 //! What `serve-fake` starts from: the repository, its issues, the runs and
-//! benchmarks of earlier releases, and what the fake agent does.
+//! benchmarks that came before the clock starts, and what the fake agent
+//! does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -387,7 +388,8 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
 
 /// Merges two spec changes by the maintainer, and records in the database of
 /// `work_dir` a run on each that started once it had merged: one working at
-/// `sketch`, which stays in flight, and one that failed there.
+/// `sketch`, which stays in flight as it started from [`held_files`], and
+/// one that failed there.
 ///
 /// # Errors
 ///
@@ -396,12 +398,8 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
     use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
     use linewright_core::store::Store;
     let runs = Runs::new(Database::open(work_dir).await?);
-    let files = runs
-        .keep_files(&BTreeMap::from([(
-            ".linewright/pipeline.yaml".to_string(),
-            PIPELINE.to_string(),
-        )]))
-        .await?;
+    let files = runs.keep_files(&seed_files()).await?;
+    let held = runs.keep_files(&held_files()).await?;
     for (title, path, failed) in [
         (
             "Name the board's columns in the spec",
@@ -433,7 +431,7 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 }),
                 pull: None,
                 branch: None,
-                files,
+                files: if failed { files } else { held },
                 operator_env: SessionEnv::default(),
                 at,
             })
@@ -441,8 +439,6 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
         runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
         if failed {
             runs.fail(id, &"it timed out after 30m", at).await?;
-        } else {
-            forget_what_started(work_dir, id).await?;
         }
     }
     Ok(())
@@ -452,7 +448,7 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
 /// closes it at work: records in the database of `work_dir` a run on its
 /// sub-issue [`STACK`] that failed at 08:42, opens Linewright's pull request
 /// that closes it, and records a run on that, working at `sketch` since
-/// 08:55, which stays in flight.
+/// 08:55, which stays in flight as it started from [`held_files`].
 ///
 /// # Errors
 ///
@@ -480,6 +476,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
             PIPELINE.to_string(),
         )]))
         .await?;
+    let held = runs.keep_files(&held_files()).await?;
     let stacked = runs
         .begin(&Begin {
             started_by: StartedBy {
@@ -523,78 +520,12 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
             }),
             pull: None,
             branch: Some(branch.to_string()),
-            files,
+            files: held,
             operator_env: SessionEnv::default(),
             at,
         })
         .await?;
     runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
-    forget_what_started(work_dir, id).await
-}
-
-/// Has the record in `work_dir` keep nothing of the event that started run
-/// `id`. Linewright cannot take such a run up again, so it stays in flight
-/// while `serve-fake` runs.
-///
-/// # Errors
-///
-/// When the database cannot be written.
-async fn forget_what_started(work_dir: &Path, id: RunId) -> Result<()> {
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(work_dir.join("linewright.db"))
-        .foreign_keys(true);
-    let pool = sqlx::SqlitePool::connect_with(options).await?;
-    sqlx::query("UPDATE runs SET event = NULL, entry = NULL WHERE id = ?")
-        .bind(i64::try_from(id.get())?)
-        .execute(&pool)
-        .await?;
-    pool.close().await;
-    Ok(())
-}
-
-/// The design run of [`TASKS_ISSUE`] that an earlier release kept, which
-/// filed a spec gap as the clock started.
-const FILED_GAP_RUN: u32 = 90;
-
-/// Opens, as Linewright, the spec gap that [`FILED_GAP_RUN`] filed, and
-/// records the run in the database of `work_dir` with its session's result,
-/// the database lacking the record of what earlier runs filed, as one an
-/// earlier release upgraded leaves it.
-///
-/// # Errors
-///
-/// When the database or the session's record cannot be written.
-pub async fn earlier_filed_gap(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    let title = "Say what an empty column holds";
-    store.open_issue(
-        LINEWRIGHT,
-        title,
-        &format!(
-            "The spec does not say what a column with no card shows.\n\nFound while working on {TASKS_ISSUE}."
-        ),
-        &[label::READY_FOR_HUMAN],
-    );
-    let dir = format!("sessions/issue-{}/20260302T085000Z-design", TASKS_ISSUE.0);
-    std::fs::create_dir_all(work_dir.join(&dir))?;
-    let result = json!({
-        "outcome": "designed",
-        "design": "Each column says which stage it holds.",
-        "spec_gaps": [{"title": title, "body": "What does an empty column show?"}],
-    });
-    std::fs::write(work_dir.join(&dir).join("result.json"), result.to_string())?;
-    let run = DesignRun {
-        n: FILED_GAP_RUN,
-        started_at: "2026-03-02T08:50:00Z",
-        ended_at: "2026-03-02T09:01:00Z",
-        ending: "done",
-    };
-    run.record(work_dir, &dir).await?;
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(work_dir.join("linewright.db"))
-        .foreign_keys(true);
-    let pool = sqlx::SqlitePool::connect_with(options).await?;
-    sqlx::query("DELETE FROM made").execute(&pool).await?;
-    pool.close().await;
     Ok(())
 }
 
@@ -641,7 +572,7 @@ const BOARD_TASKS: [SeedTask; 2] = [
         name: "columns-first-try",
         n: 1,
         started_at: "2026-03-01T10:00:00Z",
-        ending: "handed-back",
+        ending: "failed",
         criteria: "A good design names each column of the board after its stage.\n\nIt keeps the names short enough for a narrow column.\n",
     },
 ];
@@ -1156,17 +1087,24 @@ fn trial_output(output: &Path, task: &SeedTask) -> Result<()> {
 fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Result<()> {
     let run = run_of(task)?;
     let session = format!("sessions/issue-{}/20260301T160005Z-design", TASKS_ISSUE.0);
-    let mut session_entry = json!({"dir": session});
+    let mut session_entry = json!({"dir": session, "worker": "designer", "cost": {}});
     extend(&mut session_entry, &ran())?;
-    let (outcome, discarded) = outcome_of(serde_json::to_value(ending)?.as_str().unwrap_or(""));
+    let (outcome, ended_at) = match ending {
+        Ending::Done => ("done", Some("2026-03-01T16:09:40Z")),
+        Ending::Failed | Ending::HandedBack => ("failed", Some("2026-03-01T16:09:40Z")),
+        Ending::Cancelled => ("cancelled", Some("2026-03-01T16:09:40Z")),
+        Ending::Waiting => ("waiting", None),
+    };
     let mut record = json!({
         "id": run,
         "started_at": "2026-03-01T16:00:05Z",
+        "started_by": {"event": labeled(), "entry": 1},
         "item": TASKS_ISSUE.0,
+        "item_at_start": {"state": "open"},
         "pull": null,
         "outcome": outcome,
-        "discarded": discarded,
-        "ended_at": "2026-03-01T16:09:40Z",
+        "discarded": false,
+        "ended_at": ended_at,
         "stages": [{
             "stage": "design",
             "round": 1,
@@ -1179,8 +1117,8 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
         }],
         "sessions": [session_entry],
     });
-    if discarded {
-        record["reason"] = json!(linewright_core::runs::ENDED_BEFORE_RESUMING);
+    if outcome == "failed" {
+        record["reason"] = json!("the harness stopped without a result");
     }
     let files = [
         (linewright_core::trial::TASK.to_string(), format!("{run}\n")),
@@ -1251,7 +1189,7 @@ fn ran() -> Value {
         "effort": "medium",
         "layers": {
             "settings": {"model": "operator", "effort": "linewright"},
-            "prompts": {},
+            "briefs": {},
         },
     })
 }
@@ -1288,46 +1226,215 @@ fn run_of(task: &SeedTask) -> Result<RunId> {
     RunId::new(task.n.into()).context("a run's ID is 1 or more")
 }
 
-/// The outcome, and whether the run was discarded, that an earlier release's
-/// `ending` is kept as.
-fn outcome_of(ending: &str) -> (&'static str, bool) {
-    match ending {
-        "done" => ("done", false),
-        "handed-back" | "failed" => ("failed", true),
-        _ => ("cancelled", false),
+/// The files that the seed's runs started from: the repository's
+/// `.linewright/` as the seed commits it, by their paths under it.
+fn seed_files() -> BTreeMap<String, String> {
+    BTreeMap::from(
+        [
+            ("config.yaml", SETTINGS),
+            ("pipeline.yaml", PIPELINE),
+            ("prompts/sketch.md", SKETCH_PROMPT),
+            ("prompts/split.md", SPLIT_PROMPT),
+            ("results/sketch.schema.json", SKETCH_SCHEMA),
+            ("results/split.schema.json", SPLIT_SCHEMA),
+        ]
+        .map(|(path, text)| (path.to_string(), text.to_string())),
+    )
+}
+
+/// The files that a run the seed keeps in flight started from: a pipeline
+/// of `split` alone, which an issue's label or a schedule starts. A start cannot take up a run at a stage that its
+/// pipeline lacks, so the run stays in flight as the seed left it, for the
+/// pages to show it working.
+fn held_files() -> BTreeMap<String, String> {
+    let pipeline = "\
+workers:
+  splitter:
+    session-env: { FAKE_CLAUDE_STAGE: split }
+on:
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
+    then: split
+  - event: cron_fired
+    schedule:
+      cron: \"0 7 * * *\"
+    then: split
+stages:
+  split:
+    worker: splitter
+    prompt: prompts/split.md
+    result: results/split.schema.json
+    can:
+      create_issue: { max: 5 }
+    next:
+      split: {}
+";
+    BTreeMap::from(
+        [
+            ("pipeline.yaml", pipeline),
+            ("prompts/split.md", SPLIT_PROMPT),
+            ("results/split.schema.json", SPLIT_SCHEMA),
+        ]
+        .map(|(path, text)| (path.to_string(), text.to_string())),
+    )
+}
+
+/// Keeps `files` in `pool`'s database, by `name`, and gives where.
+async fn keep_seed_files(
+    pool: &sqlx::SqlitePool,
+    name: &str,
+    files: &BTreeMap<String, String>,
+) -> Result<i64> {
+    sqlx::query("INSERT INTO run_files (hash, files) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING")
+        .bind(name)
+        .bind(serde_json::to_string(files)?)
+        .execute(pool)
+        .await?;
+    Ok(
+        sqlx::query_scalar("SELECT id FROM run_files WHERE hash = ?")
+            .bind(name)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// What started a run of the seed on an issue: its label
+/// `ready-for-agent`, by the maintainer.
+fn labeled() -> Value {
+    json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER})
+}
+
+/// What started a run of the seed without an item: a schedule's time, `at`.
+fn scheduled(at: &str) -> Value {
+    json!({"event": "cron_fired", "schedule": "0 7 * * *", "time": at})
+}
+
+/// A run the seed records, as the database keeps it.
+struct SeedRun<'a> {
+    id: i64,
+    started_at: &'a str,
+    event: Value,
+    item: Option<i64>,
+    /// The entry of `on` that its event fitted, from 1.
+    entry: i64,
+    /// The files it started from, where the database keeps them.
+    files: i64,
+    branch: Option<&'a str>,
+    outcome: &'a str,
+    ended_at: Option<&'a str>,
+    reason: Option<&'a str>,
+    discarded: bool,
+}
+
+impl SeedRun<'_> {
+    /// Records it in `pool`'s database, its item open at its start.
+    async fn insert(&self, pool: &sqlx::SqlitePool) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO runs (id, started_at, event, entry, item, item_at_start, branch, files,
+                    outcome, ended_at, reason, discarded)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(self.id)
+        .bind(self.started_at)
+        .bind(self.event.to_string())
+        .bind(self.entry)
+        .bind(self.item)
+        .bind(self.item.map(|_| "open"))
+        .bind(self.branch)
+        .bind(self.files)
+        .bind(self.outcome)
+        .bind(self.ended_at)
+        .bind(self.reason)
+        .bind(self.discarded)
+        .execute(pool)
+        .await?;
+        Ok(())
     }
 }
 
-/// Records in `pool` the run `id` on [`TASKS_ISSUE`] at `stage`, which an
-/// earlier release ran from `started_at` to `ended_at` and kept as `ending`.
-async fn insert_run(
+/// Records in `pool`'s database the session `seq`, from 0, of run `run`,
+/// of `worker`, whose record is in `dir`, as one that ran with
+/// [`walked_ran`], as the harness's `harness`; later stages go on in it
+/// where `goes_on`.
+async fn insert_session(
     pool: &sqlx::SqlitePool,
-    id: i64,
-    stage: &str,
-    started_at: &str,
-    ended_at: &str,
-    ending: &str,
+    run: i64,
+    seq: i64,
+    (dir, worker, harness): (&str, &str, &str),
+    goes_on: bool,
 ) -> Result<()> {
-    let (outcome, discarded) = outcome_of(ending);
     sqlx::query(
-        "INSERT INTO runs (id, started_at, item, outcome, discarded, ended_at, reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (run, seq, dir, worker, harness, ran, cost, counted, goes_on)
+         VALUES (?, ?, ?, ?, ?, ?, '{}', 0, ?)",
     )
-    .bind(id)
-    .bind(started_at)
-    .bind(i64::try_from(TASKS_ISSUE.0)?)
-    .bind(outcome)
-    .bind(discarded)
-    .bind(ended_at)
-    .bind(discarded.then_some(linewright_core::runs::ENDED_BEFORE_RESUMING))
+    .bind(run)
+    .bind(seq)
+    .bind(dir)
+    .bind(worker)
+    .bind(harness)
+    .bind(walked_ran().to_string())
+    .bind(goes_on)
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+/// The design or triage run of [`TASKS_ISSUE`] that [`insert_run`]
+/// records: its one agent stage, its worker, and the outcome of the stage
+/// where the run ended done.
+struct AtStage<'a> {
+    stage: &'a str,
+    worker: &'a str,
+    done_as: &'a str,
+}
+
+/// The design stage of a run of [`TASKS_ISSUE`].
+const DESIGN: AtStage = AtStage {
+    stage: "design",
+    worker: "designer",
+    done_as: "designed",
+};
+
+/// Records in `pool` the run `id` on [`TASKS_ISSUE`], at its one agent
+/// stage `at`, which ran from `started_at` to `ended_at` in one session,
+/// whose record is in `dir`, and ended as `outcome`: done, or failed,
+/// discarded, as its session stopped without a result.
+async fn insert_run(
+    pool: &sqlx::SqlitePool,
+    (id, dir): (i64, &str),
+    at: &AtStage<'_>,
+    started_at: &str,
+    ended_at: &str,
+    outcome: &str,
+) -> Result<()> {
+    let failed = outcome == "failed";
+    let files = keep_seed_files(pool, "seed", &seed_files()).await?;
+    SeedRun {
+        id,
+        started_at,
+        event: labeled(),
+        item: Some(i64::try_from(TASKS_ISSUE.0)?),
+        entry: 1,
+        files,
+        branch: None,
+        outcome,
+        ended_at: Some(ended_at),
+        reason: failed.then_some("the harness stopped without a result"),
+        discarded: failed,
+    }
+    .insert(pool)
+    .await?;
+    let harness = format!("5a1e7c4e-0000-4000-8000-{id:012}");
+    insert_session(pool, id, 0, (dir, at.worker, &harness), true).await?;
     sqlx::query(
-        "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, ended_at)
-         VALUES (?, 1, ?, 1, 0, ?, ?)",
+        "INSERT INTO run_stages
+            (run, visit, stage, round, wait, outcome, started_at, ended_at, session)
+         VALUES (?, 1, ?, 1, 0, ?, ?, ?, 0)",
     )
     .bind(id)
-    .bind(stage)
+    .bind(at.stage)
+    .bind((!failed).then_some(at.done_as))
     .bind(started_at)
     .bind(ended_at)
     .execute(pool)
@@ -1344,10 +1451,18 @@ async fn record_run(work_dir: &Path, task: &SeedTask, start: Timestamp, input: &
     let pool = sqlx::SqlitePool::connect_with(options).await?;
     let text = |at: Timestamp| at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
     let row = i64::from(task.n);
+    let dir = format!("sessions/issue-{}/{row}-design", TASKS_ISSUE.0);
+    write_files(
+        work_dir,
+        [(
+            format!("{dir}/output.jsonl"),
+            transcript(&text(start), "The board names each column after its stage."),
+        )],
+    )?;
     insert_run(
         &pool,
-        row,
-        "design",
+        (row, &dir),
+        &DESIGN,
         &text(start),
         &text(start + chrono::TimeDelta::minutes(20)),
         task.ending,
@@ -1410,7 +1525,7 @@ struct DesignRun {
     n: u32,
     started_at: &'static str,
     ended_at: &'static str,
-    /// Its ending, by its name in the database.
+    /// Its outcome, `done` or `failed`.
     ending: &'static str,
 }
 
@@ -1422,21 +1537,15 @@ impl DesignRun {
             .filename(work_dir.join("linewright.db"))
             .foreign_keys(true);
         let pool = sqlx::SqlitePool::connect_with(options).await?;
-        let row = i64::from(self.n);
         insert_run(
             &pool,
-            row,
-            "design",
+            (i64::from(self.n), dir),
+            &DESIGN,
             self.started_at,
             self.ended_at,
             self.ending,
         )
         .await?;
-        sqlx::query("INSERT INTO sessions (run, seq, dir) VALUES (?, 0, ?)")
-            .bind(row)
-            .bind(dir)
-            .execute(&pool)
-            .await?;
         pool.close().await;
         Ok(())
     }
@@ -1540,8 +1649,8 @@ const GONE_ON_DRAFTER: &str = "sessions/gone-on/20260302T070000Z-draft";
 /// Records in the database of `work_dir` the run [`GONE_ON_RUN`], with no
 /// item, working at `draft` again: its drafter drafted, its reviewer
 /// reviewed, and its drafter's session, the first, goes on, with a call of
-/// `cargo test` running. Nothing the record keeps says what started it, so
-/// a start leaves it in flight as it is, for the Run screen to follow its
+/// `cargo test` running. A schedule started it, from [`held_files`], so a
+/// start leaves it in flight as it is, for the Run screen to follow its
 /// drafter's session as the agent writes it.
 ///
 /// # Errors
@@ -1618,25 +1727,40 @@ pub async fn gone_on_run(work_dir: &Path) -> Result<()> {
         .filename(work_dir.join("linewright.db"))
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
-    sqlx::query(
-        "INSERT INTO runs (id, started_at, item, outcome, discarded) VALUES (?, ?, NULL, 'working', 0)",
-    )
-    .bind(GONE_ON_RUN)
-    .bind("2026-03-02T07:00:00Z")
-    .execute(&pool)
+    SeedRun {
+        id: GONE_ON_RUN,
+        started_at: "2026-03-02T07:00:00Z",
+        event: scheduled("2026-03-02T07:00:00Z"),
+        item: None,
+        entry: 2,
+        files: keep_seed_files(&pool, "held", &held_files()).await?,
+        branch: None,
+        outcome: "working",
+        ended_at: None,
+        reason: None,
+        discarded: false,
+    }
+    .insert(&pool)
     .await?;
-    for (seq, (dir, worker)) in [(GONE_ON_DRAFTER, "drafter"), (reviewer, "reviewer")]
-        .into_iter()
-        .enumerate()
+    for (seq, (dir, worker, harness)) in [
+        (
+            GONE_ON_DRAFTER,
+            "drafter",
+            "5a1e7c4e-0000-4000-8000-000000000003",
+        ),
+        (reviewer, "reviewer", "5a1e7c4e-0000-4000-8000-000000000004"),
+    ]
+    .into_iter()
+    .enumerate()
     {
-        sqlx::query("INSERT INTO sessions (run, seq, dir, ran, worker) VALUES (?, ?, ?, ?, ?)")
-            .bind(GONE_ON_RUN)
-            .bind(i64::try_from(seq)?)
-            .bind(dir)
-            .bind(walked_ran().to_string())
-            .bind(worker)
-            .execute(&pool)
-            .await?;
+        insert_session(
+            &pool,
+            GONE_ON_RUN,
+            i64::try_from(seq)?,
+            (dir, worker, harness),
+            true,
+        )
+        .await?;
     }
     let stages = [
         (
@@ -1681,8 +1805,8 @@ const FIRST_SESSION_RUN: i64 = GONE_ON_RUN + 1;
 /// Records in the database of `work_dir` the run [`FIRST_SESSION_RUN`],
 /// with no item, working at `sketch`, its first stage, in its first
 /// session, which is in the record as it works: its clone was made, and
-/// its call of `cargo test` is running. Nothing the record keeps says what
-/// started it, so a start leaves it in flight as it is.
+/// its call of `cargo test` is running. A schedule started it, from
+/// [`held_files`], so a start leaves it in flight as it is.
 ///
 /// # Errors
 ///
@@ -1728,21 +1852,28 @@ pub async fn first_session_run(work_dir: &Path) -> Result<()> {
         .filename(work_dir.join("linewright.db"))
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
-    sqlx::query(
-        "INSERT INTO runs (id, started_at, item, outcome, discarded) VALUES (?, ?, NULL, 'working', 0)",
-    )
-    .bind(FIRST_SESSION_RUN)
-    .bind("2026-03-02T08:00:00Z")
-    .execute(&pool)
+    SeedRun {
+        id: FIRST_SESSION_RUN,
+        started_at: "2026-03-02T08:00:00Z",
+        event: scheduled("2026-03-02T08:00:00Z"),
+        item: None,
+        entry: 2,
+        files: keep_seed_files(&pool, "held", &held_files()).await?,
+        branch: None,
+        outcome: "working",
+        ended_at: None,
+        reason: None,
+        discarded: false,
+    }
+    .insert(&pool)
     .await?;
-    sqlx::query(
-        "INSERT INTO sessions (run, seq, dir, ran, worker, goes_on) VALUES (?, 0, ?, ?, ?, 0)",
+    insert_session(
+        &pool,
+        FIRST_SESSION_RUN,
+        0,
+        (dir, "sketcher", "5a1e7c4e-0000-4000-8000-000000000005"),
+        false,
     )
-    .bind(FIRST_SESSION_RUN)
-    .bind(dir)
-    .bind(walked_ran().to_string())
-    .bind("sketcher")
-    .execute(&pool)
     .await?;
     sqlx::query(
         "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, session)
@@ -1835,6 +1966,7 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
     let [failed, waiting, cancelled] = WALKED_RUNS;
+    let files = keep_seed_files(&pool, "seed", &seed_files()).await?;
     let runs = [
         (
             failed,
@@ -1855,121 +1987,112 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         ),
     ];
     for (id, item, outcome, started_at, ended_at, reason) in runs {
-        sqlx::query(
-            "INSERT INTO runs (id, started_at, item, outcome, discarded, ended_at, reason)
-             VALUES (?, ?, ?, ?, 0, ?, ?)",
-        )
-        .bind(id)
-        .bind(started_at)
-        .bind(item)
-        .bind(outcome)
-        .bind(ended_at)
-        .bind(reason)
-        .execute(&pool)
+        SeedRun {
+            id,
+            started_at,
+            event: labeled(),
+            item: Some(item),
+            entry: 1,
+            files,
+            branch: (id == failed).then_some("linewright/4"),
+            outcome,
+            ended_at,
+            reason,
+            discarded: false,
+        }
+        .insert(&pool)
         .await?;
     }
+    let waiting_sketcher = "sessions/issue-8/20260302T082000Z-sketch";
+    write_files(
+        work_dir,
+        [(
+            format!("{waiting_sketcher}/output.jsonl"),
+            transcript("2026-03-02T08:20:00Z", "The review asks for one more test."),
+        )],
+    )?;
+    for (run, seq, session) in [
+        (
+            failed,
+            0,
+            (sketcher, "sketcher", "5a1e7c4e-0000-4000-8000-000000000001"),
+        ),
+        (
+            failed,
+            1,
+            (splitter, "splitter", "5a1e7c4e-0000-4000-8000-000000000002"),
+        ),
+        (
+            waiting,
+            0,
+            (
+                waiting_sketcher,
+                "sketcher",
+                "5a1e7c4e-0000-4000-8000-000000000006",
+            ),
+        ),
+    ] {
+        insert_session(&pool, run, seq, session, true).await?;
+    }
+    let commit = "5ff00348cb5a392276a772be09ca518186fc4e3e";
     let stages = [
         (
             failed,
-            "sketch",
-            false,
+            ("sketch", None, Some(0)),
             Some("sketched"),
             "2026-03-02T08:00:00Z",
             Some("2026-03-02T08:05:41Z"),
         ),
-        (failed, "split", false, None, "2026-03-02T08:06:00Z", None),
+        (
+            failed,
+            ("split", None, Some(1)),
+            None,
+            "2026-03-02T08:06:00Z",
+            Some("2026-03-02T08:10:02Z"),
+        ),
         (
             waiting,
-            "sketch",
-            false,
+            ("sketch", None, Some(0)),
             Some("sketched"),
             "2026-03-02T08:20:00Z",
             Some("2026-03-02T08:25:00Z"),
         ),
-        (waiting, "checks", true, None, "2026-03-02T08:25:00Z", None),
+        (
+            waiting,
+            ("checks", Some(commit), None),
+            None,
+            "2026-03-02T08:25:00Z",
+            None,
+        ),
         (
             cancelled,
-            "sketch",
-            false,
+            ("sketch", None, None),
             None,
             "2026-03-02T08:30:00Z",
-            None,
+            Some("2026-03-02T08:31:00Z"),
         ),
     ];
     let mut visits = std::collections::HashMap::new();
-    for (run, stage, wait, outcome, started_at, ended_at) in stages {
+    for (run, (stage, wait_commit, session), outcome, started_at, ended_at) in stages {
         let visit: &mut i64 = visits.entry(run).or_default();
         *visit += 1;
         sqlx::query(
-            "INSERT INTO run_stages (run, visit, stage, round, wait, outcome, started_at, ended_at)
-             VALUES (?, ?, ?, 1, ?, ?, ?, ?)",
+            "INSERT INTO run_stages (run, visit, stage, round, wait, wait_commit, session, outcome,
+                    started_at, ended_at)
+             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
         )
         .bind(run)
         .bind(*visit)
         .bind(stage)
-        .bind(wait)
+        .bind(wait_commit.is_some())
+        .bind(wait_commit)
+        .bind(session)
         .bind(outcome)
         .bind(started_at)
         .bind(ended_at)
         .execute(&pool)
         .await?;
     }
-    for (seq, (dir, worker, harness)) in [
-        (sketcher, "sketcher", "5a1e7c4e-0000-4000-8000-000000000001"),
-        (splitter, "splitter", "5a1e7c4e-0000-4000-8000-000000000002"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        sqlx::query(
-            "INSERT INTO sessions (run, seq, dir, ran, worker, harness) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(failed)
-        .bind(i64::try_from(seq)?)
-        .bind(dir)
-        .bind(walked_ran().to_string())
-        .bind(worker)
-        .bind(harness)
-        .execute(&pool)
-        .await?;
-    }
-    pool.close().await;
-    resumable(work_dir, failed).await
-}
-
-/// Gives the failed run `id` what a run records as it starts, so that a
-/// person can resume it: what started it, an issue labeled
-/// `ready-for-agent`, and the repository's files as it read them.
-async fn resumable(work_dir: &Path, id: i64) -> Result<()> {
-    let runs = Runs::new(Database::open(work_dir).await?);
-    runs.keep_files(&BTreeMap::from(
-        [
-            ("config.yaml", SETTINGS),
-            ("pipeline.yaml", PIPELINE),
-            ("prompts/sketch.md", SKETCH_PROMPT),
-            ("prompts/split.md", SPLIT_PROMPT),
-            ("results/sketch.schema.json", SKETCH_SCHEMA),
-            ("results/split.schema.json", SPLIT_SCHEMA),
-        ]
-        .map(|(path, text)| (path.to_string(), text.to_string())),
-    ))
-    .await?;
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(work_dir.join("linewright.db"))
-        .foreign_keys(true);
-    let pool = sqlx::SqlitePool::connect_with(options).await?;
-    sqlx::query(
-        "UPDATE runs SET event = ?, entry = 1, branch = ?,
-            files = (SELECT MAX(id) FROM run_files) WHERE id = ?",
-    )
-    .bind(
-        json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER})
-            .to_string(),
-    )
-    .bind("linewright/4")
-    .bind(id)
-    .execute(&pool)
-    .await?;
     pool.close().await;
     Ok(())
 }
@@ -1989,6 +2112,7 @@ fn walked_ran() -> Value {
                 "session-pass-env": "linewright",
                 "maintenance": "repository",
             },
+            "briefs": {},
         },
     })
 }
@@ -2066,16 +2190,22 @@ pub async fn itemless_runs(work_dir: &Path) -> Result<()> {
             "2026-03-01T07:31:00Z",
         ),
     ];
+    let files = keep_seed_files(&pool, "seed", &seed_files()).await?;
     for (id, (event, started_at, ended_at)) in ITEMLESS_RUNS.into_iter().zip(events) {
-        sqlx::query(
-            "INSERT INTO runs (id, started_at, item, outcome, ended_at, event, entry)
-             VALUES (?, ?, NULL, 'done', ?, ?, 1)",
-        )
-        .bind(id)
-        .bind(started_at)
-        .bind(ended_at)
-        .bind(event.to_string())
-        .execute(&pool)
+        SeedRun {
+            id,
+            started_at,
+            event,
+            item: None,
+            entry: 1,
+            files,
+            branch: None,
+            outcome: "done",
+            ended_at: Some(ended_at),
+            reason: None,
+            discarded: false,
+        }
+        .insert(&pool)
         .await?;
     }
     pool.close().await;
@@ -2093,19 +2223,25 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
         .filename(work_dir.join("linewright.db"))
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let triage = AtStage {
+        stage: "triage",
+        worker: "triager",
+        done_as: "triaged",
+    };
     for n in 1..=EARLIER_RUNS {
         let (day, hour) = (25 + n / 24, n % 24);
         let started = format!("2026-02-{day:02}T{hour:02}:00:00Z");
         let ended = format!("2026-02-{day:02}T{hour:02}:01:00Z");
-        insert_run(
-            &pool,
-            EARLIER_RUNS_FROM + n,
-            "triage",
-            &started,
-            &ended,
-            "done",
-        )
-        .await?;
+        let id = EARLIER_RUNS_FROM + n;
+        let dir = format!("sessions/issue-{}/{id}-triage", TASKS_ISSUE.0);
+        write_files(
+            work_dir,
+            [(
+                format!("{dir}/output.jsonl"),
+                transcript(&started, "The issue is ready for design."),
+            )],
+        )?;
+        insert_run(&pool, (id, &dir), &triage, &started, &ended, "done").await?;
     }
     pool.close().await;
     Ok(())
