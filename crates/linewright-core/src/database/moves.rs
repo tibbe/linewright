@@ -37,19 +37,9 @@ impl Move {
     /// When either is not a path of plain names under the work directory,
     /// in a directory of it.
     pub(super) fn of(from: String, to: String) -> anyhow::Result<Move> {
-        let relative = |path: String| {
-            let path = PathBuf::from(path);
-            anyhow::ensure!(
-                path.components().count() > 1
-                    && path.components().all(|c| matches!(c, Component::Normal(_))),
-                "{} is not a path in a directory of the work directory",
-                path.display()
-            );
-            Ok(path)
-        };
         Ok(Move {
-            from: relative(from)?,
-            to: relative(to)?,
+            from: work_dir_path(from.into())?,
+            to: work_dir_path(to.into())?,
         })
     }
 
@@ -60,6 +50,22 @@ impl Move {
         let parent = self.from.parent().unwrap_or(Path::new(""));
         work_dir.join(parent).join(format!(".moving-{version}-{i}"))
     }
+}
+
+/// `path`, when it is a path of plain names under the work directory, in a
+/// directory of it.
+///
+/// # Errors
+///
+/// When it is not.
+pub(super) fn work_dir_path(path: PathBuf) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(
+        path.components().count() > 1
+            && path.components().all(|c| matches!(c, Component::Normal(_))),
+        "{} is not a path in a directory of the work directory",
+        path.display()
+    );
+    Ok(path)
 }
 
 /// Carries out `moves`, the moves of the migration to `version`, in
@@ -199,7 +205,10 @@ fn remove_emptied(work_dir: &Path, from: &Path) -> anyhow::Result<()> {
 
 /// Puts on disk the entries of each of `dirs` there is, relative to
 /// `work_dir`.
-fn sync_dirs<'a>(dirs: impl Iterator<Item = &'a Path>, work_dir: &Path) -> anyhow::Result<()> {
+pub(super) fn sync_dirs<'a>(
+    dirs: impl Iterator<Item = &'a Path>,
+    work_dir: &Path,
+) -> anyhow::Result<()> {
     let dirs: std::collections::BTreeSet<&Path> = dirs.collect();
     for dir in dirs {
         let dir = work_dir.join(dir);
@@ -212,19 +221,19 @@ fn sync_dirs<'a>(dirs: impl Iterator<Item = &'a Path>, work_dir: &Path) -> anyho
 
 /// Puts on disk the entries of the directory `dir`.
 /// <https://man7.org/linux/man-pages/man2/fsync.2.html>
-fn sync_dir(dir: &Path) -> anyhow::Result<()> {
+pub(super) fn sync_dir(dir: &Path) -> anyhow::Result<()> {
     File::open(dir)
         .and_then(|dir| dir.sync_all())
         .with_context(|| format!("putting {} on disk", dir.display()))
 }
 
-fn rename(from: &Path, to: &Path) -> anyhow::Result<()> {
+pub(super) fn rename(from: &Path, to: &Path) -> anyhow::Result<()> {
     std::fs::rename(from, to)
         .with_context(|| format!("moving {} to {}", from.display(), to.display()))
 }
 
 /// Whether there is anything at `path`, a dangling symbolic link included.
-fn exists(path: &Path) -> anyhow::Result<bool> {
+pub(super) fn exists(path: &Path) -> anyhow::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),

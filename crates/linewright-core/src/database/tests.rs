@@ -1997,3 +1997,276 @@ async fn every_session_an_earlier_release_kept_goes_on_and_every_visit_it_kept_w
         .unwrap();
     assert_eq!((goes_on, session), (1, None));
 }
+
+const PAGES: Migration = Migration::Sql(
+    "CREATE TABLE pages (id INTEGER PRIMARY KEY, item INTEGER, ended TEXT NOT NULL) STRICT",
+);
+
+/// Removes every page, as runs: a page with an item that waited or had
+/// failed is named, and each page's directory under `pages` goes.
+const PAGES_REMOVED: Migration = Migration::Removes(remove_pages);
+
+fn remove_pages(
+    conn: &mut sqlx::SqliteConnection,
+) -> BoxFuture<'_, anyhow::Result<removal::Removal>> {
+    Box::pin(async move {
+        let rows: Vec<(i64, Option<i64>, String)> =
+            sqlx::query_as("DELETE FROM pages RETURNING id, item, ended")
+                .fetch_all(&mut *conn)
+                .await?;
+        let mut removed = removal::Removal::default();
+        removed.removed(removal::RecordKind::Run, rows.len() as u64);
+        removed.removed(removal::RecordKind::Task, 0);
+        if !rows.is_empty() {
+            removed.removed(removal::RecordKind::Bookkeeping, 1);
+        }
+        for (id, item, ended) in rows {
+            let ended = match ended.as_str() {
+                "waited" => Some(removal::RemovedEnd::Waited),
+                "failed" => Some(removal::RemovedEnd::Failed),
+                _ => None,
+            };
+            if let (Some(item), Some(ended)) = (item, ended) {
+                removed.run(removal::RemovedRun {
+                    run: id.try_into()?,
+                    item: Number(item.try_into()?),
+                    ended,
+                });
+            }
+            removed.path(removal::WorkDirPath::of(format!("pages/{id}"))?);
+        }
+        Ok(removed)
+    })
+}
+
+static WITH_PAGES: &[Migration] = &[RELEASES_TABLE, PAGES];
+
+static PAGES_GONE: &[Migration] = &[RELEASES_TABLE, PAGES, PAGES_REMOVED];
+
+static FAILING_AFTER_PAGES_GONE: &[Migration] = &[
+    RELEASES_TABLE,
+    PAGES,
+    PAGES_REMOVED,
+    Migration::Sql("INSERT INTO missing (text) VALUES ('fails')"),
+];
+
+/// A work directory at [`WITH_PAGES`] with three pages, and a file of each
+/// and of the notes, which no page owns.
+async fn with_pages() -> tempfile::TempDir {
+    let work_dir = tempfile::tempdir().unwrap();
+    let db = Database::open_in(work_dir.path(), WITH_PAGES, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO pages (id, item, ended) VALUES (1, 7, 'waited'), (2, 9, 'failed'),
+             (3, NULL, 'failed'), (4, 8, 'done')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    drop(db);
+    write_own_paths(
+        work_dir.path(),
+        &[
+            "pages/1/transcript.jsonl",
+            "pages/2/transcript.jsonl",
+            "pages/2/attachments/shot.png",
+            "pages/3/transcript.jsonl",
+            "pages/4/transcript.jsonl",
+            "notes/1.md",
+        ],
+    );
+    work_dir
+}
+
+/// What the upgrade logs for removing the pages of [`with_pages`].
+const PAGES_REMOVED_WARNINGS: [&str; 4] = [
+    "the upgrade removed 4 runs, as this release cannot make them whole",
+    "the upgrade removed 1 row of bookkeeping, as this release cannot make them whole",
+    "the upgrade removed run 1 of #7, which waited",
+    "the upgrade removed run 2 of #9, which had failed",
+];
+
+/// Whether `lines` hold each of `messages` once, in order, and nothing else.
+fn just_these(lines: &[String], messages: &[&str]) -> bool {
+    lines.len() == messages.len()
+        && lines
+            .iter()
+            .zip(messages)
+            .all(|(line, message)| line.contains(message))
+}
+
+#[test_log::test(tokio::test)]
+async fn a_migration_that_removes_records_removes_their_files_and_logs_them() {
+    let work_dir = with_pages().await;
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
+        .await
+        .unwrap();
+
+    assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
+    let warnings = log.lines("WARN");
+    assert!(
+        just_these(&warnings, &PAGES_REMOVED_WARNINGS),
+        "{warnings:#?}"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_removal_rolled_back_removes_no_file_and_is_made_again_by_the_next_change() {
+    let work_dir = with_pages().await;
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let failed = Database::open_in(work_dir.path(), FAILING_AFTER_PAGES_GONE, Absent::Leave).await;
+    assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
+    drop(
+        Database::open_in(work_dir.path(), WITH_PAGES, Absent::Leave)
+            .await
+            .unwrap(),
+    );
+
+    assert_eq!(
+        files_under(work_dir.path()),
+        [
+            ".removing/3/removal.json",
+            "notes/1.md",
+            "pages/1/transcript.jsonl",
+            "pages/2/attachments/shot.png",
+            "pages/2/transcript.jsonl",
+            "pages/3/transcript.jsonl",
+            "pages/4/transcript.jsonl",
+        ]
+    );
+    assert_eq!(log.lines("WARN"), Vec::<String>::new());
+    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
+        .await
+        .unwrap();
+    assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
+    let warnings = log.lines("WARN");
+    assert!(
+        just_these(&warnings, &PAGES_REMOVED_WARNINGS),
+        "{warnings:#?}"
+    );
+}
+
+/// Whether the tests run as root, for whom no permission bits forbid
+/// removing an entry.
+fn running_as_root() -> bool {
+    rustix::process::geteuid().is_root()
+}
+
+/// Makes the directory `dir`'s entries unremovable, or removable again.
+fn lock_entries(dir: &Path, locked: bool) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = if locked { 0o500 } else { 0o700 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test_log::test(tokio::test)]
+async fn a_committed_removal_not_carried_out_is_carried_out_by_the_next_open() {
+    if running_as_root() {
+        return;
+    }
+    let work_dir = with_pages().await;
+    let unremovable = work_dir.path().join("pages");
+    lock_entries(&unremovable, true);
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let failed = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave).await;
+
+    let Err(OpenError::Unremoved { path, .. }) = failed else {
+        panic!("{:?}", failed.map(|_| ()));
+    };
+    assert_eq!(path, work_dir.path().join("pages/1"));
+    assert_eq!(log.lines("WARN"), Vec::<String>::new());
+    lock_entries(&unremovable, false);
+    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
+        .await
+        .unwrap();
+    assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
+    let warnings = log.lines("WARN");
+    assert!(
+        just_these(&warnings, &PAGES_REMOVED_WARNINGS),
+        "{warnings:#?}"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_committed_removal_not_carried_out_refuses_an_open_that_shares_the_lock() {
+    if running_as_root() {
+        return;
+    }
+    let work_dir = with_pages().await;
+    let unremovable = work_dir.path().join("pages");
+    lock_entries(&unremovable, true);
+    let failed = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave).await;
+    assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
+    lock_entries(&unremovable, false);
+    let other = Lock::open(work_dir.path().join(LOCK_FILE)).unwrap();
+    other.shared().await.unwrap();
+
+    let refused = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave).await;
+
+    assert!(
+        matches!(refused, Err(OpenError::RemovalPending { .. })),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert!(work_dir.path().join("pages/2/transcript.jsonl").exists());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_removal_rolled_back_is_not_carried_out_once_the_change_removes_nothing() {
+    let work_dir = with_pages().await;
+    let failed = Database::open_in(work_dir.path(), FAILING_AFTER_PAGES_GONE, Absent::Leave).await;
+    assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
+    let before = Database::open_in(work_dir.path(), WITH_PAGES, Absent::Leave)
+        .await
+        .unwrap();
+    sqlx::raw_sql("DELETE FROM pages")
+        .execute(before.pool())
+        .await
+        .unwrap();
+    drop(before);
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        files_under(work_dir.path()),
+        [
+            "notes/1.md",
+            "pages/1/transcript.jsonl",
+            "pages/2/attachments/shot.png",
+            "pages/2/transcript.jsonl",
+            "pages/3/transcript.jsonl",
+            "pages/4/transcript.jsonl",
+        ]
+    );
+    assert_eq!(log.lines("WARN"), Vec::<String>::new());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_removal_leaves_what_a_symbolic_link_above_its_paths_points_to() {
+    let work_dir = with_pages().await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::rename(
+        work_dir.path().join("pages"),
+        elsewhere.path().join("pages"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        elsewhere.path().join("pages"),
+        work_dir.path().join("pages"),
+    )
+    .unwrap();
+
+    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
+        .await
+        .unwrap();
+
+    assert_eq!(files_under(elsewhere.path()).len(), 5);
+}
