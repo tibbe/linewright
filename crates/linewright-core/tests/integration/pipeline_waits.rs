@@ -873,6 +873,35 @@ async fn a_run_that_a_restart_left_waiting_goes_on_when_its_checks_finish() {
     );
 }
 
+/// The files hold applies only to the runs about to start: a run that
+/// waits goes on from its wait while the default branch has never had files
+/// that this start of `serve` could use.
+#[test_log::test(tokio::test)]
+async fn a_run_that_a_restart_left_waiting_goes_on_though_the_files_never_could_be_used_since() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[(".linewright/pipeline.yaml", "stagez: {}\n")],
+            "Break the pipeline",
+        )
+        .await
+        .unwrap();
+
+    world.restart(|_| {}).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    fail_checks(&world, pull).await;
+    world.poll().await;
+
+    assert_eq!(purposes(&world), ["implement", "fix-ci"]);
+}
+
 /// Has bob push a commit onto the branch of `pull`, and the checks pass on
 /// it, and gives the head of `pull` before the push.
 async fn bob_pushes_and_the_checks_pass(world: &World, pull: Number) -> String {

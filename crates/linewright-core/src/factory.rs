@@ -1279,22 +1279,13 @@ impl Pipelines {
             }
         }
         self.end_waits(now, reads).await;
-        let Some(files) = self.files.clone() else {
-            let new = std::mem::take(&mut self.new);
-            let held = new
-                .into_iter()
-                .map(|event| engine::Waits {
-                    event,
-                    why: engine::Why::Hold(Hold::Files),
-                })
-                .collect::<Vec<_>>();
-            self.waiting.extend(held);
-            return Ok(());
-        };
+        let files = self.files.clone();
         let waiting: Vec<engine::Event> = self.waiting.iter().map(|w| w.event.clone()).collect();
-        let mut all = waiting.clone();
-        all.extend(self.new.iter().cloned());
-        self.read_start_facts(files.pipeline(), &all).await?;
+        if let Some(files) = &files {
+            let mut all = waiting.clone();
+            all.extend(self.new.iter().cloned());
+            self.read_start_facts(files.pipeline(), &all).await?;
+        }
         let new = std::mem::take(&mut self.new);
         let runs = self.runs_in_flight();
         let ready: Vec<Ready> = self
@@ -1313,7 +1304,7 @@ impl Pipelines {
             }))
             .collect();
         let dispatched = engine::dispatch(&Dispatching {
-            pipeline: files.pipeline(),
+            pipeline: files.as_ref().map(|files| files.pipeline()),
             new: &new,
             waiting: &waiting,
             runs: &runs,
@@ -1333,18 +1324,20 @@ impl Pipelines {
                 None => self.go_on(id),
             }
         }
-        let mut starts = dispatched.start.into_iter();
-        while let Some(start) = starts.next() {
-            let event = start.event.clone();
-            if let Err(error) = self.start(&files, start, now).await {
-                let queued = |waits| engine::Waits {
-                    event: waits,
-                    why: engine::Why::Queued,
-                };
-                self.waiting.push(queued(event));
-                self.waiting.extend(starts.map(|later| queued(later.event)));
-                self.waiting.sort_by_key(|waits| waits.event.at);
-                return Err(error);
+        if let Some(files) = files {
+            let mut starts = dispatched.start.into_iter();
+            while let Some(start) = starts.next() {
+                let event = start.event.clone();
+                if let Err(error) = self.start(&files, start, now).await {
+                    let queued = |waits| engine::Waits {
+                        event: waits,
+                        why: engine::Why::Queued,
+                    };
+                    self.waiting.push(queued(event));
+                    self.waiting.extend(starts.map(|later| queued(later.event)));
+                    self.waiting.sort_by_key(|waits| waits.event.at);
+                    return Err(error);
+                }
             }
         }
         self.keep_schedules().await;
