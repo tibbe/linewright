@@ -8,9 +8,11 @@ use serde::Serialize;
 use crate::domain::IssueCloseReason;
 use crate::store::{IssueStatus, StatusCategory};
 
-/// One of the statuses an open issue can have, and nothing else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// One of the statuses an open issue can have, and nothing else. A new
+/// or reopened issue has the default, Backlog.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) enum OpenStatus {
+    #[default]
     Backlog,
     Todo,
     InProgress,

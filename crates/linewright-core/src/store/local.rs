@@ -247,11 +247,18 @@ struct IssueRecord {
 /// Whether an issue is open or closed, with what each state carries.
 #[derive(Clone, Serialize)]
 enum Life {
-    Open {
-        /// Its status: `None` where it has none.
-        status: Option<OpenStatus>,
-    },
+    Open { status: OpenStatus },
     Closed(Closing),
+}
+
+impl Life {
+    /// The state of a new or reopened issue: open, with the status GitHub
+    /// gives it.
+    fn opened() -> Self {
+        Life::Open {
+            status: OpenStatus::default(),
+        }
+    }
 }
 
 /// A sub-issue, with who added it, where known.
@@ -282,10 +289,10 @@ impl IssueRecord {
 
     /// Its status: its open status while it is open, and its close
     /// reason's while it is closed.
-    fn status(&self) -> Option<IssueStatus> {
+    fn status(&self) -> IssueStatus {
         match &self.life {
-            Life::Open { status } => status.map(OpenStatus::status),
-            Life::Closed(closing) => Some(statuses::closed(closing.reason)),
+            Life::Open { status } => status.status(),
+            Life::Closed(closing) => statuses::closed(closing.reason),
         }
     }
 
@@ -628,7 +635,7 @@ impl LocalStore {
                 fields: BTreeMap::new(),
                 blocked_by: vec![],
                 sub_issues: vec![],
-                life: Life::Open { status: None },
+                life: Life::opened(),
             },
         );
         number
@@ -1902,7 +1909,7 @@ impl State {
                             })
                             .collect(),
                         life: match *state {
-                            IssueState::Open => Life::Open { status: None },
+                            IssueState::Open => Life::opened(),
                             IssueState::Closed { at, reason } => Life::Closed(Closing {
                                 at,
                                 by: None,
@@ -2609,7 +2616,7 @@ impl IssueRecord {
     }
 
     fn reopen(&mut self, at: Timestamp) {
-        self.life = Life::Open { status: None };
+        self.life = Life::opened();
         self.issue.events.push(IssueEvent::Reopened { at });
     }
 
@@ -3669,7 +3676,7 @@ impl Store for LocalStore {
                 if !record.is_open() {
                     record.reopen(now);
                 }
-                record.life = Life::Open { status: Some(open) };
+                record.life = Life::Open { status: open };
             }
             Named::Closed(reason) => {
                 if reason == IssueCloseReason::Duplicate {
@@ -3700,7 +3707,7 @@ impl Store for LocalStore {
         self.read_item()?;
         let mut state = self.state();
         let record = state.issue_mut(number)?.clone();
-        let status = record.status().map(|status| status.name);
+        let status = Some(record.status().name);
         let hidden = (1..=record.issue.comments.len())
             .map(|index| format!("IC_{number}-{index}", number = number.0))
             .filter_map(|id| state.hidden.get(&id).map(|reason| (id, *reason)))

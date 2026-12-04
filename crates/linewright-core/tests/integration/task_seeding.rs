@@ -152,6 +152,21 @@ async fn the_store_seeded_from_a_task_gives_back_what_the_task_holds() {
     );
 }
 
+/// A task holds no issue's status, so a seeded open issue has the status
+/// GitHub gives a new one.
+#[test_log::test(tokio::test)]
+async fn an_open_issue_seeded_from_a_task_has_the_status_backlog() {
+    let DesignTask {
+        world, dir, ticket, ..
+    } = design_task().await;
+    let task = open(&dir).await;
+    let store = seeded(world.dir.path(), &task).await;
+
+    let details = store.issue_details(ticket).await.unwrap();
+
+    assert_eq!(details.status.as_deref(), Some("Backlog"));
+}
+
 #[test_log::test(tokio::test)]
 async fn the_seeded_store_holds_the_tasks_items_linked_as_in_the_task() {
     let DesignTask {

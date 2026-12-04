@@ -45,7 +45,7 @@ contracts![
     an_issue_marked_as_a_duplicate_names_the_issue_it_duplicates,
     a_closed_issue_closed_as_a_duplicate_names_the_issue_it_duplicates,
     a_hidden_comment_reads_back_hidden_for_its_reason,
-    a_new_issue_has_no_milestone_type_status_duplicate_or_hidden_comment,
+    a_new_issue_has_a_backlog_status_and_no_milestone_type_duplicate_or_hidden_comment,
     linewright_assigned_is_an_assignee_it_assigned_itself,
     linewright_unassigned_is_no_longer_an_assignee,
     linewright_assigned_among_the_people_is_not_refused,
@@ -58,6 +58,7 @@ contracts![
     an_issue_closed_as_not_planned_has_a_not_planned_status,
     an_issue_closed_as_a_duplicate_has_a_duplicate_status,
     an_update_that_closes_an_issue_gives_it_a_completed_status,
+    a_reopened_issue_has_a_backlog_status,
     an_open_status_set_on_an_open_issue_reads_back,
     an_open_status_set_on_a_closed_issue_reads_back_and_reopens_it,
     a_closing_status_set_on_an_open_issue_reads_back_and_closes_it_for_its_reason,
@@ -595,6 +596,37 @@ async fn an_update_that_closes_an_issue_gives_it_a_completed_status(
     has_status_of(&sandbox, number, StatusCategory::Completed).await
 }
 
+/// GitHub gives a reopened issue the status Backlog, whatever it had
+/// before it was closed
+/// (<https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>).
+async fn a_reopened_issue_has_a_backlog_status(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "a reopened status").await?;
+    let planned = status_of(&sandbox, StatusCategory::Planned).await?;
+    sandbox
+        .store()
+        .set_issue_status(number, &planned.name, None)
+        .await?;
+    has_status_of(&sandbox, number, StatusCategory::Planned).await?;
+    sandbox
+        .store()
+        .close_issue(number, CloseAs::Completed)
+        .await?;
+    has_status_of(&sandbox, number, StatusCategory::Completed).await?;
+
+    sandbox
+        .store()
+        .update_issue(
+            number,
+            &IssueChange {
+                state: Some(IssueState::Open),
+                ..IssueChange::default()
+            },
+        )
+        .await?;
+
+    has_status_of(&sandbox, number, StatusCategory::Backlog).await
+}
+
 /// Waits until the issue #`number` reads back with `status`, and open, or
 /// closed for `reason` where it is given.
 async fn reads_back_with(
@@ -1120,12 +1152,21 @@ async fn a_hidden_comment_reads_back_hidden_for_its_reason(sandbox: Sandbox) -> 
         .await
 }
 
-async fn a_new_issue_has_no_milestone_type_status_duplicate_or_hidden_comment(
+/// GitHub gives a new issue the status Backlog
+/// (<https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/about-issue-statuses>).
+async fn a_new_issue_has_a_backlog_status_and_no_milestone_type_duplicate_or_hidden_comment(
     sandbox: Sandbox,
 ) -> Result<()> {
     let number = open(&sandbox, "no details").await?;
 
+    has_status_of(&sandbox, number, StatusCategory::Backlog).await?;
     let details = sandbox.store().issue_details(number).await?;
-
-    equal("the details", &details, &IssueDetails::default())
+    equal(
+        "the details but the status",
+        &IssueDetails {
+            status: None,
+            ..details
+        },
+        &IssueDetails::default(),
+    )
 }
