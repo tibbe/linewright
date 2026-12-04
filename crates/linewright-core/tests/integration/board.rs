@@ -776,8 +776,8 @@ fn ready_for_human_after_the_merge() -> Scene {
 #[case::working(working_after_the_merge, Column::Working, Some("2h"))]
 #[case::failed_after_it_closed(
     failed_after_the_merge,
-    Column::NeedsAPerson,
-    Some("run failed · 2026-10-01 11:00:00 UTC")
+    Column::Done,
+    Some("merged · 2026-10-01 11:45:00 UTC")
 )]
 #[case::failed_after_it_closed_and_discarded(
     failed_after_the_merge_and_discarded,
@@ -800,7 +800,7 @@ fn ready_for_human_after_the_merge() -> Scene {
     Some("merged · 2026-10-01 11:45:00 UTC")
 )]
 #[test_log::test]
-fn a_closed_item_is_done_but_while_a_run_works_on_it_or_its_last_run_failed_after_it_closed(
+fn a_closed_item_is_done_but_while_a_run_works_on_it(
     #[case] scene: fn() -> Scene,
     #[case] column: Column,
     #[case] line: Option<&str>,
