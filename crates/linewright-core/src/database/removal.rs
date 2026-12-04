@@ -37,10 +37,6 @@ pub(crate) struct Removal {
     paths: Vec<WorkDirPath>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no migration of the list removes records yet")
-)]
 impl Removal {
     /// Counts `count` more records of `kind` as removed.
     pub fn removed(&mut self, kind: RecordKind, count: u64) {
@@ -136,7 +132,7 @@ impl fmt::Display for RemovedEnd {
 }
 
 /// A path of plain names under the work directory, in a directory of it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "PathBuf", into = "PathBuf")]
 pub(crate) struct WorkDirPath(PathBuf);
 
