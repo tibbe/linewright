@@ -39,6 +39,18 @@ fn lw_with_model(
     model: Option<&str>,
 ) -> (std::process::ExitStatus, String) {
     let dir = tempfile::tempdir().unwrap();
+    lw_in(dir.path(), path, args, env, model)
+}
+
+/// As `lw_with_model`, but in the working directory `cwd`.
+fn lw_in(
+    cwd: &std::path::Path,
+    path: &std::path::Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    model: Option<&str>,
+) -> (std::process::ExitStatus, String) {
+    let dir = tempfile::tempdir().unwrap();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lw"));
     match model {
         Some(model) => command.env("LINEWRIGHT_MODEL", model),
@@ -46,10 +58,11 @@ fn lw_with_model(
     };
     let output = command
         .args(args)
-        .current_dir(dir.path())
+        .current_dir(cwd)
         .env("PATH", path)
         .env("XDG_RUNTIME_DIR", dir.path())
         .env("LINEWRIGHT_WORK_DIR", dir.path().join("work"))
+        .env_remove("LINEWRIGHT_REPO")
         .env_remove("LINEWRIGHT_UI_ADDRESS")
         .env_remove("LINEWRIGHT_PUBLIC_URL")
         .env_remove("LINEWRIGHT_GOOGLE_CLIENT_ID")
@@ -205,6 +218,39 @@ fn serve_without_a_model_is_an_error_at_startup_saying_where_to_set_it() {
         ),
         "{error}"
     );
+}
+
+/// The sentence a missing setting's error ends with where no config file
+/// was read in the working directory `cwd`.
+fn no_config_file_read_in(cwd: &std::path::Path) -> String {
+    format!(
+        ". No config file was read: there is no `linewright.yaml` in {}.",
+        cwd.canonicalize().unwrap().display()
+    )
+}
+
+#[test_log::test]
+fn serve_without_a_repo_or_a_model_and_no_config_file_says_no_config_file_was_read() {
+    let bin = path_to_start_on();
+    let cwd = tempfile::tempdir().unwrap();
+    let env = [("GH_TOKEN", "linewright-token"), GITHUB_UNREACHABLE];
+    let without_repo = lw_in(cwd.path(), bin.path(), &["serve"], &env, Some(MODEL));
+    let without_model = lw_in(
+        cwd.path(),
+        bin.path(),
+        &["--repo", "owner/name", "serve"],
+        &env,
+        None,
+    );
+
+    for (setting_error, (status, error)) in [
+        ("set `repo` (owner/name)", without_repo),
+        ("`model` in the operator's config file", without_model),
+    ] {
+        assert!(!status.success(), "{error}");
+        let ends = format!("{setting_error}{}\"", no_config_file_read_in(cwd.path()));
+        assert!(error.contains(&ends), "{error}");
+    }
 }
 
 #[test_log::test]

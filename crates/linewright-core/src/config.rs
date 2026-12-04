@@ -30,8 +30,8 @@ use crate::variable_names::{self, VariableNames};
 use crate::webhook::{self, Webhooks};
 use crate::work_settings::{
     Effort, EnvLayers, MAINTENANCE, Maintenance, Model, Partial, PipelineSettings, RepoSettings,
-    RepositorySetting, SCORER, SETUP, ScorerSettings, SessionSetting, Setup, SetupPartial,
-    WorkSettings,
+    RepositorySetting, SCORER, SETUP, ScorerSettings, SessionSetting, SessionWork, Setup,
+    SetupPartial, WorkSettings,
 };
 
 /// Where the web UI is served, where people reach it, and how it signs
@@ -579,7 +579,33 @@ pub struct Config {
     pub result_retries: u32,
     pub require_label: Option<String>,
     pub log_format: LogFormat,
+    /// The operator's config file that was read, or the working directory
+    /// that had none.
+    pub file: ConfigFile,
 }
+
+/// Which config file the operator's settings were read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigFile {
+    /// The file at the path.
+    Read(PathBuf),
+    /// None: `--config` was not given, and the working directory `dir`
+    /// has no `linewright.yaml`.
+    NotRead { dir: PathBuf },
+}
+
+impl ConfigFile {
+    /// The file, read or looked for.
+    fn path(&self) -> PathBuf {
+        match self {
+            ConfigFile::Read(path) => path.clone(),
+            ConfigFile::NotRead { dir } => dir.join(CONFIG_FILE),
+        }
+    }
+}
+
+/// The operator's config file in the working directory, without `--config`.
+const CONFIG_FILE: &str = "linewright.yaml";
 
 impl Settings {
     fn flags(&self) -> BTreeMap<&'static str, &String> {
@@ -974,8 +1000,30 @@ impl Config {
     pub fn required_repo(&self) -> Result<Repo> {
         self.repo
             .as_deref()
-            .context("set `repo` (owner/name)")?
+            .ok_or_else(|| self.missing(anyhow!("set `repo` (owner/name)")))?
             .parse()
+    }
+
+    /// The operator's settings for sessions, which need `model`.
+    pub fn session_work(&self) -> Result<SessionWork> {
+        self.work
+            .clone()
+            .for_sessions()
+            .map_err(|e| self.missing(e))
+    }
+
+    /// The error for a required setting that is missing, `setting_error`
+    /// where a config file was read, and else that followed by a sentence
+    /// saying none was.
+    fn missing(&self, setting_error: impl Into<anyhow::Error>) -> anyhow::Error {
+        let setting_error = setting_error.into();
+        match &self.file {
+            ConfigFile::Read(_) => setting_error,
+            ConfigFile::NotRead { dir } => anyhow!(
+                "{setting_error:#}. No config file was read: there is no `{CONFIG_FILE}` in {}.",
+                dir.display()
+            ),
+        }
     }
 
     /// The work directory of `repo`, whatever `repo` is set to.
@@ -1001,7 +1049,7 @@ impl Config {
         harness: &Variables,
     ) -> Result<Config, ResolveError> {
         let FileSettings {
-            path,
+            file: config_file,
             top: file,
             tables: file_tables,
             scorer,
@@ -1076,7 +1124,7 @@ impl Config {
         let blame_on = |layer: Option<OperatorLayer>, error: anyhow::Error| match layer {
             Some(OperatorLayer::Flag) => ResolveError::CommandLine(error),
             Some(OperatorLayer::File) => {
-                ResolveError::Elsewhere(error.context(path.display().to_string()))
+                ResolveError::Elsewhere(error.context(config_file.path().display().to_string()))
             }
             Some(OperatorLayer::Environment) | None => ResolveError::Elsewhere(error),
         };
@@ -1407,6 +1455,7 @@ impl Config {
             result_retries: number("result-retries", "1")?,
             require_label: get("require-label"),
             log_format,
+            file: config_file,
         })
     }
 }
@@ -1423,7 +1472,7 @@ pub enum ResolveError {
 
 /// The operator's config file.
 struct FileSettings {
-    path: PathBuf,
+    file: ConfigFile,
     /// Each value as the text its flag takes, but for the tables'.
     top: BTreeMap<String, String>,
     /// The tables' values, by setting.
@@ -1438,12 +1487,14 @@ fn read_file(
 ) -> Result<FileSettings, ResolveError> {
     let path = explicit
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| cwd.join("linewright.yaml"));
+        .unwrap_or_else(|| cwd.join(CONFIG_FILE));
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if explicit.is_none() && e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(FileSettings {
-                path,
+                file: ConfigFile::NotRead {
+                    dir: cwd.to_path_buf(),
+                },
                 top: BTreeMap::new(),
                 tables: BTreeMap::new(),
                 scorer: ScorerSettings::default(),
@@ -1515,7 +1566,7 @@ fn settings_in(path: &Path, text: &str, harness: &Variables) -> Result<FileSetti
     let table =
         settings_file::parse(text).with_context(|| format!("parsing {}", path.display()))?;
     let mut settings = FileSettings {
-        path: path.to_path_buf(),
+        file: ConfigFile::Read(path.to_path_buf()),
         top: BTreeMap::new(),
         tables: BTreeMap::new(),
         scorer: ScorerSettings::default(),

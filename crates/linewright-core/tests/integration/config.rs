@@ -132,6 +132,66 @@ fn without_a_model_in_the_operators_layers_sessions_cannot_start_and_the_error_s
     );
 }
 
+/// The config `args` give in a working directory of their own, holding
+/// `linewright.yaml` with `in_cwd` if given, and the directory.
+fn resolve_in_cwd(args: &[&str], in_cwd: Option<&str>) -> (Config, tempfile::TempDir) {
+    let cwd = tempfile::tempdir().unwrap();
+    if let Some(text) = in_cwd {
+        std::fs::write(cwd.path().join("linewright.yaml"), text).unwrap();
+    }
+    let mut argv = vec!["lw"];
+    argv.extend(args);
+    argv.push("status");
+    let cli = Cli::try_parse_from(argv).unwrap();
+    let config = Config::resolve(&cli.settings, cwd.path(), &|_| None, false, &VARIABLES)
+        .map_err(|e| e.to_string())
+        .unwrap();
+    (config, cwd)
+}
+
+const MISSING_MODEL: &str = "`model` is required to start a session: set it with `--model`, \
+                             `LINEWRIGHT_MODEL` or `model` in the operator's config file";
+
+#[test_log::test]
+fn a_missing_required_setting_with_no_config_file_read_says_none_was_read_in_the_working_directory()
+{
+    let (config, cwd) = resolve_in_cwd(&[], None);
+    let none_read = format!(
+        ". No config file was read: there is no `linewright.yaml` in {}.",
+        cwd.path().display()
+    );
+
+    assert_eq!(
+        config.required_repo().unwrap_err().to_string(),
+        format!("set `repo` (owner/name){none_read}")
+    );
+    assert_eq!(
+        config.session_work().unwrap_err().to_string(),
+        format!("{MISSING_MODEL}{none_read}")
+    );
+}
+
+#[test_log::test]
+fn a_missing_required_setting_in_a_config_file_that_was_read_says_nothing_of_the_file() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let named = elsewhere.path().join("operator.yaml");
+    std::fs::write(&named, "effort: high\n").unwrap();
+
+    for (config, _cwd) in [
+        resolve_in_cwd(&[], Some("effort: high\n")),
+        resolve_in_cwd(&["--config", named.to_str().unwrap()], None),
+    ] {
+        assert_eq!(
+            config.required_repo().unwrap_err().to_string(),
+            "set `repo` (owner/name)"
+        );
+        assert_eq!(
+            config.session_work().unwrap_err().to_string(),
+            MISSING_MODEL
+        );
+    }
+}
+
 #[test_log::test]
 fn the_operators_model_is_a_flag_a_variable_or_a_key() {
     let model_of = |args: &[&str], env: &[(&str, &str)], file| {
