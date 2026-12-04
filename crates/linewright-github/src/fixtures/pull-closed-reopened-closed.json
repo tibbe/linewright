@@ -1,0 +1,79 @@
+{
+  "assignees": {
+    "nodes": []
+  },
+  "author": null,
+  "baseRefName": "main",
+  "body": "Replace all emojis with clean Unicode characters to keep output minimal.\r\n\r\nEmojis are replaced with three thin-weight symbols: ✓ for checkmarks, × for crosses, and ♡ for hearts. All other emojis are removed entirely.\r\n\r\nThis touches 105 files across source code, tests, documentation, and CI configuration.",
+  "canBeRebased": false,
+  "closedAt": "2026-07-24T21:13:25Z",
+  "closingIssuesReferences": {
+    "nodes": []
+  },
+  "comments": {
+    "nodes": [
+      {
+        "author": null,
+        "body": "sorry, missclicked",
+        "createdAt": "2026-07-24T20:38:14Z"
+      }
+    ]
+  },
+  "createdAt": "2026-07-24T20:31:19Z",
+  "headRefName": "feature/replace-emojis-with-icons",
+  "headRefOid": "17091e195cad75dddb8fa7901c68cc0661358d03",
+  "isCrossRepository": true,
+  "isDraft": true,
+  "labels": {
+    "nodes": []
+  },
+  "mergeStateStatus": "BLOCKED",
+  "mergeable": "MERGEABLE",
+  "mergedAt": null,
+  "number": 36299,
+  "openChanges": {
+    "nodes": [
+      {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-07-24T20:31:38Z"
+      },
+      {
+        "__typename": "ReopenedEvent",
+        "createdAt": "2026-07-24T20:32:01Z"
+      },
+      {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-07-24T21:13:25Z"
+      }
+    ]
+  },
+  "reviewDecision": null,
+  "reviewRequests": {
+    "nodes": []
+  },
+  "reviewThreads": {
+    "nodes": []
+  },
+  "reviews": {
+    "nodes": []
+  },
+  "state": "CLOSED",
+  "statusCheckRollup": {
+    "contexts": {
+      "nodes": [
+        {
+          "__typename": "CheckRun",
+          "conclusion": "SUCCESS",
+          "isRequired": false,
+          "name": "CLA Assistant",
+          "status": "COMPLETED"
+        }
+      ]
+    }
+  },
+  "timelineItems": {
+    "nodes": []
+  },
+  "title": "chore: remove emojis from codebase",
+  "updatedAt": "2026-07-24T21:13:25Z"
+}

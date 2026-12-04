@@ -3,7 +3,7 @@ use crate::board::{IssueSeen, Work};
 use crate::domain::{
     Assignment, ClosedItem, ClosingPull, Issue, IssueCloseReason, IssueClosing, IssueEvent, Login,
     Mergeability, MergedPull, Number, Pull, PullState, Rebaseability, Snapshot, SubIssue,
-    SubIssueState, label,
+    SubIssueState, UndoneCloses, label,
 };
 use crate::holds::{Drain, Memory};
 use crate::status::{Polls, View};
@@ -248,6 +248,7 @@ pub fn open_pull(number: u64, author: &str, closes: &[u64], assignees: &[&str]) 
         head_ref: format!("{number}-pull"),
         head_sha: "abc123".into(),
         state: PullState::Open { draft: false },
+        undone_closes: UndoneCloses::default(),
         closes: closes.iter().copied().map(Number).collect(),
         pushes: vec![],
         mergeability: Mergeability::Unknown,
@@ -274,6 +275,7 @@ pub fn merged_pull(number: u64, author: &str, closes: &[u64]) -> MergedPull {
         body: String::new(),
         author: Login::new(author),
         merged_at: at("2026-10-01T10:00:00Z"),
+        undone_closes: UndoneCloses::default(),
         updated_at: at("2026-10-01T10:00:00Z"),
         base_ref: "main".into(),
         labels: vec![],

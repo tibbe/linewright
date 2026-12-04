@@ -17,13 +17,16 @@ use linewright_core::store::{
 };
 
 use crate::check::{contracts, equal};
-use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
+use crate::sandbox::{
+    NewCommit, Opened, Sandbox, commit, recent, undoes_the_close_before_its_one_reopening,
+};
 
 contracts![
     an_opened_pull_request_is_a_draft_of_linewrights_into_the_default_branch,
     a_pull_request_marked_ready_is_no_longer_a_draft,
     a_draft_reads_with_whether_it_merges_unknown,
     a_closed_pull_request_reads_back_closed_unmerged,
+    a_pull_request_closed_reopened_and_closed_again_reads_with_its_first_close_undone,
     a_pull_request_lists_the_issues_it_closes,
     a_push_to_a_pull_requests_branch_is_listed_with_who_pushed_it,
     a_pull_request_read_again_lists_its_assignments,
@@ -188,6 +191,39 @@ async fn a_closed_pull_request_reads_back_closed_unmerged(sandbox: Sandbox) -> R
             equal("Linewright's pull request", &read, &None)?;
             match sandbox.store().any_item(pr).await? {
                 Some(AnyItem::Pull(any)) => equal("any item", &any.state, &pull.state),
+                other => bail!("any item is {other:?}"),
+            }
+        })
+        .await
+}
+
+async fn a_pull_request_closed_reopened_and_closed_again_reads_with_its_first_close_undone(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let Opened { pr, .. } = opened(&sandbox, "closed-again").await?;
+
+    sandbox.store().close_pull(pr).await?;
+    sandbox.tick().await;
+    sandbox.reopen_pull(pr).await?;
+    sandbox.tick().await;
+    sandbox.store().close_pull(pr).await?;
+
+    sandbox
+        .eventually(async || {
+            let timeline = read(&sandbox, pr).await?.timeline;
+            let pull = sandbox.store().pull(pr).await?;
+            ensure!(
+                matches!(pull.state, PullState::Closed { .. }),
+                "the state is {:?}",
+                pull.state
+            );
+            undoes_the_close_before_its_one_reopening(&pull.undone_closes, &timeline)?;
+            match sandbox.store().any_item(pr).await? {
+                Some(AnyItem::Pull(any)) => equal(
+                    "any item's undone closes",
+                    &any.undone_closes,
+                    &pull.undone_closes,
+                ),
                 other => bail!("any item is {other:?}"),
             }
         })

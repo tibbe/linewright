@@ -4,11 +4,14 @@
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{MergeMethod, Mergeability, Number, PullState};
 use linewright_core::git;
+use linewright_core::store::changes::ItemRead;
 use linewright_core::store::{AnyItem, PushMode, StatusCategory};
 
 use crate::check::{contracts, equal};
 use crate::issues::has_status_of;
-use crate::sandbox::{NewCommit, Opened, Sandbox, commit, recent};
+use crate::sandbox::{
+    NewCommit, Opened, Sandbox, commit, recent, undoes_the_close_before_its_one_reopening,
+};
 
 contracts![
     a_pull_request_merged_with_a_merge_commit_has_both_tips_as_parents,
@@ -20,6 +23,7 @@ contracts![
     a_merge_is_refused_once_the_head_has_moved,
     a_draft_is_refused_merging,
     a_merged_pull_request_reads_back_merged_with_its_files,
+    a_pull_request_closed_reopened_and_merged_reads_with_its_close_undone,
     a_merged_pull_request_is_read_with_who_a_review_is_requested_of,
     the_diff_of_a_pull_request_holds_its_changes_to_the_paths_asked,
     the_diff_of_a_merged_pull_request_holds_its_changes_to_the_paths_asked,
@@ -515,6 +519,60 @@ async fn a_draft_is_refused_merging(sandbox: Sandbox) -> Result<()> {
     ensure!(merged.is_err(), "merged a draft");
     let pull = sandbox.store().pull(pr).await?;
     equal("the state", &pull.state, &PullState::Open { draft: true })
+}
+
+async fn a_pull_request_closed_reopened_and_merged_reads_with_its_close_undone(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let path = file(&sandbox, "reopened-merged");
+    let Opened { branch, pr } = ready(
+        &sandbox,
+        "reopened-merged",
+        &[NewCommit {
+            message: "Add a file",
+            files: &[(&path, b"reopened\n")],
+        }],
+    )
+    .await?;
+    sandbox.store().close_pull(pr).await?;
+    sandbox.tick().await;
+    sandbox.reopen_pull(pr).await?;
+    let method = sandbox.merge_method().await?;
+
+    merge(&sandbox, pr, &branch.head, method).await?;
+
+    sandbox
+        .eventually(async || {
+            let timeline = match sandbox.store().item(pr).await? {
+                Some(ItemRead::Pull(pull)) => pull.timeline,
+                other => bail!("{pr} is read as {other:?}"),
+            };
+            let merged = sandbox
+                .store()
+                .merged_pull(pr, recent())
+                .await?
+                .with_context(|| format!("{pr} is not read merged"))?;
+            undoes_the_close_before_its_one_reopening(&merged.undone_closes, &timeline)?;
+            ensure!(
+                !merged.undone_closes.spans(merged.merged_at),
+                "its merge is undone"
+            );
+            let pull = sandbox.store().pull(pr).await?;
+            equal(
+                "the pull request's undone closes",
+                &pull.undone_closes,
+                &merged.undone_closes,
+            )?;
+            match sandbox.store().any_item(pr).await? {
+                Some(AnyItem::Merged { pull: any, .. }) => equal(
+                    "any item's undone closes",
+                    &any.undone_closes,
+                    &merged.undone_closes,
+                ),
+                other => bail!("any item is {other:?}"),
+            }
+        })
+        .await
 }
 
 async fn a_merged_pull_request_reads_back_merged_with_its_files(sandbox: Sandbox) -> Result<()> {

@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use linewright_core::clock::{Clock, RunningFrom};
-use linewright_core::domain::{MergeMethod, Number, label};
+use linewright_core::domain::{MergeMethod, Number, PullState, Timestamp, label};
 use linewright_core::git::CommitId;
-use linewright_core::store::changes::ItemRead;
+use linewright_core::store::changes::{Happened, ItemRead};
 use linewright_core::store::local::LocalStore;
 use linewright_core::store::{NewIssue, NewPull, Store};
 use linewright_core::task::{Merge, Task, TaskItemKind, TaskPart, TaskPull, TaskPullState};
@@ -604,4 +604,54 @@ async fn a_task_that_cannot_be_opened_is_refused_in_the_words_of_its_trials_reas
         reason(&no_main).await,
         "its repository lacks the default branch main"
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_pull_request_closed_in_a_task_reads_with_its_close_from_the_seeded_store() {
+    let world = World::new().await;
+    let pr = world
+        .store
+        .open_pull_as(
+            "maintainer",
+            "abandoned",
+            "Abandon gadgets",
+            "",
+            &[("gadgets.txt", "gadgets\n")],
+        )
+        .await;
+    let pr = ok(pr, "opening the pull request");
+    ok(world.store.close_pull_as(pr), "closing it");
+    let PullState::Closed { at: closed_at } = world.store.pull_read(pr).await.state else {
+        panic!("{pr} is not closed");
+    };
+    let dir = world.dir.path().join("task");
+    keep_task_dir(
+        &dir,
+        &world.store,
+        ("1", "design"),
+        world.clock.now(),
+        &[pr],
+        &["main"],
+        "Nothing.\n",
+    )
+    .await;
+    let task = open(&dir).await;
+
+    let store = seeded(world.dir.path(), &task).await;
+
+    let Some(ItemRead::Pull(pull)) = ok(store.item(pr).await, "reading it") else {
+        panic!("{pr} is not read as a pull request");
+    };
+    let closes: Vec<Timestamp> = pull
+        .timeline
+        .iter()
+        .filter_map(|happened| {
+            if let Happened::Closed { at, .. } = happened {
+                Some(*at)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(closes, [closed_at]);
 }

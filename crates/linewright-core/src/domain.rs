@@ -1157,6 +1157,9 @@ pub struct Pull {
     pub head_ref: String,
     pub head_sha: String,
     pub state: PullState,
+    /// None in a snapshot written before Linewright read them.
+    #[serde(default)]
+    pub undone_closes: UndoneCloses,
     pub closes: Vec<Number>,
     /// Oldest first.
     pub pushes: Vec<Push>,
@@ -1357,6 +1360,9 @@ pub struct MergedPull {
     pub body: String,
     pub author: Login,
     pub merged_at: Timestamp,
+    /// As [`Pull::undone_closes`].
+    #[serde(default)]
+    pub undone_closes: UndoneCloses,
     /// When GitHub last updated it; the epoch in a snapshot written before
     /// Linewright read it.
     #[serde(default)]
@@ -3305,6 +3311,17 @@ mod tests {
         );
 
         assert_eq!(spanned(&closes, &["2026-10-01T12:30:00Z"]), [false]);
+    }
+
+    #[test_log::test]
+    fn a_pull_request_in_a_snapshot_written_before_its_closes_were_read_has_none_undone() {
+        let pull = crate::testing::open_pull(42, "factory", &[1], &[]);
+        let mut written = serde_json::to_value(&pull).unwrap();
+        written.as_object_mut().unwrap().remove("undone_closes");
+
+        let read: Pull = serde_json::from_value(written).unwrap();
+
+        assert_eq!(read.undone_closes, UndoneCloses::default());
     }
 
     #[test_log::test]
