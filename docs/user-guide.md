@@ -51,7 +51,9 @@ run that started on an issue, the label goes on the issue.
     run is at and for how long, such as "implement · 12m": where more than one
     works, the run that started last.
   - **Needs a person:** it has the `ready-for-human` label, or its last run
-    failed. The screen's title counts these cards.
+    failed. A failed run that you resumed and that waits to go on says
+    "paused until" what ends the hold, or "queued". The screen's title counts
+    these cards.
   - **In review:** it is an open pull request, an open pull request will close
     it, or one of its runs is waiting.
   - **Ready:** an event waits to start a run on it, because an open issue

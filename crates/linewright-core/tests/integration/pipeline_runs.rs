@@ -1617,6 +1617,32 @@ async fn a_run_resumed_during_a_drain_stays_failed_and_goes_on_after_serve_resta
     );
 }
 
+#[test_log::test(tokio::test)]
+async fn a_run_resumed_during_a_drain_shows_on_the_board_paused_until_the_drain_ends() {
+    let mut world = with_the_pipeline().await;
+    design_times_out_once(&world);
+    let issue = ask_for_work(&world);
+    world.poll().await;
+    world.factory.draining().cancel();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.cycle().await.unwrap();
+
+    world.factory.resume(run(1)).await.unwrap();
+    world.factory.cycle().await.unwrap();
+
+    let recorded = runs_of(&world).await.read().await.unwrap();
+    let view = view_served(world).await;
+    let board = linewright_core::board::board(&view.work, &recorded, view.polls.last);
+    let (column, card) = board.card(issue).unwrap();
+    assert_eq!(column, linewright_core::board::Column::NeedsAPerson);
+    assert_eq!(
+        card.line,
+        Some(linewright_core::board::CardLine::Held(
+            linewright_core::board::Held::Paused(linewright_core::engine::Hold::Drain)
+        ))
+    );
+}
+
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
 async fn a_run_resumed_while_max_runs_work_goes_on_once_one_stops_across_a_restart() {
     let mut world = with_the_pipeline().await;

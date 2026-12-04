@@ -192,13 +192,14 @@ pub fn view() -> View {
 }
 
 /// Linewright's work in a repository whose default branch is `main`, with
-/// nothing read, no event waiting, no hold in force, no required label and
-/// a Done window of 7 days.
+/// nothing read, no event waiting, no hold in force, no resumed run held
+/// back, no required label and a Done window of 7 days.
 pub fn work() -> Work {
     Work {
         items: std::collections::BTreeMap::new(),
         waiting: vec![],
         holds: vec![],
+        held_back: std::collections::BTreeMap::new(),
         linewright: linewright(),
         default_branch: "main".into(),
         require_label: None,

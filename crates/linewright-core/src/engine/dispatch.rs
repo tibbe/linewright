@@ -98,10 +98,23 @@ pub struct Dispatched {
     pub start: Vec<Start>,
     /// The runs of `ready` that go on now, in order.
     pub go_on: Vec<RunId>,
+    /// Each run of `ready` that a person asked to resume and that does not
+    /// go on, in order, with why: a hold or `max-runs`. A run that another
+    /// run holds back is not one of them.
+    pub held_back: Vec<(RunId, HeldBack)>,
     /// Every event that waits now, in the order in which they happened.
     pub wait: Vec<Waits>,
     /// Each schedule's last time, where it changed.
     pub schedules: LastTimes,
+}
+
+/// Why a run that a person asked to resume does not go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldBack {
+    /// The first hold in force, by rank, that keeps a run from going on.
+    Hold(Hold),
+    /// `max-runs` runs work.
+    Queued,
 }
 
 /// A run to start.
@@ -233,9 +246,17 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
                     .flatten()
                     .any(|n| c.holds(n))
         });
-        if hold_going_on.is_some() || working >= input.max_runs || held_by_another {
-            if run.failed && !held_by_another {
+        let held_back = match hold_going_on {
+            Some(hold) => Some(HeldBack::Hold(hold)),
+            None => (working >= input.max_runs).then_some(HeldBack::Queued),
+        };
+        if held_by_another {
+            continue;
+        }
+        if let Some(why) = held_back {
+            if run.failed {
                 counted.push(Counted::of(run, Standing::Queued));
+                out.held_back.push((run.id, why));
             }
             continue;
         }

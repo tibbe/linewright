@@ -16,7 +16,7 @@ use crate::api::{FailedRunAct, Publish, Served};
 use crate::benchmark_runs::plan::Gate;
 use crate::benchmark_runs::runner::{BenchmarkRunsRunner, RepositoryFiles};
 use crate::benchmarks::BenchmarkRuns;
-use crate::board::{self, BoardItems, ItemSeen, Waiting, Work};
+use crate::board::{self, BoardItems, Held, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
@@ -24,8 +24,8 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, HeldRead, Hold, LastTimes, Position, Ready, RunState, Start,
-    WaitRead, Waited,
+    self, After, At, Dispatching, HeldBack, HeldRead, Hold, LastTimes, Position, Ready, RunState,
+    Start, WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -233,6 +233,8 @@ struct Resumed {
     state: RunState,
     begun: run::Begun,
     at: Timestamp,
+    /// Why the last dispatch held it back, `None` before any dispatch.
+    held_back: Option<HeldBack>,
 }
 
 /// What a run in flight goes on from, as the record keeps it.
@@ -790,6 +792,22 @@ impl Factory {
             .collect()
     }
 
+    /// The resumed runs that the last dispatch held back, and what holds
+    /// each back.
+    fn held_back(&self) -> BTreeMap<RunId, Held> {
+        self.pipeline
+            .resumes
+            .iter()
+            .filter_map(|(run, resumed)| {
+                let held = match resumed.held_back? {
+                    HeldBack::Hold(hold) => Held::Paused(hold),
+                    HeldBack::Queued => Held::Queued,
+                };
+                Some((*run, held))
+            })
+            .collect()
+    }
+
     /// The events seen since `serve` started, in the order in which they
     /// happened.
     pub fn events(&self) -> &[Event] {
@@ -970,6 +988,7 @@ impl Factory {
                             .collect(),
                         waiting: self.waiting(),
                         holds: self.holds(),
+                        held_back: self.held_back(),
                         linewright: self.linewright.clone(),
                         default_branch: self.settings.default_branch.clone(),
                         require_label: self.pipeline.require_label.clone(),
@@ -1307,6 +1326,10 @@ impl Pipelines {
         });
         self.schedules.extend(dispatched.schedules);
         self.waiting = dispatched.wait;
+        let held_back: BTreeMap<RunId, HeldBack> = dispatched.held_back.into_iter().collect();
+        for (id, resumed) in &mut self.resumes {
+            resumed.held_back = held_back.get(id).copied();
+        }
         for id in dispatched.go_on {
             match self.resumes.remove(&id) {
                 Some(resumed) => self.resumed_goes_on(resumed, now).await?,
@@ -1732,6 +1755,7 @@ impl Pipelines {
                 state: begun.state.clone(),
                 begun,
                 at: since,
+                held_back: None,
             },
         );
     }

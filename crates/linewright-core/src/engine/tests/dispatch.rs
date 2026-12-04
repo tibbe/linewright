@@ -894,3 +894,54 @@ fn a_failed_run_is_held_by_another_run_that_holds_its_item_or_its_pull_request_n
         "a failed run about to be resumed at a wait holds what it is on"
     );
 }
+
+#[test_log::test]
+fn a_resumed_run_that_does_not_go_on_is_held_back_by_the_hold_or_max_runs() {
+    let mut given = Given::new();
+    let resumed = |n, item| {
+        let mut run = in_flight(n, 2, Some(item), None, false);
+        run.failed = true;
+        run
+    };
+    given.runs = vec![
+        resumed(1, 7),
+        resumed(2, 9),
+        in_flight(3, 2, Some(11), Some(12), true),
+        in_flight(4, 2, Some(13), None, false),
+    ];
+    given.ready = vec![
+        Ready {
+            run: id(1),
+            at: at(11, 0),
+        },
+        Ready {
+            run: id(2),
+            at: at(11, 5),
+        },
+        Ready {
+            run: id(3),
+            at: at(11, 10),
+        },
+    ];
+    given.holds = vec![Hold::Environment, Hold::Drain];
+
+    let held = given.dispatch();
+
+    assert_eq!(held.go_on, []);
+    assert_eq!(
+        held.held_back,
+        [
+            (id(1), HeldBack::Hold(Hold::Drain)),
+            (id(2), HeldBack::Hold(Hold::Drain))
+        ],
+        "run 3 goes on after a wait, and no person resumed it"
+    );
+
+    given.holds = vec![];
+    given.max_runs = 2;
+
+    let queued = given.dispatch();
+
+    assert_eq!(queued.go_on, [id(1)]);
+    assert_eq!(queued.held_back, [(id(2), HeldBack::Queued)]);
+}
