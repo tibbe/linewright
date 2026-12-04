@@ -14,7 +14,9 @@ use linewright_core::domain::{
     ReviewDecision, Timestamp,
 };
 use linewright_core::engine::{Hold, Holder, Why};
-use linewright_core::runs::{AtStart, Output, Recorded, RunId, StageVisit, StartedItem, State};
+use linewright_core::runs::{
+    AfterFailing, AtStart, Output, Recorded, RunId, StageVisit, StartedItem, State,
+};
 use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{at, issue_seen as issue, linewright, work};
 use rstest::rstest;
@@ -72,7 +74,7 @@ fn failed() -> State {
     State::Failed {
         at: at("2026-10-01T11:00:00Z"),
         reason: "it timed out after 30m".into(),
-        discarded: false,
+        then: AfterFailing::Kept,
     }
 }
 
@@ -675,7 +677,7 @@ fn failed_after_the_merge_and_discarded() -> Scene {
         State::Failed {
             at: at("2026-10-01T11:00:00Z"),
             reason: "it timed out after 30m".into(),
-            discarded: true,
+            then: AfterFailing::Discarded,
         },
         after_the_merge(),
     )

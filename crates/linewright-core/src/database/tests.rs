@@ -1975,19 +1975,18 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
     .await
     .unwrap();
 
-    let runs = crate::runs::Runs::new(db);
-    let mut outcomes = Vec::new();
+    let mut outcomes: Vec<String> = Vec::new();
     for run in begun {
-        outcomes.push(runs.get(run).await.unwrap().unwrap().outcome());
+        let row = i64::try_from(run.get()).unwrap();
+        outcomes.push(
+            sqlx::query_scalar("SELECT outcome FROM runs WHERE id = ?")
+                .bind(row)
+                .fetch_one(db.pool())
+                .await
+                .unwrap(),
+        );
     }
-    assert_eq!(
-        outcomes,
-        [
-            crate::runs::Outcome::Cancelled,
-            crate::runs::Outcome::Waiting,
-            crate::runs::Outcome::Waiting
-        ]
-    );
+    assert_eq!(outcomes, ["cancelled", "waiting", "waiting"]);
 }
 
 /// The schema of the release before at most one run could wait on a pull
@@ -2540,4 +2539,55 @@ async fn a_run_that_lacks_what_this_release_keeps_of_it_fails_the_upgrade_and_is
             .unwrap();
         assert_eq!(runs, 2, "a run lacking {lacking}");
     }
+}
+
+/// The schema of the release before a resumed run was kept resuming.
+static BEFORE_RESUMES: &[Migration] = MIGRATIONS.split_at(46).0;
+
+#[test_log::test(tokio::test)]
+async fn a_database_from_before_resumes_were_kept_opens_with_its_failed_runs_kept_or_discarded_as_before()
+ {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_RESUMES, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO run_files (id, hash, files) VALUES (1, 'h1', '{}');")
+        .execute(before.pool())
+        .await
+        .unwrap();
+    let mut failed = Vec::new();
+    for discarded in [false, true] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO runs (started_at, event, entry, item, item_at_start, files, outcome,
+                    discarded, ended_at, reason)
+                VALUES ('2026-11-16T10:00:00.000Z', '{\"event\": \"issue_labeled\"}', 1, 7,
+                    'open', 1, 'failed', ?, '2026-11-16T11:00:00.000Z', 'it timed out')
+                RETURNING id",
+        )
+        .bind(discarded)
+        .fetch_one(before.pool())
+        .await
+        .unwrap();
+        failed.push(RunId::new(u64::try_from(id).unwrap()).unwrap());
+    }
+    drop(before);
+
+    let runs = crate::runs::Runs::new(Database::open(work_dir.path()).await.unwrap());
+
+    let mut then = Vec::new();
+    for run in failed {
+        let state = runs.get(run).await.unwrap().unwrap().state;
+        let crate::runs::State::Failed { then: after, .. } = state else {
+            panic!("run {run} is failed: {state:?}");
+        };
+        then.push(after);
+    }
+    assert_eq!(
+        then,
+        [
+            crate::runs::AfterFailing::Kept,
+            crate::runs::AfterFailing::Discarded
+        ]
+    );
+    assert_eq!(runs.resuming().await.unwrap(), []);
 }

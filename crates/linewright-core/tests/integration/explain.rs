@@ -8,7 +8,7 @@ use linewright_core::domain::{Login, Mergeability, Number, PullState};
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::explain::{Explanation, explain, render};
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{Outcome, Output, Recorded, RunId, StageVisit, State};
+use linewright_core::runs::{AfterFailing, Outcome, Output, Recorded, RunId, StageVisit, State};
 use linewright_core::status::View;
 use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{NOW, at, issue_seen as issue, linewright, view};
@@ -58,7 +58,7 @@ fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) ->
         Outcome::Failed => State::Failed {
             at: ended_at,
             reason: "it failed".to_owned(),
-            discarded: false,
+            then: AfterFailing::Kept,
         },
         Outcome::Done => State::Done { at: ended_at },
         Outcome::Cancelled => State::Cancelled { at: ended_at },
@@ -298,7 +298,7 @@ fn a_failed_run_that_was_discarded_is_no_failed_run_to_resume() {
     discarded.state = State::Failed {
         at: at("2026-10-01T10:01:00Z"),
         reason: "it failed".into(),
-        discarded: true,
+        then: AfterFailing::Discarded,
     };
 
     let explanation = explain(&view(), &[discarded], &read, at(NOW));

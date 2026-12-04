@@ -955,12 +955,9 @@ fn standing(
 /// Whether `run` started after its item, as Linewright last read it, closed,
 /// and failed, and was not discarded.
 fn started_after_its_item_closed_and_failed(known: &Known, run: &Recorded) -> bool {
-    let State::Failed {
-        discarded: false, ..
-    } = run.state
-    else {
+    if !run.state.failed_not_discarded() {
         return false;
-    };
+    }
     run.item_number().is_some_and(|number| {
         known
             .item(number)

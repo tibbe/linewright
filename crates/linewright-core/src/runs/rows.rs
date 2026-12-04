@@ -16,10 +16,10 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    AtStart, Begin, Beside, CameToWait, End, Files, FilesId, InFlight, Journalled, Next, NotFailed,
-    NumberedSession, Outcome, Output, OutputKey, Position, Query, Ran, Recorded, RunId,
-    SessionEntry, SessionNumber, StageSession, StageVisit, Standing, StartedBy, StartedItem, State,
-    Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    AfterFailing, AtStart, Begin, Beside, CameToWait, End, Files, FilesId, InFlight, Journalled,
+    Next, NotFailed, NotResuming, NumberedSession, Outcome, Output, OutputKey, Position, Query,
+    Ran, Recorded, RunId, SessionEntry, SessionNumber, StageSession, StageVisit, Standing,
+    StartedBy, StartedItem, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::{parse_time, time_text};
@@ -748,34 +748,85 @@ pub(super) async fn end(
     tx.commit().await.with_context(recording)
 }
 
-/// Whether run `run` is failed and not discarded, as resuming and
-/// discarding need.
-async fn failed(conn: impl SqliteExecutor<'_>, run: RunId) -> Result<Result<(), NotFailed>> {
-    let row: Option<(String, bool)> =
-        sqlx::query_as("SELECT outcome, discarded FROM runs WHERE id = ?")
+/// Since when the failed run `run`, not discarded, is resuming, `None`
+/// where it is kept, as asking to resume it, resuming it and discarding it
+/// need; or why it is no such run.
+async fn failed(
+    conn: impl SqliteExecutor<'_>,
+    run: RunId,
+) -> Result<Result<Option<Timestamp>, NotFailed>> {
+    let row: Option<(String, bool, Option<String>)> =
+        sqlx::query_as("SELECT outcome, discarded, resuming_since FROM runs WHERE id = ?")
             .bind(run.row()?)
             .fetch_optional(conn)
             .await?;
-    Ok(match row {
-        None => Err(NotFailed::NoSuchRun),
-        Some((_, true)) => Err(NotFailed::Discarded),
-        Some((outcome, false)) if Outcome::parse(&outcome)? != Outcome::Failed => {
-            Err(NotFailed::NotFailed)
-        }
-        Some(_) => Ok(()),
+    let Some((outcome, discarded, since)) = row else {
+        return Ok(Err(NotFailed::NoSuchRun));
+    };
+    if Outcome::parse(&outcome)? != Outcome::Failed {
+        return Ok(Err(NotFailed::NotFailed));
+    }
+    let since = since.as_deref().map(parse_time).transpose()?;
+    Ok(match AfterFailing::of_parts(discarded, since)? {
+        AfterFailing::Discarded => Err(NotFailed::Discarded),
+        AfterFailing::Kept => Ok(None),
+        AfterFailing::Resuming { since } => Ok(Some(since)),
     })
+}
+
+pub(super) async fn ask_resume(
+    pool: &SqlitePool,
+    run: RunId,
+    at: Timestamp,
+) -> Result<Result<Timestamp, NotFailed>> {
+    let asking = || format!("recording that a person resumed the run {run}");
+    let mut tx = pool.begin_with(WRITING).await.with_context(asking)?;
+    let since = match failed(&mut *tx, run).await.with_context(asking)? {
+        Err(not) => return Ok(Err(not)),
+        Ok(Some(since)) => return Ok(Ok(since)),
+        Ok(None) => at,
+    };
+    sqlx::query("UPDATE runs SET resuming_since = ? WHERE id = ?")
+        .bind(time_text(since))
+        .bind(run.row()?)
+        .execute(&mut *tx)
+        .await
+        .with_context(asking)?;
+    tx.commit().await.with_context(asking)?;
+    Ok(Ok(since))
+}
+
+pub(super) async fn keep_failed(pool: &SqlitePool, run: RunId) -> Result<()> {
+    sqlx::query("UPDATE runs SET resuming_since = NULL WHERE id = ?")
+        .bind(run.row()?)
+        .execute(pool)
+        .await
+        .with_context(|| format!("recording that the run {run} is no longer resuming"))?;
+    Ok(())
+}
+
+pub(super) async fn resuming(pool: &SqlitePool) -> Result<Vec<(RunId, Timestamp)>> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, resuming_since FROM runs WHERE resuming_since IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .context("reading the runs that are resuming")?;
+    rows.into_iter()
+        .map(|(id, since)| Ok((RunId::of_row(id)?, parse_time(&since)?)))
+        .collect()
 }
 
 pub(super) async fn resume(
     pool: &SqlitePool,
     run: RunId,
     at: Timestamp,
-) -> Result<Result<Vec<RunId>, NotFailed>> {
+) -> Result<Result<Vec<RunId>, NotResuming>> {
     let resuming = || format!("resuming the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(resuming)?;
-    if let Err(not) = failed(&mut *tx, run).await.with_context(resuming)? {
-        return Ok(Err(not));
-    }
+    let Ok(Some(_)) = failed(&mut *tx, run).await.with_context(resuming)? else {
+        return Ok(Err(NotResuming));
+    };
     let at_a_wait: bool = sqlx::query_scalar(
         "SELECT COALESCE((SELECT wait FROM run_stages
             WHERE run = ? ORDER BY visit DESC LIMIT 1), 0)",
@@ -794,12 +845,15 @@ pub(super) async fn resume(
     } else {
         (Outcome::Working, Vec::new())
     };
-    sqlx::query("UPDATE runs SET reason = NULL, ended_at = NULL, outcome = ? WHERE id = ?")
-        .bind(outcome.name())
-        .bind(run.row()?)
-        .execute(&mut *tx)
-        .await
-        .with_context(resuming)?;
+    sqlx::query(
+        "UPDATE runs SET reason = NULL, ended_at = NULL, resuming_since = NULL, outcome = ?
+            WHERE id = ?",
+    )
+    .bind(outcome.name())
+    .bind(run.row()?)
+    .execute(&mut *tx)
+    .await
+    .with_context(resuming)?;
     tx.commit().await.with_context(resuming)?;
     Ok(Ok(cancelled))
 }
@@ -810,7 +864,7 @@ pub(super) async fn discard(pool: &SqlitePool, run: RunId) -> Result<Result<(), 
     if let Err(not) = failed(&mut *tx, run).await.with_context(discarding)? {
         return Ok(Err(not));
     }
-    sqlx::query("UPDATE runs SET discarded = 1 WHERE id = ?")
+    sqlx::query("UPDATE runs SET discarded = 1, resuming_since = NULL WHERE id = ?")
         .bind(run.row()?)
         .execute(&mut *tx)
         .await
@@ -1014,7 +1068,7 @@ pub(super) async fn stages(pool: &SqlitePool) -> Result<Vec<String>> {
 
 /// A run's row.
 const SELECT_RUNS: &str = "SELECT id, started_at, event, entry, item, item_at_start, pull, branch, files, \
-    outcome, discarded, ended_at, reason FROM runs";
+    outcome, discarded, resuming_since, ended_at, reason FROM runs";
 
 /// Adds to `query` the conditions of `wanted`, after a `WHERE`.
 fn narrow(query: &mut QueryBuilder<Sqlite>, wanted: &Query) -> Result<()> {
@@ -1242,7 +1296,12 @@ async fn recorded(
                 .map(parse_time)
                 .transpose()?,
             row.try_get("reason")?,
-            row.try_get("discarded")?,
+            AfterFailing::of_parts(
+                row.try_get("discarded")?,
+                row.try_get::<Option<&str>, _>("resuming_since")?
+                    .map(parse_time)
+                    .transpose()?,
+            )?,
             working_at,
         )
         .with_context(|| format!("reading the run {id}"))?,

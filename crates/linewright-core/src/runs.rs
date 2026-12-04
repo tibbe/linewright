@@ -236,13 +236,41 @@ pub enum State {
     Failed {
         at: Timestamp,
         reason: String,
-        discarded: bool,
+        then: AfterFailing,
     },
 }
 
+/// What follows a run's failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterFailing {
+    /// It waits for a person to resume or discard it.
+    Kept,
+    /// A person resumed it at `since`, and it goes on once it can.
+    Resuming { since: Timestamp },
+    /// A person discarded it, or its item closed: it never goes on.
+    Discarded,
+}
+
+impl AfterFailing {
+    /// What follows a failure where the record says whether the run was
+    /// discarded, and since when it is resuming, if it is.
+    ///
+    /// # Errors
+    ///
+    /// Where the run is both discarded and resuming.
+    pub fn of_parts(discarded: bool, resuming_since: Option<Timestamp>) -> Result<AfterFailing> {
+        match (discarded, resuming_since) {
+            (false, None) => Ok(AfterFailing::Kept),
+            (false, Some(since)) => Ok(AfterFailing::Resuming { since }),
+            (true, None) => Ok(AfterFailing::Discarded),
+            (true, Some(_)) => anyhow::bail!("a discarded run is not resuming"),
+        }
+    }
+}
+
 impl State {
-    /// The state that a record's outcome, end, reason and whether it was
-    /// discarded make, or why they make none: a working run works in the
+    /// The state that a record's outcome, end, reason and what followed a
+    /// failure make, or why they make none: a working run works in the
     /// session `working`, from 1, if any, and a run of any other outcome in
     /// none.
     ///
@@ -254,21 +282,21 @@ impl State {
         outcome: Outcome,
         ended_at: Option<Timestamp>,
         reason: Option<String>,
-        discarded: bool,
+        then: AfterFailing,
         working: Option<usize>,
     ) -> Result<State> {
-        let state = match (outcome, ended_at, reason, discarded) {
-            (Outcome::Working, None, None, false) => State::Working { session: working },
-            (Outcome::Waiting, None, None, false) => State::Waiting,
-            (Outcome::Done, Some(at), None, false) => State::Done { at },
-            (Outcome::Cancelled, Some(at), None, false) => State::Cancelled { at },
-            (Outcome::Failed, Some(at), Some(reason), discarded) => State::Failed {
-                at,
-                reason,
-                discarded,
-            },
+        let state = match (outcome, ended_at, reason, then) {
+            (Outcome::Working, None, None, AfterFailing::Kept) => {
+                State::Working { session: working }
+            }
+            (Outcome::Waiting, None, None, AfterFailing::Kept) => State::Waiting,
+            (Outcome::Done, Some(at), None, AfterFailing::Kept) => State::Done { at },
+            (Outcome::Cancelled, Some(at), None, AfterFailing::Kept) => State::Cancelled { at },
+            (Outcome::Failed, Some(at), Some(reason), then) => State::Failed { at, reason, then },
             (outcome, ..) => {
-                anyhow::bail!("a {outcome} run's end, reason and discarding do not go together")
+                anyhow::bail!(
+                    "a {outcome} run's end, reason and what followed a failure do not go together"
+                )
             }
         };
         Ok(state)
@@ -309,12 +337,23 @@ impl State {
         }
     }
 
+    /// Whether the run failed and was not discarded, kept or resuming.
+    pub fn failed_not_discarded(&self) -> bool {
+        matches!(
+            self,
+            State::Failed {
+                then: AfterFailing::Kept | AfterFailing::Resuming { .. },
+                ..
+            }
+        )
+    }
+
     /// Whether the failed run was discarded.
     pub fn discarded(&self) -> bool {
         matches!(
             self,
             State::Failed {
-                discarded: true,
+                then: AfterFailing::Discarded,
                 ..
             }
         )
@@ -739,6 +778,11 @@ pub enum NotFailed {
     #[error("the run was discarded")]
     Discarded,
 }
+
+/// Why a run does not go on: it is not a failed run that a person resumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the run is not resuming")]
+pub struct NotResuming;
 
 /// How a trial's run ended, as benchmark runs keep it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1220,15 +1264,43 @@ impl Runs {
         rows::end(self.db.pool(), run, Outcome::Cancelled, None, at).await
     }
 
-    /// Records that the failed run `run` goes on at `at`, working, or
+    /// Records that a person asked at `at` to resume the failed run `run`:
+    /// it is resuming from then until it goes on or is discarded. Where it
+    /// is resuming already, it stays as it is. Gives the time since which
+    /// it is resuming.
+    pub async fn ask_resume(
+        &self,
+        run: RunId,
+        at: Timestamp,
+    ) -> Result<Result<Timestamp, NotFailed>> {
+        rows::ask_resume(self.db.pool(), run, at).await
+    }
+
+    /// Records that the resuming run `run` is kept failed, no longer
+    /// resuming, as it cannot be taken up to go on.
+    pub async fn keep_failed(&self, run: RunId) -> Result<()> {
+        rows::keep_failed(self.db.pool(), run).await
+    }
+
+    /// The failed runs that are resuming, by ID, each with when a person
+    /// asked to resume it.
+    pub async fn resuming(&self) -> Result<Vec<(RunId, Timestamp)>> {
+        rows::resuming(self.db.pool()).await
+    }
+
+    /// Records that the resuming run `run` goes on at `at`, working, or
     /// waiting where it failed at a wait. A run that goes on at a wait comes
     /// to it as [`Runs::come_to_wait`] says, and the runs that this cancels
     /// are given.
-    pub async fn resume(&self, run: RunId, at: Timestamp) -> Result<Result<Vec<RunId>, NotFailed>> {
+    pub async fn resume(
+        &self,
+        run: RunId,
+        at: Timestamp,
+    ) -> Result<Result<Vec<RunId>, NotResuming>> {
         rows::resume(self.db.pool(), run, at).await
     }
 
-    /// Records that the failed run `run` was discarded.
+    /// Records that the failed run `run`, kept or resuming, was discarded.
     pub async fn discard(&self, run: RunId) -> Result<Result<(), NotFailed>> {
         rows::discard(self.db.pool(), run).await
     }
@@ -1445,15 +1517,10 @@ impl Recorded {
     /// not discarded, and no run in flight holds what it held.
     pub fn resumable(&self, all: &[Recorded]) -> bool {
         let held = self.held();
-        matches!(
-            self.state,
-            State::Failed {
-                discarded: false,
-                ..
-            }
-        ) && !all
-            .iter()
-            .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.on(n)))
+        self.state.failed_not_discarded()
+            && !all
+                .iter()
+                .any(|other| other.outcome().in_flight() && held.iter().any(|&n| other.on(n)))
     }
 
     /// Whether it went through `stage`.
@@ -2488,7 +2555,7 @@ mod tests {
             State::Failed {
                 at: at("2026-10-14T18:01:00Z"),
                 reason: "the checks did not finish within 6h: no check has appeared".to_owned(),
-                discarded: false,
+                then: AfterFailing::Kept,
             }
         );
         assert_eq!(
@@ -2503,13 +2570,24 @@ mod tests {
 
         assert_eq!(
             runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
+            Err(NotResuming),
+            "a run goes on only once a person asked to resume it"
+        );
+        assert_eq!(
+            runs.ask_resume(run, at("2026-10-14T19:00:00Z"))
+                .await
+                .unwrap(),
+            Ok(at("2026-10-14T19:00:00Z"))
+        );
+        assert_eq!(
+            runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
             Ok(vec![])
         );
         let resumed = runs.get(run).await.unwrap().unwrap();
         assert_eq!(resumed.state, State::Waiting);
         assert_eq!(
             runs.resume(run, at("2026-10-14T19:00:00Z")).await.unwrap(),
-            Err(NotFailed::NotFailed)
+            Err(NotResuming)
         );
 
         runs.fail(run, &"again", at("2026-10-15T12:00:00Z"))
@@ -2524,7 +2602,7 @@ mod tests {
             State::Failed {
                 at: at("2026-10-15T12:00:00Z"),
                 reason: "again".to_owned(),
-                discarded: true,
+                then: AfterFailing::Discarded,
             }
         );
         assert_eq!(
@@ -2532,10 +2610,94 @@ mod tests {
                 .resume(run, at("2026-10-15T13:00:00Z"))
                 .await
                 .unwrap(),
-            Err(NotFailed::Discarded)
+            Err(NotResuming)
         );
         assert_eq!(
             reopened.discard(run).await.unwrap(),
+            Err(NotFailed::Discarded)
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_failed_run_asked_to_resume_stays_resuming_since_it_was_first_asked_until_it_is_kept_or_discarded()
+     {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
+        let kept = begun(&runs, Some(8), "2026-10-14T12:00:00Z").await;
+        for failing in [run, kept] {
+            runs.fail(failing, &"it timed out", at("2026-10-14T13:00:00Z"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            runs.ask_resume(RunId(99), at("2026-10-14T14:00:00Z"))
+                .await
+                .unwrap(),
+            Err(NotFailed::NoSuchRun)
+        );
+
+        for asked in ["2026-10-14T14:00:00Z", "2026-10-14T15:00:00Z"] {
+            assert_eq!(
+                runs.ask_resume(run, at(asked)).await.unwrap(),
+                Ok(at("2026-10-14T14:00:00Z"))
+            );
+        }
+
+        drop(runs);
+        let reopened = runs_in(work_dir.path()).await;
+        let resuming = State::Failed {
+            at: at("2026-10-14T13:00:00Z"),
+            reason: "it timed out".to_owned(),
+            then: AfterFailing::Resuming {
+                since: at("2026-10-14T14:00:00Z"),
+            },
+        };
+        assert_eq!(
+            reopened.get(run).await.unwrap().unwrap().state,
+            resuming,
+            "resuming it again changes nothing"
+        );
+        assert_eq!(
+            reopened.resuming().await.unwrap(),
+            [(run, at("2026-10-14T14:00:00Z"))]
+        );
+
+        reopened.keep_failed(run).await.unwrap();
+
+        assert_eq!(
+            reopened.get(run).await.unwrap().unwrap().state,
+            State::Failed {
+                at: at("2026-10-14T13:00:00Z"),
+                reason: "it timed out".to_owned(),
+                then: AfterFailing::Kept,
+            },
+            "a run kept failed can be resumed again"
+        );
+        assert_eq!(
+            reopened
+                .ask_resume(run, at("2026-10-14T15:30:00Z"))
+                .await
+                .unwrap(),
+            Ok(at("2026-10-14T15:30:00Z"))
+        );
+
+        assert_eq!(reopened.discard(run).await.unwrap(), Ok(()));
+
+        assert_eq!(
+            reopened.get(run).await.unwrap().unwrap().state,
+            State::Failed {
+                at: at("2026-10-14T13:00:00Z"),
+                reason: "it timed out".to_owned(),
+                then: AfterFailing::Discarded,
+            }
+        );
+        assert_eq!(reopened.resuming().await.unwrap(), []);
+        assert_eq!(
+            reopened
+                .ask_resume(run, at("2026-10-14T16:00:00Z"))
+                .await
+                .unwrap(),
             Err(NotFailed::Discarded)
         );
     }
@@ -2618,6 +2780,10 @@ mod tests {
         .await
         .unwrap();
         let state = async |run| runs.get(run).await.unwrap().unwrap().state;
+        runs.ask_resume(failed, at("2026-10-14T20:00:00Z"))
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             runs.resume(failed, at("2026-10-14T20:00:00Z"))
