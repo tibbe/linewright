@@ -10,8 +10,8 @@ use linewright_core::board::{
     LaneHead, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
 };
 use linewright_core::domain::{
-    Check, CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, Requirement,
-    ReviewDecision, Timestamp, UndoneCloses,
+    Check, CheckState, IssueCloseReason, Login, Mergeability, Number, OpenChange, PullState,
+    Requirement, ReviewDecision, Timestamp, UndoneCloses,
 };
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::runs::{
@@ -156,6 +156,15 @@ impl Scene {
             card_line(card).map(|line| line.to_string()),
             card.status(),
         ))
+    }
+
+    /// The number of each lane's head, in the board's order.
+    fn lane_heads(&self) -> Vec<u64> {
+        self.board()
+            .lanes
+            .iter()
+            .map(|lane| lane.head.number().0)
+            .collect()
     }
 
     fn facts(&self, n: u64) -> ItemFacts {
@@ -1054,6 +1063,263 @@ fn a_card_with_a_waiting_and_a_working_run_shows_the_stage_of_the_working_one() 
             Some(CardStatus::InFlight)
         ))
     );
+}
+
+/// Issue #43, which the merge of pull request #50 at [`MERGED_AT`] closed,
+/// #50 with `undone_closes`, and `runs`.
+fn closed_in_50(undone_closes: UndoneCloses, runs: Vec<Recorded>) -> Scene {
+    let merged = PullState::Merged { at: at(MERGED_AT) };
+    let issue_43 = IssueSeen {
+        closed_by: vec![board::ClosingSeen {
+            number: Number(50),
+            author: linewright(),
+            state: merged,
+        }],
+        closed: Some(IssueClosed {
+            at: Some(at(MERGED_AT)),
+            merged_in: Some(Number(50)),
+            reason: Some(IssueCloseReason::Completed),
+        }),
+        ..issue(43)
+    };
+    Scene::of(
+        vec![
+            ItemSeen::Issue(issue_43),
+            ItemSeen::Pull(PullSeen {
+                state: merged,
+                undone_closes,
+                ..pull(50, &[43])
+            }),
+        ],
+        runs,
+        vec![],
+    )
+}
+
+/// Run `id` on #`item`, started at `started`, standing as `state`, at
+/// `stage` since it started.
+fn run_at_stage(id: u64, item: u64, started: &str, stage: &str, state: State) -> Recorded {
+    Recorded {
+        started_at: at(started),
+        stages: vec![visit(stage, started, None, vec![])],
+        ..run(id, item, state)
+    }
+}
+
+/// A run that started on #50 after #50 merged is a run of #50 alone. #43 stays in Done, and #50 has a card and a lane of its own.
+#[test_log::test]
+fn a_run_that_started_on_a_merged_pull_request_is_its_alone() {
+    let scene = closed_in_50(
+        UndoneCloses::default(),
+        vec![
+            Recorded {
+                pull: Some(Number(50)),
+                ..run(1, 43, done())
+            },
+            run_at_stage(
+                2,
+                50,
+                "2026-10-01T11:50:00Z",
+                "design",
+                State::Working { session: None },
+            ),
+        ],
+    );
+
+    assert_eq!(
+        scene.card(43).map(|(column, ..)| column),
+        Some(Column::Done)
+    );
+    assert_eq!(
+        scene.card(50),
+        Some((
+            Column::Working,
+            Some("design · 10m".into()),
+            Some(CardStatus::InFlight)
+        ))
+    );
+    assert_eq!(scene.lane_heads(), [50, 43]);
+    let status = scene.facts(43).status;
+    assert!(
+        matches!(
+            status,
+            StatusFact::Card {
+                column: Column::Done,
+                ..
+            }
+        ),
+        "{status:?}"
+    );
+}
+
+/// A run that started on #50 while #50 was open, and still works after #50
+/// merged, keeps #43 in Working: work on a closed item.
+#[test_log::test]
+fn a_run_that_started_on_a_pull_request_while_it_was_open_is_its_issues_too() {
+    let scene = closed_in_50(
+        UndoneCloses::default(),
+        vec![
+            Recorded {
+                pull: Some(Number(50)),
+                ..run(2, 43, done())
+            },
+            run_at_stage(
+                1,
+                50,
+                "2026-10-01T11:30:00Z",
+                "rework",
+                State::Working { session: None },
+            ),
+        ],
+    );
+
+    assert_eq!(
+        scene.card(43),
+        Some((
+            Column::Working,
+            Some("rework · 30m".into()),
+            Some(CardStatus::InFlight)
+        ))
+    );
+    assert!(scene.board().card(Number(50)).is_none());
+}
+
+/// #50 closed at 10:00, reopened at 10:30 and merged: a run that started
+/// while it was closed gives it a card of its own, and one that started
+/// after the reopening counts for #43 too.
+#[test_log::test]
+fn a_run_that_started_while_a_pull_request_was_closed_once_gives_it_a_card_of_its_own() {
+    let undone = UndoneCloses::of(
+        [
+            OpenChange::Closed {
+                at: at("2026-10-01T10:00:00Z"),
+            },
+            OpenChange::Reopened {
+                at: at("2026-10-01T10:30:00Z"),
+            },
+        ],
+        PullState::Merged { at: at(MERGED_AT) },
+    );
+    let while_closed = run_at_stage(1, 50, "2026-10-01T10:10:00Z", "triage", done());
+    let after_reopening =
+        |state: State| run_at_stage(2, 50, "2026-10-01T10:40:00Z", "rework", state);
+
+    let implemented = Recorded {
+        pull: Some(Number(50)),
+        ..run(3, 43, done())
+    };
+
+    let working = closed_in_50(
+        undone.clone(),
+        vec![
+            implemented.clone(),
+            while_closed.clone(),
+            after_reopening(State::Working { session: None }),
+        ],
+    );
+    assert_eq!(
+        working.card(43).map(|(column, ..)| column),
+        Some(Column::Working)
+    );
+    assert_eq!(
+        working.card(50).map(|(column, ..)| column),
+        Some(Column::Working)
+    );
+
+    let ended = closed_in_50(
+        undone,
+        vec![implemented, while_closed, after_reopening(done())],
+    );
+    assert_eq!(
+        ended.card(43).map(|(column, ..)| column),
+        Some(Column::Done)
+    );
+    assert_eq!(
+        ended.card(50).map(|(column, ..)| column),
+        Some(Column::Done)
+    );
+}
+
+/// Where more than one of an item's runs is working, the line in Working is
+/// for the one that started last.
+#[test_log::test]
+fn with_two_working_runs_the_line_is_for_the_one_that_started_last() {
+    let scene = Scene::of(
+        vec![
+            ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
+            ItemSeen::Pull(pull(42, &[1])),
+        ],
+        vec![
+            run_at_stage(
+                1,
+                42,
+                "2026-10-01T09:00:00Z",
+                "rework",
+                State::Working { session: None },
+            ),
+            run_at_stage(
+                2,
+                1,
+                "2026-10-01T11:00:00Z",
+                "implement",
+                State::Working { session: None },
+            ),
+        ],
+        vec![],
+    );
+
+    assert_eq!(
+        scene.card(1),
+        Some((
+            Column::Working,
+            Some("implement · 1h".into()),
+            Some(CardStatus::InFlight)
+        ))
+    );
+}
+
+/// A run on a pull request that started after it closed is no change to the
+/// lane of the issue that it closes: #43's lane keeps its place behind #2's.
+#[test_log::test]
+fn a_lane_does_not_move_for_a_run_that_is_not_of_its_cards_items() {
+    let closed_at = PullState::Closed {
+        at: at("2026-10-01T11:00:00Z"),
+    };
+    let issue_43 = IssueSeen {
+        closed_by: vec![board::ClosingSeen {
+            number: Number(50),
+            author: linewright(),
+            state: closed_at,
+        }],
+        ..issue(43)
+    };
+    let issue_2 = IssueSeen {
+        updated_at: at("2026-10-01T11:50:00Z"),
+        ..issue(2)
+    };
+    let scene = Scene::of(
+        vec![
+            ItemSeen::Issue(issue_43),
+            ItemSeen::Issue(issue_2),
+            ItemSeen::Pull(PullSeen {
+                state: closed_at,
+                ..pull(50, &[43])
+            }),
+        ],
+        vec![
+            run(1, 43, failed()),
+            run_at_stage(
+                2,
+                50,
+                "2026-10-01T11:30:00Z",
+                "design",
+                State::Working { session: None },
+            ),
+        ],
+        vec![waits(2, Why::Queued)],
+    );
+
+    assert_eq!(scene.lane_heads(), [50, 2, 43]);
 }
 
 /// #1, "Invoices", whose run is working, with sub-issues #2, whose run
