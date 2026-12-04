@@ -116,7 +116,12 @@ Linewright warns at startup when it finds one.
 - **Upgrade:** back up the work directory, run `lw drain`, and start the new
   release once the earlier `serve` has exited. Each release updates the database
   to its own schema when it first opens it, but not while another `lw` has it
-  open.
+  open. It removes each record that it can't make whole in its own form, with
+  that record's files, and logs, as it starts, how many of each kind it removed
+  and the item of each removed run that waited or had failed. From 0.27, that
+  is every run, benchmark, task, benchmark run and trial, and the bookkeeping of
+  the fixed stages and automations; people, their access and the environment
+  are kept.
 - **Go back:** restore the backup. An earlier release refuses the updated
   database, and runs since the upgrade are lost.
 

@@ -22,6 +22,7 @@ pub mod made;
 mod moves;
 mod numbered_runs;
 pub(crate) mod removal;
+mod removed_records;
 
 /// The database's file, in the work directory.
 const DATABASE_FILE: &str = "linewright.db";
@@ -60,29 +61,13 @@ pub(crate) enum Migration {
     /// A change of the rows, run on the schema as the change has made it so
     /// far.
     Rows(fn(&mut sqlx::SqliteConnection) -> BoxFuture<'_, anyhow::Result<()>>),
-    /// A change of the files of the work directory, given the work directory
-    /// and the rows of two text columns that `query` gives, run on the schema
-    /// as the change has made it so far. As [`Migration::WorkDir`], it must
-    /// be idempotent.
-    WorkDirRows {
-        query: &'static str,
-        change: WorkDirChange,
-    },
     /// A removal of records, run on the schema as the change has made it so
     /// far, which gives what it removed. Its paths are removed, and what it
     /// removed is logged, only once the change is committed, so no later
     /// change of the work directory in the list may move what is at them or
     /// put anything there.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no migration of the list removes records yet")
-    )]
     Removes(fn(&mut sqlx::SqliteConnection) -> BoxFuture<'_, anyhow::Result<removal::Removal>>),
 }
-
-/// A change of the files of the work directory, given the work directory and
-/// rows of two text columns.
-pub(crate) type WorkDirChange = fn(&Path, &[(String, String)]) -> anyhow::Result<()>;
 
 /// Every change of the schema, in order: the schema's version is how many of
 /// them a database has had. The schema a released migration makes never
@@ -113,7 +98,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(USED_REFRESH_TOKENS),
     Migration::Sql(ENDED_BROWSER_SESSIONS),
     Migration::Sql(ALLOWED_REQUESTS),
-    Migration::Sql(FIXED_STAGES_REMOVED),
+    removed_records::OF_0_27,
     numbered_runs::TABLES,
     numbered_runs::IDS_BEFORE,
     numbered_runs::DROP_IDS_BEFORE,
@@ -131,6 +116,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(BOARD_ITEMS),
     Migration::Sql(ONE_WAITING_RUN_PER_PULL),
     Migration::Sql(WAIT_COMMITS),
+    removed_records::OF_UNRELEASED_BUILDS,
 ];
 
 /// At most one run waits on a pull request: of those that an earlier
@@ -1148,18 +1134,6 @@ async fn migrate_on(
                 .await
                 .context("planning the removal of the work directory's files")
                 .with_context(changing)?;
-            }
-            Migration::WorkDirRows { query, change } => {
-                foreign_keys_met(&mut tx).await.with_context(changing)?;
-                let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(*query))
-                    .fetch_all(&mut *tx)
-                    .await
-                    .with_context(changing)?;
-                let change = *change;
-                on_work_dir(work_dir, lock, move |work_dir| change(work_dir, &rows))
-                    .await
-                    .context("changing the work directory")
-                    .with_context(changing)?;
             }
         }
     }

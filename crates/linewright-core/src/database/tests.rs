@@ -21,7 +21,6 @@ use crate::host::PublicUrl;
 use crate::name::Name;
 use crate::results::Verdict;
 use crate::runs::{OutcomeName, RunId};
-use serde_json::json;
 use tokio::process::{Child, Command};
 
 /// The bytes of a database file's header that give its write and read
@@ -337,7 +336,9 @@ async fn a_database_from_before_ends_and_order_were_kept_opens_with_ends_unknown
     .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     let benchmark = crate::benchmarks::Benchmarks::new(db.clone())
         .show("1".parse().unwrap())
@@ -515,7 +516,9 @@ async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_
     drop(before);
     write_files_of_0_24_0(work_dir.path());
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
     let listed: Vec<(String, usize)> = benchmarks
@@ -658,7 +661,7 @@ async fn a_move_of_the_work_directory_that_fails_leaves_the_schema_as_it_was_and
     let in_the_way = work_dir.path().join("experiments/1/.kept/tasks");
     std::fs::write(&in_the_way, "").unwrap();
 
-    let failed = Database::open(work_dir.path()).await;
+    let failed = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave).await;
 
     let Err(OpenError::Failed(e)) = failed else {
         panic!("{:?}", failed.map(|_| ()));
@@ -678,7 +681,9 @@ async fn a_move_of_the_work_directory_that_fails_leaves_the_schema_as_it_was_and
     assert_eq!(suites, ["board"]);
     drop(unchanged);
     std::fs::remove_file(work_dir.path().join("benchmark-runs/1/.kept/tasks")).unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
     let benchmarks: Vec<String> = crate::benchmarks::Benchmarks::new(db)
         .list()
         .await
@@ -810,7 +815,9 @@ async fn a_work_directory_from_before_ids_opens_with_each_benchmark_task_copy_an
     before_ids(work_dir.path(), ROWS_BEFORE_IDS).await;
     write_own_paths(work_dir.path(), &FILES_BEFORE_IDS);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     assert_eq!(files_with_text(work_dir.path()), files_by_ids());
     let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
@@ -908,7 +915,9 @@ async fn a_task_named_as_another_tasks_id_moves_to_its_own_id() {
         ],
     );
 
-    let _db = Database::open(work_dir.path()).await.unwrap();
+    let _db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     assert_eq!(
         files_with_text(work_dir.path()),
@@ -932,7 +941,7 @@ async fn a_move_to_ids_that_fails_part_way_leaves_the_schema_as_it_was_and_the_n
     let in_the_way = work_dir.path().join("benchmark-runs/1/2");
     std::fs::write(&in_the_way, "").unwrap();
 
-    let failed = Database::open(work_dir.path()).await;
+    let failed = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave).await;
 
     let Err(OpenError::Failed(e)) = failed else {
         panic!("{:?}", failed.map(|_| ()));
@@ -948,7 +957,9 @@ async fn a_move_to_ids_that_fails_part_way_leaves_the_schema_as_it_was_and_the_n
     assert_eq!(benchmarks, ["board", "rows"]);
     drop(unchanged);
     std::fs::remove_file(&in_the_way).unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
     assert_eq!(files_with_text(work_dir.path()), files_by_ids());
     let record = crate::benchmarks::BenchmarkRuns::new(db)
         .show("1".parse().unwrap())
@@ -1063,7 +1074,9 @@ async fn a_task_gets_no_id_that_names_a_directory_of_no_task() {
         ],
     );
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     assert_eq!(
         files_with_text(work_dir.path()),
@@ -1140,7 +1153,9 @@ async fn a_database_from_before_automations_were_named_by_their_paths_opens_with
     .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     let mut ids: Vec<String> = crate::runs::Runs::new(db)
         .read()
@@ -1175,7 +1190,9 @@ async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessio
     .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     let runs = crate::runs::Runs::new(db.clone()).read().await.unwrap();
     let read: Vec<(String, Option<Number>, usize)> = runs
@@ -1227,7 +1244,9 @@ async fn a_database_from_before_names_were_clean_opens_with_each_name_clean_or_n
     .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
+        .await
+        .unwrap();
 
     let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
     let mut listed: Vec<(String, String)> = benchmarks
@@ -1488,51 +1507,233 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
     assert!(requests.allow("handle", now).await.unwrap().is_some());
 }
 
-/// The schema before the migration that drops the automations' records,
-/// the pull records and the pushed branches.
-static BEFORE_FIXED_STAGES_REMOVED: &[Migration] = MIGRATIONS.split_at(25).0;
+/// The migrations of this release, but with [`FIXED_STAGES_REMOVED`] in
+/// place of the removal of the records of 0.27, and no removal of those of
+/// the builds after it, so that they keep the records that they meet. The
+/// tests of the earlier changes open with these, to check what each change
+/// makes of the records that it meets, as the upgrade fails where one fails
+/// on them.
+static KEEPING_RECORDS: std::sync::LazyLock<Vec<Migration>> = std::sync::LazyLock::new(|| {
+    let mut migrations = MIGRATIONS.to_vec();
+    migrations[SCHEMA_OF_0_27.len()] = Migration::Sql(FIXED_STAGES_REMOVED);
+    migrations.pop();
+    migrations
+});
 
-#[test_log::test(tokio::test)]
-async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and_drops_their_bookkeeping()
- {
+/// The schema of 0.27.
+static SCHEMA_OF_0_27: &[Migration] = MIGRATIONS.split_at(25).0;
+
+/// A run of each ending 0.27 had, with sessions, and its benchmarks, tasks,
+/// benchmark runs and trials, and rows in each table of its bookkeeping;
+/// beside a person with a token and the environment, which are kept.
+const ROWS_OF_0_27: &str = "
+    INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
+        VALUES (1, 'automation', 'weekly.md', 3, 'hand', '2026-11-16T09:00:00Z',
+            '2026-11-16T09:10:00Z', 'done');
+    INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+        VALUES (2, 'item', 7, 'triage', 1, '2026-11-16T10:00:00Z',
+            '2026-11-16T10:10:00Z', 'handed-back');
+    INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+        VALUES (3, 'item', 9, 'rework', 2, '2026-11-16T11:00:00Z',
+            '2026-11-16T11:05:00Z', 'failed');
+    INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+        VALUES (4, 'item', 8, 'design', 1, '2026-11-16T12:00:00Z',
+            '2026-11-16T12:01:00Z', 'cancelled');
+    INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+        VALUES (5, 'item', 10, 'implement', 1, '2026-11-16T13:00:00Z',
+            '2026-11-16T13:01:00Z', 'usage-limit');
+    INSERT INTO runs (id, kind, item, stage, n, started_at)
+        VALUES (6, 'item', 11, 'design', 1, '2026-11-16T14:00:00Z');
+    INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
+        VALUES (7, 'automation', 'weekly.md', 4, 'schedule', '2026-11-16T15:00:00Z',
+            '2026-11-16T15:10:00Z', 'failed');
+    INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
+        VALUES (8, 'item', 12, 'implement', 1, '2026-11-16T16:00:00Z',
+            '2026-11-16T16:30:00Z', 'done');
+    INSERT INTO sessions (run, seq, dir) VALUES (2, 0, 'sessions/issue-7/1');
+    INSERT INTO sessions (run, seq, dir) VALUES (3, 0, 'sessions/issue-9/rework');
+    INSERT INTO sessions (run, seq, dir) VALUES (8, 0, 'sessions/issue-12/1');
+    INSERT INTO sessions (run, seq, dir) VALUES (8, 1, 'sessions/issue-12/2');
+    INSERT INTO run_inputs (run, input) VALUES (2, '{}');
+    INSERT INTO benchmarks (id, name, stage) VALUES (1, 'implements', 'implement');
+    INSERT INTO benchmarks (id, name, stage) VALUES (2, 'designs', 'design');
+    INSERT INTO tasks (id, name, benchmark, run, seq) VALUES (1, 'gadgets', 1, '12/implement-1', 1);
+    INSERT INTO tasks (id, name, benchmark, run, seq) VALUES (2, 'widgets', 1, '7/triage-1', 2);
+    INSERT INTO removed_tasks (id, benchmark, name) VALUES (3, 1, 'sprockets');
+    UPDATE ids SET last = 2 WHERE of = 'benchmarks';
+    UPDATE ids SET last = 3 WHERE of = 'tasks';
+    INSERT INTO benchmark_runs (id, benchmark, launched_at, repetitions, state, ended_at)
+        VALUES (1, 1, '2026-11-17T09:00:00Z', 1, 'ended', '2026-11-17T10:00:00Z');
+    INSERT INTO benchmark_run_tasks (benchmark_run, seq, task) VALUES (1, 0, 1), (1, 1, 3);
+    INSERT INTO benchmark_run_configurations (benchmark_run, seq, name) VALUES (1, 0, 'as-is');
+    INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state, outcome,
+            money, seconds)
+        VALUES (1, 1, 0, 0, 'ran', 'handed-back', 0.5, 60),
+            (1, 1, 1, 0, 'ran', 'done', 0.25, 30);
+    INSERT INTO kept (record) VALUES ('pull-records');
+    INSERT INTO pull_records (pr, commented_at) VALUES (12, NULL), (13, '2026-11-16T06:00:00Z');
+    INSERT INTO failed_merges (pr, seq, reason, at)
+        VALUES (12, 0, 'conflicts', '2026-11-16T06:00:00Z');
+    INSERT INTO automation_schedules (name, last_scheduled_run)
+        VALUES ('weekly.md', '2026-11-16T06:00:00Z');
+    INSERT INTO pushed_branches (name, recorded_at) VALUES ('7-gadgets', '2026-11-16T06:00:00Z');
+    INSERT INTO adopted (record) VALUES ('pushed-branches');
+    INSERT INTO workflow_attempts (run, attempt, workflow, run_created_at, completed_at,
+            conclusion, branch, commit_sha, link)
+        VALUES (40, 1, 'CI', '2026-11-16T06:00:00Z', '2026-11-16T06:10:00Z', 'success', 'main',
+            'abc123', 'https://github.com/o/r/actions/runs/40');
+    INSERT INTO automation_workflow_triggers (name, filters, since)
+        VALUES ('weekly.md', '{}', '2026-11-16T06:00:00Z');
+    INSERT INTO people (id, provider, subject, shown_as, role, state, signed_in_at)
+        VALUES (1, 'github', '42', 'ada', 'manager', 'enabled', '2026-11-16T06:00:00Z');
+    INSERT INTO browser_sessions (hash, person, expires_at)
+        VALUES (X'01', 1, '2026-12-16T06:00:00Z');
+    INSERT INTO clients (id, registration, redirect_uris, registered_at)
+        VALUES ('client', 'dynamic', '[]', '2026-11-16T06:00:00Z');
+    INSERT INTO authorizations (id, person, client, redirect_uri, resource, allowed_at, ends_at)
+        VALUES (1, 1, 'client', 'http://127.0.0.1/back', 'https://lw.example/mcp',
+            '2026-11-16T06:00:00Z', '2026-12-16T06:00:00Z');
+    INSERT INTO access_tokens (hash, authorization, expires_at)
+        VALUES (X'02', 1, '2026-11-16T07:00:00Z');
+    INSERT INTO refresh_tokens (hash, authorization, state) VALUES (X'03', 1, 'current');
+    INSERT INTO environments (dir, build, built_from, built_at, fingerprint, setup_command)
+        VALUES ('environment', 1, 'abc123', '2026-11-16T06:00:00Z', 'f1f1', 1);";
+
+/// The files of the records of [`ROWS_OF_0_27`] that go, under the work
+/// directory.
+const FILES_OF_0_27_REMOVED: [&str; 10] = [
+    "benchmark-runs/1/.kept/configurations/1/config.toml",
+    "benchmark-runs/1/.kept/tasks/1/task.json",
+    "benchmark-runs/1/1/1/1/sessions/stage-implement/1/transcript.jsonl",
+    "benchmark-runs/1/1/1/1/task",
+    "sessions/issue-12/1/transcript.jsonl",
+    "sessions/issue-7/1/attachments/shot.png",
+    "sessions/issue-7/1/transcript.jsonl",
+    "sessions/issue-9/rework/transcript.jsonl",
+    "tasks/1/task.json",
+    "tasks/2/criteria.md",
+];
+
+/// The files under the work directory that [`ROWS_OF_0_27`] keeps: the
+/// environment, an environment of trials, a clone and a file of no record.
+const FILES_OF_0_27_KEPT: [&str; 4] = [
+    "clones/7-triage/README.md",
+    "environment/builds/1/build.json",
+    "notes.md",
+    "trials/environments/abc123-f1f1/held",
+];
+
+/// A work directory of 0.27 with [`ROWS_OF_0_27`] and the files of
+/// [`FILES_OF_0_27_REMOVED`] and [`FILES_OF_0_27_KEPT`].
+async fn work_dir_of_0_27() -> tempfile::TempDir {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_FIXED_STAGES_REMOVED, Absent::Make)
+    let before = Database::open_in(work_dir.path(), SCHEMA_OF_0_27, Absent::Make)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO automation_schedules (name, last_scheduled_run)
-             VALUES ('weekly.md', '2026-11-16T06:00:00Z');
-         INSERT INTO pull_records (pr, commented_at) VALUES (12, NULL);
-         INSERT INTO pushed_branches (name, recorded_at)
-             VALUES ('7-gadgets', '2026-11-16T06:00:00Z');
-         INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
-             VALUES (1, 'automation', 'weekly.md', 3, 'hand', '2026-11-16T09:00:00Z',
-                 '2026-11-16T09:10:00Z', 'done');
-         INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
-             VALUES (2, 'item', 7, 'triage', 1, '2026-11-16T10:00:00Z',
-                 '2026-11-16T10:10:00Z', 'handed-back');
-         INSERT INTO sessions (run, seq, dir) VALUES (2, 0, 'sessions/issue-7/1');
-         INSERT INTO run_inputs (run, input) VALUES (2, '{}')",
-    )
-    .execute(before.pool())
-    .await
-    .unwrap();
+    sqlx::raw_sql(ROWS_OF_0_27)
+        .execute(before.pool())
+        .await
+        .unwrap();
     drop(before);
+    write_own_paths(work_dir.path(), &FILES_OF_0_27_REMOVED);
+    write_own_paths(work_dir.path(), &FILES_OF_0_27_KEPT);
+    work_dir
+}
+
+/// What the upgrade logs for the records of [`ROWS_OF_0_27`] it removes.
+const REMOVED_OF_0_27: [&str; 8] = [
+    "the upgrade removed 8 runs, as this release cannot make them whole",
+    "the upgrade removed 2 benchmarks, as this release cannot make them whole",
+    "the upgrade removed 2 tasks, as this release cannot make them whole",
+    "the upgrade removed 1 benchmark run, as this release cannot make them whole",
+    "the upgrade removed 2 trials, as this release cannot make them whole",
+    "the upgrade removed 9 rows of bookkeeping, as this release cannot make them whole",
+    "the upgrade removed run 2 of #7, which waited",
+    "the upgrade removed run 3 of #9, which had failed",
+];
+
+/// How many rows each of `tables` holds in `db`.
+async fn rows_of(db: &Database, tables: &[&str]) -> Vec<(String, i64)> {
+    let mut counts = Vec::new();
+    for table in tables {
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        counts.push(((*table).to_owned(), count));
+    }
+    counts
+}
+
+/// The tables of the runs, benchmarks, tasks, benchmark runs and trials
+/// that the upgrade empties.
+const REMOVED_TABLES: [&str; 16] = [
+    "runs",
+    "sessions",
+    "run_inputs",
+    "run_files",
+    "run_stages",
+    "run_outputs",
+    "run_writes",
+    "run_output_ends",
+    "run_stage_inputs",
+    "benchmarks",
+    "tasks",
+    "removed_tasks",
+    "benchmark_runs",
+    "benchmark_run_tasks",
+    "benchmark_run_configurations",
+    "trials",
+];
+
+/// The tables of the people, their access and the environment, which the
+/// upgrade keeps.
+const KEPT_TABLES: [&str; 7] = [
+    "people",
+    "browser_sessions",
+    "clients",
+    "authorizations",
+    "access_tokens",
+    "refresh_tokens",
+    "environments",
+];
+
+/// Asserts that `db` keeps no run, benchmark, task, benchmark run or trial,
+/// and one row of each of `kept`.
+async fn assert_removed_and_kept(db: &Database, kept: &[&str]) {
+    let removed = rows_of(db, &REMOVED_TABLES).await;
+    assert!(removed.iter().all(|(_, count)| *count == 0), "{removed:?}");
+    let kept = rows_of(db, kept).await;
+    assert!(kept.iter().all(|(_, count)| *count == 1), "{kept:?}");
+}
+
+/// Asserts that the database in `work_dir` keeps no record of
+/// [`ROWS_OF_0_27`] but its people, their access and the environment, and
+/// that the work directory keeps only [`FILES_OF_0_27_KEPT`].
+async fn assert_only_kept_of_0_27(work_dir: &Path, db: &Database) {
+    assert_removed_and_kept(db, &KEPT_TABLES).await;
+    assert_eq!(files_under(work_dir), FILES_OF_0_27_KEPT);
+    for file in FILES_OF_0_27_KEPT {
+        assert_eq!(std::fs::read_to_string(work_dir.join(file)).unwrap(), file);
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_0_27_opens_with_none_of_its_runs_benchmarks_or_bookkeeping_and_logs_them() {
+    let work_dir = work_dir_of_0_27().await;
+    let (log, _guard) = crate::testing::Log::capture();
 
     let db = Database::open(work_dir.path()).await.unwrap();
 
-    let runs = crate::runs::Runs::new(db.clone()).read().await.unwrap();
-    let read: Vec<(String, usize)> = runs
-        .iter()
-        .map(|run| (run.id.to_string(), run.sessions.len()))
-        .collect();
-    assert_eq!(read, [("2".into(), 1), ("1".into(), 0)]);
-    let mut tables: Vec<String> =
+    assert_only_kept_of_0_27(work_dir.path(), &db).await;
+    let warnings = log.lines("WARN");
+    assert!(just_these(&warnings, &REMOVED_OF_0_27), "{warnings:#?}");
+    let tables: Vec<String> =
         sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type = 'table'")
             .fetch_all(db.pool())
             .await
             .unwrap();
-    tables.sort();
     for gone in [
         "adopted",
         "automation_schedules",
@@ -1548,7 +1749,200 @@ async fn a_database_from_before_the_fixed_stages_were_removed_keeps_its_runs_and
             "{gone}: {tables:?}"
         );
     }
-    assert!(tables.iter().any(|table| table == "trials"), "{tables:?}");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_0_27_with_nothing_to_remove_logs_nothing() {
+    let work_dir = tempfile::tempdir().unwrap();
+    drop(
+        Database::open_in(work_dir.path(), SCHEMA_OF_0_27, Absent::Make)
+            .await
+            .unwrap(),
+    );
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let _db = Database::open(work_dir.path()).await.unwrap();
+
+    assert_eq!(log.lines("WARN"), Vec::<String>::new());
+    assert_eq!(files_under(work_dir.path()), Vec::<String>::new());
+}
+
+/// The migrations of this release, and one that fails after them all.
+static FAILING_AFTER_ALL: std::sync::LazyLock<Vec<Migration>> = std::sync::LazyLock::new(|| {
+    let mut migrations = MIGRATIONS.to_vec();
+    migrations.push(Migration::Sql(
+        "INSERT INTO missing (text) VALUES ('fails')",
+    ));
+    migrations
+});
+
+#[test_log::test(tokio::test)]
+async fn an_upgrade_from_0_27_that_fails_before_its_commit_removes_nothing_and_the_next_finishes_it()
+ {
+    let work_dir = work_dir_of_0_27().await;
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let failed = Database::open_in(work_dir.path(), &FAILING_AFTER_ALL, Absent::Leave).await;
+
+    assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
+    let unchanged = Database::open_in(work_dir.path(), SCHEMA_OF_0_27, Absent::Leave)
+        .await
+        .unwrap();
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
+        .fetch_one(unchanged.pool())
+        .await
+        .unwrap();
+    assert_eq!(runs, 8);
+    drop(unchanged);
+    let mut files: Vec<&str> = [FILES_OF_0_27_REMOVED.as_slice(), &FILES_OF_0_27_KEPT].concat();
+    files.sort_unstable();
+    let left: Vec<String> = files_under(work_dir.path())
+        .into_iter()
+        .filter(|file| !file.starts_with(".removing/"))
+        .collect();
+    assert_eq!(left, files);
+    assert_eq!(log.lines("WARN"), Vec::<String>::new());
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    assert_only_kept_of_0_27(work_dir.path(), &db).await;
+    let warnings = log.lines("WARN");
+    assert!(just_these(&warnings, &REMOVED_OF_0_27), "{warnings:#?}");
+}
+
+#[test_log::test(tokio::test)]
+async fn an_upgrade_from_0_27_that_stops_after_its_commit_is_finished_by_the_next_open() {
+    if running_as_root() {
+        return;
+    }
+    let work_dir = work_dir_of_0_27().await;
+    let unremovable = work_dir.path().join("tasks");
+    lock_entries(&unremovable, true);
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let failed = Database::open(work_dir.path()).await;
+
+    assert!(
+        matches!(failed, Err(OpenError::Unremoved { .. })),
+        "{:?}",
+        failed.map(|_| ())
+    );
+    assert_eq!(log.lines("WARN"), Vec::<String>::new());
+    for file in FILES_OF_0_27_KEPT {
+        assert!(work_dir.path().join(file).exists(), "{file}");
+    }
+    lock_entries(&unremovable, false);
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    assert_only_kept_of_0_27(work_dir.path(), &db).await;
+    let warnings = log.lines("WARN");
+    assert!(just_these(&warnings, &REMOVED_OF_0_27), "{warnings:#?}");
+}
+
+/// The schema of the build before this one, at which Linewright's own
+/// deployment keeps the records that unreleased builds made.
+static BEFORE_UNRELEASED_RECORDS_REMOVED: &[Migration] =
+    MIGRATIONS.split_at(MIGRATIONS.len() - 1).0;
+
+/// Runs of each outcome, with what their stages recorded and their
+/// sessions, and a benchmark, a task, a benchmark run and a trial, as builds
+/// since 0.27 kept them.
+const ROWS_OF_UNRELEASED_BUILDS: &str = "
+    INSERT INTO run_files (id, hash, files) VALUES (1, 'h1', '{}');
+    INSERT INTO runs (id, started_at, event, entry, item, outcome, ended_at, files)
+        VALUES (1, '2026-12-01T09:00:00Z', '{\"labeled\": 7}', 1, 7, 'done',
+            '2026-12-01T09:10:00Z', 1);
+    INSERT INTO runs (id, started_at, event, entry, item, pull, outcome, files)
+        VALUES (2, '2026-12-01T10:00:00Z', '{\"labeled\": 7}', 1, 7, 8, 'waiting', 1);
+    INSERT INTO runs (id, started_at, event, entry, item, outcome, ended_at, reason, files)
+        VALUES (3, '2026-12-01T11:00:00Z', '{\"labeled\": 9}', 1, 9, 'failed',
+            '2026-12-01T11:10:00Z', 'it broke', 1);
+    INSERT INTO runs (id, started_at, event, entry, item, outcome, ended_at, files)
+        VALUES (4, '2026-12-01T12:00:00Z', '{\"labeled\": 10}', 1, 10, 'cancelled',
+            '2026-12-01T12:10:00Z', 1);
+    INSERT INTO runs (id, started_at, event, entry, item, outcome, files)
+        VALUES (5, '2026-12-01T13:00:00Z', '{\"labeled\": 11}', 1, 11, 'working', 1);
+    INSERT INTO runs (id, started_at, event, entry, outcome, ended_at, reason, files)
+        VALUES (6, '2026-12-01T14:00:00Z', '{\"schedule\": \"weekly\"}', 1, 'failed',
+            '2026-12-01T14:10:00Z', 'it broke', 1);
+    INSERT INTO run_inputs (run, input) VALUES (1, '{}');
+    INSERT INTO run_stages (run, visit, stage, round, wait, outcome, started_at, ended_at)
+        VALUES (1, 1, 'implement', 1, 0, 'done', '2026-12-01T09:00:01Z', '2026-12-01T09:10:00Z');
+    INSERT INTO run_stage_inputs (run, visit, input) VALUES (1, 1, '{}');
+    INSERT INTO run_outputs (run, visit, seq, kind, number) VALUES (1, 1, 0, 'pull-request', 8);
+    INSERT INTO run_writes (run, visit, output, write, intent, begun_at)
+        VALUES (1, 1, 0, 0, '{}', '2026-12-01T09:09:00Z');
+    INSERT INTO run_output_ends (run, visit, output, end) VALUES (1, 1, 0, '{}');
+    INSERT INTO sessions (run, seq, dir, worker)
+        VALUES (1, 0, 'sessions/1/stage-implement/20261201T090001Z-stage-implement', 'builder');
+    INSERT INTO sessions (run, seq, dir, worker)
+        VALUES (3, 0, 'sessions/3/stage-design/20261201T110001Z-stage-design', 'designer');
+    INSERT INTO benchmarks (id, name, stage) VALUES (1, 'exports', NULL);
+    INSERT INTO tasks (id, name, benchmark, run, seq) VALUES (1, 'gadgets', 1, '1', 1);
+    UPDATE ids SET last = 1;
+    INSERT INTO benchmark_runs (id, benchmark, launched_at, repetitions, state)
+        VALUES (1, 1, '2026-12-02T09:00:00Z', 1, 'open');
+    INSERT INTO benchmark_run_tasks (benchmark_run, seq, task) VALUES (1, 0, 1);
+    INSERT INTO benchmark_run_configurations (benchmark_run, seq, name) VALUES (1, 0, 'as-is');
+    INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state)
+        VALUES (1, 1, 0, 0, 'pending');
+    INSERT INTO people (id, provider, subject, shown_as, role, state, signed_in_at)
+        VALUES (1, 'github', '42', 'ada', 'manager', 'enabled', '2026-11-16T06:00:00Z');
+    INSERT INTO environments (dir, build, built_from, built_at, fingerprint, setup_command)
+        VALUES ('environment', 1, 'abc123', '2026-11-16T06:00:00Z', 'f1f1', 1);";
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_the_build_before_opens_with_none_of_its_runs_or_benchmarks_and_logs_them() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_UNRELEASED_RECORDS_REMOVED,
+        Absent::Make,
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(ROWS_OF_UNRELEASED_BUILDS)
+        .execute(before.pool())
+        .await
+        .unwrap();
+    drop(before);
+    write_own_paths(
+        work_dir.path(),
+        &[
+            "benchmark-runs/1/1/1/1/task",
+            "environment/builds/1/build.json",
+            "notes.md",
+            "sessions/1/stage-implement/20261201T090001Z-stage-implement/transcript.jsonl",
+            "sessions/3/stage-design/20261201T110001Z-stage-design/attachments/shot.png",
+            "tasks/1/task.json",
+        ],
+    );
+    let (log, _guard) = crate::testing::Log::capture();
+
+    let db = Database::open(work_dir.path()).await.unwrap();
+
+    assert_removed_and_kept(&db, &["people", "environments"]).await;
+    assert_eq!(
+        files_under(work_dir.path()),
+        ["environment/builds/1/build.json", "notes.md"]
+    );
+    let warnings = log.lines("WARN");
+    assert!(
+        just_these(
+            &warnings,
+            &[
+                "the upgrade removed 6 runs, as this release cannot make them whole",
+                "the upgrade removed 1 benchmark, as this release cannot make them whole",
+                "the upgrade removed 1 task, as this release cannot make them whole",
+                "the upgrade removed 1 benchmark run, as this release cannot make them whole",
+                "the upgrade removed 1 trial, as this release cannot make them whole",
+                "the upgrade removed run 2 of #7, which waited",
+                "the upgrade removed run 3 of #9, which had failed",
+            ]
+        ),
+        "{warnings:#?}"
+    );
 }
 
 #[test_log::test(tokio::test)]
@@ -1579,7 +1973,13 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
     drop(earlier);
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        BEFORE_UNRELEASED_RECORDS_REMOVED,
+        Absent::Leave,
+    )
+    .await
+    .unwrap();
 
     let runs = crate::runs::Runs::new(db);
     let mut outcomes = Vec::new();
@@ -1598,256 +1998,7 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
 
 /// The schema of the release before at most one run could wait on a pull
 /// request.
-static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 2).0;
-
-/// The schema of the release before runs were numbered.
-static BEFORE_NUMBERED_RUNS: &[Migration] = MIGRATIONS.split_at(26).0;
-
-fn write_json(path: &Path, value: &serde_json::Value) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, value.to_string()).unwrap();
-}
-
-fn read_json(path: &Path) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
-}
-
-#[test_log::test(tokio::test)]
-async fn a_database_of_the_previous_release_opens_with_each_earlier_run_under_its_number() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_NUMBERED_RUNS, Absent::Make)
-        .await
-        .unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
-             VALUES (1, 'item', 7, 'triage', 1, '2026-11-16T09:00:00Z',
-                 '2026-11-16T09:10:00Z', 'done');
-         INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
-             VALUES (2, 'item', 7, 'implement', 1, '2026-11-16T10:00:00Z',
-                 '2026-11-16T10:30:00Z', 'handed-back');
-         INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
-             VALUES (3, 'item', 9, 'rework', 2, '2026-11-16T11:00:00Z',
-                 '2026-11-16T11:05:00Z', 'failed');
-         INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
-             VALUES (4, 'automation', 'weekly.md', 3, 'schedule', '2026-11-16T12:00:00Z',
-                 '2026-11-16T12:01:00Z', 'cancelled');
-         INSERT INTO runs (id, kind, item, stage, n, started_at)
-             VALUES (5, 'item', 8, 'design', 1, '2026-11-16T13:00:00Z');
-         INSERT INTO sessions (run, seq, dir) VALUES (2, 0, 'sessions/issue-7/implement');
-         INSERT INTO run_inputs (run, input) VALUES (1, '{\"api_version\": \"2022-11-28\",
-             \"start\": \"2026-11-16T09:00:00Z\", \"items\": [], \"heads\": {}}');
-         INSERT INTO benchmarks (id, name, stage) VALUES (1, 'implements', 'implement');
-         INSERT INTO tasks (id, name, benchmark, run, seq) VALUES (1, 'gadgets', 1, '7/implement-1', 1);
-         UPDATE ids SET last = 1",
-    )
-    .execute(before.pool())
-    .await
-    .unwrap();
-    drop(before);
-    let task = json!({"stage": "implement", "item": 7, "start": "2026-11-16T10:00:00Z",
-        "run": "7/implement-1", "api_version": "2022-11-28"});
-    write_json(&work_dir.path().join("tasks/1/task.json"), &task);
-    write_json(
-        &work_dir
-            .path()
-            .join("benchmark-runs/1/.kept/tasks/1/task.json"),
-        &task,
-    );
-    let session = work_dir.path().join("sessions/issue-7/implement");
-    std::fs::create_dir_all(&session).unwrap();
-    std::fs::write(
-        session.join(crate::transcript::OUTPUT),
-        "{\"type\":\"linewright-turn\",\"started_at\":\"2026-11-16T10:00:05Z\",\"started_by\":\"brief\"}\n",
-    )
-    .unwrap();
-    let reworked = work_dir.path().join("benchmark-runs/1/1/2/1");
-    std::fs::create_dir_all(&reworked).unwrap();
-    std::fs::write(reworked.join("task"), "9/rework-2\n").unwrap();
-    write_json(
-        &reworked.join("runs/items/9/rework-1.json"),
-        &json!({
-            "item": 9,
-            "stage": "rework",
-            "n": 1,
-            "started_at": "2026-11-16T12:00:00Z",
-            "end": {"at": "2026-11-16T12:05:00Z", "ending": "done"},
-            "sessions": [],
-        }),
-    );
-    let output = work_dir.path().join("benchmark-runs/1/1/1/1");
-    std::fs::create_dir_all(&output).unwrap();
-    std::fs::write(output.join("task"), "7/implement-1\n").unwrap();
-    write_json(
-        &output.join("runs/items/7/implement-1.json"),
-        &json!({
-            "item": 7,
-            "stage": "implement",
-            "n": 1,
-            "started_at": "2026-11-16T10:00:00Z",
-            "end": {"at": "2026-11-16T10:30:00Z", "ending": "handed-back"},
-            "sessions": ["sessions/issue-7/implement"],
-        }),
-    );
-
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    let runs = crate::runs::Runs::new(db.clone());
-    let read: Vec<_> = runs
-        .read()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|run| {
-            (
-                run.id.to_string(),
-                run.outcome().name(),
-                run.state.discarded(),
-                run.state.reason().map(str::to_owned),
-                run.item.map(|item| item.0),
-                run.pull.map(|pull| pull.0),
-                run.stage().map(str::to_owned),
-                run.state.ended_at().is_some(),
-                run.sessions.len(),
-            )
-        })
-        .collect();
-    let failed = || Some("it ended before runs could be resumed".to_owned());
-    let stage = |stage: &str| Some(stage.to_owned());
-    assert_eq!(
-        read,
-        [
-            (
-                "5".into(),
-                "cancelled",
-                false,
-                None,
-                Some(8),
-                None,
-                stage("design"),
-                false,
-                0
-            ),
-            (
-                "4".into(),
-                "cancelled",
-                false,
-                None,
-                None,
-                None,
-                None,
-                true,
-                0
-            ),
-            (
-                "3".into(),
-                "failed",
-                true,
-                failed(),
-                Some(9),
-                Some(9),
-                stage("rework"),
-                true,
-                0
-            ),
-            (
-                "2".into(),
-                "failed",
-                true,
-                failed(),
-                Some(7),
-                None,
-                stage("implement"),
-                true,
-                1
-            ),
-            (
-                "1".into(),
-                "done",
-                false,
-                None,
-                Some(7),
-                None,
-                stage("triage"),
-                true,
-                0
-            ),
-        ]
-    );
-    let first = runs.get(RunId::new(1).unwrap()).await.unwrap().unwrap();
-    assert_eq!(first.stages[0].outcome, None);
-    assert_eq!(first.stages[0].started_at, first.started_at);
-    assert_eq!(first.stages[0].ended_at, first.state.ended_at());
-    assert!(
-        runs.read_input(RunId::new(1).unwrap())
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(runs.in_flight().await.unwrap(), []);
-    let implemented = runs.get(RunId::new(2).unwrap()).await.unwrap().unwrap();
-    let transcript = crate::logs::transcript_of(&implemented).unwrap();
-    assert_eq!(
-        crate::transcript::render(&transcript, crate::transcript::Verbosity::Compact, false),
-        "run: 2\nsession 1: started 2026-11-16 10:00:05 UTC\n 0:00  worked for, interrupted\n"
-    );
-    let task_run: String = sqlx::query_scalar("SELECT run FROM tasks WHERE id = 1")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    assert_eq!(task_run, "2");
-    assert_eq!(
-        read_json(&work_dir.path().join("tasks/1/task.json"))["run"],
-        2
-    );
-    assert_eq!(
-        read_json(
-            &work_dir
-                .path()
-                .join("benchmark-runs/1/.kept/tasks/1/task.json")
-        )["run"],
-        2
-    );
-    assert_eq!(std::fs::read_to_string(output.join("task")).unwrap(), "2\n");
-    assert!(!output.join("runs/items").exists());
-    let trial_run = crate::runs::files::RunFiles::new(&output)
-        .read(RunId::new(2).unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (
-            trial_run.outcome(),
-            trial_run.state.discarded(),
-            trial_run.stage()
-        ),
-        (crate::runs::Outcome::Failed, true, Some("implement"))
-    );
-    assert_eq!(
-        trial_run.sessions[0].dir,
-        output.join("sessions/issue-7/implement")
-    );
-    assert_eq!(
-        std::fs::read_to_string(reworked.join("task")).unwrap(),
-        "3\n"
-    );
-    let reworked_run = crate::runs::files::RunFiles::new(&reworked)
-        .read(RunId::new(3).unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (
-            reworked_run.id.get(),
-            reworked_run.item,
-            reworked_run.pull,
-            reworked_run.outcome()
-        ),
-        (
-            3,
-            Some(Number(9)),
-            Some(Number(9)),
-            crate::runs::Outcome::Done
-        )
-    );
-}
+static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 3).0;
 
 /// The schema of the release before benchmarks had targets.
 static BEFORE_BENCHMARK_TARGETS: &[Migration] = MIGRATIONS.split_at(31).0;
@@ -1868,7 +2019,13 @@ async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_t
     .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        BEFORE_UNRELEASED_RECORDS_REMOVED,
+        Absent::Leave,
+    )
+    .await
+    .unwrap();
     let benchmarks = crate::benchmarks::Benchmarks::new(db);
     let whole = benchmarks
         .make(&"exports".parse().unwrap(), &crate::task::Target::Pipeline)
@@ -1898,27 +2055,6 @@ async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_t
 /// The schema of the release before Linewright kept which records it made
 /// once.
 static BEFORE_MADE: &[Migration] = MIGRATIONS.split_at(36).0;
-
-#[test_log::test(tokio::test)]
-async fn a_database_with_runs_an_earlier_release_kept_lacks_the_record_of_what_they_filed() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_NUMBERED_RUNS, Absent::Make)
-        .await
-        .unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO runs (id, kind, item, stage, n, started_at, ended_at, ending)
-             VALUES (1, 'item', 7, 'design', 1, '2026-11-16T09:00:00Z',
-                 '2026-11-16T09:10:00Z', 'done')",
-    )
-    .execute(before.pool())
-    .await
-    .unwrap();
-    drop(before);
-
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    assert!(made::lacks(&db, made::Made::Filed).await.unwrap());
-}
 
 #[test_log::test(tokio::test)]
 async fn a_database_whose_runs_this_release_kept_has_the_record_of_what_they_filed() {
@@ -1961,41 +2097,6 @@ async fn the_record_of_what_a_release_made_refuses_any_other_name() {
 
     let error = refused.unwrap_err().to_string();
     assert!(error.contains("CHECK constraint failed"), "{error}");
-}
-
-/// The schema of the release before Linewright kept which session each
-/// stage works in.
-static BEFORE_STAGE_SESSIONS: &[Migration] = MIGRATIONS.split_at(38).0;
-
-#[test_log::test(tokio::test)]
-async fn every_session_an_earlier_release_kept_goes_on_and_every_visit_it_kept_works_in_none() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_STAGE_SESSIONS, Absent::Make)
-        .await
-        .unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO runs (id, started_at, event, entry, item, outcome)
-             VALUES (1, '2026-12-01T09:00:00Z', '{\"labeled\": 7}', 1, 7, 'working');
-         INSERT INTO run_stages (run, visit, stage, round, wait, started_at)
-             VALUES (1, 1, 'implement', 1, 0, '2026-12-01T09:00:01Z');
-         INSERT INTO sessions (run, seq, dir, worker) VALUES (1, 0, 'sessions/1/a', 'builder')",
-    )
-    .execute(before.pool())
-    .await
-    .unwrap();
-    drop(before);
-
-    let db = Database::open(work_dir.path()).await.unwrap();
-
-    let goes_on: i64 = sqlx::query_scalar("SELECT goes_on FROM sessions")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    let session: Option<i64> = sqlx::query_scalar("SELECT session FROM run_stages")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    assert_eq!((goes_on, session), (1, None));
 }
 
 const PAGES: Migration = Migration::Sql(
