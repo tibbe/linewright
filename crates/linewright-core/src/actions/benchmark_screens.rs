@@ -133,9 +133,8 @@ pub struct BenchmarkRunRow {
     pub tasks: usize,
     /// How many configurations it has.
     pub configurations: usize,
-    /// From its launch to its end, or up to now while it is open; `None`
-    /// where its end was not kept.
-    pub duration_seconds: Option<u64>,
+    /// From its launch to its end, or up to now while it is open.
+    pub duration_seconds: u64,
     /// The cost of its trials and its scorers, in US dollars, and how many
     /// of its trials that have ended have none.
     pub cost: Total,
@@ -151,7 +150,7 @@ impl BenchmarkRunRow {
             open: record.state == BenchmarkRunState::Open,
             tasks: record.tasks.len(),
             configurations: record.configurations.len(),
-            duration_seconds: record.duration(now).map(|duration| duration.as_secs()),
+            duration_seconds: record.duration(now).as_secs(),
             cost: results::results(record).cost,
         }
     }

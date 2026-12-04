@@ -22,7 +22,7 @@ use linewright_core::domain::Timestamp;
 use linewright_core::name::Name;
 use linewright_core::pipeline::StageName;
 use linewright_core::runs::RunId;
-use linewright_core::task::{BenchmarkChoice, CapturedFrom, Criteria, Target};
+use linewright_core::task::{BenchmarkChoice, Criteria, Target};
 use linewright_core::work_settings::Effort;
 
 use super::{Context, Tool, id, name, refused};
@@ -56,7 +56,7 @@ pub(super) struct TaskOut {
     #[schemars(with = "String")]
     name: Name,
     /// The run it was captured from.
-    run: CapturedFrom,
+    run: RunId,
     criteria: String,
     benchmark: BenchmarkOut,
 }
@@ -151,7 +151,7 @@ impl Tool for AddTask {
         Ok(TaskOut {
             id: kept.id,
             name,
-            run: run.into(),
+            run,
             criteria: criteria.as_str().to_string(),
             benchmark: kept.benchmark.into(),
         })

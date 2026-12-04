@@ -47,11 +47,11 @@ impl RunId {
     }
 
     /// As the database keeps it.
-    fn row(self) -> Result<i64> {
+    pub(crate) fn row(self) -> Result<i64> {
         i64::try_from(self.0).with_context(|| format!("the run {self} is beyond the database"))
     }
 
-    fn of_row(id: i64) -> Result<RunId> {
+    pub(crate) fn of_row(id: i64) -> Result<RunId> {
         u64::try_from(id)
             .ok()
             .and_then(RunId::new)
@@ -784,14 +784,12 @@ pub enum NotFailed {
 #[error("the run is not resuming")]
 pub struct NotResuming;
 
-/// How a trial's run ended, as benchmark runs keep it.
+/// How a trial's run ended, as benchmark runs keep it: the outcome of a run
+/// of the pipeline, other than working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Ending {
     Done,
-    HandedBack,
-    /// Also what a record kept as `usage-limit` reads as.
-    #[serde(alias = "usage-limit")]
     Cancelled,
     Failed,
     /// Its run came to a wait.
@@ -799,7 +797,7 @@ pub enum Ending {
 }
 
 /// The outcome of a trial's run, as benchmark runs keep it, by its name in
-/// JSON: the outcomes of runs before runs walked a pipeline.
+/// JSON: how it ended, or that a stop interrupted it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum OutcomeName {
@@ -810,17 +808,13 @@ pub enum OutcomeName {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Unended {
-    InFlight,
     Interrupted,
 }
 
 impl OutcomeName {
     /// Whether the run failed at its work, as opposed to being stopped.
     pub fn failed(self) -> bool {
-        matches!(
-            self,
-            OutcomeName::Ended(Ending::Failed | Ending::HandedBack)
-        )
+        matches!(self, OutcomeName::Ended(Ending::Failed))
     }
 
     /// Its words.
@@ -828,12 +822,10 @@ impl OutcomeName {
         match self {
             OutcomeName::Ended(ending) => match ending {
                 Ending::Done => "done",
-                Ending::HandedBack => "handed back",
                 Ending::Cancelled => "cancelled",
                 Ending::Failed => "failed",
                 Ending::Waiting => "waiting",
             },
-            OutcomeName::Unended(Unended::InFlight) => "in flight",
             OutcomeName::Unended(Unended::Interrupted) => "interrupted",
         }
     }
@@ -844,11 +836,9 @@ impl OutcomeName {
             OutcomeName::Ended(ending) => match ending {
                 Ending::Done => Status::Done,
                 Ending::Failed => Status::Failed,
-                Ending::HandedBack => Status::Waiting,
                 Ending::Cancelled => Status::Cancelled,
                 Ending::Waiting => Outcome::Waiting.status(),
             },
-            OutcomeName::Unended(Unended::InFlight) => Status::InFlight,
             OutcomeName::Unended(Unended::Interrupted) => Status::Cancelled,
         }
     }

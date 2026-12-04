@@ -46,22 +46,8 @@ async fn board() -> tempfile::TempDir {
     let work_dir = tempfile::tempdir().unwrap();
     runs_in(work_dir.path()).await;
     keep_benchmark(work_dir.path(), "board", "implement").await;
-    keep_task(
-        work_dir.path(),
-        "board",
-        "lanes",
-        "4/implement-1",
-        "Stacks them.\n",
-    )
-    .await;
-    let columns = keep_task(
-        work_dir.path(),
-        "board",
-        "columns",
-        "3/implement-2",
-        "Names them.\n",
-    )
-    .await;
+    keep_task(work_dir.path(), "board", "lanes", 4, "Stacks them.\n").await;
+    let columns = keep_task(work_dir.path(), "board", "columns", 3, "Names them.\n").await;
     write_files(
         &work_dir.path().join(format!("tasks/{columns}")),
         &[
@@ -175,7 +161,7 @@ async fn trials_ended(work_dir: &Path) {
                     work_dir,
                     1,
                     (repetition, task, configuration),
-                    "state = 'unscored', outcome = 'failed', seconds = 5, unscored = 'outcome'",
+                    "state = 'unscored', outcome = 'failed', stages = '[]', seconds = 5, unscored = 'outcome'",
                 )
                 .await;
             }

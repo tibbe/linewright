@@ -21,7 +21,7 @@
 {%- when BenchmarkRunsColumn::Configurations %}
 <td class="{{ column.align().class() }}">{{ benchmark_run.configurations }}</td>
 {%- when BenchmarkRunsColumn::Duration %}
-<td class="{{ column.align().class() }} whitespace-nowrap">{% match benchmark_run.duration %}{% when Some(duration) %}{{ duration }}{% when None %}–{% endmatch %}</td>
+<td class="{{ column.align().class() }} whitespace-nowrap">{{ benchmark_run.duration }}</td>
 {%- when BenchmarkRunsColumn::Cost %}
 <td class="{{ column.align().class() }} whitespace-nowrap">{{ benchmark_run.cost }}</td>
 {%- when BenchmarkRunsColumn::View %}

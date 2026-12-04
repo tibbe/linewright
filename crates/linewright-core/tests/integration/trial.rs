@@ -510,6 +510,7 @@ async fn a_refused_trial_keeps_the_version_the_task_the_time_and_a_copy_of_its_c
     let cost: Value = serde_json::from_str(&ran_trial.read("cost.json")).unwrap();
     assert!(cost["seconds"].as_f64().is_some_and(|s| s >= 0.0), "{cost}");
     assert!(cost.get("run").is_none(), "{cost}");
+    assert_eq!(cost["stages"], json!([]), "no stage without a run: {cost}");
     assert_eq!(
         ran_trial.read("configuration/config.yaml"),
         "model: haiku\n"

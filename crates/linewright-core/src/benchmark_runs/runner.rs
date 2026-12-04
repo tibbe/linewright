@@ -644,9 +644,9 @@ mod tests {
         };
 
         assert_eq!(
-            ran(&Ok(Ending::HandedBack), spent),
+            ran(&Ok(Ending::Failed), spent),
             TrialChange::RunEnds(TrialFigures {
-                outcome: OutcomeName::Ended(Ending::HandedBack),
+                outcome: OutcomeName::Ended(Ending::Failed),
                 money: Usd::new(0.5),
                 time: Duration::from_secs(9),
                 stages: vec![],

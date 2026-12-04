@@ -17,7 +17,7 @@ pub(super) async fn with_a_task() -> Pages {
         &work_dir,
         "board",
         "gadgets",
-        "1",
+        1,
         "Ships the gadgets.\n\nAnd tests them.\n",
     )
     .await;
@@ -241,7 +241,7 @@ async fn removing_a_task_from_a_plain_form_redirects_to_its_benchmarks_tasks() {
 #[test_log::test(tokio::test)]
 async fn tasks_says_only_that_a_task_removed_from_its_own_benchmark_was_removed() {
     let pages = with_benchmarks().await;
-    let sorting = keep_task(&pages.path(""), "triage-basics", "sorting", "1", "Sorts.\n").await;
+    let sorting = keep_task(&pages.path(""), "triage-basics", "sorting", 1, "Sorts.\n").await;
     removed(&pages, sorting).await;
 
     for (path, cookie, shown) in [
@@ -398,7 +398,7 @@ async fn saving_a_tasks_name_and_criteria_closes_the_dialog_and_task_shows_them(
 async fn a_refused_task_change_keeps_what_the_reader_typed_with_its_reason() {
     let pages = with_benchmarks().await;
     removed(&pages, 2).await;
-    let lanes = keep_task(&pages.path(""), "board", "lanes", "2", "Stacks.\n").await;
+    let lanes = keep_task(&pages.path(""), "board", "lanes", 2, "Stacks.\n").await;
     assert_eq!(lanes, 3);
 
     for (path, name, criteria, status, refused, whole) in [
@@ -492,7 +492,7 @@ async fn a_refused_task_change_keeps_what_the_reader_typed_with_its_reason() {
 #[test_log::test(tokio::test)]
 async fn edit_task_holds_criteria_that_start_with_a_line_break_whole() {
     let pages = with_benchmarks().await;
-    keep_task(&pages.path(""), "board", "spaced", "3", "\nStarts low.\n").await;
+    keep_task(&pages.path(""), "board", "spaced", 3, "\nStarts low.\n").await;
 
     let html = pages.page("/tasks/3").await;
 

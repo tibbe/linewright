@@ -146,11 +146,11 @@ async fn lw_capture_of_a_run_id_that_names_no_run_exits_4_saying_why() {
 async fn lw_capture_of_a_run_that_did_not_go_through_the_benchmarks_stage_exits_1_saying_why() {
     let (world, work_dir) = world_in_work_dir().await;
     let repo = work_dir.path().join(REPO);
-    hourly_run_kept(&repo).await;
+    triage_run_kept(&repo).await;
     keep_benchmark(&repo, "implements", "implement").await;
     let serve = FakeServe::serving(world, work_dir.path()).await;
 
-    let output = lw_capture(&serve, "1", "hourly", "Gadgets.\n").await;
+    let output = lw_capture(&serve, "1", "triaged", "Gadgets.\n").await;
 
     assert_eq!(output.code, Some(1), "{}", output.stderr);
     assert!(

@@ -15,7 +15,7 @@ async fn a_trial_on_a_pipeline_linewright_cannot_use_ends_refused() {
 
     let serving = serve(world.factory);
     let record = rests(&benchmark_runs, id, |record| {
-        matches!(record.state, BenchmarkRunState::Ended { at: Some(_) })
+        matches!(record.state, BenchmarkRunState::Ended { .. })
     })
     .await;
     serving.stop().await;
@@ -68,7 +68,7 @@ async fn a_benchmark_run_launched_before_the_first_poll_keeps_the_repositorys_fi
 
     let serving = serve(world.factory);
     let record = rests(&benchmark_runs, id, |record| {
-        matches!(record.state, BenchmarkRunState::Ended { at: Some(_) })
+        matches!(record.state, BenchmarkRunState::Ended { .. })
     })
     .await;
     serving.stop().await;

@@ -20,7 +20,6 @@ use crate::benchmarks::{
 use crate::logs::{self, KeptRuns, Which};
 use crate::runs::RunId;
 use crate::runs::files::RunFiles;
-use crate::task::CapturedFrom;
 use crate::transcript::lines::{Stamped, Verbosity};
 use crate::trial;
 
@@ -144,8 +143,7 @@ impl FoundTrial {
     }
 }
 
-/// The trial at `at`, or why there is none. An output that names a run
-/// that runs no task is no trial.
+/// The trial at `at`, or why there is none.
 ///
 /// # Errors
 ///
@@ -178,11 +176,7 @@ pub async fn find_trial(
         at.task,
         at.repetition,
     );
-    let begun = match trial::task_run(&output)? {
-        None => None,
-        Some(CapturedFrom::Run(task_run)) => Some(Begun { output, task_run }),
-        Some(CapturedFrom::Before(_)) => return Ok(Err(NoTrial::Trial)),
-    };
+    let begun = trial::task_run(&output)?.map(|task_run| Begun { output, task_run });
     Ok(Ok(FoundTrial {
         name,
         benchmark_run: record,

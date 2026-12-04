@@ -119,6 +119,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(OPERATOR_ENVS),
     Migration::Sql(WHOLE_RUNS),
     Migration::Sql(RESUMES),
+    Migration::Sql(WHOLE_BENCHMARKS),
 ];
 
 /// Since when each failed run that a person resumed has waited to go on,
@@ -236,6 +237,86 @@ const WHOLE_RUNS: &str = "CREATE TEMP TABLE last_run AS
     ALTER TABLE sessions_whole RENAME TO sessions;
     CREATE INDEX sessions_of_workers ON sessions (run, worker, seq);
     DROP TABLE made;";
+
+/// The record of benchmarks in which each task names the run it was
+/// captured from by its ID, each benchmark run that ended or was cancelled
+/// has its end, and each trial with a run has one of the outcomes of a run
+/// of the pipeline, or `interrupted` for one a stop interrupted, with what
+/// each of its stages cost: none where a trial kept no stages, as one with
+/// a run kept them only where there were some. A row that lacks the rest,
+/// or names its run otherwise, fails the change. `tasks`, `benchmark_runs`
+/// and `trials` are made again, as their columns and CHECK constraints
+/// change.
+/// <https://www.sqlite.org/lang_altertable.html#otheralter>
+const WHOLE_BENCHMARKS: &str = "CREATE TABLE tasks_whole (
+        id INTEGER PRIMARY KEY CHECK (id > 0),
+        benchmark INTEGER NOT NULL REFERENCES benchmarks (id),
+        name TEXT NOT NULL,
+        run INTEGER NOT NULL CHECK (run > 0),
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        UNIQUE (benchmark, seq),
+        UNIQUE (benchmark, name)
+    ) STRICT;
+    INSERT INTO tasks_whole (id, benchmark, name, run, seq)
+        SELECT id, benchmark, name, run, seq FROM tasks;
+    DROP TABLE tasks;
+    ALTER TABLE tasks_whole RENAME TO tasks;
+    CREATE TABLE benchmark_runs_whole (
+        id INTEGER PRIMARY KEY CHECK (id > 0),
+        benchmark INTEGER NOT NULL REFERENCES benchmarks (id),
+        launched_at TEXT NOT NULL,
+        repetitions INTEGER NOT NULL CHECK (repetitions > 0),
+        state TEXT NOT NULL CHECK (state IN ('open', 'ended', 'cancelled')),
+        ended_at TEXT,
+        CHECK ((state = 'open') = (ended_at IS NULL))
+    ) STRICT;
+    INSERT INTO benchmark_runs_whole (id, benchmark, launched_at, repetitions, state, ended_at)
+        SELECT id, benchmark, launched_at, repetitions, state, ended_at FROM benchmark_runs;
+    DROP TABLE benchmark_runs;
+    ALTER TABLE benchmark_runs_whole RENAME TO benchmark_runs;
+    CREATE INDEX benchmark_runs_of_benchmarks ON benchmark_runs (benchmark);
+    CREATE TABLE trials_whole (
+        benchmark_run INTEGER NOT NULL REFERENCES benchmark_runs (id),
+        repetition INTEGER NOT NULL CHECK (repetition > 0),
+        task_seq INTEGER NOT NULL,
+        configuration_seq INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN
+            ('pending', 'running', 'ran', 'scoring', 'scored', 'unscored')),
+        outcome TEXT CHECK (outcome IN ('done', 'cancelled', 'failed', 'waiting',
+            'interrupted')),
+        money REAL CHECK (money >= 0),
+        seconds REAL CHECK (seconds >= 0),
+        correctness TEXT CHECK (correctness IN ('pass', 'fail')),
+        leak INTEGER CHECK (leak IN (0, 1)),
+        scorer_money REAL CHECK (scorer_money >= 0),
+        unscored TEXT CHECK (unscored IN ('build', 'refused', 'outcome', 'scorer', 'cancelled')),
+        reason TEXT,
+        stages TEXT,
+        PRIMARY KEY (benchmark_run, repetition, task_seq, configuration_seq),
+        FOREIGN KEY (benchmark_run, task_seq) REFERENCES benchmark_run_tasks (benchmark_run, seq),
+        FOREIGN KEY (benchmark_run, configuration_seq)
+            REFERENCES benchmark_run_configurations (benchmark_run, seq),
+        CHECK (unscored IN ('build', 'refused') OR (outcome IS NULL) = (seconds IS NULL)),
+        CHECK (unscored NOT IN ('build', 'refused') OR outcome IS NULL AND seconds IS NOT NULL),
+        CHECK (money IS NULL OR outcome IS NOT NULL),
+        CHECK ((stages IS NULL) = (outcome IS NULL)),
+        CHECK (state NOT IN ('pending', 'running') OR outcome IS NULL),
+        CHECK (state NOT IN ('ran', 'scoring', 'scored') OR outcome IS NOT NULL),
+        CHECK ((correctness IS NOT NULL) = (state = 'scored')),
+        CHECK ((leak IS NOT NULL) = (state = 'scored')),
+        CHECK (scorer_money IS NULL OR state = 'scored' OR unscored IS 'scorer'),
+        CHECK ((unscored IS NOT NULL) = (state = 'unscored')),
+        CHECK (unscored IS NOT 'outcome' AND unscored IS NOT 'scorer' OR outcome IS NOT NULL),
+        CHECK ((reason IS NOT NULL) = (unscored IN ('scorer', 'refused')))
+    ) STRICT;
+    INSERT INTO trials_whole (benchmark_run, repetition, task_seq, configuration_seq, state,
+            outcome, money, seconds, correctness, leak, scorer_money, unscored, reason, stages)
+        SELECT benchmark_run, repetition, task_seq, configuration_seq, state, outcome, money,
+            seconds, correctness, leak, scorer_money, unscored, reason,
+            CASE WHEN outcome IS NULL THEN stages ELSE COALESCE(stages, '[]') END
+        FROM trials;
+    DROP TABLE trials;
+    ALTER TABLE trials_whole RENAME TO trials;";
 
 /// The table of the records that a release made once from what earlier
 /// releases stored, and the migration that makes it: a database with no run

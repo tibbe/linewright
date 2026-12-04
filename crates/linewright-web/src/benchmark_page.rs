@@ -25,7 +25,7 @@ use linewright_core::benchmarks::{
 use linewright_core::name::Name;
 use linewright_core::phrase::Status;
 use linewright_core::runs::RunId;
-use linewright_core::task::{BenchmarkChoice, CapturedFrom};
+use linewright_core::task::BenchmarkChoice;
 
 use super::benchmark_run_page::state_status;
 use super::caller::{Asking, Reader};
@@ -54,7 +54,7 @@ use super::{
 /// A task's row.
 struct TaskRow {
     name: Name,
-    run: CapturedFrom,
+    run: RunId,
     run_href: String,
     criteria: CriteriaShown,
     /// "View", linking to the task's Task.
@@ -76,7 +76,7 @@ impl TaskRow {
                 href: task_path(task.id),
                 name: format!("task {}", task.name),
             },
-            run_href: run_path(&task.run),
+            run_href: run_path(task.run),
             name: task.name,
             run: task.run,
             criteria: match task.criteria {
@@ -102,9 +102,8 @@ struct BenchmarkRunRow {
     /// How many tasks it runs.
     tasks: usize,
     configurations: usize,
-    /// Kept up by the page's script while it is open; `None` where its end
-    /// was not kept.
-    duration: Option<Html>,
+    /// Kept up by the page's script while it is open.
+    duration: Html,
     /// Of its trials and its scorers, and how many of its trials have none.
     cost: String,
 }
@@ -125,9 +124,7 @@ impl BenchmarkRunRow {
             state,
             tasks: row.tasks,
             configurations: row.configurations,
-            duration: row
-                .duration_seconds
-                .map(|seconds| html::duration(None, seconds, running)),
+            duration: html::duration(None, row.duration_seconds, running),
             cost,
         }
     }

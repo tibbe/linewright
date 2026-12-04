@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::benchmarks::{BenchmarkId, Benchmarks, ChosenBenchmark, KeptTask};
 use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
-use crate::input::{Input, SessionUpTo};
+use crate::input::Input;
 use crate::name::Name;
 use crate::pipeline::StageName;
 use crate::runs::{Recorded, RunId, Runs, Visit};
@@ -178,75 +178,6 @@ impl std::str::FromStr for Target {
     }
 }
 
-/// The run a task was captured from: by its ID or, for a run whose record
-/// an earlier release did not keep in the database, by the ID it had then,
-/// such as `7/implement-2`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(try_from = "CapturedFromRead", untagged)]
-pub enum CapturedFrom {
-    Run(RunId),
-    Before(String),
-}
-
-/// What a task's `run` holds: a number, or text.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-enum CapturedFromRead {
-    Number(u64),
-    Text(String),
-}
-
-impl TryFrom<CapturedFromRead> for CapturedFrom {
-    type Error = String;
-
-    fn try_from(read: CapturedFromRead) -> Result<CapturedFrom, String> {
-        match read {
-            CapturedFromRead::Number(n) => RunId::new(n)
-                .map(CapturedFrom::Run)
-                .ok_or_else(|| crate::runs::not_a_run_id(n)),
-            CapturedFromRead::Text(text) => text.parse(),
-        }
-    }
-}
-
-impl CapturedFrom {
-    /// The run, where it is kept.
-    pub fn run(&self) -> Option<RunId> {
-        match self {
-            CapturedFrom::Run(run) => Some(*run),
-            CapturedFrom::Before(_) => None,
-        }
-    }
-}
-
-/// A run ID, or else an earlier ID: one that holds a `/`.
-impl std::str::FromStr for CapturedFrom {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<CapturedFrom, String> {
-        match text.parse() {
-            Ok(run) => Ok(CapturedFrom::Run(run)),
-            Err(_) if text.contains('/') => Ok(CapturedFrom::Before(text.to_owned())),
-            Err(e) => Err(e),
-        }
-    }
-}
-
-impl fmt::Display for CapturedFrom {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            CapturedFrom::Run(run) => write!(f, "{run}"),
-            CapturedFrom::Before(id) => f.write_str(id),
-        }
-    }
-}
-
-impl From<RunId> for CapturedFrom {
-    fn from(run: RunId) -> CapturedFrom {
-        CapturedFrom::Run(run)
-    }
-}
-
 /// Why a run was not captured.
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
@@ -254,8 +185,8 @@ pub enum CaptureError {
     NoSuchRun(RunId),
     #[error("the run {0} recorded no input, so it cannot be captured")]
     NoInput(RunId),
-    #[error("the run {run}'s record lacks the {part}, so it cannot be captured")]
-    Lacks { run: RunId, part: TaskPart },
+    #[error("the run {0}'s record lacks the session, so it cannot be captured")]
+    LacksSession(RunId),
     #[error("a task named {task} already exists in {benchmark}")]
     Taken { task: Name, benchmark: Name },
     #[error("there is no benchmark {0}")]
@@ -288,7 +219,7 @@ impl CaptureError {
         match self {
             CaptureError::NoSuchRun(_) | CaptureError::NoSuchBenchmark(_) => Refusal::NoSuch,
             CaptureError::NoInput(_)
-            | CaptureError::Lacks { .. }
+            | CaptureError::LacksSession(_)
             | CaptureError::Taken { .. }
             | CaptureError::BenchmarkTaken(_)
             | CaptureError::OtherStage { .. } => Refusal::Refused,
@@ -303,7 +234,7 @@ impl CaptureError {
             CaptureError::NoSuchRun(_)
             | CaptureError::NoSuchBenchmark(_)
             | CaptureError::NoInput(_)
-            | CaptureError::Lacks { .. }
+            | CaptureError::LacksSession(_)
             | CaptureError::Taken { .. }
             | CaptureError::BenchmarkTaken(_)
             | CaptureError::OtherStage { .. } => self.to_string(),
@@ -356,9 +287,9 @@ fn agent_stages(run: &Recorded) -> Vec<(StageName, Visit)> {
     stages
 }
 
-/// A run that can be captured: it recorded its input at its start, with
-/// every part, and so can be captured as a task of the whole pipeline. It
-/// can be captured as a task of a stage it went through.
+/// A run that can be captured: it recorded its input at its start, and so
+/// can be captured as a task of the whole pipeline. It can be captured as a
+/// task of a stage it went through.
 #[derive(Debug)]
 pub struct CapturableRun {
     run: RunId,
@@ -387,45 +318,13 @@ impl CapturableRun {
 /// `run`, of those `runs` keeps, if it can be captured, or why not.
 pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, CaptureError> {
     let recorded = runs.get(*run).await?.ok_or(CaptureError::NoSuchRun(*run))?;
-    let input = runs
-        .read_input(*run)
+    runs.read_input(*run)
         .await?
         .ok_or(CaptureError::NoInput(*run))?;
-    WholeInput::of(*run, input)?;
     Ok(CapturableRun {
         run: *run,
         stages: stages_gone_through(&recorded),
     })
-}
-
-/// A run's [`Input`] that lacks no part.
-#[derive(Debug)]
-struct WholeInput {
-    api_version: String,
-    start: Timestamp,
-    items: Vec<RecordedItem>,
-    heads: BTreeMap<String, CommitId>,
-    properties: RecordedProperties,
-    event: Value,
-    session: Option<SessionUpTo>,
-}
-
-impl WholeInput {
-    /// `input`, recorded by `run`, or the part it lacks.
-    fn of(run: RunId, input: Input) -> Result<WholeInput, CaptureError> {
-        let lacks = |part| CaptureError::Lacks { run, part };
-        Ok(WholeInput {
-            properties: input
-                .properties
-                .ok_or_else(|| lacks(TaskPart::Properties))?,
-            event: input.event.ok_or_else(|| lacks(TaskPart::Event))?,
-            api_version: input.api_version,
-            start: input.start,
-            items: input.items,
-            heads: input.heads,
-            session: input.session,
-        })
-    }
 }
 
 /// What a run gives a task of a target: its item, what it recorded as it
@@ -434,7 +333,7 @@ impl WholeInput {
 #[derive(Debug)]
 struct CapturedInput {
     item: Option<Number>,
-    input: WholeInput,
+    input: Input,
     session: Option<(PathBuf, u64)>,
 }
 
@@ -462,7 +361,7 @@ async fn captured_input(
             runs.read_stage_input(run, visit).await?
         }
     };
-    let input = WholeInput::of(run, input.ok_or(CaptureError::NoInput(run))?)?;
+    let input = input.ok_or(CaptureError::NoInput(run))?;
     let session = match &input.session {
         None => None,
         Some(up_to) => {
@@ -471,10 +370,7 @@ async fn captured_input(
                 .iter()
                 .rev()
                 .find(|session| session.worker == up_to.worker)
-                .ok_or(CaptureError::Lacks {
-                    run,
-                    part: TaskPart::Session,
-                })?;
+                .ok_or(CaptureError::LacksSession(run))?;
             Some((entry.dir.join(TRANSCRIPT), up_to.bytes))
         }
     };
@@ -634,10 +530,7 @@ pub async fn capture(
         let kept = match std::fs::read(&transcript) {
             Ok(read) => up_to(read, bytes),
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Err(CaptureError::Lacks {
-                    run,
-                    part: TaskPart::Session,
-                });
+                return Err(CaptureError::LacksSession(run));
             }
             Err(e) => {
                 return Err(anyhow::Error::from(e)
@@ -704,7 +597,7 @@ pub struct Task {
     target: Target,
     item: Option<Number>,
     start: Timestamp,
-    run: CapturedFrom,
+    run: RunId,
     items: Vec<TaskItem>,
     event: Value,
     session: Option<PathBuf>,
@@ -788,8 +681,8 @@ impl Task {
     }
 
     /// The run the task was captured from.
-    pub fn run(&self) -> &CapturedFrom {
-        &self.run
+    pub fn run(&self) -> RunId {
+        self.run
     }
 
     pub fn items(&self) -> &[TaskItem] {
@@ -980,19 +873,14 @@ struct TaskFileRead {
     target: Target,
     item: Option<Number>,
     start: Timestamp,
-    run: CapturedFrom,
+    run: RunId,
 }
 
-/// `task.json` in `dir`: a `stage` in place of a `target` is the target of
-/// that stage.
+/// `task.json` in `dir`.
 fn read_task_file(dir: &Path) -> Result<TaskFileRead, TaskRefusal> {
     let file: serde_json::Map<String, Value> = read_json(dir, TASK_FILE, TaskPart::Target)?;
-    let target = match file.get("target") {
-        Some(_) => task_field(&file, TaskPart::Target, "target")?,
-        None => Target::Stage(task_field(&file, TaskPart::Target, "stage")?),
-    };
     Ok(TaskFileRead {
-        target,
+        target: task_field(&file, TaskPart::Target, "target")?,
         item: match file.get("item") {
             None | Some(Value::Null) => None,
             Some(_) => Some(task_field(&file, TaskPart::Item, "item")?),

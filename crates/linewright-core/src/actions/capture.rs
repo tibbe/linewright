@@ -103,8 +103,8 @@ impl AddTaskError {
                 "Run {run} did not go through {stage}, and {benchmark} holds tasks of {stage}."
             ),
             CaptureError::NoInput(run) => format!("Run {run} recorded no input."),
-            CaptureError::Lacks { run, part } => {
-                format!("The record of run {run} lacks {part}.")
+            CaptureError::LacksSession(run) => {
+                format!("The record of run {run} lacks its session.")
             }
             CaptureError::NoSuchRun(run) => no_such_run(run),
             CaptureError::BenchmarkTaken(name) => benchmark_taken(name),

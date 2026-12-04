@@ -13,8 +13,8 @@ async fn board(work_dir: &Path) -> PathBuf {
     let repo = work_dir.join(REPO);
     runs_in(&repo).await;
     keep_benchmark(&repo, "board", "design").await;
-    keep_task(&repo, "board", "lanes", "1", "Stacks them.\n").await;
-    let columns = keep_task(&repo, "board", "columns", "2", "Names them.\n").await;
+    keep_task(&repo, "board", "lanes", 1, "Stacks them.\n").await;
+    let columns = keep_task(&repo, "board", "columns", 2, "Names them.\n").await;
     let git = repo.join(format!("tasks/{columns}/commits.git"));
     std::fs::create_dir_all(git.join("objects")).unwrap();
     std::fs::write(git.join("HEAD"), "ref\n").unwrap();
@@ -351,7 +351,7 @@ async fn lw_benchmark_run_show_shows_its_state_its_results_and_each_trial() {
         &repo,
         1,
         (1, 0, 1),
-        "state = 'unscored', outcome = 'failed', seconds = 30, unscored = 'outcome'",
+        "state = 'unscored', outcome = 'failed', stages = '[]', seconds = 30, unscored = 'outcome'",
     )
     .await;
     trial(&repo, 1, (1, 1, 0), "state = 'running'").await;
@@ -526,7 +526,7 @@ async fn lw_benchmark_lists_its_benchmark_runs_latest_first() {
         &repo,
         1,
         (1, 0, 0),
-        "state = 'scored', outcome = 'done', seconds = 9, correctness = 'fail', leak = 0",
+        "state = 'scored', outcome = 'done', stages = '[]', seconds = 9, correctness = 'fail', leak = 0",
     )
     .await;
     let cancelled = serve.lw(&["benchmark-run", "cancel", "1"]).await;

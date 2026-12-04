@@ -28,7 +28,7 @@ use crate::session::{
     self, Beside, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions,
     converse, infra, lock_set_whole, open_session, parse_retry, retries_infrastructure_failure,
 };
-use crate::task::{CapturedFrom, Task};
+use crate::task::Task;
 use crate::work_settings::SessionSettings;
 use crate::{COMMAND, version_and_commit};
 
@@ -72,7 +72,7 @@ pub enum ScoreRefusal {
     #[error("the output has no `{TASK}` part, which names the run its task was captured from")]
     NoTask,
     #[error("the output's `{TASK}` part names the run {named}, not {task}, the run of the task")]
-    OtherRun { named: String, task: CapturedFrom },
+    OtherRun { named: String, task: RunId },
     #[error("the output's `{part}` part cannot be read: {error}")]
     Unreadable { part: &'static str, error: String },
     #[error("the output already holds a score, `{SCORE}`")]
@@ -96,10 +96,10 @@ impl ScoreableTrial {
             Ok(_) | Err(_) => return Err(ScoreRefusal::Outcome(ended)),
         };
         let named = read_part(&dir, TASK)?.ok_or(ScoreRefusal::NoTask)?;
-        if named.parse::<CapturedFrom>().as_ref() != Ok(task.run()) {
+        if named.parse::<RunId>() != Ok(task.run()) {
             return Err(ScoreRefusal::OtherRun {
                 named,
-                task: task.run().clone(),
+                task: task.run(),
             });
         }
         match std::fs::symlink_metadata(dir.join(SCORE)) {

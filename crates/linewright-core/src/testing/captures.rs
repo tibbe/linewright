@@ -6,7 +6,7 @@ use crate::name::Name;
 use crate::runs::{RunId, Runs};
 use crate::store::Store;
 use crate::task::{self, BenchmarkChoice, CaptureError, Criteria, Target};
-use crate::testing::{World, back_door, keep_record, runs_in};
+use crate::testing::{World, keep_record, runs_in};
 
 pub async fn runs(world: &World) -> Runs {
     runs_in(&world.work_dir).await
@@ -92,23 +92,6 @@ pub async fn capture_into(
     task::capture(&*world.store, capturable, &criteria, &benchmarks).await
 }
 
-/// Takes the properties out of every input recorded in the repository's work
-/// directory `work`, as Linewright recorded inputs before it recorded the
-/// properties.
-pub async fn record_as_before_the_properties(work: &Path) {
-    let pool = back_door(work).await;
-    for update in [
-        "UPDATE run_inputs SET input = json_remove(input, '$.properties')",
-        "UPDATE run_stage_inputs SET input = json_remove(input, '$.properties')",
-    ] {
-        sqlx::query(update)
-            .execute(&pool)
-            .await
-            .unwrap_or_else(|e| panic!("taking out the properties: {e}"));
-    }
-    pool.close().await;
-}
-
 /// The ticket "Gadgets", assigned to Linewright as an implement stage left
 /// it before its run recorded its input: the ticket,
 /// the ID of its implement run, 1, and the branches that run was given,
@@ -144,22 +127,13 @@ pub fn benchmark(name: &str) -> Name {
     name.parse().unwrap()
 }
 
-/// Keeps the run 1, with no item and no stage, ended done, in the database
-/// of `work_dir`: what a schedule started.
-pub async fn hourly_run_kept(work_dir: &Path) {
+/// Keeps the run 1, of triage on #1 alone, ended done, in the database of
+/// `work_dir`.
+pub async fn triage_run_kept(work_dir: &Path) {
+    let record = super::item_run_record(1, 1, "triage", Some("done"), &serde_json::json!([]));
     keep_record(
         work_dir,
-        &serde_json::json!({
-            "id": 1,
-            "started_by": {
-                "event": {"event": "cron_fired", "schedule": "0 * * * *",
-                    "time": "2026-10-01T13:00:00Z"},
-                "entry": 1,
-            },
-            "started_at": "2026-10-01T13:00:01Z",
-            "ended_at": "2026-10-01T13:00:05Z",
-            "sessions": ["sessions/automation-hourly.md/20261001T130002Z-automation"],
-        }),
+        &serde_json::from_str(&record).unwrap_or_else(|e| panic!("the record: {e}")),
     )
     .await;
 }
