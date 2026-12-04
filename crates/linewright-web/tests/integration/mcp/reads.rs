@@ -56,7 +56,7 @@ async fn get_item_returns_the_item_its_screen_shows() {
             "number": 1,
             "title": "Do the thing",
             "pull_request": false,
-            "status": { "form": "left-alone", "no_required_label": false },
+            "status": { "form": "left-alone" },
             "runs": [],
             "left_out": 0,
         })
@@ -64,6 +64,92 @@ async fn get_item_returns_the_item_its_screen_shows() {
     assert_eq!(
         refusal(&mcp.call("get_item", json!({ "number": 9 })).await),
         "No such item #9"
+    );
+}
+
+/// The Status stat, the parent and the waits, as the item's screen shows
+/// them: the status with its card status and its card's line, the parent by
+/// its number, and a row for each thing waited for.
+#[test_log::test(tokio::test)]
+async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows() {
+    let pages = with_work(None).await;
+    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    let bill = mcp.shown("get_item", json!({ "number": 2 })).await;
+
+    let status = &bill["status"];
+    assert_eq!(
+        (&status["form"], &status["status"], &status["card_status"]),
+        (&json!("status"), &json!("working"), &json!("in-flight")),
+        "{bill}"
+    );
+    assert!(
+        status["description"]
+            .as_str()
+            .is_some_and(|line| line.starts_with("implement · 12m")),
+        "{bill}"
+    );
+    assert_eq!(
+        (&bill["parent_issue"], &bill["filed_by"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(bill.get("waiting_for"), None);
+
+    let waits = super::super::item::with_waits(linewright_core::engine::Hold::UsageLimit {
+        resets_at: None,
+    })
+    .await;
+    let waits_token = token_of(&waits, Role::Viewer, "Vera Viewer").await;
+    let waiting = Mcp::new(&waits, &waits_token)
+        .shown("get_item", json!({ "number": 1 }))
+        .await;
+
+    assert_eq!(
+        waiting["waiting_for"],
+        json!([
+            { "thing": { "kind": "run", "run_id": 7 }, "until": "the run ends or comes to a wait" },
+            {
+                "thing": { "kind": "issue", "number": 2, "title": "Fix the build" },
+                "until": "the issue is closed"
+            },
+            { "thing": { "kind": "issue", "number": 3 }, "until": "the issue is closed" },
+            { "thing": { "kind": "named", "name": "The drain" }, "until": "`serve` restarts" },
+            {
+                "thing": { "kind": "named", "name": "The usage limit" },
+                "until": "no session waits for the usage limit"
+            },
+            {
+                "thing": { "kind": "named", "name": "The environment" },
+                "until": "the environment is built"
+            },
+            {
+                "thing": { "kind": "named", "name": "The repository's files" },
+                "until": "the default branch has files that Linewright can use"
+            },
+            {
+                "thing": { "kind": "named", "name": "A place among the working runs" },
+                "until": "fewer than `max-runs` runs work"
+            },
+        ])
+    );
+    assert_eq!(waiting["status"]["form"], "status", "{waiting}");
+
+    let reset = super::super::item::with_waits(linewright_core::engine::Hold::UsageLimit {
+        resets_at: Some(at("2026-10-01T13:00:00Z")),
+    })
+    .await;
+    let reset_token = token_of(&reset, Role::Viewer, "Vera Viewer").await;
+    let with_a_reset = Mcp::new(&reset, &reset_token)
+        .shown("get_item", json!({ "number": 1 }))
+        .await;
+
+    assert_eq!(
+        with_a_reset["waiting_for"][4],
+        json!({
+            "thing": { "kind": "named", "name": "The usage limit" },
+            "until": "2026-10-01 13:00:00 UTC"
+        })
     );
 }
 

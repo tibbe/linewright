@@ -1,4 +1,6 @@
+use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::repo_files::FileError;
+use linewright_core::runs::RunId;
 use serde_json::json;
 
 use super::*;
@@ -200,36 +202,28 @@ async fn the_item_pages_heading_holds_its_icon_then_its_title_and_number_as_one_
     assert_no_words_loose_in_a_flex(&html, "#item, #heading");
 }
 
-/// The item page shows, after an item's status, the files of the
-/// repository's that Linewright cannot use.
+/// The item page leaves out the files of the repository's that Linewright
+/// cannot use: the shell's notice and Server show them.
 #[test_log::test(tokio::test)]
-async fn the_item_page_shows_the_files_of_the_repositorys_linewright_cannot_use() {
-    let error = "not one of Linewright's files";
+async fn the_item_page_leaves_out_the_files_of_the_repositorys_linewright_cannot_use() {
     let pages = with_the_thing(linewright_core::status::View {
         unusable: vec![FileError {
             path: ".linewright/automations/weekly.md".into(),
-            error: error.into(),
+            error: "not one of Linewright's files".into(),
         }],
         ..view()
     })
     .await;
 
-    let with_one = pages.page("/items/1").await;
-    pages.publish(view());
-    let with_none = pages.page("/items/1").await;
+    let html = pages.page("/items/1").await;
 
-    let left_alone = ("Status".to_string(), "Left alone".to_string());
-    assert_eq!(
-        item_facts(&with_one),
-        [
-            left_alone.clone(),
-            (
-                "Repository files Linewright cannot use".to_string(),
-                format!("`.linewright/automations/weekly.md`: {error}")
-            )
-        ]
+    assert_eq!(item_stats(&html), [stat("Status", "Left alone", None)]);
+    assert!(select(&html, "#item dl").is_empty(), "{}", html.html());
+    assert!(
+        !text(select(&html, "#item")[0]).contains("weekly.md"),
+        "{}",
+        html.html()
     );
-    assert_eq!(item_facts(&with_none), [left_alone]);
 }
 
 /// An earlier run of the item lists as it ended, linking to its page.
@@ -263,51 +257,234 @@ async fn the_item_page_lists_an_earlier_run_as_it_ended() {
     assert_no_status_by_colour_alone(&html);
 }
 
-/// The Status fact in each of its forms, Parent issue and Sub-issues, and
-/// Filed by naming the run that filed the item, linking to it.
+/// A stat as the item page shows it: its label, its value and its
+/// description.
+type StatShown = (String, String, Option<String>);
+
+fn stat(label: &str, value: &str, description: Option<&str>) -> StatShown {
+    (
+        label.to_string(),
+        value.to_string(),
+        description.map(str::to_string),
+    )
+}
+
+/// The item page's stats, in a daisyUI `stats`, each its `stat-title`, its
+/// `stat-value` in `text-xl` and `font-semibold`, and its `stat-desc` in
+/// `text-sm`, where it has one.
+fn item_stats(html: &Html) -> Vec<StatShown> {
+    select(html, "#item .stats > .stat")
+        .into_iter()
+        .map(|stat| {
+            let value = select_in(stat, ".stat-value")[0];
+            assert!(has_classes(value, &["text-xl", "font-semibold"]));
+            let description = select_in(stat, ".stat-desc").first().map(|description| {
+                assert!(has_classes(*description, &["text-sm"]));
+                text(*description)
+            });
+            (
+                text(select_in(stat, ".stat-title")[0]),
+                text(value),
+                description,
+            )
+        })
+        .collect()
+}
+
+/// The stat labelled `label` on `html`.
+fn the_stat<'a>(html: &'a Html, label: &str) -> ElementRef<'a> {
+    select(html, "#item .stats > .stat")
+        .into_iter()
+        .find(|stat| text(select_in(*stat, ".stat-title")[0]) == label)
+        .unwrap_or_else(|| panic!("no stat {label}: {}", html.html()))
+}
+
+/// The status that the Status stat shows by a status text, if it shows one.
+fn status_stat_shown(html: &Html) -> Option<StatusShown> {
+    let status = the_stat(html, "Status");
+    select_in(select_in(status, ".stat-value")[0], ".status-text")
+        .first()
+        .map(|status_text| status_shown(*status_text))
+}
+
+/// Status of an item with a status that heads no lane: a status text of its
+/// card's card status, or the status alone where its card shows none, with
+/// its card's line under it. Filed by names the run that filed it, linking to
+/// it, and Parent the issue it is a sub-issue of, linking to its Item.
 #[test_log::test(tokio::test)]
-async fn the_item_page_shows_the_status_forms_related_items_and_the_run_that_filed_it() {
+async fn the_status_of_an_item_on_a_card_is_its_status_with_its_cards_line() {
     let pages = with_work(None).await;
 
     let bill = pages.page("/items/2").await;
-    let invoices = pages.page("/items/1").await;
+    let send = pages.page("/items/3").await;
     let export = pages.page("/items/4").await;
 
-    let facts = item_facts(&bill);
+    let stats = item_stats(&bill);
+    assert_eq!(
+        (&stats[0].0[..], &stats[0].1[..]),
+        ("Status", "Working"),
+        "{stats:?}"
+    );
     assert!(
-        facts[0].1.starts_with("Working · implement · 12m"),
-        "{facts:?}"
+        stats[0]
+            .2
+            .as_deref()
+            .is_some_and(|line| line.starts_with("implement · 12m")),
+        "{stats:?}"
     );
     assert_eq!(
-        facts[1..],
-        [
-            (
-                "Parent issue".to_string(),
-                "Invoices #1 — 0/2 sub-issues closed".to_string()
-            ),
-            ("Filed by".to_string(), "Run 1".to_string()),
-        ]
+        stats[1..],
+        [stat("Parent", "#1", None), stat("Filed by", "Run 1", None)]
     );
-    let filed_by = select(&bill, "#item a[href='/runs/1']");
+    assert_eq!(
+        status_stat_shown(&bill),
+        Some(StatusShown {
+            tone: "info".into(),
+            reads_as: "in flight".into()
+        })
+    );
+    let parent = the_stat(&bill, "Parent");
+    assert_eq!(
+        select_in(parent, "svg[data-icon=issue-opened]").len(),
+        1,
+        "{}",
+        parent.html()
+    );
+    let parent_link = select_in(parent, "a[href='/items/1']");
+    assert_eq!(parent_link.len(), 1, "{}", parent.html());
+    assert!(has_classes(parent_link[0], &["link", "link-hover"]));
+    let filed_by = select_in(the_stat(&bill, "Filed by"), "a[href='/runs/1']");
     assert_eq!(filed_by.len(), 1);
     assert!(has_classes(filed_by[0], &["link", "link-hover"]));
+
+    let failed = &item_stats(&send)[0];
+    assert_eq!((&failed.0[..], &failed.1[..]), ("Status", "Needs a person"));
+    assert!(
+        failed
+            .2
+            .as_deref()
+            .is_some_and(|line| line.starts_with("run failed · ")),
+        "{failed:?}"
+    );
     assert_eq!(
-        item_facts(&invoices),
+        status_stat_shown(&send),
+        Some(StatusShown {
+            tone: "error".into(),
+            reads_as: "failed".into()
+        })
+    );
+
+    let done = &item_stats(&export)[0];
+    assert_eq!((&done.0[..], &done.1[..]), ("Status", "Done"));
+    assert!(
+        done.2
+            .as_deref()
+            .is_some_and(|line| line.starts_with("closed as completed · 2026-10-01 12:0")),
+        "{done:?}"
+    );
+    assert_eq!(status_stat_shown(&export), None);
+    assert_no_status_by_colour_alone(&bill);
+}
+
+/// An issue that heads a lane without a status is left alone, and Sub-issues
+/// says how many of its sub-issues are closed; an issue with no sub-issues
+/// shows no Sub-issues, and one with no parent no Parent.
+#[test_log::test(tokio::test)]
+async fn an_issue_heading_a_lane_shows_how_many_of_its_sub_issues_are_closed() {
+    let pages = with_work(None).await;
+
+    let invoices = pages.page("/items/1").await;
+
+    assert_eq!(
+        item_stats(&invoices),
         [
-            ("Status".to_string(), "Left alone".to_string()),
-            (
-                "Sub-issues".to_string(),
-                "0 of 2 closedBill a customer #2Send an invoice #3".to_string()
-            ),
+            stat("Status", "Left alone", None),
+            stat("Sub-issues", "0 of 2 closed", None),
         ]
     );
-    let ended = &item_facts(&export)[0];
-    assert!(
-        ended
-            .1
-            .starts_with("Done · closed as completed · 2026-10-01 12:0"),
-        "{ended:?}"
-    );
+}
+
+/// An issue that heads a finished lane shows its status alone, and says that
+/// its lane finished, after "no required label" where it lacks the label.
+#[test_log::test(tokio::test)]
+async fn an_issue_heading_a_finished_lane_says_when_it_finished() {
+    for (require_label, description) in [
+        (None, "finished 2026-10-01 12:0"),
+        (
+            Some("linewright"),
+            "no required label · finished 2026-10-01 12:0",
+        ),
+    ] {
+        let pages = with_a_finished_lane(require_label).await;
+
+        let html = pages.page("/items/1").await;
+
+        let stats = item_stats(&html);
+        assert_eq!(
+            (&stats[0].0[..], &stats[0].1[..]),
+            ("Status", "Done"),
+            "{stats:?}"
+        );
+        assert!(
+            stats[0]
+                .2
+                .as_deref()
+                .is_some_and(|line| line.starts_with(description)),
+            "{require_label:?}: {stats:?}"
+        );
+        assert_eq!(stats[1..], [stat("Sub-issues", "1 of 1 closed", None)]);
+        assert_eq!(status_stat_shown(&html), None);
+    }
+}
+
+/// #1, "Invoices", closed, heading its sub-issue #2, "Bill a customer",
+/// closed, each done by a run.
+async fn with_a_finished_lane(require_label: Option<&str>) -> Pages {
+    let pages = Pages::of(view()).await;
+    let store = &pages.store;
+    let invoices = store.open_issue("maintainer", "Invoices", "", &[]);
+    let bill = store.open_issue(LINEWRIGHT, "Bill a customer", "", &[]);
+    store.add_sub_issue_as(LINEWRIGHT, invoices, bill).unwrap();
+    store.close_issue_as_completed(bill).unwrap();
+    store.close_issue_as_completed(invoices).unwrap();
+    let runs = &pages.sources.runs;
+    for number in [invoices, bill] {
+        let run =
+            linewright_core::testing::runs::begun(runs, Some(number.0), "2026-10-01T11:00:00Z")
+                .await;
+        runs.done(run, at("2026-10-01T11:10:00Z")).await.unwrap();
+    }
+    publish_items(&pages, &[invoices, bill], require_label, vec![], vec![]).await;
+    pages
+}
+
+/// Publishes a view whose work holds `numbers` as the store has them, with
+/// `require_label`, the events `waiting` and the holds `holds`.
+async fn publish_items(
+    pages: &Pages,
+    numbers: &[linewright_core::domain::Number],
+    require_label: Option<&str>,
+    waiting: Vec<linewright_core::board::Waiting>,
+    holds: Vec<Hold>,
+) {
+    let mut items = std::collections::BTreeMap::new();
+    for number in numbers {
+        let read = linewright_core::store::Store::any_item(&*pages.store, *number)
+            .await
+            .unwrap()
+            .unwrap();
+        items.insert(*number, linewright_core::board::ItemSeen::of(&read));
+    }
+    pages.publish(linewright_core::status::View {
+        work: linewright_core::board::Work {
+            items,
+            require_label: require_label.map(str::to_string),
+            waiting,
+            holds,
+            ..work()
+        },
+        ..view()
+    });
 }
 
 /// An item that no run held or filed, and that no event waits on, is left
@@ -318,14 +495,157 @@ async fn the_item_page_leaves_an_item_without_a_run_alone_naming_the_required_la
     pages
         .store
         .open_issue("maintainer", "Unrelated", "", &["ready-for-human"]);
+    let with_the_label = with_the_thing(view()).await;
 
     let html = pages.page("/items/5").await;
+    let labelled = with_the_label.page("/items/1").await;
 
     assert_eq!(
-        item_facts(&html),
+        item_stats(&html),
+        [stat("Status", "Left alone", Some("no required label"))]
+    );
+    assert_eq!(item_stats(&labelled), [stat("Status", "Left alone", None)]);
+    assert_eq!(status_stat_shown(&html), None);
+}
+
+/// The rows of Waiting for, each its cells, the first a row header.
+fn waits_shown(html: &Html) -> Vec<[String; 2]> {
+    select(html, "#waiting-for tbody tr")
+        .into_iter()
+        .map(|row| {
+            let thing = select_in(row, ":scope > th");
+            let until = select_in(row, ":scope > td");
+            assert_eq!((thing.len(), until.len()), (1, 1), "{}", row.html());
+            [text(thing[0]), text(until[0])]
+        })
+        .collect()
+}
+
+/// #1, "Do the thing", with what waits on it: the run that holds it, the
+/// issues that block it, #2 "Fix the build" read and #3 not, the holds in
+/// force, and a place among the working runs.
+pub(super) async fn with_waits(usage_limit: Hold) -> Pages {
+    let pages = with_the_thing(view()).await;
+    let read = pages
+        .store
+        .open_issue("maintainer", "Fix the build", "", &[]);
+    let waits = |why| linewright_core::board::Waiting {
+        item: Some(linewright_core::domain::Number(1)),
+        at: at("2026-10-01T11:30:00Z"),
+        why,
+    };
+    let number = linewright_core::domain::Number;
+    publish_items(
+        &pages,
+        &[number(1), read],
+        None,
+        vec![
+            waits(Why::Queued),
+            waits(Why::Blocked(vec![number(3), read])),
+            waits(Why::Held(Holder::Run(RunId::new(7).unwrap()))),
+            waits(Why::Hold(Hold::Environment)),
+        ],
+        vec![Hold::Drain, usage_limit, Hold::Files],
+    )
+    .await;
+    pages
+}
+
+/// Waiting for is a table, named with `pause-circle`, of a row for each
+/// thing Linewright waits for, in the order of the waits, each blocking issue
+/// a row of its own, by its item name, and a run "Run" and its ID, linking to
+/// its Run.
+#[test_log::test(tokio::test)]
+async fn waiting_for_is_a_table_of_a_row_for_each_thing_in_the_order_of_the_waits() {
+    let pages = with_waits(Hold::UsageLimit {
+        resets_at: Some(at("2026-10-01T13:00:00Z")),
+    })
+    .await;
+
+    let html = pages.page("/items/1").await;
+
+    let row = |thing: &str, until: &str| [thing.to_string(), until.to_string()];
+    assert_eq!(
+        waits_shown(&html),
+        [
+            row("Run 7", "the run ends or comes to a wait"),
+            row("Fix the build #2", "the issue is closed"),
+            row("#3", "the issue is closed"),
+            row("The drain", "`serve` restarts"),
+            row("The usage limit", "2026-10-01 13:00:00 UTC"),
+            row("The environment", "the environment is built"),
+            row(
+                "The repository's files",
+                "the default branch has files that Linewright can use"
+            ),
+            row(
+                "A place among the working runs",
+                "fewer than `max-runs` runs work"
+            ),
+        ]
+    );
+    let table = select(&html, "#item .table-card")[0];
+    let title = select_in(table, ".card-title")[0];
+    assert_eq!(text(title), "Waiting for");
+    assert_eq!(
+        select_in(title, "svg[data-icon=pause-circle]").len(),
+        1,
+        "{}",
+        title.html()
+    );
+    assert_eq!(
+        select_in(table, "thead th")
+            .into_iter()
+            .map(text)
+            .collect::<Vec<_>>(),
+        ["Waiting for", "Until"]
+    );
+    let run = select(&html, "#waiting-for a[href='/runs/7']");
+    assert_eq!(run.len(), 1);
+    assert!(has_classes(run[0], &["link", "link-hover"]));
+    assert_eq!(
+        select(&html, "#waiting-for a[href='/items/2']").len(),
+        1,
+        "the title of a blocker links to its Item"
+    );
+}
+
+/// The usage limit with no reset time waits until no session waits for it;
+/// an item that waits for nothing has no Waiting for.
+#[test_log::test(tokio::test)]
+async fn the_usage_limit_without_a_reset_time_waits_until_no_session_waits_for_it() {
+    let pages = with_waits(Hold::UsageLimit { resets_at: None }).await;
+    let waiting_for_nothing = with_the_thing(view()).await;
+
+    let html = pages.page("/items/1").await;
+    let nothing = waiting_for_nothing.page("/items/1").await;
+
+    assert!(waits_shown(&html).contains(&[
+        "The usage limit".to_string(),
+        "no session waits for the usage limit".to_string()
+    ]));
+    assert_eq!(select(&nothing, "#waiting-for"), [] as [ElementRef<'_>; 0]);
+    assert_eq!(
+        select(&nothing, "#item .table-card"),
+        [] as [ElementRef<'_>; 0]
+    );
+}
+
+/// Until the related items are tables, a card lists the sub-issues, the pull
+/// requests and the closed issues, and nothing else.
+#[test_log::test(tokio::test)]
+async fn the_facts_card_lists_only_the_related_items() {
+    let pages = with_work(None).await;
+
+    let invoices = pages.page("/items/1").await;
+    let bill = pages.page("/items/2").await;
+
+    assert_eq!(
+        item_facts(&invoices),
         [(
-            "Status".to_string(),
-            "Left alone · no required label".to_string()
+            "Sub-issues".to_string(),
+            "Bill a customer #2Send an invoice #3".to_string()
         )]
     );
+    assert!(item_facts(&bill).is_empty(), "{}", bill.html());
 }

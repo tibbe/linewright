@@ -8,7 +8,7 @@ mod words;
 
 pub use facts::{ItemFacts, Related, StatusFact, SubIssues, WaitFor, item_facts};
 pub use seen::{ClosingSeen, IssueClosed, IssueSeen, ItemSeen, PullSeen, SubIssueSeen};
-pub use words::{card_line, waiting_for_line};
+pub use words::{card_line, ends, status_description, waiting_for_line};
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};

@@ -429,10 +429,14 @@ async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view
     assert_eq!(text(select(heading, "h1.card-title")[0]), "Ship gh #1");
 
     pages.publish(linewright_core::status::View {
-        unusable: vec![linewright_core::repo_files::FileError {
-            path: ".linewright/briefs/x.md".into(),
-            error: "not one of Linewright's files".into(),
-        }],
+        work: linewright_core::board::Work {
+            waiting: vec![linewright_core::board::Waiting {
+                item: Some(linewright_core::domain::Number(1)),
+                at: pages.clock.now(),
+                why: linewright_core::engine::Why::Queued,
+            }],
+            ..work()
+        },
         ..view()
     });
     let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
@@ -442,8 +446,8 @@ async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view
 
     let changed = regions(&changed);
     assert_eq!(
-        text(select(region_of(&changed, "item"), "dd")[1]),
-        "`.linewright/briefs/x.md`: not one of Linewright's files"
+        text(select(region_of(&changed, "item"), "#waiting-for tbody th")[0]),
+        "A place among the working runs"
     );
 }
 

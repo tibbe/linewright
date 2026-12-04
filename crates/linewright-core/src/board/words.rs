@@ -1,11 +1,11 @@
-//! The board's words: a card's line and what an item waits for, as the
-//! screens and the tools show them.
+//! The board's words: a card's line, an item's status and what it waits
+//! for, as the screens and the tools show them.
 
 use crate::domain::IssueCloseReason;
 use crate::engine::Hold;
 use crate::phrase::Phrase;
 
-use super::{Card, CardLine, Ended, Held, Running, Stop, WaitFor};
+use super::{Card, CardLine, Ended, Held, Running, StatusFact, Stop, WaitFor};
 
 /// The line under `card`'s title, ending with when it entered its column
 /// where it says so; `None` for the title alone.
@@ -16,6 +16,28 @@ pub fn card_line(card: &Card) -> Option<Phrase> {
         (Some(line), Some(entered)) => Some(line.text(" · ").then(entered)),
         (line, entered) => line.or(entered),
     }
+}
+
+/// The description of an item's Status on its Item: its card's line; or, for
+/// an item without a card, "no required label" where it lacks the label, and
+/// "finished" and when for an issue whose lane finished, " · " between them;
+/// `None` for nothing.
+pub fn status_description(fact: &StatusFact) -> Option<Phrase> {
+    let (no_required_label, finished) = match fact {
+        StatusFact::Card { card, .. } => return card_line(card),
+        StatusFact::LaneHead {
+            no_required_label,
+            finished,
+            ..
+        } => (*no_required_label, *finished),
+        StatusFact::LeftAlone { no_required_label } => (*no_required_label, None),
+    };
+    let texts: Vec<Phrase> = no_required_label
+        .then(|| "no required label".into())
+        .into_iter()
+        .chain(finished.map(|at| Phrase::from("finished ").time(at)))
+        .collect();
+    (!texts.is_empty()).then(|| Phrase::join(texts, " · "))
 }
 
 /// How `ended` ended, in the board's words.
@@ -64,10 +86,10 @@ pub fn waiting_for_line(wait: &WaitFor) -> Phrase {
 }
 
 /// What ends `hold`.
-fn ends(hold: Hold) -> Phrase {
+pub fn ends(hold: Hold) -> Phrase {
     match hold {
         Hold::Drain => Phrase::default().code("serve").text(" restarts"),
-        Hold::UsageLimit { .. } => "no session waits for it".into(),
+        Hold::UsageLimit { .. } => "no session waits for the usage limit".into(),
         Hold::Environment => "the environment is built".into(),
         Hold::Files => "the default branch has files that Linewright can use".into(),
     }

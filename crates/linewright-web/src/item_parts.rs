@@ -75,10 +75,16 @@ impl<'a> ItemNumberLink<'a> {
     /// Linewright has not read is named: in the weight of the text around
     /// it.
     pub(super) fn alone(number: Number, repo: &'a str) -> ItemNumberLink<'a> {
+        ItemNumberLink::alone_as(number, repo, Weight::Inherit)
+    }
+
+    /// Item `number`'s number alone, in the repo `repo`, as heavy as
+    /// `weight` says.
+    pub(super) fn alone_as(number: Number, repo: &'a str, weight: Weight) -> ItemNumberLink<'a> {
         ItemNumberLink {
             number,
             repo,
-            weight: Weight::Inherit,
+            weight,
         }
     }
 }

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
+use linewright_core::actions::{Named, StatusStat, StatusValue, WaitRow, Waited};
 use linewright_core::board::{
     self, Board, BoardItems, CardStatus, Column, IssueClosed, IssueSeen, ItemFacts, ItemSeen,
     LaneHead, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
@@ -1641,6 +1642,170 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
         board::waiting_for_line(&WaitFor::Hold(Hold::Files)).to_string(),
         "the repository's files, until the default branch has files that Linewright can use"
     );
+}
+
+/// The waits are a row for each thing: the run, each blocking issue in number
+/// order, titled where Linewright read it, each hold in its rank, then a place
+/// among the working runs. The usage limit is one thing, whatever its reset
+/// time.
+#[test_log::test]
+fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
+    let mut items = std::collections::BTreeMap::new();
+    items.insert(
+        Number(8),
+        issue_with(|issue| {
+            issue.number = Number(8);
+            issue.title = "Fix the build".into();
+        }),
+    );
+    let resets = at("2026-10-01T13:00:00Z");
+    let rows = WaitRow::rows(
+        &[
+            WaitFor::Queued,
+            WaitFor::Hold(Hold::Files),
+            WaitFor::Blocked(vec![Number(8), Number(7)]),
+            WaitFor::Hold(Hold::UsageLimit {
+                resets_at: Some(resets),
+            }),
+            WaitFor::Hold(Hold::Environment),
+            WaitFor::Run(RunId::new(3).unwrap()),
+            WaitFor::Hold(Hold::Drain),
+            WaitFor::Blocked(vec![Number(7)]),
+            WaitFor::Hold(Hold::UsageLimit { resets_at: None }),
+        ],
+        &items,
+    );
+
+    let named = |name| Waited::Named { name };
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.thing.clone(), row.until.to_string()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                Waited::Run {
+                    run_id: RunId::new(3).unwrap()
+                },
+                "the run ends or comes to a wait".to_string()
+            ),
+            (
+                Waited::Issue {
+                    number: Number(7),
+                    title: None
+                },
+                "the issue is closed".into()
+            ),
+            (
+                Waited::Issue {
+                    number: Number(8),
+                    title: Some("Fix the build".into())
+                },
+                "the issue is closed".into()
+            ),
+            (named(Named::Drain), "`serve` restarts".into()),
+            (named(Named::UsageLimit), "2026-10-01 13:00:00 UTC".into()),
+            (named(Named::Environment), "the environment is built".into()),
+            (
+                named(Named::Files),
+                "the default branch has files that Linewright can use".into()
+            ),
+            (
+                named(Named::Place),
+                "fewer than `max-runs` runs work".into()
+            ),
+        ]
+    );
+    assert_eq!(
+        WaitRow::rows(
+            &[WaitFor::Hold(Hold::UsageLimit { resets_at: None })],
+            &items
+        )[0]
+        .until
+        .to_string(),
+        "no session waits for the usage limit"
+    );
+}
+
+/// What ends a hold is the column "Ends when" of the holds.
+#[test_log::test]
+fn what_ends_a_hold_is_the_column_ends_when_of_the_holds() {
+    let ends = |hold| board::ends(hold).to_string();
+    assert_eq!(ends(Hold::Drain), "`serve` restarts");
+    assert_eq!(
+        ends(Hold::UsageLimit { resets_at: None }),
+        "no session waits for the usage limit"
+    );
+    assert_eq!(ends(Hold::Environment), "the environment is built");
+    assert_eq!(
+        ends(Hold::Files),
+        "the default branch has files that Linewright can use"
+    );
+}
+
+/// The Status stat of each form of status: its value, and its description.
+#[rstest]
+#[case::a_card(
+    StatusFact::Card { column: Column::NeedsAPerson, card: run_failed_card() },
+    StatusValue::Status { status: Column::NeedsAPerson, card_status: Some(CardStatus::Failed) },
+    Some("run failed · 2026-10-01 11:00:00 UTC")
+)]
+#[case::a_lane_head_finished_without_the_label(
+    StatusFact::LaneHead {
+        column: Some(Column::Done),
+        no_required_label: true,
+        finished: Some(at("2026-09-29T12:00:00Z")),
+    },
+    StatusValue::Status { status: Column::Done, card_status: None },
+    Some("no required label · finished 2026-09-29 12:00:00 UTC")
+)]
+#[case::a_lane_head_finished(
+    StatusFact::LaneHead {
+        column: Some(Column::Done),
+        no_required_label: false,
+        finished: Some(at("2026-09-29T12:00:00Z")),
+    },
+    StatusValue::Status { status: Column::Done, card_status: None },
+    Some("finished 2026-09-29 12:00:00 UTC")
+)]
+#[case::a_lane_head_without_a_status(
+    StatusFact::LaneHead { column: None, no_required_label: false, finished: None },
+    StatusValue::LeftAlone,
+    None
+)]
+#[case::left_alone_without_the_label(
+    StatusFact::LeftAlone { no_required_label: true },
+    StatusValue::LeftAlone,
+    Some("no required label")
+)]
+#[case::left_alone(
+    StatusFact::LeftAlone { no_required_label: false },
+    StatusValue::LeftAlone,
+    None
+)]
+#[test_log::test]
+fn the_status_stat_shows_the_status_and_describes_it(
+    #[case] fact: StatusFact,
+    #[case] value: StatusValue,
+    #[case] description: Option<&str>,
+) {
+    let stat = StatusStat::of(&fact);
+
+    assert_eq!(stat.value, value);
+    assert_eq!(
+        stat.description.map(|phrase| phrase.to_string()).as_deref(),
+        description
+    );
+}
+
+/// The card of an item whose last run failed at 11:00.
+fn run_failed_card() -> board::Card {
+    let scene = a_parent_with_sub_issues();
+    match scene.facts(2).status {
+        StatusFact::Card { card, .. } => card,
+        status @ (StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) => {
+            panic!("{status:?}")
+        }
+    }
 }
 
 /// When a card last changed orders the unfinished lanes, latest first, and a
