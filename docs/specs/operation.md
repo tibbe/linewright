@@ -261,6 +261,10 @@ repository's value is a setting apart from the operator's
   dot as a `-`: `--setup-command` and `LINEWRIGHT_SETUP_COMMAND`.
 - **No value.** A key with no value, such as `setup:` with nothing under it,
   sets nothing, and so does a config file that holds nothing but comments.
+- **A required setting that is missing.** Where `--config` is not given and
+  the working directory has no `linewright.yaml`, the error for the setting
+  ends with "No config file was read: there is no `linewright.yaml` in DIR.",
+  where DIR is the working directory.
 - **A wrong value.** A setting whose value is not one it takes, such as an
   `effort` outside its levels, is an
   error: at startup in the operator's layers
