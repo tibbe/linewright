@@ -1141,6 +1141,44 @@ async fn an_item_that_changed_and_was_not_read_again_before_a_stop_is_read_after
     assert_eq!(view.work.items[&Number(2)].labels(), ["later"]);
 }
 
+/// A run whose read of its item for a prompt fails, after the client's
+/// retry, fails with what GitHub gave, says so on its item, and does not
+/// stay in flight: a person can resume it once GitHub answers.
+#[test_log::test(tokio::test)]
+async fn a_run_whose_read_of_github_fails_fails_with_the_request_and_can_be_resumed() {
+    let mut world = with_the_pipeline().await;
+    let store = world.store.clone();
+    world.harness.on_stage("design", move |_| {
+        store.fail_item_reads("502 Bad Gateway");
+        Ok(json!({ "outcome": "designed", "outputs": [] }).into())
+    });
+    world.harness.on_stage("implement", |_| {
+        Ok(json!({ "outcome": "done", "outputs": [] }).into())
+    });
+    let issue = ask_for_work(&world);
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Failed);
+    let reason = "the request to GitHub failed: 502 Bad Gateway";
+    assert_eq!(recorded.state.reason(), Some(reason));
+    let issue_now = world.issue(issue);
+    assert_eq!(
+        last_comment(&issue_now),
+        format!("The run failed: {reason}.")
+    );
+    assert!(labels(&issue_now).contains(&"ready-for-human"));
+
+    world.store.restore_reads();
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.resume(run(1)).await.unwrap();
+    world.poll().await;
+
+    let resumed = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(resumed.outcome(), Outcome::Done);
+}
+
 /// The board reads the items of one wave at once, not one after another.
 #[test_log::test(tokio::test)]
 async fn the_board_reads_the_items_of_a_wave_at_once() {

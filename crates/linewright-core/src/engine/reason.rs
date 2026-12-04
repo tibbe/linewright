@@ -10,6 +10,7 @@ use crate::outputs::{OutputError, OutputName};
 use crate::phrase::Phrase;
 use crate::pipeline::StageName;
 use crate::runs::UnexpectedEnd;
+use crate::store::RequestFailed;
 use crate::store::json::NonEmpty;
 
 /// Why a run failed. `Display` gives the reason.
@@ -33,6 +34,17 @@ pub enum FailReason {
     OutputsFailed(NonEmpty<OutputFailed>),
     /// A push was refused over a secret, after no stage's result.
     SecretPushedOutsideAResult,
+    /// A read of GitHub that the run needed failed, after the client's
+    /// retry where GitHub failed it, with what GitHub gave.
+    GitHub { error: String },
+}
+
+impl From<&RequestFailed> for FailReason {
+    fn from(failed: &RequestFailed) -> FailReason {
+        FailReason::GitHub {
+            error: failed.error.clone(),
+        }
+    }
 }
 
 /// An output that failed, with why.
@@ -101,6 +113,9 @@ impl fmt::Display for FailReason {
             }
             FailReason::SecretPushedOutsideAResult => {
                 f.write_str("a push was refused over a secret where no stage's result is applied")
+            }
+            FailReason::GitHub { error } => {
+                write!(f, "the request to GitHub failed: {error}")
             }
         }
     }
