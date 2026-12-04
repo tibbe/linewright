@@ -4,7 +4,7 @@
 use std::num::NonZeroU32;
 
 use linewright_core::board::{ClosingSeen, IssueSeen, ItemSeen, PullSeen, SubIssueSeen, Waiting};
-use linewright_core::domain::{Login, Mergeability, Number, PullState};
+use linewright_core::domain::{Login, Mergeability, Number, PullState, UndoneCloses};
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::explain::{Explanation, explain, render};
 use linewright_core::repo_files::FileError;
@@ -26,6 +26,7 @@ fn pull(n: u64, closes: &[u64]) -> PullSeen {
         assignees: vec![],
         ready_for_human_since: None,
         state: PullState::Open { draft: false },
+        undone_closes: UndoneCloses::default(),
         closes: closes.iter().copied().map(Number).collect(),
         checks: vec![],
         mergeability: Mergeability::Clean,

@@ -11,7 +11,7 @@ use linewright_core::board::{
 };
 use linewright_core::domain::{
     Check, CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, Requirement,
-    ReviewDecision, Timestamp,
+    ReviewDecision, Timestamp, UndoneCloses,
 };
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::runs::{
@@ -36,6 +36,7 @@ fn pull(n: u64, closes: &[u64]) -> PullSeen {
         assignees: vec![],
         ready_for_human_since: None,
         state: PullState::Open { draft: false },
+        undone_closes: UndoneCloses::default(),
         closes: closes.iter().copied().map(Number).collect(),
         checks: vec![],
         mergeability: Mergeability::Clean,

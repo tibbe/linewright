@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     Check, ClosingPull, Issue, IssueCloseReason, IssueEvent, Login, Mergeability, MergedPull,
-    Number, Openness, Pull, PullState, ReviewDecision, Timestamp, label,
+    Number, Openness, Pull, PullState, ReviewDecision, Timestamp, UndoneCloses, label,
 };
 use crate::store::AnyItem;
 
@@ -73,6 +73,9 @@ pub struct PullSeen {
     /// When it last got `ready-for-human`, while it has it.
     pub ready_for_human_since: Option<Timestamp>,
     pub state: PullState,
+    /// None in a record kept before Linewright read them.
+    #[serde(default)]
+    pub undone_closes: UndoneCloses,
     /// The issues that it closes.
     pub closes: Vec<Number>,
     pub checks: Vec<Check>,
@@ -294,6 +297,15 @@ impl PullSeen {
         }
     }
 
+    /// Whether it was closed or merged at `at`.
+    pub fn stood_closed(&self, at: Timestamp) -> bool {
+        let closed_now = match self.openness() {
+            Openness::Open => false,
+            Openness::Closed { at: closed } => closed <= at,
+        };
+        closed_now || self.undone_closes.spans(at)
+    }
+
     fn of(pull: &Pull) -> PullSeen {
         let labelings: Vec<IssueEvent> = pull
             .labelings
@@ -318,6 +330,7 @@ impl PullSeen {
             assignees: pull.assignees.clone(),
             ready_for_human_since: ready_for_human_since(&pull.labels, &labelings),
             state: pull.state,
+            undone_closes: pull.undone_closes.clone(),
             closes: pull.closes.clone(),
             checks: pull.checks.clone(),
             mergeability: pull.mergeability.clone(),
@@ -339,6 +352,7 @@ impl PullSeen {
             assignees: pull.assignees.clone(),
             ready_for_human_since: ready_for_human_since(&pull.labels, &pull.events),
             state: PullState::Merged { at: pull.merged_at },
+            undone_closes: pull.undone_closes.clone(),
             closes: pull.closes.clone(),
             checks: vec![],
             mergeability: Mergeability::Clean,
@@ -377,4 +391,132 @@ fn ready_for_human_since(labels: &[String], events: &[IssueEvent]) -> Option<Tim
             | IssueEvent::Assignment(_) => None,
         })
         .max()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::OpenChange;
+    use crate::testing::{at, merged_pull, open_pull};
+
+    /// Closed at 10:00 and reopened at 11:00, standing in `state` now.
+    fn reopened_once(state: PullState) -> UndoneCloses {
+        UndoneCloses::of(
+            [
+                OpenChange::Closed {
+                    at: at("2026-10-01T10:00:00Z"),
+                },
+                OpenChange::Reopened {
+                    at: at("2026-10-01T11:00:00Z"),
+                },
+            ],
+            state,
+        )
+    }
+
+    fn seen(read: &AnyItem) -> PullSeen {
+        ItemSeen::of(read).pull().cloned().unwrap()
+    }
+
+    fn stood_closed(pull: &PullSeen, times: &[&str]) -> Vec<bool> {
+        times
+            .iter()
+            .map(|time| pull.stood_closed(at(time)))
+            .collect()
+    }
+
+    #[test_log::test]
+    fn a_pull_request_closed_again_stood_closed_within_its_undone_close_and_from_its_close_now() {
+        let state = PullState::Closed {
+            at: at("2026-10-01T12:00:00Z"),
+        };
+        let pull = seen(&AnyItem::Pull(Box::new(Pull {
+            state,
+            undone_closes: reopened_once(state),
+            ..open_pull(42, "factory", &[1], &[])
+        })));
+
+        assert_eq!(
+            stood_closed(
+                &pull,
+                &[
+                    "2026-10-01T09:59:59Z",
+                    "2026-10-01T10:00:00Z",
+                    "2026-10-01T10:59:59Z",
+                    "2026-10-01T11:00:00Z",
+                    "2026-10-01T11:59:59Z",
+                    "2026-10-01T12:00:00Z",
+                    "2026-10-02T12:00:00Z",
+                ]
+            ),
+            [false, true, true, false, false, true, true]
+        );
+    }
+
+    #[test_log::test]
+    fn a_merged_pull_request_stood_closed_within_its_undone_close_and_from_its_merge() {
+        let merged = merged_pull(42, "factory", &[1]);
+        let pull = seen(&AnyItem::Merged {
+            pull: Box::new(MergedPull {
+                merged_at: at("2026-10-01T12:00:00Z"),
+                undone_closes: reopened_once(PullState::Merged {
+                    at: at("2026-10-01T12:00:00Z"),
+                }),
+                ..merged
+            }),
+            spec_change_issues: vec![],
+        });
+
+        assert_eq!(
+            stood_closed(
+                &pull,
+                &[
+                    "2026-10-01T09:59:59Z",
+                    "2026-10-01T10:00:00Z",
+                    "2026-10-01T11:00:00Z",
+                    "2026-10-01T11:59:59Z",
+                    "2026-10-01T12:00:00Z",
+                ]
+            ),
+            [false, true, false, false, true]
+        );
+    }
+
+    #[test_log::test]
+    fn an_open_pull_request_reopened_stood_closed_only_within_its_undone_close() {
+        let state = PullState::Open { draft: false };
+        let pull = seen(&AnyItem::Pull(Box::new(Pull {
+            undone_closes: reopened_once(state),
+            ..open_pull(42, "factory", &[1], &[])
+        })));
+
+        assert_eq!(
+            stood_closed(
+                &pull,
+                &[
+                    "2026-10-01T09:59:59Z",
+                    "2026-10-01T10:00:00Z",
+                    "2026-10-01T11:00:00Z",
+                    "2026-10-02T12:00:00Z",
+                ]
+            ),
+            [false, true, false, false]
+        );
+    }
+
+    #[test_log::test]
+    fn a_pull_request_kept_before_its_closes_were_read_has_none_undone() {
+        let pull = seen(&AnyItem::Pull(Box::new(open_pull(
+            42,
+            "factory",
+            &[1],
+            &[],
+        ))));
+        let mut kept = serde_json::to_value(&pull).unwrap();
+        kept.as_object_mut().unwrap().remove("undone_closes");
+
+        let read: PullSeen = serde_json::from_value(kept).unwrap();
+
+        assert_eq!(read.undone_closes, UndoneCloses::default());
+    }
 }
