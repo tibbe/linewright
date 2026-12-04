@@ -912,6 +912,91 @@ pub enum PullState {
     Closed { at: Timestamp },
 }
 
+/// A close or a reopening of a pull request, as its timeline gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenChange {
+    Closed { at: Timestamp },
+    Reopened { at: Timestamp },
+}
+
+impl OpenChange {
+    fn at(self) -> Timestamp {
+        match self {
+            OpenChange::Closed { at } | OpenChange::Reopened { at } => at,
+        }
+    }
+}
+
+/// Each close of a pull request that a reopening undid, oldest first; the
+/// close or merge it stands in now is its [`PullState`]. Ordered, apart,
+/// each closed at or before it reopened: only [`UndoneCloses::of`] builds
+/// one with any in, and reading one that is not so fails. `Default` is
+/// none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<UndoneClose>")]
+pub struct UndoneCloses(Vec<UndoneClose>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct UndoneClose {
+    closed: Timestamp,
+    reopened: Timestamp,
+}
+
+impl UndoneCloses {
+    /// The closes among `changes` that a reopening undid, in any order:
+    /// each reopening undoes the latest close before it. A reopening with no
+    /// close before it undoes nothing, and nothing undoes a close at or
+    /// after the close or merge `state` stands in, nor a close with no
+    /// reopening after it.
+    pub fn of(changes: impl IntoIterator<Item = OpenChange>, state: PullState) -> UndoneCloses {
+        let ended = match state {
+            PullState::Open { .. } => None,
+            PullState::Merged { at } | PullState::Closed { at } => Some(at),
+        };
+        let mut changes: Vec<OpenChange> = changes.into_iter().collect();
+        changes.sort_by_key(|change| change.at());
+        let mut undone = vec![];
+        let mut close = None;
+        for change in changes {
+            match change {
+                OpenChange::Closed { at } => close = Some(at),
+                OpenChange::Reopened { at: reopened } => {
+                    if let Some(closed) = close.take()
+                        && ended.is_none_or(|ended| closed < ended)
+                    {
+                        undone.push(UndoneClose { closed, reopened });
+                    }
+                }
+            }
+        }
+        UndoneCloses(undone)
+    }
+
+    /// Whether `at` is within one of them, from its close up to its
+    /// reopening.
+    pub fn spans(&self, at: Timestamp) -> bool {
+        self.0
+            .iter()
+            .any(|undone| undone.closed <= at && at < undone.reopened)
+    }
+}
+
+impl TryFrom<Vec<UndoneClose>> for UndoneCloses {
+    type Error = &'static str;
+
+    fn try_from(closes: Vec<UndoneClose>) -> Result<UndoneCloses, Self::Error> {
+        let each_closed_first = closes.iter().all(|undone| undone.closed <= undone.reopened);
+        let apart = closes
+            .windows(2)
+            .all(|pair| pair[0].reopened <= pair[1].closed);
+        if each_closed_first && apart {
+            Ok(UndoneCloses(closes))
+        } else {
+            Err("undone closes out of order, overlapping, or reopened before closed")
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mergeability {
@@ -3091,5 +3176,158 @@ mod tests {
         );
 
         assert_eq!(changes, []);
+    }
+
+    fn closed(time: &str) -> OpenChange {
+        OpenChange::Closed { at: at(time) }
+    }
+
+    fn reopened(time: &str) -> OpenChange {
+        OpenChange::Reopened { at: at(time) }
+    }
+
+    /// The undone closes among `changes` of a pull request merged at 14:00.
+    fn merged_at_14(changes: Vec<OpenChange>) -> UndoneCloses {
+        UndoneCloses::of(
+            changes,
+            PullState::Merged {
+                at: at("2026-10-01T14:00:00Z"),
+            },
+        )
+    }
+
+    fn spanned(closes: &UndoneCloses, times: &[&str]) -> Vec<bool> {
+        times.iter().map(|time| closes.spans(at(time))).collect()
+    }
+
+    const ROUND_EDGES: [&str; 7] = [
+        "2026-10-01T09:59:59Z",
+        "2026-10-01T10:00:00Z",
+        "2026-10-01T10:59:59Z",
+        "2026-10-01T11:00:00Z",
+        "2026-10-01T12:00:00Z",
+        "2026-10-01T13:00:00Z",
+        "2026-10-01T14:00:00Z",
+    ];
+
+    #[test_log::test]
+    fn each_reopening_undoes_the_close_before_it_from_the_close_up_to_the_reopening() {
+        let closes = merged_at_14(vec![
+            closed("2026-10-01T10:00:00Z"),
+            reopened("2026-10-01T11:00:00Z"),
+            closed("2026-10-01T12:00:00Z"),
+            reopened("2026-10-01T13:00:00Z"),
+        ]);
+
+        assert_eq!(
+            spanned(&closes, &ROUND_EDGES),
+            [false, true, true, false, true, false, false]
+        );
+    }
+
+    #[test_log::test]
+    fn closes_and_reopenings_given_out_of_order_pair_as_they_happened() {
+        let closes = merged_at_14(vec![
+            reopened("2026-10-01T13:00:00Z"),
+            closed("2026-10-01T10:00:00Z"),
+            closed("2026-10-01T12:00:00Z"),
+            reopened("2026-10-01T11:00:00Z"),
+        ]);
+
+        assert_eq!(
+            spanned(&closes, &ROUND_EDGES),
+            [false, true, true, false, true, false, false]
+        );
+    }
+
+    #[test_log::test]
+    fn a_reopening_without_a_close_before_it_undoes_nothing() {
+        let closes = merged_at_14(vec![
+            reopened("2026-10-01T11:00:00Z"),
+            closed("2026-10-01T12:00:00Z"),
+            reopened("2026-10-01T13:00:00Z"),
+        ]);
+
+        assert_eq!(
+            spanned(&closes, &ROUND_EDGES),
+            [false, false, false, false, true, false, false]
+        );
+    }
+
+    #[test_log::test]
+    fn the_close_it_stands_in_now_is_no_undone_close() {
+        let closes = UndoneCloses::of(
+            [
+                closed("2026-10-01T10:00:00Z"),
+                reopened("2026-10-01T11:00:00Z"),
+                closed("2026-10-01T12:00:00Z"),
+            ],
+            PullState::Closed {
+                at: at("2026-10-01T12:00:00Z"),
+            },
+        );
+
+        assert_eq!(
+            spanned(&closes, &["2026-10-01T10:30:00Z", "2026-10-01T12:30:00Z"]),
+            [true, false]
+        );
+    }
+
+    /// GitHub gives a pull request's `closedAt` as much as a second before
+    /// the `ClosedEvent` of the same close on its timeline.
+    #[test_log::test]
+    fn a_close_reopened_the_second_it_closes_again_is_undone_where_github_gives_the_close_now_early()
+     {
+        let closes = UndoneCloses::of(
+            [
+                closed("2026-10-01T10:00:00Z"),
+                reopened("2026-10-01T12:00:00Z"),
+                closed("2026-10-01T12:00:00Z"),
+            ],
+            PullState::Closed {
+                at: at("2026-10-01T11:59:59Z"),
+            },
+        );
+
+        assert_eq!(spanned(&closes, &["2026-10-01T10:30:00Z"]), [true]);
+    }
+
+    #[test_log::test]
+    fn a_reopening_after_the_close_it_stands_in_now_undoes_none_of_it() {
+        let closes = UndoneCloses::of(
+            [
+                closed("2026-10-01T12:00:00Z"),
+                reopened("2026-10-01T13:00:00Z"),
+            ],
+            PullState::Closed {
+                at: at("2026-10-01T12:00:00Z"),
+            },
+        );
+
+        assert_eq!(spanned(&closes, &["2026-10-01T12:30:00Z"]), [false]);
+    }
+
+    #[test_log::test]
+    fn undone_closes_read_back_as_written_and_out_of_order_ones_do_not_read() {
+        let closes = merged_at_14(vec![
+            closed("2026-10-01T10:00:00Z"),
+            reopened("2026-10-01T11:00:00Z"),
+            closed("2026-10-01T12:00:00Z"),
+            reopened("2026-10-01T13:00:00Z"),
+        ]);
+        let written = serde_json::to_string(&closes).unwrap();
+        let unordered = r#"[
+            {"closed": "2026-10-01T12:00:00Z", "reopened": "2026-10-01T13:00:00Z"},
+            {"closed": "2026-10-01T10:00:00Z", "reopened": "2026-10-01T11:00:00Z"}
+        ]"#;
+        let reopened_first =
+            r#"[{"closed": "2026-10-01T11:00:00Z", "reopened": "2026-10-01T10:00:00Z"}]"#;
+
+        assert_eq!(
+            serde_json::from_str::<UndoneCloses>(&written).unwrap(),
+            closes
+        );
+        assert!(serde_json::from_str::<UndoneCloses>(unordered).is_err());
+        assert!(serde_json::from_str::<UndoneCloses>(reopened_first).is_err());
     }
 }
