@@ -7,7 +7,7 @@ use crate::runs::{Recorded, RunId};
 
 use super::{
     Board, Card, CardStatus, Column, ItemSeen, Known, LaneHeading, Work, board, card_of,
-    holding_run,
+    holding_run, parent_head,
 };
 
 /// What the Item screen shows of an item.
@@ -116,26 +116,7 @@ pub fn item_facts(work: &Work, runs: &[Recorded], read: &ItemSeen, now: Timestam
         runs,
         now,
     };
-    let no_required_label = work
-        .require_label
-        .as_deref()
-        .is_some_and(|name| !read.has_label(name));
-    let own = || card_of(&known, number, &[]);
-    let status = match board.lane_headed_by(number) {
-        Some(lane) => StatusFact::LaneHead {
-            column: own().map(|(column, _)| column),
-            no_required_label,
-            finished: lane.finished(),
-        },
-        None => match board
-            .card(number)
-            .map(|(column, card)| (column, card.clone()))
-            .or_else(own)
-        {
-            Some((column, card)) => StatusFact::Card { column, card },
-            None => StatusFact::LeftAlone { no_required_label },
-        },
-    };
+    let status = status_fact(&known, &board, read);
     let related = |n: Number| related(&known, &board, n);
     let (parent, sub_issues, pull_requests, closes) = match read {
         ItemSeen::Issue(issue) => (
@@ -174,22 +155,54 @@ pub fn item_facts(work: &Work, runs: &[Recorded], read: &ItemSeen, now: Timestam
     }
 }
 
-/// #`number` as a fact lists it: the head of its lane, or its card's status.
-fn related(known: &Known, board: &Board, number: Number) -> Related {
-    if let Some(lane) = board.lane_headed_by(number) {
-        return Related::LaneHead(lane.heading());
+/// Where `item` stands on `board`, from what Linewright knows of it.
+fn status_fact(known: &Known, board: &Board, item: &ItemSeen) -> StatusFact {
+    let number = item.number();
+    let no_required_label = known
+        .work
+        .require_label
+        .as_deref()
+        .is_some_and(|name| !item.has_label(name));
+    let own = || card_of(known, number, &[]);
+    match board.lane_headed_by(number) {
+        Some(lane) => StatusFact::LaneHead {
+            column: own().map(|(column, _)| column),
+            no_required_label,
+            finished: lane.finished(),
+        },
+        None => match board
+            .card(number)
+            .map(|(column, card)| (column, card.clone()))
+            .or_else(own)
+        {
+            Some((column, card)) => StatusFact::Card { column, card },
+            None => StatusFact::LeftAlone { no_required_label },
+        },
     }
+}
+
+/// #`number` as a fact lists it: where its status is that it heads a lane,
+/// the head of that lane, and otherwise its card's card status, if its status
+/// has a card.
+fn related(known: &Known, board: &Board, number: Number) -> Related {
     let item = known.item(number);
-    let status = board
-        .card(number)
-        .map(|(_, card)| card.status())
-        .or_else(|| card_of(known, number, &[]).map(|(_, card)| card.status()))
-        .flatten();
+    let status = item.map(|read| status_fact(known, board, read));
+    if let (Some(ItemSeen::Issue(issue)), Some(StatusFact::LaneHead { finished, .. })) =
+        (item, &status)
+    {
+        return Related::LaneHead(LaneHeading {
+            head: parent_head(issue),
+            finished: *finished,
+        });
+    }
     Related::Item {
         number,
         title: item.map(|item| item.title().to_string()),
         pull_request: item.is_some_and(ItemSeen::is_pull),
-        status,
+        status: match status {
+            Some(StatusFact::Card { card, .. }) => card.status(),
+            Some(StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) | None => None,
+        },
     }
 }
 

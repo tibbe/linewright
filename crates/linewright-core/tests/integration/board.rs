@@ -10,7 +10,7 @@ use linewright_core::board::{
 };
 use linewright_core::domain::{
     Check, CheckState, IssueCloseReason, Login, Mergeability, Number, PullState, Requirement,
-    ReviewDecision,
+    ReviewDecision, Timestamp,
 };
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::runs::{AtStart, Output, Recorded, RunId, StageVisit, State};
@@ -1430,6 +1430,138 @@ fn the_facts_name_the_related_items_and_the_run_that_filed_it() {
             status: Some(CardStatus::Failed),
         }]
     );
+}
+
+/// What the facts show of an item's status.
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+    /// Its card's card status, if it has one.
+    Card(Option<CardStatus>),
+    /// It heads a lane, finished where it is.
+    LaneHead(Option<Timestamp>),
+    LeftAlone {
+        no_required_label: bool,
+    },
+}
+
+impl Shown {
+    /// What an item's own facts show of `status`.
+    fn own(status: StatusFact) -> Shown {
+        match status {
+            StatusFact::Card { card, .. } => Shown::Card(card.status()),
+            StatusFact::LaneHead { finished, .. } => Shown::LaneHead(finished),
+            StatusFact::LeftAlone { no_required_label } => Shown::LeftAlone { no_required_label },
+        }
+    }
+
+    /// What a fact that lists `related` shows of its status.
+    fn listed(related: &Related) -> Shown {
+        match related {
+            Related::Item { status, .. } => Shown::Card(*status),
+            Related::LaneHead(heading) => Shown::LaneHead(heading.finished),
+        }
+    }
+
+    /// What a fact that lists the item shows of it, from what its own facts
+    /// show: a list shows no card status for an item left alone.
+    fn as_listed(&self) -> Shown {
+        match *self {
+            Shown::Card(status) => Shown::Card(status),
+            Shown::LaneHead(finished) => Shown::LaneHead(finished),
+            Shown::LeftAlone { .. } => Shown::Card(None),
+        }
+    }
+}
+
+/// The issue #1, a sub-issue of #5, and #5 with `labels`: no run held or
+/// filed either, and no event waits on them.
+fn left_alone_under_5(labels: &[&str]) -> Scene {
+    Scene::of(
+        vec![
+            ItemSeen::Issue(IssueSeen {
+                parent: Some(Number(5)),
+                ..issue(1)
+            }),
+            ItemSeen::Issue(IssueSeen {
+                labels: labels.iter().map(|label| (*label).into()).collect(),
+                sub_issues: vec![SubIssueSeen {
+                    number: Number(1),
+                    open: true,
+                }],
+                ..issue(5)
+            }),
+        ],
+        vec![],
+        vec![],
+    )
+}
+
+/// A related item shows the status that its own facts give it: a card with
+/// a card status, a pull request on its issue's card, an issue that heads a
+/// lane, and an item left alone, with and without the required label.
+#[rstest]
+#[case::a_card_with_a_card_status(
+    a_parent_with_sub_issues(),
+    1,
+    2,
+    Shown::Card(Some(CardStatus::Failed))
+)]
+#[case::a_pull_request_on_its_issues_card(
+    in_review_on_linewrights_pull_request(),
+    1,
+    42,
+    Shown::Card(Some(CardStatus::Failed))
+)]
+#[case::an_issue_a_pull_request_closes(
+    in_review_on_linewrights_pull_request(),
+    42,
+    1,
+    Shown::Card(Some(CardStatus::Failed))
+)]
+#[case::an_issue_that_heads_a_lane(a_parent_with_sub_issues(), 2, 1, Shown::LaneHead(None))]
+#[case::left_alone_with_the_required_label(
+    left_alone_under_5(&["linewright"]),
+    1,
+    5,
+    Shown::LeftAlone { no_required_label: false }
+)]
+#[case::left_alone_without_the_required_label(
+    left_alone_under_5(&[]),
+    1,
+    5,
+    Shown::LeftAlone { no_required_label: true }
+)]
+#[test_log::test]
+fn a_related_item_shows_the_status_its_own_facts_give(
+    #[case] scene: Scene,
+    #[case] of: u64,
+    #[case] related: u64,
+    #[case] own: Shown,
+) {
+    let work = Work {
+        require_label: Some("linewright".into()),
+        ..scene.work()
+    };
+    let facts = |n: u64| {
+        let read = scene
+            .items
+            .iter()
+            .find(|item| item.number() == Number(n))
+            .unwrap();
+        board::item_facts(&work, &scene.runs, read, at(NOW))
+    };
+    let of = facts(of);
+    let listed = of
+        .parent
+        .iter()
+        .chain(of.sub_issues.iter().flat_map(|sub| &sub.items))
+        .chain(&of.pull_requests)
+        .chain(&of.closes)
+        .find(|item| item.number() == Number(related))
+        .unwrap();
+
+    assert_eq!(Shown::own(facts(related).status), own);
+    assert_eq!(Shown::listed(listed), own.as_listed());
 }
 
 /// Waiting for names each thing that an event on the item waits for: the run
