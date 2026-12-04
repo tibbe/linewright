@@ -21,9 +21,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    CheckFailure, ChecksRead, Issue, IssueCloseReason, IssueClosing, Item, Login, Marking,
-    MergeMethod, MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows,
-    label,
+    CheckFailure, ChecksRead, CloseAs, Issue, IssueClosing, Item, Login, Marking, MergeMethod,
+    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
@@ -757,7 +756,13 @@ pub trait Store: Send + Sync {
     async fn edit_body(&self, number: Number, body: &str) -> Result<()>;
     /// Puts `title` in place of the pull request's title.
     async fn edit_title(&self, pr: Number, title: &str) -> Result<()>;
-    async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()>;
+    /// Closes the issue, as Linewright, for the reason that `close_as`
+    /// gives. Closed as a duplicate of an issue `of`, it reads back from
+    /// [`Store::issue_details`] as a duplicate of `of`, which must be an
+    /// issue of the repository. An issue that is already closed stays
+    /// closed: closed as a duplicate of `of`, it takes the reason and the
+    /// link to `of`, and closed otherwise, it is left as it is.
+    async fn close_issue(&self, issue: Number, close_as: CloseAs) -> Result<()>;
     /// Gives the issue the type `issue_type`, one of the repository's, or
     /// no type where it is `None`.
     async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()>;
@@ -765,8 +770,6 @@ pub trait Store: Send + Sync {
     /// a label that the repository lacks. A milestone that it lacks is an
     /// error.
     async fn update_issue(&self, issue: Number, change: &IssueChange) -> Result<()>;
-    /// Marks the issue as a duplicate of the issue `of`, as Linewright.
-    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()>;
     /// Hides the comment whose ID is `id`, as a session is given it, for
     /// `reason`.
     async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()>;

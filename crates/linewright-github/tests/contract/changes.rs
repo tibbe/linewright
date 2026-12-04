@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::TimeDelta;
-use linewright_core::domain::IssueCloseReason;
+use linewright_core::domain::CloseAs;
 use linewright_core::domain::{Login, Number, Openness, Timestamp};
 use linewright_core::store::NewIssue;
 use linewright_core::store::PushMode;
@@ -287,7 +287,7 @@ async fn an_issue_closed_is_read_with_who_closed_it(sandbox: Sandbox) -> Result<
         .await?;
     sandbox
         .store()
-        .close_issue(number, IssueCloseReason::Completed)
+        .close_issue(number, CloseAs::Completed)
         .await?;
     let linewright = linewright(&sandbox).await?;
 

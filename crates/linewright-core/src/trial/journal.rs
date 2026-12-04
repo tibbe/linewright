@@ -10,8 +10,8 @@ use tokio::sync::Mutex;
 
 use super::{ATTACHMENTS, WRITES, attachment_link};
 use crate::domain::{
-    CheckFailure, ChecksRead, IssueCloseReason, Login, MergeMethod, MergedPull, Number, Pull,
-    Timestamp, UpdateMethod, Windows, label,
+    CheckFailure, ChecksRead, CloseAs, Login, MergeMethod, MergedPull, Number, Pull, Timestamp,
+    UpdateMethod, Windows, label,
 };
 use crate::git::CommitId;
 use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
@@ -458,10 +458,17 @@ impl Store for Journal {
         .await
     }
 
-    async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
+    async fn close_issue(&self, issue: Number, close_as: CloseAs) -> Result<()> {
         self.kept(
-            Entry::new("close-issue", json!({"issue": issue, "reason": reason})),
-            self.inner.close_issue(issue, reason),
+            Entry::new(
+                "close-issue",
+                json!({
+                    "issue": issue,
+                    "reason": close_as.reason(),
+                    "duplicate-of": close_as.duplicate_of(),
+                }),
+            ),
+            self.inner.close_issue(issue, close_as),
         )
         .await
     }
@@ -523,14 +530,6 @@ impl Store for Journal {
         };
         self.kept(entry, self.inner.update_issue(issue, change))
             .await
-    }
-
-    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()> {
-        self.kept(
-            Entry::new("mark-duplicate", json!({"issue": issue, "of": of})),
-            self.inner.mark_duplicate(issue, of),
-        )
-        .await
     }
 
     async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()> {

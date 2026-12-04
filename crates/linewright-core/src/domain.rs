@@ -1958,6 +1958,14 @@ impl CloseAs {
             CloseAs::Duplicate { .. } => IssueCloseReason::Duplicate,
         }
     }
+
+    /// The issue that it is a duplicate of, where it names one.
+    pub fn duplicate_of(self) -> Option<Number> {
+        match self {
+            CloseAs::Duplicate { of } => of,
+            CloseAs::Completed | CloseAs::NotPlanned => None,
+        }
+    }
 }
 
 /// An item as a snapshot holds it, of whichever kind.
