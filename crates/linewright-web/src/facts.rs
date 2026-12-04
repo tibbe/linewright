@@ -15,7 +15,7 @@ pub(super) struct Fact<Words = Html> {
 /// A piece of a fact's line.
 pub(super) enum Piece<Words = Html> {
     Text(Words),
-    /// A status: a dot in its colour, then its icon and words.
+    /// A status: its icon, in its colour, then its words.
     Status {
         status: Status,
         words: Words,

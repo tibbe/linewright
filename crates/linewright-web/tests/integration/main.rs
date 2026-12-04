@@ -964,6 +964,40 @@ async fn with_ticket() -> World {
 /// An icon of a status.
 const STATUS_ICON: &str = "svg:is([data-icon=check-circle], [data-icon=x-circle], [data-icon=hand-raised], [data-icon=arrow-path], [data-icon=pause-circle], [data-icon=no-symbol])";
 
+/// A status as a status text shows it, by its icon alone: the icon's colour,
+/// such as `error`, and the status it reads as, such as `failed`.
+#[derive(Debug, PartialEq, Eq)]
+struct StatusShown {
+    tone: String,
+    reads_as: String,
+}
+
+/// The status that the status text `status_text` shows, read from its icon.
+/// It draws one icon and no dot.
+fn status_shown(status_text: ElementRef) -> StatusShown {
+    assert_eq!(
+        select_in(status_text, ".status").len(),
+        0,
+        "a status text draws no dot: {}",
+        status_text.html()
+    );
+    let icons = select_in(status_text, &format!(":scope > {STATUS_ICON}"));
+    assert_eq!(icons.len(), 1, "{}", status_text.html());
+    let icon = icons[0];
+    StatusShown {
+        tone: icon
+            .value()
+            .classes()
+            .find_map(|class| class.strip_prefix("text-"))
+            .unwrap_or_else(|| panic!("an icon with no colour: {}", icon.html()))
+            .to_string(),
+        reads_as: icon
+            .attr("aria-label")
+            .unwrap_or_else(|| panic!("an icon with no name: {}", icon.html()))
+            .to_string(),
+    }
+}
+
 /// Each status's icon beside the words it stands for, in its parent.
 fn assert_no_status_by_colour_alone(html: &Html) {
     for icon in select(html, STATUS_ICON) {

@@ -332,7 +332,10 @@ async fn a_usage_limit_in_force_is_a_hold_on_every_page_linking_to_the_server_pa
         Some(&ServerFact {
             label: "Usage limit".into(),
             value: "in force until 2026-10-13 07:50:00 UTC".into(),
-            tone: Some("base-content/60".into()),
+            status: Some(StatusShown {
+                tone: "base-content/60".into(),
+                reads_as: "paused".into(),
+            }),
         }),
         "{facts:?}"
     );
@@ -343,22 +346,6 @@ async fn a_usage_limit_in_force_is_a_hold_on_every_page_linking_to_the_server_pa
         server.html()
     );
     assert_in_secondary_text(&server, "#server dt");
-    let usage_limit = select(&server, "#server dd")[2];
-    assert_eq!(
-        select_in(usage_limit, ".status-text > .status[aria-hidden=true]").len(),
-        1,
-        "{}",
-        usage_limit.html()
-    );
-    assert_eq!(
-        select_in(usage_limit, ".status-text > svg.icon")
-            .into_iter()
-            .map(|icon| icon.attr("aria-label"))
-            .collect::<Vec<_>>(),
-        [Some("paused")],
-        "{}",
-        usage_limit.html()
-    );
     assert_badges_hold_no_words(&server, "#server dl.card");
     assert_no_status_by_colour_alone(&server);
 }
@@ -382,7 +369,10 @@ async fn a_drain_under_way_is_a_hold_linking_to_the_server_page() {
         Some(&ServerFact {
             label: "Drain".into(),
             value: "started 2026-10-01 12:00:20 UTC".into(),
-            tone: Some("base-content/60".into()),
+            status: Some(StatusShown {
+                tone: "base-content/60".into(),
+                reads_as: "paused".into(),
+            }),
         }),
         "{facts:?}"
     );
@@ -521,19 +511,22 @@ async fn a_file_of_the_repositorys_linewright_cannot_use_is_a_problem_linking_to
         Some(&ServerFact {
             label: "Repository file".into(),
             value: format!("`.linewright/config.yaml`: {error}"),
-            tone: Some("error".into()),
+            status: Some(StatusShown {
+                tone: "error".into(),
+                reads_as: "failed".into(),
+            }),
         }),
         "{facts:?}"
     );
 }
 
-/// A fact of the server page, as a reader reads it, with the colour of its
-/// value's status, such as `error`, if it shows one.
+/// A fact of the server page, as a reader reads it, with its value's status,
+/// if it shows one.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ServerFact {
     pub(super) label: String,
     pub(super) value: String,
-    pub(super) tone: Option<String>,
+    pub(super) status: Option<StatusShown>,
 }
 
 /// The server page's facts, in order.
@@ -547,17 +540,9 @@ pub(super) fn server_facts(html: &Html) -> Vec<ServerFact> {
         .map(|(label, value)| ServerFact {
             label: text(label),
             value: text(value),
-            tone: select_in(value, ".status-text > .status")
+            status: select_in(value, ".status-text")
                 .first()
-                .and_then(|dot| {
-                    dot.value()
-                        .classes()
-                        .find_map(|class| match class {
-                            "bg-base-content/60" => Some("base-content/60"),
-                            _ => class.strip_prefix("status-"),
-                        })
-                        .map(str::to_string)
-                }),
+                .map(|status_text| status_shown(*status_text)),
         })
         .collect()
 }
@@ -592,7 +577,7 @@ async fn the_server_page_shows_the_facts_about_linewright_each_under_its_label()
         ],
         "{facts:?}"
     );
-    assert!(facts.iter().all(|fact| fact.tone.is_none()), "{facts:?}");
+    assert!(facts.iter().all(|fact| fact.status.is_none()), "{facts:?}");
     assert_eq!(select(&html, "#server dl.card").len(), 1, "{}", html.html());
     assert!(select(&html, "#server table").is_empty(), "{}", html.html());
     assert_eq!(select(&html, "#server time[datetime]").len(), 4);

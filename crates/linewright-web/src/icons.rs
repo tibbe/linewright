@@ -278,8 +278,9 @@ pub(super) fn status_icon(status: &Status) -> Icon {
     }
 }
 
-/// The icon of a status, named by the status, as tall as a line and centred on
-/// the first line of a flex container, even where the words beside it wrap.
+/// The icon of a status, in its colour and named by the status, as tall as a
+/// line and centred on the first line of a flex container, even where the
+/// words beside it wrap.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "askama passes a template's values by reference, at any depth"
@@ -293,7 +294,11 @@ pub(super) fn named_status_icon(status: &Status) -> Html {
         Status::Paused => "paused",
         Status::Cancelled => "cancelled",
     };
-    status_icon(status).drawn(IconSize::Text, Some("self-start h-lh"), Read::Named(name))
+    status_icon(status).drawn(
+        IconSize::Text,
+        Some(&format!("self-start h-lh {}", status.text())),
+        Read::Named(name),
+    )
 }
 
 /// The icon of a card with icon, which its screen gives it.
