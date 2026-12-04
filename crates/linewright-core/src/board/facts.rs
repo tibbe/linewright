@@ -5,10 +5,7 @@ use crate::domain::{Number, PullState, Timestamp};
 use crate::engine::{Hold, Holder, Why};
 use crate::runs::{Recorded, RunId};
 
-use super::{
-    Board, Card, CardStatus, Column, ItemSeen, Known, LaneHeading, Work, board_of, card_of,
-    holding_run, parent_head,
-};
+use super::{Board, Card, Column, ItemSeen, Known, Work, board_of, card_of, holding_run};
 
 /// What the Item screen shows of an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,13 +13,14 @@ pub struct ItemFacts {
     pub status: StatusFact,
     /// Each thing Linewright waits for before it acts on the item next.
     pub waiting_for: Vec<WaitFor>,
-    pub parent: Option<Related>,
+    /// The issue that it is a sub-issue of.
+    pub parent: Option<Number>,
     pub sub_issues: Option<SubIssues>,
     /// The run that filed it.
     pub filed_by: Option<RunId>,
-    /// The open or merged pull requests that close it.
+    /// The open or merged pull requests that close it, in number order.
     pub pull_requests: Vec<Related>,
-    /// The issues that it closes, for a pull request.
+    /// The issues that it closes, for a pull request, in number order.
     pub closes: Vec<Related>,
 }
 
@@ -42,26 +40,26 @@ pub enum StatusFact {
     LeftAlone { no_required_label: bool },
 }
 
-/// An issue's sub-issues, with how many are closed.
+/// An issue's sub-issues, in GitHub's order, with how many are closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubIssues {
     pub closed: usize,
     pub items: Vec<Related>,
 }
 
-/// An item that a fact lists.
+/// An item that the Item lists among the items it relates to. It has a status
+/// exactly when Linewright read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Related {
-    /// An item, with its title where Linewright read it, and its card's
-    /// card status where its card shows one.
-    Item {
+    /// An item that Linewright read, with where it stands, as its own Item
+    /// gives it.
+    Read {
         number: Number,
-        title: Option<String>,
-        pull_request: bool,
-        status: Option<CardStatus>,
+        title: String,
+        status: StatusFact,
     },
-    /// An issue that heads a lane.
-    LaneHead(LaneHeading),
+    /// An item that Linewright has not read.
+    Unread(Number),
 }
 
 /// A thing an item waits for.
@@ -80,8 +78,7 @@ impl Related {
     /// The item's number.
     pub fn number(&self) -> Number {
         match self {
-            Related::Item { number, .. } => *number,
-            Related::LaneHead(heading) => heading.number(),
+            Related::Read { number, .. } | Related::Unread(number) => *number,
         }
     }
 }
@@ -105,40 +102,34 @@ impl ItemFacts {
 }
 
 /// The facts of `read`, the item as just read, at `now`, from `work` and the
-/// run record `runs`.
-pub fn item_facts(work: &Work, runs: &[Recorded], read: &ItemSeen, now: Timestamp) -> ItemFacts {
+/// run record `runs`, with `also_read`, the items it relates to as read with
+/// it, in place of what `work` holds of them.
+pub fn item_facts(
+    work: &Work,
+    runs: &[Recorded],
+    read: &ItemSeen,
+    also_read: &[ItemSeen],
+    now: Timestamp,
+) -> ItemFacts {
     let number = read.number();
     let mut work = work.clone();
-    work.items.insert(number, read.clone());
+    for item in also_read.iter().chain([read]) {
+        work.items.insert(item.number(), item.clone());
+    }
     let known = Known::new(&work, runs, now);
     let board = board_of(&known);
     let status = status_fact(&known, &board, read);
     let related = |n: Number| related(&known, &board, n);
-    let (parent, sub_issues, pull_requests, closes) = match read {
+    let listed = |numbers: Vec<Number>| numbers.into_iter().map(related).collect();
+    let (parent, sub_issues) = match read {
         ItemSeen::Issue(issue) => (
-            issue.parent.map(related),
+            issue.parent,
             (!issue.sub_issues.is_empty()).then(|| SubIssues {
                 closed: issue.sub_issues.iter().filter(|sub| !sub.open).count(),
-                items: issue
-                    .sub_issues
-                    .iter()
-                    .map(|sub| related(sub.number))
-                    .collect(),
+                items: listed(sub_issue_numbers(read)),
             }),
-            issue
-                .closed_by
-                .iter()
-                .filter(|pull| !matches!(pull.state, PullState::Closed { .. }))
-                .map(|pull| related(pull.number))
-                .collect(),
-            vec![],
         ),
-        ItemSeen::Pull(pull) => (
-            None,
-            None,
-            vec![],
-            pull.closes.iter().map(|n| related(*n)).collect(),
-        ),
+        ItemSeen::Pull(_) => (None, None),
     };
     ItemFacts {
         status,
@@ -146,12 +137,65 @@ pub fn item_facts(work: &Work, runs: &[Recorded], read: &ItemSeen, now: Timestam
         parent,
         sub_issues,
         filed_by: known.filed_by(number).map(|run| run.id),
-        pull_requests,
-        closes,
+        pull_requests: listed(pull_request_numbers(read)),
+        closes: listed(closes_numbers(read)),
     }
 }
 
-/// Where `item` stands on `board`, from what Linewright knows of it.
+/// The items that the facts of `item` list, each once: its sub-issues, the
+/// open or merged pull requests that close it, and the issues it closes.
+pub fn related_numbers(item: &ItemSeen) -> Vec<Number> {
+    let mut numbers: Vec<Number> = sub_issue_numbers(item)
+        .into_iter()
+        .chain(pull_request_numbers(item))
+        .chain(closes_numbers(item))
+        .collect();
+    numbers.sort();
+    numbers.dedup();
+    numbers
+}
+
+/// The sub-issues of `item`, in GitHub's order.
+fn sub_issue_numbers(item: &ItemSeen) -> Vec<Number> {
+    match item {
+        ItemSeen::Issue(issue) => issue.sub_issues.iter().map(|sub| sub.number).collect(),
+        ItemSeen::Pull(_) => vec![],
+    }
+}
+
+/// The open or merged pull requests that close `item`, in number order.
+fn pull_request_numbers(item: &ItemSeen) -> Vec<Number> {
+    match item {
+        ItemSeen::Issue(issue) => by_number(
+            issue
+                .closed_by
+                .iter()
+                .filter(|pull| !matches!(pull.state, PullState::Closed { .. }))
+                .map(|pull| pull.number),
+        ),
+        ItemSeen::Pull(_) => vec![],
+    }
+}
+
+/// The issues that `item` closes, in number order.
+fn closes_numbers(item: &ItemSeen) -> Vec<Number> {
+    match item {
+        ItemSeen::Issue(_) => vec![],
+        ItemSeen::Pull(pull) => by_number(pull.closes.iter().copied()),
+    }
+}
+
+/// `numbers` in number order, each once.
+fn by_number(numbers: impl Iterator<Item = Number>) -> Vec<Number> {
+    let mut numbers: Vec<Number> = numbers.collect();
+    numbers.sort();
+    numbers.dedup();
+    numbers
+}
+
+/// Where `item` stands on `board`, from what Linewright knows of it: by the
+/// lane it heads, else its card on the board, else the card it would have
+/// alone, else left alone.
 fn status_fact(known: &Known, board: &Board, item: &ItemSeen) -> StatusFact {
     let number = item.number();
     let no_required_label = known
@@ -177,28 +221,16 @@ fn status_fact(known: &Known, board: &Board, item: &ItemSeen) -> StatusFact {
     }
 }
 
-/// #`number` as a fact lists it: where its status is that it heads a lane,
-/// the head of that lane, and otherwise its card's card status, if its status
-/// has a card.
+/// #`number` as a related item: with its title and its status where
+/// Linewright read it.
 fn related(known: &Known, board: &Board, number: Number) -> Related {
-    let item = known.item(number);
-    let status = item.map(|read| status_fact(known, board, read));
-    if let (Some(ItemSeen::Issue(issue)), Some(StatusFact::LaneHead { finished, .. })) =
-        (item, &status)
-    {
-        return Related::LaneHead(LaneHeading {
-            head: parent_head(issue),
-            finished: *finished,
-        });
-    }
-    Related::Item {
-        number,
-        title: item.map(|item| item.title().to_string()),
-        pull_request: item.is_some_and(ItemSeen::is_pull),
-        status: match status {
-            Some(StatusFact::Card { card, .. }) => card.status(),
-            Some(StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) | None => None,
+    match known.item(number) {
+        Some(item) => Related::Read {
+            number,
+            title: item.title().to_string(),
+            status: status_fact(known, board, item),
         },
+        None => Related::Unread(number),
     }
 }
 

@@ -164,7 +164,7 @@ impl Scene {
             .iter()
             .find(|item| item.number() == Number(n))
             .unwrap();
-        board::item_facts(&self.work(), &self.runs, read, at(NOW))
+        board::item_facts(&self.work(), &self.runs, read, &[], at(NOW))
     }
 }
 
@@ -316,7 +316,7 @@ fn an_item_no_run_held_filed_or_waits_on_has_no_card_and_is_left_alone() {
         }
     );
     assert_eq!(
-        board::item_facts(&required, &scene.runs, read, at(NOW)).status,
+        board::item_facts(&required, &scene.runs, read, &[], at(NOW)).status,
         StatusFact::LeftAlone {
             no_required_label: true
         }
@@ -1390,18 +1390,16 @@ fn a_pull_request_on_its_issues_card_has_its_own_card_on_the_item_screen() {
     }
 }
 
-/// Parent issue, Sub-issues, Filed by, Pull requests and Closes, with each
-/// related item's card status, and a parent as its lane's head.
+/// Parent issue, Sub-issues, Filed by, Pull requests and Closes, each related
+/// item that Linewright read with its title and the status its own facts give
+/// it, and one it has not read by its number alone.
 #[test_log::test]
 fn the_facts_name_the_related_items_and_the_run_that_filed_it() {
     let scene = a_parent_with_sub_issues();
     let facts = scene.facts(2);
     let parent = scene.facts(1);
 
-    assert!(matches!(
-        facts.parent,
-        Some(Related::LaneHead(ref heading)) if heading.number() == Number(1)
-    ));
+    assert_eq!(facts.parent, Some(Number(1)));
     assert_eq!(facts.filed_by, RunId::new(1));
     assert_eq!(parent.filed_by, None);
     let sub_issues = parent.sub_issues.unwrap();
@@ -1409,44 +1407,132 @@ fn the_facts_name_the_related_items_and_the_run_that_filed_it() {
     assert_eq!(
         sub_issues.items,
         [
-            Related::Item {
+            Related::Read {
                 number: Number(2),
-                title: Some("Issue 2".into()),
-                pull_request: false,
-                status: Some(CardStatus::Failed),
+                title: "Issue 2".into(),
+                status: scene.facts(2).status,
             },
-            Related::Item {
+            Related::Read {
                 number: Number(3),
-                title: Some("Issue 3".into()),
-                pull_request: false,
-                status: None,
+                title: "Issue 3".into(),
+                status: scene.facts(3).status,
             },
-            Related::Item {
-                number: Number(4),
-                title: None,
-                pull_request: false,
-                status: None,
-            },
+            Related::Unread(Number(4)),
         ]
     );
 
     let review = in_review_on_linewrights_pull_request();
     assert_eq!(
         review.facts(1).pull_requests,
-        [Related::Item {
+        [Related::Read {
             number: Number(42),
-            title: Some("Pull 42".into()),
-            pull_request: true,
-            status: Some(CardStatus::Failed),
+            title: "Pull 42".into(),
+            status: review.facts(42).status,
         }]
     );
     assert_eq!(
         review.facts(42).closes,
-        [Related::Item {
+        [Related::Read {
             number: Number(1),
-            title: Some("Issue 1".into()),
-            pull_request: false,
-            status: Some(CardStatus::Failed),
+            title: "Issue 1".into(),
+            status: review.facts(1).status,
+        }]
+    );
+}
+
+/// Pull requests and Closes are in number order, and Sub-issues in GitHub's.
+#[test_log::test]
+fn pull_requests_and_closes_are_in_number_order_and_sub_issues_in_githubs() {
+    let mut issue_1 = closed_by(issue(1), 42, "factory");
+    issue_1.closed_by.insert(
+        0,
+        board::ClosingSeen {
+            number: Number(43),
+            author: linewright(),
+            state: PullState::Open { draft: false },
+        },
+    );
+    issue_1.sub_issues = [9, 8]
+        .map(|n| SubIssueSeen {
+            number: Number(n),
+            open: true,
+        })
+        .to_vec();
+    let scene = Scene::of(
+        vec![
+            ItemSeen::Issue(issue_1),
+            ItemSeen::Pull(pull(43, &[7, 1, 5])),
+        ],
+        vec![],
+        vec![],
+    );
+    let numbers = |items: &[Related]| items.iter().map(Related::number).collect::<Vec<_>>();
+
+    assert_eq!(
+        numbers(&scene.facts(1).pull_requests),
+        [Number(42), Number(43)]
+    );
+    assert_eq!(
+        numbers(&scene.facts(1).sub_issues.unwrap().items),
+        [Number(9), Number(8)]
+    );
+    assert_eq!(
+        numbers(&scene.facts(43).closes),
+        [Number(1), Number(5), Number(7)]
+    );
+}
+
+/// A related item that Linewright read only with the item takes its title and
+/// status from that read: a sub-issue that the work holds no copy of, with and
+/// without the required label, is left alone, lacking the label where it
+/// does, as its own facts say.
+#[rstest]
+#[case::with_the_required_label(&["linewright"], false)]
+#[case::without_the_required_label(&[], true)]
+#[test_log::test]
+fn a_sub_issue_read_with_the_item_takes_its_title_and_status_from_the_read(
+    #[case] labels: &[&str],
+    #[case] no_required_label: bool,
+) {
+    let parent = ItemSeen::Issue(IssueSeen {
+        sub_issues: vec![SubIssueSeen {
+            number: Number(7),
+            open: true,
+        }],
+        ..issue(5)
+    });
+    let sub_issue = ItemSeen::Issue(IssueSeen {
+        title: "Someone else's work".into(),
+        parent: Some(Number(5)),
+        labels: labels.iter().map(|label| (*label).into()).collect(),
+        ..issue(7)
+    });
+    let work = Work {
+        require_label: Some("linewright".into()),
+        ..work_of(vec![parent.clone()], vec![])
+    };
+
+    let unread = board::item_facts(&work, &[], &parent, &[], at(NOW));
+    let read = board::item_facts(
+        &work,
+        &[],
+        &parent,
+        std::slice::from_ref(&sub_issue),
+        at(NOW),
+    );
+    let own = board::item_facts(&work, &[], &sub_issue, &[], at(NOW));
+
+    assert_eq!(
+        unread.sub_issues.unwrap().items,
+        [Related::Unread(Number(7))]
+    );
+    assert_eq!(own.status, StatusFact::LeftAlone { no_required_label });
+    assert_eq!(
+        read.sub_issues.unwrap().items,
+        [Related::Read {
+            number: Number(7),
+            title: "Someone else's work".into(),
+            status: own.status,
         }]
     );
 }
@@ -1465,44 +1551,28 @@ enum Shown {
 
 impl Shown {
     /// What an item's own facts show of `status`.
-    fn own(status: StatusFact) -> Shown {
+    fn own(status: &StatusFact) -> Shown {
         match status {
             StatusFact::Card { card, .. } => Shown::Card(card.status()),
-            StatusFact::LaneHead { finished, .. } => Shown::LaneHead(finished),
-            StatusFact::LeftAlone { no_required_label } => Shown::LeftAlone { no_required_label },
-        }
-    }
-
-    /// What a fact that lists `related` shows of its status.
-    fn listed(related: &Related) -> Shown {
-        match related {
-            Related::Item { status, .. } => Shown::Card(*status),
-            Related::LaneHead(heading) => Shown::LaneHead(heading.finished),
-        }
-    }
-
-    /// What a fact that lists the item shows of it, from what its own facts
-    /// show: a list shows no card status for an item left alone.
-    fn as_listed(&self) -> Shown {
-        match *self {
-            Shown::Card(status) => Shown::Card(status),
-            Shown::LaneHead(finished) => Shown::LaneHead(finished),
-            Shown::LeftAlone { .. } => Shown::Card(None),
+            StatusFact::LaneHead { finished, .. } => Shown::LaneHead(*finished),
+            StatusFact::LeftAlone { no_required_label } => Shown::LeftAlone {
+                no_required_label: *no_required_label,
+            },
         }
     }
 }
 
-/// The issue #1, a sub-issue of #5, and #5 with `labels`: no run held or
-/// filed either, and no event waits on them.
-fn left_alone_under_5(labels: &[&str]) -> Scene {
+/// The issue #5, with `labels`, and its sub-issue #1: no run held or filed
+/// either, and no event waits on them.
+fn left_alone_over_1(labels: &[&str]) -> Scene {
     Scene::of(
         vec![
             ItemSeen::Issue(IssueSeen {
                 parent: Some(Number(5)),
+                labels: labels.iter().map(|label| (*label).into()).collect(),
                 ..issue(1)
             }),
             ItemSeen::Issue(IssueSeen {
-                labels: labels.iter().map(|label| (*label).into()).collect(),
                 sub_issues: vec![SubIssueSeen {
                     number: Number(1),
                     open: true,
@@ -1515,9 +1585,17 @@ fn left_alone_under_5(labels: &[&str]) -> Scene {
     )
 }
 
-/// A related item shows the status that its own facts give it: a card with
-/// a card status, a pull request on its issue's card, an issue that heads a
-/// lane, and an item left alone, with and without the required label.
+/// [`a_parent_with_sub_issues`], with Linewright's pull request #42 closing #1,
+/// which heads a lane.
+fn a_pull_request_closing_a_lanes_head() -> Scene {
+    let mut scene = a_parent_with_sub_issues();
+    scene.items.push(ItemSeen::Pull(pull(42, &[1])));
+    scene
+}
+
+/// A related item has the status that its own facts give it: a card with a card status, a pull
+/// request on its issue's card, an issue a pull request closes, an issue that
+/// heads a lane, and an item left alone, with and without the required label.
 #[rstest]
 #[case::a_card_with_a_card_status(
     a_parent_with_sub_issues(),
@@ -1525,6 +1603,7 @@ fn left_alone_under_5(labels: &[&str]) -> Scene {
     2,
     Shown::Card(Some(CardStatus::Failed))
 )]
+#[case::a_card_without_a_card_status(a_parent_with_sub_issues(), 1, 3, Shown::Card(None))]
 #[case::a_pull_request_on_its_issues_card(
     in_review_on_linewrights_pull_request(),
     1,
@@ -1537,17 +1616,22 @@ fn left_alone_under_5(labels: &[&str]) -> Scene {
     1,
     Shown::Card(Some(CardStatus::Failed))
 )]
-#[case::an_issue_that_heads_a_lane(a_parent_with_sub_issues(), 2, 1, Shown::LaneHead(None))]
-#[case::left_alone_with_the_required_label(
-    left_alone_under_5(&["linewright"]),
+#[case::an_issue_that_heads_a_lane(
+    a_pull_request_closing_a_lanes_head(),
+    42,
     1,
+    Shown::LaneHead(None)
+)]
+#[case::left_alone_with_the_required_label(
+    left_alone_over_1(&["linewright"]),
     5,
+    1,
     Shown::LeftAlone { no_required_label: false }
 )]
 #[case::left_alone_without_the_required_label(
-    left_alone_under_5(&[]),
-    1,
+    left_alone_over_1(&[]),
     5,
+    1,
     Shown::LeftAlone { no_required_label: true }
 )]
 #[test_log::test]
@@ -1567,20 +1651,24 @@ fn a_related_item_shows_the_status_its_own_facts_give(
             .iter()
             .find(|item| item.number() == Number(n))
             .unwrap();
-        board::item_facts(&work, &scene.runs, read, at(NOW))
+        board::item_facts(&work, &scene.runs, read, &[], at(NOW))
     };
     let of = facts(of);
     let listed = of
-        .parent
+        .sub_issues
         .iter()
-        .chain(of.sub_issues.iter().flat_map(|sub| &sub.items))
+        .flat_map(|sub| &sub.items)
         .chain(&of.pull_requests)
         .chain(&of.closes)
         .find(|item| item.number() == Number(related))
         .unwrap();
+    let own_status = facts(related).status;
 
-    assert_eq!(Shown::own(facts(related).status), own);
-    assert_eq!(Shown::listed(listed), own.as_listed());
+    assert_eq!(Shown::own(&own_status), own);
+    match listed {
+        Related::Read { status, .. } => assert_eq!(*status, own_status),
+        Related::Unread(_) => panic!("{listed:?}"),
+    }
 }
 
 /// Waiting for names each thing that an event on the item waits for: the run
@@ -1605,7 +1693,7 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
         holds: vec![Hold::Drain, Hold::UsageLimit { resets_at: None }],
         ..scene.work()
     };
-    let facts = board::item_facts(&work, &scene.runs, &scene.items[0], at(NOW));
+    let facts = board::item_facts(&work, &scene.runs, &scene.items[0], &[], at(NOW));
 
     assert_eq!(
         facts

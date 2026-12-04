@@ -153,6 +153,89 @@ async fn get_item_returns_the_status_the_parent_and_the_waits_its_screen_shows()
     );
 }
 
+/// The related items, as the item's screen shows them: the sub-issues in
+/// GitHub's order, one that `serve` holds no copy of read with the item, and
+/// the pull requests and the issues closed, each with its Status, as its own
+/// Item shows it.
+#[test_log::test(tokio::test)]
+async fn get_item_returns_the_related_items_with_their_status() {
+    let pages = super::super::item::with_a_pull_request().await;
+    let unread = pages
+        .store
+        .open_issue("alice", "Someone else's work", "", &[]);
+    pages
+        .store
+        .add_sub_issue_as("alice", linewright_core::domain::Number(1), unread)
+        .unwrap();
+    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    let invoices = mcp.shown("get_item", json!({ "number": 1 })).await;
+    let bill = mcp.shown("get_item", json!({ "number": 2 })).await;
+    let pull = mcp.shown("get_item", json!({ "number": 5 })).await;
+    let own = mcp.shown("get_item", json!({ "number": 3 })).await;
+
+    let sub_issues = &invoices["sub_issues"];
+    assert_eq!(
+        (&sub_issues["closed"], &sub_issues["total"]),
+        (&json!(0), &json!(3)),
+        "{invoices}"
+    );
+    let items = sub_issues["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| (&item["kind"], &item["number"], &item["title"]))
+            .collect::<Vec<_>>(),
+        [
+            (&json!("read"), &json!(2), &json!("Bill a customer")),
+            (&json!("read"), &json!(3), &json!("Send an invoice")),
+            (&json!("read"), &json!(6), &json!("Someone else's work")),
+        ]
+    );
+    assert_eq!(items[1]["status"], own["status"]);
+    assert_eq!(items[2]["status"], json!({ "form": "left-alone" }));
+    assert_eq!(
+        (
+            &items[0]["status"]["form"],
+            &items[0]["status"]["card_status"]
+        ),
+        (&json!("status"), &json!("in-flight"))
+    );
+    let mut pull_requests = bill["pull_requests"].clone();
+    let description = pull_requests[0]["status"]
+        .as_object_mut()
+        .unwrap()
+        .remove("description");
+    assert!(
+        description.is_some_and(|line| line.as_str().unwrap().starts_with("review · ")),
+        "{bill}"
+    );
+    assert_eq!(
+        pull_requests,
+        json!([{
+            "kind": "read",
+            "number": 5,
+            "title": "Bill by mail",
+            "status": { "form": "status", "status": "working", "card_status": "in-flight" },
+        }])
+    );
+    assert_eq!(pull["status"]["card_status"], "in-flight");
+    assert_eq!(
+        pull["closes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| (&item["number"], &item["status"]["status"]))
+            .collect::<Vec<_>>(),
+        [
+            (&json!(1), &invoices["status"]["status"]),
+            (&json!(2), &bill["status"]["status"])
+        ]
+    );
+    assert_eq!(pull["closes"][0]["status"], invoices["status"]);
+}
+
 /// The runs newest first, narrowed by the screen's filters.
 #[test_log::test(tokio::test)]
 async fn list_runs_lists_the_runs_newest_first_narrowed_and_100_or_limit_at_a_time() {

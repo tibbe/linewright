@@ -219,7 +219,7 @@ impl ItemRuns {
 /// `now`, with `view`'s facts and the runs `recorded`.
 pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timestamp) -> Explanation {
     let number = read.number();
-    let facts = board::item_facts(&view.work, recorded, read, now);
+    let facts = board::item_facts(&view.work, recorded, read, &[], now);
     let left_alone = |no_required_label: bool| Standing::LeftAlone {
         lacks_label: view
             .work
@@ -260,7 +260,7 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
             .map(|wait| board::waiting_for_line(wait).to_string())
             .collect(),
         unusable_files: view.unusable.clone(),
-        parent_issue: facts.parent.as_ref().map(Related::number),
+        parent_issue: facts.parent,
         sub_issues: facts.sub_issues.as_ref().map(|sub_issues| SubIssues {
             items: numbers(&sub_issues.items),
             closed: sub_issues.closed,

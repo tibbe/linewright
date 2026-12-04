@@ -20,9 +20,25 @@
 {%- endif %}
 {%- endcall %}
 {%- endif %}
-{%- if !item.facts.is_empty() %}
-{% call ui::facts(item.facts) %}{% endcall %}
+{%- for related in item.related %}
+{%- call(part) ui::table_card(related.table.name(), Some(related.table.icon()), shows_name = true) %}
+{%- if part == crate::table::Part::Table %}
+<div class="overflow-x-auto">
+<table class="related-items table">
+<thead><tr><th class="text-left">{{ related.table.head() }}</th><th class="text-left">Status</th><th class="text-left">Detail</th><th class="text-left"></th></tr></thead>
+<tbody>
+{%- for row in related.rows %}
+<tr><th class="text-left">{{ row.item }}</th><td class="text-left">{{ row.status }}</td><td class="text-left">{{ row.detail }}</td><td class="text-left">{% call ui::row_view(row.view) %}{% endcall %}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- if let Some(pages) = related.pages %}
+{%- call ui::pages(pages) %}{% endcall %}
 {%- endif %}
+{%- endif %}
+{%- endcall %}
+{%- endfor %}
 </section>
 {%- endblock %}
 {%- call(part) ui::table_card("Runs", Some(crate::icons::CardIcon::CommandLine), shows_name = true) %}

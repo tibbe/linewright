@@ -7,8 +7,7 @@
 
 {#- A page's facts, in a card, each a row of its label at the start, in
     secondary text, and its value at the end, each line of the value a block of
-    its own, its text read from the start. The items a fact lists are a line of
-    their own, `gap-4` apart. -#}
+    its own, its text read from the start. -#}
 {%- macro facts(facts) -%}
 <dl class="{% call card_look() %}{% endcall %} grid w-fit max-w-full grid-cols-[minmax(0,1fr)] gap-3 p-4 text-sm">
 {%- for fact in facts %}
@@ -23,17 +22,6 @@
 {{ text|safe }}
 {%- when crate::facts::Piece::Status { status, words } -%}
 {% call status_text(status, words) %}{% endcall %}
-{%- when crate::facts::Piece::Items(items) -%}
-<div class="flex flex-wrap justify-end gap-4">
-{%- for item in items -%}
-{%- match item -%}
-{%- when crate::facts::RelatedItem::Read { kind, status, number, title, repo, rest } -%}
-<span class="related-item inline-flex max-w-full min-w-0 items-center gap-1">{{ crate::icons::item_kind_svg(kind) }}{% if let Some(status) = status %}{% call icon(crate::icons::status_icon(status), crate::icons::IconSize::Text, status.text()) %}{% endcall %}{% endif %}{% let title = crate::item_parts::ItemTitle { number: number.clone(), title, cut: crate::item_parts::Cut::ToFit } %}{{ title }} {{ crate::item_parts::ItemNumberLink::after(title, repo, crate::item_parts::Weight::Inherit) }}{% if let Some(rest) = rest %} {{ rest|safe }}{% endif %}</span>
-{%- when crate::facts::RelatedItem::Unread { number, repo } -%}
-<span class="related-item">{{ crate::item_parts::ItemNumberLink::alone(number.clone(), repo) }}</span>
-{%- endmatch -%}
-{%- endfor -%}
-</div>
 {%- when crate::facts::Piece::Markup(markup) -%}
 {{ markup|safe }}
 {%- endmatch -%}

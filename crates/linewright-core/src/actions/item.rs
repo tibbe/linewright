@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use futures_util::StreamExt as _;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -15,11 +16,13 @@ use crate::domain::{Number, Timestamp};
 use crate::engine::Hold;
 use crate::phrase::Phrase;
 use crate::runs::{self, Run, RunId};
-
-use super::board::LaneHeadScreen;
+use crate::store::Store;
 
 /// How many of an item's runs its screen lists, the latest.
 const RUNS_SHOWN: usize = 10;
+
+/// How many of the items an item relates to are read from GitHub at once.
+const READS_AT_ONCE: usize = 4;
 
 /// An item as its screen shows it: its facts, and its runs.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
@@ -50,10 +53,10 @@ pub struct ItemFactsScreen {
     /// Each thing Linewright waits for before it acts on it next.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waiting_for: Vec<WaitRow>,
-    /// The open or merged pull requests that close it.
+    /// The open or merged pull requests that close it, in number order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<RelatedScreen>,
-    /// The issues that it closes.
+    /// The issues that it closes, in number order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub closes: Vec<RelatedScreen>,
 }
@@ -219,7 +222,7 @@ fn rows_of(wait: &WaitFor, read: &BTreeMap<Number, ItemSeen>) -> Vec<WaitRow> {
     }
 }
 
-/// An issue's sub-issues, with how many are closed.
+/// An issue's sub-issues, in GitHub's order, with how many are closed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SubIssuesScreen {
     pub closed: usize,
@@ -227,39 +230,35 @@ pub struct SubIssuesScreen {
     pub items: Vec<RelatedScreen>,
 }
 
-/// An item that a fact lists.
+/// An item that the Item lists among the items it relates to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RelatedScreen {
-    /// An item, its title `None` where Linewright has not read it, with the
-    /// card status that its card shows, if any.
-    Item {
+    /// An item that Linewright read, with its Status as its own Item shows
+    /// it.
+    Read {
         number: Number,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        title: Option<String>,
-        pull_request: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        card_status: Option<CardStatus>,
+        title: String,
+        status: StatusStat,
     },
-    /// An issue that heads a lane.
-    LaneHead(LaneHeadScreen),
+    /// An item that Linewright has not read: named by its number alone, with
+    /// no Status.
+    Unread { number: Number },
 }
 
 impl RelatedScreen {
     fn of(related: &Related) -> RelatedScreen {
         match related {
-            Related::Item {
+            Related::Read {
                 number,
                 title,
-                pull_request,
                 status,
-            } => RelatedScreen::Item {
+            } => RelatedScreen::Read {
                 number: *number,
                 title: title.clone(),
-                pull_request: *pull_request,
-                card_status: *status,
+                status: StatusStat::of(status),
             },
-            Related::LaneHead(heading) => RelatedScreen::LaneHead(LaneHeadScreen::of(heading)),
+            Related::Unread(number) => RelatedScreen::Unread { number: *number },
         }
     }
 }
@@ -272,14 +271,19 @@ pub struct ItemRuns {
     pub left_out: usize,
 }
 
-/// An item as `serve` read it from GitHub, and when.
+/// An item as `serve` read it from GitHub, and when, with the items it
+/// relates to that were read with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemRead {
     pub seen: ItemSeen,
+    /// The items it relates to that `serve` held no copy of, as read with it,
+    /// each that could be read.
+    pub related: Vec<ItemSeen>,
     pub at: Timestamp,
 }
 
-/// #`number` as `serve` reads it from GitHub now.
+/// #`number` as `serve` reads it from GitHub now, then, a few at a time, the
+/// items it relates to that `serve` holds no copy of.
 pub async fn read_item(
     _: &Permit<Read>,
     sources: &Sources,
@@ -287,14 +291,41 @@ pub async fn read_item(
 ) -> Result<ItemRead, Unexplained> {
     let served = sources.served.borrow().clone();
     let served = served.ok_or(Unexplained::NotPolledYet)?;
-    match served.store().any_item(number).await {
-        Ok(Some(read)) => Ok(ItemRead {
-            seen: ItemSeen::of(&read),
-            at: sources.clock.now(),
-        }),
-        Ok(None) => Err(Unexplained::NoSuchItem(number)),
-        Err(e) => Err(Unexplained::Unread(e.context(format!("reading {number}")))),
-    }
+    let seen = match served.store().any_item(number).await {
+        Ok(Some(read)) => ItemSeen::of(&read),
+        Ok(None) => return Err(Unexplained::NoSuchItem(number)),
+        Err(e) => return Err(Unexplained::Unread(e.context(format!("reading {number}")))),
+    };
+    let held = &served.view().work.items;
+    let unheld: Vec<Number> = board::related_numbers(&seen)
+        .into_iter()
+        .filter(|related| !held.contains_key(related))
+        .collect();
+    let related = read_related(served.store(), unheld).await;
+    Ok(ItemRead {
+        seen,
+        related,
+        at: sources.clock.now(),
+    })
+}
+
+/// Each of `numbers` that `store` reads, a few at a time, leaving out one that
+/// it finds no item for or fails to read.
+async fn read_related(store: &dyn Store, numbers: Vec<Number>) -> Vec<ItemSeen> {
+    futures_util::stream::iter(numbers)
+        .map(|number| async move {
+            match store.any_item(number).await {
+                Ok(read) => read.map(|read| ItemSeen::of(&read)),
+                Err(e) => {
+                    tracing::warn!("reading {number}, which an item relates to: {e:#}");
+                    None
+                }
+            }
+        })
+        .buffer_unordered(READS_AT_ONCE)
+        .filter_map(std::future::ready)
+        .collect()
+        .await
 }
 
 /// #`number` as its screen shows it, as `serve` reads it from GitHub now.
@@ -311,17 +342,28 @@ pub async fn get_item(
 }
 
 /// The facts of `read` as the board stands now: with `serve`'s view and the
-/// run record, and with `read` in place of what `serve` last read of it,
-/// where `serve`'s read is not newer. Without a view, the facts of an item
-/// that Linewright knows nothing more of.
+/// run record, and with `read`, and the items read with it, each in place of
+/// what `serve` last read of it, where `serve`'s read is not newer. Without a
+/// view, the facts of an item that Linewright knows nothing more of.
 pub async fn item_facts(_: &Permit<Read>, sources: &Sources, read: &ItemRead) -> ItemFactsScreen {
     let Some(view) = api::view(sources) else {
         return ItemFactsScreen::of(&read.seen, read.at, &ItemFacts::alone(), &BTreeMap::new());
     };
     let runs = sources.runs.read_or_none().await;
-    let seen = ItemSeen::newer(view.work.items.get(&read.seen.number()), &read.seen);
-    let facts = board::item_facts(&view.work, &runs, seen, sources.clock.now());
+    let held = &view.work.items;
+    let seen = newer(held, &read.seen);
+    let also_read: Vec<ItemSeen> = read
+        .related
+        .iter()
+        .map(|item| newer(held, item).clone())
+        .collect();
+    let facts = board::item_facts(&view.work, &runs, seen, &also_read, sources.clock.now());
     ItemFactsScreen::of(seen, read.at, &facts, &view.work.items)
+}
+
+/// The newer of what `serve` holds of `read`'s item in `held` and `read`.
+fn newer<'a>(held: &'a BTreeMap<Number, ItemSeen>, read: &'a ItemSeen) -> &'a ItemSeen {
+    ItemSeen::newer(held.get(&read.number()), read)
 }
 
 impl ItemFactsScreen {
@@ -348,7 +390,7 @@ impl ItemFactsScreen {
                     total: items.len(),
                     items: related(items),
                 }),
-            parent_issue: facts.parent.as_ref().map(Related::number),
+            parent_issue: facts.parent,
             filed_by: facts.filed_by,
             waiting_for: WaitRow::rows(&facts.waiting_for, read),
             pull_requests: related(&facts.pull_requests),
