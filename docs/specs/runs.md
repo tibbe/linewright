@@ -91,7 +91,6 @@ request has at most one run that waits on it.
   | --- | --- |
   | `queue` | The event waits until the run that holds the item ends or comes to a wait. Then Linewright handles it as if it had just happened. Where several events wait, it handles them in the order in which they happened. |
   | `skip` | Linewright drops the event. |
-  | `cancel` | Linewright cancels the run that holds the item, as a person who stops it would ([Ending](#ending)), and starts the new run. |
 
 - **Runs without an item.** A run without an item is held by the entry of
   `on` that started it, in the same way. For example, a time of a schedule
@@ -370,7 +369,7 @@ A run goes from one outcome to the next as this table says.
 | working | a stage ends, and a wait follows | waiting | as under [Where a run works](#where-a-run-works) |
 | working | a stage ends, and no stage follows | done | as under [Where a run works](#where-a-run-works) |
 | working | the run cannot go on | failed | as under "A run that fails" below |
-| working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)), or an entry whose `overlap` is `cancel` starts a run on its item | cancelled | as under "Stopping" below |
+| working | a person stops the run ([Stopping a run](repository.md#stopping-a-run)) | cancelled | as under "Stopping" below |
 | waiting | what the run waits for happens while another run holds its item | waiting | goes on once that run ends ([One run at a time](#one-run-at-a-time)) |
 | waiting | what the run waits for happens, and an agent stage follows | working | as under [Where a run works](#where-a-run-works) |
 | waiting | what the run waits for happens, and a wait follows | waiting | |
@@ -844,6 +843,7 @@ session ([The output of a trial](benchmarks.md#the-output-of-a-trial)).
 - A bound on how long a plain clone of a branch takes, which the network sets.
 - Keeping a run's clone during a wait.
 - Stopping a run in Linewright's UI, with a command or with a label.
+- Stopping a working run so that the run of a new event can start at once.
 - Resuming a failed run without a person.
 - Removing the clone of a failed run because of its age.
 - Removing old runs, with their transcripts and attachments.
