@@ -44,9 +44,7 @@ table that fits the item.
   ([One run at a time](runs.md#one-run-at-a-time)). No other item has a
   status.
 - **Work on a closed item.** A closed or merged item is not Done while a
-  run works on it. It is not Done either while its last run started after
-  the item closed and failed, until a person discards that run
-  ([A failed run](runs.md#a-failed-run)).
+  run works on it. A failed run on it does not keep it from Done.
 - **No status.** An item that fits no row has no status and no card.
 - **An event that waits.** An event waits to start a run while an open issue
   blocks the item ([What starts a run](pipeline.md#what-starts-a-run)),
@@ -220,7 +218,8 @@ add is its title and number alone.
 
 | Column | The line | When | Card status |
 | --- | --- | --- | --- |
-| Needs a person | "run failed" | its last run failed | failed |
+| Needs a person | "paused until" what ends the hold, or "queued", as in Ready | its failed run was resumed, and waits to go on ([A failed run](runs.md#a-failed-run)) | paused or queued |
+| | "run failed" | its last run failed | failed |
 | | "assigned to alice", "assigned to alice and bob", "assigned to alice, bob and carol": its assignees other than Linewright, in GitHub's order | it has such assignees | waiting for a person |
 | | nothing but the time | otherwise | waiting for a person |
 | Ready | "blocked by #12" | an open issue blocks it | |
