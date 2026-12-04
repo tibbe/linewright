@@ -186,11 +186,11 @@ on:
       authors: [linewright-bot]
       review_states: [changes_requested, commented]
       skip_bots: self
-    overlap: cancel
     then: rework
   - event: cron_fired
     schedule:
       cron: "0 6 * * 1"
+    overlap: skip
     then: missing-regression-tests
 ```
 
@@ -206,7 +206,7 @@ on:
 - **`overlap`.** What the entry does where the run that it would start
   finds its item held by a run
   ([One run at a time](runs.md#one-run-at-a-time)): `queue`, the default,
-  `skip` or `cancel`.
+  or `skip`.
 - **The first that fits.** For each thing that happens, Linewright takes the
   first entry of `on` whose event and filter fit it, and no other.
 - **A missed time.** Where times of a schedule passed while Linewright was
@@ -441,7 +441,7 @@ output of `lw validate`, in that of `lw status` and `lw explain`, and on
   | has a value that the key does not take | "entry N of `on`'s `KEY` holds `VALUE`: VALUES" |
   | has a `paths` value that is no glob | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: ERROR" |
   | has a `skip_bots` other than `all`, `self` or `none` | "entry N of `on`'s `skip_bots` is `VALUE`: it is `all`, `self` or `none`" |
-  | has an `overlap` other than `queue`, `skip` or `cancel` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue`, `skip` or `cancel`" |
+  | has an `overlap` other than `queue` or `skip` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue` or `skip`" |
   | is for `cron_fired`, and has no `schedule` | "entry N of `on` is for `cron_fired`, and has no `schedule`" |
   | has a `schedule`, and is for another event | "entry N of `on` has a `schedule`, which only `cron_fired` takes" |
   | has a `schedule` whose `cron` is no cron expression of five fields | "entry N of `on`'s `cron` is `TEXT`, not a cron expression of five fields: ERROR" |
