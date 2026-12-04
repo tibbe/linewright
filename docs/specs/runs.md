@@ -446,14 +446,14 @@ A run goes from one outcome to the next as this table says.
   a new session, which takes the place of the one that the restart ended.
   If Linewright stopped partway through the outputs of a result, it makes
   the ones that are left, and makes none twice.
-- **Kept.** Linewright keeps every run across restarts. For the run, it
-  keeps the outcome, the stages that the run went through with the outcome
-  of each, and what the outputs wrote to the store, such as the issues that
-  they filed. For each session, it keeps the transcript, the attachments
-  directory, the cost ([Cost](#cost)), and the model and effort, as the
-  harness reports them or else as they were set. It also keeps where each
-  setting came from: the worker, the repository, the operator or
-  Linewright's own default.
+- **Kept.** Linewright keeps every run across restarts, except the runs that a
+  release removes at an upgrade ([Upgrades](architecture.md#upgrades)). For the
+  run, it keeps the outcome, the stages that the run went through with the
+  outcome of each, and what the outputs wrote to the store, such as the issues
+  that they filed. For each session, it keeps the transcript, the attachments
+  directory, the cost ([Cost](#cost)), and the model and effort, as the harness
+  reports them or else as they were set. It also keeps where each setting came
+  from: the worker, the repository, the operator or Linewright's own default.
 
 ## A failed run
 
