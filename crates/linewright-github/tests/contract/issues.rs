@@ -14,8 +14,8 @@
 
 use anyhow::{Result, bail, ensure};
 use linewright_core::domain::{
-    Assignment, ClosedKind, Issue, IssueCloseReason, IssueClosing, IssueEvent, Linked, Login,
-    Number, SubIssue, SubIssueState,
+    Assignment, CloseAs, ClosedKind, Issue, IssueCloseReason, IssueClosing, IssueEvent, Linked,
+    Login, Number, SubIssue, SubIssueState,
 };
 use linewright_core::outputs::{FieldValue, IssueField};
 use linewright_core::store::changes::ItemRead;
@@ -40,6 +40,7 @@ contracts![
     an_update_with_a_milestone_the_repository_lacks_is_refused,
     the_milestones_are_listed_with_their_titles,
     an_issue_marked_as_a_duplicate_names_the_issue_it_duplicates,
+    a_closed_issue_closed_as_a_duplicate_names_the_issue_it_duplicates,
     a_hidden_comment_reads_back_hidden_for_its_reason,
     a_new_issue_has_no_milestone_type_status_duplicate_or_hidden_comment,
     linewright_assigned_is_an_assignee_it_assigned_itself,
@@ -389,12 +390,13 @@ async fn an_edited_body_reads_back(sandbox: Sandbox) -> Result<()> {
     equal("the body", issue.body.as_str(), "Edited by a contract.")
 }
 
-/// Closes an issue opened for `what` with `reason`, and checks that both
+/// Closes an issue opened for `what` as `close_as` says, and checks that both
 /// [`Store::issue`] and [`Store::any_item`] read it back closed so.
-async fn closed_as(sandbox: Sandbox, what: &str, reason: IssueCloseReason) -> Result<()> {
+async fn closed_as(sandbox: Sandbox, what: &str, close_as: CloseAs) -> Result<()> {
     let number = open(&sandbox, what).await?;
+    let reason = close_as.reason();
 
-    sandbox.store().close_issue(number, reason).await?;
+    sandbox.store().close_issue(number, close_as).await?;
 
     match sandbox.store().issue(number).await? {
         IssueRead::Closed(closed) => {
@@ -435,19 +437,19 @@ async fn closed_as(sandbox: Sandbox, what: &str, reason: IssueCloseReason) -> Re
 async fn an_issue_closed_as_completed_reads_back_closed_as_completed(
     sandbox: Sandbox,
 ) -> Result<()> {
-    closed_as(sandbox, "completed", IssueCloseReason::Completed).await
+    closed_as(sandbox, "completed", CloseAs::Completed).await
 }
 
 async fn an_issue_closed_as_not_planned_reads_back_closed_as_not_planned(
     sandbox: Sandbox,
 ) -> Result<()> {
-    closed_as(sandbox, "not-planned", IssueCloseReason::NotPlanned).await
+    closed_as(sandbox, "not-planned", CloseAs::NotPlanned).await
 }
 
 async fn an_issue_closed_as_a_duplicate_reads_back_closed_as_a_duplicate(
     sandbox: Sandbox,
 ) -> Result<()> {
-    closed_as(sandbox, "duplicate", IssueCloseReason::Duplicate).await
+    closed_as(sandbox, "duplicate", CloseAs::Duplicate { of: None }).await
 }
 
 async fn a_sub_issue_and_its_parent_name_each_other_with_who_added_it(
@@ -526,7 +528,7 @@ async fn a_blocker_is_listed_open_until_it_closes(sandbox: Sandbox) -> Result<()
     )?;
     sandbox
         .store()
-        .close_issue(blocker, IssueCloseReason::Completed)
+        .close_issue(blocker, CloseAs::Completed)
         .await?;
     let closed_blocker = Linked {
         number: blocker,
@@ -635,9 +637,7 @@ async fn every_write_linewright_makes_to_an_issue_moves_when_it_was_last_updated
     written("the owner unassigned").await?;
     store.edit_body(issue, "Edited by a contract.").await?;
     written("an edit").await?;
-    store
-        .close_issue(issue, IssueCloseReason::NotPlanned)
-        .await?;
+    store.close_issue(issue, CloseAs::NotPlanned).await?;
     written("a close").await
 }
 
@@ -820,13 +820,37 @@ async fn an_issue_marked_as_a_duplicate_names_the_issue_it_duplicates(
 ) -> Result<()> {
     let original = open(&sandbox, "an original").await?;
     let duplicate = open(&sandbox, "a duplicate").await?;
+
     sandbox
         .store()
-        .close_issue(duplicate, IssueCloseReason::Duplicate)
+        .close_issue(duplicate, CloseAs::Duplicate { of: Some(original) })
         .await?;
 
-    sandbox.store().mark_duplicate(duplicate, original).await?;
+    read_as_duplicate(&sandbox, duplicate, original).await
+}
 
+/// Closing an issue that is already closed as a duplicate of another links
+/// it to the other, without reopening it.
+async fn a_closed_issue_closed_as_a_duplicate_names_the_issue_it_duplicates(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let original = open(&sandbox, "an original of a closed issue").await?;
+    let duplicate = open(&sandbox, "a closed duplicate").await?;
+    sandbox
+        .store()
+        .close_issue(duplicate, CloseAs::Completed)
+        .await?;
+
+    sandbox
+        .store()
+        .close_issue(duplicate, CloseAs::Duplicate { of: Some(original) })
+        .await?;
+
+    read_as_duplicate(&sandbox, duplicate, original).await
+}
+
+/// Checks that `duplicate` reads back closed as a duplicate of `original`.
+async fn read_as_duplicate(sandbox: &Sandbox, duplicate: Number, original: Number) -> Result<()> {
     sandbox
         .eventually(async || {
             let details = sandbox.store().issue_details(duplicate).await?;
@@ -834,7 +858,15 @@ async fn an_issue_marked_as_a_duplicate_names_the_issue_it_duplicates(
                 "the issue it duplicates",
                 &details.duplicate_of,
                 &Some(original),
-            )
+            )?;
+            match sandbox.store().any_item(duplicate).await? {
+                Some(AnyItem::ClosedIssue { closing, .. }) => equal(
+                    "the reason",
+                    &closing.reason,
+                    &Some(IssueCloseReason::Duplicate),
+                ),
+                other => bail!("{duplicate} is not a closed issue: {other:?}"),
+            }
         })
         .await
 }

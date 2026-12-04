@@ -1,5 +1,5 @@
 use linewright_core::domain::{
-    IssueCloseReason, Mergeability, Number, Pull, Requirement, ReviewState, Timestamp,
+    CloseAs, Mergeability, Number, Pull, Requirement, ReviewState, Timestamp,
 };
 use linewright_core::store::{NewPull, Store};
 use linewright_core::testing::*;
@@ -93,10 +93,7 @@ async fn a_persons_comment_an_issue_type_and_a_reopening_move_when_an_issue_was_
     written("a person's comment").await;
     store.set_issue_type(issue, None).await.unwrap();
     written("an issue type cleared").await;
-    store
-        .close_issue(issue, IssueCloseReason::NotPlanned)
-        .await
-        .unwrap();
+    store.close_issue(issue, CloseAs::NotPlanned).await.unwrap();
     written("a close").await;
     store.reopen_issue_as(issue).unwrap();
     written("a reopening").await;

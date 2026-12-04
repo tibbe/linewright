@@ -10,7 +10,8 @@ use chrono::TimeDelta;
 use linewright_core::attachments::Dir;
 use linewright_core::clock::Clock;
 use linewright_core::domain::{
-    Item, Login, MergeMethod, MergeMethods, Number, PullState, ReviewState, UpdateMethod,
+    IssueCloseReason, Item, Login, MergeMethod, MergeMethods, Number, PullState, ReviewState,
+    UpdateMethod,
 };
 use linewright_core::git::{self, CommitId};
 use linewright_core::outputs::{FieldValue, IssueField};
@@ -21,7 +22,8 @@ use linewright_core::store::operations::{
     Written, execute,
 };
 use linewright_core::store::{
-    HideReason, NewReview, Resource, ReviewComment, ReviewEvent, Side, StatusCategory, Store,
+    AnyItem, HideReason, NewReview, Resource, ReviewComment, ReviewEvent, Side, StatusCategory,
+    Store,
 };
 use linewright_core::testing::{FakeClock, LINEWRIGHT, REPO, secrets_of};
 
@@ -1343,6 +1345,52 @@ async fn closing_an_issue_as_a_duplicate_marks_the_issue_it_duplicates() {
             .duplicate_of,
         Some(original)
     );
+}
+
+#[test_log::test(tokio::test)]
+async fn closing_an_issue_that_someone_closed_as_a_duplicate_marks_the_issue_it_duplicates() {
+    let repo = Repository::new().await;
+    let original = repo.store.open_issue("maintainer", "Login fails", "", &[]);
+    repo.store
+        .close_issue_by(Some("maintainer"), Number(1), IssueCloseReason::Completed)
+        .unwrap();
+    let write = Write::CloseIssue {
+        issue: Number(1),
+        close_as: CloseAs::Duplicate { of: Some(original) },
+    };
+
+    repo.twice_in_doubt(&write, &on_issue()).await;
+
+    assert!(!repo.store.issue(Number(1)).unwrap().open);
+    assert_eq!(
+        repo.store
+            .issue_details(Number(1))
+            .await
+            .unwrap()
+            .duplicate_of,
+        Some(original)
+    );
+    assert!(matches!(
+        repo.store.any_item(Number(1)).await.unwrap(),
+        Some(AnyItem::ClosedIssue { closing, .. })
+            if closing.reason == Some(IssueCloseReason::Duplicate)
+    ));
+}
+
+#[test_log::test(tokio::test)]
+async fn closing_an_issue_as_a_duplicate_of_no_issue_fails_unmade() {
+    let repo = Repository::new().await;
+    let write = Write::CloseIssue {
+        issue: Number(1),
+        close_as: CloseAs::Duplicate {
+            of: Some(Number(999)),
+        },
+    };
+
+    let closed = repo.execute(&write, &on_issue(), Doubt::Fresh).await;
+
+    assert!(matches!(closed, Err(WriteError::Fail(_))), "{closed:?}");
+    assert!(repo.store.issue(Number(1)).unwrap().open);
 }
 
 #[test_log::test(tokio::test)]

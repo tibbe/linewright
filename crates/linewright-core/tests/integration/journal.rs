@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use linewright_core::domain::{
-    Assignment, IssueCloseReason, IssueEvent, Login, MergeMethod, PullState, ReviewState, label,
+    Assignment, CloseAs, IssueEvent, Login, MergeMethod, PullState, ReviewState, label,
 };
 use linewright_core::git::CommitId;
 use linewright_core::store::local::LocalStore;
@@ -160,7 +160,7 @@ async fn each_write_leaves_one_numbered_entry_in_call_order_and_reaches_the_stor
     journal.remove_sub_issue(issue, ticket).await.unwrap();
     journal.add_blocked_by(issue, ticket).await.unwrap();
     journal
-        .close_issue(ticket, IssueCloseReason::NotPlanned)
+        .close_issue(ticket, CloseAs::NotPlanned)
         .await
         .unwrap();
     journal

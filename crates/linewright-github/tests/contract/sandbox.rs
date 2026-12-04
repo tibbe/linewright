@@ -9,8 +9,8 @@ use futures_util::future::BoxFuture;
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::label::Label;
 use linewright_core::domain::{
-    CheckState, IssueCloseReason, Login, MergeMethod, MergeMethods, Number, PullState, Repo,
-    ReviewState, Timestamp, Windows,
+    CheckState, CloseAs, Login, MergeMethod, MergeMethods, Number, PullState, Repo, ReviewState,
+    Timestamp, Windows,
 };
 use linewright_core::git;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
@@ -753,9 +753,7 @@ impl Made {
                     }
                 }
                 Thing::Issue(issue) => {
-                    store
-                        .close_issue(issue, IssueCloseReason::NotPlanned)
-                        .await?;
+                    store.close_issue(issue, CloseAs::NotPlanned).await?;
                 }
                 Thing::Branch(branch) => store.delete_branch(&branch).await?,
                 // <https://docs.github.com/en/rest/issues/milestones#delete-a-milestone>
@@ -826,9 +824,7 @@ pub async fn sweep(github: &GitHub) -> Result<()> {
                 github.delete_branch(branch).await?;
             }
         } else {
-            github
-                .close_issue(number, IssueCloseReason::NotPlanned)
-                .await?;
+            github.close_issue(number, CloseAs::NotPlanned).await?;
         }
     }
     // <https://docs.github.com/en/rest/git/refs#list-matching-references>

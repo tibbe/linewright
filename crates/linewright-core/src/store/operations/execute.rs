@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow};
 
 use super::{
-    CloseAs, Doubt, FileIssue, Label, Missing, OpenPull, Reason, RunFacts, Write, WriteError,
-    Written,
+    Doubt, FileIssue, Label, Missing, OpenPull, Reason, RunFacts, Write, WriteError, Written,
 };
 use crate::attachments::{self, Resolved};
 use crate::domain::{Number, PullState, Timestamp};
@@ -46,11 +45,17 @@ pub async fn execute(
                     return Err(WriteError::Fail(anyhow!("there is no issue {issue}")));
                 }
             };
-            if open {
-                retried(store.close_issue(*issue, close_as.reason()).await)?;
-            }
-            if let CloseAs::Duplicate { of: Some(of) } = close_as {
-                retried(store.mark_duplicate(*issue, *of).await)?;
+            let close = match close_as.duplicate_of() {
+                Some(of) => {
+                    if !matches!(retried(store.item(of).await)?, Some(ItemRead::Issue(_))) {
+                        return Err(WriteError::Fail(anyhow!("there is no issue {of}")));
+                    }
+                    open || retried(store.issue_details(*issue).await)?.duplicate_of != Some(of)
+                }
+                None => open,
+            };
+            if close {
+                retried(store.close_issue(*issue, *close_as).await)?;
             }
             Ok(Written::Done)
         }

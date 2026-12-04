@@ -27,10 +27,10 @@ mod job_log;
 pub mod rate_limit;
 mod timer;
 use linewright_core::domain::{
-    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, ClosedItem, ClosedKind,
-    ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling, Linked,
-    Login, ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, Parent, Pull, PullHeld,
-    PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision,
+    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
+    ClosedKind, ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling,
+    Linked, Login, ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, Parent, Pull,
+    PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision,
     ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, WorkFacts,
     label,
 };
@@ -4290,8 +4290,31 @@ impl Store for GitHub {
         .await
     }
 
-    async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
-        let reason = match reason {
+    /// <https://docs.github.com/en/rest/issues/issues#update-an-issue>, or,
+    /// for a duplicate of a given issue,
+    /// <https://docs.github.com/en/graphql/reference/mutations#closeissue>,
+    /// whose `duplicateIssueId` names the issue it duplicates.
+    async fn close_issue(&self, issue: Number, close_as: CloseAs) -> Result<()> {
+        if let Some(of) = close_as.duplicate_of() {
+            let duplicate = self.issue_node_id(issue).await?;
+            let original = self.issue_node_id(of).await?;
+            let _: Value = self
+                .graphql(
+                    "mutation($duplicate: ID!, $original: ID!) {
+                        closeIssue(input: {
+                            issueId: $duplicate,
+                            stateReason: DUPLICATE,
+                            duplicateIssueId: $original
+                        }) {
+                            issue { id }
+                        }
+                    }",
+                    json!({"duplicate": duplicate, "original": original}),
+                )
+                .await?;
+            return Ok(());
+        }
+        let reason = match close_as.reason() {
             IssueCloseReason::Completed => "completed",
             IssueCloseReason::NotPlanned => "not_planned",
             IssueCloseReason::Duplicate => "duplicate",
@@ -4399,23 +4422,6 @@ impl Store for GitHub {
             Some(Value::Object(fields)),
         )
         .await
-    }
-
-    /// <https://docs.github.com/en/graphql/reference/mutations#markasduplicate>
-    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()> {
-        let duplicate = self.issue_node_id(issue).await?;
-        let canonical = self.issue_node_id(of).await?;
-        let _: Value = self
-            .graphql(
-                "mutation($duplicate: ID!, $canonical: ID!) {
-                    markAsDuplicate(input: {duplicateId: $duplicate, canonicalId: $canonical}) {
-                        clientMutationId
-                    }
-                }",
-                json!({"duplicate": duplicate, "canonical": canonical}),
-            )
-            .await?;
-        Ok(())
     }
 
     /// <https://docs.github.com/en/graphql/reference/mutations#minimizecomment>,

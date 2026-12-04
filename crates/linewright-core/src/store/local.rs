@@ -25,12 +25,12 @@ use super::{
 };
 use crate::clock::Clock;
 use crate::domain::{
-    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, ClosedItem, ClosingPull,
-    Comment, Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked,
-    Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Openness, Parent, Pull,
-    PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement, Review,
-    ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows,
-    closing_references, label, pull_events,
+    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
+    ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind,
+    Labeling, Linked, Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Openness,
+    Parent, Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement,
+    Review, ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod,
+    Windows, closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
 use crate::outputs::{FieldValue, IssueField};
@@ -3529,9 +3529,27 @@ impl Store for LocalStore {
         Ok(())
     }
 
-    async fn close_issue(&self, issue: Number, reason: IssueCloseReason) -> Result<()> {
-        let linewright = self.state().linewright.clone();
-        self.close_issue_by(Some(linewright.as_str()), issue, reason)
+    async fn close_issue(&self, issue: Number, close_as: CloseAs) -> Result<()> {
+        let now = self.now();
+        let mut state = self.state();
+        let reason = close_as.reason();
+        let by = Some(state.linewright.clone());
+        let Some(of) = close_as.duplicate_of() else {
+            if state.issue_mut(issue)?.closing.is_none() {
+                state
+                    .issue_written(issue, now)?
+                    .close(now, by, None, reason);
+            }
+            return Ok(());
+        };
+        state.issue_mut(of)?;
+        let record = state.issue_written(issue, now)?;
+        match &mut record.closing {
+            Some(closing) => closing.reason = reason,
+            None => record.close(now, by, None, reason),
+        }
+        record.duplicate_of = Some(of);
+        Ok(())
     }
 
     async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()> {
@@ -3607,14 +3625,6 @@ impl Store for LocalStore {
                 state.assign(issue, person, &linewright, now)?;
             }
         }
-        Ok(())
-    }
-
-    async fn mark_duplicate(&self, issue: Number, of: Number) -> Result<()> {
-        let now = self.now();
-        let mut state = self.state();
-        state.issue_mut(of)?;
-        state.issue_written(issue, now)?.duplicate_of = Some(of);
         Ok(())
     }
 
