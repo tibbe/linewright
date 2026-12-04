@@ -8,6 +8,7 @@ use crate::pipeline::{
     AgentStage, Inner, LoopStage, Outcome, Pipeline, Stage, StageName, Then, WaitFor, WaitStage,
 };
 use crate::runs::RunId;
+use crate::store::RequestFailed;
 
 use super::reason::FailReason;
 use super::wait::{Lack, WaitRead, stands};
@@ -145,7 +146,8 @@ pub enum Waited {
 /// Where the wait of `run`, a run at a wait of `pipeline`, stands at `now`,
 /// by what the store shows of its pull request, `read`: ended once the
 /// store shows what it waits for at its commit, else failed once its
-/// deadline has passed.
+/// deadline has passed. A read that failed is as a failed poll before the
+/// deadline, and fails the run past it.
 ///
 /// # Errors
 ///
@@ -154,7 +156,7 @@ pub enum Waited {
 pub fn waited(
     run: &RunState,
     pipeline: &Pipeline,
-    read: &WaitRead,
+    read: Result<&WaitRead, &RequestFailed>,
     now: Timestamp,
 ) -> Result<Waited, Mismatch> {
     let walk = Walk { run, pipeline, now };
@@ -167,6 +169,11 @@ pub fn waited(
         return Err(walk.mismatch(format!("a wait's end to a run at {:?}", run.at)));
     };
     let wait = walk.wait(position)?;
+    let read = match read {
+        Ok(read) => read,
+        Err(_) if now < *deadline => return Ok(Waited::Waits),
+        Err(failed) => return Ok(Waited::Failed(failed.into())),
+    };
     match walk.stands_by(wait, commit, read)? {
         Ok(outcome) => Ok(Waited::Ended(outcome)),
         Err(_) if now < *deadline => Ok(Waited::Waits),

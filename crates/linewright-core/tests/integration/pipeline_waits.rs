@@ -403,6 +403,25 @@ async fn a_wait_for_checks_past_its_deadline_fails_the_run_naming_the_checks_sti
 }
 
 #[test_log::test(tokio::test)]
+async fn a_wait_whose_read_of_github_fails_past_its_deadline_fails_the_run_with_the_request() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    world.store.fail_pull_reads("502 Bad Gateway");
+
+    world.clock.advance(TimeDelta::hours(6));
+    world.poll().await;
+
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Failed);
+    assert_eq!(
+        the_run.state.reason(),
+        Some("the request to GitHub failed: 502 Bad Gateway")
+    );
+}
+
+#[test_log::test(tokio::test)]
 async fn a_push_by_someone_else_during_a_wait_for_checks_keeps_the_wait_from_ending_until_its_deadline()
  {
     let mut world = with(PIPELINE, &[], 4).await;
@@ -970,6 +989,25 @@ async fn a_wait_that_an_earlier_release_kept_without_its_commit_is_about_the_hea
         stages_of(&world, 1).await.last(),
         Some(&stage("checks", 1, Some("passed"))),
         "the checks on bob's commit, the head at the restart"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_wait_kept_without_its_commit_whose_head_cannot_be_read_at_a_restart_fails_the_run() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    waits_as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
+    world.store.fail_pull_reads("502 Bad Gateway");
+
+    world.restart(|_| {}).await;
+
+    let the_run = recorded(&world, 1).await;
+    assert_eq!(the_run.outcome(), Outcome::Failed);
+    assert_eq!(
+        the_run.state.reason(),
+        Some("the request to GitHub failed: 502 Bad Gateway")
     );
 }
 

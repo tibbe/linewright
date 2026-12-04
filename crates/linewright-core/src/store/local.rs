@@ -85,6 +85,9 @@ struct State {
     items_unreadable: Option<String>,
     /// Fails the reads of [`Store::any_item`] alone.
     any_items_unreadable: Option<String>,
+    /// Fails the reads of a pull request and of its head alone
+    /// ([`Store::pull`], [`Store::pull_head`], [`Store::head_checks`]).
+    pulls_unreadable: Option<String>,
     /// The items that [`Store::any_item`] read, in the order of the reads.
     any_items_read: Vec<Number>,
     /// The reads of [`Store::any_item`] in flight.
@@ -494,6 +497,7 @@ impl LocalStore {
                 unreadable: None,
                 items_unreadable: None,
                 any_items_unreadable: None,
+                pulls_unreadable: None,
                 any_items_read: vec![],
                 any_items_in_flight: 0,
                 most_any_items_in_flight: 0,
@@ -1233,6 +1237,12 @@ impl LocalStore {
         self.state().any_items_unreadable = Some(reason.into());
     }
 
+    /// Fails each read of a pull request and of its head, while the reads
+    /// of what changed and of items go on.
+    pub fn fail_pull_reads(&self, reason: &str) {
+        self.state().pulls_unreadable = Some(reason.into());
+    }
+
     /// The items read whatever their kind ([`Store::any_item`]), in the
     /// order of the reads.
     pub fn any_items_read(&self) -> Vec<Number> {
@@ -1272,6 +1282,14 @@ impl LocalStore {
         state.unreadable = None;
         state.items_unreadable = None;
         state.any_items_unreadable = None;
+        state.pulls_unreadable = None;
+    }
+
+    fn pull_readable(&self) -> Result<()> {
+        match &self.state().pulls_unreadable {
+            Some(reason) => Err(github_failing(reason)),
+            None => Ok(()),
+        }
     }
 
     fn readable(&self) -> Result<()> {
@@ -3048,10 +3066,12 @@ impl Store for LocalStore {
     }
 
     async fn pull(&self, number: Number) -> Result<Pull> {
+        self.pull_readable()?;
         self.pull_view(number).await
     }
 
     async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
+        self.pull_readable()?;
         let head_ref = self.state().pull(number)?.head_ref.clone();
         Ok(git::CommitId::from(self.rev(&head_ref).await?.as_str()))
     }

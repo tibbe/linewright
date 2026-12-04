@@ -24,8 +24,8 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, HeldRead, Hold, LastTimes, Position, Ready, RunState, Start,
-    WaitRead, Waited,
+    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Position, Ready, RunState,
+    Start, WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -52,7 +52,7 @@ use crate::store::filters::EventName;
 use crate::store::json::EventJson;
 use crate::store::observed::ObservedRecord;
 use crate::store::operations::{self, Write};
-use crate::store::{RepoSettings, SESSION_TOKEN_VARIABLE, Store};
+use crate::store::{RepoSettings, RequestFailed, SESSION_TOKEN_VARIABLE, Store};
 use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
 use crate::webhook::{self, Pending, Subject};
 use crate::winding_up::WindingUp;
@@ -1469,14 +1469,21 @@ impl Pipelines {
                     continue;
                 }
             };
-            let read = match read {
-                Ok(read) => read,
+            let read = match &read {
+                Ok(read) => Ok(read),
                 Err(error) => {
                     warn!(run = %run.id, pull = %pull, error = format!("{error:#}"), "reading the pull request that a run waits for");
-                    continue;
+                    let ended = self
+                        .waits
+                        .get(&run.id)
+                        .is_some_and(|waiter| waiter.ended.is_some());
+                    match RequestFailed::in_chain(error) {
+                        Some(failed) if !ended => Err(failed),
+                        _ => continue,
+                    }
                 }
             };
-            match engine::waited(&run, files.pipeline(), &read, now) {
+            match engine::waited(&run, files.pipeline(), read, now) {
                 Ok(Waited::Ended(outcome)) => {
                     if let Some(waiter) = self.waits.get_mut(&run.id) {
                         let at = waiter.ended.as_ref().map_or(now, |ended| ended.at);
@@ -1552,17 +1559,33 @@ impl Pipelines {
 
     /// Takes up the runs that the record has in flight, as a start finds
     /// them: a waiting run waits on, and a working run's drive goes on
-    /// from where it was at the next dispatch.
+    /// from where it was at the next dispatch. A run whose take-up needed a
+    /// read of GitHub that failed fails, once every other run is taken up,
+    /// so that it lets go only of what none of them holds.
     async fn restore(&mut self) -> Result<()> {
+        let mut failing = Vec::new();
         for recorded in self.runs.in_flight().await? {
             let id = recorded.id;
-            if let Err(error) = self.restore_one(recorded).await {
-                warn!(
+            let item = recorded.item.map(|item| item.number);
+            let on = recorded.on();
+            let Err(error) = self.restore_one(recorded).await else {
+                continue;
+            };
+            match RequestFailed::in_chain(&error) {
+                Some(failed) => failing.push((id, item, on, FailReason::from(failed))),
+                None => warn!(
                     run = %id,
                     error = format!("{error:#}"),
                     "the run in flight cannot be taken up again; it stays in flight"
-                );
+                ),
             }
+        }
+        for (id, item, on, reason) in failing {
+            if let Err(error) = run::fail(&self.shell, id, item, &reason, None).await {
+                warn!(run = %id, error = format!("{error:#}"), "failing a run whose take-up read of GitHub failed; it stays in flight");
+                continue;
+            }
+            self.ended(id, on).await;
         }
         Ok(())
     }
