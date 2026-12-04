@@ -17,9 +17,9 @@ use crate::store::events::{Actor, ItemState};
 
 /// A pipeline with every kind of stage: an issue is designed, then
 /// implemented; its pull request's checks are fixed in a loop of two
-/// rounds, and it merges once allowed. A review is reworked, cancelling the
-/// run on its pull request; merged docs, failed workflows, which skip while
-/// one is scouted, and a weekly schedule are scouted.
+/// rounds, and it merges once allowed. A review is reworked once the run on
+/// its pull request lets go of it; merged docs, failed workflows, which skip
+/// while one is scouted, and a weekly schedule are scouted.
 const PIPELINE: &str = r#"
 workers:
   w: {}
@@ -34,7 +34,7 @@ on:
       states: [open]
     then: design
   - event: pull_request_review_submitted
-    overlap: cancel
+    overlap: queue
     then: rework
   - event: pull_request_merged
     filter:

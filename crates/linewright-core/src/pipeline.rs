@@ -407,13 +407,11 @@ impl Entry {
 /// item, or for a run without an item its entry, held by a run in flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overlap {
-    /// It waits until that run ends.
+    /// It waits until that run ends or comes to a wait.
     #[default]
     Queue,
     /// It is dropped.
     Skip,
-    /// It cancels that run, and starts its own.
-    Cancel,
 }
 
 impl Overlap {
@@ -421,7 +419,6 @@ impl Overlap {
         match name {
             "queue" => Some(Overlap::Queue),
             "skip" => Some(Overlap::Skip),
-            "cancel" => Some(Overlap::Cancel),
             _ => None,
         }
     }

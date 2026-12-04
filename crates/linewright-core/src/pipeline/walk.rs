@@ -724,9 +724,7 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
         if let Some(text) = one(value, &of, problems) {
             match Overlap::from_name(&text) {
                 Some(overlap) => entry.overlap = overlap,
-                None => problems.push(format!(
-                    "{of} is `{text}`: it is `queue`, `skip` or `cancel`"
-                )),
+                None => problems.push(format!("{of} is `{text}`: it is `queue` or `skip`")),
             }
         }
     }

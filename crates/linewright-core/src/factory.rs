@@ -728,9 +728,9 @@ impl Factory {
         holds
     }
 
-    /// Hands the events that are new or wait to the engine, and starts and
-    /// cancels the runs that it says. While Linewright never had files that
-    /// it could use, every event waits.
+    /// Hands the events that are new or wait to the engine, and starts the
+    /// runs that it says and goes on with those that it says. While
+    /// Linewright never had files that it could use, every event waits.
     /// The waits of the runs that `reads` covers end where the store shows
     /// what they wait for, or fail past their deadlines.
     async fn dispatch(&mut self, reads: WaitReads) -> Result<()> {
@@ -1331,20 +1331,6 @@ impl Pipelines {
             match self.resumes.remove(&id) {
                 Some(resumed) => self.resumed_goes_on(resumed, now).await?,
                 None => self.go_on(id),
-            }
-        }
-        for id in dispatched.cancel {
-            if let Some(stopping) = self.stopping.get(&id) {
-                info!(
-                    run = %id,
-                    "an event on its item cancels the run: it is cancelled once the actions in progress are done, then the event starts its run"
-                );
-                stopping.stop(Stop::Cancel);
-                continue;
-            }
-            self.restarts.retain(|restart| restart.state.id != id);
-            if self.cancel_undriven(id, now).await? {
-                info!(run = %id, "a run on its item cancels the run");
             }
         }
         let mut starts = dispatched.start.into_iter();
