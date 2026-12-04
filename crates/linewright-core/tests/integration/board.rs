@@ -1350,6 +1350,36 @@ fn the_status_fact_has_its_forms() {
     );
 }
 
+/// An issue that heads a lane counts, in its status, the runs of the pull
+/// requests that close it, as an issue's card on the board does.
+#[test_log::test]
+fn an_issue_that_heads_a_lane_counts_a_working_run_on_a_pull_request_that_closes_it() {
+    let scene = a_parent_with_sub_issues();
+    let mut items = scene.items;
+    items[0] = match items.remove(0) {
+        ItemSeen::Issue(parent) => ItemSeen::Issue(closed_by(parent, 42, "factory")),
+        ItemSeen::Pull(pull) => panic!("{pull:?}"),
+    };
+    items.push(ItemSeen::Pull(pull(42, &[1])));
+    let mut runs = scene.runs;
+    runs[0].state = done();
+    runs.push(Recorded {
+        stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
+        ..run(4, 42, State::Working { session: None })
+    });
+    let scene = Scene::of(items, runs, scene.waiting);
+
+    assert!(scene.board().lane_headed_by(Number(1)).is_some());
+    assert_eq!(
+        scene.facts(1).status,
+        StatusFact::LaneHead {
+            column: Some(Column::Working),
+            no_required_label: false,
+            finished: None,
+        }
+    );
+}
+
 /// A pull request that shows on its issue's card has, on the Item screen, the
 /// card it would have on its own.
 #[test_log::test]
