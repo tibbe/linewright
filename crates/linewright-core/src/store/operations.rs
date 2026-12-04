@@ -8,15 +8,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::attachments::{self, Refusal};
-use crate::domain::{
-    IssueCloseReason, Item, Login, MergeMethod, MergeMethods, Number, Timestamp, UpdateMethod,
-};
+use crate::domain::{Item, Login, MergeMethod, MergeMethods, Number, Timestamp, UpdateMethod};
 use crate::git::CommitId;
 use crate::outputs::{IssueField, TemporaryId};
 use crate::secrets::{Held, Secrets};
 use crate::store::json::IssueState;
 use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, NewReview};
 
+pub use crate::domain::CloseAs;
 pub use execute::{execute, lacking_label};
 
 /// What of a run its writes work on and with.
@@ -248,30 +247,6 @@ pub struct FileIssue {
     pub blocked_by: Vec<Number>,
     #[serde(default)]
     pub blocks: Vec<Number>,
-}
-
-/// How an issue is closed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CloseAs {
-    #[default]
-    Completed,
-    NotPlanned,
-    /// A duplicate, marked as one of the issue `of` where it is given.
-    Duplicate {
-        of: Option<Number>,
-    },
-}
-
-impl CloseAs {
-    /// The reason that the store records for it.
-    pub fn reason(self) -> IssueCloseReason {
-        match self {
-            CloseAs::Completed => IssueCloseReason::Completed,
-            CloseAs::NotPlanned => IssueCloseReason::NotPlanned,
-            CloseAs::Duplicate { .. } => IssueCloseReason::Duplicate,
-        }
-    }
 }
 
 /// The changes that an output makes to an issue at once.
