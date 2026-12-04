@@ -1404,7 +1404,6 @@ async fn each_turns_output_is_kept_marked_as_the_prompt_or_a_follow_up_started_i
             (&Prompt::FollowUp(None), vec![&done])
         ]
     );
-    assert!(session.turns.iter().all(|kept| kept.started_at.is_some()));
 }
 
 #[test_log::test(tokio::test)]
@@ -1437,10 +1436,7 @@ async fn each_turn_starts_when_the_harnesss_clock_says() {
             .collect();
     assert_eq!(
         started,
-        [
-            Some(at("2026-10-01T12:00:01Z")),
-            Some(at("2026-10-01T12:05:03Z"))
-        ]
+        [at("2026-10-01T12:00:01Z"), at("2026-10-01T12:05:03Z")]
     );
 }
 
@@ -1464,7 +1460,7 @@ async fn each_turn_ends_when_the_harnesss_clock_says_the_agents_output_ended() {
             .iter()
             .map(|kept| kept.end)
             .collect();
-    assert_eq!(ends, [Course::Ended(Some(at("2026-10-01T12:00:02Z")))]);
+    assert_eq!(ends, [Course::Ended(at("2026-10-01T12:00:02Z"))]);
 }
 
 #[test_log::test(tokio::test)]

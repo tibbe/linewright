@@ -435,9 +435,7 @@ impl SessionView {
                     html: drawn.call_line_html(i, call),
                 }),
                 Kind::Clone(Course::Running) => self.again(Some(i), model).pop(),
-                Kind::Maintenance(maintenance)
-                    if matches!(maintenance.course(), Course::Running) =>
-                {
+                Kind::Maintenance(maintenance) if maintenance.course == Course::Running => {
                     self.again(Some(i), model).pop()
                 }
                 Kind::Tool(_)
@@ -897,7 +895,7 @@ impl Drawn<'_> {
                     Some(&id),
                     "maintenance",
                     &maintenance.command,
-                    maintenance.course(),
+                    maintenance.course.as_ref(),
                     self.lasted(i),
                     self.verbose,
                 ),

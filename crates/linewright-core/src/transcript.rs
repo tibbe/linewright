@@ -67,20 +67,6 @@ pub fn followup_file(n: usize) -> String {
 /// redacted, as it ran.
 pub const MAINTENANCE_OUTPUT: &str = "setup.log";
 
-/// The file in a session's record that held [`MaintenanceRecord`], written when
-/// the maintenance command ended, before its start and end were events in
-/// [`OUTPUT`].
-const MAINTENANCE_RECORD: &str = "setup.json";
-
-/// How a session's maintenance command ran, as a session recorded before its
-/// start and end were events kept it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MaintenanceRecord {
-    pub command: String,
-    pub status: MaintenanceStatus,
-    pub duration_seconds: f64,
-}
-
 /// How a maintenance command ended.
 pub use crate::bash_command::Status as MaintenanceStatus;
 
@@ -103,43 +89,16 @@ impl MaintenanceStatus {
     }
 }
 
-/// A session's maintenance command, its first entry.
+/// A session's maintenance command, its entry after the making of its
+/// clone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Maintenance {
     /// Redacted.
     pub command: String,
-    pub ran: MaintenanceRan,
-}
-
-/// How far a maintenance command has run, as its record says.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MaintenanceRan {
-    /// It started `at`, and has run as far as `course` says.
-    Started {
-        at: Timestamp,
-        course: Course<MaintenanceEnded>,
-    },
-    /// It ended, recorded before its start was, so when is not known.
-    Recorded(MaintenanceEnded),
-}
-
-impl Maintenance {
-    /// When it started, if that is known.
-    pub(crate) fn at(&self) -> Option<Timestamp> {
-        match &self.ran {
-            MaintenanceRan::Started { at, .. } => Some(*at),
-            MaintenanceRan::Recorded(_) => None,
-        }
-    }
-
+    /// When it started.
+    pub at: Timestamp,
     /// How far it has run.
-    pub fn course(&self) -> Course<&MaintenanceEnded> {
-        match &self.ran {
-            MaintenanceRan::Started { course, .. } => course.as_ref(),
-            MaintenanceRan::Recorded(ended) => Course::Ended(ended),
-        }
-    }
+    pub course: Course<MaintenanceEnded>,
 }
 
 /// How far an entry that runs has run.
@@ -470,17 +429,13 @@ pub struct SessionRecord {
     /// follow-up, is not among them.
     pub stages: BTreeMap<String, String>,
     /// Its worker, from its run's record: `None` for a session of no
-    /// worker, such as a scorer's, and for one recorded before Linewright
-    /// kept it.
+    /// worker, such as a scorer's.
     pub worker: Option<String>,
     /// What the session ran with, from its run's record: `None` for a
-    /// session recorded before Linewright kept it.
+    /// scorer's session until it keeps its score.
     pub ran: Option<Ran>,
     /// Its maintenance command's output, once the command has ended.
     pub maintenance_output: Option<String>,
-    /// Its maintenance command, of a session recorded before the command's start
-    /// and end were events in [`OUTPUT`], which held it once it ended.
-    pub maintenance: Option<MaintenanceRecord>,
 }
 
 impl SessionRecord {
@@ -514,14 +469,6 @@ impl SessionRecord {
                 Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
             }
         };
-        if self.maintenance.is_none()
-            && let Some(record) = read(MAINTENANCE_RECORD)?
-        {
-            self.maintenance =
-                Some(serde_json::from_str(&record).with_context(|| {
-                    format!("reading {}", dir.join(MAINTENANCE_RECORD).display())
-                })?);
-        }
         let path = dir.join(OUTPUT);
         let mut added = vec![];
         match std::fs::File::open(&path) {
@@ -549,10 +496,9 @@ impl SessionRecord {
                 .map(|PromptStage { file, stage }| (file, stage))
                 .collect();
         }
-        let maintenance_ended = self.maintenance.is_some()
-            || whole_lines(&self.output[partial_line_start..])
-                .lines()
-                .any(says_maintenance_ended);
+        let maintenance_ended = whole_lines(&self.output[partial_line_start..])
+            .lines()
+            .any(says_maintenance_ended);
         if self.maintenance_output.is_none() && maintenance_ended {
             self.maintenance_output = Some(read(MAINTENANCE_OUTPUT)?.unwrap_or_default());
         }
@@ -581,12 +527,13 @@ pub struct Transcript {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
-    /// When its clone started being made, if it says so, or else when its
-    /// maintenance command started, if it ran one that says so, or else when
-    /// its first turn did.
+    /// When its first entry started: the making of its clone, its
+    /// maintenance command or its first turn. `None` until one has been
+    /// read.
     pub started_at: Option<Timestamp>,
     pub dir: Option<String>,
-    /// Its first entry, unless it was recorded before the clone was one.
+    /// Its first entry: the making of its run's clone, unless an earlier
+    /// session of its run made it, or it has not been read yet.
     #[serde(default)]
     pub clone: Option<SessionClone>,
     /// Its entry before its turns, if it ran a maintenance command.
@@ -728,9 +675,10 @@ impl Session {
             Place::Maintenance => {
                 let maintenance = self.maintenance.as_ref()?;
                 let took = maintenance
-                    .course()
+                    .course
+                    .as_ref()
                     .map(|ended| Some(ended.duration_seconds));
-                (maintenance.at(), took)
+                (Some(maintenance.at), took)
             }
             Place::Entry(at) => {
                 let entry = self.entry(at);
@@ -794,28 +742,27 @@ impl Session {
             Course::Interrupted => self.turn_ended_at(n),
         };
         let cut_short = turn.end == Course::Interrupted;
-        Some(self.ended(turn.started_at, to, cut_short))
+        Some(self.ended(Some(turn.started_at), to, cut_short))
     }
 
-    /// When its `turn`th turn, from 0, ended, if it has and that is known:
-    /// where its session ended first, when the session did.
+    /// When its `turn`th turn, from 0, ended, once it has: where its
+    /// session ended first, when the session did, if that is known.
     pub(crate) fn turn_ended_at(&self, turn: usize) -> Option<Timestamp> {
         match self.turns[turn].end {
             Course::Running => None,
-            Course::Ended(at) => at,
+            Course::Ended(at) => Some(at),
             Course::Interrupted => self.end.at(),
         }
     }
 
     /// How long its last turn has gone on so far, leaving out its waits for
-    /// the usage limit, while it goes on and when it started is
-    /// known.
+    /// the usage limit, while it goes on.
     pub fn turn_so_far(&self) -> Option<SessionLasted> {
         let turn = self
             .turns
             .last()
             .filter(|turn| turn.end == Course::Running)?;
-        turn.started_at.map(|start| self.lasted_from(start))
+        Some(self.lasted_from(turn.started_at))
     }
 
     /// How long it has run so far, leaving out its waits for the usage
@@ -899,7 +846,7 @@ impl Session {
         let maintenance = self
             .maintenance
             .as_ref()
-            .is_some_and(|maintenance| matches!(maintenance.course(), Course::Running));
+            .is_some_and(|maintenance| maintenance.course == Course::Running);
         clone || maintenance || self.turns.iter().any(|turn| running(&turn.entries))
     }
 
@@ -925,21 +872,21 @@ impl Session {
     }
 
     /// When the latest of its entries happened, as it began or ended, or
-    /// else when its latest turn began, if any of those is known.
+    /// else when its latest turn began: `None` while it has neither.
     pub fn last_at(&self) -> Option<Timestamp> {
         let clone = self.clone.as_ref().map(|clone| {
             let took = clone.course.ended().map(|ended| ended.duration_seconds);
             last_of(clone.at, took)
         });
-        let maintenance = self.maintenance.as_ref().and_then(|maintenance| {
+        let maintenance = self.maintenance.as_ref().map(|maintenance| {
             let took = maintenance
-                .course()
+                .course
                 .ended()
                 .map(|ended| ended.duration_seconds);
-            maintenance.at().map(|at| last_of(at, took))
+            last_of(maintenance.at, took)
         });
         let turns = self.turns.iter().flat_map(|turn| {
-            std::iter::once(turn.started_at).chain(turn.entries.iter().map(Entry::last_at))
+            std::iter::once(Some(turn.started_at)).chain(turn.entries.iter().map(Entry::last_at))
         });
         [clone, maintenance]
             .into_iter()
@@ -1028,13 +975,13 @@ impl Entry {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
-    pub started_at: Option<Timestamp>,
+    pub started_at: Timestamp,
     pub prompt: Prompt,
     pub entries: Vec<Entry>,
-    /// It ends when the agent's output for it ends, at the time its record
-    /// gives, if any, or is interrupted when its session ends first.
+    /// It ends when the agent's output for it ends, or else when the next
+    /// turn starts, or is interrupted when its session ends first.
     #[serde(default = "Course::running")]
-    pub end: Course<Option<Timestamp>>,
+    pub end: Course<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1478,7 +1425,6 @@ impl Written {
 /// written waits, unless the record is whole.
 pub fn parse(record: &SessionRecord, written: Written) -> Session {
     let mut parser = Parser::default();
-    parser.recorded_maintenance(record);
     for line in written.readable(&record.output).lines() {
         parser.read(line, record);
     }
@@ -1510,8 +1456,6 @@ struct Parser {
     /// Whether the main agent has been thinking since the last thing in its
     /// work this turn.
     thinking: bool,
-    /// Whether the agent has given its result for the latest turn.
-    resulted: bool,
 }
 
 /// Whose work an event is of.
@@ -1599,7 +1543,7 @@ impl Parser {
             return;
         }
         if let Ok(TurnEndedMarker { at }) = TurnEndedMarker::deserialize(&event) {
-            self.end_turn(Course::Ended(Some(at)));
+            self.end_turn(Course::Ended(at));
             return;
         }
         if let Ok(marker) = serde_json::from_value::<TurnMarker>(event.clone()) {
@@ -1617,35 +1561,13 @@ impl Parser {
                     }
                 }
             };
-            self.begin_turn(Some(marker.started_at), prompt);
+            self.begin_turn(marker.started_at, prompt);
             return;
         }
-        let recorded_before_turns_were_marked = self.session.turns.is_empty();
-        if recorded_before_turns_were_marked {
-            self.begin_turn(None, record.first_prompt());
+        if self.session.turns.is_empty() {
+            return;
         }
         self.event(event);
-    }
-
-    /// Takes the maintenance command of a session recorded before its start and
-    /// end were events, as having started with the session, unless it has
-    /// been taken.
-    fn recorded_maintenance(&mut self, record: &SessionRecord) {
-        if self.session.maintenance.is_some() {
-            return;
-        }
-        let Some(ran) = &record.maintenance else {
-            return;
-        };
-        self.session.maintenance = Some(Maintenance {
-            command: ran.command.clone(),
-            ran: MaintenanceRan::Recorded(MaintenanceEnded {
-                status: ran.status,
-                duration_seconds: ran.duration_seconds,
-                output: record.maintenance_output.clone().unwrap_or_default(),
-            }),
-        });
-        self.changed.push(Change::Added(Place::Maintenance));
     }
 
     fn session_clone(&mut self, event: CloneEvent) {
@@ -1681,10 +1603,8 @@ impl Parser {
             MaintenanceEvent::Started { at, command } => {
                 self.session.maintenance = Some(Maintenance {
                     command,
-                    ran: MaintenanceRan::Started {
-                        at,
-                        course: Course::Running,
-                    },
+                    at,
+                    course: Course::Running,
                 });
                 self.changed.push(Change::Added(Place::Maintenance));
                 self.last_at = Some(at);
@@ -1694,11 +1614,7 @@ impl Parser {
                 status,
                 duration_seconds,
             } => {
-                let Some(Maintenance {
-                    ran: MaintenanceRan::Started { course, .. },
-                    ..
-                }) = &mut self.session.maintenance
-                else {
+                let Some(Maintenance { course, .. }) = &mut self.session.maintenance else {
                     return;
                 };
                 *course = Course::Ended(MaintenanceEnded {
@@ -1792,20 +1708,12 @@ impl Parser {
         {
             self.changed.push(Change::Ended(Place::Clone, at));
         }
-        if let Some(Maintenance {
-            ran: MaintenanceRan::Started { course, .. },
-            ..
-        }) = &mut self.session.maintenance
-            && course.interrupt()
+        if let Some(maintenance) = &mut self.session.maintenance
+            && maintenance.course.interrupt()
         {
             self.changed.push(Change::Ended(Place::Maintenance, at));
         }
-        let turn_end = if self.resulted {
-            Course::Ended(None)
-        } else {
-            Course::Interrupted
-        };
-        let ended_turn = self.cut_turn(turn_end);
+        let ended_turn = self.cut_turn(Course::Interrupted);
         for (turn, Turn { entries, .. }) in self.session.turns.iter_mut().enumerate() {
             interrupt(entries, turn, &mut vec![], at, &mut self.changed);
         }
@@ -1814,7 +1722,7 @@ impl Parser {
     }
 
     /// Ends the session's latest turn as `end` says, unless it has ended.
-    fn end_turn(&mut self, end: Course<Option<Timestamp>>) {
+    fn end_turn(&mut self, end: Course<Timestamp>) {
         if let Some(n) = self.cut_turn(end) {
             self.changed.push(Change::TurnEnded(n));
         }
@@ -1823,7 +1731,7 @@ impl Parser {
     /// Ends the session's latest turn as `end` says, unless it has ended,
     /// first adding the main agent's thought under way, if any, as cut short
     /// then, but not noting the turn's end: giving the turn, if it ended.
-    fn cut_turn(&mut self, end: Course<Option<Timestamp>>) -> Option<usize> {
+    fn cut_turn(&mut self, end: Course<Timestamp>) -> Option<usize> {
         let n = self.session.turns.len().checked_sub(1)?;
         if self.session.turns[n].end != Course::Running {
             return None;
@@ -1841,20 +1749,17 @@ impl Parser {
         Some(n)
     }
 
-    /// Begins a turn, ending the one before unless it has ended. A wait of
-    /// the turn before that no step of its came after comes after that
-    /// turn, before any step its end cuts short.
-    fn begin_turn(&mut self, started_at: Option<Timestamp>, prompt: Prompt) {
+    /// Begins a turn `started_at`, ending the one before then unless it has
+    /// ended. A wait of the turn before that no step of its came after comes
+    /// after that turn, before any step its end cuts short.
+    fn begin_turn(&mut self, started_at: Timestamp, prompt: Prompt) {
         if let Some(before) = self.session.turns.len().checked_sub(1) {
             self.place_waits(before, None);
         }
-        self.end_turn(Course::Ended(None));
-        self.last_at = started_at.or(self.last_at);
+        self.end_turn(Course::Ended(started_at));
+        self.last_at = Some(started_at);
         self.threads.clear();
-        if let Some(at) = self.last_at {
-            self.threads.insert(Thread::Main, at);
-        }
-        self.resulted = false;
+        self.threads.insert(Thread::Main, started_at);
         self.session.turns.push(Turn {
             started_at,
             prompt,
@@ -1981,9 +1886,6 @@ impl Parser {
                 }
             }
             _ => {
-                if event["type"] == "result" {
-                    self.resulted = true;
-                }
                 match event["subtype"].as_str() {
                     Some("init") => {
                         self.session.dir = event["cwd"].as_str().map(str::to_string);
@@ -2489,7 +2391,6 @@ impl Feed {
             let written = Written::of(session, live);
             let unread = &record.output[fed.bytes_read.min(record.output.len())..];
             let complete = written.readable(unread);
-            fed.parser.recorded_maintenance(record);
             for line in complete.lines() {
                 fed.parser.read(line, record);
                 fed.open(session, &mut changed);
@@ -2558,13 +2459,13 @@ pub fn whole_lines(text: &str) -> &str {
 fn started_at(session: &Session) -> Option<Timestamp> {
     let clone = session.clone.as_ref().map(|clone| clone.at);
     clone
-        .or_else(|| session.maintenance.as_ref().and_then(Maintenance::at))
         .or_else(|| {
-            session.turns.first().and_then(|turn| {
-                turn.started_at
-                    .or_else(|| turn.entries.iter().find_map(|entry| entry.at))
-            })
+            session
+                .maintenance
+                .as_ref()
+                .map(|maintenance| maintenance.at)
         })
+        .or_else(|| session.turns.first().map(|turn| turn.started_at))
 }
 
 /// The longest a tool's argument shows, in characters.

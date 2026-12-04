@@ -2,9 +2,8 @@ use linewright_core::domain::Timestamp;
 use linewright_core::runs::RunId;
 use linewright_core::testing::{json_objects, output_of};
 use linewright_core::transcript::{
-    self, After, End, EntryAt, FollowedLine, Follower, Lasted, Live, MaintenanceRecord,
-    MaintenanceStatus, Place, SessionLasted, SessionRecord, Transcript, Upto, Verbosity, Wait,
-    WaitPlace, Written,
+    self, After, End, EntryAt, FollowedLine, Follower, Lasted, Live, MaintenanceStatus, Place,
+    SessionLasted, SessionRecord, Transcript, Upto, Verbosity, Wait, WaitPlace, Written,
 };
 use serde_json::json;
 
@@ -21,7 +20,6 @@ fn recorded() -> SessionRecord {
         worker: None,
         ran: None,
         maintenance_output: None,
-        maintenance: None,
     }
 }
 
@@ -1167,63 +1165,6 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
     assert_eq!(after_read, all[3..]);
 }
 
-/// A session recorded before a maintenance command's start and end were: its
-/// record holds `setup.json`, written once the command ended.
-fn recorded_before_maintenance_events(status: MaintenanceStatus, output: &str) -> SessionRecord {
-    SessionRecord {
-        maintenance: Some(MaintenanceRecord {
-            command: "npm ci".into(),
-            status,
-            duration_seconds: 12.4,
-        }),
-        maintenance_output: Some(output.into()),
-        ..SessionRecord::default()
-    }
-}
-
-#[test_log::test]
-fn a_maintenance_command_recorded_before_its_start_and_end_were_shows_with_no_time() {
-    let succeeded = SessionRecord {
-        output: recorded().output,
-        ..recorded_before_maintenance_events(MaintenanceStatus::Exited(0), "added 3 packages\n")
-    };
-    let failed = recorded_before_maintenance_events(
-        MaintenanceStatus::Exited(1),
-        "npm ERR! missing lockfile\n",
-    );
-
-    let shown = transcript::render(
-        &of(&[succeeded.clone(), failed.clone()]),
-        Verbosity::Compact,
-        false,
-    );
-    let followed = text(
-        &Follower::new(item_run(105), Verbosity::Compact, Upto::default())
-            .end(&[succeeded, failed]),
-    );
-
-    let shown: Vec<&str> = shown.lines().collect();
-    assert_eq!(
-        shown[1..4],
-        [
-            "session 1: started 2026-10-13 10:09:08 UTC",
-            "       maintenance: npm ci → exit 0, 12s",
-            " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit 0, 19 lines",
-        ]
-    );
-    assert_eq!(
-        shown[shown.len() - 3..],
-        [
-            "session 2",
-            "       maintenance: npm ci → exit 1, 12s",
-            "         npm ERR! missing lockfile",
-        ]
-    );
-    let followed: Vec<&str> = followed.lines().collect();
-    assert_eq!(followed[1..3], shown[1..3]);
-    assert_eq!(followed[followed.len() - 3..], shown[shown.len() - 3..]);
-}
-
 /// A maintenance command's output shows once it has ended, however its end is
 /// read.
 #[test_log::test]
@@ -1530,24 +1471,6 @@ fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
          0:00  clone → running\n \
          0:03  clone → 3s\n         \
          fetching origin: fatal: could not read from remote\n"
-    );
-}
-
-/// A session recorded before its clone was an entry starts with its maintenance
-/// command, as it did.
-#[test_log::test]
-fn a_session_recorded_before_its_clone_was_an_entry_reads_as_before() {
-    let [set_up, _] = after_setting_up();
-
-    let shown = transcript::render(&of(&[set_up]), Verbosity::Compact, false);
-
-    let shown: Vec<&str> = shown.lines().collect();
-    assert_eq!(
-        shown[1..3],
-        [
-            "session 1: started 2026-10-13 10:08:56 UTC",
-            " 0:00  maintenance: npm ci → exit 0, 12s",
-        ]
     );
 }
 
@@ -2237,8 +2160,8 @@ fn a_turn_works_from_its_prompt_to_its_last_entry_once_it_ends() {
     );
     assert_eq!(
         worked_for(calling(&[answered.clone(), result]), Written::Whole),
-        Some(Lasted::Took { seconds: Some(5.0) }),
-        "a turn recorded before turns' ends were ends at its result",
+        Some(Lasted::Interrupted { seconds: None }),
+        "a result does not end a turn",
     );
     assert_eq!(worked_for(calling(&[answered]), Written::SoFar), None);
     assert_eq!(
@@ -2252,6 +2175,40 @@ fn a_turn_works_from_its_prompt_to_its_last_entry_once_it_ends() {
         worked_for(calling(&[]), Written::Whole),
         Some(Lasted::Interrupted { seconds: None }),
     );
+}
+
+#[test_log::test]
+fn a_turn_whose_output_has_no_end_ends_as_the_next_turn_starts() {
+    let follow_up = json!({"type": "linewright-turn", "started_at": "2026-10-13T11:00:00Z", "started_by": "follow-up"});
+    let record = calling(&[returned("2026-10-13T10:00:05Z", &json!({})), follow_up]);
+
+    let session = transcript::parse(&record, Written::SoFar);
+
+    assert_eq!(
+        session.turns[0].end,
+        transcript::Course::Ended(time("2026-10-13T11:00:00Z"))
+    );
+    assert_eq!(
+        session.worked_for(0),
+        Some(Lasted::Took { seconds: Some(5.0) })
+    );
+}
+
+#[test_log::test]
+fn what_a_session_writes_before_its_first_turn_starts_is_no_entry() {
+    let said = json!({
+        "type": "assistant",
+        "timestamp": "2026-10-13T10:00:02Z",
+        "message": {"content": [{"type": "text", "text": "Hello."}]},
+    });
+    let record = SessionRecord {
+        output: output_of(&[said]),
+        ..SessionRecord::default()
+    };
+
+    let session = transcript::parse(&record, Written::Whole);
+
+    assert!(session.turns.is_empty(), "{:?}", session.turns);
 }
 
 #[test_log::test]
@@ -2536,44 +2493,6 @@ fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started
          0:04    waited for the usage limit, 30m\n\
          30:06    thought, 4s\n\
          30:11  worked for 10s\n"
-    );
-}
-
-/// A record kept before turns' ends were marked, whose wait came inside the
-/// turn the harness ended.
-#[test_log::test]
-fn a_wait_recorded_before_turns_ends_were_marked_comes_after_the_turn_the_harness_ended() {
-    let mut record = calling(&[
-        returned("2026-10-13T10:00:03Z", &json!({})),
-        thinking_tokens(),
-        json!({"type": "result", "subtype": "success", "is_error": true, "result": "limit"}),
-        waiting("2026-10-13T10:00:05Z", "2026-10-13T12:00:00Z"),
-        waited("2026-10-13T12:00:00Z"),
-        json!({"type": "linewright-turn", "started_at": "2026-10-13T12:00:00Z", "started_by": "follow-up"}),
-        json!({
-            "type": "assistant",
-            "timestamp": "2026-10-13T12:00:03Z",
-            "message": {"content": [{"type": "text", "text": "Done."}]},
-        }),
-        session_ended("2026-10-13T12:00:04Z"),
-    ]);
-    record.followups = vec!["The usage limit has reset.\n".into()];
-
-    let session = transcript::parse(&record, Written::Whole);
-
-    assert_eq!(session.waits[0].until, Some(time("2026-10-13T12:00:00Z")));
-    assert_eq!(session.waits[0].place, WaitPlace::AfterTurn(0));
-    assert_eq!(
-        transcript::render(&of(&[record]), Verbosity::Compact, false),
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
-         0:02  Bash(cargo test) → exit 0, 1 line\n \
-         0:03  thought, interrupted\n \
-         0:03  worked for 3s\n \
-         0:05  waited for the usage limit, 1h 59m\n\
-         2:00:00  follow-up: The usage limit has reset.\n\
-         2:00:03  Done.\n\
-         2:00:04  worked for 4s, interrupted\n"
     );
 }
 

@@ -9,10 +9,9 @@ use serde_json::Value;
 
 use super::{
     Account, CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt, Feed,
-    Held, INTERRUPTED, Lasted, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceRan,
-    MaintenanceStatus, Numbering, Place, Prompt, ReadTo, START, Session, SessionClone,
-    SessionRecord, Transcript, Turn, Upto, Wait, WaitPlace, WaitsShown, What, shown_command,
-    summary, whole_seconds,
+    Held, INTERRUPTED, Lasted, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceStatus,
+    Numbering, Place, Prompt, ReadTo, START, Session, SessionClone, SessionRecord, Transcript,
+    Turn, Upto, Wait, WaitPlace, WaitsShown, What, shown_command, summary, whole_seconds,
 };
 use crate::domain::Timestamp;
 use crate::phrase::Phrase;
@@ -725,7 +724,7 @@ fn keyed_lines(
         if let Some(maintenance) = &session.maintenance {
             lines.push((
                 format!("{id}/maintenance"),
-                stamper.maintenance(maintenance, maintenance.at()),
+                stamper.maintenance(maintenance, maintenance.at),
             ));
         }
         for (n, turn) in session.turns.iter().enumerate() {
@@ -733,7 +732,7 @@ fn keyed_lines(
             if let Some(what) = prompt_line(turn, n == 0, verbosity, reader) {
                 lines.push((
                     turn_id.clone(),
-                    stamper.line(turn.started_at, Under::Session, what),
+                    stamper.line(Some(turn.started_at), Under::Session, what),
                 ));
             }
             entry_lines(
@@ -886,17 +885,13 @@ impl Stamper {
         self.line(Some(at), Under::Session, what)
     }
 
-    /// The line of `maintenance` at `at`, or with no time for one recorded
-    /// before its start was.
-    fn maintenance(&mut self, maintenance: &Maintenance, at: Option<Timestamp>) -> Line {
+    /// The line of `maintenance` at `at`.
+    fn maintenance(&mut self, maintenance: &Maintenance, at: Timestamp) -> Line {
         let what = EntryLine::Maintenance(SessionMaintenanceLine {
             command: maintenance.command.clone(),
-            course: maintenance.course().map(Clone::clone),
+            course: maintenance.course.clone(),
         });
-        match maintenance.ran {
-            MaintenanceRan::Started { .. } => self.line(at, Under::Session, what),
-            MaintenanceRan::Recorded(_) => self.stamped(None, Under::Session, what),
-        }
+        self.line(Some(at), Under::Session, what)
     }
 }
 
@@ -1096,7 +1091,7 @@ fn changed_line(
             let first = turn == 0;
             let turn = &session.turns[turn];
             let what = prompt_line(turn, first, verbosity, Reader::Logs)?;
-            return Some(stamper.line(turn.started_at, Under::Session, what));
+            return Some(stamper.line(Some(turn.started_at), Under::Session, what));
         }
         Change::TurnEnded(turn) => return worked_for_line(session, turn, stamper),
         Change::Added(place) => (place, None),
@@ -1116,7 +1111,9 @@ fn changed_line(
                 .maintenance
                 .as_ref()
                 .expect("a changed maintenance command is there");
-            return Some(stamper.maintenance(maintenance, ended_at.unwrap_or(maintenance.at())));
+            return Some(
+                stamper.maintenance(maintenance, ended_at.flatten().unwrap_or(maintenance.at)),
+            );
         }
         Place::Entry(at) => at,
     };
