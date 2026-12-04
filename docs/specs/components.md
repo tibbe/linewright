@@ -100,12 +100,11 @@ class of its status in the table below. It holds the icon, then the label:
 
 ## Status text
 
-A status, in a line of text: its dot, its icon, then its text, side by side,
-aligned on their baselines, `gap-1` apart:
+A status, in a line of text: the icon, then the text, side by side, `gap-1`
+apart:
 
-- Dot: a daisyUI `status` in the status's colour
-  ([Status](design_system.md#status)).
-- Icon: the status's icon, `size-[1em]`, in its colour.
+- Icon: the status's icon ([Status](design_system.md#status)), `size-[1em]`,
+  in the status's colour.
 - Text: the words that the use gives, such as the name of a state.
 
 ## Notice
