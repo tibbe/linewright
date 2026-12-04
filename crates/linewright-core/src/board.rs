@@ -22,7 +22,7 @@ use crate::domain::{
     Timestamp, label,
 };
 use crate::engine::{Hold, Why};
-use crate::runs::{Closing, Output, Recorded, RunId, State};
+use crate::runs::{Output, Recorded, RunId, State};
 
 /// A status of an item, each a column of the board, in the board's order,
 /// left to right.
@@ -908,7 +908,6 @@ fn standing(
     let last = runs.iter().max_by_key(|run| (run.started_at, run.id));
     if let Some(ended) = ended(item)
         && working.is_none()
-        && !last.is_some_and(|run| started_after_its_item_closed_and_failed(known, run))
     {
         let at = item.ended_at().unwrap_or_else(|| item.updated_at());
         return Some((Column::Done, Some(CardLine::Ended { ended, at }), None));
@@ -983,20 +982,6 @@ fn standing(
         None => held(&waits).map(CardLine::Held),
     };
     Some((Column::Ready, line, Some(first)))
-}
-
-/// Whether `run` started after its item, as Linewright last read it, closed,
-/// and failed, and was not discarded.
-fn started_after_its_item_closed_and_failed(known: &Known, run: &Recorded) -> bool {
-    if !run.state.failed_not_discarded() {
-        return false;
-    }
-    run.item_number().is_some_and(|number| {
-        known
-            .item(number)
-            .and_then(ItemSeen::openness)
-            .is_some_and(|now| run.closing(number, now) == Closing::BeforeStart)
-    })
 }
 
 /// How `item` ended, while it is closed or merged.

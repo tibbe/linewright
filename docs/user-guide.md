@@ -44,9 +44,8 @@ run that started on an issue, the label goes on the issue.
   Filter it by a person to see the work that they opened, are assigned to or
   review. An issue whose sub-issues have cards heads a lane of them. A card is
   in the first of these columns that fits it:
-  - **Done:** it is closed or merged, and none of its runs works. A closed or
-    merged item whose last run started after it closed and failed is in Needs
-    a person instead, until you discard that run.
+  - **Done:** it is closed or merged, and none of its runs works. A failed run
+    on it does not keep it from Done.
   - **Working:** one of its runs is working. The card says the stage that the
     run is at and for how long, such as "implement · 12m": where more than one
     works, the run that started last.
