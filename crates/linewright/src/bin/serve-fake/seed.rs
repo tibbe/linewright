@@ -171,6 +171,29 @@ pub async fn two_notices(store: &LocalStore) -> Result<()> {
     Ok(())
 }
 
+/// Opens the maintainer's issue "Make Widgets work on a phone", whose
+/// sub-issues are the tracking issue [`PHONE`], which heads a lane, and a
+/// reporter's issue that `serve` holds no copy of; and the maintainer's issue
+/// "Polish the board", with more sub-issues than a table's page shows.
+///
+/// # Errors
+///
+/// When the store refuses a write.
+pub fn related(store: &LocalStore) -> Result<()> {
+    let epic = store.open_issue(MAINTAINER, "Make Widgets work on a phone", "", &[]);
+    let pinch = store.open_issue(REPORTER, "Let me pinch to zoom the board", "", &[]);
+    for sub_issue in [PHONE, pinch] {
+        store.add_sub_issue_as(MAINTAINER, epic, sub_issue)?;
+    }
+    let polish = store.open_issue(MAINTAINER, "Polish the board", "", &[]);
+    for n in 1..=26 {
+        let sub_issue =
+            store.open_issue(MAINTAINER, &format!("Polish the board, part {n}"), "", &[]);
+        store.add_sub_issue_as(MAINTAINER, polish, sub_issue)?;
+    }
+    Ok(())
+}
+
 /// Opens a ticket labeled `ready-for-agent`, whose run waits for any hold in
 /// force, and one labeled `ready-for-agent` that two open issues block.
 ///
