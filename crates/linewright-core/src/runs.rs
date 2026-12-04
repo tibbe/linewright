@@ -718,6 +718,15 @@ struct Beside {
 }
 
 impl InFlight {
+    /// The items that it is on: its item, and its pull request where that
+    /// is another.
+    pub fn on(&self) -> Vec<Number> {
+        let item = self.item.map(|item| item.number);
+        item.into_iter()
+            .chain(self.pull.filter(|pull| Some(*pull) != item))
+            .collect()
+    }
+
     /// How `number`, which it holds, stands now, as `now`, against its
     /// start.
     pub fn closing(&self, number: Number, now: Openness) -> Closing {

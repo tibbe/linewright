@@ -4,6 +4,7 @@ use std::time::Duration;
 use super::*;
 use crate::domain::CheckState::{Failed, Passed, Pending};
 use crate::domain::{Check, CheckState, ChecksRead, Mergeability, Required, Requirement};
+use crate::store::RequestFailed;
 use crate::store::json::NonEmpty;
 
 /// A run on the pull request #8, at the wait `stage`, about the commit
@@ -53,7 +54,7 @@ fn before_the_deadline(read: ChecksRead) -> Waited {
     waited(
         &waiting_at("ci"),
         &pipeline(),
-        &WaitRead::Checks(read),
+        Ok(&WaitRead::Checks(read)),
         at(17, 59),
     )
     .unwrap()
@@ -65,7 +66,7 @@ fn lacks_at_the_deadline(read: ChecksRead) -> ChecksLack {
     let stands = waited(
         &waiting_at("ci"),
         &pipeline(),
-        &WaitRead::Checks(read),
+        Ok(&WaitRead::Checks(read)),
         at(18, 0),
     )
     .unwrap();
@@ -85,7 +86,7 @@ fn merge(mergeability: Mergeability) -> Waited {
         head: commit(),
         mergeability,
     };
-    waited(&waiting_at("ready"), &pipeline(), &read, at(12, 0)).unwrap()
+    waited(&waiting_at("ready"), &pipeline(), Ok(&read), at(12, 0)).unwrap()
 }
 
 #[test_log::test]
@@ -238,4 +239,18 @@ fn a_wait_for_merge_allowed_ends_when_the_merge_is_allowed_or_only_behind() {
         Waited::Waits
     );
     assert_eq!(merge(Mergeability::Unknown), Waited::Waits);
+}
+
+#[test_log::test]
+fn a_wait_whose_read_failed_waits_before_its_deadline_and_fails_past_it() {
+    let failed = RequestFailed::github("502 Bad Gateway");
+    let stands = |now| waited(&waiting_at("ci"), &pipeline(), Err(&failed), now).unwrap();
+
+    assert_eq!(stands(at(17, 59)), Waited::Waits);
+    assert_eq!(
+        stands(at(18, 0)),
+        Waited::Failed(FailReason::GitHub {
+            error: "502 Bad Gateway".into()
+        })
+    );
 }

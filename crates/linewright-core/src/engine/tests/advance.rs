@@ -512,7 +512,7 @@ fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failu
         waited(
             &run(waiting("ci", 1), true),
             &pipeline(),
-            &checks_read(checks),
+            Ok(&checks_read(checks)),
             now,
         )
         .unwrap()
@@ -538,7 +538,7 @@ fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failu
         waited(
             &run(At::Working(position("fix", 1)), true),
             &pipeline(),
-            &checks_read(&[]),
+            Ok(&checks_read(&[])),
             at(12, 0)
         )
         .is_err()
@@ -551,7 +551,7 @@ fn a_wait_for_checks_on_a_commit_with_no_check_never_ends_until_its_deadline_fai
         waited(
             &run(waiting("ci", 1), true),
             &pipeline(),
-            &checks_read(&[]),
+            Ok(&checks_read(&[])),
             now,
         )
         .unwrap()
@@ -575,7 +575,7 @@ fn a_read_of_the_other_kind_of_wait_is_a_mismatch() {
         waited(
             &run(waiting("ci", 1), true),
             &pipeline(),
-            &merge_read(Mergeability::Clean),
+            Ok(&merge_read(Mergeability::Clean)),
             at(12, 0)
         )
         .is_err()
@@ -645,7 +645,7 @@ fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_
     ];
     for (wait, observed, reason) in cases {
         let state = run(waiting(wait, 1), true);
-        let stands = |now: Timestamp| waited(&state, &pipeline(), &observed, now).unwrap();
+        let stands = |now: Timestamp| waited(&state, &pipeline(), Ok(&observed), now).unwrap();
 
         assert_eq!(stands(at(17, 59)), Waited::Waits, "`{wait}` before 18:00");
         assert_eq!(
