@@ -3,7 +3,6 @@ use std::time::Duration;
 use super::*;
 use crate::domain::Requirement;
 use crate::outputs::{OutputError, OutputName};
-use crate::pipeline::Problem;
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
 use crate::work_settings::TimeoutSetting;
@@ -190,31 +189,5 @@ fn a_push_refused_over_a_secret_outside_a_result_is_worded_as_its_row() {
     reads(
         &FailReason::SecretPushedOutsideAResult,
         "a push was refused over a secret where no stage's result is applied",
-    );
-}
-
-#[test_log::test]
-fn a_resumed_run_with_files_that_cannot_be_used_again_names_each_problem() {
-    reads(
-        &FailReason::FilesUnusable {
-            problems: vec![
-                Problem {
-                    file: "pipeline.yaml".into(),
-                    text: "`stagez` is not a key of a pipeline: its keys are `workers`, `on` \
-                           and `stages`"
-                        .into(),
-                },
-                Problem {
-                    file: "prompts/design.md".into(),
-                    text: "uses the placeholder `{{issue}}`: a prompt's placeholders are \
-                           `{{facts}}`, `{{item}}` and `{{event}}`"
-                        .into(),
-                },
-            ],
-        },
-        "Linewright cannot use the run's files again: .linewright/pipeline.yaml: `stagez` is not \
-         a key of a pipeline: its keys are `workers`, `on` and `stages`; \
-         .linewright/prompts/design.md: uses the placeholder `{{issue}}`: a prompt's \
-         placeholders are `{{facts}}`, `{{item}}` and `{{event}}`",
     );
 }

@@ -1503,3 +1503,293 @@ async fn a_resumed_run_waiting_for_its_place_stays_failed_and_closing_its_item_d
         world.harness.turns()
     );
 }
+
+/// The repository's `config.yaml`, whose `session-pass-env` the operator's
+/// must cover.
+const CONFIG_PASSING_CARGO_HOME: &str = "session-pass-env: [CARGO_HOME]\n";
+
+/// Has `config` start runs with the operator's `session-pass-env` of
+/// `pass` and `session-env` setting `MODE` to `mode`, Linewright's
+/// environment holding `CARGO_HOME`.
+fn operator_settings(
+    config: &mut linewright_core::factory::FactoryConfig,
+    pass: &[&str],
+    mode: &str,
+) {
+    config.operator_env = linewright_core::testing::runs::operator_env(pass, mode);
+    config.linewright_env = linewright_core::run::LinewrightEnv {
+        variables: Arc::new(vec![("CARGO_HOME".into(), "/cargo".into())]),
+        set_by_linewright: vec![],
+    };
+}
+
+/// A world whose repository holds the pipeline and a `config.yaml` that
+/// passes `CARGO_HOME`, seen once, where the operator's settings pass
+/// `CARGO_*` and set `MODE` to `old`.
+async fn with_the_pipeline_passing_cargo_home() -> World {
+    let mut world = World::with(|config| operator_settings(config, &["CARGO_*"], "old")).await;
+    commit_pipeline(&world, PIPELINE).await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[(".linewright/config.yaml", CONFIG_PASSING_CARGO_HOME)],
+            "Pass CARGO_HOME",
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+}
+
+/// What each turn was given of `CARGO_HOME` and `MODE`, by its stage, in
+/// order.
+type GivenByTurn = Arc<std::sync::Mutex<Vec<(String, Vec<(String, String)>)>>>;
+
+/// Records in `given` what each turn of `call`'s stage `stage` is given of
+/// `CARGO_HOME` and `MODE`.
+fn record_given(given: &GivenByTurn, stage: &str, call: &Call) {
+    let mut shown: Vec<(String, String)> = call
+        .spec
+        .environment
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.to_str()?;
+            ["CARGO_HOME", "MODE"]
+                .contains(&name)
+                .then(|| (name.to_owned(), value.to_string_lossy().into_owned()))
+        })
+        .collect();
+    shown.sort();
+    given.lock().unwrap().push((stage.to_owned(), shown));
+}
+
+/// What a session is given where the operator's settings pass `CARGO_*`
+/// and set `MODE` to `mode`.
+fn given_with(mode: &str) -> Vec<(String, String)> {
+    vec![
+        ("CARGO_HOME".to_owned(), "/cargo".to_owned()),
+        ("MODE".to_owned(), mode.to_owned()),
+    ]
+}
+
+/// Has each turn of design and implement record what it is given in
+/// `given`, design failing its first turn where `fails_first`.
+fn scripted_recording(world: &World, given: &GivenByTurn, fails_first: bool) {
+    let tries = Arc::new(AtomicUsize::new(0));
+    for stage in ["design", "implement"] {
+        let given = given.clone();
+        let tries = tries.clone();
+        world.harness.on_stage(stage, move |call| {
+            if fails_first && stage == "design" && tries.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(SessionError::TimedOut {
+                    log_tail: String::new(),
+                });
+            }
+            record_given(&given, stage, call);
+            if stage == "implement" {
+                commit_in(&call.spec.dir);
+                return Ok(json!({ "outcome": "done", "outputs": [] }).into());
+            }
+            Ok(json!({ "outcome": "designed", "outputs": [] }).into())
+        });
+    }
+}
+
+/// Starts a run on a new issue whose design works until `serve` stops,
+/// stops `serve`, and starts it again with `adjust`.
+async fn restarted_while_a_run_designs(
+    world: &mut World,
+    adjust: impl FnOnce(&mut linewright_core::factory::FactoryConfig),
+) {
+    stopped_while_a_run_designs(world).await;
+    world.restart(adjust).await;
+}
+
+/// Starts a run on a new issue whose design works until `serve` stops, and
+/// stops `serve`.
+async fn stopped_while_a_run_designs(world: &mut World) {
+    let held = world.harness.hold();
+    held.writes("designing\n");
+    ask_for_work(world);
+    world.factory.cycle().await.unwrap();
+    let design_records = world.work_dir.join("sessions/1/stage-design");
+    eventually(|| {
+        std::fs::read_dir(&design_records).is_ok_and(|records| {
+            records.flatten().any(|record| {
+                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
+                    .is_ok_and(|output| output.contains("designing"))
+            })
+        })
+    })
+    .await;
+    world.factory.stop().await;
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_run_in_flight_keeps_the_operators_settings_it_started_with_across_a_restart() {
+    let mut world = with_the_pipeline_passing_cargo_home().await;
+    let given = GivenByTurn::default();
+    scripted_recording(&world, &given, false);
+    restarted_while_a_run_designs(&mut world, |config| {
+        operator_settings(config, &[], "new");
+    })
+    .await;
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(
+        recorded.outcome(),
+        Outcome::Done,
+        "{:?}",
+        recorded.state.reason()
+    );
+    let given = given.lock().unwrap().clone();
+    assert_eq!(
+        given,
+        [
+            ("design".to_owned(), given_with("old")),
+            ("implement".to_owned(), given_with("old"))
+        ],
+        "each session after the restart is given what the settings allowed when the run started"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failed_run_resumed_keeps_the_operators_settings_it_started_with() {
+    let mut world = with_the_pipeline_passing_cargo_home().await;
+    let given = GivenByTurn::default();
+    scripted_recording(&world, &given, true);
+    ask_for_work(&world);
+    world.poll().await;
+    assert_eq!(
+        runs_of(&world)
+            .await
+            .get(run(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .outcome(),
+        Outcome::Failed
+    );
+    world
+        .restart(|config| operator_settings(config, &[], "new"))
+        .await;
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.factory.resume(run(1)).await.unwrap();
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(
+        recorded.outcome(),
+        Outcome::Done,
+        "{:?}",
+        recorded.state.reason()
+    );
+    let given = given.lock().unwrap().clone();
+    assert_eq!(
+        given,
+        [
+            ("design".to_owned(), given_with("old")),
+            ("implement".to_owned(), given_with("old"))
+        ],
+        "the resumed run's sessions are given what the settings allowed when it started"
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_run_that_starts_after_the_operators_settings_change_gets_the_new_ones() {
+    let mut world = with_the_pipeline_passing_cargo_home().await;
+    let given = GivenByTurn::default();
+    scripted_recording(&world, &given, false);
+    restarted_while_a_run_designs(&mut world, |config| {
+        operator_settings(config, &["CARGO_*"], "new");
+    })
+    .await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world
+        .store
+        .open_issue("alice", "Import it", "Too.", &["ready-for-agent"]);
+    world.poll().await;
+
+    let given = given.lock().unwrap().clone();
+    assert_eq!(
+        given,
+        [
+            ("design".to_owned(), given_with("old")),
+            ("implement".to_owned(), given_with("old")),
+            ("design".to_owned(), given_with("new")),
+            ("implement".to_owned(), given_with("new")),
+        ],
+        "the run in flight keeps the settings it started with; the run after the change gets the new"
+    );
+}
+
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+async fn a_run_in_flight_that_an_earlier_release_kept_goes_on_with_the_operators_settings_of_the_start()
+ {
+    let mut world = with_the_pipeline_passing_cargo_home().await;
+    let given = GivenByTurn::default();
+    scripted_recording(&world, &given, false);
+    stopped_while_a_run_designs(&mut world).await;
+    settings_as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
+    world
+        .restart(|config| operator_settings(config, &["CARGO_*"], "new"))
+        .await;
+
+    world.poll().await;
+
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(
+        recorded.outcome(),
+        Outcome::Done,
+        "{:?}",
+        recorded.state.reason()
+    );
+    assert_eq!(
+        given.lock().unwrap().clone(),
+        [
+            ("design".to_owned(), given_with("new")),
+            ("implement".to_owned(), given_with("new"))
+        ],
+        "an earlier release gave a run in flight the settings of its last start, which is this one"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn an_exported_run_holds_none_of_the_operators_settings_that_it_started_with() {
+    let mut world =
+        World::with(|config| operator_settings(config, &["CARGO_*"], "kept-not-exported")).await;
+    commit_pipeline(&world, PIPELINE).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    scripted_recording(&world, &GivenByTurn::default(), false);
+    ask_for_work(&world);
+    world.poll().await;
+    let runs = runs_of(&world).await;
+    assert_eq!(
+        runs.get(run(1)).await.unwrap().unwrap().outcome(),
+        Outcome::Done
+    );
+    let under = tempfile::tempdir().unwrap();
+    let out = under.path().join("out");
+
+    linewright_core::export::run(Some(&runs), &run(1), &out)
+        .await
+        .unwrap();
+
+    let holding: Vec<std::path::PathBuf> = linewright_core::testing::exports::files_under(&out)
+        .into_iter()
+        .filter(|file| {
+            std::fs::read(out.join(file))
+                .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("kept-not-exported"))
+        })
+        .collect();
+    assert_eq!(holding, Vec::<std::path::PathBuf>::new());
+}

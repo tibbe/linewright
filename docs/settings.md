@@ -113,6 +113,10 @@ in
   repository's files. So is a name in the repository's `session-env` that the
   operator's already sets. A name covers itself, and a name ending in `*` covers
   every name with its prefix.
+- **A change of the operator's.** A change to your `session-env` or
+  `session-pass-env` applies to the runs that start after it. A run that started
+  earlier keeps them as they were when it started, through a restart of `serve`
+  and a resume.
 - **`scorer`.** A scorer's session belongs to no worker. It takes `model`,
   `effort` and `session-timeout` from `scorer`, and the whole pipeline's for
   what `scorer` leaves out. Its `session-env` and `session-pass-env` are added

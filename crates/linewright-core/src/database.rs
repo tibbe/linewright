@@ -117,7 +117,22 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(ONE_WAITING_RUN_PER_PULL),
     Migration::Sql(WAIT_COMMITS),
     removed_records::OF_UNRELEASED_BUILDS,
+    Migration::Sql(OPERATOR_ENVS),
 ];
+
+/// The operator's `session-env` and `session-pass-env` that each run
+/// started with, kept once for every run that started with the same, as
+/// JSON. A run that an earlier release kept has none here until it is given
+/// the operator's settings. The values can be secrets.
+const OPERATOR_ENVS: &str = "CREATE TABLE operator_envs (
+        id INTEGER PRIMARY KEY,
+        hash TEXT NOT NULL UNIQUE,
+        env TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE run_operator_envs (
+        run INTEGER PRIMARY KEY REFERENCES runs (id) ON DELETE CASCADE,
+        env INTEGER NOT NULL REFERENCES operator_envs (id)
+    ) STRICT;";
 
 /// At most one run waits on a pull request: of those that an earlier
 /// release left waiting on one, all but the last begun are cancelled now.

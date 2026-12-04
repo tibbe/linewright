@@ -25,6 +25,7 @@ use linewright_core::name::Name;
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
+use linewright_core::session_env::SessionEnv;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
 use linewright_core::trial::scorer::Unscored;
@@ -345,6 +346,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 pull,
                 branch: Some(format!("linewright/{}", item.0)),
                 files,
+                operator_env: SessionEnv::default(),
                 at: at(start)?,
             })
             .await?;
@@ -409,6 +411,7 @@ pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 pull: None,
                 branch: None,
                 files,
+                operator_env: SessionEnv::default(),
                 at,
             })
             .await?;

@@ -21,6 +21,8 @@ use crate::host::PublicUrl;
 use crate::name::Name;
 use crate::results::Verdict;
 use crate::runs::{OutcomeName, RunId};
+use crate::testing::runs::operator_env;
+use serde_json::json;
 use tokio::process::{Child, Command};
 
 /// The bytes of a database file's header that give its write and read
@@ -1516,7 +1518,7 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
 static KEEPING_RECORDS: std::sync::LazyLock<Vec<Migration>> = std::sync::LazyLock::new(|| {
     let mut migrations = MIGRATIONS.to_vec();
     migrations[SCHEMA_OF_0_27.len()] = Migration::Sql(FIXED_STAGES_REMOVED);
-    migrations.pop();
+    migrations.remove(BEFORE_UNRELEASED_RECORDS_REMOVED.len());
     migrations
 });
 
@@ -1840,10 +1842,9 @@ async fn an_upgrade_from_0_27_that_stops_after_its_commit_is_finished_by_the_nex
     assert!(just_these(&warnings, &REMOVED_OF_0_27), "{warnings:#?}");
 }
 
-/// The schema of the build before this one, at which Linewright's own
+/// The schema of the build before the removal of unreleased records, at which Linewright's own
 /// deployment keeps the records that unreleased builds made.
-static BEFORE_UNRELEASED_RECORDS_REMOVED: &[Migration] =
-    MIGRATIONS.split_at(MIGRATIONS.len() - 1).0;
+static BEFORE_UNRELEASED_RECORDS_REMOVED: &[Migration] = MIGRATIONS.split_at(43).0;
 
 /// Runs of each outcome, with what their stages recorded and their
 /// sessions, and a benchmark, a task, a benchmark run and a trial, as builds
@@ -1955,22 +1956,19 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
     )
     .await
     .unwrap();
-    let earlier = crate::runs::Runs::new(before.clone());
     let mut begun = Vec::new();
     for (item, pull) in [(7, 8), (8, 8), (9, 10)] {
-        let run = crate::testing::runs::begun(&earlier, Some(item), "2026-11-16T10:00:00Z").await;
-        earlier
-            .hold_pull(run, crate::domain::Number(pull))
-            .await
-            .unwrap();
-        sqlx::query("UPDATE runs SET outcome = 'waiting' WHERE id = ?")
-            .bind(i64::try_from(run.get()).unwrap())
-            .execute(before.pool())
-            .await
-            .unwrap();
-        begun.push(run);
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO runs (started_at, item, pull, outcome)
+                VALUES ('2026-11-16T10:00:00.000Z', ?, ?, 'waiting') RETURNING id",
+        )
+        .bind(item)
+        .bind(pull)
+        .fetch_one(before.pool())
+        .await
+        .unwrap();
+        begun.push(RunId::new(u64::try_from(id).unwrap()).unwrap());
     }
-    drop(earlier);
     drop(before);
 
     let db = Database::open_in(
@@ -1998,7 +1996,7 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
 
 /// The schema of the release before at most one run could wait on a pull
 /// request.
-static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(MIGRATIONS.len() - 3).0;
+static BEFORE_ONE_WAITING_RUN_PER_PULL: &[Migration] = MIGRATIONS.split_at(41).0;
 
 /// The schema of the release before benchmarks had targets.
 static BEFORE_BENCHMARK_TARGETS: &[Migration] = MIGRATIONS.split_at(31).0;
@@ -2370,4 +2368,118 @@ async fn a_removal_leaves_what_a_symbolic_link_above_its_paths_points_to() {
         .unwrap();
 
     assert_eq!(files_under(elsewhere.path()).len(), 5);
+}
+
+/// The schema of the release before runs kept the operator's settings that
+/// they started with.
+static BEFORE_OPERATOR_ENVS: &[Migration] = MIGRATIONS.split_at(44).0;
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_the_operators_settings()
+ {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_OPERATOR_ENVS, Absent::Make)
+        .await
+        .unwrap();
+    let files: i64 = sqlx::query_scalar(
+        "INSERT INTO run_files (hash, files) VALUES ('h', '{\"pipeline.yaml\":\"on: []\\n\"}')
+            RETURNING id",
+    )
+    .fetch_one(before.pool())
+    .await
+    .unwrap();
+    let mut kept = Vec::new();
+    for outcome in ["working", "failed"] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO runs (started_at, event, entry, item, files, outcome, ended_at, reason)
+                VALUES ('2026-11-16T10:00:00.000Z', '{}', 1, 7, ?, ?,
+                    CASE ? WHEN 'failed' THEN '2026-11-16T11:00:00.000Z' END,
+                    CASE ? WHEN 'failed' THEN 'it timed out after 30m' END)
+                RETURNING id",
+        )
+        .bind(files)
+        .bind(outcome)
+        .bind(outcome)
+        .bind(outcome)
+        .fetch_one(before.pool())
+        .await
+        .unwrap();
+        kept.push(RunId::new(u64::try_from(id).unwrap()).unwrap());
+    }
+    drop(before);
+
+    let runs = crate::runs::Runs::new(Database::open(work_dir.path()).await.unwrap());
+    let given = runs
+        .give_operator_env(&operator_env(&["CARGO_*"], "then"))
+        .await
+        .unwrap();
+    let again = runs
+        .give_operator_env(&operator_env(&["CARGO_*"], "later"))
+        .await
+        .unwrap();
+
+    assert_eq!((given, again), (2, 0), "each run is given them once");
+    for run in kept {
+        let goes_on = runs.as_it_goes_on(run).await.unwrap().unwrap();
+        assert_eq!(
+            goes_on.operator_env,
+            operator_env(&["CARGO_*"], "then"),
+            "{run}"
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_run_begun_with_them()
+{
+    let work_dir = tempfile::tempdir().unwrap();
+    let db = Database::open(work_dir.path()).await.unwrap();
+    let runs = crate::runs::Runs::new(db.clone());
+    let files = runs
+        .keep_files(&std::collections::BTreeMap::from([(
+            "pipeline.yaml".to_owned(),
+            "on: []\n".to_owned(),
+        )]))
+        .await
+        .unwrap();
+    let mut begun = Vec::new();
+    for mode in ["old", "old", "new"] {
+        let run = runs
+            .begin(&crate::runs::Begin {
+                started_by: crate::runs::StartedBy {
+                    event: json!({}),
+                    entry: std::num::NonZeroU32::MIN,
+                },
+                item: None,
+                pull: None,
+                branch: None,
+                files,
+                operator_env: operator_env(&["CARGO_*"], mode),
+                at: "2026-11-16T10:00:00Z".parse().unwrap(),
+            })
+            .await
+            .unwrap();
+        begun.push((run, mode));
+    }
+
+    assert_eq!(
+        runs.give_operator_env(&operator_env(&["CARGO_*"], "now"))
+            .await
+            .unwrap(),
+        0,
+        "no run lacks them"
+    );
+    for (run, mode) in begun {
+        let goes_on = runs.as_it_goes_on(run).await.unwrap().unwrap();
+        assert_eq!(
+            goes_on.operator_env,
+            operator_env(&["CARGO_*"], mode),
+            "{run}"
+        );
+    }
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM operator_envs")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(kept, 2, "kept once for the runs that began with the same");
 }

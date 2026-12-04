@@ -825,6 +825,7 @@ async fn run_in(
             pull,
             branch: branch.clone(),
             files: files_id,
+            operator_env: shell.operator_env.clone(),
             at: now,
         })
         .await?;
@@ -856,6 +857,7 @@ async fn run_in(
         run::Begun {
             state,
             files: Arc::clone(files),
+            operator_env: Arc::new(shell.operator_env.clone()),
             event: start.event,
             branch,
             whence,

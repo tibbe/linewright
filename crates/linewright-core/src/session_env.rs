@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 
 use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 
 use crate::harness::Variables;
 use crate::layer;
@@ -199,18 +200,60 @@ pub struct PassEnv {
 }
 
 /// One layer's `session-env`, or the layers' together: the values sessions
-/// are given, by name, taken as written.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// are given, by name, taken as written. Its `Debug` gives the names alone,
+/// as a value can be a secret.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SetEnv {
     values: BTreeMap<String, String>,
 }
 
+impl std::fmt::Debug for SetEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.values.keys()).finish()
+    }
+}
+
 /// What sessions are given beyond what Linewright sets itself: the whole
-/// pipeline's, or what a stage's mapping adds to it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// pipeline's, or what a stage's mapping adds to it. A record keeps it as
+/// JSON: the names passed, in the order given, and the values set, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "KeptEnv", try_from = "KeptEnv")]
 pub struct SessionEnv {
     pass: PassEnv,
     set: SetEnv,
+}
+
+/// A [`SessionEnv`] as a record keeps it: the names passed, in the order
+/// given, and the values set, by name.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptEnv {
+    pass: Vec<String>,
+    set: BTreeMap<String, String>,
+}
+
+impl From<SessionEnv> for KeptEnv {
+    fn from(env: SessionEnv) -> KeptEnv {
+        KeptEnv {
+            pass: env.pass.names().map(str::to_owned).collect(),
+            set: env.set.values,
+        }
+    }
+}
+
+/// Refuses what [`PassEnv::new`] and [`held`] refuse: a record that this
+/// release reads otherwise than the one that kept it.
+impl TryFrom<KeptEnv> for SessionEnv {
+    type Error = String;
+
+    fn try_from(kept: KeptEnv) -> Result<SessionEnv, String> {
+        Ok(SessionEnv {
+            pass: PassEnv::new(kept.pass)?,
+            set: SetEnv {
+                values: held(kept.set)?,
+            },
+        })
+    }
 }
 
 /// The variables of Linewright's environment that sessions are given. Only
