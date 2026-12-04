@@ -52,7 +52,9 @@ pub(crate) struct Shell {
     pub sessions: Sessions,
     pub runs: Runs,
     pub work: SessionWork,
-    /// The operator's `session-env` and `session-pass-env`.
+    /// The operator's `session-env` and `session-pass-env` that a run
+    /// starts with. A run's sessions are given its own
+    /// ([`Begun::operator_env`]).
     pub operator_env: SessionEnv,
     pub linewright_env: LinewrightEnv,
     pub repo: store::RepoSettings,
@@ -103,6 +105,9 @@ impl LinewrightEnv {
 pub(crate) struct Begun {
     pub state: RunState,
     pub files: Arc<Files>,
+    /// The operator's `session-env` and `session-pass-env` as the run
+    /// started, which its sessions are given.
+    pub operator_env: Arc<SessionEnv>,
     pub event: EventJson,
     pub branch: Option<String>,
     pub whence: Whence,
@@ -148,6 +153,9 @@ enum First {
 pub(crate) struct Parked {
     /// The files that the run started from.
     pub files: Arc<Files>,
+    /// The operator's `session-env` and `session-pass-env` as the run
+    /// started.
+    pub operator_env: Arc<SessionEnv>,
     /// What started the run.
     pub event: EventJson,
     /// The run's branch, `None` for the default branch.
@@ -283,6 +291,7 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
     let Begun {
         state,
         files,
+        operator_env,
         event,
         branch,
         whence,
@@ -320,6 +329,7 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         shell: &shell,
         state,
         files,
+        operator_env,
         event,
         branch,
         clone: None,
@@ -362,6 +372,9 @@ struct Run<'a> {
     shell: &'a Shell,
     state: RunState,
     files: Arc<Files>,
+    /// The operator's `session-env` and `session-pass-env` as the run
+    /// started.
+    operator_env: Arc<SessionEnv>,
     event: EventJson,
     branch: Option<String>,
     clone: Option<Workspace>,
@@ -612,6 +625,7 @@ impl Run<'_> {
                     return Ok(Driven::Waiting {
                         parked: Box::new(Parked {
                             files: Arc::clone(&self.files),
+                            operator_env: Arc::clone(&self.operator_env),
                             event: self.event.clone(),
                             branch: self.branch.clone(),
                             visit: came.visit,
@@ -830,7 +844,7 @@ impl Run<'_> {
             .for_worker(
                 worker_settings,
                 files.settings(),
-                &self.shell.operator_env,
+                &self.operator_env,
                 self.shell.configuration.as_ref(),
             )
             .map_err(|problem| anyhow!(problem))?;

@@ -26,6 +26,7 @@ use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
+use crate::session_env::SessionEnv;
 use crate::status::Paint;
 use crate::store::filters::EventName;
 use crate::transcript::Live;
@@ -460,6 +461,9 @@ pub struct Begin {
     pub pull: Option<Number>,
     pub branch: Option<String>,
     pub files: FilesId,
+    /// The operator's `session-env` and `session-pass-env` as the run
+    /// starts, which its sessions are given whatever they are later.
+    pub operator_env: SessionEnv,
     pub at: Timestamp,
 }
 
@@ -684,6 +688,8 @@ pub struct InFlight {
     pub pull: Option<Number>,
     pub branch: Option<String>,
     pub files: Option<FilesId>,
+    /// The operator's `session-env` and `session-pass-env` as it started.
+    pub operator_env: SessionEnv,
     /// Its stage, the time it came to it, and the stage's visit; `None`
     /// before its first.
     pub at: Option<(Visit, KeptPosition, Timestamp)>,
@@ -708,6 +714,7 @@ struct Beside {
     wait_commit: Option<CommitId>,
     clone: Option<String>,
     taken: Option<CommitId>,
+    operator_env: SessionEnv,
 }
 
 impl InFlight {
@@ -744,6 +751,7 @@ impl InFlight {
             pull: run.pull,
             branch: run.branch,
             files: run.files,
+            operator_env: beside.operator_env,
             stage_outcome: run.stages.last().and_then(|last| last.outcome.clone()),
             stage_cost: run.stages.last().and_then(|last| last.cost.clone()),
             at,
@@ -1143,6 +1151,15 @@ impl Runs {
         rows::files(self.db.pool(), id).await
     }
 
+    /// Gives each run that the record keeps without the operator's
+    /// settings, as an earlier release kept it, `operator_env`, the
+    /// operator's settings as the release starts: an earlier release gave a
+    /// run in flight the settings of its last start, and that start is this
+    /// one. Gives how many runs it gave them.
+    pub async fn give_operator_env(&self, operator_env: &SessionEnv) -> Result<u64> {
+        rows::give_operator_env(self.db.pool(), operator_env).await
+    }
+
     /// Records a run that begins, working, at no stage yet, and gives it its
     /// ID.
     pub async fn begin(&self, begin: &Begin) -> Result<RunId> {
@@ -1383,15 +1400,7 @@ impl Runs {
     /// to it as [`Runs::come_to_wait`] says, and the runs that this cancels
     /// are given.
     pub async fn resume(&self, run: RunId, at: Timestamp) -> Result<Result<Vec<RunId>, NotFailed>> {
-        rows::resume(self.db.pool(), run, rows::Resuming::AtItsStage(at)).await
-    }
-
-    /// Records that the failed run `run` is resumed only to fail again at
-    /// once: it is working, at a wait too, and cancels no run.
-    pub async fn resume_to_fail(&self, run: RunId) -> Result<Result<(), NotFailed>> {
-        Ok(rows::resume(self.db.pool(), run, rows::Resuming::ToFail)
-            .await?
-            .map(drop))
+        rows::resume(self.db.pool(), run, at).await
     }
 
     /// Records that the failed run `run` was discarded.
@@ -2521,6 +2530,7 @@ mod tests {
                 pull: None,
                 branch: Some("linewright/42-gadgets".to_owned()),
                 files: kept,
+                operator_env: crate::testing::runs::operator_env(&["CARGO_*"], "old"),
                 at: at("2026-10-14T12:00:00Z"),
             })
             .await
@@ -2764,6 +2774,7 @@ mod tests {
                 pull: Some(Number(50)),
                 branch: Some("linewright/42-gadgets".to_owned()),
                 files: Some(kept),
+                operator_env: crate::testing::runs::operator_env(&["CARGO_*"], "old"),
                 at: Some((
                     checks,
                     KeptPosition {
@@ -2930,8 +2941,7 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_failed_run_resumed_at_a_wait_cancels_the_run_that_waited_on_its_pull_request_unless_it_fails_again()
-     {
+    async fn a_failed_run_resumed_at_a_wait_cancels_the_run_that_waited_on_its_pull_request() {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let failed = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
@@ -2961,13 +2971,6 @@ mod tests {
         .unwrap();
         let state = async |run| runs.get(run).await.unwrap().unwrap().state;
 
-        assert_eq!(runs.resume_to_fail(failed).await.unwrap(), Ok(()));
-        assert_eq!(state(failed).await, State::Working { session: None });
-        assert_eq!(state(waiting).await, State::Waiting);
-
-        runs.fail(failed, &"unusable", at("2026-10-14T19:30:00Z"))
-            .await
-            .unwrap();
         assert_eq!(
             runs.resume(failed, at("2026-10-14T20:00:00Z"))
                 .await

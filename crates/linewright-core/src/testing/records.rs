@@ -106,6 +106,17 @@ pub async fn as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
         .unwrap_or_else(|e| panic!("forgetting how a run's item stood at its start: {e}"));
 }
 
+/// Has the record of run `run` in the database of `work_dir` keep none of
+/// the operator's settings that it started with, as a run that an earlier
+/// release kept.
+pub async fn settings_as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
+    sqlx::query("DELETE FROM run_operator_envs WHERE run = ?")
+        .bind(i64::try_from(run.get()).unwrap_or_else(|e| panic!("{run}: {e}")))
+        .execute(&back_door(work_dir).await)
+        .await
+        .unwrap_or_else(|e| panic!("forgetting the operator's settings of a run: {e}"));
+}
+
 /// Has the record of run `run` in the database of `work_dir` keep no commit
 /// for its waits, as a wait that an earlier release kept.
 pub async fn waits_as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
@@ -135,10 +146,11 @@ fn item_at_start(at_start: &serde_json::Value) -> Option<String> {
 /// its first round and no wait where its record leaves them out. `files`,
 /// the files that the run started from by their paths, are kept as a run
 /// keeps them. `item_at_start` is left NULL where the record leaves it out,
-/// as a run that an earlier release kept has it. A stage's `session` is the
-/// number, from 1 among the run's sessions, of the session it works in; the
-/// one stage of a working run that a `stage` stands for works in its last
-/// session.
+/// as a run that an earlier release kept has it. The run keeps the
+/// operator's `session-env` and `session-pass-env` as a run that started
+/// with neither. A stage's `session` is the number, from 1 among the run's
+/// sessions, of the session it works in; the one stage of a working run that
+/// a `stage` stands for works in its last session.
 pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     let unusable = |what: &str| -> ! { panic!("the record's {what}: {record}") };
     let id = record["id"].as_i64().unwrap_or_else(|| unusable("id"));
@@ -183,6 +195,28 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     .execute(&mut *tx)
     .await
     .unwrap_or_else(|e| panic!("keeping a run's record: {e}"));
+    let no_settings = serde_json::to_string(&crate::session_env::SessionEnv::default())
+        .unwrap_or_else(|e| panic!("writing the operator's settings: {e}"));
+    let no_settings_hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+        no_settings.as_bytes(),
+    ));
+    sqlx::query(
+        "INSERT INTO operator_envs (hash, env) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING",
+    )
+    .bind(&no_settings_hash)
+    .bind(&no_settings)
+    .execute(&mut *tx)
+    .await
+    .unwrap_or_else(|e| panic!("keeping the operator's settings: {e}"));
+    sqlx::query(
+        "INSERT INTO run_operator_envs (run, env)
+            SELECT ?, id FROM operator_envs WHERE hash = ?",
+    )
+    .bind(id)
+    .bind(&no_settings_hash)
+    .execute(&mut *tx)
+    .await
+    .unwrap_or_else(|e| panic!("keeping the operator's settings of a run: {e}"));
     if let Some(files) = record["files"].as_object() {
         let files = serde_json::Value::Object(files.clone()).to_string();
         sqlx::query(

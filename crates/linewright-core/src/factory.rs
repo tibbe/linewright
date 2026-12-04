@@ -24,8 +24,8 @@ use crate::database::Database;
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, FailReason, HeldRead, Hold, LastTimes, Position, Ready, RunState,
-    Start, WaitRead, Waited,
+    self, After, At, Dispatching, HeldRead, Hold, LastTimes, Position, Ready, RunState, Start,
+    WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -244,21 +244,6 @@ struct Taken {
     head: Option<crate::git::CommitId>,
 }
 
-/// A run in flight, taken up from the record.
-enum TakenUp {
-    Usable(Box<Taken>),
-    /// Linewright cannot use its kept files again.
-    Unusable(Unusable),
-}
-
-/// A run whose kept files Linewright cannot use again, and so fails.
-struct Unusable {
-    id: RunId,
-    item: Option<Number>,
-    on: Vec<Number>,
-    problems: Vec<Problem>,
-}
-
 /// Why `serve` did not resume or discard a run, each saying so as the
 /// refusal's message.
 #[derive(Debug, thiserror::Error)]
@@ -376,6 +361,16 @@ impl Factory {
             "started"
         );
         let runs = Runs::new(config.database.clone());
+        let given = runs
+            .give_operator_env(&config.operator_env)
+            .await
+            .context("giving the runs of an earlier release the operator's settings")?;
+        if given > 0 {
+            info!(
+                runs = given,
+                "the runs of an earlier release are given the operator's settings as they are now"
+            );
+        }
         if let Err(e) = crate::upgrades::make_once(&runs, &*store).await {
             warn!(
                 error = format!("{e:#}"),
@@ -1400,6 +1395,7 @@ impl Pipelines {
                 pull: start.pull,
                 branch: branch.clone(),
                 files: files_id,
+                operator_env: self.shell.operator_env.clone(),
                 at: now,
             })
             .await?;
@@ -1438,6 +1434,7 @@ impl Pipelines {
         self.spawn(run::Begun {
             state,
             files: files.clone(),
+            operator_env: Arc::new(self.shell.operator_env.clone()),
             event: start.event.json,
             branch,
             whence: run::Whence::Start,
@@ -1525,6 +1522,7 @@ impl Pipelines {
         self.spawn(run::Begun {
             state: waiting,
             files: parked.files,
+            operator_env: parked.operator_env,
             event: parked.event,
             branch: parked.branch,
             whence: run::Whence::WaitEnded {
@@ -1553,26 +1551,12 @@ impl Pipelines {
     }
 
     /// Takes up the runs that the record has in flight, as a start finds
-    /// them: a waiting run waits on, a working run's drive goes on
-    /// from where it was at the next dispatch, and a run whose kept files
-    /// Linewright cannot use again fails.
+    /// them: a waiting run waits on, and a working run's drive goes on
+    /// from where it was at the next dispatch.
     async fn restore(&mut self) -> Result<()> {
-        let mut unusable = Vec::new();
         for recorded in self.runs.in_flight().await? {
             let id = recorded.id;
-            match self.restore_one(recorded).await {
-                Ok(Some(failing)) => unusable.push(failing),
-                Ok(None) => {}
-                Err(error) => warn!(
-                    run = %id,
-                    error = format!("{error:#}"),
-                    "the run in flight cannot be taken up again; it stays in flight"
-                ),
-            }
-        }
-        for failing in unusable {
-            let id = failing.id;
-            if let Err(error) = self.fail_unusable(failing).await {
+            if let Err(error) = self.restore_one(recorded).await {
                 warn!(
                     run = %id,
                     error = format!("{error:#}"),
@@ -1583,14 +1567,10 @@ impl Pipelines {
         Ok(())
     }
 
-    /// Takes up `recorded` in flight again: `None`, or, where Linewright
-    /// cannot use its kept files again, the run to fail.
-    async fn restore_one(&mut self, recorded: InFlight) -> Result<Option<Unusable>> {
+    /// Takes up `recorded` in flight again.
+    async fn restore_one(&mut self, recorded: InFlight) -> Result<()> {
         let id = recorded.id;
-        let taken = match self.take_up(recorded).await? {
-            TakenUp::Unusable(unusable) => return Ok(Some(unusable)),
-            TakenUp::Usable(taken) => taken,
-        };
+        let taken = self.take_up(recorded).await?;
         let state = taken.begun.state.clone();
         self.in_flight.insert(id, state.clone());
         if state.waiting() {
@@ -1600,6 +1580,7 @@ impl Pipelines {
                 Waiter {
                     parked: run::Parked {
                         files: taken.begun.files,
+                        operator_env: taken.begun.operator_env,
                         event: taken.begun.event,
                         branch: taken.begun.branch,
                         visit,
@@ -1608,35 +1589,20 @@ impl Pipelines {
                     ended: None,
                 },
             );
-            return Ok(None);
+            return Ok(());
         }
         info!(run = %id, at = ?state.at, "a run that a restart left working goes on");
         self.restarts.push(taken.begun);
-        Ok(None)
-    }
-
-    /// Fails the run `unusable`, whose kept files Linewright cannot use
-    /// again, and lets go of what it was on.
-    async fn fail_unusable(&mut self, unusable: Unusable) -> Result<()> {
-        run::fail(
-            &self.shell,
-            unusable.id,
-            unusable.item,
-            &FailReason::FilesUnusable {
-                problems: unusable.problems,
-            },
-            None,
-        )
-        .await?;
-        self.ended(unusable.id, unusable.on).await;
         Ok(())
     }
 
     /// What the record keeps of `recorded`, which is in flight, for its
     /// drive to go on from where it was: from its start, from its stage, or
-    /// from the actions of its stage's outcome; or, where Linewright cannot
-    /// use its kept files again, how it fails.
-    async fn take_up(&self, recorded: InFlight) -> Result<TakenUp> {
+    /// from the actions of its stage's outcome. Its files are checked
+    /// against the operator's settings that it keeps, and a problem is an
+    /// error, not a failure of the run: the record and the release
+    /// disagree.
+    async fn take_up(&self, recorded: InFlight) -> Result<Taken> {
         let id = recorded.id;
         let started_by = recorded
             .started_by
@@ -1655,18 +1621,16 @@ impl Pipelines {
             kept.into_iter()
                 .map(|(path, text)| (path, text.into_bytes())),
         );
-        let files = match pipeline::check(&read, Some(&self.shell.operator_env)) {
+        let files = match pipeline::check(&read, Some(&recorded.operator_env)) {
             Ok(files) => Arc::new(files),
-            Err(problems) => {
-                let item = recorded.item.map(|item| item.number);
-                let on = [item, recorded.pull.filter(|pull| Some(*pull) != item)];
-                return Ok(TakenUp::Unusable(Unusable {
-                    id,
-                    item,
-                    on: on.into_iter().flatten().collect(),
-                    problems,
-                }));
-            }
+            Err(problems) => anyhow::bail!(
+                "the run's kept files do not pass with the operator's settings that it keeps: {}",
+                problems
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
         };
         let event: EventJson =
             serde_json::from_value(started_by.event).context("reading what started the run")?;
@@ -1710,7 +1674,7 @@ impl Pipelines {
         };
         let at = engine::at_restart(id, stage.as_ref().map(|(_, last)| last), files.pipeline())?;
         let came_as = stage.as_ref().map(|(visit, _)| *visit);
-        Ok(TakenUp::Usable(Box::new(Taken {
+        Ok(Taken {
             begun: run::Begun {
                 state: RunState {
                     id,
@@ -1721,6 +1685,7 @@ impl Pipelines {
                     failed: false,
                 },
                 files,
+                operator_env: Arc::new(recorded.operator_env),
                 event,
                 branch: recorded.branch,
                 whence: run::Whence::Restart(Restored {
@@ -1736,7 +1701,7 @@ impl Pipelines {
             },
             visit: came_as,
             head: recorded.taken,
-        })))
+        })
     }
 
     /// Records the head of `pull` now as what the wait of `visit` of the run
@@ -1763,8 +1728,7 @@ impl Pipelines {
 
     /// Takes a person's resume of the failed run `id` at `now`: it goes on
     /// once a dispatch lets it, and only then does the record have it in
-    /// flight again. A run whose kept files Linewright cannot use again is
-    /// resumed and fails again at once.
+    /// flight again.
     async fn resume(&mut self, id: RunId, now: Timestamp) -> Result<(), NotDone> {
         let recorded = self.failed(id).await?;
         if self.stopping.contains_key(&id) {
@@ -1788,18 +1752,7 @@ impl Pipelines {
             .await
             .map_err(NotDone::Error)?
             .ok_or_else(missing)?;
-        let taken = match self.take_up(kept).await.map_err(NotDone::Error)? {
-            TakenUp::Usable(taken) => taken,
-            TakenUp::Unusable(unusable) => {
-                self.runs
-                    .resume_to_fail(id)
-                    .await
-                    .map_err(NotDone::Error)?
-                    .map_err(|not| NotDone::of(id, not))?;
-                info!(run = %id, "a person resumed the failed run");
-                return self.fail_unusable(unusable).await.map_err(NotDone::Error);
-            }
-        };
+        let taken = self.take_up(kept).await.map_err(NotDone::Error)?;
         let mut begun = taken.begun;
         begun.state.failed = true;
         if let run::Whence::Restart(restored) = begun.whence {

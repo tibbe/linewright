@@ -101,6 +101,8 @@ fn at_start_of(text: &str) -> Result<AtStart> {
 }
 
 pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
+    let recording = || "recording a run that begins".to_owned();
+    let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO runs (started_at, event, entry, item, item_at_start, pull, branch, files,
                 outcome)
@@ -115,10 +117,72 @@ pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
     .bind(begin.pull.map(number_row).transpose()?)
     .bind(&begin.branch)
     .bind(begin.files.0)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
-    .context("recording a run that begins")?;
+    .with_context(recording)?;
+    let env = keep_operator_env(&mut tx, &begin.operator_env)
+        .await
+        .with_context(recording)?;
+    sqlx::query("INSERT INTO run_operator_envs (run, env) VALUES (?, ?)")
+        .bind(id)
+        .bind(env)
+        .execute(&mut *tx)
+        .await
+        .with_context(recording)?;
+    tx.commit().await.with_context(recording)?;
     RunId::of_row(id)
+}
+
+/// Keeps `env` in `tx`, once whatever how many runs start with it, and
+/// gives where.
+async fn keep_operator_env(
+    tx: &mut sqlx::SqliteConnection,
+    env: &crate::session_env::SessionEnv,
+) -> Result<i64> {
+    let text = json(env)?;
+    let hash = hex::encode(Sha256::digest(text.as_bytes()));
+    sqlx::query(
+        "INSERT INTO operator_envs (hash, env) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING",
+    )
+    .bind(&hash)
+    .bind(&text)
+    .execute(&mut *tx)
+    .await?;
+    Ok(
+        sqlx::query_scalar("SELECT id FROM operator_envs WHERE hash = ?")
+            .bind(&hash)
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
+pub(super) async fn give_operator_env(
+    pool: &SqlitePool,
+    env: &crate::session_env::SessionEnv,
+) -> Result<u64> {
+    let giving = || "giving the runs of an earlier release the operator's settings".to_owned();
+    let mut tx = pool.begin_with(WRITING).await.with_context(giving)?;
+    let lacking: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM runs WHERE id NOT IN (SELECT run FROM run_operator_envs)",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .with_context(giving)?;
+    if lacking == 0 {
+        return Ok(0);
+    }
+    let env = keep_operator_env(&mut tx, env).await.with_context(giving)?;
+    let given = sqlx::query(
+        "INSERT INTO run_operator_envs (run, env)
+            SELECT id, ? FROM runs WHERE id NOT IN (SELECT run FROM run_operator_envs)",
+    )
+    .bind(env)
+    .execute(&mut *tx)
+    .await
+    .with_context(giving)?
+    .rows_affected();
+    tx.commit().await.with_context(giving)?;
+    Ok(given)
 }
 
 /// Fails unless run `run` is in flight, as the writes that move it on need.
@@ -766,19 +830,10 @@ async fn failed(conn: impl SqliteExecutor<'_>, run: RunId) -> Result<Result<(), 
     })
 }
 
-/// How a failed run is resumed.
-pub(super) enum Resuming {
-    /// It goes on at its stage at this time, at a wait where it failed at
-    /// one.
-    AtItsStage(Timestamp),
-    /// It is working only to fail again at once.
-    ToFail,
-}
-
 pub(super) async fn resume(
     pool: &SqlitePool,
     run: RunId,
-    resuming_as: Resuming,
+    at: Timestamp,
 ) -> Result<Result<Vec<RunId>, NotFailed>> {
     let resuming = || format!("resuming the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(resuming)?;
@@ -793,14 +848,15 @@ pub(super) async fn resume(
     .fetch_one(&mut *tx)
     .await
     .with_context(resuming)?;
-    let (outcome, cancelled) = match resuming_as {
-        Resuming::AtItsStage(at) if at_a_wait => (
+    let (outcome, cancelled) = if at_a_wait {
+        (
             Outcome::Waiting,
             cancel_waiting_beside(&mut tx, run, at)
                 .await
                 .with_context(resuming)?,
-        ),
-        Resuming::AtItsStage(_) | Resuming::ToFail => (Outcome::Working, Vec::new()),
+        )
+    } else {
+        (Outcome::Working, Vec::new())
     };
     sqlx::query("UPDATE runs SET reason = NULL, ended_at = NULL, outcome = ? WHERE id = ?")
         .bind(outcome.name())
@@ -895,6 +951,23 @@ async fn going_on(
         .map(|text| serde_json::from_str(&text))
         .transpose()
         .context("reading the result of a stage")?;
+    let operator_env: String = sqlx::query_scalar(
+        "SELECT operator_envs.env FROM run_operator_envs
+            JOIN operator_envs ON operator_envs.id = run_operator_envs.env
+            WHERE run_operator_envs.run = ?",
+    )
+    .bind(run.id.row()?)
+    .fetch_optional(&mut **tx)
+    .await
+    .with_context(reading)?
+    .with_context(|| {
+        format!(
+            "the record keeps no operator's settings of the run {}",
+            run.id
+        )
+    })?;
+    let operator_env = serde_json::from_str(&operator_env)
+        .with_context(|| format!("reading the operator's settings of the run {}", run.id))?;
     InFlight::of(
         run,
         Beside {
@@ -902,6 +975,7 @@ async fn going_on(
             wait_commit: wait_commit.as_deref().map(CommitId::from),
             clone,
             taken: taken.as_deref().map(CommitId::from),
+            operator_env,
         },
     )
 }

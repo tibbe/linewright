@@ -8,7 +8,7 @@ use crate::domain::Requirement;
 use crate::git::CommitId;
 use crate::outputs::{OutputError, OutputName};
 use crate::phrase::Phrase;
-use crate::pipeline::{Problem, StageName};
+use crate::pipeline::StageName;
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
 
@@ -33,8 +33,6 @@ pub enum FailReason {
     OutputsFailed(NonEmpty<OutputFailed>),
     /// A push was refused over a secret, after no stage's result.
     SecretPushedOutsideAResult,
-    /// A resumed run's kept files have these problems now.
-    FilesUnusable { problems: Vec<Problem> },
 }
 
 /// An output that failed, with why.
@@ -103,17 +101,6 @@ impl fmt::Display for FailReason {
             }
             FailReason::SecretPushedOutsideAResult => {
                 f.write_str("a push was refused over a secret where no stage's result is applied")
-            }
-            FailReason::FilesUnusable { problems } => {
-                let problems: Vec<String> = problems
-                    .iter()
-                    .map(|problem| format!(".linewright/{problem}"))
-                    .collect();
-                write!(
-                    f,
-                    "Linewright cannot use the run's files again: {}",
-                    problems.join("; ")
-                )
             }
         }
     }
