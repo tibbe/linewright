@@ -95,14 +95,12 @@ on:
       review_states: [changes_requested, commented]
       states: [open]
       skip_bots: self
-    overlap: cancel
     then: rework
   - event: pull_request_commented
     filter:
       authors: [tibbe-bot]
       states: [open]
       skip_bots: self
-    overlap: cancel
     then: rework
   - event: pull_request_conflicted
     filter:

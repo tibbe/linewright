@@ -358,34 +358,11 @@ fn an_event_on_a_blocked_issue_waits_and_starts_once_its_last_blocker_closes() {
 }
 
 #[test_log::test]
-fn queue_has_an_event_on_a_held_item_wait_for_the_working_run_in_order() {
-    let mut given = Given::new();
-    given.new = vec![
-        labeled(7, "ready-for-agent", at(10, 5)),
-        labeled(7, "ready-for-agent", at(10, 0)),
-    ];
-    given.observed = observed(&[(7, issue(&["ready-for-agent"]))]);
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
-
-    let dispatched = given.dispatch();
-
-    assert_eq!(dispatched.start, []);
-    assert_eq!(dispatched.cancel, []);
-    assert_eq!(
-        whys(&dispatched),
-        [
-            (at(10, 0), Why::Held(Holder::Run(id(1)))),
-            (at(10, 5), Why::Held(Holder::Run(id(1)))),
-        ]
-    );
-}
-
-#[test_log::test]
 fn an_event_on_the_pull_request_of_a_waiting_run_starts_its_run_and_leaves_the_waiting_run_alone() {
-    for overlap in ["queue", "skip", "cancel"] {
+    for overlap in ["queue", "skip"] {
         let mut given = Given::new();
         given.pipeline = check_pipeline(Some(&PIPELINE.replace(
-            "    overlap: cancel\n    then: rework",
+            "    overlap: queue\n    then: rework",
             &format!("    overlap: {overlap}\n    then: rework"),
         )))
         .unwrap();
@@ -395,7 +372,6 @@ fn an_event_on_the_pull_request_of_a_waiting_run_starts_its_run_and_leaves_the_w
 
         let dispatched = given.dispatch();
 
-        assert_eq!(dispatched.cancel, [], "{overlap}");
         assert_eq!(started(&dispatched), [(Some(8), 3)], "{overlap}");
         assert_eq!(dispatched.start[0].event.at, at(10, 0), "{overlap}");
         assert_eq!(dispatched.start[0].pull, Some(Number(8)), "{overlap}");
@@ -412,25 +388,24 @@ fn an_event_on_the_pull_request_of_a_waiting_run_starts_its_run_and_leaves_the_w
 }
 
 #[test_log::test]
-fn cancel_cancels_a_working_run_and_starts_its_own_once_that_run_ends() {
+fn queue_has_events_on_what_a_working_run_holds_wait_in_order_and_start_once_it_ends() {
     let mut given = Given::new();
-    given.new = vec![reviewed(8, at(10, 0)), reviewed(8, at(10, 5))];
+    given.new = vec![reviewed(8, at(10, 5)), reviewed(8, at(10, 0))];
     given.observed = observed(&[(8, pull_request())]);
     given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
 
-    let stopping = given.dispatch();
+    let working = given.dispatch();
 
-    assert_eq!(stopping.cancel, [id(1)]);
-    assert_eq!(stopping.start, []);
+    assert_eq!(working.start, []);
     assert_eq!(
-        whys(&stopping),
+        whys(&working),
         [
             (at(10, 0), Why::Held(Holder::Run(id(1)))),
             (at(10, 5), Why::Held(Holder::Run(id(1)))),
         ]
     );
 
-    given.waiting = stopping.wait.into_iter().map(|w| w.event).collect();
+    given.waiting = working.wait.into_iter().map(|w| w.event).collect();
     given.new = vec![];
     given.runs = vec![];
 
@@ -438,13 +413,14 @@ fn cancel_cancels_a_working_run_and_starts_its_own_once_that_run_ends() {
 
     assert_eq!(started(&ended), [(Some(8), 3)]);
     assert_eq!(ended.start[0].event.at, at(10, 0));
+    assert_eq!(whys(&ended), [(at(10, 5), Why::Held(Holder::Started(0)))]);
 }
 
 #[test_log::test]
 fn skip_drops_an_event_on_an_item_that_a_working_run_holds() {
     let mut given = Given::new();
     given.pipeline = check_pipeline(Some(&PIPELINE.replace(
-        "    overlap: cancel\n    then: rework",
+        "    overlap: queue\n    then: rework",
         "    overlap: skip\n    then: rework",
     )))
     .unwrap();
@@ -489,34 +465,21 @@ fn an_entrys_runs_without_an_item_follow_its_overlap() {
         "a run of another entry holds nothing of this one"
     );
 
-    for (overlap, why, cancel) in [
-        (
-            "queue",
-            vec![(at(10, 5), Why::Turn(Holder::Run(id(1))))],
-            vec![],
-        ),
-        (
-            "cancel",
-            vec![(at(10, 5), Why::Turn(Holder::Run(id(1))))],
-            vec![id(1)],
-        ),
-    ] {
-        given.pipeline = check_pipeline(Some(
-            &PIPELINE.replace("    overlap: skip\n", &format!("    overlap: {overlap}\n")),
-        ))
-        .unwrap();
-        given.runs = vec![in_flight(1, 5, None, None, false)];
+    given.pipeline = check_pipeline(Some(
+        &PIPELINE.replace("    overlap: skip\n", "    overlap: queue\n"),
+    ))
+    .unwrap();
+    given.runs = vec![in_flight(1, 5, None, None, false)];
 
-        let dispatched = given.dispatch();
-
-        assert_eq!(whys(&dispatched), why, "{overlap}");
-        assert_eq!(dispatched.cancel, cancel, "{overlap}");
-    }
+    assert_eq!(
+        whys(&given.dispatch()),
+        [(at(10, 5), Why::Turn(Holder::Run(id(1))))]
+    );
 }
 
 #[test_log::test]
 fn a_waiting_run_without_an_item_holds_nothing_of_its_entry() {
-    for overlap in ["queue", "skip", "cancel"] {
+    for overlap in ["queue", "skip"] {
         let mut given = Given::new();
         given.pipeline = check_pipeline(Some(
             &PIPELINE.replace("    overlap: skip\n", &format!("    overlap: {overlap}\n")),
@@ -528,7 +491,6 @@ fn a_waiting_run_without_an_item_holds_nothing_of_its_entry() {
         let dispatched = given.dispatch();
 
         assert_eq!(started(&dispatched), [(None, 5)], "{overlap}");
-        assert_eq!(dispatched.cancel, [], "{overlap}");
     }
 }
 
@@ -826,7 +788,7 @@ fn a_wait_that_ended_beside_a_working_run_goes_on_once_that_run_ends_before_the_
 }
 
 #[test_log::test]
-fn a_resumed_run_queued_under_max_runs_holds_its_item_and_no_event_cancels_it() {
+fn a_resumed_run_queued_under_max_runs_holds_its_item() {
     let mut given = Given::new();
     given.max_runs = 1;
     let mut resumed = in_flight(1, 2, Some(8), Some(8), false);
@@ -843,7 +805,6 @@ fn a_resumed_run_queued_under_max_runs_holds_its_item_and_no_event_cancels_it() 
 
     assert_eq!(dispatched.go_on, []);
     assert_eq!(dispatched.start, []);
-    assert_eq!(dispatched.cancel, []);
     assert_eq!(
         whys(&dispatched),
         [(at(11, 30), Why::Held(Holder::Run(id(1))))]

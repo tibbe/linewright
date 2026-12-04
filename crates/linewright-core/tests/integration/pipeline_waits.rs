@@ -25,8 +25,8 @@ use serde_json::json;
 /// A pipeline of one worker, `builder`: an issue labeled
 /// `ready-for-agent` starts `implement`, which opens a pull request; then
 /// the loop `fix-checks` waits for its checks and has `fix-ci` fix them, two
-/// rounds at most. A review of the pull request starts `rework`, cancelling
-/// the run that holds it.
+/// rounds at most. A review of the pull request starts `rework` once the
+/// run that holds it lets go of it.
 const PIPELINE: &str = "\
 workers:
   builder: {}
@@ -36,7 +36,6 @@ on:
       labels: [ready-for-agent]
     then: implement
   - event: pull_request_review_submitted
-    overlap: cancel
     then: rework
 stages:
   implement:
@@ -1096,7 +1095,8 @@ async fn a_wait_for_merge_allowed_past_its_deadline_says_what_github_requires() 
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_review_whose_entry_cancels_cancels_the_working_run_and_starts_its_own_once_it_ends() {
+async fn a_review_of_a_pull_request_that_a_working_run_holds_waits_and_starts_its_run_once_that_run_comes_to_a_wait()
+ {
     let mut world = with(PIPELINE, &[], 4).await;
     scripted(&world);
     let (mut fixing, fix_post) = gate();
@@ -1141,14 +1141,14 @@ async fn a_review_whose_entry_cancels_cancels_the_working_run_and_starts_its_own
 
     assert!(
         runs_of(&world).await.get(run(2)).await.unwrap().is_none(),
-        "the review waits while the run it cancels ends"
+        "the review waits while the run that holds its pull request works"
     );
     fixing.release();
     assert!(world.factory.next_run_end().await);
     assert_eq!(
         recorded(&world, 1).await.outcome(),
-        Outcome::Cancelled,
-        "the run that fix-ci worked in is cancelled as a person would stop it"
+        Outcome::Waiting,
+        "no event stops the run that fix-ci worked in: its session ends, and it comes to its wait"
     );
 
     world.factory.cycle().await.unwrap();

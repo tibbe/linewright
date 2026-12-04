@@ -45,11 +45,11 @@ until it ends. Most runs are about an item: an issue or a pull request.
   request at most one run waiting on it. A run holds its item and the pull
   request that it opens while it works, and lets go of them at a wait, such as
   for checks. When an event comes for an item that a run holds, the entry's
-  `overlap` decides: the event waits for the run to end or come to a wait,
-  starts nothing, or cancels the run. A run that comes to a wait on a pull
-  request cancels the run that waited on it before. A run whose wait ends while
-  another run holds its item goes on once that run ends or comes to a wait,
-  ahead of the events that wait for it.
+  `overlap` decides: the event waits for the run to end or come to a wait, or
+  starts nothing. No event stops a working run. A run that comes to a wait on a
+  pull request cancels the run that waited on it before. A run whose wait ends
+  while another run holds its item goes on once that run ends or comes to a
+  wait, ahead of the events that wait for it.
 - **Assignment.** Linewright assigns itself to an item for as long as a run is
   on it, beside anyone else assigned. An item assigned to Linewright has a run
   working on it, or waiting, such as for checks.

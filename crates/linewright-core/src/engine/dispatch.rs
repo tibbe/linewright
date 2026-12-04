@@ -95,11 +95,6 @@ pub struct Dispatched {
     pub start: Vec<Start>,
     /// The runs of `ready` that go on now, in order.
     pub go_on: Vec<RunId>,
-    /// The working runs to cancel, each for an event whose entry's
-    /// `overlap` is `cancel`, on what the run holds or of the same entry
-    /// without an item: the event is of `wait`, and starts its run once the
-    /// working run ends.
-    pub cancel: Vec<RunId>,
     /// Every event that waits now, in the order in which they happened.
     pub wait: Vec<Waits>,
     /// Each schedule's last time, where it changed.
@@ -163,8 +158,8 @@ enum Standing {
     Working,
     /// It waits at a wait, and holds nothing.
     Waiting,
-    /// A resumed run that waits for its place: it holds what it is on,
-    /// counts toward no `max-runs`, and no event cancels it.
+    /// A resumed run that waits for its place: it holds what it is on, and
+    /// counts toward no `max-runs`.
     Queued,
 }
 
@@ -272,14 +267,10 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
             Some(_) => Why::Held(id),
             None => Why::Turn(id),
         };
-        let (held, cancel) = match (holder, on.overlap()) {
-            (None, _) => (None, None),
+        let held = match (holder, on.overlap()) {
+            (None, _) => None,
             (Some(_), Overlap::Skip) => continue,
-            (Some(holder), Overlap::Queue) => (Some(waits_for(holder.id)), None),
-            (Some(holder), Overlap::Cancel) => match (holder.id, holder.standing) {
-                (Holder::Run(id), Standing::Working) => (Some(waits_for(holder.id)), Some(id)),
-                (Holder::Run(_) | Holder::Started(_), _) => (Some(waits_for(holder.id)), None),
-            },
+            (Some(holder), Overlap::Queue) => Some(waits_for(holder.id)),
         };
         let kept = match item {
             Some((_, observed))
@@ -291,18 +282,9 @@ pub fn dispatch(input: &Dispatching<'_>) -> Dispatched {
         }
         .or_else(|| hold_start.map(Why::Hold))
         .or_else(|| {
-            let working = counted
-                .iter()
-                .filter(|c| c.working() && Some(c.id) != cancel.map(Holder::Run))
-                .count();
+            let working = counted.iter().filter(|c| c.working()).count();
             (working >= input.max_runs).then_some(Why::Queued)
         });
-        if let Some(id) = cancel
-            && kept.is_none()
-            && !out.cancel.contains(&id)
-        {
-            out.cancel.push(id);
-        }
         if let Some(why) = held.or(kept) {
             out.wait.push(Waits { event, why });
             continue;

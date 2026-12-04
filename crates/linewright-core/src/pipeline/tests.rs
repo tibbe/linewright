@@ -62,11 +62,11 @@ on:
       authors: [linewright-bot]
       review_states: [changes_requested, commented]
       skip_bots: self
-    overlap: cancel
     then: implement
   - event: cron_fired
     schedule:
       cron: "0 6 * * 1"
+    overlap: skip
     then: missing-regression-tests
 stages:
   design:
@@ -159,7 +159,7 @@ fn the_specs_examples_check_with_no_problem() {
         ]
     );
     let overlaps: Vec<Overlap> = pipeline.on().iter().map(Entry::overlap).collect();
-    assert_eq!(overlaps, [Overlap::Queue, Overlap::Cancel, Overlap::Queue]);
+    assert_eq!(overlaps, [Overlap::Queue, Overlap::Queue, Overlap::Skip]);
     let Trigger::Event(review) = pipeline.on()[1].trigger() else {
         panic!("the second entry is of an event");
     };
@@ -285,7 +285,7 @@ on:
     filter:
       mentioned: [linewright, acme/reviewers]
       review_states: { not_in: [approved] }
-    overlap: cancel
+    overlap: queue
     then: rework
   - event: pull_request_conflicted
     then: rework
@@ -1394,7 +1394,11 @@ fn a_skip_bots_or_overlap_that_is_none_of_its_values_is_a_problem() {
     );
     assert_problems(
         &with_on("  - event: issue_labeled\n    overlap: wait\n    then: a\n"),
-        &["entry 1 of `on`'s `overlap` is `wait`: it is `queue`, `skip` or `cancel`"],
+        &["entry 1 of `on`'s `overlap` is `wait`: it is `queue` or `skip`"],
+    );
+    assert_problems(
+        &with_on("  - event: issue_labeled\n    overlap: cancel\n    then: a\n"),
+        &["entry 1 of `on`'s `overlap` is `cancel`: it is `queue` or `skip`"],
     );
 }
 
