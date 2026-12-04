@@ -134,6 +134,9 @@ fn in_flight(n: u64, on: u32, item: Option<u64>, pull: Option<u64>, waiting: boo
 /// weekly schedule last at 06:00, a `max-runs` of 4 and no required label.
 struct Given {
     pipeline: Pipeline,
+    /// Whether the repository has never had files that Linewright could
+    /// use, so that the dispatch has no pipeline.
+    no_files: bool,
     new: Vec<Event>,
     waiting: Vec<Event>,
     runs: Vec<RunState>,
@@ -152,6 +155,7 @@ impl Given {
         let schedules = BTreeMap::from([(weekly(), at(6, 0))]);
         Given {
             pipeline,
+            no_files: false,
             new: Vec::new(),
             waiting: Vec::new(),
             runs: Vec::new(),
@@ -167,7 +171,7 @@ impl Given {
 
     fn dispatch(&self) -> Dispatched {
         dispatch(&Dispatching {
-            pipeline: &self.pipeline,
+            pipeline: (!self.no_files).then_some(&self.pipeline),
             new: &self.new,
             waiting: &self.waiting,
             runs: &self.runs,
@@ -612,6 +616,38 @@ fn a_hold_keeps_runs_from_going_on_after_a_wait_or_a_resume_but_for_the_files() 
     given.holds = vec![Hold::Files];
 
     assert_eq!(given.dispatch().go_on, [id(1), id(2)]);
+}
+
+#[test_log::test]
+fn without_files_every_event_waits_for_them_and_ready_runs_go_on() {
+    let mut given = Given::new();
+    given.no_files = true;
+    given.holds = vec![Hold::Files];
+    given.waiting = vec![labeled(2, "ready-for-agent", at(10, 5))];
+    given.new = vec![labeled(1, "ready-for-agent", at(10, 0))];
+    given.observed = observed(&[
+        (1, issue(&["ready-for-agent"])),
+        (2, issue(&["ready-for-agent"])),
+    ]);
+    given.runs = vec![in_flight(3, 2, Some(7), Some(8), true)];
+    given.ready = vec![Ready {
+        run: id(3),
+        at: at(11, 0),
+    }];
+    given.now = at(6, 0) + chrono::TimeDelta::days(7);
+
+    let dispatched = given.dispatch();
+
+    assert_eq!(dispatched.start, []);
+    assert_eq!(
+        whys(&dispatched),
+        [
+            (at(10, 0), Why::Hold(Hold::Files)),
+            (at(10, 5), Why::Hold(Hold::Files))
+        ]
+    );
+    assert_eq!(dispatched.go_on, [id(3)]);
+    assert_eq!(dispatched.schedules, LastTimes::new(), "no schedule is due");
 }
 
 #[test_log::test]
