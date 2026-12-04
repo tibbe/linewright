@@ -32,6 +32,10 @@ In a trial, a configuration's settings override every layer.
   becomes `-`: `--setup-command` and `LINEWRIGHT_SETUP_COMMAND`.
 - **No value.** A key with no value, such as `setup:` with nothing under it,
   sets nothing.
+- **A required setting that is missing** is an error naming it. Where
+  `--config` is not given and the working directory has no `linewright.yaml`,
+  the error ends with "No config file was read: there is no `linewright.yaml`
+  in DIR.", DIR being the working directory.
 - **`session-env` and `session-pass-env`** are not layered with the repository's
   file. The repository's value is a separate setting from the operator's
   ([Session settings](#session-settings)).

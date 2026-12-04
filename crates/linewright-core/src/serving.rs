@@ -263,7 +263,7 @@ impl Starting {
         commit: &'static str,
         token: impl FnOnce() -> Result<SessionToken>,
     ) -> Result<Starting> {
-        let work = config.work.clone().for_sessions()?;
+        let work = config.session_work()?;
         require_tool("git").await?;
         let bash = require_bash()?;
         require_tool(program).await?;
