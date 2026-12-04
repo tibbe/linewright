@@ -84,27 +84,44 @@ path, is a file.
 
 ### Upgrades
 
-A release brings the database to its own schema the first time that it opens
-it, and keeps all that an earlier release stored.
+The first time that a release opens a database, it brings what an earlier
+release stored to the release's own form. That covers the database and the
+files of the work directory. The release keeps each record that it can make
+whole in that form, and removes each record that it cannot.
 
 - **One transaction.** The release changes the database to its schema in one
   transaction.
-- **What a release removes.** Where a release changes what a stored thing
-  is, so that the earlier records of it have no meaning, it removes those
-  records, and only those. As it starts, it logs the item of each run that
-  it removed while the run waited or had failed.
-- **What earlier releases did not keep.** Where a release keeps something
-  that earlier releases did not keep, and it can make that wholly from what
-  they stored and what the store shows, it makes it once: when it first opens
-  a database that lacks it. Where it cannot make it wholly for a part, such
-  as a run whose session files are gone, it makes nothing for that part, and
-  logs the part as it starts.
+- **Whole.** A record is whole when it holds everything that the release's
+  form of it needs. Where a record lacks something that the release can make
+  wholly from what was stored and what the store shows, the release makes it.
+- **No field for an earlier release.** The release's schema makes no field
+  nullable, and its form makes no part of a record optional, only so that a
+  record of an earlier release can lack it.
+- **What belongs to a record.** The release removes what belongs to a removed
+  record, such as the sessions of a run and their files.
+- **What it logs.** As it starts, the release logs each kind of record that
+  it removed, with how many. It also logs the item of each run that it
+  removed while the run waited or had failed.
 - **While another process has it open.** A release changes the schema only
   while no other Linewright process has the database open. Otherwise it exits
   with an error that says so.
 - **A newer schema.** A release refuses a database whose schema a newer
   release made. The error names that release, and says to restore a backup
   from before it.
+
+#### From 0.27
+
+A run of 0.27 did one stage, or one automation, and no pipeline started it.
+The release removes what this table lists, and keeps the rest.
+
+| What 0.27 stored | Why the release cannot make it whole |
+| --- | --- |
+| the runs, with their sessions' transcripts and attachments | a run has no event, no files of a pipeline, no outcome of its stage and no worker for its sessions |
+| the benchmarks, tasks, benchmark runs and trials, with their outputs | a task has no event, so no trial of one can run |
+| the bookkeeping that no person sets | it records the work of those stages and automations, such as the branches that they pushed |
+
+- **The items it logs.** For the items that the release logs, a run of 0.27
+  that had handed its item back to a person counts as a run that waited.
 
 ## Agent sessions
 
