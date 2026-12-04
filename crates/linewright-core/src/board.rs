@@ -59,7 +59,8 @@ impl Column {
 }
 
 /// What `serve` knows of its work beside the run record: what it last read
-/// of each item, the events that wait and the holds in force.
+/// of each item, the events that wait, the holds in force and the resumed
+/// runs held back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Work {
     /// What Linewright last read of each item of its work, and of the
@@ -70,6 +71,9 @@ pub struct Work {
     pub waiting: Vec<Waiting>,
     /// The holds in force, by rank.
     pub holds: Vec<Hold>,
+    /// Each failed run that a person resumed and that waits to go on, with
+    /// what holds it back, as the dispatch last decided.
+    pub held_back: BTreeMap<RunId, Held>,
     pub linewright: Login,
     pub default_branch: String,
     /// The label that `require-label` names.
@@ -257,9 +261,10 @@ impl Card {
         self.line.as_ref().and_then(CardLine::status)
     }
 
-    /// Whether its line says that its last run failed.
+    /// In Needs a person, whether it is there because its last run failed:
+    /// its line says so, or what holds back a run of it that was resumed.
     pub fn last_run_failed(&self) -> bool {
-        matches!(self.line, Some(CardLine::RunFailed))
+        matches!(self.line, Some(CardLine::RunFailed | CardLine::Held(_)))
     }
 
     /// In Done, whether it shows as done, rather than as cancelled; `None`
@@ -317,8 +322,8 @@ impl CardLine {
     }
 }
 
-/// What holds back the run that would start on an item: a hold, or the
-/// working runs at `max-runs`.
+/// What holds back the run that would start on an item, or the resumed run
+/// that would go on: a hold, or the working runs at `max-runs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     Paused(Hold),
@@ -921,6 +926,9 @@ fn standing(
             None
         }
     });
+    let held_back = runs
+        .iter()
+        .find_map(|run| known.work.held_back.get(&run.id).copied());
     let labeled = on
         .iter()
         .filter_map(|&n| known.item(n))
@@ -932,7 +940,9 @@ fn standing(
             .filter(|login| **login != known.work.linewright)
             .cloned()
             .collect();
-        let line = if failed.is_some() {
+        let line = if let (Some(_), Some(held)) = (failed, held_back) {
+            CardLine::Held(held)
+        } else if failed.is_some() {
             CardLine::RunFailed
         } else if !assignees.is_empty() {
             CardLine::AssignedTo(assignees)

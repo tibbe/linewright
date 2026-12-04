@@ -1,12 +1,12 @@
 //! The board and the Item screen's facts, through the functional core: from
 //! the run record, the events that wait and what Linewright last read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use linewright_core::actions::{Named, StatusStat, StatusValue, WaitRow, Waited};
 use linewright_core::board::{
-    self, Board, BoardItems, CardStatus, Column, IssueClosed, IssueSeen, ItemFacts, ItemSeen,
+    self, Board, BoardItems, CardStatus, Column, Held, IssueClosed, IssueSeen, ItemFacts, ItemSeen,
     LaneHead, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
 };
 use linewright_core::domain::{
@@ -122,11 +122,13 @@ fn work_of(items: Vec<ItemSeen>, waiting: Vec<Waiting>) -> Work {
     }
 }
 
-/// A state of the world: the items read, the runs and the events that wait.
+/// A state of the world: the items read, the runs, the events that wait
+/// and the resumed runs that the dispatch held back.
 struct Scene {
     items: Vec<ItemSeen>,
     runs: Vec<Recorded>,
     waiting: Vec<Waiting>,
+    held_back: BTreeMap<RunId, Held>,
 }
 
 impl Scene {
@@ -135,11 +137,15 @@ impl Scene {
             items,
             runs,
             waiting,
+            held_back: BTreeMap::new(),
         }
     }
 
     fn work(&self) -> Work {
-        work_of(self.items.clone(), self.waiting.clone())
+        Work {
+            held_back: self.held_back.clone(),
+            ..work_of(self.items.clone(), self.waiting.clone())
+        }
     }
 
     fn board(&self) -> Board {
@@ -228,6 +234,43 @@ fn last_run_failed_with_an_event_waiting() -> Scene {
         vec![run(1, 1, failed())],
         vec![waits(1, Why::Queued)],
     )
+}
+
+/// Issue #1, whose failed run 1 a person resumed at 11:20, and which the
+/// dispatch holds back as `held`.
+fn resumed_and_held_back(held: Held) -> Scene {
+    let mut scene = Scene::of(
+        vec![issue_with(|_| {})],
+        vec![run(
+            1,
+            1,
+            State::Failed {
+                at: at("2026-10-01T11:00:00Z"),
+                reason: "it timed out after 30m".into(),
+                then: AfterFailing::Resuming {
+                    since: at("2026-10-01T11:20:00Z"),
+                },
+            },
+        )],
+        vec![],
+    );
+    scene.held_back = BTreeMap::from([(RunId::new(1).unwrap(), held)]);
+    scene
+}
+
+fn resumed_and_paused() -> Scene {
+    resumed_and_held_back(Held::Paused(Hold::Environment))
+}
+
+fn resumed_and_queued() -> Scene {
+    resumed_and_held_back(Held::Queued)
+}
+
+/// [`resumed_and_queued`], with a later run on #1 that failed too.
+fn resumed_and_queued_beside_a_later_failed_run() -> Scene {
+    let mut scene = resumed_and_queued();
+    scene.runs.push(run(2, 1, failed()));
+    scene
 }
 
 fn an_open_pull_request_closes_it_with_an_event_waiting() -> Scene {
@@ -536,6 +579,24 @@ fn closed_without_merging() -> Scene {
 }
 
 #[rstest]
+#[case::resumed_and_paused(
+    resumed_and_paused,
+    Column::NeedsAPerson,
+    Some("paused until the environment is built · 2026-10-01 11:00:00 UTC"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::resumed_and_queued(
+    resumed_and_queued,
+    Column::NeedsAPerson,
+    Some("queued · 2026-10-01 11:00:00 UTC"),
+    Some(CardStatus::PausedOrQueued)
+)]
+#[case::resumed_and_queued_beside_a_later_failed_run(
+    resumed_and_queued_beside_a_later_failed_run,
+    Column::NeedsAPerson,
+    Some("queued · 2026-10-01 11:00:00 UTC"),
+    Some(CardStatus::PausedOrQueued)
+)]
 #[case::run_failed(
     last_run_failed_with_an_event_waiting,
     Column::NeedsAPerson,
@@ -1986,6 +2047,33 @@ fn waiting_for_names_what_the_events_on_an_item_wait_for() {
     );
 }
 
+/// Waiting for names what holds back a resumed run on the item: every hold
+/// in force that keeps a run from going on, or a place among the working
+/// runs.
+#[test_log::test]
+fn waiting_for_names_what_holds_back_a_resumed_run() {
+    let waiting_for = |scene: Scene| {
+        let work = Work {
+            holds: vec![Hold::Environment, Hold::Files],
+            ..scene.work()
+        };
+        board::item_facts(&work, &scene.runs, &scene.items[0], &[], at(NOW))
+            .waiting_for
+            .iter()
+            .map(|wait| board::waiting_for_line(wait).to_string())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        waiting_for(resumed_and_paused()),
+        ["the environment, until it is built"]
+    );
+    assert_eq!(
+        waiting_for(resumed_and_queued()),
+        ["a place among the working runs, until fewer than `max-runs` runs work"]
+    );
+}
+
 /// The waits are a row for each thing: the run, each blocking issue in number
 /// order, titled where Linewright read it, each hold in its rank, then a place
 /// among the working runs. The usage limit is one thing, whatever its reset
@@ -2360,4 +2448,21 @@ fn of_what_serve_last_read_and_the_item_just_read_the_newer_is_taken_and_the_rea
         ],
         ["Renamed", "Issue 42", "Issue 42"]
     );
+}
+
+/// An item whose resumed run waits to go on needs a person because its last
+/// run failed.
+#[test_log::test]
+fn an_item_whose_resumed_run_is_held_back_needs_a_person_for_its_failed_run() {
+    for scene in [resumed_and_paused(), resumed_and_queued()] {
+        let cards = board::needing_a_person(&scene.work(), &scene.runs, at(NOW));
+
+        assert_eq!(
+            cards
+                .iter()
+                .map(|card| (card.number, card.last_run_failed()))
+                .collect::<Vec<_>>(),
+            [(Number(1), true)]
+        );
+    }
 }

@@ -17,8 +17,8 @@ pub use advance::{
     Advance, Happened, Kept, Mismatch, Stood, Waited, advance, at_restart, waited, waits_for,
 };
 pub use dispatch::{
-    Dispatched, Dispatching, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey, Start,
-    Waits, Why, dispatch, first_entry, holder,
+    Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey,
+    Start, Waits, Why, dispatch, first_entry, holder,
 };
 pub use ended::let_go;
 pub use reason::{ChecksLack, FailReason, MergeLack, OutputFailed};
