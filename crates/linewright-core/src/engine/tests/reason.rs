@@ -191,3 +191,13 @@ fn a_push_refused_over_a_secret_outside_a_result_is_worded_as_its_row() {
         "a push was refused over a secret where no stage's result is applied",
     );
 }
+
+#[test_log::test]
+fn a_failed_request_to_github_is_worded_with_what_github_gave() {
+    reads(
+        &FailReason::GitHub {
+            error: "502 Bad Gateway".into(),
+        },
+        "the request to GitHub failed: 502 Bad Gateway",
+    );
+}

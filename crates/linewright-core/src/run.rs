@@ -43,7 +43,7 @@ use crate::store::json::{EventJson, ItemJson};
 use crate::store::operations::{
     self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Write, WriteError, Written,
 };
-use crate::store::{self, Store};
+use crate::store::{self, RequestFailed, Store};
 use crate::work_settings::{Partial, SessionSettings, SessionWork};
 
 /// What every run shares: the store, the sessions' parts, the record, and
@@ -342,7 +342,10 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         full_timeout: false,
         resumed: false,
     };
-    let driven = run.go(first).await;
+    let driven = match run.go(first).await {
+        Err(error) => run.failed_on_github(error).await,
+        driven => driven,
+    };
     if let Err(error) = &driven {
         warn!(
             run = %run.state.id,
@@ -774,6 +777,24 @@ impl Run<'_> {
             .transpose()
     }
 
+    /// Fails the run where `error`, which stopped its drive, holds a
+    /// request to GitHub that failed: a read that the run needed. Any other
+    /// error, and any error once the run is stopped, is given back, leaving
+    /// the run where it was.
+    async fn failed_on_github(&mut self, error: anyhow::Error) -> Result<Driven> {
+        let Some(failed) = RequestFailed::in_chain(&error) else {
+            return Err(error);
+        };
+        if self.stops.now().is_some() {
+            return Err(error);
+        }
+        warn!(run = %self.id(), error = self.redacted(&error), "a read of GitHub that the run needs failed");
+        let reason = FailReason::GitHub {
+            error: self.shell.sessions.secrets.redaction().apply(&failed.error),
+        };
+        self.fail(&reason, None).await
+    }
+
     /// Records that the run failed for `reason`, keeps its clone, and, on
     /// its item, says why and adds `ready-for-human`.
     async fn fail(&mut self, reason: &FailReason, tail: Option<&LogTail>) -> Result<Driven> {
@@ -906,6 +927,11 @@ impl Run<'_> {
                 .stage_cost(self.id(), visit, spend.as_ref())
                 .await?;
             match went {
+                Err(Failure::Infrastructure(error))
+                    if RequestFailed::in_chain(&error).is_some() =>
+                {
+                    return Err(error);
+                }
                 Err(Failure::Infrastructure(error)) if retries_infrastructure_failure(retries) => {
                     retries += 1;
                     let error = self.redacted(&error);
