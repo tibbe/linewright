@@ -381,17 +381,17 @@ A run goes from one outcome to the next as this table says.
 
 - **A run that fails.** A run fails when a session ends unexpectedly, a wait
   passes its deadline, a loop runs out of rounds, an output fails, the run lacks
-  the pull request that an output or a wait needs, or a resumed run has files
-  that Linewright cannot use again. Linewright records the reason with the run.
-  If the run has an item, Linewright also comments on the item and adds the
-  `ready-for-human` label to it. The reason is worded as in the first row of
-  this table that fits.
+  the pull request that an output or a wait needs, or a read of GitHub that the
+  run needs fails. Linewright records the reason with the run. If the run has an
+  item, Linewright also comments on the item and adds the `ready-for-human`
+  label to it. The reason is worded as in the first row of this table that fits.
 
   | What happened | The reason |
   | --- | --- |
   | a session reached its `session-timeout` | "it timed out after DURATION", where DURATION is the `session-timeout`, such as "30m" |
   | Linewright could not use a session's result, and again after it sent the result back ([Contract](#contract)) | "its result was not accepted: WHY", where WHY is what Linewright last sent back to the session |
   | a session failed on its infrastructure, and again on the retry ([Retries](#ending)) | "it failed on its infrastructure: ERROR", where ERROR is what the part that failed gives, such as the harness's API |
+  | a read of GitHub that the run needed failed, and again on the retry ("GitHub fails" below) | "the request to GitHub failed: ERROR", where ERROR is what GitHub gives |
   | the harness ended a session with an error | "the harness ended it with `KIND`", where KIND is the harness's name for the error, such as `error_max_turns` |
   | the harness stopped without a result, such as in a crash | "the harness stopped without a result" |
   | a wait for `checks` passed its deadline | "the checks did not finish within DEADLINE: CHECKS", where CHECKS names the checks that are still running |
@@ -400,7 +400,6 @@ A run goes from one outcome to the next as this table says.
   | an output or a wait needed a pull request, and the run has none | "`NAME` needs a pull request, and the run has none", where NAME is the output's `type`, or the stage of the wait |
   | outputs failed, each again on its retry if it was retried ([Retries](#ending)) | "outputs failed: LIST", where LIST is each output that failed, as "`TYPE`: ERROR", joined by "; ". ERROR is what the store gives, or "`ID` did not succeed" for an output that depends on the output `ID` |
   | a push was refused over a secret, and no stage's result applies | "a push was refused over a secret where no stage's result is applied" |
-  | a run was resumed, and Linewright cannot use its kept files again ([Linewright's files](repository.md#linewrights-files)) | "Linewright cannot use the run's files again: PROBLEMS", where PROBLEMS is each problem of the files as "FILE: PROBLEM" ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)), joined by "; " |
 
   Where a wait passes its deadline, CHECKS or WHY is one of these, the first row
   that fits:
@@ -435,6 +434,20 @@ A run goes from one outcome to the next as this table says.
   | --- | --- |
   | a push that GitHub refuses because Linewright's token lacks a permission | "`TYPE` failed: GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where TYPE is the output that pushed and REASON is GitHub's reason, which names the permission |
   | an attachment that GitHub refuses over Linewright's token | "GitHub refused Linewright's token the upload of the attachment `NAME` (REASON). Linewright's token needs write access to the repository, in a classic or fine-grained personal access token, to attach files to what it posts", where REASON is GitHub's reason |
+- **GitHub fails.** A request can fail because of GitHub at that moment, not
+  because of the request: GitHub does not answer, answers with a server
+  error, or limits Linewright's requests. That is an infrastructure failure,
+  wherever it happens.
+  - **A read that a run needs to go on**, such as the read of the item for a
+    prompt. Linewright reads once more. Where the second read fails too, the
+    run fails.
+  - **A poll.** Linewright polls again after `poll-interval`, and no run
+    fails.
+  - **A wait.** A failed read before the deadline is as a failed poll. Once
+    the deadline has passed, the read is one that the run needs to go on.
+  - **The comment and the label of a failed run.** Linewright writes once
+    more, and then leaves the item as it is. The run has failed either way,
+    and Linewright shows the reason ([Run](#run)).
 - **Stopping.** If a run is stopped while Linewright makes the outputs of a
   result, Linewright makes the rest of them first. A cancelled run makes no
   output after that.
@@ -442,7 +455,8 @@ A run goes from one outcome to the next as this table says.
   waiting. A run that was working starts the stage it was at again, in the
   run's clone. If an earlier stage of the run already used the session of
   that stage's worker, the stage goes on in that session. If not, it starts
-  a new session, which takes the place of the one that the restart ended.
+  a new session. The session that the restart ended stays in the run's
+  record.
   If Linewright stopped partway through the outputs of a result, it makes
   the ones that are left, and makes none twice.
 - **Kept.** Linewright keeps every run across restarts. For the run, it
@@ -473,9 +487,11 @@ can have the same run go on from where it failed, or discard it.
   Where the run failed at its outputs, the stage's agent does not work
   again: Linewright makes the outputs that failed, and those that depended
   on them, again.
-- **Files that Linewright cannot use again.** A resumed run whose kept files
-  Linewright cannot use again fails again. Its reason names the files'
-  errors ([Ending](#ending)).
+- **A resumed run that cannot go on yet.** Where a hold or `max-runs` keeps
+  a resumed run from going on ([Holds](#holds), [Limits](#limits)), the run
+  stays failed until it goes on. It goes on once it can, also after a
+  restart. For example, a run that a person resumes during a drain goes on
+  after `serve` restarts. Resuming the run again changes nothing.
 - **Starting over instead.** An event can still start a new run on the item
   ([What starts a run](pipeline.md#what-starts-a-run)). The new run works in
   a new clone, from what was pushed. While it holds the item, the failed run
@@ -484,7 +500,10 @@ can have the same run go on from where it failed, or discard it.
   [Run](#run), or with `lw discard ID`. Linewright removes the run's clone.
   The run stays failed, and cannot be resumed.
 - **A closed item.** When the item of a failed run closes after the run
-  started, Linewright discards the run.
+  started, Linewright discards the run, unless an output of that run closed
+  the item. For example, a run merges its pull request, and the merge
+  closes the run's issue. If the run then fails at a later stage, a person
+  can still resume it.
 
 ## Holds
 

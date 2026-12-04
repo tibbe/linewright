@@ -76,6 +76,12 @@ under `.linewright/`, but for a hidden one, is an error.
   same files to its end, whatever its branch holds. The `setup` settings in
   `config.yaml` ([Environment](sessions.md#environment)) are read at each
   poll instead.
+- **Checked once.** Linewright checks its files before a run starts from
+  them. It does not check them again for that run when `serve` restarts or
+  when a person resumes the run. A change to the operator's `session-env`
+  or `session-pass-env` ([Session settings](operation.md#session-settings))
+  applies to the runs that start after the change: a session of an earlier
+  run is given what those settings allowed when the run started.
 - **Files that Linewright cannot use.** Linewright takes its files as one
   whole. When any of them cannot be used, Linewright goes on with them all
   as it last could use them, and `status` and `explain` name the file and
