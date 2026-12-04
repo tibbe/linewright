@@ -409,6 +409,44 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
     store.close_issue_as_completed(SHORTEN)
 }
 
+/// Opens a ticket, and records in the database of `work_dir` a run on it
+/// that failed at `sketch` at 08:20, for a person to resume.
+///
+/// # Errors
+///
+/// When the store or the database cannot be written.
+pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
+    use linewright_core::runs::{AtStart, Begin, StartedBy, StartedItem};
+    let ticket = store.open_issue(
+        MAINTAINER,
+        "Count the cards in each column",
+        "Each column's heading should say how many cards it holds.",
+        &[],
+    );
+    let runs = Runs::new(Database::open(work_dir).await?);
+    let files = runs.keep_files(&seed_files()).await?;
+    let at = |time: &str| -> Result<Timestamp> { Ok(format!("2026-03-02T{time}:00Z").parse()?) };
+    let id = runs
+        .begin(&Begin {
+            started_by: StartedBy {
+                event: json!({"event": "issue_labeled", "label": label::READY_FOR_AGENT, "actor": MAINTAINER}),
+                entry: NonZeroU32::MIN,
+            },
+            item: Some(StartedItem {
+                number: ticket,
+                at_start: AtStart::Open,
+            }),
+            pull: None,
+            branch: Some(format!("linewright/{}", ticket.0)),
+            files,
+            operator_env: SessionEnv::default(),
+            at: at("08:05")?,
+        })
+        .await?;
+    runs.at(id, "sketch", NonZeroU32::MIN, at("08:05")?).await?;
+    runs.fail(id, &"it timed out after 15m", at("08:20")?).await
+}
+
 /// Merges two spec changes by the maintainer, and records in the database of
 /// `work_dir` a run on each that started once it had merged: one working at
 /// `sketch`, which stays in flight as it started from [`held_files`], and

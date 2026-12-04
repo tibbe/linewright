@@ -22,7 +22,11 @@
 //! block. With `SERVE_FAKE_RELATED` set, the seed has an issue whose
 //! sub-issues are the tracking issue that heads a lane and a reporter's
 //! issue that `serve` holds no copy of, and one with more sub-issues than a
-//! table's page shows.
+//! table's page shows. With `SERVE_FAKE_RESUMED` set, `max-runs` is 0, so
+//! that no run starts or goes on, and the seed has a failed run on a ticket
+//! of its own, so that a resume of it waits for its place, or for any hold
+//! in force that keeps a run from going on, such as the environment's of
+//! `SERVE_FAKE_TWO_NOTICES`.
 //!
 //! The seed's pipeline runs on its issue labeled `ready-for-agent` as
 //! `serve-fake` starts, through its two stages to its end.
@@ -118,6 +122,9 @@ async fn serve() -> Result<()> {
     if std::env::var_os(TWO_NOTICES).is_some() {
         seed::two_notices(&store).await?;
     }
+    if std::env::var_os(RESUMED).is_some() {
+        seed::failed_run(&store, &config.work_dir.join(seed::REPO)).await?;
+    }
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
     }
@@ -209,9 +216,14 @@ const WAITS: &str = "SERVE_FAKE_WAITS";
 /// holds no copy of, and one with more sub-issues than a table's page shows.
 const RELATED: &str = "SERVE_FAKE_RELATED";
 
+/// The variable that, set, has `max-runs` be 0 and the seed hold a failed
+/// run for a person to resume.
+const RESUMED: &str = "SERVE_FAKE_RESUMED";
+
 /// Serving the seed's repository from `dir` on `ui_port`, at the public URL
-/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, and the
-/// `manager` setting naming the seed's manager unless [`UNNAMED`] is set.
+/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, the
+/// `manager` setting naming the seed's manager unless [`UNNAMED`] is set, and
+/// a `max-runs` of 0 where [`RESUMED`] is set.
 fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     let work = std::env::var_os(WORK_DIR).map_or_else(|| dir.join("work"), PathBuf::from);
     let mut text = format!(
@@ -227,6 +239,9 @@ fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     );
     if std::env::var_os(UNNAMED).is_none() {
         writeln!(text, "manager: \"google:{}\"", seed::MANAGER)?;
+    }
+    if std::env::var_os(RESUMED).is_some() {
+        writeln!(text, "max-runs: 0")?;
     }
     let path = dir.join("linewright.yaml");
     std::fs::write(&path, text)?;
