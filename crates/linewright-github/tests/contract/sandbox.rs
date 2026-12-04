@@ -10,9 +10,10 @@ use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::label::Label;
 use linewright_core::domain::{
     CheckState, CloseAs, Login, MergeMethod, MergeMethods, Number, PullState, Repo, ReviewState,
-    Timestamp, Windows,
+    Timestamp, UndoneCloses, Windows,
 };
 use linewright_core::git;
+use linewright_core::store::changes::Happened;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
 use linewright_core::store::{NewIssue, NewPull, PushMode, Store};
 use linewright_github::GitHub;
@@ -480,6 +481,25 @@ impl Sandbox {
         .await
     }
 
+    /// Opens the closed pull request #`pr` again, as Linewright, which the
+    /// store offers no write for
+    /// (<https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request>).
+    pub async fn reopen_pull(&self, pr: Number) -> Result<()> {
+        match &self.side {
+            Side::Local { store, .. } => store.reopen_pull_as(LOCAL_LINEWRIGHT, pr),
+            Side::GitHub { github, .. } => {
+                github
+                    .repo_request(
+                        Method::PATCH,
+                        &format!("/pulls/{}", pr.0),
+                        Some(json!({"state": "open"})),
+                    )
+                    .await?;
+                Ok(())
+            }
+        }
+    }
+
     /// Starts a thread on the first line of `path` in #`pr`, which changes
     /// it, as a review of Linewright's commenting `body` there, and returns
     /// the thread's id as #`pr`'s threads list it.
@@ -866,4 +886,54 @@ fn left_over(item: &Value, linewright: &Login, before: Timestamp) -> bool {
     let updated: Option<Timestamp> = item["updated_at"].as_str().and_then(|at| at.parse().ok());
     let made = item["title"].as_str().is_some_and(|t| t.starts_with(MARK));
     made && opener.as_ref() == Some(linewright) && updated.is_some_and(|at| at < before)
+}
+
+/// Fails unless `timeline` shows one reopening, after a close, and
+/// `undone` spans the close before it, and neither the reopening nor a
+/// close after it.
+pub fn undoes_the_close_before_its_one_reopening(
+    undone: &UndoneCloses,
+    timeline: &[Happened],
+) -> Result<()> {
+    let reopenings: Vec<usize> = timeline
+        .iter()
+        .enumerate()
+        .filter(|(_, happened)| matches!(happened, Happened::Reopened { .. }))
+        .map(|(index, _)| index)
+        .collect();
+    let &[reopening] = &reopenings[..] else {
+        bail!("the timeline shows no one reopening: {timeline:?}");
+    };
+    let closes = |range: &[Happened]| -> Vec<Timestamp> {
+        range
+            .iter()
+            .filter_map(|happened| {
+                if let Happened::Closed { at, .. } = happened {
+                    Some(*at)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let before = closes(&timeline[..reopening]);
+    let undone_close = before.last().with_context(|| {
+        format!("the timeline shows no close before its reopening: {timeline:?}")
+    })?;
+    ensure!(
+        undone.spans(*undone_close),
+        "the close at {undone_close} is not undone"
+    );
+    let reopened_at = timeline[reopening].at();
+    ensure!(
+        !undone.spans(reopened_at),
+        "the reopening at {reopened_at} is undone"
+    );
+    for at in closes(&timeline[reopening + 1..]) {
+        ensure!(
+            !undone.spans(at),
+            "the close at {at}, after the reopening, is undone"
+        );
+    }
+    Ok(())
 }

@@ -27,10 +27,10 @@ use crate::clock::Clock;
 use crate::domain::{
     Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
     ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind,
-    Labeling, Linked, Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number, Openness,
-    Parent, Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement,
-    Review, ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod,
-    Windows, closing_references, label, pull_events,
+    Labeling, Linked, Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number,
+    OpenChange, Openness, Parent, Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo,
+    Required, Requirement, Review, ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread,
+    Timestamp, UndoneCloses, UpdateMethod, Windows, closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
 use crate::outputs::{FieldValue, IssueField};
@@ -386,10 +386,9 @@ struct PullRecord {
     unfinished: BTreeMap<String, Vec<String>>,
     merge: Option<MergeRecord>,
     files: Vec<String>,
-    /// Who closed it without a merge: `None` where the store names no one.
-    closed_by: Option<Login>,
-    /// Its reopenings, markings ready for review, review requests and
-    /// entries to and exits from the merge queue, oldest first.
+    /// Its closes without a merge, reopenings, markings ready for review,
+    /// review requests and entries to and exits from the merge queue, oldest
+    /// first.
     transitions: Vec<Happened>,
 }
 
@@ -1088,8 +1087,14 @@ impl LocalStore {
         let now = self.now();
         let mut state = self.state();
         let record = state.pull_written(pr, now)?;
+        if matches!(record.state, PullState::Closed { .. }) {
+            return Ok(());
+        }
         record.state = PullState::Closed { at: now };
-        record.closed_by = actor.map(Login::new);
+        record.transitions.push(Happened::Closed {
+            by: actor.map(Login::new),
+            at: now,
+        });
         Ok(())
     }
 
@@ -1541,6 +1546,7 @@ impl LocalStore {
             .map(|checks| checks.iter().map(CheckRecord::check).collect())
             .unwrap_or_default();
         let review_decision = record.review_decision();
+        let undone_closes = record.undone_closes();
         Ok(Pull {
             number,
             closes: closing_references(&record.body),
@@ -1553,6 +1559,7 @@ impl LocalStore {
             head_ref: record.head_ref,
             head_sha,
             state: record.state,
+            undone_closes,
             pushes: record.pushes,
             mergeability,
             rebaseability,
@@ -1572,7 +1579,7 @@ impl LocalStore {
     /// Pull request #`number` as [`Store::changes`] reads it.
     async fn store_pull(&self, number: Number) -> Result<StorePull> {
         let pull = self.pull_view(number).await?;
-        let (url, merged_by, files, merge_state_pending, closed_by, transitions, requested) = {
+        let (url, merged_by, files, merge_state_pending, transitions, requested) = {
             let state = self.state();
             let record = state.pull(number)?;
             let requested = record
@@ -1587,7 +1594,6 @@ impl LocalStore {
                 record.merge.as_ref().and_then(|merge| merge.by.clone()),
                 record.files.clone(),
                 record.merge_state_pending,
-                record.closed_by.clone(),
                 record.transitions.clone(),
                 requested,
             )
@@ -1598,10 +1604,6 @@ impl LocalStore {
             (PullState::Open { .. } | PullState::Closed { .. }, Some(base)) => {
                 self.changed_paths(base, &pull.head_sha).await?
             }
-        };
-        let closing = match pull.state {
-            PullState::Closed { at } => Some(Happened::Closed { by: closed_by, at }),
-            PullState::Open { .. } | PullState::Merged { .. } => None,
         };
         let mut timeline: Vec<Happened> = pull
             .labelings
@@ -1624,7 +1626,6 @@ impl LocalStore {
                 Assignment::Unassigned { .. } => None,
             }))
             .chain(transitions)
-            .chain(closing)
             .collect();
         timeline.sort_by_key(Happened::at);
         let draft = matches!(pull.state, PullState::Open { draft: true });
@@ -1963,6 +1964,10 @@ impl State {
                             by: None,
                         }),
                         files: merge.map(|merge| merge.files.clone()).unwrap_or_default(),
+                        transitions: match state {
+                            PullState::Closed { at } => vec![Happened::Closed { by: None, at }],
+                            PullState::Open { .. } | PullState::Merged { .. } => vec![],
+                        },
                         ..PullRecord::new(
                             self,
                             item.number,
@@ -2777,6 +2782,7 @@ impl PullRecord {
             body: self.body.clone(),
             author: self.author.clone(),
             merged_at: at,
+            undone_closes: self.undone_closes(),
             updated_at: self.updated_at,
             base_ref: self.base_ref.clone(),
             labels: self.labels.clone(),
@@ -2787,6 +2793,24 @@ impl PullRecord {
             review_requests: self.requested_reviewers.clone(),
             reviewers: self.reviewers(),
         })
+    }
+
+    fn undone_closes(&self) -> UndoneCloses {
+        let changes = self
+            .transitions
+            .iter()
+            .filter_map(|happened| match happened {
+                Happened::Closed { at, .. } => Some(OpenChange::Closed { at: *at }),
+                Happened::Reopened { at, .. } => Some(OpenChange::Reopened { at: *at }),
+                Happened::Labeled { .. }
+                | Happened::Assigned { .. }
+                | Happened::ReadyForReview { .. }
+                | Happened::ReviewRequested { .. }
+                | Happened::Enqueued { .. }
+                | Happened::Dequeued { .. }
+                | Happened::HeadPushed { .. } => None,
+            });
+        UndoneCloses::of(changes, self.state)
     }
 
     /// The authors of its reviews, each once, by login.
@@ -2834,7 +2858,6 @@ impl PullRecord {
             unfinished: BTreeMap::new(),
             merge: None,
             files: vec![],
-            closed_by: None,
             transitions: vec![],
         }
     }

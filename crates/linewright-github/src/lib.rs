@@ -29,10 +29,10 @@ mod timer;
 use linewright_core::domain::{
     Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
     ClosedKind, ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling,
-    Linked, Login, ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, Parent, Pull,
-    PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review, ReviewDecision,
-    ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UpdateMethod, Windows, WorkFacts,
-    label,
+    Linked, Login, ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, OpenChange, Parent,
+    Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review,
+    ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UndoneCloses,
+    UpdateMethod, Windows, WorkFacts, label,
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
@@ -145,6 +145,16 @@ impl RulesRead {
 macro_rules! closes_field {
     () => {
         "closingIssuesReferences(first: 20) { nodes { number } }"
+    };
+}
+
+/// A pull request's latest hundred closes and reopenings, read as
+/// [`GqlOpenChange`]s.
+macro_rules! open_changes_field {
+    () => {
+        "openChanges: timelineItems(last: 100, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) {
+    nodes { __typename ... on ClosedEvent { createdAt } ... on ReopenedEvent { createdAt } }
+  }"
     };
 }
 
@@ -912,6 +922,9 @@ macro_rules! pull_fields {
   author { __typename login }
   ",
     closes_field!(),
+    "
+  ",
+    open_changes_field!(),
     "
   labels(first: 50) { nodes { name } }
   assignees(first: 20) { nodes { login } }
@@ -3166,6 +3179,29 @@ struct GqlPull {
     labels: Nodes<Name>,
     assignees: Nodes<LoginNode>,
     timeline_items: Nodes<GqlEvent>,
+    /// Empty in a payload recorded before Linewright read them.
+    #[serde(default = "no_nodes")]
+    open_changes: Nodes<GqlOpenChange>,
+}
+
+/// A close or a reopening of a pull request
+/// (<https://docs.github.com/en/graphql/reference/objects#closedevent>,
+/// <https://docs.github.com/en/graphql/reference/objects#reopenedevent>).
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum GqlOpenChange {
+    #[serde(rename = "ClosedEvent", rename_all = "camelCase")]
+    Closed { created_at: Timestamp },
+    #[serde(rename = "ReopenedEvent", rename_all = "camelCase")]
+    Reopened { created_at: Timestamp },
+}
+
+fn undone_closes(changes: Nodes<GqlOpenChange>, state: PullState) -> UndoneCloses {
+    let changes = changes.nodes.into_iter().map(|change| match change {
+        GqlOpenChange::Closed { created_at } => OpenChange::Closed { at: created_at },
+        GqlOpenChange::Reopened { created_at } => OpenChange::Reopened { at: created_at },
+    });
+    UndoneCloses::of(changes, state)
 }
 
 /// <https://docs.github.com/en/graphql/reference/enums#pullrequestreviewdecision>
@@ -3421,6 +3457,7 @@ impl GqlPull {
             head_ref: self.head_ref_name,
             head_sha: self.head_ref_oid,
             state,
+            undone_closes: undone_closes(self.open_changes, state),
             closes: closes(self.closing_issues_references),
             pushes,
             mergeability,
@@ -3512,6 +3549,9 @@ const MERGED_FIELDS: &str = concat!(
   ",
     closes_field!(),
     "
+  ",
+    open_changes_field!(),
+    "
   labels(first: 50) { nodes { name } }
   assignees(first: 20) { nodes { login } }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
@@ -3539,6 +3579,9 @@ struct GqlMerged {
     assignees: Nodes<LoginNode>,
     files: Option<FilesPage>,
     timeline_items: Nodes<GqlEvent>,
+    /// As [`GqlPull::open_changes`].
+    #[serde(default = "no_nodes")]
+    open_changes: Nodes<GqlOpenChange>,
     /// Empty in a payload recorded before Linewright read them, as are its
     /// reviews.
     #[serde(default = "no_nodes")]
@@ -3567,6 +3610,7 @@ impl GqlMerged {
             body: self.body,
             author: login(self.author),
             merged_at,
+            undone_closes: undone_closes(self.open_changes, PullState::Merged { at: merged_at }),
             updated_at: self.updated_at,
             base_ref: self.base_ref_name,
             labels: self.labels.nodes.into_iter().map(|l| l.name).collect(),
@@ -5378,6 +5422,72 @@ mod tests {
         let pull = pr.into_pull(vec![], &BranchRules::default());
 
         assert_eq!(pull.base_ref, "main");
+    }
+
+    /// `fixtures/pull-closed-reopened-closed.json` is `PullFields` as GitHub
+    /// returned it for <https://github.com/denoland/deno/pull/36299>: closed
+    /// at 20:31:38, reopened at 20:32:01 and closed again at 21:13:25.
+    #[test_log::test]
+    fn a_pull_request_closed_reopened_and_closed_again_is_held_with_its_first_close_undone() {
+        let pr: GqlPull =
+            serde_json::from_str(include_str!("fixtures/pull-closed-reopened-closed.json"))
+                .unwrap();
+
+        let pull = pr.into_pull(vec![], &BranchRules::default());
+
+        let spanned: Vec<bool> = [
+            "2026-07-24T20:31:37Z",
+            "2026-07-24T20:31:38Z",
+            "2026-07-24T20:32:00Z",
+            "2026-07-24T20:32:01Z",
+            "2026-07-24T21:13:25Z",
+        ]
+        .into_iter()
+        .map(|time| pull.undone_closes.spans(at(time)))
+        .collect();
+        assert_eq!(spanned, [false, true, true, false, false]);
+        assert_eq!(
+            pull.state,
+            PullState::Closed {
+                at: at("2026-07-24T21:13:25Z")
+            }
+        );
+    }
+
+    /// `fixtures/merged-pull-closed-reopened.json` is `MergedFields` as
+    /// GitHub returned it for <https://github.com/tibbe/linewright/pull/1115>:
+    /// closed at 19:01:07, reopened at 19:01:08 and merged at 19:07:59,
+    /// which its timeline holds as a close too.
+    #[test_log::test]
+    fn a_pull_request_closed_reopened_and_merged_is_held_merged_with_its_close_undone() {
+        let pr: GqlMerged =
+            serde_json::from_str(include_str!("fixtures/merged-pull-closed-reopened.json"))
+                .unwrap();
+
+        let merged = pr.into_merged(at("2026-11-09T19:07:59Z"), vec![]);
+
+        let spanned: Vec<bool> = [
+            "2026-11-09T19:01:06Z",
+            "2026-11-09T19:01:07Z",
+            "2026-11-09T19:01:08Z",
+            "2026-11-09T19:07:59Z",
+        ]
+        .into_iter()
+        .map(|time| merged.undone_closes.spans(at(time)))
+        .collect();
+        assert_eq!(spanned, [false, true, false, false]);
+    }
+
+    /// `fixtures/merged-pull.json`, as below, was recorded before
+    /// Linewright read a pull request's closes and reopenings.
+    #[test_log::test]
+    fn a_pull_request_recorded_before_its_closes_were_read_is_held_with_none_undone() {
+        let pr: GqlMerged =
+            serde_json::from_str(include_str!("fixtures/merged-pull.json")).unwrap();
+
+        let merged = pr.into_merged(at("2026-10-21T14:56:28Z"), vec![]);
+
+        assert_eq!(merged.undone_closes, UndoneCloses::default());
     }
 
     /// `fixtures/merged-pull.json` is `MergedFields` as GitHub returned it

@@ -1,0 +1,146 @@
+{
+  "assignees": {
+    "nodes": [
+      {
+        "login": "tibbe-bot"
+      }
+    ]
+  },
+  "author": {
+    "__typename": "User",
+    "login": "tibbe-bot"
+  },
+  "baseRefName": "main",
+  "body": "## Summary\n\nThe spec's settings table (`docs/specs/operation.md`) now says `session-timeout` defaults to `6h`, but the code still used 60 minutes and `--help` still said `60m`. This brings both in line with the spec.\n\n```diff\n // src/work_settings.rs: the last step of for_run's layering, at Layer::Linewright\n-pub const SESSION_TIMEOUT: Duration = Duration::from_mins(60);\n+pub const SESSION_TIMEOUT: Duration = Duration::from_hours(6);\n\n // src/config.rs: --session-timeout's help\n-/// `[stage.NAME]`, can set its own [default: 60m]\n+/// `[stage.NAME]`, can set its own [default: 6h]\n```\n\nAny pipeline, stage or automation session that sets no timeout now gets 6h. A new help test pins the default that `--help` states, the same way `--webhook-address` is already tested. The help keeps its hand-written default like the other ~30 layered settings, as the design chose.\n\nNo UI change.\n\n## Evidence\n\n- **Before:** with the tests updated to the spec's 6h and the code untouched, four config tests failed: `defaults_follow_the_spec`, `a_flag_beats_the_environment_which_beats_the_file_which_beats_the_default`, `a_runs_settings_name_the_operator_for_a_flag_or_the_operators_file_and_linewright_for_a_default` (each expected `Sourced(6h, Linewright)` and got 1h), and the new `help_lists_the_session_timeout_with_its_default` (`--help` said `[default: 60m]`).\n  **After:** all 87 config tests pass, and `scripts/check` passes (`ok: fmt markdown compose css comments model-tables model-quotes model-coverage clippy test doc`).\n\n```text\n$ lw --help\n      --session-timeout <SESSION_TIMEOUT>\n          Each agent session's timeout; a stage's table in the config file, `[stage.NAME]`, can set its own [default: 6h]\n```\n\n## Merge Danger\n\n**Door:** two-way\n\nIt changes one constant and one help line; reverting the commit restores 60m.\n\n**Blast Radius:** operators\n\nOperators who set no `session-timeout` now get sessions that can run up to 6h instead of 1h. A stalled session holds its run slot and keeps spending for longer before it is stopped. Linewright's own deployment already dropped its 90m implement override (ec25b9d), so it gets 6h too.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1114",
+  "closingIssuesReferences": {
+    "nodes": [
+      {
+        "number": 1114
+      }
+    ]
+  },
+  "files": {
+    "nodes": [
+      {
+        "path": "src/config.rs"
+      },
+      {
+        "path": "src/work_settings.rs"
+      },
+      {
+        "path": "tests/integration/config.rs"
+      }
+    ],
+    "pageInfo": {
+      "hasNextPage": false
+    }
+  },
+  "labels": {
+    "nodes": []
+  },
+  "mergedAt": "2026-11-09T19:07:59Z",
+  "number": 1115,
+  "openChanges": {
+    "nodes": [
+      {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T19:01:07Z"
+      },
+      {
+        "__typename": "ReopenedEvent",
+        "createdAt": "2026-11-09T19:01:08Z"
+      },
+      {
+        "__typename": "ClosedEvent",
+        "createdAt": "2026-11-09T19:07:59Z"
+      }
+    ]
+  },
+  "reviewRequests": {
+    "nodes": []
+  },
+  "reviews": {
+    "nodes": []
+  },
+  "timelineItems": {
+    "nodes": [
+      {
+        "__typename": "AssignedEvent",
+        "actor": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "assignee": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T10:04:51Z"
+      },
+      {
+        "__typename": "IssueComment",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T10:10:57Z"
+      },
+      {
+        "__typename": "IssueComment",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T10:11:03Z"
+      },
+      {
+        "__typename": "ReopenedEvent",
+        "createdAt": "2026-11-09T19:01:08Z"
+      },
+      {
+        "__typename": "IssueComment",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T19:01:18Z"
+      },
+      {
+        "__typename": "LabeledEvent",
+        "actor": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T19:01:18Z",
+        "label": {
+          "name": "linewright:stalled"
+        }
+      },
+      {
+        "__typename": "UnassignedEvent",
+        "actor": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "assignee": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T19:01:19Z"
+      },
+      {
+        "__typename": "AssignedEvent",
+        "actor": {
+          "__typename": "User",
+          "login": "tibbe"
+        },
+        "assignee": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "createdAt": "2026-11-09T19:07:21Z"
+      }
+    ]
+  },
+  "title": "Apply the 6-hour session timeout the spec sets",
+  "updatedAt": "2026-11-09T19:08:02Z"
+}
