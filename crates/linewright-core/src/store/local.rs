@@ -21,7 +21,7 @@ use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
     OpenedIssue, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, Resource, ReviewEvent, Store, holds,
+    RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -1028,7 +1028,10 @@ impl LocalStore {
         };
         let _ = pause.reached.send(());
         match pause.released.await {
-            Ok(Released::Failed) => bail!("the store call failed after {:?}", pause.after),
+            Ok(Released::Failed) => Err(github_failing(&format!(
+                "the store call failed after {:?}",
+                pause.after
+            ))),
             Ok(Released::Ok) | Err(_) => Ok(()),
         }
     }
@@ -1273,7 +1276,7 @@ impl LocalStore {
 
     fn readable(&self) -> Result<()> {
         match &self.state().unreadable {
-            Some(reason) => bail!("{reason}"),
+            Some(reason) => Err(github_failing(reason)),
             None => Ok(()),
         }
     }
@@ -1282,7 +1285,7 @@ impl LocalStore {
         self.readable()?;
         let mut state = self.state();
         if let Some(reason) = &state.items_unreadable {
-            bail!("{reason}");
+            return Err(github_failing(reason));
         }
         state.items_read += 1;
         Ok(())
@@ -2819,6 +2822,11 @@ impl PullRecord {
     }
 }
 
+/// GitHub failing a request, as the store stands in for it, saying `reason`.
+fn github_failing(reason: &str) -> anyhow::Error {
+    RequestFailed::github(reason).into()
+}
+
 #[async_trait]
 impl Store for LocalStore {
     async fn check_reads(&self, token: &str) -> Result<()> {
@@ -3074,7 +3082,7 @@ impl Store for LocalStore {
         self.state().any_items_read.push(number);
         let _in_flight = ItemInFlight::begin(self).await;
         if let Some(reason) = &self.state().any_items_unreadable {
-            bail!("{reason}");
+            return Err(github_failing(reason));
         }
         self.read_item()?;
         {
@@ -3255,7 +3263,7 @@ impl Store for LocalStore {
     async fn list_files(&self, branch: &str, dir: &str) -> Result<Vec<String>> {
         self.readable()?;
         if let Some(reason) = self.state().unlistable.get(dir) {
-            bail!("{reason}");
+            return Err(github_failing(reason));
         }
         let repository = self.repository();
         // Each entry is `<mode> <type> <object>\t<name>`
@@ -4076,7 +4084,7 @@ impl Store for LocalStore {
         self.readable()?;
         let state = self.state();
         if let Some(reason) = &state.unrecordable {
-            bail!("{reason}");
+            return Err(github_failing(reason));
         }
         numbers
             .iter()
@@ -4173,5 +4181,18 @@ mod tests {
         let (store, _root) = holding(LINEWRIGHT, read::re_run_three_times()).await;
 
         read::a_poll_with_nothing_new_reads_the_same(&store).await;
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_read_failed_as_github_would_fail_it_says_github_failed() {
+        let (store, _root) = holding(LINEWRIGHT, vec![]).await;
+        store.fail_reads("502 Bad Gateway");
+
+        let error = store.any_item(Number(7)).await.unwrap_err();
+
+        assert_eq!(
+            RequestFailed::in_chain(&error),
+            Some(&RequestFailed::github("502 Bad Gateway"))
+        );
     }
 }
