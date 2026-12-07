@@ -972,6 +972,7 @@ async fn a_call_with_an_argument_its_input_schema_does_not_allow_names_the_argum
             "role",
         ),
         ("get_item", json!({ "x": 1 }), "x"),
+        ("get_server", json!({ "x": 1 }), "x"),
         ("list_people", json!({ "limt": 2, "limit": 0 }), "limit"),
         ("list_people", json!({ "aaa": 1, "limit": 0 }), "aaa"),
     ] {
