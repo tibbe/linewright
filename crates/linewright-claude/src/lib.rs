@@ -1368,6 +1368,42 @@ mod tests {
         assert_eq!(log_tail, "the tail");
     }
 
+    /// Replies of the agent's that read like the usage limit, as Claude Code
+    /// 2.1.332's changelog names them:
+    /// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
+    const REPLIES_LIKE_THE_USAGE_LIMIT: [&str; 2] = [
+        "You've hit your usage limit on retries for this test, so I stopped.",
+        "You've used the last fixture the issue named.",
+    ];
+
+    #[test_log::test]
+    fn a_reply_that_reads_like_the_usage_limit_is_no_wait_for_it() {
+        for reply in REPLIES_LIKE_THE_USAGE_LIMIT {
+            let event = serde_json::json!({
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": reply}]},
+            });
+
+            assert_eq!(WaitEvent::of(&event), WaitEvent::Other, "{reply}");
+        }
+    }
+
+    #[test_log::test]
+    fn a_result_that_reads_like_the_usage_limit_finishes_the_turn() {
+        for reply in REPLIES_LIKE_THE_USAGE_LIMIT {
+            let event = serde_json::json!({
+                "type": "result",
+                "subtype": "success",
+                "is_error": false,
+                "result": reply,
+            });
+
+            let said = Said::from(ResultEvent::deserialize(&event).unwrap());
+
+            assert_eq!(said, Said::Finished, "{reply}");
+        }
+    }
+
     const TRANSCRIPT: &str = "\
 {\"type\":\"user\",\"uuid\":\"m-1\",\"parentUuid\":null}
 {\"type\":\"assistant\",\"uuid\":\"m-2\",\"parentUuid\":\"m-1\"}

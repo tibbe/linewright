@@ -41,6 +41,25 @@ fn claude_codes_credentials_are_secrets_without_being_named() {
 }
 
 #[test_log::test]
+fn an_oauth_token_is_a_secret_whole_whatever_its_prefix() {
+    for token in ["sk-ant-oat01-AbC123_dEf-456", "sk-ant-oat02-AbC123_dEf-456"] {
+        let secrets = secrets_of("CLAUDE_CODE_OAUTH_TOKEN", token);
+
+        assert_eq!(
+            secrets
+                .redaction()
+                .apply(&format!("Authorization: Bearer {token}; {token}")),
+            "Authorization: Bearer [redacted]; [redacted]",
+            "{token}"
+        );
+        assert_eq!(
+            secrets.held_in(token.as_bytes()),
+            Some("CLAUDE_CODE_OAUTH_TOKEN")
+        );
+    }
+}
+
+#[test_log::test]
 fn a_value_of_claude_codes_custom_headers_is_a_secret_whole_and_without_its_scheme() {
     let secrets = secrets_of(
         "ANTHROPIC_CUSTOM_HEADERS",

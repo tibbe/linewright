@@ -1327,6 +1327,29 @@ async fn a_session_that_runs_past_its_deadline_times_out_with_what_it_said() {
     assert_eq!(log_tail, "Still reading.");
 }
 
+/// A notice that a message from another session is held, as the changelog
+/// of Claude Code 2.1.328 tells of one on standard error:
+/// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
+const HELD_MESSAGE_NOTICE: &str = "Held a message from 0b7c1f2e-session. Claude has not seen it.";
+
+#[test_log::test(tokio::test)]
+async fn a_turn_that_finishes_while_the_harness_notes_a_held_message_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = harness_running(
+        dir.path(),
+        vec![
+            Step::Stderr(format!("{HELD_MESSAGE_NOTICE}\n")),
+            Step::Stream(vec![saying("Done."), done()]),
+        ],
+    );
+
+    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
+
+    assert_eq!(turn.message, "Done.");
+    let stderr = std::fs::read_to_string(dir.path().join("stderr.log")).unwrap();
+    assert!(stderr.contains(HELD_MESSAGE_NOTICE), "{stderr}");
+}
+
 #[test_log::test(tokio::test)]
 async fn a_session_that_finishes_while_warned_of_the_usage_limit_finishes() {
     let dir = tempfile::tempdir().unwrap();
