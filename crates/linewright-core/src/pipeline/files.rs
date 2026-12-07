@@ -4,12 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use jsonschema::Validator;
 use serde_json::Value;
 
-use super::schema::{Checked, Schema};
+use super::schema::{self, Checked, Problems};
 use super::walk::{Draft, KindDraft, NextDraft, StageDraft};
 use super::{FilePath, Outcome, PIPELINE_FILE, Pipeline, Problem, StageName, walk_file};
 use crate::outputs::Can;
@@ -174,7 +175,7 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
 
     let mut named = BTreeSet::from([PIPELINE_FILE.to_string(), CONFIG_FILE.to_string()]);
     let mut prompts = BTreeMap::new();
-    let mut schemas: BTreeMap<String, Schema> = BTreeMap::new();
+    let mut schemas: BTreeMap<String, Result<Rc<Checked>, Problems>> = BTreeMap::new();
     let mut contracted: Vec<Contracted<'_>> = Vec::new();
     if let Some(draft) = &draft {
         if let Some(operator) = operator {
@@ -227,12 +228,14 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
                 continue;
             };
             let schema = schemas.entry(path.clone()).or_insert_with(|| {
-                let schema = Schema::read(&path, read);
-                found.extend(schema.problems.iter().cloned());
+                let schema = schema::read(&path, read).map(Rc::new);
+                if let Err(problems) = &schema {
+                    found.extend(problems.iter().cloned());
+                }
                 schema
             });
             named.insert(path.clone());
-            let (Some(checked), Some(next)) = (&schema.checked, stage.next) else {
+            let (Ok(checked), Some(next)) = (&*schema, stage.next) else {
                 continue;
             };
             found.extend(in_file(
@@ -242,6 +245,7 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
             contracted.push(Contracted {
                 stage: stage.name,
                 path,
+                schema: Rc::clone(checked),
                 can: stage.can,
             });
         }
@@ -262,14 +266,11 @@ pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, V
         for Contracted {
             stage: name,
             path,
+            schema,
             can,
         } in contracted
         {
-            let checked = schemas[&path]
-                .checked
-                .as_ref()
-                .expect("a schema without problems is checked");
-            match contract(checked, can) {
+            match contract(&schema, can) {
                 Ok(contract) => {
                     contracts.extend(name.map(|name| (name.clone(), contract)));
                 }
@@ -324,11 +325,12 @@ fn contract(schema: &Checked, can: &Can) -> Result<Contract, String> {
 }
 
 /// An agent stage whose contract is to be made, where the files have no
-/// problem: its name, the path of its result schema and the outputs that
-/// its agent can ask for.
+/// problem: its name, the path of its result schema, the schema checked and
+/// the outputs that its agent can ask for.
 struct Contracted<'a> {
     stage: Option<&'a StageName>,
     path: String,
+    schema: Rc<Checked>,
     can: &'a Can,
 }
 

@@ -300,6 +300,28 @@ fn every_bad_ref_has_its_problem_in_the_order_found() {
 }
 
 #[test_log::test]
+fn a_bad_ref_has_its_problem_before_those_of_the_form_or_the_shapes() {
+    let form = r##"{"type": "string", "properties": {"a": {"$ref": "#/nope"}}}"##;
+    let shapes = r##"{"type": "object", "properties": {"outcome": {"const": "done"},
+        "a": {"$ref": "#/nope"}}}"##;
+
+    for (schema, problem) in [
+        (form, "is not a JSON Schema of an object"),
+        (shapes, "has a shape that does not require `outcome`"),
+    ] {
+        assert_eq!(
+            schema_problems(schema, "      done: {}\n"),
+            [
+                "r.json: has the `$ref` `#/nope`, which points to no part of the schema"
+                    .to_string(),
+                format!("r.json: {problem}"),
+            ],
+            "{schema}"
+        );
+    }
+}
+
+#[test_log::test]
 fn a_file_that_only_a_schema_refers_to_is_no_file_that_linewright_uses() {
     let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
         "summary": {"$ref": "common.json"}}, "required": ["outcome"]}"#;
