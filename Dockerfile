@@ -6,7 +6,7 @@ ARG DEBIAN_RELEASE=trixie
 # and Claude Code's from
 # https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
 # (platforms.linux-x64 and linux-arm64, .checksum).
-ARG CLAUDE_CODE_VERSION=2.1.326 GH_VERSION=2.106.1
+ARG CLAUDE_CODE_VERSION=2.1.332 GH_VERSION=2.106.1
 
 FROM rust:1-slim-${DEBIAN_RELEASE} AS build
 WORKDIR /src
@@ -25,14 +25,14 @@ FROM scratch AS tools-amd64
 ARG GH_VERSION CLAUDE_CODE_VERSION
 ADD --checksum=sha256:a59bff59fb9652db1047e4574d0cdfb8be907fbc46921edea60555b3a43abcf8 \
     https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.deb /gh.deb
-ADD --chmod=755 --checksum=sha256:b6b3647d981130dc44fc670846ae97b6cde531ffb667cf9c4d17cfcafb38cb37 \
+ADD --chmod=755 --checksum=sha256:a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026 \
     https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-x64/claude /claude
 
 FROM scratch AS tools-arm64
 ARG GH_VERSION CLAUDE_CODE_VERSION
 ADD --checksum=sha256:082b4873a77da76115128a6e5ee1682bfdf18514068ab9023fd45cd1452e839a \
     https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.deb /gh.deb
-ADD --chmod=755 --checksum=sha256:98d56f6ffe53469767a74864a38eaf359d62ef557a8de1b1ad524d61a66ec119 \
+ADD --chmod=755 --checksum=sha256:50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0 \
     https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-arm64/claude /claude
 
 FROM tools-${TARGETARCH} AS tools
