@@ -301,6 +301,74 @@ session 1: started 2026-10-13 10:00:00 UTC
     );
 }
 
+/// A turn in which, between two of the agent's replies, Claude Code relays a
+/// message mid-turn, its user entry `relayed`.
+fn relaying(relayed: serde_json::Value) -> SessionRecord {
+    let events = [
+        json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-10-13T10:00:01Z",
+            "message": {"content": [{"type": "text", "text": "Reading the issue."}]},
+        }),
+        relayed,
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-10-13T10:00:03Z",
+            "message": {"content": [{"type": "text", "text": "Done."}]},
+        }),
+    ];
+    SessionRecord {
+        output: events.iter().map(|event| format!("{event}\n")).collect(),
+        ..SessionRecord::default()
+    }
+}
+
+/// The user text entry marked `isSynthetic` that Claude Code streamed in
+/// `TURN_1`, saying `Also check the README.` at 10:00:02.
+fn relayed_message() -> serde_json::Value {
+    let mut relayed = linewright_core::testing::TURN_1
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|entry| entry["type"] == "user" && entry["isSynthetic"] == true)
+        .unwrap();
+    relayed["timestamp"] = json!("2026-10-13T10:00:02Z");
+    relayed["message"]["content"][0]["text"] = json!("Also check the README.");
+    relayed
+}
+
+#[test_log::test]
+fn a_relayed_user_message_marked_synthetic_reads_as_any_other() {
+    let marked = relayed_message();
+    let mut unmarked = marked.clone();
+    unmarked.as_object_mut().unwrap().remove("isSynthetic");
+
+    for relayed in [marked, unmarked] {
+        let record = relaying(relayed);
+        assert_eq!(
+            transcript::render(
+                &of(std::slice::from_ref(&record)),
+                Verbosity::Compact,
+                false
+            ),
+            "run: 105\n\
+             session 1: started 2026-10-13 10:00:00 UTC\n \
+             0:01  Reading the issue.\n \
+             0:03  Done.\n \
+             0:03  worked for, interrupted\n"
+        );
+        assert_eq!(
+            transcript::render(&of(&[record]), Verbosity::Full, false),
+            "run: 105\n\
+             session 1: started 2026-10-13 10:00:00 UTC\n \
+             0:01  Reading the issue.\n \
+             0:02  context: Also check the README.\n \
+             0:03  Done.\n \
+             0:03  worked for, interrupted\n"
+        );
+    }
+}
+
 #[test_log::test]
 fn json_gives_a_tool_call_null_for_what_it_holds_once_it_returns() {
     let record = SessionRecord {
