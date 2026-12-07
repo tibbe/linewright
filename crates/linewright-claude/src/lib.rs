@@ -54,8 +54,9 @@ const USAGE_LIMIT_RECHECK: &str = "CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHEC
 /// Claude Code 2.1.323 found (#1765).
 const USAGE_LIMIT_RECHECK_MILLIS: &str = "60000";
 /// How long a headless turn waits, idle, for background work such as
-/// sub-agents before it stops waiting for them; `0` waits indefinitely:
-/// <https://code.claude.com/docs/en/env-vars>.
+/// sub-agents and those they wait for, before it stops waiting for them;
+/// `0` waits indefinitely: <https://code.claude.com/docs/en/env-vars>,
+/// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
 const BACKGROUND_WAIT_CEILING: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
 /// The variables Claude Code reads a credential from, of those in the
 /// namespaces the table of sessions' variables passes. Docs:
