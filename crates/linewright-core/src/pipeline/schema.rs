@@ -3,6 +3,7 @@
 //! that the stage's `can` allows.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde_json::{Map, Value, json};
@@ -22,12 +23,37 @@ const FRAGMENT: &AsciiSet = &CONTROLS
     .add(b'#')
     .add(b'%');
 
-/// A result schema as read from the files: its problems, or else the schema
-/// checked.
-pub(super) struct Schema {
-    pub(super) problems: Vec<Problem>,
-    /// The schema, where it has no problem.
-    pub(super) checked: Option<Checked>,
+/// The problems of a result schema, at least one, in the order found.
+pub(super) struct Problems(Vec<Problem>);
+
+impl Problems {
+    /// `texts`, each a problem of the file at `path`, `None` where there is
+    /// none.
+    fn in_file(path: &str, texts: Vec<String>) -> Option<Problems> {
+        (!texts.is_empty()).then(|| {
+            Problems(
+                texts
+                    .into_iter()
+                    .map(|text| Problem {
+                        file: path.to_string(),
+                        text,
+                    })
+                    .collect(),
+            )
+        })
+    }
+
+    /// The problem `text` alone, of the file at `path`.
+    fn one(path: &str, text: String) -> Problems {
+        Problems(vec![Problem {
+            file: path.to_string(),
+            text,
+        }])
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Problem> {
+        self.0.iter()
+    }
 }
 
 /// A result schema without problems.
@@ -46,51 +72,41 @@ struct Shape {
     outcomes: Vec<String>,
 }
 
-impl Schema {
-    /// The file at `path` among `read`, a stage's result schema.
-    pub(super) fn read(path: &str, read: &FilesRead) -> Schema {
-        let mut schema = Schema {
-            problems: Vec::new(),
-            checked: None,
-        };
-        let own = |text: String| Problem {
-            file: path.to_string(),
-            text,
-        };
-        let value = match serde_json::from_slice::<Value>(read.get(path).unwrap_or_default()) {
-            Ok(value) => value,
-            Err(error) => {
-                schema.problems.push(own(format!("is not JSON: {error}")));
-                return schema;
-            }
-        };
-        if let Err(error) = jsonschema::draft7::meta::validator().validate(&value) {
-            schema
-                .problems
-                .push(own(format!("is not a JSON Schema: {error}")));
-            return schema;
+/// The problem of a result schema that gives the key `outputs`.
+const GIVES_OUTPUTS: &str = "has the key `outputs`: Linewright defines it from the stage's `can`";
+
+/// The file at `path` among `read`, a stage's result schema, checked: its
+/// `$ref`s' problems with the first of its form's or else its shapes', or,
+/// where it has none of those, the problem of giving `outputs`.
+///
+/// # Errors
+///
+/// Its problems: the one that makes it no JSON Schema alone, or else those
+/// above, in that order.
+pub(super) fn read(path: &str, read: &FilesRead) -> Result<Checked, Problems> {
+    let document = Document::read(read.get(path).unwrap_or_default())
+        .map_err(|problem| Problems::one(path, problem.to_string()))?;
+    let bad_refs = reference_problems(&document);
+    let mut texts: Vec<String> = bad_refs.iter().map(ToString::to_string).collect();
+    let shapes = match form(&document) {
+        Err(problem) => {
+            texts.push(problem.to_string());
+            Vec::new()
         }
-        let ref_problems = reference_problems(&value);
-        let whole_refs = ref_problems.is_empty();
-        match shapes(&value, whole_refs) {
-            Ok(shapes)
-                if whole_refs
-                    && (shapes.iter().any(|shape| has_outputs(&shape.value))
-                        || has_outputs(&value)) =>
-            {
-                schema.problems.push(own(
-                    "has the key `outputs`: Linewright defines it from the stage's `can`"
-                        .to_string(),
-                ));
-            }
-            Ok(shapes) if whole_refs => {
-                schema.checked = Some(Checked { value, shapes });
-            }
-            Ok(_) => {}
-            Err(problems) => schema.problems.extend(problems.into_iter().map(own)),
-        }
-        schema.problems.extend(ref_problems.into_iter().map(own));
-        schema
+        Ok(given) => shapes(&document, given, bad_refs.is_empty()).unwrap_or_else(|problems| {
+            texts.extend(problems.iter().map(ToString::to_string));
+            Vec::new()
+        }),
+    };
+    if texts.is_empty() && gives_outputs(&document, &shapes) {
+        texts.push(GIVES_OUTPUTS.to_string());
+    }
+    match Problems::in_file(path, texts) {
+        Some(problems) => Err(problems),
+        None => Ok(Checked {
+            value: document.into_value(),
+            shapes,
+        }),
     }
 }
 
@@ -145,93 +161,327 @@ impl Checked {
     }
 }
 
-/// Whether `shape` gives the key `outputs`.
-fn has_outputs(shape: &Value) -> bool {
-    shape
-        .get("properties")
-        .and_then(Value::as_object)
-        .is_some_and(|properties| properties.contains_key("outputs"))
+/// A file that is JSON and a JSON Schema.
+struct Document {
+    value: Value,
 }
 
-/// The shapes of `root`, a result schema, with their outcomes, where
-/// `whole_refs` says whether each of its `$ref`s leads somewhere.
+/// Why a file is no JSON Schema at all.
+#[derive(Debug)]
+enum NotASchema {
+    /// It is not JSON, for the reason given.
+    NotJson(String),
+    /// It is JSON but no JSON Schema, for the reason given.
+    NotSchema(String),
+}
+
+impl fmt::Display for NotASchema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotASchema::NotJson(error) => write!(f, "is not JSON: {error}"),
+            NotASchema::NotSchema(error) => write!(f, "is not a JSON Schema: {error}"),
+        }
+    }
+}
+
+impl Document {
+    /// `bytes`, where they are JSON and a draft-07 JSON Schema.
+    ///
+    /// # Errors
+    ///
+    /// The first of those that they are not.
+    fn read(bytes: &[u8]) -> Result<Document, NotASchema> {
+        let value = serde_json::from_slice::<Value>(bytes)
+            .map_err(|error| NotASchema::NotJson(error.to_string()))?;
+        jsonschema::draft7::meta::validator()
+            .validate(&value)
+            .map_err(|error| NotASchema::NotSchema(error.to_string()))?;
+        Ok(Document { value })
+    }
+
+    fn value(&self) -> &Value {
+        &self.value
+    }
+
+    fn into_value(self) -> Value {
+        self.value
+    }
+
+    /// `value`, a schema in the document, with its `$ref`s followed within
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Where a `$ref` on the way leads to no schema, or back to itself.
+    fn follow(&self, value: &Value) -> Result<Value, Unfollowed> {
+        let mut value = value.clone();
+        let mut seen = BTreeSet::new();
+        while let Some(reference) = value.get("$ref").and_then(Value::as_str) {
+            let reference = reference.to_string();
+            let fragment = reference.strip_prefix('#').ok_or(Unfollowed::Nowhere)?;
+            if !seen.insert(fragment.to_string()) {
+                return Err(Unfollowed::Circle(reference));
+            }
+            value = part(&self.value, fragment)
+                .ok_or(Unfollowed::Nowhere)?
+                .clone();
+        }
+        Ok(value)
+    }
+}
+
+/// Why a schema's `$ref`s could not be followed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Unfollowed {
+    /// A `$ref` leads to no schema.
+    Nowhere,
+    /// The `$ref` leads back to itself through others.
+    Circle(String),
+}
+
+/// A `$ref` of a result schema that points to no part of it.
+#[derive(Debug, PartialEq, Eq)]
+struct BadRef {
+    reference: String,
+    points: Points,
+}
+
+/// Where a [`BadRef`] points.
+#[derive(Debug, PartialEq, Eq)]
+enum Points {
+    /// Outside the schema's file: it does not start with `#`.
+    Outside,
+    /// Within the file, to no part of it.
+    Nowhere,
+}
+
+impl fmt::Display for BadRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reference = &self.reference;
+        match self.points {
+            Points::Outside => write!(
+                f,
+                "has the `$ref` `{reference}`, which points outside the schema's file"
+            ),
+            Points::Nowhere => write!(
+                f,
+                "has the `$ref` `{reference}`, which points to no part of the schema"
+            ),
+        }
+    }
+}
+
+/// Each `$ref` of `document` that points outside its file or to no part of
+/// it, each reference once, in the order found. A part is one of the
+/// document without its `$id`s and `$schema`s, as the contract has it.
+fn reference_problems(document: &Document) -> Vec<BadRef> {
+    let mut bad = Vec::new();
+    let mut held = document.value().clone();
+    each_schema(&mut held, &mut without_ids);
+    let mut walked = document.value().clone();
+    each_schema(&mut walked, &mut |schema| {
+        let Some(Value::String(reference)) = schema.get("$ref") else {
+            return;
+        };
+        let points = match reference.strip_prefix('#') {
+            None => Points::Outside,
+            Some(fragment) if part(&held, fragment).is_none() => Points::Nowhere,
+            Some(_) => return,
+        };
+        let found = BadRef {
+            reference: reference.clone(),
+            points,
+        };
+        if !bad.contains(&found) {
+            bad.push(found);
+        }
+    });
+    bad
+}
+
+/// The first problem of a result schema's form.
+#[derive(Debug)]
+enum FormProblem {
+    /// Neither its root nor each of its shapes is of an object.
+    NotOfAnObject,
+    /// Its `oneOf` holds an entry that is no object.
+    OneOfNotShapes,
+}
+
+impl fmt::Display for FormProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            FormProblem::NotOfAnObject => "is not a JSON Schema of an object",
+            FormProblem::OneOfNotShapes => "has a `oneOf` that is not a list of shapes",
+        })
+    }
+}
+
+/// A shape of a result schema as its form gives it.
+struct Given {
+    /// Its index in `oneOf`, `None` for the root.
+    index: Option<usize>,
+    /// The shape with its `$ref`s followed, or why they could not be.
+    shape: Result<Value, Unfollowed>,
+}
+
+/// The shapes of `document`, a result schema: its root, or each entry of its
+/// `oneOf`.
 ///
 /// # Errors
 ///
-/// Its problems: the first of those of its form, or else those of its
-/// shapes, each once.
-fn shapes(root: &Value, whole_refs: bool) -> Result<Vec<Shape>, Vec<String>> {
-    let not_of_an_object = || Err(vec!["is not a JSON Schema of an object".to_string()]);
-    let Some(top) = root.as_object() else {
-        return not_of_an_object();
-    };
-    let object_root = top.get("type") == Some(&json!("object"));
-    let mut problems = Vec::new();
-    let given: Vec<(Option<usize>, Option<Value>)> = match top.get("oneOf") {
-        None => {
-            if !object_root {
-                return not_of_an_object();
-            }
-            vec![(None, Some(root.clone()))]
+/// The first problem of its form.
+fn form(document: &Document) -> Result<Vec<Given>, FormProblem> {
+    let root = document.value();
+    let top = root.as_object().ok_or(FormProblem::NotOfAnObject)?;
+    let object_root = is_of_an_object(root);
+    let Some(one_of) = top.get("oneOf") else {
+        if !object_root {
+            return Err(FormProblem::NotOfAnObject);
         }
-        Some(one_of) => {
-            let entries = one_of.as_array().map(Vec::as_slice).unwrap_or_default();
-            let mut followed = Vec::new();
-            for (i, entry) in entries.iter().enumerate() {
-                match follow(root, entry) {
-                    Ok(shape) => followed.push((Some(i), Some(shape))),
-                    Err(fault) => {
-                        problems.extend(fault.problem(whole_refs));
-                        followed.push((Some(i), None));
-                    }
-                }
-            }
-            let all_objects = followed.iter().all(|(_, shape)| {
-                shape
-                    .as_ref()
-                    .is_none_or(|shape| shape.get("type") == Some(&json!("object")))
-            });
-            if !object_root && !all_objects {
-                return not_of_an_object();
-            }
-            if !entries.iter().all(Value::is_object) {
-                return Err(vec![
-                    "has a `oneOf` that is not a list of shapes".to_string(),
-                ]);
-            }
-            followed
-        }
+        return Ok(vec![Given {
+            index: None,
+            shape: Ok(root.clone()),
+        }]);
     };
+    let entries = one_of.as_array().map(Vec::as_slice).unwrap_or_default();
+    let given: Vec<Given> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| Given {
+            index: Some(i),
+            shape: document.follow(entry),
+        })
+        .collect();
+    let all_objects = given
+        .iter()
+        .all(|given| given.shape.as_ref().ok().is_none_or(is_of_an_object));
+    if !object_root && !all_objects {
+        return Err(FormProblem::NotOfAnObject);
+    }
+    if !entries.iter().all(Value::is_object) {
+        return Err(FormProblem::OneOfNotShapes);
+    }
+    Ok(given)
+}
+
+/// A problem of a result schema's shapes or their outcomes.
+#[derive(Debug, PartialEq, Eq)]
+enum ShapeProblem {
+    /// A shape does not require `outcome`.
+    NoRequiredOutcome,
+    /// A shape's `outcome` is neither a `const` nor an `enum` of strings.
+    OutcomeNotStrings,
+    /// The outcome given is in two shapes.
+    OutcomeInTwoShapes(String),
+    /// A `$ref` of a shape or an outcome leads back to itself.
+    Circle(String),
+    /// A `$ref` of a shape leads to no schema.
+    ShapeLeadsNowhere,
+}
+
+impl fmt::Display for ShapeProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ShapeProblem::NoRequiredOutcome => {
+                f.write_str("has a shape that does not require `outcome`")
+            }
+            ShapeProblem::OutcomeNotStrings => f.write_str(
+                "has a shape whose `outcome` is neither a `const` nor an `enum` of strings",
+            ),
+            ShapeProblem::OutcomeInTwoShapes(outcome) => {
+                write!(f, "has the outcome `{outcome}` in two shapes")
+            }
+            ShapeProblem::Circle(reference) => write!(
+                f,
+                "is not a JSON Schema: the `$ref` `{reference}` leads back to itself"
+            ),
+            ShapeProblem::ShapeLeadsNowhere => {
+                f.write_str("is not a JSON Schema: a `$ref` of a shape leads to no schema")
+            }
+        }
+    }
+}
+
+/// The problems of a result schema's shapes, each once, in the order found.
+#[derive(Default)]
+struct ShapeProblems(Vec<ShapeProblem>);
+
+impl ShapeProblems {
+    fn add(&mut self, problem: ShapeProblem) {
+        if !self.0.contains(&problem) {
+            self.0.push(problem);
+        }
+    }
+
+    /// `shapes`, where there is no problem.
+    ///
+    /// # Errors
+    ///
+    /// The problems, where there is one.
+    fn or(self, shapes: Vec<Shape>) -> Result<Vec<Shape>, Vec<ShapeProblem>> {
+        if self.0.is_empty() {
+            Ok(shapes)
+        } else {
+            Err(self.0)
+        }
+    }
+}
+
+/// `given`, the shapes of `document` as its form gives them, with their
+/// outcomes, where `whole_refs` says that each `$ref` of `document` points
+/// to a part of it.
+///
+/// # Errors
+///
+/// Its problems, at least one, each once, in the order found.
+fn shapes(
+    document: &Document,
+    given: Vec<Given>,
+    whole_refs: bool,
+) -> Result<Vec<Shape>, Vec<ShapeProblem>> {
+    let root = document.value();
+    let mut problems = ShapeProblems::default();
+    for Given { shape, .. } in &given {
+        match shape {
+            Err(Unfollowed::Circle(reference)) => {
+                problems.add(ShapeProblem::Circle(reference.clone()));
+            }
+            Err(Unfollowed::Nowhere) if whole_refs => {
+                problems.add(ShapeProblem::ShapeLeadsNowhere);
+            }
+            Err(Unfollowed::Nowhere) | Ok(_) => {}
+        }
+    }
     let root_required = requires_outcome(root);
+    let root_outcome = root.get("properties").and_then(|p| p.get("outcome"));
     let mut shapes = Vec::new();
-    for (index, shape) in given {
-        let Some(shape) = shape else {
+    for Given { index, shape } in given {
+        let Ok(shape) = shape else {
             continue;
         };
         if !root_required && !requires_outcome(&shape) {
-            problems.push("has a shape that does not require `outcome`".to_string());
+            problems.add(ShapeProblem::NoRequiredOutcome);
             continue;
         }
-        let outcome = match shape.get("properties").and_then(|p| p.get("outcome")) {
-            Some(outcome) => follow(root, outcome),
-            None => match root.get("properties").and_then(|p| p.get("outcome")) {
-                Some(outcome) => follow(root, outcome),
-                None => Err(Unfollowed::Nowhere),
-            },
+        let outcome = match shape
+            .get("properties")
+            .and_then(|p| p.get("outcome"))
+            .or(root_outcome)
+        {
+            Some(outcome) => document.follow(outcome),
+            None => Err(Unfollowed::Nowhere),
         };
         let outcomes = match outcome {
             Ok(outcome) => outcomes_of(&outcome),
-            Err(fault @ Unfollowed::Circle(_)) => {
-                problems.extend(fault.problem(whole_refs));
+            Err(Unfollowed::Circle(reference)) => {
+                problems.add(ShapeProblem::Circle(reference));
                 continue;
             }
             Err(Unfollowed::Nowhere) => None,
         };
         let Some(outcomes) = outcomes else {
-            problems.push(
-                "has a shape whose `outcome` is neither a `const` nor an `enum` of strings"
-                    .to_string(),
-            );
+            problems.add(ShapeProblem::OutcomeNotStrings);
             continue;
         };
         shapes.push(Shape {
@@ -243,20 +493,29 @@ fn shapes(root: &Value, whole_refs: bool) -> Result<Vec<Shape>, Vec<String>> {
     let mut seen = BTreeSet::new();
     for outcome in shapes.iter().flat_map(|shape| &shape.outcomes) {
         if !seen.insert(outcome) {
-            problems.push(format!("has the outcome `{outcome}` in two shapes"));
+            problems.add(ShapeProblem::OutcomeInTwoShapes(outcome.clone()));
         }
     }
-    let mut unique = Vec::new();
-    for problem in problems {
-        if !unique.contains(&problem) {
-            unique.push(problem);
-        }
-    }
-    if unique.is_empty() {
-        Ok(shapes)
-    } else {
-        Err(unique)
-    }
+    problems.or(shapes)
+}
+
+/// Whether `document`, whose shapes are `shapes`, gives the key `outputs`
+/// at its root or in a shape.
+fn gives_outputs(document: &Document, shapes: &[Shape]) -> bool {
+    has_outputs(document.value()) || shapes.iter().any(|shape| has_outputs(&shape.value))
+}
+
+/// Whether `shape` gives the key `outputs`.
+fn has_outputs(shape: &Value) -> bool {
+    shape
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| properties.contains_key("outputs"))
+}
+
+/// Whether `schema` gives `type: object`.
+fn is_of_an_object(schema: &Value) -> bool {
+    schema.get("type") == Some(&json!("object"))
 }
 
 fn requires_outcome(schema: &Value) -> bool {
@@ -280,45 +539,6 @@ fn outcomes_of(outcome: &Value) -> Option<Vec<String>> {
         }
     }
     (!outcomes.is_empty()).then_some(outcomes)
-}
-
-/// Why a schema's `$ref`s could not be followed.
-enum Unfollowed {
-    /// A `$ref` leads to no schema, which [`reference_problems`] tells.
-    Nowhere,
-    /// The `$ref` leads back to itself through others.
-    Circle(String),
-}
-
-impl Unfollowed {
-    /// Its problem, where [`reference_problems`] does not give it already:
-    /// where `whole_refs` says that it found no problem.
-    fn problem(&self, whole_refs: bool) -> Option<String> {
-        match self {
-            Unfollowed::Circle(reference) => Some(format!(
-                "is not a JSON Schema: the `$ref` `{reference}` leads back to itself"
-            )),
-            Unfollowed::Nowhere if whole_refs => {
-                Some("is not a JSON Schema: a `$ref` of a shape leads to no schema".to_string())
-            }
-            Unfollowed::Nowhere => None,
-        }
-    }
-}
-
-/// `value`, a schema in `root`, with its `$ref`s followed within `root`.
-fn follow(root: &Value, value: &Value) -> Result<Value, Unfollowed> {
-    let mut value = value.clone();
-    let mut seen = BTreeSet::new();
-    while let Some(reference) = value.get("$ref").and_then(Value::as_str) {
-        let reference = reference.to_string();
-        let fragment = reference.strip_prefix('#').ok_or(Unfollowed::Nowhere)?;
-        if !seen.insert(fragment.to_string()) {
-            return Err(Unfollowed::Circle(reference));
-        }
-        value = part(root, fragment).ok_or(Unfollowed::Nowhere)?.clone();
-    }
-    Ok(value)
 }
 
 /// The part of `document` that `fragment`, a URI's fragment, points to as
@@ -401,32 +621,6 @@ fn index(token: &str) -> Option<usize> {
         return None;
     }
     token.parse().ok()
-}
-
-/// The problem of each `$ref` of `root` that points outside its file or to
-/// no part of it, in the order found. A part is one of `root` without its
-/// `$id`s and `$schema`s, as the contract has it.
-fn reference_problems(root: &Value) -> Vec<String> {
-    let mut problems = Vec::new();
-    let mut held = root.clone();
-    each_schema(&mut held, &mut without_ids);
-    let mut walked = root.clone();
-    each_schema(&mut walked, &mut |schema| {
-        let Some(Value::String(reference)) = schema.get("$ref") else {
-            return;
-        };
-        let problem = match reference.strip_prefix('#') {
-            None => format!("has the `$ref` `{reference}`, which points outside the schema's file"),
-            Some(fragment) if part(&held, fragment).is_none() => {
-                format!("has the `$ref` `{reference}`, which points to no part of the schema")
-            }
-            Some(_) => return,
-        };
-        if !problems.contains(&problem) {
-            problems.push(problem);
-        }
-    });
-    problems
 }
 
 /// Calls `f` on each schema in `value`, `value` itself included, but for
