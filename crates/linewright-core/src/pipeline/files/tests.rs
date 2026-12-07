@@ -857,6 +857,71 @@ fn a_ref_that_leads_back_to_itself_is_a_problem() {
 }
 
 #[test_log::test]
+fn a_ref_that_leads_back_to_itself_is_the_schemas_only_problem() {
+    let looping = r##""definitions": {"a": {"$ref": "#/definitions/b"},
+        "b": {"$ref": "#/definitions/a"}}"##;
+    let with_a_shape_without_outcome = format!(
+        r##"{{"type": "object", "oneOf": [{{"$ref": "#/definitions/a"}},
+            {{"type": "object", "properties": {{"outcome": {{"const": "done"}}}}}}], {looping}}}"##
+    );
+    let with_a_root_of_no_object =
+        format!(r##"{{"type": "string", "oneOf": [{{"$ref": "#/definitions/a"}}], {looping}}}"##);
+    let under_a_property = format!(
+        r##"{{"type": "object", "properties": {{"outcome": {{"const": "done"}},
+            "size": {{"$ref": "#/definitions/a"}}}}, "required": ["outcome"], {looping}}}"##
+    );
+
+    for schema in [
+        with_a_shape_without_outcome,
+        with_a_root_of_no_object,
+        under_a_property,
+    ] {
+        assert_eq!(
+            schema_problems(&schema, "      done: {}\n"),
+            ["r.json: is not a JSON Schema: the `$ref` `#/definitions/a` leads back to itself"],
+            "{schema}"
+        );
+    }
+}
+
+#[test_log::test]
+fn a_ref_loop_is_named_by_its_least_ref_wherever_it_is_entered() {
+    let schema = r##"{"type": "object", "oneOf": [{"$ref": "#/definitions/c"}],
+        "definitions": {"a": {"$ref": "#/definitions/c"}, "b": {"$ref": "#/definitions/a"},
+            "c": {"$ref": "#/definitions/b"}}}"##;
+
+    assert_eq!(
+        schema_problems(schema, "      done: {}\n"),
+        ["r.json: is not a JSON Schema: the `$ref` `#/definitions/a` leads back to itself"]
+    );
+}
+
+#[test_log::test]
+fn a_ref_that_only_a_chain_reaches_and_that_leads_nowhere_is_the_schemas_only_problem() {
+    let schema = r##"{"type": "string", "properties": {"a": {"$ref": "#/definitions/a/default"}},
+        "definitions": {"a": {"default": {"$ref": "#/nope"}}}}"##;
+
+    assert_eq!(
+        schema_problems(schema, "      done: {}\n"),
+        ["r.json: is not a JSON Schema: a `$ref` leads to no schema"]
+    );
+}
+
+#[test_log::test]
+fn a_ref_that_only_a_chain_reaches_and_that_leads_back_to_itself_is_the_schemas_only_problem() {
+    let schema = r##"{"type": "string", "properties": {"a": {"$ref": "#/definitions/a/default"}},
+        "definitions": {"a": {"default": {"properties": {"b": {"$ref": "#/definitions/a/default/properties/b"}}}}}}"##;
+
+    assert_eq!(
+        schema_problems(schema, "      done: {}\n"),
+        [
+            "r.json: is not a JSON Schema: the `$ref` `#/definitions/a/default/properties/b` \
+             leads back to itself"
+        ]
+    );
+}
+
+#[test_log::test]
 fn a_ref_into_a_shape_still_leads_there_in_the_contract() {
     let schema = r##"{"oneOf": [
         {"type": "object", "properties": {"outcome": {"const": "done"},
