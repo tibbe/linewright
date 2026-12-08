@@ -41,7 +41,7 @@ use crate::runs::{
 use crate::secrets::Secrets;
 use crate::session::Sessions;
 use crate::session::Workspace;
-use crate::session_env::SessionEnv;
+use crate::session_env::OperatorEnv;
 use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
@@ -68,7 +68,7 @@ pub struct FactoryConfig {
     /// The label that an item needs for an event to start a run on it.
     pub require_label: Option<String>,
     /// The operator's `session-env` and `session-pass-env`.
-    pub operator_env: SessionEnv,
+    pub operator_env: OperatorEnv,
     /// Linewright's environment, of which a run's sessions are given what
     /// their settings let through.
     pub linewright_env: LinewrightEnv,

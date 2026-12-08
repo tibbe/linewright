@@ -213,18 +213,30 @@ impl std::fmt::Debug for SetEnv {
     }
 }
 
-/// What sessions are given beyond what Linewright sets itself: the whole
-/// pipeline's, or what a stage's mapping adds to it. A record keeps it as
-/// JSON: the names passed, in the order given, and the values set, by name.
+/// The operator's `session-pass-env` and `session-env`: the variables of
+/// Linewright's environment that a session *may* be given, and the values
+/// every session is set to. What a session is given is a [`SessionEnv`]:
+/// [`OperatorEnv::for_repository`] makes a worker's, and
+/// [`OperatorEnv::for_scorer`] a scorer's. A record of a run keeps it as
+/// JSON: the names, in the order given, and the values set, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "KeptEnv", try_from = "KeptEnv")]
+pub struct OperatorEnv {
+    pass: PassEnv,
+    set: SetEnv,
+}
+
+/// What a session is given beyond what Linewright sets itself: the
+/// variables of Linewright's environment it is given, and the values set
+/// in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionEnv {
     pass: PassEnv,
     set: SetEnv,
 }
 
-/// A [`SessionEnv`] as a record keeps it: the names passed, in the order
-/// given, and the values set, by name.
+/// An [`OperatorEnv`] as a record keeps it: the names, in the order given,
+/// and the values set, by name.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeptEnv {
@@ -232,8 +244,8 @@ struct KeptEnv {
     set: BTreeMap<String, String>,
 }
 
-impl From<SessionEnv> for KeptEnv {
-    fn from(env: SessionEnv) -> KeptEnv {
+impl From<OperatorEnv> for KeptEnv {
+    fn from(env: OperatorEnv) -> KeptEnv {
         KeptEnv {
             pass: env.pass.names().map(str::to_owned).collect(),
             set: env.set.values,
@@ -243,11 +255,11 @@ impl From<SessionEnv> for KeptEnv {
 
 /// Refuses what [`PassEnv::new`] and [`held`] refuse: a record that this
 /// release reads otherwise than the one that kept it.
-impl TryFrom<KeptEnv> for SessionEnv {
+impl TryFrom<KeptEnv> for OperatorEnv {
     type Error = String;
 
-    fn try_from(kept: KeptEnv) -> Result<SessionEnv, String> {
-        Ok(SessionEnv {
+    fn try_from(kept: KeptEnv) -> Result<OperatorEnv, String> {
+        Ok(OperatorEnv {
             pass: PassEnv::new(kept.pass)?,
             set: SetEnv {
                 values: held(kept.set)?,
@@ -257,7 +269,7 @@ impl TryFrom<KeptEnv> for SessionEnv {
 }
 
 /// The variables of Linewright's environment that sessions are given. Only
-/// `SessionEnv::split` makes one that holds any.
+/// [`SessionEnv::split`] and [`OperatorEnv::split`] make one that holds any.
 #[derive(Clone, Debug, Default)]
 pub struct Given(Vec<(OsString, OsString)>);
 
@@ -437,20 +449,20 @@ impl SetEnv {
     }
 }
 
-impl SessionEnv {
-    pub fn new(pass: PassEnv, set: SetEnv) -> SessionEnv {
-        SessionEnv { pass, set }
+impl OperatorEnv {
+    pub fn new(pass: PassEnv, set: SetEnv) -> OperatorEnv {
+        OperatorEnv { pass, set }
     }
 
-    /// What a session of the repository's is given, where these are the
-    /// operator's: the variables that the repository's `pass` names, and
-    /// the values that the operator's and the repository's `set` set.
+    /// What a session of the repository's is given: the variables that the
+    /// repository's `pass` names, and the values that the operator's and
+    /// the repository's `set` set.
     ///
     /// # Errors
     ///
     /// The first wrong value of the repository's, as
-    /// [`SessionEnv::wrong_values`] gives them.
-    pub fn with_repository(
+    /// [`OperatorEnv::wrong_values`] gives them.
+    pub fn for_repository(
         &self,
         set: Option<&BTreeMap<String, String>>,
         pass: Option<&PassEnv>,
@@ -468,10 +480,9 @@ impl SessionEnv {
     }
 
     /// The wrong values of the repository's `session-env`, `set`, and
-    /// `session-pass-env`, `pass`, where these are the operator's: each
-    /// name that `pass` gives that the operator's `session-pass-env` does
-    /// not cover, then each name that `set` sets that the operator's
-    /// `session-env` sets.
+    /// `session-pass-env`, `pass`: each name that `pass` gives that the
+    /// operator's `session-pass-env` does not cover, then each name that
+    /// `set` sets that the operator's `session-env` sets.
     pub fn wrong_values(
         &self,
         set: Option<&BTreeMap<String, String>>,
@@ -501,22 +512,40 @@ impl SessionEnv {
             .collect()
     }
 
+    /// What a scorer's session is given, where the operator's `scorer`
+    /// mapping gives `set` and `pass`: the variables that the operator's
+    /// `session-pass-env` or `pass` names, and the values of the
+    /// operator's `session-env` and of `set`, `set`'s where both set a
+    /// name.
+    pub fn for_scorer(&self, set: Option<&SetEnv>, pass: Option<&PassEnv>) -> SessionEnv {
+        SessionEnv {
+            pass: self.pass.and(&pass.cloned().unwrap_or_default()),
+            set: set.cloned().unwrap_or_default().over(&self.set),
+        }
+    }
+
     /// The names `session-env` sets, sorted.
     pub fn set_names(&self) -> Vec<String> {
         self.set.names()
     }
 
-    /// This and what a stage's mapping adds to it, the stage's value winning
-    /// for a name both set.
-    #[must_use]
-    pub fn and(&self, stage: &SessionEnv) -> SessionEnv {
-        SessionEnv {
-            pass: self.pass.and(&stage.pass),
-            set: stage.set.over(&self.set),
-        }
+    /// `environment` split by what a session given the whole pipeline's
+    /// variables is given, as [`SessionEnv::split`] splits it.
+    pub fn split(
+        &self,
+        environment: impl IntoIterator<Item = (OsString, OsString)>,
+        set_by_linewright: &[&str],
+    ) -> Split {
+        split(&self.pass, &self.set, environment, set_by_linewright)
+    }
+}
+
+impl SessionEnv {
+    pub fn new(pass: PassEnv, set: SetEnv) -> SessionEnv {
+        SessionEnv { pass, set }
     }
 
-    /// `environment` split by what sessions are given, the values set
+    /// `environment` split by what the session is given, the values set
     /// replacing variables of the same name passed. `set_by_linewright`
     /// names the variables Linewright sets for sessions itself, which are
     /// not withheld whatever their values here.
@@ -525,16 +554,29 @@ impl SessionEnv {
         environment: impl IntoIterator<Item = (OsString, OsString)>,
         set_by_linewright: &[&str],
     ) -> Split {
-        let mut split = Split::default();
-        for (name, value) in environment {
-            match name.to_str() {
-                Some(text) if self.pass.passes(text) => split.given.0.push((name, value)),
-                Some(text) if set_by_linewright.contains(&text) => {}
-                _ => split.withheld.push(name.to_string_lossy().into_owned()),
-            }
-        }
-        split.withheld.sort();
-        split.given.set(&self.set);
-        split
+        split(&self.pass, &self.set, environment, set_by_linewright)
     }
+}
+
+/// `environment` split by what a session is given: the variables `pass`
+/// passes, then `set`'s values, each replacing a variable of the same
+/// name. `set_by_linewright` names the variables Linewright sets for
+/// sessions itself, which are not withheld.
+fn split(
+    pass: &PassEnv,
+    set: &SetEnv,
+    environment: impl IntoIterator<Item = (OsString, OsString)>,
+    set_by_linewright: &[&str],
+) -> Split {
+    let mut split = Split::default();
+    for (name, value) in environment {
+        match name.to_str() {
+            Some(text) if pass.passes(text) => split.given.0.push((name, value)),
+            Some(text) if set_by_linewright.contains(&text) => {}
+            _ => split.withheld.push(name.to_string_lossy().into_owned()),
+        }
+    }
+    split.withheld.sort();
+    split.given.set(set);
+    split
 }

@@ -224,7 +224,7 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     .execute(&mut *tx)
     .await
     .unwrap_or_else(|e| panic!("keeping a run's record: {e}"));
-    let no_settings = serde_json::to_string(&crate::session_env::SessionEnv::default())
+    let no_settings = serde_json::to_string(&crate::session_env::OperatorEnv::default())
         .unwrap_or_else(|e| panic!("writing the operator's settings: {e}"));
     let no_settings_hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
         no_settings.as_bytes(),

@@ -15,7 +15,7 @@ use super::walk::{Draft, KindDraft, NextDraft, StageDraft};
 use super::{FilePath, Outcome, PIPELINE_FILE, Pipeline, Problem, StageName, walk_file};
 use crate::outputs::Can;
 use crate::prompts::listed;
-use crate::session_env::SessionEnv;
+use crate::session_env::OperatorEnv;
 use crate::store::schemas;
 use crate::work_settings::RepoSettings;
 
@@ -149,7 +149,7 @@ impl fmt::Debug for Contract {
 ///
 /// Every problem of the files, each once: those of the pipeline file first,
 /// then those of each other file in the order of their paths.
-pub fn check(read: &FilesRead, operator: Option<&SessionEnv>) -> Result<Files, Vec<Problem>> {
+pub fn check(read: &FilesRead, operator: Option<&OperatorEnv>) -> Result<Files, Vec<Problem>> {
     let mut found: Vec<Problem> = Vec::new();
     let pipeline_text = read.get(PIPELINE_FILE).map(String::from_utf8_lossy);
     let (draft, pipeline_problems) = walk_file(pipeline_text.as_deref());

@@ -319,7 +319,7 @@ impl Starting {
             max_runs: config.max_runs,
             done_window: config.done_window,
             require_label: config.require_label.clone(),
-            operator_env: config.session_env.clone(),
+            operator_env: config.operator_env.clone(),
             linewright_env: self.linewright_env,
             max_trials: config.max_trials,
             result_retries: config.result_retries,
@@ -378,7 +378,7 @@ impl SessionCredentials {
 /// not, their `gh` reaching GitHub through a gate when `gh_through_gate`.
 fn split_environments(config: &Config, harness: &Variables, gh_through_gate: bool) -> Split {
     config.work.environments(
-        &config.session_env,
+        &config.operator_env,
         std::env::vars_os(),
         &variables_set_for_sessions(harness, gh_through_gate),
     )

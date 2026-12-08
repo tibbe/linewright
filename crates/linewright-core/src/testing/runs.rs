@@ -63,7 +63,7 @@ pub async fn begun(runs: &Runs, item: Option<u64>, start: &str) -> RunId {
         pull: None,
         branch: item.map(|item| format!("linewright/{item}")),
         files,
-        operator_env: crate::session_env::SessionEnv::default(),
+        operator_env: crate::session_env::OperatorEnv::default(),
         at: at(start),
     })
     .await
@@ -95,14 +95,14 @@ pub fn session(n: usize, worker: &str, ran: Ran) -> SessionEntry {
 
 /// The operator's settings that pass the variables `pass` names and set
 /// `MODE` to `mode`.
-pub fn operator_env(pass: &[&str], mode: &str) -> crate::session_env::SessionEnv {
-    use crate::session_env::{PassEnv, SessionEnv, SetEnv};
+pub fn operator_env(pass: &[&str], mode: &str) -> crate::session_env::OperatorEnv {
+    use crate::session_env::{OperatorEnv, PassEnv, SetEnv};
     let harness = crate::harness::Variables {
         credentials: &[],
         headers: &[],
         settings: &[],
     };
-    SessionEnv::new(
+    OperatorEnv::new(
         PassEnv::new(pass.iter().map(ToString::to_string))
             .unwrap_or_else(|e| panic!("the operator's `session-pass-env`: {e}")),
         SetEnv::new([("MODE".to_owned(), mode.to_owned())], &harness)
