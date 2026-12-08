@@ -206,9 +206,7 @@ impl SessionScreen {
             duration_seconds: session.lasted_so_far().map(|lasted| lasted.seconds(now)),
             ran,
             usage_limit: match working {
-                Some(Working::Waiting { until, .. }) => {
-                    Some(UsageLimitWaitScreen { resets_at: until })
-                }
+                Some(Working::Waiting { until }) => Some(UsageLimitWaitScreen { resets_at: until }),
                 Some(Working::Working(_)) | None => None,
             },
             working_seconds: match working {
