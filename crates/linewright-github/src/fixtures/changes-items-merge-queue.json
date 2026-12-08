@@ -160,7 +160,8 @@
               "actor": {
                 "__typename": "Bot",
                 "login": "github-merge-queue"
-              }
+              },
+              "reason": "merged"
             },
             {
               "__typename": "ClosedEvent",

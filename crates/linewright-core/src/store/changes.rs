@@ -219,7 +219,8 @@ pub enum Happened {
         by: Option<Login>,
         at: Timestamp,
     },
-    /// A pull request removed from the merge queue.
+    /// A pull request leaving the merge queue unmerged: its removal by the
+    /// merge is no departure.
     Dequeued {
         by: Option<Login>,
         at: Timestamp,

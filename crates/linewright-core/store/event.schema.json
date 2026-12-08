@@ -363,7 +363,7 @@
       "additionalProperties": false
     },
     "pull_request_dequeued": {
-      "description": "A pull request was removed from the merge queue.",
+      "description": "A pull request left the merge queue unmerged.",
       "type": "object",
       "properties": {
         "event": {
