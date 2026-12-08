@@ -422,7 +422,9 @@ impl Tool for RunBenchmark {
                 benchmark,
                 trials: launched.trials,
             }),
-            Err(e @ LaunchRefusal::NoSuchBenchmark(_)) => Err(e.to_string()),
+            Err(e @ (LaunchRefusal::NotPolled | LaunchRefusal::NoSuchBenchmark(_))) => {
+                Err(e.to_string())
+            }
             Err(LaunchRefusal::NoTasks(name)) => Err(no_tasks(&name)),
             Err(LaunchRefusal::DuplicateConfiguration(name)) => Err(another_named(&name)),
             Err(LaunchRefusal::Configuration { errors, .. }) => Err(errors.join(" ")),

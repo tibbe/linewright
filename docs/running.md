@@ -229,8 +229,10 @@ while a run of the pipeline waits for a place under `max-runs`.
 `lw benchmark-run cancel ID` cancels a benchmark run, and
 `lw benchmark show BENCHMARK` lists a benchmark's benchmark runs.
 
-The launch copies each task and configuration to `benchmark-runs/ID/` in the
-work directory. It refuses a benchmark with no tasks, a configuration with an
+The launch copies each task and configuration, and Linewright's files on the
+default branch as they are then, to `benchmark-runs/ID/` in the work directory:
+every trial runs on those files. It refuses a launch before Linewright's first
+poll since `serve` started, a benchmark with no tasks, a configuration with an
 error, or two configurations with one name, and then writes nothing. Each
 trial's output is in `benchmark-runs/ID/CONFIG/TASK/REP`, by the IDs of
 the configuration and the task, with its score in

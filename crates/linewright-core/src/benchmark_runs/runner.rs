@@ -466,8 +466,9 @@ impl StepContext {
     }
 
     /// The repository's files of the benchmark run `id`: those it kept, or,
-    /// where it kept none, as launched before `serve` first read them, those
-    /// on the default branch now, which it keeps from then on.
+    /// where it kept none, those on the default branch now, which it keeps
+    /// from then on. Only a benchmark run that an earlier release launched
+    /// before `serve`'s first poll kept none.
     async fn pipeline(&self, id: BenchmarkRunId) -> Result<FilesRead> {
         let reading = "reading the benchmark run's copy of the repository's files";
         if let Some(kept) = self.benchmark_runs.pipeline(id).context(reading)? {

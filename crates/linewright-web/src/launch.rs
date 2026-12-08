@@ -938,6 +938,7 @@ fn launch_refused(
     let whole = |status, why: String| (status, Refusal::Whole(why));
     match refusal {
         LaunchRefusal::NoSuchBenchmark(_) => whole(StatusCode::NOT_FOUND, refusal.to_string()),
+        LaunchRefusal::NotPolled => whole(StatusCode::UNPROCESSABLE_ENTITY, refusal.to_string()),
         LaunchRefusal::NoTasks(name) => whole(StatusCode::UNPROCESSABLE_ENTITY, no_tasks(name)),
         LaunchRefusal::DuplicateConfiguration(name) => {
             let why = another_named(name);

@@ -83,7 +83,7 @@ pub async fn launch(
         .launch(
             "1".parse().unwrap(),
             configurations,
-            Some(&FilesRead::new([])),
+            &FilesRead::new([]),
             NonZeroU32::new(repetitions).unwrap(),
             at("2026-11-17T12:00:00Z"),
         )

@@ -65,7 +65,7 @@ fn names_in(dir: &Path) -> Vec<String> {
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_keeps_a_copy_of_each_task_and_configuration() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     let configurations = tempfile::tempdir().unwrap();
     let short = short(&configurations.path().join("a=b"));
@@ -98,6 +98,10 @@ async fn lw_benchmark_run_launch_keeps_a_copy_of_each_task_and_configuration() {
         std::fs::read_to_string(kept.join("tasks/2/commits.git/HEAD")).unwrap(),
         "ref\n"
     );
+    assert_eq!(
+        std::fs::read_to_string(kept.join("pipeline/prompts/triage.md")).unwrap(),
+        "Triage it.\n\n{{item}}\n"
+    );
     assert_eq!(names_in(&kept.join("configurations")), ["1", "2"]);
     assert_eq!(
         names_in(&kept.join("configurations/1")),
@@ -118,7 +122,7 @@ async fn lw_benchmark_run_launch_keeps_a_copy_of_each_task_and_configuration() {
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_takes_an_id_past_a_directory_a_stopped_launch_left() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     std::fs::create_dir_all(repo.join("benchmark-runs/1/.kept")).unwrap();
 
@@ -138,7 +142,7 @@ async fn lw_benchmark_run_launch_takes_an_id_past_a_directory_a_stopped_launch_l
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_with_no_configuration_runs_as_is_once() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     board(work_dir.path()).await;
 
     let output = serve.lw(&["benchmark-run", "launch", "1", "--json"]).await;
@@ -153,7 +157,7 @@ async fn lw_benchmark_run_launch_with_no_configuration_runs_as_is_once() {
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_refuses_writing_nothing() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     keep_benchmark(&repo, "empty", "design").await;
     let configurations = tempfile::tempdir().unwrap();
@@ -229,9 +233,25 @@ async fn lw_benchmark_run_launch_refuses_writing_nothing() {
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_benchmark_run_launch_of_a_wrong_configuration_or_repetitions_is_a_command_line_error() {
+async fn lw_benchmark_run_launch_before_the_first_poll_is_refused_writing_nothing() {
     let work_dir = tempfile::tempdir().unwrap();
     let serve = FakeServe::over(work_dir.path()).await;
+    let repo = board(work_dir.path()).await;
+
+    let output = serve.lw(&["benchmark-run", "launch", "1"]).await;
+
+    assert_eq!(output.code, Some(1), "{}", output.stderr);
+    assert_eq!(
+        output.stderr,
+        "lw: Linewright can't launch a benchmark run before its first poll.\n"
+    );
+    assert!(!repo.join("benchmark-runs").exists());
+}
+
+#[test_log::test(tokio::test)]
+async fn lw_benchmark_run_launch_of_a_wrong_configuration_or_repetitions_is_a_command_line_error() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let serve = FakeServe::polled(work_dir.path()).await;
     board(work_dir.path()).await;
 
     let no_dir = serve
@@ -252,7 +272,7 @@ async fn lw_benchmark_run_launch_of_a_wrong_configuration_or_repetitions_is_a_co
 #[test_log::test(tokio::test)]
 async fn a_benchmark_run_keeps_its_tasks_as_they_were_at_its_launch_but_their_names() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     let launched = serve.lw(&["benchmark-run", "launch", "1"]).await;
     assert_eq!(launched.code, Some(0), "{}", launched.stderr);
@@ -288,7 +308,7 @@ async fn a_benchmark_run_keeps_its_tasks_as_they_were_at_its_launch_but_their_na
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_show_without_serve_shows_an_open_run_waiting_for_serve() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     let configurations = tempfile::tempdir().unwrap();
     let short = short(configurations.path());
@@ -324,7 +344,7 @@ async fn lw_benchmark_run_show_without_serve_shows_an_open_run_waiting_for_serve
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_show_shows_its_state_its_results_and_each_trial() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     let configurations = tempfile::tempdir().unwrap();
     let short = short(configurations.path());
@@ -461,7 +481,7 @@ async fn lw_benchmark_run_show_shows_its_state_its_results_and_each_trial() {
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_show_of_a_benchmark_run_that_does_not_exist_exits_4() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     board(work_dir.path()).await;
 
     let missing = serve.lw(&["benchmark-run", "show", "3"]).await;
@@ -481,7 +501,7 @@ async fn lw_benchmark_run_show_of_a_benchmark_run_that_does_not_exist_exits_4() 
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_cancel_cancels_an_open_benchmark_run_once() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     board(work_dir.path()).await;
     let launched = serve.lw(&["benchmark-run", "launch", "1"]).await;
     assert_eq!(launched.code, Some(0), "{}", launched.stderr);
@@ -514,7 +534,7 @@ async fn lw_benchmark_run_cancel_cancels_an_open_benchmark_run_once() {
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_lists_its_benchmark_runs_latest_first() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     for _ in 0..2 {
         let launched = serve.lw(&["benchmark-run", "launch", "1"]).await;
@@ -567,7 +587,7 @@ async fn lw_benchmark_lists_its_benchmark_runs_latest_first() {
 #[test_log::test(tokio::test)]
 async fn a_criteria_edit_reaches_the_benchmark_runs_launched_after_it_and_not_before() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     let before = serve.lw(&["benchmark-run", "launch", "1"]).await;
     assert_eq!(before.code, Some(0), "{}", before.stderr);
@@ -609,7 +629,7 @@ async fn a_criteria_edit_reaches_the_benchmark_runs_launched_after_it_and_not_be
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_rename_configuration_changes_its_name_after_the_launch() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     keep_short_and_long(&repo).await;
 
@@ -666,7 +686,7 @@ async fn lw_benchmark_run_rename_configuration_changes_its_name_after_the_launch
 async fn lw_benchmark_run_rename_configuration_refuses_as_is_a_taken_name_and_one_that_does_not_exist()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     keep_short_and_long(&repo).await;
 
@@ -730,7 +750,7 @@ async fn lw_benchmark_run_rename_configuration_refuses_as_is_a_taken_name_and_on
 #[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_gives_serve_a_relative_configurations_directory_whole() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     let repo = board(work_dir.path()).await;
     let cwd = tempfile::tempdir().unwrap();
     short(cwd.path());
@@ -801,7 +821,7 @@ async fn each_command_that_changes_a_benchmark_or_a_benchmark_run_exits_3_withou
 #[test_log::test(tokio::test)]
 async fn serve_logs_each_change_a_command_asks_for_as_the_operators_done_or_refused() {
     let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
+    let serve = FakeServe::polled(work_dir.path()).await;
     board(work_dir.path()).await;
     let files = tempfile::tempdir().unwrap();
     let criteria = hides_them(files.path());
