@@ -524,10 +524,12 @@ impl Factory {
     /// changed in the store since the last read, and starts the runs that its
     /// events start.
     async fn poll(&mut self, now: Timestamp) -> Result<()> {
-        timed(Step::ReadingFiles, self.read_files(now)).await?;
-        timed(Step::ReadingChanges, self.read_changes()).await?;
-        timed(Step::Dispatching, self.dispatch(WaitReads::All)).await?;
-        timed(Step::ReadingBoardItems, self.read_board_items()).await?;
+        let clock = self.clock.clone();
+        let clock = clock.as_ref();
+        timed(clock, Step::ReadingFiles, self.read_files(now)).await?;
+        timed(clock, Step::ReadingChanges, self.read_changes()).await?;
+        timed(clock, Step::Dispatching, self.dispatch(WaitReads::All)).await?;
+        timed(clock, Step::ReadingBoardItems, self.read_board_items()).await?;
         Ok(())
     }
 
@@ -645,7 +647,9 @@ impl Factory {
         );
         self.observed_record.keep(&self.observed, &observed).await?;
         self.observed = observed;
+        let clock = self.clock.clone();
         timed(
+            clock.as_ref(),
             Step::ReadingEventItems,
             self.read_linked(&events, &items_read),
         )
@@ -826,11 +830,13 @@ impl Factory {
             return self.cycle().await;
         };
         self.environment.take_ended().await;
-        timed(Step::ReadingFiles, self.read_files(kept.taken_at)).await?;
+        let clock = self.clock.clone();
+        let clock = clock.as_ref();
+        timed(clock, Step::ReadingFiles, self.read_files(kept.taken_at)).await?;
         let reads = WaitReads::of(&subjects);
-        timed(Step::ReadingDelivered, self.read_delivered(subjects)).await?;
-        timed(Step::Dispatching, self.dispatch(reads)).await?;
-        timed(Step::ReadingBoardItems, self.read_board_items()).await?;
+        timed(clock, Step::ReadingDelivered, self.read_delivered(subjects)).await?;
+        timed(clock, Step::Dispatching, self.dispatch(reads)).await?;
+        timed(clock, Step::ReadingBoardItems, self.read_board_items()).await?;
         Ok(())
     }
 
@@ -857,7 +863,7 @@ impl Factory {
         let mut failed = None;
         let mut rebuilds_asked = publish.environment.asked.lock().await;
         let mut failed_runs_asked = publish.failed_runs.asked.lock().await;
-        let mut cadence = Cadence::new(poll_interval);
+        let mut cadence = Cadence::new(clock.clone(), poll_interval);
         while !stopping.is_cancelled() {
             pending.take();
             let started = clock.now();
