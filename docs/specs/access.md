@@ -247,7 +247,10 @@ Protocol. This topic gives what the protocol leaves to Linewright.
   ([Actions](#actions)).
 - **A wrong argument.** A call with an argument that the tool's input
   schema does not allow returns a tool error with "The argument NAME is not
-  valid."
+  valid." A required argument that the call leaves out is a wrong argument
+  too. Where more than one argument is wrong, the tool error names each wrong
+  argument, in alphabetical order: "The arguments A and B are not valid." ", "
+  joins the names, and " and " comes before the last name.
 - **A refused call.** A call that Linewright refuses for any other reason
   returns a tool error with the message that the UI shows for the refusal.
 - **Too many calls.** The clients of a person can call tools 120 times in a
