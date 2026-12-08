@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::attachments::{BadReference, Refusal};
 use crate::domain;
+use crate::outputs::ItemRef;
 use crate::results::{Mismatch, ParseError};
 use crate::store::json::{self, EventJson, ItemJson};
 use crate::store::operations::Reason;
@@ -33,6 +34,8 @@ pub const FILES: &[(&str, &str)] = &[
     ("parts/pushed-secret-found.md", PUSHED_SECRET_FOUND),
     ("parts/pushed-secret.md", PUSHED_SECRET),
     ("parts/result.md", RESULT),
+    ("parts/status-closes.md", STATUS_CLOSES),
+    ("parts/status-reopens.md", STATUS_REOPENS),
     ("parts/too-many-accounts.md", TOO_MANY_ACCOUNTS),
     ("parts/too-many-outputs.md", TOO_MANY_OUTPUTS),
     ("parts/trial-output.md", TRIAL_OUTPUT),
@@ -41,6 +44,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("parts/unknown-outcome.md", UNKNOWN_OUTCOME),
     ("parts/unknown-review-comment.md", UNKNOWN_REVIEW_COMMENT),
     ("parts/unknown-thread.md", UNKNOWN_THREAD),
+    ("parts/unknown-thread-any.md", UNKNOWN_THREAD_ANY),
     ("parts/unknown-type.md", UNKNOWN_TYPE),
     ("scorer.md", SCORER),
     ("scorer.schema.json", SCORER_SCHEMA),
@@ -67,12 +71,15 @@ const PUSHED_OVER: &str = include_str!("../prompts/parts/pushed-over.md");
 const PUSHED_SECRET: &str = include_str!("../prompts/parts/pushed-secret.md");
 const PUSHED_SECRET_FOUND: &str = include_str!("../prompts/parts/pushed-secret-found.md");
 const RESULT: &str = include_str!("../prompts/parts/result.md");
+const STATUS_CLOSES: &str = include_str!("../prompts/parts/status-closes.md");
+const STATUS_REOPENS: &str = include_str!("../prompts/parts/status-reopens.md");
 const TOO_MANY_ACCOUNTS: &str = include_str!("../prompts/parts/too-many-accounts.md");
 const TOO_MANY_OUTPUTS: &str = include_str!("../prompts/parts/too-many-outputs.md");
 const UNKNOWN_DEPENDENCY: &str = include_str!("../prompts/parts/unknown-dependency.md");
 const UNKNOWN_ID: &str = include_str!("../prompts/parts/unknown-id.md");
 const UNKNOWN_REVIEW_COMMENT: &str = include_str!("../prompts/parts/unknown-review-comment.md");
 const UNKNOWN_THREAD: &str = include_str!("../prompts/parts/unknown-thread.md");
+const UNKNOWN_THREAD_ANY: &str = include_str!("../prompts/parts/unknown-thread-any.md");
 const UNKNOWN_TYPE: &str = include_str!("../prompts/parts/unknown-type.md");
 const SCORER: &str = include_str!("../prompts/scorer.md");
 
@@ -269,6 +276,18 @@ pub fn reason(reason: &Reason) -> String {
         Reason::NoTypes { issue_type } => part(NO_TYPES, &[("type", issue_type)]),
         Reason::UnknownReviewComment { id } => part(UNKNOWN_REVIEW_COMMENT, &[("id", id)]),
         Reason::UnknownThread { thread } => part(UNKNOWN_THREAD, &[("thread", thread)]),
+        Reason::UnknownThreadAny { thread } => part(UNKNOWN_THREAD_ANY, &[("thread", thread)]),
+        Reason::StatusCloses { status, issue } => {
+            let number = match issue {
+                ItemRef::Number(number) => number.0.to_string(),
+                ItemRef::Temporary(id) => id.to_string(),
+            };
+            part(STATUS_CLOSES, &[("status", status), ("number", &number)])
+        }
+        Reason::StatusReopens { status, number } => part(
+            STATUS_REOPENS,
+            &[("status", status), ("number", &number.0.to_string())],
+        ),
         Reason::HeldCredential(held) => part(
             HELD_CREDENTIAL,
             &[

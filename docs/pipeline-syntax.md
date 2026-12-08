@@ -692,6 +692,12 @@ Writes to an issue.
 | `status` | yes | string | The new status, by its name. |
 | `duplicate_of` | no | whole number | The issue that this one duplicates. |
 
+A status that would close an open issue without `allow-close`, or open a
+closed one without `allow-reopen`, sends the result back to the session, before
+any output is made. An issue that an earlier output of the result files counts
+as open. Where the issue is closed or opened after that check, the output is
+skipped, and the run's record says why.
+
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`, `allowed`, `allow-close`,
 `allow-reopen`. `max` is 5 unless set.
@@ -892,6 +898,11 @@ Writes to a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `thread_id` | yes | string | The thread's ID, as the session was given it. |
+
+The thread is resolved on its own pull request. With `target` `triggering` or a
+number, it must be a thread of that pull request; with `"*"`, of any pull
+request of the repository. A `thread_id` that is no such thread sends the
+result back to the session.
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`. `max` is 10 unless set.

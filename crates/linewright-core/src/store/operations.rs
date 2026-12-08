@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::attachments::{self, Refusal};
 use crate::domain::{Item, Login, MergeMethod, MergeMethods, Number, Timestamp, UpdateMethod};
 use crate::git::CommitId;
-use crate::outputs::{IssueField, TemporaryId};
+use crate::outputs::{IssueField, ItemRef, TemporaryId};
 use crate::secrets::{Held, Secrets};
 use crate::store::json::IssueState;
 use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, MilestoneChange, NewReview};
@@ -432,6 +432,24 @@ pub enum Reason {
     /// A `thread_id` that is no review thread of the pull request.
     UnknownThread {
         thread: String,
+    },
+    /// A `thread_id` that is no review thread of a pull request of the
+    /// repository, where the output's `target` is `"*"`.
+    UnknownThreadAny {
+        thread: String,
+    },
+    /// A `set_issue_status` that would close the open issue `issue`, by
+    /// its number or by the `temporary_id` that files it, without
+    /// `allow-close`.
+    StatusCloses {
+        status: String,
+        issue: ItemRef,
+    },
+    /// A `set_issue_status` that would open the closed issue #`number`
+    /// without `allow-reopen`.
+    StatusReopens {
+        status: String,
+        number: Number,
     },
     HeldCredential(Held),
     /// The commits that the push would remove, by their full IDs.

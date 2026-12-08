@@ -207,3 +207,78 @@ async fn a_reply_is_posted_in_the_thread_of_its_comment_which_is_then_resolved()
     assert_eq!(bodies, ["Why?", "Because."]);
     assert!(read.threads[0].resolved);
 }
+
+#[test_log::test(tokio::test)]
+async fn with_target_any_a_thread_of_another_pull_request_than_the_runs_is_resolved() {
+    let pipeline = PIPELINE.replace(
+        "resolve_pull_request_review_thread: {}",
+        "resolve_pull_request_review_thread: { target: '*' }",
+    );
+    let mut world = World::new().await;
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/pipeline.yaml", pipeline.as_str()),
+                (".linewright/prompts/review.md", "Review {{item}}.\n"),
+                (".linewright/results/review.schema.json", SCHEMA),
+            ],
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+    let other = world
+        .store
+        .open_pull_as(
+            "carol",
+            "import",
+            "Stream the import",
+            "",
+            &[("src/import.rs", "fn import() {}\n")],
+        )
+        .await
+        .unwrap();
+    world
+        .store
+        .review_as(
+            "bob",
+            other,
+            ReviewState::Commented,
+            "",
+            &[("src/import.rs", "Why?")],
+        )
+        .await
+        .unwrap();
+    let thread = world.store.pull_read(other).await.threads[0].id.clone();
+    let pull = world
+        .store
+        .open_pull_as(
+            "alice",
+            "export",
+            "Stream the export",
+            "",
+            &[("src/export.rs", "fn export() {}\n")],
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.harness.on_stage("review", move |_| {
+        Ok(json!({ "outcome": "done", "outputs": [
+            { "type": "resolve_pull_request_review_thread", "thread_id": thread }
+        ] })
+        .into())
+    });
+    world
+        .store
+        .review_as("bob", pull, ReviewState::Commented, "Looks fine.", &[])
+        .await
+        .unwrap();
+
+    world.poll().await;
+
+    assert_eq!(world.harness.turns().len(), 1, "one run, on {pull}");
+    assert!(world.store.pull_read(other).await.threads[0].resolved);
+}
