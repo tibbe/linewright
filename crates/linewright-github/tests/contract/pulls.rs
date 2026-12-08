@@ -384,6 +384,10 @@ async fn assigned(sandbox: &Sandbox, pr: Number, count: usize) -> Result<Vec<Ass
         .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GitHub's own lag, which only the real time waits out"
+)]
 async fn linewright_assigning_and_unassigning_the_owner_lists_both_by_linewright_when(
     sandbox: Sandbox,
 ) -> Result<()> {

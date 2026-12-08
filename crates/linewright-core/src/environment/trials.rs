@@ -105,6 +105,10 @@ fn is_set_aside(name: &std::ffi::OsStr) -> bool {
 /// [`Unprepared::Failed`] when the build fails, which leaves no
 /// environment, and [`Unprepared::Unavailable`] when the environment's
 /// directory or locks cannot be had.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 pub async fn prepare(
     base: &Path,
     head: &CommitId,

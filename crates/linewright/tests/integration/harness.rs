@@ -1747,6 +1747,7 @@ async fn a_process_a_session_left_holding_its_output_does_not_hold_the_turn() {
 }
 
 /// A reset time a minute from now, as the harness states it, to the second.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 fn a_minute_from_now() -> Timestamp {
     let now = chrono::Utc::now() + chrono::TimeDelta::minutes(1);
     chrono::DateTime::from_timestamp(now.timestamp(), 0).unwrap()

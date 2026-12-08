@@ -100,6 +100,16 @@ A failing test says where it failed and what led there.
   check lands in that window. Wait for the state the system comes to rest in,
   or script what follows so the state lasts.
 
+- **Waiting on the clock**: the test sleeps, polls on a timer, or bounds a
+  wait with a timeout, so it takes as long as what it waits for and fails
+  when a loaded machine misses the window. Every wait in the code is on the
+  `Clock`: advance the fake clock past what the code waits for, once
+  `FakeClock::next_wait` or `next_sleep` shows it waiting. Hold a fake
+  program or a command at a `Turnstile`, and wait for what the code tells,
+  such as a watch channel or a stream's event. A test that hangs, nextest's
+  timeout ends. Clippy refuses tokio's and std's clocks and timers outside
+  the `Clock`.
+
 - **Tautological**: the assertion recomputes the expected value the way the
   code does (`expect(add(a, b)).toBe(a + b)`, a snapshot derived by hand the
   same way, a constant asserted equal to itself), so it passes by construction

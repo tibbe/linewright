@@ -747,6 +747,10 @@ fn describe(status: Status, settings: &SetupSettings) -> String {
 /// and `record` holds its end, which the caller keeps: a build that
 /// succeeded is named as the environment first, so that no reader finds it
 /// ended and the environment still none.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn run(
     builder: &Builder,
     dir: &Path,

@@ -23,10 +23,18 @@ pub(crate) struct Tokio;
 
 #[async_trait]
 impl Timer for Tokio {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tokio's clock, which `Timer` stands for"
+    )]
     fn now(&self) -> Instant {
         Instant::now()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tokio's clock, which `Timer` stands for"
+    )]
     async fn sleep_until(&self, at: Instant) {
         tokio::time::sleep_until(at).await;
     }
@@ -46,6 +54,10 @@ pub(crate) struct Skipping {
 #[cfg(test)]
 impl Skipping {
     /// A timer starting now, refusing to sleep past `horizon` from it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tokio's clock, which `Timer` stands for"
+    )]
     pub(crate) fn new(horizon: std::time::Duration) -> Self {
         let start = Instant::now();
         Self {

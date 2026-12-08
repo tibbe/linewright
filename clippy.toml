@@ -2,3 +2,16 @@
 disallowed-types = [
     { path = "axum::response::sse::Sse", reason = "`event_stream::respond` builds every event stream's response, so each passes through a reverse proxy" },
 ]
+disallowed-methods = [
+    { path = "tokio::time::sleep", reason = "sleep on the `Clock`, which a test's fake clock decides the end of" },
+    { path = "tokio::time::sleep_until", reason = "sleep on the `Clock`, which a test's fake clock decides the end of" },
+    { path = "tokio::time::interval", reason = "sleep on the `Clock`, which a test's fake clock decides the end of" },
+    { path = "tokio::time::interval_at", reason = "sleep on the `Clock`, which a test's fake clock decides the end of" },
+    { path = "tokio::time::timeout", reason = "time out on the `Clock`; in a test, nextest's timeout ends a test that hangs" },
+    { path = "tokio::time::timeout_at", reason = "time out on the `Clock`; in a test, nextest's timeout ends a test that hangs" },
+    { path = "tokio::time::Instant::now", reason = "read `Clock::instant`, which a test's fake clock decides" },
+    { path = "std::time::Instant::now", reason = "read `Clock::instant`, which a test's fake clock decides" },
+    { path = "std::thread::sleep", reason = "wait for what the sleep stands for; a fake program waits at a `Turnstile`" },
+    { path = "std::time::SystemTime::now", reason = "read `Clock::now`, which a test's fake clock decides" },
+    { path = "chrono::Utc::now", reason = "read `Clock::now`, which a test's fake clock decides" },
+]

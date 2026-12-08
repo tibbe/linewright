@@ -75,6 +75,7 @@ pub async fn eventually(done: impl Fn() -> bool) {
 }
 
 /// [`eventually`], for a condition that is async.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 pub async fn eventually_async<F: Future<Output = bool>>(done: impl Fn() -> F) {
     let waited = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while !done().await {

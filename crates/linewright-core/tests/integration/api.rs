@@ -200,6 +200,7 @@ fn a_repositorys_socket_is_the_same_whatever_the_case_of_its_name() {
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_claim_is_held_until_the_api_stops_and_then_can_be_taken_again() {
     let runtime_dir = tempfile::tempdir().unwrap();
     let dir = socket_dir_in(runtime_dir.path());
@@ -274,6 +275,7 @@ async fn a_socket_a_dead_serve_left_behind_does_not_block_a_new_one() {
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_serve_starting_while_drain_looks_at_the_claim_takes_it() {
     let runtime_dir = tempfile::tempdir().unwrap();
     let dir = private_socket_dir(runtime_dir.path());

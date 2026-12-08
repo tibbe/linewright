@@ -158,6 +158,7 @@ fn installing(marks: &Marks, version: &str) -> String {
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn two_trials_of_the_same_head_and_setup_build_once_the_second_waiting_for_the_first() {
     let marks = Marks::new();
     let world = World::new().await;

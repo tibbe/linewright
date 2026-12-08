@@ -53,6 +53,7 @@ pub struct SoonAfter {
 }
 
 /// A [`SoonAfter`] made now, for a trial of a task that starts at `start`.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 pub fn soon_after(start: crate::domain::Timestamp) -> SoonAfter {
     SoonAfter {
         start,

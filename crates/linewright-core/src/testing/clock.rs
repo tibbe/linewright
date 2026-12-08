@@ -41,6 +41,10 @@ struct Hands {
 
 /// Where every fake clock's [`Clock::instant`] starts: one instant for all of
 /// them, so that each moves only as it is advanced.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "where every fake clock starts, which any one instant will do for"
+)]
 fn epoch() -> Instant {
     static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     *EPOCH.get_or_init(Instant::now)

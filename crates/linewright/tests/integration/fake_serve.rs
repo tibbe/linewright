@@ -89,6 +89,7 @@ impl FakeServe {
     /// A `serve` of `world`'s factory, whose work directory is `REPO`'s
     /// under `work_dir`, once its first poll has ended; it polls hourly so
     /// its view holds still.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     pub async fn serving(world: World, work_dir: &Path) -> FakeServe {
         let World {
             factory,

@@ -23,6 +23,7 @@ async fn commit(world: &World, files: &[(&str, &str)]) {
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
     let marks = Marks::new();
     let world = World::new().await;
@@ -211,6 +212,7 @@ async fn no_secret_is_kept_in_a_builds_record_its_output_or_the_environments_sta
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_build_in_progress_is_abandoned_when_serve_exits() {
     let marks = Marks::new();
     let world = World::new().await;

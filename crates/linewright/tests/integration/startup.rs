@@ -832,6 +832,7 @@ fn without_a_separate_token_or_with_an_empty_one_sessions_are_given_linewrights(
 }
 
 #[test_log::test]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next_signal_stops_and_logs_exiting_last()
  {
     let bin = tempfile::tempdir().unwrap();

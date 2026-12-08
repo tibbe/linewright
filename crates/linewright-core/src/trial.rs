@@ -258,6 +258,10 @@ impl Output {
     /// # Errors
     ///
     /// When `dir` holds anything, or cannot be made or read.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     pub fn make(dir: &Path) -> Result<Output, OutputRefusal> {
         Ok(Output {
             dir: make_empty_dir(dir)?,

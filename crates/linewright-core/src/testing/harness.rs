@@ -187,6 +187,7 @@ impl ScriptedHarness {
         turn
     }
 
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn unreported_turn(
         &self,
         spec: &SessionSpec,

@@ -416,6 +416,10 @@ impl FollowingBuild {
 
     /// Its output in whole lines as they come, then, once it has ended,
     /// the rest of its output, then its end; `None` after its end.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     pub async fn next(&mut self) -> Result<Option<Followed>> {
         if self.ended {
             return Ok(None);

@@ -58,6 +58,10 @@ impl Logged {
 }
 
 impl Registry {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     fn begin_waiting(&mut self) {
         self.waiting = true;
         let now = Instant::now();
@@ -67,6 +71,10 @@ impl Registry {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     fn add(&mut self, what: Remaining) -> u64 {
         let id = self.next;
         self.next += 1;

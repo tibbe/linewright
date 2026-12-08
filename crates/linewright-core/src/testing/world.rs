@@ -461,6 +461,7 @@ impl Serving {
 
     /// Waits for serving to end of its own accord, failing the test if it
     /// doesn't within 10s.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     pub async fn ended(self) -> ServeEnd {
         tokio::time::timeout(std::time::Duration::from_secs(10), self.handle)
             .await

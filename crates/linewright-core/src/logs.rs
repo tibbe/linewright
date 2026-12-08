@@ -503,6 +503,10 @@ impl RunRecords {
     /// What `made` makes of the run's records, read again until it makes
     /// something or the run has ended; `None` once the run had ended when
     /// they were last read.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     pub async fn next<T>(
         &mut self,
         mut made: impl FnMut(&RunRecords) -> Vec<T>,

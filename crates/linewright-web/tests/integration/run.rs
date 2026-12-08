@@ -486,6 +486,7 @@ async fn stream_with_ids(
 
 /// The transcript's events, those with an ID, until none comes for a
 /// while.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn transcript_events(
     events: &mut tokio::sync::mpsc::UnboundedReceiver<(Option<String>, String)>,
     until: impl Fn(&[(String, String)]) -> bool,

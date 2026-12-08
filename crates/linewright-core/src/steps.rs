@@ -67,6 +67,10 @@ impl<T: Amount, E> Amount for Result<T, E> {
 /// passed, logs a warning with the step; where it took longer than that,
 /// logs a warning at its end with the step, the seconds it took and the
 /// items it read where it counts them. A step that ends sooner logs nothing.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 pub async fn timed<T: Amount>(step: Step, work: impl Future<Output = T>) -> T {
     let started = Instant::now();
     let mut work = pin!(work);
@@ -88,6 +92,10 @@ mod tests {
     use tokio::time::sleep;
 
     #[test_log::test(tokio::test(start_paused = true))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_step_that_takes_long_logs_as_the_threshold_passes_and_at_its_end() {
         let (log, _guard) = Log::capture();
         let work = async {
@@ -117,6 +125,10 @@ mod tests {
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_step_that_does_not_count_logs_how_long_it_took() {
         let (log, _guard) = Log::capture();
         timed(Step::Dispatching, sleep(Duration::from_secs(12))).await;
@@ -131,6 +143,10 @@ mod tests {
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_step_under_the_threshold_logs_nothing() {
         let (log, _guard) = Log::capture();
         timed(Step::ReadingChanges, sleep(Duration::from_secs(9))).await;

@@ -190,6 +190,7 @@ async fn another_process_holds_the_database() {
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn another_process_reads_while_a_handle_writes() {
     let work_dir = tempfile::tempdir().unwrap();
     let _reader = another_process(work_dir.path(), true).await;

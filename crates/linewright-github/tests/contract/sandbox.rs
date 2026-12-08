@@ -262,6 +262,10 @@ impl Sandbox {
     /// asked again on GitHub each second until [`GITHUB_LAG`] has passed and
     /// once on the local store, and fails with its error at the first try
     /// that fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GitHub's own lag, which only the real time waits out"
+    )]
     pub async fn throughout<F, Fut>(&self, mut check: F) -> Result<()>
     where
         F: FnMut() -> Fut,
@@ -292,6 +296,10 @@ impl Sandbox {
     /// (<https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#pause-between-mutative-requests>),
     /// and on the local store until its clock reads later than it did when
     /// this was called.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GitHub's own lag, which only the real time waits out"
+    )]
     pub async fn tick(&self) {
         match &self.side {
             Side::Local { clock, .. } => {
@@ -725,6 +733,10 @@ async fn wait_for_failed_check(github: &GitHub, head: &str, name: &str) -> Resul
 
 /// The first answer `check` gives without failing, asked every `every`
 /// until `wait` has passed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GitHub's own lag, which only the real time waits out"
+)]
 async fn within<T, F, Fut>(wait: Duration, every: Duration, mut check: F) -> Result<T>
 where
     F: FnMut() -> Fut,
@@ -804,6 +816,10 @@ pub fn label(name: &str, description: &'static str) -> Label {
 }
 
 /// Windows that leave out what earlier runs closed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GitHub's own lag, which only the real time waits out"
+)]
 pub fn recent() -> Windows {
     let hour = chrono::TimeDelta::hours(1);
     Windows::at(chrono::Utc::now(), hour, hour)
@@ -814,6 +830,10 @@ pub fn recent() -> Windows {
 /// Linewright opened, titled by [`Sandbox::unique`] and not written to for
 /// [`LONGEST_CONTRACT`]. Then deletes the branches named by
 /// [`Sandbox::unique`] not committed to for as long.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GitHub's own lag, which only the real time waits out"
+)]
 pub async fn sweep(github: &GitHub) -> Result<()> {
     let linewright = github.linewright();
     let before = chrono::Utc::now() - LONGEST_CONTRACT;

@@ -404,6 +404,10 @@ fn unanswered(request: &str, error: &reqwest::Error) -> anyhow::Error {
 /// requests, every request of `sending` is held back until the limit is
 /// waited out by `timer`. Any other answer, a refusal among them, is given
 /// as it is.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn answer_once<F, Fut>(
     request: &str,
     sending: &Sending,
@@ -503,6 +507,10 @@ where
 }
 
 /// When a write about to be sent may have been made, by GitHub's clock.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 fn since_sent() -> Timestamp {
     chrono::Utc::now() - CLOCK_SKEW
 }
@@ -1891,6 +1899,10 @@ impl GitHub {
     /// Every run GitHub lists as created within `window`, with the URL of
     /// each page read. A range GitHub counts more than [`RUNS_LISTED_AT_MOST`]
     /// runs in is read in halves.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn runs_created(
         &self,
         window: Created,
@@ -6590,6 +6602,10 @@ mod tests {
     /// after it until it is waited out, as GitHub asks
     /// (<https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit>).
     #[test_log::test(tokio::test(start_paused = true))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_rate_limit_holds_back_the_requests_sent_after_it_until_it_is_waited_out() {
         let start = tokio::time::Instant::now();
         let sending = Sending::default();
@@ -7052,6 +7068,10 @@ mod retry_tests {
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_lost_answer_whose_look_finds_nothing_is_sent_once_more() {
         let mut tries = vec![Err(lost_answer().await), Ok(Number(934))].into_iter();
         let start = tokio::time::Instant::now();
@@ -8281,6 +8301,10 @@ mod failing_tests {
     /// does with each request the next of `script`, and the time by the
     /// store's timer at which each request came. The store waits by the
     /// [`timer::Skipping`] it gives too.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn scripted(
         script: Vec<Scripted>,
     ) -> (GitHub, Arc<Mutex<Vec<Instant>>>, Arc<timer::Skipping>) {
@@ -8588,6 +8612,10 @@ mod failing_tests {
     }
 
     #[test_log::test(tokio::test)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_retry_after_a_spent_rate_limit_waits_until_it_resets() {
         let reset = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)

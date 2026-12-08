@@ -154,6 +154,10 @@ impl Clones {
             });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     fn remove_left_behind(&self, kept: &BTreeSet<OsString>) -> Result<()> {
         let Some(entries) = unless_missing(std::fs::read_dir(&self.dir))
             .with_context(|| format!("listing {}", self.dir.display()))?

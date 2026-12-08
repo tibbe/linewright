@@ -14,6 +14,7 @@ struct Served {
 impl Served {
     /// Serves `world`'s repository with a factory of its own, and waits for
     /// its first poll.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn start(world: World) -> Served {
         let factory = Factory::start(
             world.store.clone(),
