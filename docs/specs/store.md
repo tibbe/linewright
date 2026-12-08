@@ -183,7 +183,7 @@ Each output takes `max`. The table gives the others.
 
 | Setting | Says | Default | Outputs that take it |
 | --- | --- | --- | --- |
-| `max` | how many of the output the agent may ask for in one result; for `add_reviewer` and `assign_to_user`, how many accounts and teams it may name | 1; 3 for `add_reviewer`; 5 for `hide_comment`, `add_labels`, `remove_labels`, `set_issue_type`, `set_issue_status` and `set_issue_field`; 10 for `close_pull_request` and the three outputs on review comments and threads | all |
+| `max` | how many of the output the agent may ask for in one result; for `add_reviewer` and `assign_to_user`, how many accounts and teams the result may name with that output | 1; 3 for `add_reviewer`; 5 for `hide_comment`, `add_labels`, `remove_labels`, `set_issue_type`, `set_issue_status` and `set_issue_field`; 10 for `close_pull_request` and the three outputs on review comments and threads | all |
 | `target` | which item the output writes to: `triggering`, `"*"` or a number | `triggering` | all but `create_issue` and `create_pull_request` |
 | `required-labels` | labels that the item must all have | none | each output that writes to an item that is there, but for `hide_comment` and `link_sub_issue` |
 | `parent-required-labels`, `parent-title-prefix`, `sub-required-labels`, `sub-title-prefix` | as `required-labels` and `required-title-prefix`, for the parent and for the sub-issue | none | `link_sub_issue` |
@@ -222,12 +222,27 @@ Each output takes `max`. The table gives the others.
   to the run's pull request for an output on a pull request. With a number,
   it writes to that item. In both cases, Linewright does not use a number
   that the agent gives. With `"*"`, the agent gives the item's number.
+- **`target` of `resolve_pull_request_review_thread`.** The agent gives only
+  the thread, and the thread names its pull request. With `triggering` or a
+  number, the thread must be a thread of that pull request. With `"*"`, the
+  thread can be a thread of any pull request of the repository. A `thread_id`
+  that is no such thread goes back to the session
+  ([Contract](runs.md#contract)).
+- **`max` of `assign_to_user` and `add_reviewer`.** An account or a team that
+  the result names twice for the same issue or pull request counts once.
 - **`comment_id` of `add_comment`.** With it, the output puts `body` in place
   of that comment's text. Linewright takes it only where `target` is `"*"`
   and `allows-comment-ids` has the ID.
 - **`required-labels`, `required-title-prefix` and `required-author`.**
   Linewright skips an output whose item does not fit them. A skipped output
   has not failed.
+- **`allow-close` and `allow-reopen`.** Without `allow-close`, a
+  `set_issue_status` cannot give an open issue a status that closes the issue.
+  Without `allow-reopen`, a `set_issue_status` cannot give a closed issue a
+  status that opens the issue. A result with such an output goes back to the
+  session ([Contract](runs.md#contract)). An issue that the result files is
+  open. Where the issue's state changes after that check, Linewright skips the
+  output and records why.
 - **`if-no-changes`.** What happens where the run's branch has nothing to
   push. `warn` makes no write, and the output is done. `error` fails the
   output. `ignore` is as `warn`, with no warning in the run's record.
@@ -251,8 +266,9 @@ another, in the order of the list.
   8 letters or digits, unique in the result. It stands for the new issue: in
   `blocked_by`, in `sub_issue_number`, in the number field of an output whose
   `target` is `"*"`, but for `assign_to_user`, and as `#ID` in a body, which
-  Linewright writes as the issue's number. An output that names a `temporary_id`
-  waits until that issue is filed, and fails where it is not filed.
+  Linewright writes as the issue's number. An output can name only the
+  `temporary_id` of a `create_issue` that is earlier in the list. An output
+  that names a `temporary_id` fails where that issue is not filed.
 - **An open pull request.** `create_pull_request` on a branch that has an
   open pull request takes that pull request as the run's.
 - **A push.** `create_pull_request` and `push_to_pull_request_branch` make

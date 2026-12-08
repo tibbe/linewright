@@ -230,13 +230,16 @@ steps.
   | [`prompts/parts/no-json-object.md`](prompts/parts/no-json-object.md) | as the reason when the result is not a JSON object alone | |
   | [`prompts/parts/no-outcome.md`](prompts/parts/no-outcome.md) | as the reason when the result has no `outcome` | `{{outcomes}}`: the outcomes that the schema allows, as a list ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)) |
   | [`prompts/parts/unknown-outcome.md`](prompts/parts/unknown-outcome.md) | as the reason when the result's `outcome` is not one that the schema allows | `{{outcome}}`: the `outcome`. `{{outcomes}}`: as in `no-outcome.md` |
-  | [`prompts/parts/too-many-outputs.md`](prompts/parts/too-many-outputs.md) | as the reason when the result asks for more of an output than the output's `max` | `{{output}}`: the output's `type`. `{{count}}`: how many of the output the result asks for. `{{max}}`: the output's `max` |
+  | [`prompts/parts/too-many-outputs.md`](prompts/parts/too-many-outputs.md) | as the reason when the result asks for more of an output than the output's `max`, but for `assign_to_user` and `add_reviewer` | `{{output}}`: the output's `type`. `{{count}}`: how many of the output the result asks for. `{{max}}`: the output's `max` |
+  | [`prompts/parts/too-many-accounts.md`](prompts/parts/too-many-accounts.md) | as the reason when the result names more accounts and teams with `assign_to_user` or `add_reviewer` than the output's `max` ([Outputs](store.md#outputs)) | `{{output}}`: the output's `type`. `{{count}}`: how many accounts and teams the result names with the output. `{{max}}`: the output's `max` |
   | [`prompts/parts/duplicate-id.md`](prompts/parts/duplicate-id.md) | as the reason when two outputs have the same `output_id`, or the same `temporary_id` | `{{key}}`: `output_id` or `temporary_id`. `{{id}}`: the value of the key |
-  | [`prompts/parts/unknown-id.md`](prompts/parts/unknown-id.md) | as the reason when an output names a `temporary_id` that no `create_issue` of the result has | `{{id}}`: that `temporary_id` |
+  | [`prompts/parts/unknown-id.md`](prompts/parts/unknown-id.md) | as the reason when an output names a `temporary_id` that no earlier `create_issue` of the result has | `{{id}}`: that `temporary_id` |
   | [`prompts/parts/unknown-dependency.md`](prompts/parts/unknown-dependency.md) | as the reason when a `depends-on` names an `output_id` that no earlier output has | `{{id}}`: that `output_id` |
   | [`prompts/parts/unknown-type.md`](prompts/parts/unknown-type.md), [`prompts/parts/no-types.md`](prompts/parts/no-types.md) | as the reason when an `issue_type` is not one of the repository's issue types: the first file where the repository has issue types, the second file where the repository has none | `{{type}}`: the `issue_type`. `{{types}}`: the repository's issue types, each in backticks, joined by ", " |
   | [`prompts/parts/unknown-review-comment.md`](prompts/parts/unknown-review-comment.md) | as the reason when a `comment_id` is no review comment of the pull request | `{{id}}`: the `comment_id` |
-  | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a `thread_id` is no thread of the pull request | `{{thread}}`: the `thread_id` |
+  | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a `thread_id` is no thread of the output's pull request | `{{thread}}`: the `thread_id` |
+  | [`prompts/parts/unknown-thread-any.md`](prompts/parts/unknown-thread-any.md) | as the reason when the output's `target` is `"*"`, and a `thread_id` is no thread of a pull request of the repository | `{{thread}}`: the `thread_id` |
+  | [`prompts/parts/status-closes.md`](prompts/parts/status-closes.md), [`prompts/parts/status-reopens.md`](prompts/parts/status-reopens.md) | as the reason when a `set_issue_status` would close an open issue without `allow-close`, or open a closed issue without `allow-reopen` ([Outputs](store.md#outputs)) | `{{status}}`: the `status`. `{{number}}`: the issue's number |
   | [`prompts/parts/held-credential.md`](prompts/parts/held-credential.md) | as the reason when the work to push holds a secret ([Secrets](operation.md#secrets)) | `{{commit}}`: the commit that adds the secret. `{{variable}}`: the variable whose value the secret is. `{{file}}`: the file that holds the secret |
   | [`prompts/parts/pushed-secret.md`](prompts/parts/pushed-secret.md) | as the reason when GitHub refuses a push over a secret | `{{secrets}}`: each secret that GitHub found, as `pushed-secret-found.md`, joined by "; " |
   | [`prompts/parts/pushed-secret-found.md`](prompts/parts/pushed-secret-found.md) | in `pushed-secret.md` | `{{kind}}`: the kind of secret, as GitHub names the kind. `{{commit}}`: the commit. `{{path}}`: the file |
@@ -434,7 +437,7 @@ A run goes from one outcome to the next as this table says.
   | a wait for `merge-allowed` passed its deadline | "the merge was not allowed within DEADLINE: WHY", where WHY is what the store requires |
   | a loop ran out of rounds | "the loop `NAME` did not end in ROUNDS rounds" |
   | an output or a wait needed a pull request, and the run has no pull request | "`NAME` needs a pull request, and the run has none", where NAME is the output's `type`, or the stage of the wait |
-  | outputs failed, each output again on its retry if Linewright retried the output ([Retries](#ending)) | "outputs failed: LIST", where LIST is each output that failed, as "`TYPE`: ERROR", joined by "; ". ERROR is what the store gives, or "`ID` did not succeed" for an output that depends on the output `ID` |
+  | outputs failed, each output again on its retry if Linewright retried the output ([Retries](#ending)) | "outputs failed: LIST", where LIST is each output that failed, as "`TYPE`: ERROR", joined by "; ". ERROR is what the store gives, the text under [Retries](#ending) for a failure that a retry cannot change, or "`ID` did not succeed" for an output that depends on the output `ID` |
   | a push was refused over a secret, and no stage's result applies | "a push was refused over a secret where no stage's result is applied" |
 
   Where a wait passes its deadline, CHECKS or WHY is the text of the first row
@@ -463,13 +466,13 @@ A run goes from one outcome to the next as this table says.
   the maintenance command's output:", and the tail is the tail of the command's
   output.
 - **Retries.** Linewright first retries a failure once only when a retry could
-  end differently, as a retry of an infrastructure failure could. A failure that
-  a retry cannot change fails the run at once. The comment then says what the
-  maintainer can do about the failure:
+  end differently, as a retry of an infrastructure failure could. For a failure
+  that a retry cannot change, the comment says what the maintainer can do about
+  the failure:
 
-  | A failure that a retry cannot change | The reason ends with |
+  | A failure that a retry cannot change | The text |
   | --- | --- |
-  | a push that GitHub refuses because Linewright's token lacks a permission | "`TYPE` failed: GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where TYPE is the output that pushed and REASON is GitHub's reason, which names the permission |
+  | a push that GitHub refuses because Linewright's token lacks a permission | "GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where REASON is GitHub's reason, which names the permission. The text is the ERROR of the output that pushed |
   | an attachment that GitHub refuses over Linewright's token | "GitHub refused Linewright's token the upload of the attachment `NAME` (REASON). Linewright's token needs write access to the repository, in a classic or fine-grained personal access token, to attach files to what it posts", where REASON is GitHub's reason |
 - **GitHub fails.** A request can fail because of GitHub at that moment, not
   because of the request. In such a failure, GitHub does not answer, GitHub
