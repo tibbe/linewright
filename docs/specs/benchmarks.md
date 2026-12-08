@@ -213,8 +213,8 @@ writes to the output of the trial in place of GitHub.
   those items.
 - **The pipeline of a trial.** The repository's files as a run would use the
   files ([Linewright's files](repository.md#linewrights-files)), from the
-  default branch as the branch is when the benchmark run starts. The files of
-  the trial's configuration replace those files
+  default branch as the branch is at the launch of the benchmark run. The files
+  of the trial's configuration replace those files
   ([Configurations](#configurations)). So every trial of a benchmark run that
   has the same configuration has the same pipeline.
 - **Labels.** In a trial, the repository has every label.
@@ -274,8 +274,8 @@ for a run.
 - **An error.** A configuration has an error when Linewright refuses the
   pipeline of the configuration's trial
   ([Checking a pipeline](pipeline.md#checking-a-pipeline)), or when
-  `config.yaml` holds another key. Linewright refuses a configuration with an
-  error before the trial starts. The refusal names the file and the error.
+  `config.yaml` holds another key. The refusal of a launch
+  ([At the launch](#benchmark-runs)) names the file and the error.
 - **The refusal.** The refusal is "FILE has an error: ERROR" for each problem,
   where FILE is the file's path in the configuration, such as `pipeline.yaml`,
   and ERROR is the problem
@@ -418,7 +418,8 @@ under each configuration.
   later change to the benchmark or to a task does not change the benchmark run,
   except for the names that the benchmark run shows ([Names](#benchmark-runs)).
   Linewright refuses a launch on a benchmark with no tasks. Linewright also
-  refuses a launch with a configuration that has an error.
+  refuses a launch with a configuration that has an error, and a launch before
+  Linewright's first poll since `serve` started.
 - **Names.** A benchmark run shows each task by the task's name as the name is
   now. The benchmark run shows a task that someone removed after the launch by
   the name that the task had at the removal.
@@ -563,10 +564,14 @@ is not in BENCHMARK does not exist.
   | ended | "ended" |
   | cancelled | "cancelled" |
   | waiting, because `serve` is not running | "waiting for serve" |
+  | waiting, for a hold | "waiting for HOLD" |
   | waiting, because a run waits for a place under `max-runs` | "waiting for the pipeline: a run waits for a place under max-runs" |
   | waiting, for a place under `max-trials` | "waiting for a place under max-trials: N of M in flight" |
-  | waiting, for the usage limit, with a reset time | "waiting for the usage limit, until TIME" |
-  | waiting, for the usage limit, with no reset time | "waiting for the usage limit, until no session waits for it" |
+
+  Where more than one row fits, STATE is the first row that fits. HOLD is the
+  line of [`lw explain`](board.md#lw-explain) for the hold, such as "the drain,
+  until `serve` restarts". Where more than one hold is in force, HOLD is for the
+  first of those holds ([Rank](runs.md#holds)).
 
   A trial's STATE is the name of the trial's state
   ([A trial's status](#benchmark-run)). For "no score", STATE is "no score. "
@@ -779,10 +784,12 @@ is not in BENCHMARK does not exist.
   not change is not part of the configuration.
 - **Refusals.** The messages are as below, other than for a required field that
   is empty ([Form dialog](components.md#form-dialog)). The refusal of a
-  benchmark with no tasks shows the refusal's reason above the buttons.
+  benchmark with no tasks, and the refusal of a launch before Linewright's first
+  poll, show the refusal's reason above the buttons.
 
   | Refusal                                                               | Message                                        |
   | --------------------------------------------------------------------- | ---------------------------------------------- |
+  | a launch before Linewright's first poll                               | "Linewright can't launch a benchmark run before its first poll." |
   | a benchmark with no tasks                                             | "The benchmark NAME has no tasks."             |
   | a name that another configuration has                                 | "Another configuration is named NAME."         |
   | a file with an error ([Configurations](#configurations))              | "FILE has an error: ERROR"                     |
