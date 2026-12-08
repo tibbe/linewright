@@ -5,8 +5,9 @@ use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
-use tokio::time::{Instant, timeout};
 use tracing::warn;
+
+use crate::clock::Clock;
 
 /// How long a step takes before the log says that it takes long.
 pub const LONG: Duration = Duration::from_secs(10);
@@ -63,23 +64,22 @@ impl<T: Amount, E> Amount for Result<T, E> {
     }
 }
 
-/// Runs `work`, the step `step`. Where it is still going once [`LONG`] has
-/// passed, logs a warning with the step; where it took longer than that,
-/// logs a warning at its end with the step, the seconds it took and the
-/// items it read where it counts them. A step that ends sooner logs nothing.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
-)]
-pub async fn timed<T: Amount>(step: Step, work: impl Future<Output = T>) -> T {
-    let started = Instant::now();
+/// Runs `work`, the step `step`, timed on `clock`. Where it is still going
+/// once [`LONG`] has passed, logs a warning with the step; where it took
+/// longer than that, logs a warning at its end with the step, the seconds it
+/// took and the items it read where it counts them. A step that ends sooner
+/// logs nothing.
+pub async fn timed<T: Amount>(clock: &dyn Clock, step: Step, work: impl Future<Output = T>) -> T {
+    let started = clock.instant();
     let mut work = pin!(work);
-    if let Ok(out) = timeout(LONG, &mut work).await {
-        return out;
+    tokio::select! {
+        biased;
+        out = &mut work => return out,
+        () = clock.sleep_until_instant(started + LONG) => {}
     }
     warn!(step = %step, "a step of a poll or a refresh is taking long");
     let out = work.await;
-    let seconds = started.elapsed().as_secs_f64();
+    let seconds = (clock.instant() - started).as_secs_f64();
     let items = out.items();
     warn!(step = %step, seconds, items, "a step of a poll or a refresh took long");
     out
@@ -88,24 +88,30 @@ pub async fn timed<T: Amount>(step: Step, work: impl Future<Output = T>) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Log;
-    use tokio::time::sleep;
+    use crate::testing::{FakeClock, Log};
+    use futures_util::FutureExt;
 
-    #[test_log::test(tokio::test(start_paused = true))]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
+    /// A step whose work ends once `clock` has been advanced `by`, read
+    /// `out`.
+    async fn takes<T>(clock: &FakeClock, by: Duration, out: T) -> T {
+        clock.sleep_until_instant(clock.instant() + by).await;
+        out
+    }
+
+    fn seconds(seconds: i64) -> chrono::TimeDelta {
+        chrono::TimeDelta::seconds(seconds)
+    }
+
+    #[test_log::test(tokio::test)]
     async fn a_step_that_takes_long_logs_as_the_threshold_passes_and_at_its_end() {
         let (log, _guard) = Log::capture();
-        let work = async {
-            sleep(Duration::from_secs(25)).await;
-            Ok::<_, ()>(Items(140))
-        };
-        let timing = tokio::spawn(async move {
-            assert_eq!(timed(Step::ReadingBoardItems, work).await, Ok(Items(140)));
-        });
-        sleep(Duration::from_secs(11)).await;
+        let clock = FakeClock::new();
+        let work = takes(&clock, Duration::from_secs(25), Ok::<_, ()>(Items(140)));
+        let mut timing = pin!(timed(&clock, Step::ReadingBoardItems, work));
+        assert!((&mut timing).now_or_never().is_none());
+
+        clock.advance(seconds(11));
+        assert!((&mut timing).now_or_never().is_none());
         let going = log.lines("WARN");
         assert_eq!(going.len(), 1, "{going:?}");
         assert!(
@@ -113,7 +119,9 @@ mod tests {
                 && going[0].contains("step=reading the board's items"),
             "{going:?}"
         );
-        timing.await.unwrap();
+
+        clock.advance(seconds(14));
+        assert_eq!(timing.now_or_never(), Some(Ok(Items(140))));
         let ended = log.lines("WARN");
         assert_eq!(ended.len(), 2, "{ended:?}");
         assert!(
@@ -124,14 +132,19 @@ mod tests {
         );
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
+    #[test_log::test(tokio::test)]
     async fn a_step_that_does_not_count_logs_how_long_it_took() {
         let (log, _guard) = Log::capture();
-        timed(Step::Dispatching, sleep(Duration::from_secs(12))).await;
+        let clock = FakeClock::new();
+        let work = takes(&clock, Duration::from_secs(12), ());
+        let mut timing = pin!(timed(&clock, Step::Dispatching, work));
+        assert!((&mut timing).now_or_never().is_none());
+
+        clock.advance(seconds(10));
+        assert!((&mut timing).now_or_never().is_none());
+        clock.advance(seconds(2));
+        timing.await;
+
         let lines = log.lines("WARN");
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(
@@ -142,14 +155,17 @@ mod tests {
         );
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
+    #[test_log::test(tokio::test)]
     async fn a_step_under_the_threshold_logs_nothing() {
         let (log, _guard) = Log::capture();
-        timed(Step::ReadingChanges, sleep(Duration::from_secs(9))).await;
+        let clock = FakeClock::new();
+        let work = takes(&clock, Duration::from_secs(9), ());
+        let mut timing = pin!(timed(&clock, Step::ReadingChanges, work));
+        assert!((&mut timing).now_or_never().is_none());
+
+        clock.advance(seconds(9));
+        timing.await;
+
         assert_eq!(log.lines("WARN"), Vec::<String>::new());
     }
 }
