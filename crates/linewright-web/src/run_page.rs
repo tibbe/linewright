@@ -1849,6 +1849,7 @@ pub(super) async fn transcript_events(
         }
         _ => None,
     };
+    let clock = sources.clock.clone();
     let stream = RunStream {
         sent: Sent::default(),
         samples: Samples::of(&watch),
@@ -1863,7 +1864,7 @@ pub(super) async fn transcript_events(
         let events = stream.next().await?.into_iter().map(Ok::<_, Infallible>);
         Some((futures_util::stream::iter(events), stream))
     });
-    linewright_core::event_stream::respond(futures_util::StreamExt::flatten(events))
+    linewright_core::event_stream::respond(clock, futures_util::StreamExt::flatten(events))
 }
 
 struct RunStream {

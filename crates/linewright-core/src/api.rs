@@ -827,7 +827,7 @@ async fn follow_environment(
         }
     })
     .map(Ok::<_, std::convert::Infallible>);
-    crate::event_stream::respond(events)
+    crate::event_stream::respond(sources.clock.clone(), events)
 }
 
 /// Answers once `serve` has taken the rebuild asked for.
@@ -1032,7 +1032,7 @@ async fn follow_logs(
     .flat_map(|events| {
         futures_util::stream::iter(events.into_iter().map(Ok::<_, std::convert::Infallible>))
     });
-    crate::event_stream::respond(events)
+    crate::event_stream::respond(sources.clock.clone(), events)
 }
 
 /// Where a followed transcript's line, or what was shown of it, leaves

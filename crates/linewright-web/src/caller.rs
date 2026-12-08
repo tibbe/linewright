@@ -95,7 +95,7 @@ fn not_signed_in(sources: &Sources, request: &Request, reason: Option<&Reason>) 
     let read = matches!(*request.method(), Method::GET | Method::HEAD);
     if read && request.uri().path().starts_with("/events/") {
         let sent = futures_util::stream::once(std::future::ready(Ok(signed_out())));
-        return linewright_core::event_stream::respond(sent);
+        return linewright_core::event_stream::respond(sources.clock.clone(), sent);
     }
     if !read {
         return sign_in_first();
