@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::prompts::SCORER_SCHEMA;
 use crate::redaction::Redaction;
+use crate::store::json::NonEmpty;
 
 /// What a scorer answers.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -260,6 +261,11 @@ impl Mismatches {
     /// The mismatches, in the order the schema's validator found them.
     pub fn iter(&self) -> impl Iterator<Item = &Mismatch> {
         std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    /// What `f` makes of each mismatch, in the same order.
+    pub fn map<T>(&self, f: impl Fn(&Mismatch) -> T) -> NonEmpty<T> {
+        NonEmpty::new(f(&self.first), self.rest.iter().map(f).collect())
     }
 }
 

@@ -44,6 +44,11 @@ impl<T> NonEmpty<T> {
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         std::iter::once(&self.first).chain(&self.rest)
     }
+
+    /// What `f` makes of each value, in the same order.
+    pub fn map<U>(&self, f: impl Fn(&T) -> U) -> NonEmpty<U> {
+        NonEmpty::new(f(&self.first), self.rest.iter().map(f).collect())
+    }
 }
 
 impl<T: Serialize> Serialize for NonEmpty<T> {

@@ -12,7 +12,7 @@ use super::plan::{Made, OutputError, item_of};
 use super::settings::{Can, Target};
 use crate::domain::{Login, MergeMethod, Number};
 use crate::runs::End;
-use crate::store::json::IssueState;
+use crate::store::json::{IssueState, NonEmpty};
 use crate::store::operations::{Reason, RepoFacts, RunFacts};
 use crate::store::{Categories, HideReason, MilestoneChange, ReviewEvent, Side};
 
@@ -1146,27 +1146,31 @@ pub fn check(
     can: &Can,
     repo: &RepoFacts,
     run: &RunFacts,
-) -> Result<Asked, Vec<Reason>> {
+) -> Result<Asked, NonEmpty<Reason>> {
     let entries = match result.get("outputs") {
         None => &[][..],
         Some(Value::Array(entries)) => entries.as_slice(),
         Some(other) => {
-            return Err(vec![Reason::Unreadable(format!(
-                "`outputs` is {other}, not a list"
-            ))]);
+            return Err(NonEmpty::new(
+                Reason::Unreadable(format!("`outputs` is {other}, not a list")),
+                vec![],
+            ));
         }
     };
-    let mut reasons = Vec::new();
+    let mut unreadable = Vec::new();
     let mut requested = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         match Requested::deserialize(entry) {
             Ok(read) => requested.push(read),
-            Err(error) => reasons.push(Reason::Unreadable(format!("`outputs[{index}]`: {error}"))),
+            Err(error) => {
+                unreadable.push(Reason::Unreadable(format!("`outputs[{index}]`: {error}")));
+            }
         }
     }
-    if !reasons.is_empty() {
-        return Err(reasons);
+    if let Some(unreadable) = NonEmpty::from_vec(unreadable) {
+        return Err(unreadable);
     }
+    let mut reasons = Vec::new();
     let counts = tally(requested.iter().map(|one| one.output.name()));
     let named = named_per_item(&requested, can, run);
     for settings in can.iter() {
@@ -1245,7 +1249,7 @@ pub fn check(
             }
         }
     }
-    if !reasons.is_empty() {
+    if let Some(reasons) = NonEmpty::from_vec(reasons) {
         return Err(reasons);
     }
     let reviews: Vec<Option<(ReviewOf, InReview)>> = requested
@@ -1264,7 +1268,7 @@ pub fn check(
     let (steps, places) = steps_of(&reviews);
     let mut looping = review_needs(&dependents, &reviews);
     looping.extend(needs_around(&dependents, &reviews, &steps));
-    if !looping.is_empty() {
+    if let Some(looping) = NonEmpty::from_vec(looping) {
         return Err(looping);
     }
     let mut step_of = vec![0; requested.len()];

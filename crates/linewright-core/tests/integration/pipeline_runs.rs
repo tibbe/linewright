@@ -462,6 +462,43 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     );
 }
 
+#[test_log::test(tokio::test)]
+async fn a_run_whose_retries_run_out_fails_with_its_last_results_reasons() {
+    let mut world = with_the_pipeline().await;
+    world.harness.on_stage("design", |call| {
+        Ok(match call.followup {
+            None => Answer {
+                message: "Designed it.".to_string(),
+            },
+            Some(_) => json!({
+                "outcome": "designed",
+                "outputs": [{ "type": "add_comment", "body": "Blocked by #lw_abc." }]
+            })
+            .into(),
+        })
+    });
+    ask_for_work(&world);
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(turns.len(), 2, "the result goes back once: {turns:?}");
+    assert_eq!(
+        turns[1].prompt,
+        "Your final message could not be used: it is not a JSON object alone\n\n\
+         Answer again with only the result JSON object.\n"
+    );
+    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
+    assert_eq!(recorded.outcome(), Outcome::Failed);
+    assert_eq!(
+        recorded.state.reason(),
+        Some(
+            "its result was not accepted: \
+             no earlier `create_issue` of the result has the `temporary_id` `lw_abc`"
+        )
+    );
+}
+
 /// What a session spent so far, in dollars, as a harness that gives the
 /// session's figures at the end of each turn.
 fn session_so_far(dollars: f64) -> TurnSpend {
