@@ -35,11 +35,11 @@ async fn a_trial_on_a_pipeline_linewright_cannot_use_ends_refused() {
     assert_eq!(world.harness.scorer_prompts().len(), 0);
 }
 
-/// A benchmark run launched before `serve` first read the repository's
-/// files keeps them as its first trial starts, and its trials run on them.
+/// A benchmark run kept with no files of the repository's, as an earlier
+/// release left one launched before `serve`'s first poll, keeps them as its
+/// first trial starts, and its trials run on them.
 #[test_log::test(tokio::test)]
-async fn a_benchmark_run_launched_before_the_first_poll_keeps_the_repositorys_files_as_its_trials_start()
- {
+async fn a_benchmark_run_kept_with_no_files_keeps_the_repositorys_files_as_its_trials_start() {
     let (world, work_dir) = with_benchmark(1).await;
     world
         .store
@@ -58,13 +58,15 @@ async fn a_benchmark_run_launched_before_the_first_poll_keeps_the_repositorys_fi
         .launch(
             "1".parse().unwrap(),
             vec![],
-            None,
+            &linewright_core::pipeline::FilesRead::new([]),
             std::num::NonZeroU32::MIN,
             at("2026-11-17T12:00:00Z"),
         )
         .await
         .unwrap()
         .id;
+    std::fs::remove_dir_all(benchmark_runs.dir(id).join(".kept/pipeline")).unwrap();
+    assert!(benchmark_runs.pipeline(id).unwrap().is_none());
 
     let serving = serve(world.factory);
     let record = rests(&benchmark_runs, id, |record| {

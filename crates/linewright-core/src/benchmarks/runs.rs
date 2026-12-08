@@ -497,6 +497,10 @@ const PIPELINE: &str = "pipeline";
 /// Why a benchmark run was not launched.
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchRefusal {
+    /// A launch before `serve`'s first poll, which reads the repository's
+    /// files.
+    #[error("Linewright can't launch a benchmark run before its first poll.")]
+    NotPolled,
     #[error("there is no benchmark {0}")]
     NoSuchBenchmark(BenchmarkId),
     #[error("the benchmark {0} has no tasks")]
@@ -644,7 +648,8 @@ impl BenchmarkRuns {
 
     /// The repository's files of Linewright's, by their paths under
     /// `.linewright/`, as the benchmark run `id` started: `None` where it
-    /// kept none yet.
+    /// kept none, as one an earlier release launched before `serve`'s first
+    /// poll.
     ///
     /// # Errors
     ///
@@ -713,7 +718,7 @@ impl BenchmarkRuns {
     /// Launches a benchmark run at `at` on the tasks the benchmark `benchmark`
     /// holds, under `as-is` and then `configurations`, each run `repetitions`
     /// times, every trial pending, with a copy of each task and configuration,
-    /// and of `pipeline`, the repository's files, if given, in its directory.
+    /// and of `pipeline`, the repository's files, in its directory.
     /// It is all or nothing.
     ///
     /// # Errors
@@ -725,7 +730,7 @@ impl BenchmarkRuns {
         &self,
         benchmark: BenchmarkId,
         configurations: Vec<(Name, Configuration)>,
-        pipeline: Option<&FilesRead>,
+        pipeline: &FilesRead,
         repetitions: Repetitions,
         at: Timestamp,
     ) -> Result<Launched, LaunchRefusal> {
@@ -771,7 +776,7 @@ impl BenchmarkRuns {
         &self,
         tasks: &[TaskId],
         configurations: &[(Name, Configuration)],
-        pipeline: Option<&FilesRead>,
+        pipeline: &FilesRead,
     ) -> Result<Built> {
         let benchmark_runs_dir = self.benchmark_runs_dir();
         std::fs::create_dir_all(&benchmark_runs_dir)
@@ -789,10 +794,8 @@ impl BenchmarkRuns {
                 .with_context(|| format!("copying the task {task} from {}", from.display()))?;
             copied.push(before);
         }
-        if let Some(pipeline) = pipeline {
-            trial::keep_files(&dir.path().join(KEPT).join(PIPELINE), pipeline.iter())
-                .context("keeping the repository's files")?;
-        }
+        trial::keep_files(&dir.path().join(KEPT).join(PIPELINE), pipeline.iter())
+            .context("keeping the repository's files")?;
         let as_is = kept_configuration(dir.path(), ConfigurationId::AS_IS);
         std::fs::create_dir_all(&as_is).with_context(|| format!("making {}", as_is.display()))?;
         let after_as_is = (1..).map(ConfigurationId::of_place);
@@ -1751,7 +1754,7 @@ mod tests {
             .launch(
                 "1".parse().expect("a benchmark's ID"),
                 vec![],
-                None,
+                &FilesRead::new([]),
                 Repetitions::MIN,
                 "2026-11-17T12:00:00Z".parse().expect("a time"),
             )

@@ -865,6 +865,24 @@ async fn a_contributor_launches_a_benchmark_run_with_configurations_and_repetiti
 }
 
 #[test_log::test(tokio::test)]
+async fn before_the_first_poll_a_launch_is_refused_and_nothing_written() {
+    let pages = super::benchmarks::with_benchmarks().await;
+    pages.served.send_replace(None);
+    let token = token_of(&pages, Role::Contributor, "Cody Contributor").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    let refused = mcp
+        .call("run_benchmark", json!({ "benchmark_id": 1 }))
+        .await;
+
+    assert_eq!(
+        refusal(&refused),
+        "Linewright can't launch a benchmark run before its first poll."
+    );
+    assert!(!pages.path("benchmark-runs").exists());
+}
+
+#[test_log::test(tokio::test)]
 async fn a_contributor_renames_a_configuration_and_cancels_a_benchmark_run() {
     let pages = super::benchmarks::with_benchmarks().await;
     super::benchmark_runs::board_run(&pages, 1, &["short"], 1, "2026-11-17T12:00:00Z").await;

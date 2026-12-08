@@ -2,17 +2,49 @@
 //! on a socket of its own, over a work directory.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use linewright_core::api::{self, Api};
 use linewright_core::clock::Clock as _;
+use linewright_core::redaction::Redaction;
 use linewright_core::runs::RepoWorkDir;
 use linewright_core::testing::*;
 use linewright_core::webhook::Pending;
 use linewright_core::winding_up::WindingUp;
+use linewright_core::work_settings::Partial;
+use tokio::sync::watch;
 
 use crate::local_api::sources_of;
 use crate::programs::*;
+
+/// The pipeline file of a repository whose one agent stage is `triage`.
+pub const TRIAGE_PIPELINE: [(&str, &str); 3] = [
+    (
+        ".linewright/pipeline.yaml",
+        "workers:
+  agent: {}
+on:
+  - event: issue_labeled
+    filter:
+      labels: [needs-triage]
+    then: triage
+stages:
+  triage:
+    worker: agent
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    next:
+      triaged:
+        then: end
+",
+    ),
+    (".linewright/prompts/triage.md", "Triage it.\n\n{{item}}\n"),
+    (
+        ".linewright/results/triage.schema.json",
+        r#"{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"outcome": {"const": "triaged"}}, "required": ["outcome"]}"#,
+    ),
+];
 
 pub struct FakeServe {
     api: Api,
@@ -28,6 +60,30 @@ impl FakeServe {
     pub async fn over(work_dir: &Path) -> FakeServe {
         let sources = sources_before_polling(repo_work_dir(work_dir)).await;
         FakeServe::answering(sources, None, work_dir)
+    }
+
+    /// A `serve` whose first poll has ended, of no factory, over the work
+    /// directory `work_dir`, whose database it makes: its store, in
+    /// `work_dir`, holds [`TRIAGE_PIPELINE`] on its default branch.
+    pub async fn polled(work_dir: &Path) -> FakeServe {
+        let sources = sources_before_polling(repo_work_dir(work_dir)).await;
+        let store = local_store(
+            &work_dir.join("store"),
+            &Repository::default(),
+            Arc::new(FakeClock::new()),
+        )
+        .await;
+        store
+            .commit("maintainer", "main", &TRIAGE_PIPELINE, "Add the pipeline")
+            .await
+            .unwrap();
+        let (_, served) = watch::channel(Some(api::Served::new(
+            view(),
+            Arc::new(store),
+            Redaction::default(),
+            Partial::default(),
+        )));
+        FakeServe::answering(api::Sources { served, ..sources }, None, work_dir)
     }
 
     /// A `serve` of `world`'s factory, whose work directory is `REPO`'s

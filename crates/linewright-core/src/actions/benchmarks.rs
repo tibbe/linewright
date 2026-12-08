@@ -305,9 +305,9 @@ pub async fn remove_task(
 ///
 /// # Errors
 ///
-/// When the repository's files cannot be read, when Linewright cannot use
-/// the pipeline of a configuration's trials, which is checked from `serve`'s
-/// first poll on, and as [`BenchmarkRuns::launch`].
+/// Before `serve`'s first poll, before anything else; when the repository's
+/// files cannot be read, when Linewright cannot use the pipeline of a
+/// configuration's trials, and as [`BenchmarkRuns::launch`].
 pub async fn run_benchmark(
     permit: &Permit<Act, impl Holder>,
     sources: &Sources,
@@ -339,21 +339,19 @@ async fn launch(
     repetitions: Repetitions,
 ) -> Result<Launched, LaunchRefusal> {
     let pipeline = repository_files(sources).await?;
-    if let Some(pipeline) = &pipeline {
-        for (name, configuration) in &configurations {
-            if let Err(refused) = configuration.check_over(pipeline) {
-                return Err(LaunchRefusal::Configuration {
-                    name: name.clone(),
-                    errors: refused.errors(),
-                });
-            }
+    for (name, configuration) in &configurations {
+        if let Err(refused) = configuration.check_over(&pipeline) {
+            return Err(LaunchRefusal::Configuration {
+                name: name.clone(),
+                errors: refused.errors(),
+            });
         }
     }
     benchmark_runs(sources)
         .launch(
             benchmark,
             configurations,
-            pipeline.as_ref(),
+            &pipeline,
             repetitions,
             sources.clock.now(),
         )
@@ -361,16 +359,19 @@ async fn launch(
 }
 
 /// The repository's files of Linewright's on its default branch, as they
-/// are now: `None` before `serve`'s first poll, which reads the store.
-async fn repository_files(sources: &Sources) -> Result<Option<FilesRead>> {
+/// are now.
+///
+/// # Errors
+///
+/// Before `serve`'s first poll, which reads the store, and when they cannot
+/// be read.
+async fn repository_files(sources: &Sources) -> Result<FilesRead, LaunchRefusal> {
     let served = sources.served.borrow().clone();
-    let Some(served) = served else {
-        return Ok(None);
-    };
+    let served = served.ok_or(LaunchRefusal::NotPolled)?;
     let (_, read) = RepoLayer::read_with_files(served.store(), served.default_branch())
         .await
         .context("reading Linewright's files in the repository")?;
-    Ok(Some(read))
+    Ok(read)
 }
 
 /// Why a benchmark run on configurations in directories was not launched.
@@ -534,7 +535,8 @@ impl Ending for RemoveError {
 impl Ending for LaunchRefusal {
     fn failure(&self) -> Option<&anyhow::Error> {
         match self {
-            LaunchRefusal::NoSuchBenchmark(_)
+            LaunchRefusal::NotPolled
+            | LaunchRefusal::NoSuchBenchmark(_)
             | LaunchRefusal::NoTasks(_)
             | LaunchRefusal::DuplicateConfiguration(_)
             | LaunchRefusal::Configuration { .. } => None,

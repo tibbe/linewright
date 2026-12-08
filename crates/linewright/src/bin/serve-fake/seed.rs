@@ -23,6 +23,7 @@ use linewright_core::domain::{
 use linewright_core::fake_claude::scenario::{Scenario, Step};
 use linewright_core::input::{self, Wanted};
 use linewright_core::name::Name;
+use linewright_core::pipeline::FilesRead;
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, FilesId, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
@@ -830,7 +831,7 @@ async fn flow_benchmark_run(benchmark_runs: &BenchmarkRuns, flow: BenchmarkId) -
         .launch(
             flow,
             vec![(Name::parse("terse")?, terse)],
-            None,
+            &FilesRead::new([]),
             NonZeroU32::MIN,
             launched_at,
         )
@@ -996,7 +997,7 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
         .launch(
             board,
             vec![(Name::parse("terse")?, terse)],
-            None,
+            &FilesRead::new([]),
             NonZeroU32::new(2).context("two repetitions")?,
             launched_at,
         )
@@ -1108,7 +1109,7 @@ async fn cancelled_benchmark_run(benchmark_runs: &BenchmarkRuns, board: Benchmar
         .launch(
             board,
             Vec::new(),
-            None,
+            &FilesRead::new([]),
             NonZeroU32::new(2).context("two repetitions")?,
             launched_at,
         )

@@ -406,7 +406,8 @@ async fn launched_benchmark_run(
         LaunchOfDirsRefusal::Launch(LaunchRefusal::Failed(e)) => failed(&e),
         LaunchOfDirsRefusal::Configuration { .. }
         | LaunchOfDirsRefusal::Launch(
-            LaunchRefusal::NoTasks(_)
+            LaunchRefusal::NotPolled
+            | LaunchRefusal::NoTasks(_)
             | LaunchRefusal::DuplicateConfiguration(_)
             | LaunchRefusal::Configuration { .. },
         ) => Unacted::Refused(e.to_string()),

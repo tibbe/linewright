@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use linewright_core::testing::*;
 use serde_json::json;
 
-use crate::fake_serve::FakeServe;
+use crate::fake_serve::{FakeServe, TRIAGE_PIPELINE};
 use crate::programs::*;
 
 /// The work directory of `REPO` under `work_dir`, its database made.
@@ -66,34 +66,6 @@ async fn lw_benchmark_add_asks_serve_which_makes_a_benchmark_of_the_whole_pipeli
     assert_eq!(listed.stdout, "1 (board): the whole pipeline, no tasks\n");
     serve.stop().await;
 }
-
-/// The pipeline file of a repository whose one agent stage is `triage`.
-const TRIAGE_PIPELINE: [(&str, &str); 3] = [
-    (
-        ".linewright/pipeline.yaml",
-        "workers:
-  agent: {}
-on:
-  - event: issue_labeled
-    filter:
-      labels: [needs-triage]
-    then: triage
-stages:
-  triage:
-    worker: agent
-    prompt: prompts/triage.md
-    result: results/triage.schema.json
-    next:
-      triaged:
-        then: end
-",
-    ),
-    (".linewright/prompts/triage.md", "Triage it.\n\n{{item}}\n"),
-    (
-        ".linewright/results/triage.schema.json",
-        r#"{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": {"outcome": {"const": "triaged"}}, "required": ["outcome"]}"#,
-    ),
-];
 
 /// A benchmark of a stage is made of an agent stage of the pipeline that
 /// `serve` last could use, and refused otherwise, as before `serve`'s first

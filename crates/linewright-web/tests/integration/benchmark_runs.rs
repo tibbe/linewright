@@ -2178,6 +2178,44 @@ async fn a_launch_on_a_benchmark_with_no_tasks_is_refused() {
     assert!(!pages.path("benchmark-runs/1").exists());
 }
 
+/// Before `serve`'s first poll, a launch is refused, the reason above the
+/// buttons, before it is refused for a benchmark with no tasks, and nothing
+/// is written.
+#[test_log::test(tokio::test)]
+async fn before_the_first_poll_a_launch_is_refused_above_the_buttons() {
+    let pages = with_benchmarks().await;
+    pages.served.send_replace(None);
+
+    let (status, answer) = post(
+        &pages,
+        "/benchmarks/1/launch",
+        &[SAME_ORIGIN],
+        &[("repetitions", "1"), ("c1.name", "short")],
+    )
+    .await;
+    let (no_tasks, no_tasks_answer) = post(
+        &pages,
+        "/benchmarks/2/launch",
+        &[SAME_ORIGIN],
+        &[("repetitions", "1")],
+    )
+    .await;
+
+    let not_polled = "Linewright can't launch a benchmark run before its first poll.";
+    assert_eq!(status, 422);
+    let shown = making_shown(&answer);
+    assert_eq!(shown.refused, []);
+    assert_eq!(shown.whole.as_deref(), Some(not_polled));
+    assert_eq!(launch_form(&answer).refusal.as_deref(), Some(not_polled));
+    assert_eq!(launch_form(&answer).configurations, [named("short")]);
+    assert_eq!(no_tasks, 422);
+    assert_eq!(
+        making_shown(&no_tasks_answer).whole.as_deref(),
+        Some(not_polled)
+    );
+    assert!(!pages.path("benchmark-runs").exists());
+}
+
 /// A configuration named `name` that sets nothing.
 fn named(name: &str) -> ConfigurationShown {
     ConfigurationShown {
@@ -2388,6 +2426,11 @@ async fn launching_answers_the_form_as_it_starts_closing_the_dialog_and_the_benc
         "model: haiku\nsession-timeout: 30m\n"
     );
     assert_eq!(files("3"), ["config.yaml"]);
+    assert!(
+        pages
+            .path("benchmark-runs/1/.kept/pipeline/pipeline.yaml")
+            .exists()
+    );
     let html = pages.page("/benchmark-runs/1").await;
     let heads: Vec<String> = select(&html, "#grid thead th")
         .into_iter()
