@@ -347,11 +347,9 @@ fn outputs_that_all_depend_on_each_other_go_back_bounded_and_the_same_each_time(
         })
         .collect();
 
-    let started = std::time::Instant::now();
-    let first = sent_back_with(count, &edges);
-    let took = started.elapsed();
+    let bound = u64::try_from(count * (count + edges.len())).expect("the bound fits");
+    let first = super::order::within_steps(bound, || sent_back_with(count, &edges));
 
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     assert!(!first.is_empty() && first.len() <= count, "{}", first.len());
     assert_eq!(sent_back_with(count, &edges), first);
 }

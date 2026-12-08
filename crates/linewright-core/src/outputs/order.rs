@@ -70,7 +70,12 @@ pub(super) fn cycles(needs: &[Vec<usize>], place: &[usize]) -> Vec<Vec<usize>> {
     let mut covered = vec![false; needs.len()];
     let mut found = Vec::new();
     for component in cyclic_components(&given, &all) {
-        let whole = |marked: &[bool]| component.iter().all(|&step| marked[step]);
+        let whole = |marked: &[bool]| {
+            component.iter().all(|&step| {
+                tick();
+                marked[step]
+            })
+        };
         let mut pending = vec![component.clone()];
         while let Some(within) = pending.pop() {
             if whole(&covered) {
@@ -126,6 +131,7 @@ fn shortest_loop(edges: &[Vec<usize>], within: &[usize], first: usize) -> Option
     let mut queue = VecDeque::from([first]);
     while let Some(step) = queue.pop_front() {
         for &next in &edges[step] {
+            tick();
             if next == first {
                 return Some(closed_path(first, step, &from));
             }
@@ -181,6 +187,7 @@ fn cyclic_components(edges: &[Vec<usize>], within: &[usize]) -> Vec<Vec<usize>> 
         on_stack[root] = true;
         while let Some(&mut (step, ref mut edge)) = calls.last_mut() {
             if let Some(&next) = edges[step].get(*edge) {
+                tick();
                 *edge += 1;
                 if !inside(next) {
                     continue;
@@ -220,4 +227,61 @@ fn cyclic_components(edges: &[Vec<usize>], within: &[usize]) -> Vec<Vec<usize>> 
         }
     }
     components
+}
+
+/// Counts one step of the search for [`cycles`]: one edge looked at, or
+/// one step looked at in checking whether a component is covered. Only
+/// test builds count, and only within [`within_steps`].
+#[inline]
+fn tick() {
+    #[cfg(test)]
+    BUDGET.with(|budget| {
+        if let Some(Budget { taken, limit }) = budget.get() {
+            let taken = taken + 1;
+            assert!(taken <= limit, "the search took more than {limit} steps");
+            budget.set(Some(Budget { taken, limit }));
+        }
+    });
+}
+
+/// Runs `run` with the search for [`cycles`] on the current thread
+/// allowed at most `limit` steps, as [`tick`] counts them, and gives what
+/// `run` gives. Inside another call, its steps count toward that call's
+/// limit too.
+///
+/// # Panics
+///
+/// At the first step past `limit`, or past the limit of a call around it,
+/// naming how many steps were left.
+#[cfg(test)]
+pub(super) fn within_steps<T>(limit: u64, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Budget>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUDGET.with(|budget| {
+                let inner = budget.get().map_or(0, |inner| inner.taken);
+                budget.set(self.0.map(|outer| Budget {
+                    taken: outer.taken + inner,
+                    ..outer
+                }));
+            });
+        }
+    }
+    let limit = BUDGET.with(std::cell::Cell::get).map_or(limit, |outer| {
+        limit.min(outer.limit.saturating_sub(outer.taken))
+    });
+    let _restore = Restore(BUDGET.with(|budget| budget.replace(Some(Budget { taken: 0, limit }))));
+    run()
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+struct Budget {
+    taken: u64,
+    limit: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static BUDGET: std::cell::Cell<Option<Budget>> = const { std::cell::Cell::new(None) };
 }
