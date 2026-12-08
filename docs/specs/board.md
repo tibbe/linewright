@@ -1,57 +1,59 @@
 # Board
 
-Work on a repository is spread over many issues and pull requests, and each
-waits on something different: an agent, a check, a person. A maintainer needs
-to see where each piece of work stands, and which of it waits for them,
-without opening each item on GitHub. The board shows the items that
-Linewright works on, on one screen, as cards in the columns of their statuses.
+Work on a repository is spread over many issues and pull requests. Each issue
+or pull request waits on something different: an agent, a check or a person. A
+maintainer needs to see where each piece of work stands, and which pieces of
+work wait for the maintainer. The maintainer should not have to open each item
+on GitHub to see either. The board shows the items that Linewright works on,
+on one screen. Each item is a card in the column of the item's status.
 The Item screen and `lw explain` say where one item stands and why.
 
 For example, the operator wonders why #42 has not moved in an hour.
-`lw explain 42` shows a run on it that has been at its `rework` stage for 50
-minutes,
-and `lw logs 42 --follow` shows the agent waiting on a test that hangs.
+`lw explain 42` shows a run on #42 that has been at the run's `rework` stage
+for 50 minutes. `lw logs 42 --follow` shows that the agent waits on a test that
+hangs.
 
 ## User Stories
 
 1. As a maintainer, I want to see all of Linewright's work on one screen,
-   with what needs a person apart from the rest, so that I know where to
-   act.
-2. As a maintainer, I want to narrow the board to the work I am party to, so
-   that I find mine quickly.
+   with the work that needs a person apart from the rest of the work, so that
+   I know where to act.
+2. As a maintainer, I want to narrow the board to the work that I am party to,
+   so that I find my work quickly.
 3. As a maintainer, I want to see where my issue or pull request stands and
-   what it waits for, as soon as it changes, so that I do not wait on GitHub
-   for news.
-4. As an operator, I want to ask why an issue or pull request is not moving,
-   including why Linewright is not working on it at all, so that I can unblock
-   it.
+   what the issue or pull request waits for, as soon as it changes, so that I
+   do not wait on GitHub for news.
+4. As an operator, I want to ask why an issue or pull request does not move,
+   including why Linewright does not work on the issue or pull request at all,
+   so that I can unblock the issue or pull request.
 
 ## Statuses
 
 An item of Linewright's work has at most one status: the first row of this
 table that fits the item.
 
-| Status         | When                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------ |
-| Done           | The item is closed or merged, except as under "Work on a closed item" below.         |
-| Working        | One of its runs is working.                                                          |
-| Needs a person | The item has the `ready-for-human` label, or its last run failed.                    |
-| In review      | The item is an open pull request, an open pull request closes it, or one of its runs is waiting. |
-| Ready          | An event waits to start a run on the item.                                           |
+| Status         | When                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| Done           | The item is closed or merged, except as under "Work on a closed item" below.                                   |
+| Working        | One of the item's runs is working.                                                                             |
+| Needs a person | The item has the `ready-for-human` label, or the item's last run failed.                                       |
+| In review      | The item is an open pull request, an open pull request closes the item, or one of the item's runs is waiting. |
+| Ready          | An event waits to start a run on the item.                                                                     |
 
-- **Linewright's work.** An item is Linewright's work if a run has held it,
-  if a run filed it, or if an event waits to start a run on it
-  ([One run at a time](runs.md#one-run-at-a-time)). No other item has a
+- **Linewright's work.** An item is Linewright's work if a run has held the
+  item, if a run filed the item, or if an event waits to start a run on the
+  item ([One run at a time](runs.md#one-run-at-a-time)). No other item has a
   status.
-- **Its runs.** For an item's status, its runs are the runs that have held
-  it. An issue's runs are also the runs of each pull request that closes it.
-  A run that started while that pull request was closed or merged is not one
-  of them. For example, pull request #50 closes issue #43. A run that started
-  on #50 while #50 was open is a run of #43 too. A run that started on #50
-  after #50 merged is a run of #50 alone. An item's last run is the one of
-  its runs that started last.
+- **An item's runs.** For an item's status, the item's runs are the runs that
+  have held the item. An issue's runs are also the runs of each pull request
+  that closes the issue. A run that started while that pull request was closed
+  or merged is not one of the issue's runs. For example, pull request #50
+  closes issue #43. A run that started on #50 while #50 was open is a run of
+  #43 too. A run that started on #50 after #50 merged is a run of #50 alone.
+  An item's last run is the run, among the item's runs, that started last.
 - **Work on a closed item.** A closed or merged item is not Done while one of
-  its runs is working. One of its runs that failed does not keep it from Done.
+  the item's runs is working. A run of the item that failed does not keep the
+  item from Done.
 - **No status.** An item that fits no row has no status and no card.
 - **An event that waits.** An event waits to start a run while an open issue
   blocks the item ([What starts a run](pipeline.md#what-starts-a-run)),
@@ -63,225 +65,240 @@ table that fits the item.
 `explain N` brings together what Linewright knows about #N, and points to
 `runs` and `logs` for the detail.
 
-- **What it shows.** For issue or pull request #N:
-  - the items that it relates to: its parent issue and its sub-issues, the
-    issues that a pull request closes, and the pull requests that close an
+- **What `explain` shows.** For issue or pull request #N:
+  - the items that #N relates to: the parent issue and the sub-issues of #N,
+    the issues that a pull request closes, and the pull requests that close an
     issue;
-  - its status ([Statuses](#statuses)), and when `serve` last read it;
-  - each thing Linewright waits for before it acts on #N next, naming what
-    ends the wait, such as "the usage limit, until 14:30 UTC", "the drain,
-    until `serve` restarts" or "the environment, until it is built"
+  - the status of #N ([Statuses](#statuses)), and the time when `serve` last
+    read #N;
+  - each thing that Linewright waits for before Linewright acts on #N next,
+    and what ends the wait, such as "the usage limit, until 14:30 UTC", "the
+    drain, until `serve` restarts" or "the environment, until it is built"
     ([Holds](runs.md#holds));
-  - its runs in flight, each with the stage that it is at;
-  - a failed run on it that can be resumed
+  - the runs of #N that are in flight, each run with the stage that the run is
+    at;
+  - a failed run on #N that can be resumed
     ([A failed run](runs.md#a-failed-run));
-  - its latest three past runs, as `runs N` lists them.
-- **The runs that it lists.** Only the runs that have held #N
-  ([`lw runs`](runs.md#lw-runs)). It lists no run of a pull request that
-  closes #N.
+  - the latest three past runs of #N, as `runs N` lists those runs.
+- **The runs that `explain` lists.** `explain` lists only the runs that have
+  held #N ([`lw runs`](runs.md#lw-runs)). `explain` lists no run of a pull
+  request that closes #N.
 - **An item without a status.** `serve` reads #N from GitHub. `explain` says
   that the item has no status. For an item that lacks the required label
-  ([Labels](repository.md#labels)), it also says that no run starts on the
-  item without that label.
-- **Its lines.** `explain` writes a line for each part below that #N has, in
-  this order, as "LABEL: VALUE":
+  ([Labels](repository.md#labels)), `explain` also says that no run starts on
+  the item without that label.
+- **The lines of `explain`.** `explain` writes a line for each part below that
+  #N has, in this order, as "LABEL: VALUE":
 
   | LABEL | VALUE |
   | --- | --- |
   | "#N", in bold on a terminal | #N's title |
-  | "status" | the status's name, then " — " and the line of its card where the card has one, such as "Working — implement · 12m". For an item without a status, "none: Linewright leaves it alone", or, for one that lacks the required label, "none: Linewright leaves it alone, and no run starts on it without the label `LABEL`" |
+  | "status" | the name of the status, then " — " and the line of the card of #N where the card has a line, such as "Working — implement · 12m". For an item without a status, "none: Linewright leaves it alone", or, for an item that lacks the required label, "none: Linewright leaves it alone, and no run starts on it without the label `LABEL`" |
   | "last read" | the time when `serve` last read #N |
-  | "waiting for" | a thing that Linewright waits for, one line for each, as the table below says |
-  | "repository file Linewright cannot use" | a file and its error, as "FILE: PROBLEM", FILE in code font, one line for each ([Linewright's files](repository.md#linewrights-files)) |
+  | "waiting for" | a thing that Linewright waits for, one line for each thing, as the table below says |
+  | "repository file Linewright cannot use" | a file and the file's error, as "FILE: PROBLEM", with FILE in code font, one line for each file ([Linewright's files](repository.md#linewrights-files)) |
   | "parent issue" | the parent issue, as "#N" |
   | "sub-issues" | the sub-issues, as "#A, #B", then " (N of M closed)" |
   | "pull requests" | the pull requests that close #N, as "#A, #B" |
   | "closes" | the issues that #N closes, as "#A, #B" |
   | "filed by" | "run ID" |
-  | "run in flight" | the run, as `lw runs` writes it ([`lw runs`](runs.md#lw-runs)), one line for each |
+  | "run in flight" | the run, as `lw runs` writes the run ([`lw runs`](runs.md#lw-runs)), one line for each run |
   | "failed run" | "ID, which `lw resume ID` resumes" |
-  | "past run" | a past run, as `lw runs` writes it, one line for each, then the line "left out: N earlier runs; show them with lw runs N" where it cut the list |
+  | "past run" | a past run, as `lw runs` writes the run, one line for each run, then the line "left out: N earlier runs; show them with lw runs N" where `explain` cut the list |
 
-  A time is as [Output](operation.md#output) writes it.
-- **What it waits for.** A line of "waiting for" is the first row of this table
-  that fits the thing, where TIME is a time as above:
+  A time is as [Output](operation.md#output) writes a time.
+- **What Linewright waits for.** A line of "waiting for" is the first row of
+  this table that fits the thing, where TIME is a time as above:
 
   | The thing | The line |
   | --- | --- |
   | a run that holds #N | "run ID, until it ends or comes to a wait" |
-  | one open issue that blocks it | "#A, until it is closed" |
-  | more than one | "#A and #B, until they are closed", or "#A, #B and #C, until they are closed" |
+  | one open issue that blocks #N | "#A, until it is closed" |
+  | more than one open issue that blocks #N | "#A and #B, until they are closed", or "#A, #B and #C, until they are closed" |
   | the drain | "the drain, until `serve` restarts" |
   | the usage limit, with a reset time | "the usage limit, until TIME" |
   | the usage limit, with no reset time | "the usage limit, until no session waits for it" |
   | the environment | "the environment, until it is built" |
   | the files | "the repository's files, until the default branch has files that Linewright can use" |
   | a place among the working runs | "a place among the working runs, until fewer than `max-runs` runs work" |
-- **Status in JSON.** An item's status is its name in kebab-case, such as
-  `needs-a-person`, and null for an item without one.
+- **Status in JSON.** In JSON, an item's status is the name of the status in
+  kebab-case, such as `needs-a-person`, and null for an item without a status.
 
 ## Screens
 
 | Screen | Reached from                                                    | Purpose                                                                             |
 | ------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Board  | the navigation ([Shell](shell.md)), and opening the UI | see where each item stands, and which need a person                        |
+| Board  | the navigation ([Shell](shell.md)), and opening the UI | see where each item stands, and which items need a person                  |
 | Item   | an item's title on Board, Item, Runs, Run or Task; on Item, the number in "Parent" and a row of a table of related items | see where one item stands, what the item waits for, the items that the item relates to, and the runs on the item |
 
 ### Board
 
 - **Address.** `/`.
 - **Layout.** The filters, then the board. The board is five columns side by
-  side. Lanes cross them, one under another, a lane per piece of work. Each card
-  is in its lane and in the column of its item's status
-  ([Statuses](#statuses)). As the reader scrolls, the column heads stay
-  at the top, with the head of the lane they are in under them.
+  side. Lanes cross the columns, one lane under another, a lane per piece of
+  work. Each card is in the card's lane and in the column of the status of the
+  card's item ([Statuses](#statuses)). As the reader scrolls, the column heads
+  stay at the top, with the head of the lane they are in under them.
 - **Filters.** [Filters](components.md#filters) that hold one filter, Person
   ([Filtering by person](#filtering-by-person)).
 - **Columns.** One column for each status ([Statuses](#statuses)), with the
   status's name, in this order: Needs a person, Ready, Working, In review,
-  Done. The columns share the board's width, each at least 200px, and all
-  five fit beside the navigation rail from 1440px wide.
+  Done. The columns share the board's width, and each column is at least 200px
+  wide. All five columns fit beside the navigation rail from 1440px wide.
 - **The column heads** are a row in `bg-base-100`, `h-8` tall, that holds each
   column's name, in `font-semibold`.
-- **No cap.** A column is never cut.
+- **No cap.** The board never cuts a column.
 - **Needing a person.** The screen's title carries the count of cards in Needs a
-  person on the whole board, however it is filtered.
+  person on the whole board, however the board is filtered.
 - **What has a card.** Each item that has a status ([Statuses](#statuses)).
-  An issue whose sub-issues have cards has no card of its own: it is the
-  head of their lane ([Lanes](#lanes)).
+  An issue whose sub-issues have cards has no card of the issue's own: the
+  issue is the head of the lane of those sub-issues ([Lanes](#lanes)).
 - **One card per piece of work.** The card is the issue. A pull request
-  shows on the card of each issue that it closes and that has a card. A pull
-  request has its own card if it closes no issue with a card. It also has
-  its own card if one of its runs started while it was closed or merged.
+  shows on the card of each issue that the pull request closes and that has a
+  card. A pull request has a card of the pull request's own if the pull
+  request closes no issue with a card. A pull request also has such a card if
+  one of the pull request's runs started while the pull request was closed or
+  merged.
 - **Order in a column.** Ascending by number, within each lane.
 
 #### Lanes
 
 - **A lane.** Where an issue has sub-issues with cards, the lane's head shows
-  the issue's title and number, then "— N/M sub-issues closed", where N of its M
-  sub-issues are closed. Its cards are those sub-issues. Otherwise, the head
-  shows the item's title and number, and the item is its one card.
-- **Its look.** A lane stands apart from the screen around it, and each of
-  its cards stands apart from the lane. A lane is in the colour and shadow of a
-  [card](components.md#card), with `px-2` at its sides and `pb-2` at its foot.
-  In a lane, the columns are `gap-2` apart, and so are the cards in a column.
-- **A lane's head** is its top row, in `bg-base-200`, at least `h-10` tall, with
-  `pt-2` above its text. It is one line in `font-semibold`, of which only the
-  title is cut to fit. It holds, `gap-1` apart:
+  the issue's title and number, then "— N/M sub-issues closed", where N of the
+  issue's M sub-issues are closed. The lane's cards are those sub-issues.
+  Otherwise, the head shows the item's title and number, and the item is the
+  lane's one card.
+- **A lane's look.** A lane stands apart from the screen around the lane, and
+  each of the lane's cards stands apart from the lane. A lane is in the colour
+  and shadow of a [card](components.md#card), with `px-2` at the lane's sides
+  and `pb-2` at the lane's foot. In a lane, the columns are `gap-2` apart, and
+  so are the cards in a column.
+- **A lane's head** is the lane's top row, in `bg-base-200`, at least `h-10`
+  tall, with `pt-2` above the text of the head. The head is one line in
+  `font-semibold`, and only the title of that line is cut to fit. The head
+  holds, `gap-1` apart:
   - Icon: the item's icon ([Icons](design_system.md#icons)), `size-[1em]`.
   - Title: the item's title, a daisyUI `link`, `link-hover`, to the item's
     [Item](#item), cut to fit.
   - Number: the item's number, in `secondary-text` and `font-normal`, a daisyUI
     `link`, `link-hover`, to the item on GitHub.
   - The rest of the head.
-- **Finished lanes.** A lane is finished once its cards are all in Done and,
-  where its head is an issue with sub-issues, that issue is closed. It shows
-  as its head alone, with when it finished: when the last of its cards
-  entered Done or its head's issue was closed. It opens on click. The finished
-  lanes sit together under one fold that says how many there are, opens
-  on click and shows only while there is one. The finished lanes are under a
-  daisyUI `divider`. Their fold, and each finished lane, is a daisyUI
-  `collapse`, `collapse-arrow`.
-  A finished lane leaves the board when it finished before the start of the
-  Done window (`done-window`).
+- **Finished lanes.** A lane is finished once the lane's cards are all in Done
+  and, where the lane's head is an issue with sub-issues, that issue is closed.
+  A finished lane shows as the lane's head alone, with the time when the lane
+  finished: when the last of the lane's cards entered Done or the issue of the
+  lane's head was closed. A finished lane opens on click. The finished lanes
+  sit together under one fold. The fold says how many finished lanes there
+  are, opens on click and shows only while there is a finished lane. The
+  finished lanes are under a daisyUI `divider`. The fold, and each finished
+  lane, is a daisyUI `collapse`, `collapse-arrow`.
+  A finished lane leaves the board when the lane finished before the start of
+  the Done window (`done-window`).
 - **Order of lanes.** The unfinished lanes come first, latest changed first,
-  then the finished lanes, latest finished first. Lanes changed at the same
-  time are in number order.
+  then the finished lanes, latest finished first. Lanes that changed at the
+  same time are in number order.
 - **A lane's last change.** The latest thing that happened on GitHub to any
-  of its cards or to a pull request that closes one, or in Linewright to a
-  run of one of its cards' items ([Statuses](#statuses)). Such a run in
-  flight counts as a change at the current time.
+  of the lane's cards or to a pull request that closes one of those cards, or
+  in Linewright to a run of the item of one of the lane's cards
+  ([Statuses](#statuses)). Such a run in flight counts as a change at the
+  current time.
 
 #### Cards
 
-A card is the item's title and number and, under them, at most one line that
-says what its column does not: what sets the item apart from the rest of its
-column, what a person acts on, or since when it has sat. A card with nothing to
-add is its title and number alone.
+A card is the item's title and number and, under the title and number, at most
+one line. The line says what the card's column does not say: what sets the
+item apart from the rest of the item's column, what a person acts on, or since
+when the item has sat. A card with nothing to add is the item's title and
+number alone.
 
-- **Its look.** A card is a daisyUI `card`, `card-sm`, in `bg-base-100`, with
-  `shadow-xs` and no border. It holds:
+- **A card's look.** A card is a daisyUI `card`, `card-sm`, in `bg-base-100`,
+  with `shadow-xs` and no border. The card holds:
   - `card-title`: one line that holds:
     - Icon: the item's icon ([Icons](design_system.md#icons)), `size-[1em]`.
     - Title: the item's title, a daisyUI `link`, `link-hover`, to the item's
       [Item](#item), cut to fit.
     - Number: the item's number, `gap-1` after the title, in `secondary-text`
       and `font-normal`, a daisyUI `link`, `link-hover`, to the item on
-      GitHub. It always shows.
-  - Line: the text of its `card-body`, `gap-1` under its `card-title`, in
-    `secondary-text`. An item that it names is its number, a daisyUI `link`,
-    `link-hover`, to the item on GitHub. A pull request has Octicons'
-    `git-pull-request`, `size-[1em]`, `gap-1` before its number.
+      GitHub. The number always shows.
+  - Line: the text of the card's `card-body`, `gap-1` under the card's
+    `card-title`, in `secondary-text`. An item that the line names is the
+    item's number, a daisyUI `link`, `link-hover`, to the item on GitHub. A
+    pull request has Octicons' `git-pull-request`, `size-[1em]`, `gap-1`
+    before the pull request's number.
 - **The first that holds.** Where more than one row of a column holds, the
-  line is the first.
+  line is the line of the first of those rows.
 - **More than one working run.** Where more than one of an item's runs is
   working, the line in Working is for the run that started last.
-- **Card status.** A card whose line has a card status shows it. Card
-  statuses, most pressing first: failed, waiting for a person, in flight,
-  paused or queued. Each shows as a status
+- **Card status.** A card whose line has a card status shows that card status.
+  The card statuses, most pressing first: failed, waiting for a person, in
+  flight, paused or queued. Each card status shows as a status
   ([Status](design_system.md#status)): failed as failed, waiting for a person
   as waiting, in flight as in flight, and paused or queued as paused. A card
-  that shows a card status has an edge `3px` wide at its start in its colour,
-  and its icon, `size-[1em]`, in `base-content`, `gap-1` before its line.
+  that shows a card status has an edge `3px` wide at the card's start in the
+  colour of the card status. The card also has the icon of the card status,
+  `size-[1em]`, in `base-content`, `gap-1` before the card's line.
 - **Done.** A card in Done is quieter than the rest, at `opacity-60`.
-- **How it ended.** An item in Done shows as done where it merged or a merged
-  pull request closed it, and as cancelled where it closed otherwise.
-- **When.** In Needs a person, Ready and Done, the line ends with
-  when the item entered its column, or when it was created where that is not
-  known.
+- **How an item ended.** An item in Done shows as done where the item merged
+  or a merged pull request closed the item, and as cancelled where the item
+  closed otherwise.
+- **When.** In Needs a person, Ready and Done, the line ends with the time
+  when the item entered the item's column, or with the time when the item was
+  created where the time of entry is not known.
 
 | Column | The line | When | Card status |
 | --- | --- | --- | --- |
-| Needs a person | "paused until" what ends the hold, or "queued", as in Ready | its failed run was resumed, and waits to go on ([A failed run](runs.md#a-failed-run)) | paused or queued |
-| | "run failed" | its last run failed | failed |
-| | "assigned to alice", "assigned to alice and bob", "assigned to alice, bob and carol": its assignees other than Linewright, in GitHub's order | it has such assignees | waiting for a person |
+| Needs a person | "paused until" what ends the hold, or "queued", as in Ready | the item's failed run was resumed, and the run waits to go on ([A failed run](runs.md#a-failed-run)) | paused or queued |
+| | "run failed" | the item's last run failed | failed |
+| | "assigned to alice", "assigned to alice and bob", "assigned to alice, bob and carol": the item's assignees other than Linewright, in GitHub's order | the item has such assignees | waiting for a person |
 | | nothing but the time | otherwise | waiting for a person |
-| Ready | "blocked by #12" | an open issue blocks it | |
-| | "paused until" what ends the hold ([Holds](runs.md#holds)), such as "paused until the environment is built" | its run would start, but for a hold | paused or queued |
-| | "queued" | its run would start, but the working runs are at `max-runs` | paused or queued |
+| Ready | "blocked by #12" | an open issue blocks the item | |
+| | "paused until" what ends the hold ([Holds](runs.md#holds)), such as "paused until the environment is built" | the item's run would start, but for a hold | paused or queued |
+| | "queued" | the item's run would start, but the working runs are at `max-runs` | paused or queued |
 | | nothing but the time | otherwise | |
-| Working | the stage that its working run is at and for how long, such as "implement · 12m" | always | in flight |
-| In review | its pull request, where the card is not the pull request itself, then what stops it merging, the first of the table below that holds | always; a pull request opened by someone else is "#42 by alice" | that of what stops it merging |
-| Done | "closed in #42", the pull request whose merge made it done | an issue a merged pull request made done | |
-| | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known | an issue closed otherwise | |
-| | "merged" | a pull request merged | |
-| | "closed without merging" | a pull request closed unmerged | |
+| Working | the stage that the item's working run is at and for how long, such as "implement · 12m" | always | in flight |
+| In review | the item's pull request, where the card is not the pull request itself, then what stops the pull request merging, the first row of the table below that holds | always; a pull request that someone else opened is "#42 by alice" | the card status of what stops the pull request merging |
+| Done | "closed in #42", the pull request whose merge made the issue done | an issue that a merged pull request made done | |
+| | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known | an issue that closed otherwise | |
+| | "merged" | a pull request that merged | |
+| | "closed without merging" | a pull request that closed unmerged | |
 
-What stops a pull request merging, in the order the line picks from:
+What stops a pull request merging, in the order that the line picks from:
 
-| What stops it merging | When | Card status |
+| What stops the pull request merging | When | Card status |
 | --- | --- | --- |
 | "paused until" what ends the hold, or "queued", as in Ready | a run would start on it, as in Ready | paused or queued |
 | "checks failed" | a check failed | failed |
 | "checks running" | a check has not finished | in flight |
-| "conflicts" | it cannot merge cleanly | failed |
-| "behind main", naming the default branch | it is behind the default branch | |
-| "draft" | it is a draft | |
+| "conflicts" | the pull request cannot merge cleanly | failed |
+| "behind main", where "main" is the name of the default branch | the pull request is behind the default branch | |
+| "draft" | the pull request is a draft | |
 | "changes requested" | GitHub's review decision is that changes are requested | waiting for a person |
-| "review required" | GitHub requires a review before it merges, such as a code owner's, that it has not had | waiting for a person |
+| "review required" | GitHub requires a review before the pull request merges, such as a code owner's review, that the pull request has not had | waiting for a person |
 | "approved" | GitHub's review decision is approved | |
 | nothing | otherwise | |
 
 #### Filtering by person
 
-The board has one filter ([Filters](components.md#filters)), Person: it
+The board has one filter ([Filters](components.md#filters)), Person. Person
 narrows the board to the cards that match a person. A card matches whoever
-is party to its item, to a pull request on it or, for a sub-issue, to its
-parent issue: a person who opened it, is assigned to it or reviews it.
+is party to the card's item, to a pull request on the item or, for a
+sub-issue, to the parent issue of the sub-issue. A person is party to an item
+if the person opened the item, is assigned to the item or reviews the item.
 
 - **Opening.** An issue that a run filed counts as opened by the person who
-  opened that run's item. Linewright follows this back until it reaches an
-  account other than its own. An issue that a run without an item filed
-  stays Linewright's.
+  opened that run's item. Linewright follows this rule back until Linewright
+  reaches an account other than Linewright's own account. An issue that a run
+  without an item filed stays Linewright's.
 - **Linewright.** Linewright is party to nothing.
 - **Reviewing.** A person reviews a pull request while a review is
-  requested of them by name, and once they have reviewed it.
-- **Lanes.** A lane shows while any of its cards matches.
-- **Lane heads.** A lane's head, with its sub-issues closed of total, is the
-  whole lane's.
-- **The people.** Person is a list of logins: each person some card on the
-  whole board matches, however it is filtered, and whoever is chosen. It
-  has nothing to type in. It is a `select`.
+  requested of the person by name, and once the person has reviewed the pull
+  request.
+- **Lanes.** A lane shows while any of the lane's cards matches.
+- **Lane heads.** A lane's head, with the lane's sub-issues closed of total,
+  is the whole lane's.
+- **The people.** Person is a list of logins: each person that some card on
+  the whole board matches, however the board is filtered, and whoever is
+  chosen. Person has nothing to type in. Person is a `select`.
 
 ### Item
 
@@ -366,4 +383,4 @@ The related items:
 - A layout of the board for narrow screens.
 - A home screen of the items that wait for a person, in the manner of an
   inbox.
-- A status of a lane's own: its cards carry theirs.
+- A status of a lane's own: the lane's cards carry their own statuses.
