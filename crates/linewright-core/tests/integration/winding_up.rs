@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use futures_util::FutureExt as _;
+
 use linewright_core::testing::*;
 use linewright_core::winding_up::{Remaining, WindingUp};
 
@@ -86,11 +88,8 @@ async fn the_wait_waits_for_and_logs_what_is_spawned_while_it_waits() {
     let winding_up = WindingUp::new(Arc::new(FakeClock::new()));
     let first = held(&winding_up, clone("issue-1-AbC123"));
     let mut exiting = winding_up.exiting();
-    let waiting = tokio::spawn({
-        let winding_up = winding_up.clone();
-        async move { winding_up.wait().await }
-    });
-    exiting.wait_for(|waits| !waits.is_empty()).await.unwrap();
+    let mut waiting = std::pin::pin!(winding_up.wait());
+    assert!((&mut waiting).now_or_never().is_none());
 
     let late = held(&winding_up, Remaining::LeftClones);
     first.send(()).unwrap();
@@ -98,10 +97,9 @@ async fn the_wait_waits_for_and_logs_what_is_spawned_while_it_waits() {
         .wait_for(|waits| *waits == [Remaining::LeftClones])
         .await
         .unwrap();
-    tokio::task::yield_now().await;
-    let ended_before_the_late = waiting.is_finished();
+    let ended_before_the_late = (&mut waiting).now_or_never().is_some();
     late.send(()).unwrap();
-    waiting.await.unwrap();
+    waiting.await;
 
     assert!(!ended_before_the_late);
     assert_eq!(

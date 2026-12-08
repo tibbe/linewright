@@ -89,11 +89,40 @@ const TRIES_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(
 
 /// Claims `repo` on this host for this process, until it ends however it
 /// ends: a claim left by a `serve` that has ended never blocks the next.
+pub fn claim(dir: &Path, repo: &str) -> Result<Claimed, ClaimError> {
+    claim_looking_again(dir, repo, waiting_out_a_look())
+}
+
+/// Every [`TRIES_AGAIN_AFTER`], whether to try the lock again, until
+/// [`WAITS_OUT_LOOKING_FOR`] has passed.
 #[expect(
     clippy::disallowed_methods,
-    reason = "a lock another process holds until it exits, which nothing announces"
+    reason = "a look at the lock by another process, which nothing announces the end of"
 )]
-pub fn claim(dir: &Path, repo: &str) -> Result<Claimed, ClaimError> {
+fn waiting_out_a_look() -> impl FnMut() -> bool {
+    let looked_until = std::time::Instant::now() + WAITS_OUT_LOOKING_FOR;
+    move || {
+        if std::time::Instant::now() >= looked_until {
+            return false;
+        }
+        std::thread::sleep(TRIES_AGAIN_AFTER);
+        true
+    }
+}
+
+/// As [`claim`], trying the lock again while only a look at it by
+/// [`is_claimed`] holds it, for as long as `again`, asked before each try,
+/// says to.
+///
+/// # Errors
+///
+/// As [`claim`]'s, and that the lock stays locked once `again` says not to
+/// try it again.
+pub fn claim_looking_again(
+    dir: &Path,
+    repo: &str,
+    mut again: impl FnMut() -> bool,
+) -> Result<Claimed, ClaimError> {
     private_dir(dir)?;
     let path = socket_path(dir, repo);
     let lock_path = lock_path(dir, repo);
@@ -104,7 +133,6 @@ pub fn claim(dir: &Path, repo: &str) -> Result<Claimed, ClaimError> {
         .mode(0o600)
         .open(&lock_path)
         .with_context(|| format!("opening {}", lock_path.display()))?;
-    let looked_until = std::time::Instant::now() + WAITS_OUT_LOOKING_FOR;
     loop {
         match lock.try_lock() {
             Ok(()) => break,
@@ -115,13 +143,12 @@ pub fn claim(dir: &Path, repo: &str) -> Result<Claimed, ClaimError> {
                         path: path.display().to_string(),
                     });
                 }
-                if std::time::Instant::now() >= looked_until {
+                if !again() {
                     Err(anyhow::anyhow!(
                         "{} stays locked, though not by a `serve`",
                         lock_path.display()
                     ))?;
                 }
-                std::thread::sleep(TRIES_AGAIN_AFTER);
             }
             Err(TryLockError::Error(e)) => {
                 Err(e).with_context(|| format!("locking {}", lock_path.display()))?;

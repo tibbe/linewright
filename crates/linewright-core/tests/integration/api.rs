@@ -1,6 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -269,27 +268,46 @@ async fn a_socket_a_dead_serve_left_behind_does_not_block_a_new_one() {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a look at the claim, as another process takes, which only real time ends"
-)]
-async fn a_serve_starting_while_drain_looks_at_the_claim_takes_it() {
+async fn a_serve_starting_while_drain_looks_at_the_claim_takes_it_once_the_look_ends() {
     let runtime_dir = tempfile::tempdir().unwrap();
     let dir = private_socket_dir(runtime_dir.path());
     let held_as_drain_looks =
         std::fs::File::create(api::socket_path(&dir, REPO).with_extension("lock")).unwrap();
     held_as_drain_looks.lock_shared().unwrap();
-    let looked = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        drop(held_as_drain_looks);
+    let mut looking = Some(held_as_drain_looks);
+    let mut tries_again = 0;
+
+    let claimed = api::claim_looking_again(&dir, REPO, || {
+        tries_again += 1;
+        looking.take();
+        true
     });
 
-    let claimed = tokio::task::spawn_blocking(move || api::claim(&dir, REPO))
-        .await
-        .unwrap();
-
-    looked.await.unwrap();
     assert!(claimed.is_ok(), "{:?}", claimed.err());
+    assert_eq!(tries_again, 1);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_claim_whose_lock_a_look_holds_for_longer_than_it_waits_fails_saying_so() {
+    let runtime_dir = tempfile::tempdir().unwrap();
+    let dir = private_socket_dir(runtime_dir.path());
+    let lock_path = api::socket_path(&dir, REPO).with_extension("lock");
+    let held_as_drain_looks = std::fs::File::create(&lock_path).unwrap();
+    held_as_drain_looks.lock_shared().unwrap();
+
+    let claimed = api::claim_looking_again(&dir, REPO, || false);
+
+    let error = claimed.err().map(|e| e.to_string());
+    assert_eq!(
+        error.as_deref(),
+        Some(
+            format!(
+                "{} stays locked, though not by a `serve`",
+                lock_path.display()
+            )
+            .as_str()
+        )
+    );
 }
 
 #[test_log::test]
