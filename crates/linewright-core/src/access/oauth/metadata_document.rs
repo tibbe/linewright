@@ -251,7 +251,7 @@ fn proxy_of(intercept: &Intercept) -> anyhow::Result<reqwest::Proxy> {
 /// resolves to is public.
 #[expect(
     clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
+    reason = "a DNS lookup, which only real time bounds"
 )]
 async fn public_address(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
     let bare = host.trim_start_matches('[').trim_end_matches(']');

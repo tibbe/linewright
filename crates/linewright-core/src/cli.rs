@@ -454,7 +454,7 @@ async fn setup_command_before_any_poll(lw: Lw<'_>, config: &Config) -> Result<bo
 /// then its end: through `serve`, or else from what is kept.
 #[expect(
     clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
+    reason = "serve, another process, hanging up as it stops, which only real time sees through"
 )]
 async fn follow_build(config: &Config, build: BuildId, from: u64, json: bool) -> u8 {
     let work_dir = match config.repo_work_dir() {
@@ -685,7 +685,7 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
+    reason = "serve, another process, hanging up as it stops, which only real time sees through"
 )]
 async fn follow_logs(
     config: &Config,

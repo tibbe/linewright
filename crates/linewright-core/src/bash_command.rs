@@ -292,7 +292,7 @@ impl Group {
     /// `grace`; SIGKILL at once without a grace.
     #[expect(
         clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
+        reason = "the grace other processes are given to end, which only real time gives"
     )]
     fn end(mut self, grace: Duration) {
         let signal = if grace.is_zero() {

@@ -505,7 +505,7 @@ impl RunRecords {
     /// they were last read.
     #[expect(
         clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
+        reason = "files other processes write as they go, which nothing announces"
     )]
     pub async fn next<T>(
         &mut self,

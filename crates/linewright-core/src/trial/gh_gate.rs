@@ -160,7 +160,7 @@ const AFTER_FAILED_ACCEPT: Duration = Duration::from_millis(100);
 /// aborted, which ends them all.
 #[expect(
     clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
+    reason = "the system failing to accept, which only real time eases"
 )]
 async fn serve(listener: UnixListener, forward: Arc<Forward>) {
     let mut connections = tokio::task::JoinSet::new();
