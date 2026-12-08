@@ -11,6 +11,7 @@ use super::names::OutputName;
 use super::plan::{Made, OutputError, item_of};
 use super::settings::{Can, Target};
 use crate::domain::{Login, MergeMethod, Number};
+use crate::runs::End;
 use crate::store::json::IssueState;
 use crate::store::operations::{Reason, RepoFacts, RunFacts};
 use crate::store::{Categories, HideReason, MilestoneChange, ReviewEvent, Side};
@@ -937,19 +938,142 @@ pub struct ResolveThread {
 /// The outputs that a result asks for, checked: each `output_id` and
 /// `temporary_id` unique, each `depends-on` naming an earlier output, each
 /// `temporary_id` named that of an earlier `create_issue`, and each output
-/// within its `max`.
+/// within its `max`; with the steps in which to make them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     requested: Vec<Requested>,
-    order: Vec<usize>,
-    /// The output that posts each review comment held for another: the
-    /// `submit_pull_request_review` of its pull request, or else the last
-    /// review comment of it in the order.
-    posted_by: BTreeMap<usize, usize>,
-    /// The review comments that post, as a `COMMENT` review, the comments
-    /// held for their pull request, there being no
-    /// `submit_pull_request_review` for it.
-    posting: BTreeSet<usize>,
+    /// What each output needs to have succeeded, by its index: each output
+    /// that it depends on, with why it fails where that one did not.
+    needs: Vec<Vec<(usize, OutputError)>>,
+    /// The outputs that need each output, by its index.
+    dependents: Vec<Vec<usize>>,
+    /// The step of each output, by its index in `steps`.
+    step_of: Vec<usize>,
+    /// The steps, in the order in which to make them.
+    steps: Vec<Step>,
+}
+
+/// A unit of the order in which a result's outputs are made. Built only by
+/// [`check`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// One output, by its index.
+    One(usize),
+    /// A review and the comments that it posts.
+    Review(ReviewStep),
+}
+
+impl Step {
+    /// The indices of its outputs, in the order of the result.
+    pub fn outputs(&self) -> Vec<usize> {
+        match self {
+            Step::One(index) => vec![*index],
+            Step::Review(review) => review.outputs(),
+        }
+    }
+
+    /// The output under whose index its writes are journalled: its one
+    /// output, or else its review, or else its last comment.
+    pub fn journalled(&self) -> usize {
+        match self {
+            Step::One(index) => *index,
+            Step::Review(review) => review.journalled(),
+        }
+    }
+
+    /// The end of each of its outputs, in the order of the result, where
+    /// the record keeps the ends `kept`, by output, and they settle it: where
+    /// it keeps one as failed or skipped, the step is not made again, and
+    /// each output whose end it does not keep fails since a review comment
+    /// that it posts did not succeed. `None` where the step is to be made.
+    pub fn settled(&self, kept: &BTreeMap<usize, End>) -> Option<Vec<(usize, End)>> {
+        let settles = kept.values().any(|end| !matches!(end, End::Done { .. }));
+        settles.then(|| {
+            self.outputs()
+                .into_iter()
+                .map(|index| {
+                    let end = kept.get(&index).cloned().unwrap_or(End::Failed {
+                        error: OutputError::CommentFailed,
+                    });
+                    (index, end)
+                })
+                .collect()
+        })
+    }
+}
+
+/// A `submit_pull_request_review` and the review comments that it posts,
+/// or, for a pull request that no `submit_pull_request_review` is for, the
+/// review comments that are posted as a `COMMENT` review: never neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewStep {
+    review: Option<usize>,
+    comments: Vec<usize>,
+}
+
+impl ReviewStep {
+    /// The index of the `submit_pull_request_review`, where there is one.
+    pub fn review(&self) -> Option<usize> {
+        self.review
+    }
+
+    /// The indices of the review comments, in the order of the result.
+    pub fn comments(&self) -> &[usize] {
+        &self.comments
+    }
+
+    /// The indices of its outputs, in the order of the result.
+    pub fn outputs(&self) -> Vec<usize> {
+        let mut outputs = self.comments.clone();
+        outputs.extend(self.review);
+        outputs.sort_unstable();
+        outputs
+    }
+
+    /// The output under whose index its write is journalled: its review,
+    /// or else its last comment.
+    pub fn journalled(&self) -> usize {
+        match (self.review, self.comments.last()) {
+            (Some(review), _) => review,
+            (None, Some(&comment)) => comment,
+            (None, None) => unreachable!("a review's step has a review or a comment"),
+        }
+    }
+
+    /// The end of each of its outputs, in the order of the result, where
+    /// the output at `cause` ended with `end` before the step's write: that
+    /// one fails, with `end`'s error, or else for why it was skipped, and
+    /// each other one since a review comment that it posts did not succeed.
+    pub fn ended_early(&self, cause: usize, end: &End) -> Vec<(usize, End)> {
+        self.outputs()
+            .into_iter()
+            .map(|index| {
+                let error = match end {
+                    _ if index != cause => OutputError::CommentFailed,
+                    End::Failed { error } => error.clone(),
+                    End::Skipped { why } => OutputError::Refused {
+                        reason: why.clone(),
+                    },
+                    End::Done { .. } => return (index, end.clone()),
+                };
+                (index, End::Failed { error })
+            })
+            .collect()
+    }
+
+    /// The end of each of its outputs, in the order of the result, where
+    /// its write ended with `end`: each ends so, the write's warnings going
+    /// to the output under whose index it is journalled.
+    pub fn ended(&self, end: &End) -> Vec<(usize, End)> {
+        let journalled = self.journalled();
+        self.outputs()
+            .into_iter()
+            .map(|index| match end {
+                End::Done { .. } if index != journalled => (index, End::Done { warnings: vec![] }),
+                End::Done { .. } | End::Skipped { .. } | End::Failed { .. } => (index, end.clone()),
+            })
+            .collect()
+    }
 }
 
 impl Asked {
@@ -958,103 +1082,56 @@ impl Asked {
         &self.requested
     }
 
-    /// The indices of the outputs in the order to make them: that of the
-    /// result, but for a `submit_pull_request_review`, which comes after the
-    /// review comments of its pull request, and the review comments of a
-    /// pull request that no `submit_pull_request_review` is for, which come
-    /// after the other outputs.
-    pub fn order(&self) -> &[usize] {
-        &self.order
+    /// The steps, in the order in which to make them: each once every
+    /// output that it needs is done, the first of those ready by its place,
+    /// which for a review is that of its `submit_pull_request_review`. A
+    /// step with no review goes at the end of the list, several in the
+    /// order of their first comments.
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
-    /// Whether the review comment at `index` posts, as a `COMMENT` review,
-    /// the comments held for its pull request with it.
-    pub fn posts_review(&self, index: usize) -> bool {
-        self.posting.contains(&index)
-    }
-
-    /// The indices of the outputs that need the output at `index` to have
-    /// succeeded: those that name it in `depends-on`, those that name the
-    /// `temporary_id` that it gives, and, for a review comment, the
-    /// output that posts it.
-    pub fn dependents(&self, index: usize) -> Vec<usize> {
-        let at = &self.requested[index];
-        (0..self.requested.len())
-            .filter(|&other| {
-                let other_one = &self.requested[other];
-                at.output_id
-                    .as_ref()
-                    .is_some_and(|id| other_one.depends_on.contains(id))
-                    || at
-                        .output
-                        .temporary_id()
-                        .is_some_and(|id| other_one.output.names().contains(id))
-                    || self.posted_by.get(&index) == Some(&other)
-            })
-            .collect()
-    }
-
-    /// The indices of the outputs that the output at `index` needs to have
-    /// succeeded, by `depends-on` or by a `temporary_id` that it names.
-    pub fn prerequisites(&self, index: usize) -> Vec<usize> {
-        (0..self.requested.len())
-            .filter(|&other| self.dependents(other).contains(&index))
-            .collect()
-    }
-
-    /// Why the output at `index` fails without a try, where `succeeded`
-    /// says which outputs succeeded: the first output that it needs that
-    /// did not, by its `output_id`, or else by the `temporary_id` that it
-    /// names. `None` where each succeeded.
-    pub fn unmet(&self, index: usize, succeeded: &[bool]) -> Option<OutputError> {
-        let at = &self.requested[index];
-        let failed = |other: &Requested| {
-            self.requested
+    /// The first output of `step` that fails without a try, where
+    /// `succeeded` says which outputs succeeded, with why: an output that
+    /// it needs, outside the step, that did not succeed, by its
+    /// `output_id`, or else by the `temporary_id` that it names. `None`
+    /// where each succeeded.
+    pub fn unmet(&self, step: &Step, succeeded: &[bool]) -> Option<(usize, OutputError)> {
+        let inside = step.outputs();
+        inside.iter().find_map(|&index| {
+            self.needs[index]
                 .iter()
-                .position(|one| std::ptr::eq(one, other))
-                .is_some_and(|other| !succeeded[other])
-        };
-        for id in &at.depends_on {
-            if let Some(other) = self
-                .requested
-                .iter()
-                .find(|one| one.output_id.as_ref() == Some(id))
-                && failed(other)
-            {
-                return Some(OutputError::DidNotSucceed { id: id.clone() });
-            }
-        }
-        for id in at.output.names() {
-            if let Some(other) = self
-                .requested
-                .iter()
-                .find(|one| one.output.temporary_id() == Some(&id))
-                && failed(other)
-            {
-                return Some(OutputError::NotFiled { id });
-            }
-        }
-        let held_failed = self
-            .posted_by
-            .iter()
-            .any(|(&comment, &by)| by == index && !succeeded[comment]);
-        held_failed.then_some(OutputError::CommentFailed)
+                .find(|(need, _)| !inside.contains(need) && !succeeded[*need])
+                .map(|(_, error)| (index, error.clone()))
+        })
     }
 
     /// Each output that the outputs at `failed` lead to through what needs
-    /// them, those included, in the order of the result.
+    /// them, those included, in the order of the result. The outputs of a
+    /// review's step count as one: where one is reached, each is.
     pub fn with_dependents(&self, failed: &BTreeSet<usize>) -> BTreeSet<usize> {
-        let mut reached = failed.clone();
-        let mut queue: Vec<usize> = failed.iter().copied().collect();
-        while let Some(index) = queue.pop() {
-            for next in self.dependents(index) {
-                if reached.insert(next) {
-                    queue.push(next);
-                }
-            }
-        }
-        reached
+        reached(failed.iter().copied(), |index| {
+            let mut next = self.steps[self.step_of[index]].outputs();
+            next.extend(&self.dependents[index]);
+            next
+        })
     }
+}
+
+/// Each index that `from` leads to through `next`, those of `from`
+/// included.
+fn reached(
+    from: impl IntoIterator<Item = usize>,
+    next: impl Fn(usize) -> Vec<usize>,
+) -> BTreeSet<usize> {
+    let mut reached = BTreeSet::new();
+    let mut queue: Vec<usize> = from.into_iter().collect();
+    while let Some(index) = queue.pop() {
+        if reached.insert(index) {
+            queue.extend(next(index));
+        }
+    }
+    reached
 }
 
 /// The outputs that `result`, which matched its stage's schema, asks for
@@ -1171,35 +1248,113 @@ pub fn check(
     if !reasons.is_empty() {
         return Err(reasons);
     }
-    let mut asked = Asked {
-        requested,
-        order: vec![],
-        posted_by: BTreeMap::new(),
-        posting: BTreeSet::new(),
-    };
-    let reviews: Vec<Option<(ReviewOf, InReview)>> = asked
-        .requested
+    let reviews: Vec<Option<(ReviewOf, InReview)>> = requested
         .iter()
         .map(|one| review_of(&one.output, can, run))
         .collect();
-    let needing = review_needs(&asked, &reviews);
-    if !needing.is_empty() {
-        return Err(needing);
+    let needs = needs_of(&requested);
+    let mut dependents: Vec<Vec<usize>> = vec![vec![]; requested.len()];
+    for (index, needed) in needs.iter().enumerate() {
+        for &(need, _) in needed {
+            if !dependents[need].contains(&index) {
+                dependents[need].push(index);
+            }
+        }
     }
-    order_reviews(&mut asked, &reviews);
-    Ok(asked)
+    let (steps, places) = steps_of(&reviews);
+    let mut looping = review_needs(&dependents, &reviews);
+    looping.extend(needs_around(&dependents, &reviews, &steps));
+    if !looping.is_empty() {
+        return Err(looping);
+    }
+    let mut step_of = vec![0; requested.len()];
+    for (at, step) in steps.iter().enumerate() {
+        for index in step.outputs() {
+            step_of[index] = at;
+        }
+    }
+    let step_needs: Vec<Vec<usize>> = steps
+        .iter()
+        .enumerate()
+        .map(|(at, step)| {
+            let needed: BTreeSet<usize> = step
+                .outputs()
+                .into_iter()
+                .flat_map(|index| &needs[index])
+                .map(|&(need, _)| step_of[need])
+                .filter(|&need| need != at)
+                .collect();
+            needed.into_iter().collect()
+        })
+        .collect();
+    let ordered = super::order::order(&step_needs, &places);
+    debug_assert_eq!(ordered.len(), steps.len(), "each step is ordered");
+    let mut place_in_order = vec![0; steps.len()];
+    for (at, &step) in ordered.iter().enumerate() {
+        place_in_order[step] = at;
+    }
+    let mut unordered: Vec<Option<Step>> = steps.into_iter().map(Some).collect();
+    Ok(Asked {
+        requested,
+        needs,
+        dependents,
+        step_of: step_of
+            .into_iter()
+            .map(|step| place_in_order[step])
+            .collect(),
+        steps: ordered
+            .into_iter()
+            .filter_map(|step| unordered[step].take())
+            .collect(),
+    })
 }
 
-/// A reason for each review comment that needs, by `depends-on`, the
-/// review that posts it, `reviews` saying which review each output is of.
-fn review_needs(asked: &Asked, reviews: &[Option<(ReviewOf, InReview)>]) -> Vec<Reason> {
+/// What each of `requested` needs to have succeeded, by its index: the
+/// outputs that its `depends-on` names, then the `create_issue` of each
+/// `temporary_id` that it names, each with why it fails where that one did
+/// not.
+fn needs_of(requested: &[Requested]) -> Vec<Vec<(usize, OutputError)>> {
+    let by_output_id: BTreeMap<&str, usize> = requested
+        .iter()
+        .enumerate()
+        .filter_map(|(index, one)| one.output_id.as_deref().map(|id| (id, index)))
+        .collect();
+    let by_temporary_id: BTreeMap<&TemporaryId, usize> = requested
+        .iter()
+        .enumerate()
+        .filter_map(|(index, one)| one.output.temporary_id().map(|id| (id, index)))
+        .collect();
+    requested
+        .iter()
+        .map(|one| {
+            let depends_on = one.depends_on.iter().filter_map(|id| {
+                by_output_id
+                    .get(id.as_str())
+                    .map(|&need| (need, OutputError::DidNotSucceed { id: id.clone() }))
+            });
+            let names = one.output.names().into_iter().filter_map(|id| {
+                by_temporary_id
+                    .get(&id)
+                    .map(|&need| (need, OutputError::NotFiled { id: id.clone() }))
+            });
+            depends_on.chain(names).collect()
+        })
+        .collect()
+}
+
+/// A reason for each review comment that needs, through what needs what,
+/// as `dependents` says, the review that posts it, `reviews` saying which
+/// review each output is of.
+fn review_needs(
+    dependents: &[Vec<usize>],
+    reviews: &[Option<(ReviewOf, InReview)>],
+) -> Vec<Reason> {
     let mut reasons = Vec::new();
     for (review, of) in reviews.iter().enumerate() {
         let Some((of, InReview::Review)) = of else {
             continue;
         };
-        let needing = asked.with_dependents(&BTreeSet::from([review]));
-        for comment in needing {
+        for comment in reached([review], |index| dependents[index].clone()) {
             if reviews[comment] == Some((*of, InReview::Comment)) {
                 reasons.push(Reason::Unreadable(format!(
                     "`outputs[{comment}]`: a review comment needs the review that posts it, \
@@ -1211,62 +1366,89 @@ fn review_needs(asked: &Asked, reviews: &[Option<(ReviewOf, InReview)>]) -> Vec<
     reasons
 }
 
-/// Orders `asked`'s outputs, `reviews` saying which review each is of:
-/// a review after the comments of its pull request, and the comments of a
-/// pull request that no review is for after the other outputs, the last of
-/// them posting the others.
-fn order_reviews(asked: &mut Asked, reviews: &[Option<(ReviewOf, InReview)>]) {
-    let submitted: BTreeSet<ReviewOf> = reviews
-        .iter()
-        .filter_map(|review| match review {
-            Some((of, InReview::Review)) => Some(*of),
-            Some((_, InReview::Comment)) | None => None,
-        })
-        .collect();
-    let unsubmitted = |index: usize| {
-        reviews[index].is_some_and(|(of, is)| is == InReview::Comment && !submitted.contains(&of))
-    };
-    let count = asked.requested.len();
-    let after: Vec<Vec<usize>> = (0..count)
-        .map(|index| match reviews[index] {
-            Some((of, InReview::Review)) => (0..count)
-                .filter(|&other| reviews[other] == Some((of, InReview::Comment)))
-                .collect(),
-            Some((_, InReview::Comment)) if unsubmitted(index) => {
-                let needing = asked.with_dependents(&BTreeSet::from([index]));
-                (0..count)
-                    .filter(|&other| !unsubmitted(other) && !needing.contains(&other))
+/// A reason for each output of a review's step of `steps` that needs
+/// another output of the step through an output outside it, as
+/// `dependents` says, which would have to be made between them: but for a
+/// review comment that needs its review, which [`review_needs`] gives,
+/// `reviews` saying which review each output is of.
+fn needs_around(
+    dependents: &[Vec<usize>],
+    reviews: &[Option<(ReviewOf, InReview)>],
+    steps: &[Step],
+) -> Vec<Reason> {
+    let mut reasons = Vec::new();
+    for step in steps {
+        let Step::Review(review) = step else {
+            continue;
+        };
+        let inside = review.outputs();
+        for &needed in &inside {
+            let outside = |index: usize| -> Vec<usize> {
+                dependents[index]
+                    .iter()
+                    .copied()
+                    .filter(|next| !inside.contains(next))
                     .collect()
+            };
+            let around = reached(outside(needed), |index| {
+                if inside.contains(&index) {
+                    vec![]
+                } else {
+                    dependents[index].clone()
+                }
+            });
+            for &needing in inside.iter().filter(|index| around.contains(index)) {
+                let its_review = reviews[needed].is_some_and(|(_, is)| is == InReview::Review)
+                    && reviews[needing].is_some_and(|(_, is)| is == InReview::Comment);
+                if !its_review {
+                    reasons.push(Reason::Unreadable(format!(
+                        "`outputs[{needing}]`: it is in one step with `outputs[{needed}]`, which \
+                         it needs through another output"
+                    )));
+                }
             }
-            Some((_, InReview::Comment)) | None => vec![],
-        })
-        .collect();
-    asked.order = order(asked, &after);
-    let mut posts: BTreeMap<ReviewOf, usize> = BTreeMap::new();
-    for &index in &asked.order {
-        match reviews[index] {
-            Some((of, InReview::Review)) => {
-                posts.entry(of).or_insert(index);
-            }
-            Some((of, InReview::Comment)) if unsubmitted(index) => {
-                posts.insert(of, index);
-            }
-            Some((_, InReview::Comment)) | None => {}
         }
     }
-    asked.posting = posts
-        .iter()
-        .filter(|(of, _)| !submitted.contains(of))
-        .map(|(_, &index)| index)
-        .collect();
+    reasons
+}
+
+/// The steps of the outputs that `reviews` says the review of, each with
+/// its place: an output that is no review comment nor review is a step of
+/// its own at its place in the list. The first review of each pull request,
+/// with the comments of it, is a step at the review's place, and each other
+/// review a step of its own. The comments of a pull request that no review
+/// is for are a step at the end of the list, several in the order of their
+/// first comments.
+fn steps_of(reviews: &[Option<(ReviewOf, InReview)>]) -> (Vec<Step>, Vec<usize>) {
+    let mut comments_of: BTreeMap<ReviewOf, Vec<usize>> = BTreeMap::new();
     for (index, review) in reviews.iter().enumerate() {
-        if let Some((of, InReview::Comment)) = review
-            && let Some(&by) = posts.get(of)
-            && by != index
-        {
-            asked.posted_by.insert(index, by);
+        if let Some((of, InReview::Comment)) = review {
+            comments_of.entry(*of).or_default().push(index);
         }
     }
+    let mut steps: Vec<(Step, usize)> = Vec::new();
+    for (index, review) in reviews.iter().enumerate() {
+        let step = match review {
+            None => Step::One(index),
+            Some((of, InReview::Review)) => Step::Review(ReviewStep {
+                review: Some(index),
+                comments: comments_of.remove(of).unwrap_or_default(),
+            }),
+            Some((_, InReview::Comment)) => continue,
+        };
+        steps.push((step, index));
+    }
+    let mut unreviewed: Vec<Vec<usize>> = comments_of.into_values().collect();
+    unreviewed.sort_unstable_by_key(|comments| comments[0]);
+    let end = reviews.len();
+    for (nth, comments) in unreviewed.into_iter().enumerate() {
+        let step = Step::Review(ReviewStep {
+            review: None,
+            comments,
+        });
+        steps.push((step, end + nth));
+    }
+    steps.into_iter().unzip()
 }
 
 /// The pull request whose review a review comment or a review is of.
@@ -1386,30 +1568,4 @@ fn duplicates(key: &str, ids: impl Iterator<Item = String>, reasons: &mut Vec<Re
             });
         }
     }
-}
-
-/// The order in which to make `asked`'s outputs: each as early as the
-/// outputs that it needs, and those that it comes `after`, allow, those of
-/// the result first where two can go. Outputs that need each other go in
-/// the order of the result.
-fn order(asked: &Asked, after: &[Vec<usize>]) -> Vec<usize> {
-    let count = asked.requested.len();
-    let needed: Vec<Vec<usize>> = (0..count)
-        .map(|index| {
-            let mut needed = asked.prerequisites(index);
-            needed.extend(&after[index]);
-            needed
-        })
-        .collect();
-    let mut done = vec![false; count];
-    let mut order = Vec::with_capacity(count);
-    while order.len() < count {
-        let next = (0..count)
-            .find(|&index| !done[index] && needed[index].iter().all(|&need| done[need]))
-            .or_else(|| (0..count).find(|&index| !done[index]))
-            .expect("an output is left");
-        done[next] = true;
-        order.push(next);
-    }
-    order
 }

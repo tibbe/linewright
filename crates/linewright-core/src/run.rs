@@ -2,6 +2,7 @@
 //! until it ends or comes to a wait. Each step is the engine's: the shell
 //! does it, reports what happened, and does the next.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,7 +25,7 @@ use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
 use crate::input;
 use crate::outputs::{
     self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, PullShown, Reads,
-    Required, Shown,
+    Required, ReviewStep, Shown, Step,
 };
 use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
 use crate::prompts;
@@ -428,6 +429,26 @@ enum One {
     Ended(End, Vec<Output>),
     /// The store refused it for a reason that the session can fix.
     SendBack(Reason),
+}
+
+/// What an output comes to before its writes are made.
+enum Prepared {
+    /// It ended without a write.
+    Ended(End),
+    /// Its comment is held for the review of the pull request `0`.
+    Held(Number),
+    /// These writes make it.
+    Writes(Vec<Write>),
+}
+
+/// How making a step went.
+enum Stepped {
+    /// Its outputs ended, each by its index, having made these issues and
+    /// pull requests.
+    Ended(Vec<(usize, End)>, Vec<Output>),
+    /// The store refused the output named so for a reason that the session
+    /// can fix.
+    SendBack(OutputName, Reason),
 }
 
 /// How making the outputs of a result went.
@@ -1306,62 +1327,39 @@ impl Run<'_> {
         };
         let mut outputs = Vec::new();
         let mut failures = Vec::new();
-        for &index in asked.order() {
+        for step in asked.steps() {
             if self.stops.now() == Some(Stop::Exit) {
                 return Ok(Making::Stopped);
             }
-            let name = asked.requested()[index].output.name();
-            let settings = can
-                .get(name)
-                .with_context(|| format!("the stage cannot ask for `{name}`"))?;
-            let key = OutputKey {
-                run: self.id(),
-                visit,
-                output: u32::try_from(index)?,
+            let ended = match self.make_step(&mut making, step, can, &ends).await? {
+                Stepped::Ended(ended, written) => {
+                    outputs.extend(written);
+                    ended
+                }
+                Stepped::SendBack(name, reason) => {
+                    return Ok(Making::SendBack {
+                        output: Some(name),
+                        reasons: vec![reason],
+                    });
+                }
             };
-            let kept = ends.get(&key.output).cloned();
-            let end = match kept {
-                Some(End::Done { .. }) | None => {
-                    let fresh = kept.is_none();
-                    let begun = self
-                        .journal
-                        .keys()
-                        .any(|write| write.visit == visit && write.output == key.output);
-                    match self
-                        .make_one(&mut making, index, settings, fresh && !begun)
-                        .await?
-                    {
-                        One::Ended(end, written) => {
-                            outputs.extend(written);
-                            if fresh {
-                                self.shell.runs.output_ended(&key, &end).await?;
-                            }
-                            kept.unwrap_or(end)
-                        }
-                        One::SendBack(reason) => {
-                            return Ok(Making::SendBack {
-                                output: Some(name),
-                                reasons: vec![reason],
-                            });
+            for (index, end) in ended {
+                let name = asked.requested()[index].output.name();
+                match end {
+                    End::Done { warnings } => {
+                        making.succeeded[index] = true;
+                        for warning in warnings {
+                            warn!(run = %self.id(), output = %name, warning, "an output was made with a warning");
                         }
                     }
-                }
-                Some(end) => end,
-            };
-            match end {
-                End::Done { warnings } => {
-                    making.succeeded[index] = true;
-                    for warning in warnings {
-                        warn!(run = %self.id(), output = %name, warning, "an output was made with a warning");
+                    End::Skipped { why } => {
+                        info!(run = %self.id(), output = %name, why, "an output was skipped");
                     }
+                    End::Failed { error } => failures.push(OutputFailed {
+                        output: name,
+                        error,
+                    }),
                 }
-                End::Skipped { why } => {
-                    info!(run = %self.id(), output = %name, why, "an output was skipped");
-                }
-                End::Failed { error } => failures.push(OutputFailed {
-                    output: name,
-                    error,
-                }),
             }
         }
         let no_pull = OutputError::Lacks { needs: Needs::Pull };
@@ -1376,11 +1374,140 @@ impl Run<'_> {
         })
     }
 
+    /// Makes `step` of what `making` makes, whose agent `can` ask for its
+    /// outputs, where the record keeps `ends`: each of its outputs' ends,
+    /// in the order of the result, recorded where the record kept none. A
+    /// step whose outputs the record keeps as done is made again from the
+    /// journal, and one that it keeps an output of as failed or skipped is
+    /// not.
+    async fn make_step(
+        &mut self,
+        making: &mut InMaking<'_>,
+        step: &Step,
+        can: &Can,
+        ends: &BTreeMap<u32, End>,
+    ) -> Result<Stepped> {
+        let visit = making.visit;
+        let mut kept = BTreeMap::new();
+        for index in step.outputs() {
+            if let Some(end) = ends.get(&u32::try_from(index)?) {
+                kept.insert(index, end.clone());
+            }
+        }
+        let (made, written) = match step.settled(&kept) {
+            Some(settled) => (settled, vec![]),
+            None => {
+                let journalled = step.journalled();
+                let begun = self.journal.keys().any(|write| {
+                    write.visit == visit && usize::try_from(write.output) == Ok(journalled)
+                });
+                let unchecked = !begun && !kept.contains_key(&journalled);
+                match step {
+                    Step::One(index) => {
+                        let settings = settings_of(can, making.asked, *index)?;
+                        match self.make_one(making, *index, settings, unchecked).await? {
+                            One::Ended(end, written) => (vec![(*index, end)], written),
+                            One::SendBack(reason) => {
+                                let name = making.asked.requested()[*index].output.name();
+                                return Ok(Stepped::SendBack(name, reason));
+                            }
+                        }
+                    }
+                    Step::Review(review) => {
+                        match self
+                            .make_review(making, step, review, can, unchecked)
+                            .await?
+                        {
+                            Stepped::Ended(ended, written) => (ended, written),
+                            sent @ Stepped::SendBack(..) => return Ok(sent),
+                        }
+                    }
+                }
+            }
+        };
+        let mut ended = Vec::with_capacity(made.len());
+        for (index, made_end) in made {
+            let end = match kept.get(&index) {
+                Some(kept_end) => kept_end.clone(),
+                None => {
+                    let key = OutputKey {
+                        run: self.id(),
+                        visit,
+                        output: u32::try_from(index)?,
+                    };
+                    self.shell.runs.output_ended(&key, &made_end).await?;
+                    made_end
+                }
+            };
+            ended.push((index, end));
+        }
+        Ok(Stepped::Ended(ended, written))
+    }
+
+    /// Makes `step`, the step of `review`, of what `making` makes, whose
+    /// agent `can` ask for its outputs: its comments are posted by one
+    /// write, the review's or else a `COMMENT` review's, and the step fails
+    /// whole, as [`ReviewStep::ended_early`] and [`ReviewStep::ended`] say.
+    /// Where it is `unchecked`, none of its writes having begun, it first
+    /// checks that each output that it needs succeeded.
+    async fn make_review(
+        &mut self,
+        making: &mut InMaking<'_>,
+        step: &Step,
+        review: &ReviewStep,
+        can: &Can,
+        unchecked: bool,
+    ) -> Result<Stepped> {
+        let asked = making.asked;
+        let ended_early = |cause, end| Ok(Stepped::Ended(review.ended_early(cause, &end), vec![]));
+        making.made.held.clear();
+        if unchecked && let Some((index, error)) = asked.unmet(step, &making.succeeded) {
+            return ended_early(index, End::Failed { error });
+        }
+        let mut pull = None;
+        for &comment in review.comments() {
+            let settings = settings_of(can, asked, comment)?;
+            match self.prepare(making, comment, settings, unchecked).await? {
+                Prepared::Held(held) => pull = Some(held),
+                Prepared::Ended(end) => return ended_early(comment, end),
+                Prepared::Writes(_) => {
+                    anyhow::bail!("the review comment `outputs[{comment}]` planned writes");
+                }
+            }
+        }
+        let journalled = review.journalled();
+        let writes = match review.review() {
+            Some(at) => {
+                let settings = settings_of(can, asked, at)?;
+                match self.prepare(making, at, settings, unchecked).await? {
+                    Prepared::Writes(writes) => writes,
+                    Prepared::Ended(end) => return ended_early(at, end),
+                    Prepared::Held(_) => anyhow::bail!("the review `outputs[{at}]` was held"),
+                }
+            }
+            None => pull
+                .and_then(|pull| making.made.post_held(pull))
+                .into_iter()
+                .collect(),
+        };
+        let settings = settings_of(can, asked, journalled)?;
+        match self
+            .write_all(making, journalled, settings, &writes)
+            .await?
+        {
+            One::Ended(end, written) => Ok(Stepped::Ended(review.ended(&end), written)),
+            One::SendBack(reason) => Ok(Stepped::SendBack(
+                asked.requested()[journalled].output.name(),
+                reason,
+            )),
+        }
+    }
+
     /// Makes the output at `index` of what `making` makes, with `settings`:
     /// where it is `unchecked`, none of its writes having begun, first
-    /// checking that each output that it needs succeeded, that its items fit
-    /// its settings and that the repository has the labels it gives. Its
-    /// writes already made are taken from the journal.
+    /// checking that each output that it needs succeeded, that its items
+    /// fit its settings and that the repository has the labels it gives.
+    /// Its writes already made are taken from the journal.
     async fn make_one(
         &mut self,
         making: &mut InMaking<'_>,
@@ -1388,17 +1515,37 @@ impl Run<'_> {
         settings: &outputs::Settings,
         unchecked: bool,
     ) -> Result<One> {
+        if unchecked
+            && let Some((_, error)) = making.asked.unmet(&Step::One(index), &making.succeeded)
+        {
+            return Ok(One::Ended(End::Failed { error }, vec![]));
+        }
+        match self.prepare(making, index, settings, unchecked).await? {
+            Prepared::Ended(end) => Ok(One::Ended(end, vec![])),
+            Prepared::Writes(writes) => self.write_all(making, index, settings, &writes).await,
+            Prepared::Held(_) => {
+                anyhow::bail!("the review comment `outputs[{index}]` is in no review")
+            }
+        }
+    }
+
+    /// What the output at `index` of what `making` makes, with `settings`,
+    /// comes to before its writes are made: where it is `unchecked`, none
+    /// of its writes having begun, after checking that its items fit its
+    /// settings and that the repository has the labels it gives. A review
+    /// comment is held in `making`.
+    async fn prepare(
+        &mut self,
+        making: &mut InMaking<'_>,
+        index: usize,
+        settings: &outputs::Settings,
+        unchecked: bool,
+    ) -> Result<Prepared> {
         let InMaking {
-            asked,
-            visit,
-            attachments,
-            ..
+            asked, attachments, ..
         } = *making;
         let requested = &asked.requested()[index];
-        let failed = |error| Ok(One::Ended(End::Failed { error }, vec![]));
-        if unchecked && let Some(error) = asked.unmet(index, &making.succeeded) {
-            return failed(error);
-        }
+        let failed = |error| Ok(Prepared::Ended(End::Failed { error }));
         let facts = self.facts(attachments);
         let reads = match outputs::reads(requested, settings, &facts, &making.made) {
             Ok(reads) => reads,
@@ -1429,7 +1576,7 @@ impl Run<'_> {
         }
         for one in &required {
             if let Some(why) = shown.items.get(&one.item).and_then(|item| one.fits(item)) {
-                return Ok(One::Ended(End::Skipped { why }, vec![]));
+                return Ok(Prepared::Ended(End::Skipped { why }));
             }
         }
         let planned = outputs::plan(
@@ -1443,12 +1590,12 @@ impl Run<'_> {
         let writes = match planned {
             Ok(Planned::Writes(writes)) => writes,
             Ok(Planned::Held { pull, comment }) => {
-                making.made.hold(pull, comment, asked.posts_review(index))
+                making.made.hold(pull, comment);
+                return Ok(Prepared::Held(pull));
             }
-            Ok(Planned::Skip(why)) => return Ok(One::Ended(End::Skipped { why }, vec![])),
+            Ok(Planned::Skip(why)) => return Ok(Prepared::Ended(End::Skipped { why })),
             Err(error) => return failed(error),
         };
-        making.made.record_posted(&writes);
         if unchecked {
             match operations::lacking_label(self.store(), &writes).await {
                 Ok(None) => {}
@@ -1464,6 +1611,27 @@ impl Run<'_> {
                 }
             }
         }
+        Ok(Prepared::Writes(writes))
+    }
+
+    /// Makes `writes`, those of the output at `index` of what `making`
+    /// makes, with `settings`, each journalled under that index. Its writes
+    /// already made are taken from the journal.
+    async fn write_all(
+        &mut self,
+        making: &mut InMaking<'_>,
+        index: usize,
+        settings: &outputs::Settings,
+        writes: &[Write],
+    ) -> Result<One> {
+        let InMaking {
+            asked,
+            visit,
+            attachments,
+            ..
+        } = *making;
+        let requested = &asked.requested()[index];
+        let failed = |error| Ok(One::Ended(End::Failed { error }, vec![]));
         let made = &mut making.made;
         let mut warnings = Vec::new();
         let mut written_items = Vec::new();
@@ -2134,6 +2302,14 @@ impl RecordsSessions for StageRecords {
             *lock_set_whole(&ended) = Some(time);
         }))
     }
+}
+
+/// The settings with which `can` lets the output at `index` of `asked` be
+/// made.
+fn settings_of<'a>(can: &'a Can, asked: &Asked, index: usize) -> Result<&'a outputs::Settings> {
+    let name = asked.requested()[index].output.name();
+    can.get(name)
+        .with_context(|| format!("the stage cannot ask for `{name}`"))
 }
 
 #[cfg(test)]

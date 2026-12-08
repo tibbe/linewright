@@ -196,30 +196,49 @@ fn an_output_that_names_an_earlier_issue_needs_it_filed() {
         ]),
     );
 
-    assert_eq!(asked.order(), [0, 1, 2, 3, 4], "the order of the result");
-    assert_eq!(asked.prerequisites(1), [0], "by `blocked_by`");
-    assert_eq!(asked.prerequisites(2), [1], "by its body");
-    assert_eq!(asked.prerequisites(3), [0]);
-    assert_eq!(asked.prerequisites(4), [3]);
+    let none = [false; 5];
     assert_eq!(
-        asked.unmet(1, &[false, false, false, false, false]),
-        Some(OutputError::NotFiled {
-            id: temporary("lw_bbb")
-        }),
+        asked.steps(),
+        (0..5).map(Step::One).collect::<Vec<_>>(),
+        "the order of the result"
+    );
+    assert_eq!(
+        asked.unmet(&Step::One(1), &none),
+        Some((
+            1,
+            OutputError::NotFiled {
+                id: temporary("lw_bbb")
+            }
+        )),
         "an issue blocked by an issue that was not filed fails without a try"
     );
     assert_eq!(
-        asked.unmet(2, &[true, false, false, false, false]),
-        Some(OutputError::NotFiled {
-            id: temporary("lw_aaa")
-        }),
+        asked.unmet(&Step::One(2), &[true, false, false, false, false]),
+        Some((
+            2,
+            OutputError::NotFiled {
+                id: temporary("lw_aaa")
+            }
+        )),
         "an issue whose body names an issue that was not filed fails without a try"
     );
     assert_eq!(
-        asked.unmet(4, &[false, false, false, false, false]),
-        Some(OutputError::DidNotSucceed { id: "link".into() })
+        asked.unmet(&Step::One(3), &none),
+        Some((
+            3,
+            OutputError::NotFiled {
+                id: temporary("lw_bbb")
+            }
+        ))
     );
-    assert_eq!(asked.unmet(3, &[true, false, false, false, false]), None);
+    assert_eq!(
+        asked.unmet(&Step::One(4), &none),
+        Some((4, OutputError::DidNotSucceed { id: "link".into() }))
+    );
+    assert_eq!(
+        asked.unmet(&Step::One(3), &[true, false, false, false, false]),
+        None
+    );
     assert_eq!(
         asked.with_dependents(&[0].into()),
         [0, 1, 2, 3, 4].into(),
@@ -1454,7 +1473,15 @@ fn a_comment_on_an_issue_that_an_earlier_output_files_waits_for_it() {
         ..Made::default()
     };
 
-    assert_eq!(asked(can, &outputs).prerequisites(1), [0]);
+    assert_eq!(
+        asked(can, &outputs).unmet(&Step::One(1), &[false, false]),
+        Some((
+            1,
+            OutputError::NotFiled {
+                id: temporary("lw_new")
+            }
+        ))
+    );
     assert_eq!(
         planned(can, &outputs, &run_on_issue(), &made),
         Ok(vec![Write::Comment {
