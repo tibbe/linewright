@@ -1,8 +1,6 @@
 //! The store's events by name, with the filter keys that each takes, and
 //! whether an event fits an entry's filter.
 
-use globset::{GlobBuilder, GlobMatcher};
-
 use crate::domain::{Login, Number};
 use crate::store::changes::Reviewer;
 use crate::store::events::{ActorKind, EventFacts, ItemState};
@@ -10,6 +8,8 @@ use crate::store::json::{
     CommitStatusJson, EventJson, NonEmpty, ReviewState, StatusState, WorkflowRunJson,
 };
 use crate::workflow_run::AttemptConclusion;
+
+pub use crate::store::path_glob::PathGlob;
 
 /// An event of the store that starts runs, by its name in a pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -416,59 +416,6 @@ impl<T> Matcher<T> {
         }
     }
 }
-
-/// A glob of paths in the repository, from its root, where `*` matches
-/// within one part of a path and `**` across parts.
-#[derive(Clone, Debug)]
-pub struct PathGlob {
-    pattern: String,
-    matcher: GlobMatcher,
-}
-
-/// A pattern that is not a glob, with the parser's error.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{error}")]
-pub struct GlobError {
-    pub pattern: String,
-    pub error: String,
-}
-
-impl PathGlob {
-    /// The glob of `pattern`.
-    ///
-    /// # Errors
-    ///
-    /// Where `pattern` is not a glob.
-    pub fn new(pattern: &str) -> Result<PathGlob, GlobError> {
-        GlobBuilder::new(pattern)
-            .literal_separator(true)
-            .build()
-            .map(|glob| PathGlob {
-                pattern: pattern.to_string(),
-                matcher: glob.compile_matcher(),
-            })
-            .map_err(|e| GlobError {
-                pattern: pattern.to_string(),
-                error: e.kind().to_string(),
-            })
-    }
-
-    pub fn pattern(&self) -> &str {
-        &self.pattern
-    }
-
-    pub fn matches(&self, path: &str) -> bool {
-        self.matcher.is_match(path)
-    }
-}
-
-impl PartialEq for PathGlob {
-    fn eq(&self, other: &PathGlob) -> bool {
-        self.pattern == other.pattern
-    }
-}
-
-impl Eq for PathGlob {}
 
 /// Which events of bots `skip_bots` keeps from fitting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1442,17 +1389,6 @@ mod tests {
             &facts("alice"),
             Some(&item(&[]))
         ));
-    }
-
-    #[test_log::test]
-    fn a_pattern_that_is_not_a_glob_is_refused_with_the_parsers_error() {
-        let error = PathGlob::new("src/[a-").unwrap_err();
-
-        assert_eq!(error.pattern, "src/[a-");
-        assert!(
-            error.error.contains("unclosed character class"),
-            "{error:?}"
-        );
     }
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
