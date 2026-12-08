@@ -29,9 +29,6 @@ use crate::store::{
 pub struct Made {
     /// The issues filed, by their `temporary_id`.
     pub filed: BTreeMap<TemporaryId, Number>,
-    /// Each issue filed blocked by the `temporary_id` of an issue not yet
-    /// filed then, which it is linked to once that one is.
-    pub blocked: Vec<(Number, TemporaryId)>,
     /// The review comments held so far for the review of each pull
     /// request, in order.
     pub held: BTreeMap<Number, Vec<ReviewComment>>,
@@ -40,17 +37,7 @@ pub struct Made {
 impl Made {
     /// Takes in that `requested` filed the issue `number`.
     pub fn record_filed(&mut self, requested: &Requested, number: Number) {
-        let Output::CreateIssue(issue) = &requested.output else {
-            return;
-        };
-        for blocker in &issue.blocked_by {
-            if let ItemRef::Temporary(id) = blocker
-                && !self.filed.contains_key(id)
-            {
-                self.blocked.push((number, id.clone()));
-            }
-        }
-        if let Some(id) = &issue.temporary_id {
+        if let Some(id) = requested.output.temporary_id() {
             self.filed.insert(id.clone(), number);
         }
     }
@@ -909,15 +896,6 @@ pub fn plan(
                     .collect(),
                 fields: issue.fields.clone(),
                 blocked_by,
-                blocks: match &issue.temporary_id {
-                    Some(id) => made
-                        .blocked
-                        .iter()
-                        .filter(|(_, blocker)| blocker == id)
-                        .map(|(blocked, _)| *blocked)
-                        .collect(),
-                    None => vec![],
-                },
             })]
         }
         Output::LinkSubIssue(link) => {

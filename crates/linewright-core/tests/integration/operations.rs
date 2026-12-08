@@ -291,7 +291,6 @@ async fn issues_are_filed_with_their_labels_assignees_fields_and_blockers_once_a
             value: FieldValue::Text("High".into()),
         }],
         blocked_by: vec![Number(1)],
-        blocks: vec![],
     });
 
     let mut run = on_issue();
@@ -308,8 +307,7 @@ async fn issues_are_filed_with_their_labels_assignees_fields_and_blockers_once_a
         labels: vec![],
         assignees: vec![],
         fields: vec![],
-        blocked_by: vec![],
-        blocks: vec![a],
+        blocked_by: vec![a],
     });
     let (second_made, second_again) = repo.twice_in_doubt(&second, &run).await;
     assert_eq!(second_made, second_again);
@@ -329,8 +327,8 @@ async fn issues_are_filed_with_their_labels_assignees_fields_and_blockers_once_a
     );
     let blockers =
         |n: Number| -> Vec<Number> { issue(n).blocked_by.iter().map(|l| l.number).collect() };
-    assert_eq!(blockers(a), [Number(1), b]);
-    assert_eq!(blockers(b), Vec::<Number>::new());
+    assert_eq!(blockers(a), [Number(1)]);
+    assert_eq!(blockers(b), [a]);
 }
 
 #[test_log::test(tokio::test)]
@@ -345,7 +343,6 @@ async fn an_issue_with_a_label_or_a_field_that_the_repository_lacks_fails() {
             assignees: vec![],
             fields,
             blocked_by: vec![],
-            blocks: vec![],
         })
     };
 
@@ -396,7 +393,6 @@ async fn a_link_of_a_new_issue_that_fails_leaves_the_issue_with_a_warning() {
         assignees: vec![],
         fields: vec![],
         blocked_by: vec![Number(99)],
-        blocks: vec![],
     });
 
     let written = repo
@@ -1174,7 +1170,6 @@ async fn an_issue_in_doubt_that_was_not_filed_is_filed() {
         assignees: vec![],
         fields: vec![],
         blocked_by: vec![],
-        blocks: vec![],
     });
 
     let written = repo
@@ -1241,7 +1236,6 @@ async fn an_issue_in_doubt_titled_as_one_the_result_filed_already_is_filed() {
         assignees: vec![],
         fields: vec![],
         blocked_by: vec![],
-        blocks: vec![],
     });
     let began = repo.clock.now();
     let mut run = on_issue();

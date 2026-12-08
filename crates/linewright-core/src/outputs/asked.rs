@@ -56,7 +56,7 @@ impl fmt::Display for TemporaryId {
 }
 
 /// An issue or a pull request as an output names it: its number, or the
-/// `temporary_id` of an issue that an output of the result files.
+/// `temporary_id` of an issue that an earlier output of the result files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemRef {
     Number(Number),
@@ -233,20 +233,18 @@ impl Output {
         }
     }
 
-    /// The `temporary_id`s of the issues that must be filed before it is
-    /// made: those of the items that it writes to, and those that its
-    /// texts name as `#ID`; none for a `create_issue`, which is filed where
-    /// it is, an issue of the result that it names being linked to it
-    /// later.
-    pub fn waits_for(&self) -> Vec<TemporaryId> {
+    /// The `temporary_id`s of the issues of the result that must be filed
+    /// before it is made: those of the items that it writes to, those that
+    /// block the issue it files, and those that its texts name as `#ID`.
+    pub fn names(&self) -> Vec<TemporaryId> {
         let (refs, texts): (Vec<&ItemRef>, Vec<&str>) = match self {
-            Output::CreateIssue(_)
-            | Output::PushToPullRequestBranch(_)
+            Output::PushToPullRequestBranch(_)
             | Output::HideComment(_)
             | Output::AssignToUser(_)
             | Output::MergePullRequest(_)
             | Output::AddReviewer(_)
             | Output::ResolvePullRequestReviewThread(_) => (vec![], vec![]),
+            Output::CreateIssue(issue) => (issue.blocked_by.iter().collect(), vec![&issue.body]),
             Output::UpdatePullRequest(update) => {
                 (vec![], update.body.iter().map(String::as_str).collect())
             }
@@ -282,35 +280,17 @@ impl Output {
             Output::CreatePullRequest(pull) => (vec![], vec![pull.body.as_str()]),
             Output::MarkPullRequestAsReadyForReview(ready) => (vec![], vec![ready.reason.as_str()]),
         };
-        let mut ids: Vec<TemporaryId> = refs
+        let mut ids: Vec<TemporaryId> = Vec::new();
+        let named = refs
             .into_iter()
             .filter_map(|item| match item {
                 ItemRef::Temporary(id) => Some(id.clone()),
                 ItemRef::Number(_) => None,
             })
-            .collect();
-        for text in texts {
-            for id in mentions(text) {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-        }
-        ids
-    }
-
-    /// The `temporary_id`s that it names.
-    pub fn names(&self) -> Vec<TemporaryId> {
-        let mut ids = self.waits_for();
-        if let Output::CreateIssue(issue) = self {
-            let blockers = issue.blocked_by.iter().filter_map(|blocker| match blocker {
-                ItemRef::Temporary(id) => Some(id.clone()),
-                ItemRef::Number(_) => None,
-            });
-            for id in blockers.chain(mentions(&issue.body)) {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
+            .chain(texts.into_iter().flat_map(mentions));
+        for id in named {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
         ids
@@ -921,8 +901,8 @@ pub struct ResolveThread {
 
 /// The outputs that a result asks for, checked: each `output_id` and
 /// `temporary_id` unique, each `depends-on` naming an earlier output, each
-/// `temporary_id` named that of a `create_issue`, and each output within
-/// its `max`.
+/// `temporary_id` named that of an earlier `create_issue`, and each output
+/// within its `max`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     requested: Vec<Requested>,
@@ -944,12 +924,10 @@ impl Asked {
     }
 
     /// The indices of the outputs in the order to make them: that of the
-    /// result, but for an output that waits for the `temporary_id` of a
-    /// later `create_issue`, which comes after it, and those that depend on
-    /// such an output; a `submit_pull_request_review` after the review
-    /// comments of its pull request; and the review comments of a pull
-    /// request that no `submit_pull_request_review` is for after the other
-    /// outputs.
+    /// result, but for a `submit_pull_request_review`, which comes after the
+    /// review comments of its pull request, and the review comments of a
+    /// pull request that no `submit_pull_request_review` is for, which come
+    /// after the other outputs.
     pub fn order(&self) -> &[usize] {
         &self.order
     }
@@ -961,8 +939,8 @@ impl Asked {
     }
 
     /// The indices of the outputs that need the output at `index` to have
-    /// succeeded: those that name it in `depends-on`, those that wait for
-    /// the `temporary_id` that it gives, and, for a review comment, the
+    /// succeeded: those that name it in `depends-on`, those that name the
+    /// `temporary_id` that it gives, and, for a review comment, the
     /// output that posts it.
     pub fn dependents(&self, index: usize) -> Vec<usize> {
         let at = &self.requested[index];
@@ -975,14 +953,14 @@ impl Asked {
                     || at
                         .output
                         .temporary_id()
-                        .is_some_and(|id| other_one.output.waits_for().contains(id))
+                        .is_some_and(|id| other_one.output.names().contains(id))
                     || self.posted_by.get(&index) == Some(&other)
             })
             .collect()
     }
 
     /// The indices of the outputs that the output at `index` needs to have
-    /// succeeded, by `depends-on` or by a `temporary_id` that it waits for.
+    /// succeeded, by `depends-on` or by a `temporary_id` that it names.
     pub fn prerequisites(&self, index: usize) -> Vec<usize> {
         (0..self.requested.len())
             .filter(|&other| self.dependents(other).contains(&index))
@@ -992,7 +970,7 @@ impl Asked {
     /// Why the output at `index` fails without a try, where `succeeded`
     /// says which outputs succeeded: the first output that it needs that
     /// did not, by its `output_id`, or else by the `temporary_id` that it
-    /// waits for. `None` where each succeeded.
+    /// names. `None` where each succeeded.
     pub fn unmet(&self, index: usize, succeeded: &[bool]) -> Option<OutputError> {
         let at = &self.requested[index];
         let failed = |other: &Requested| {
@@ -1011,7 +989,7 @@ impl Asked {
                 return Some(OutputError::DidNotSucceed { id: id.clone() });
             }
         }
-        for id in at.output.waits_for() {
+        for id in at.output.names() {
             if let Some(other) = self
                 .requested
                 .iter()
@@ -1151,10 +1129,7 @@ pub fn check(
         }
         earlier.extend(one.output_id.as_deref());
     }
-    let filed: BTreeSet<&TemporaryId> = requested
-        .iter()
-        .filter_map(|one| one.output.temporary_id())
-        .collect();
+    let mut filed: BTreeSet<&TemporaryId> = BTreeSet::new();
     for one in &requested {
         for id in one.output.names() {
             if !filed.contains(&id) {
@@ -1163,6 +1138,7 @@ pub fn check(
                 });
             }
         }
+        filed.extend(one.output.temporary_id());
     }
     for one in &mut requested {
         if let Output::SetIssueType(set) = &mut one.output

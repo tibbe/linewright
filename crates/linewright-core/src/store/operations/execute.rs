@@ -483,15 +483,10 @@ async fn file(
         retried(store.set_issue_fields(number, &issue.fields).await)?;
     }
     let mut warnings = Vec::new();
-    let links = issue
-        .blocked_by
-        .iter()
-        .map(|blocker| (number, *blocker))
-        .chain(issue.blocks.iter().map(|blocked| (*blocked, number)));
-    for (blocked, blocker) in links {
-        if let Err(error) = store.add_blocked_by(blocked, blocker).await {
+    for &blocker in &issue.blocked_by {
+        if let Err(error) = store.add_blocked_by(number, blocker).await {
             let warning =
-                format!("{blocked} could not be marked as blocked by {blocker}: {error:#}");
+                format!("{number} could not be marked as blocked by {blocker}: {error:#}");
             tracing::warn!(warning, "a link of a new issue failed");
             warnings.push(warning);
         }
