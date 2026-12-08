@@ -1,12 +1,19 @@
 use async_trait::async_trait;
+pub use tokio::time::Instant;
 
 use crate::domain::Timestamp;
 
+/// The time, on the wall and on a clock that never goes back, and sleeps on
+/// either, so that a test's clock decides when each sleep on it ends.
 #[async_trait]
 pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
     /// Returns once [`Clock::now`] is at or past `at`.
     async fn sleep_until(&self, at: Timestamp);
+    /// Now, on a clock that never goes back.
+    fn instant(&self) -> Instant;
+    /// Returns once [`Clock::instant`] is at or past `at`.
+    async fn sleep_until_instant(&self, at: Instant);
 }
 
 pub struct SystemClock;
@@ -20,20 +27,28 @@ impl Clock for SystemClock {
     async fn sleep_until(&self, at: Timestamp) {
         sleep_until(self, at).await;
     }
+
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+
+    async fn sleep_until_instant(&self, at: Instant) {
+        tokio::time::sleep_until(at).await;
+    }
 }
 
 /// The time as the system's clock would tell it had it read `from` when this
 /// was made: it runs on from there at the system's pace.
 pub struct RunningFrom {
     from: Timestamp,
-    made: std::time::Instant,
+    made: Instant,
 }
 
 impl RunningFrom {
     pub fn new(from: Timestamp) -> RunningFrom {
         RunningFrom {
             from,
-            made: std::time::Instant::now(),
+            made: Instant::now(),
         }
     }
 }
@@ -48,6 +63,14 @@ impl Clock for RunningFrom {
 
     async fn sleep_until(&self, at: Timestamp) {
         sleep_until(self, at).await;
+    }
+
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+
+    async fn sleep_until_instant(&self, at: Instant) {
+        tokio::time::sleep_until(at).await;
     }
 }
 
