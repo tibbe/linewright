@@ -494,7 +494,7 @@ async fn a_run_whose_retries_run_out_fails_with_its_last_results_reasons() {
         recorded.state.reason(),
         Some(
             "its result was not accepted: \
-             no earlier `create_issue` of the result has the `temporary_id` `lw_abc`"
+             no `create_issue` of the result has the `temporary_id` `lw_abc`"
         )
     );
 }

@@ -5,12 +5,12 @@
   "description": "Under the name of each output, the shape of one entry of a result's `outputs`. Linewright builds a stage's list from the outputs of its `can`.",
   "definitions": {
     "output_id": {
-      "description": "A name of the session's choosing for this output, unique in the result. A later output names it in `depends-on`.",
+      "description": "A name of the session's choosing for this output, unique in the result. Another output names it in `depends-on`.",
       "type": "string",
       "pattern": "\\S"
     },
     "depends-on": {
-      "description": "The `output_id` of an earlier output, or a list of them. This output is tried only where each of them succeeded.",
+      "description": "The `output_id` of another output, or a list of them. This output is tried only after each of them succeeded.",
       "oneOf": [
         {
           "type": "string"
@@ -138,7 +138,7 @@
           "type": "string"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -202,7 +202,7 @@
           "type": "string"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -212,10 +212,8 @@
         },
         "duplicate_of": {
           "description": "The issue that this one duplicates.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "state_reason": {
           "description": "Why the issue is closed.",
@@ -246,7 +244,7 @@
           "const": "link_sub_issue"
         },
         "parent_issue_number": {
-          "description": "The parent: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The parent: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -255,7 +253,7 @@
           "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "sub_issue_number": {
-          "description": "The sub-issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The sub-issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -290,7 +288,7 @@
           "maxLength": 524288
         },
         "item_number": {
-          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -371,7 +369,7 @@
           }
         },
         "item_number": {
-          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -409,7 +407,7 @@
           }
         },
         "item_number": {
-          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -438,7 +436,7 @@
           "const": "assign_milestone"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -512,7 +510,7 @@
           "const": "unassign_from_user"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -551,7 +549,7 @@
           "const": "set_issue_type"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -584,7 +582,7 @@
           "const": "set_issue_status"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"
@@ -624,7 +622,7 @@
           "const": "set_issue_field"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files.",
           "type": [
             "integer",
             "string"

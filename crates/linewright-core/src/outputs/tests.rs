@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -100,16 +100,16 @@ fn an_id_that_two_outputs_share_goes_back_with_its_key() {
 }
 
 #[test_log::test]
-fn a_depends_on_that_names_no_earlier_output_goes_back() {
+fn a_depends_on_that_names_no_output_of_the_result_goes_back() {
     assert_eq!(
         sent_back(
             "add_comment: { max: 2 }\n",
             &json!([
                 { "type": "add_comment", "body": "A", "depends-on": "b" },
-                { "type": "add_comment", "body": "B", "output_id": "b" }
+                { "type": "add_comment", "body": "B", "output_id": "c" }
             ])
         ),
-        ["no earlier output has the `output_id` `b`"]
+        ["no output of the result has the `output_id` `b`"]
     );
 }
 
@@ -125,9 +125,9 @@ fn a_temporary_id_that_no_create_issue_has_goes_back() {
             ])
         ),
         [
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_gone`",
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_lost`",
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_missing`",
+            "no `create_issue` of the result has the `temporary_id` `lw_gone`",
+            "no `create_issue` of the result has the `temporary_id` `lw_lost`",
+            "no `create_issue` of the result has the `temporary_id` `lw_missing`",
         ]
     );
 }
@@ -157,28 +157,234 @@ fn a_number_that_is_no_whole_number_goes_back() {
 }
 
 #[test_log::test]
-fn an_output_that_names_the_temporary_id_of_a_later_issue_goes_back() {
+fn an_output_that_names_the_temporary_id_of_a_later_issue_waits_for_it() {
+    let asked = asked(
+        "create_issue: {}\nadd_comment: {}\n",
+        &json!([
+            { "type": "add_comment", "body": "Filed #lw_abc." },
+            { "type": "create_issue", "title": "T", "body": "", "temporary_id": "lw_abc" }
+        ]),
+    );
+    let made = Made {
+        filed: BTreeMap::from([(temporary("lw_abc"), Number(20))]),
+        ..Made::default()
+    };
+
+    assert_eq!(asked.steps(), [Step::One(1), Step::One(0)]);
+    assert_eq!(
+        asked.unmet(&Step::One(0), &[false, false]),
+        Some((
+            0,
+            OutputError::NotFiled {
+                id: temporary("lw_abc")
+            }
+        ))
+    );
+    assert_eq!(
+        planned(
+            "create_issue: {}\nadd_comment: {}\n",
+            &json!([
+                { "type": "create_issue", "title": "T", "body": "", "temporary_id": "lw_abc" },
+                { "type": "add_comment", "body": "Filed #lw_abc." }
+            ]),
+            &run_on_issue(),
+            &made
+        ),
+        Ok(vec![Write::Comment {
+            on: Number(7),
+            body: "Filed #20.".into(),
+        }])
+    );
+}
+
+#[test_log::test]
+fn a_depends_on_a_later_output_makes_that_one_first_and_the_others_keep_their_order() {
+    let asked = asked(
+        "add_comment: { max: 4 }\n",
+        &json!([
+            { "type": "add_comment", "body": "A", "depends-on": "c" },
+            { "type": "add_comment", "body": "B" },
+            { "type": "add_comment", "body": "C", "output_id": "c", "depends-on": "d" },
+            { "type": "add_comment", "body": "D", "output_id": "d" }
+        ]),
+    );
+
+    assert_eq!(
+        asked.steps(),
+        [Step::One(1), Step::One(3), Step::One(2), Step::One(0)]
+    );
+}
+
+/// The `can` of `count` comments.
+fn comments_can(count: usize) -> String {
+    format!("add_comment: {{ max: {count} }}\n")
+}
+
+/// `count` comments, where each depends on those that `edges`, each from
+/// a place to a place, names.
+fn comments_depending(count: usize, edges: &[(usize, usize)]) -> Value {
+    let outputs: Vec<Value> = (0..count)
+        .map(|at| {
+            let needs: Vec<String> = edges
+                .iter()
+                .filter(|(from, _)| *from == at)
+                .map(|(_, to)| format!("o{to}"))
+                .collect();
+            json!({ "type": "add_comment", "body": "B", "output_id": format!("o{at}"),
+                "depends-on": needs })
+        })
+        .collect();
+    json!(outputs)
+}
+
+/// The reasons of a result of `count` comments, where each depends on those
+/// that `edges` names by their places.
+fn sent_back_with(count: usize, edges: &[(usize, usize)]) -> Vec<String> {
+    sent_back(&comments_can(count), &comments_depending(count, edges))
+}
+
+/// The places of the outputs that each reason of `reasons`, each that of
+/// a cycle, shows, in increasing order.
+fn shown(reasons: &[String]) -> Vec<usize> {
+    let shown: BTreeSet<usize> = reasons
+        .iter()
+        .flat_map(|reason| reason.split("`outputs[").skip(1))
+        .map(|rest| rest[..rest.find(']').unwrap()].parse().unwrap())
+        .collect();
+    shown.into_iter().collect()
+}
+
+#[test_log::test]
+fn outputs_that_depend_on_each_other_in_a_cycle_go_back_with_its_path() {
+    assert_eq!(
+        sent_back_with(4, &[(0, 2), (2, 0)]),
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[2]` → `outputs[0]`"
+        ]
+    );
+    assert_eq!(
+        sent_back_with(4, &[(3, 3)]),
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[3]` → `outputs[3]`"
+        ],
+        "an output that depends on itself is a cycle"
+    );
     assert_eq!(
         sent_back(
-            "create_issue: { max: 3 }\nlink_sub_issue: {}\nadd_labels: {}\n",
-            &json!([
-                { "type": "link_sub_issue", "parent_issue_number": 1, "sub_issue_number": "lw_bbb" },
-                { "type": "add_labels", "labels": ["x"], "item_number": "lw_bbb" },
-                { "type": "create_issue", "title": "A", "body": "", "blocked_by": "lw_bbb" },
-                { "type": "create_issue", "title": "B", "body": "See #lw_ccc.", "temporary_id": "lw_bbb" },
-                { "type": "create_issue", "title": "C", "body": "", "temporary_id": "lw_ccc",
-                  "blocked_by": "lw_ccc" }
-            ])
+            "create_issue: {}\n",
+            &json!([{ "type": "create_issue", "title": "T", "body": "See #lw_abc.",
+                "temporary_id": "lw_abc" }])
         ),
         [
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_bbb`",
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_bbb`",
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_bbb`",
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_ccc`",
-            "no earlier `create_issue` of the result has the `temporary_id` `lw_ccc`",
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[0]`"
         ],
-        "nor its own"
+        "so is an issue that names its own `temporary_id`"
     );
+}
+
+#[test_log::test]
+fn each_cycle_goes_back_and_the_first_in_the_list_starts_it() {
+    assert_eq!(
+        sent_back_with(6, &[(0, 1), (1, 2), (2, 0), (2, 5), (5, 2)]),
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[2]` → `outputs[0]`",
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[2]` → `outputs[5]` → `outputs[2]`",
+        ]
+    );
+    assert_eq!(
+        sent_back_with(5, &[(4, 3), (3, 1), (1, 4)]),
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[1]` → `outputs[4]` → `outputs[3]` → `outputs[1]`"
+        ]
+    );
+}
+
+#[test_log::test]
+fn each_output_on_a_cycle_is_on_a_cycle_that_goes_back() {
+    assert_eq!(
+        sent_back_with(3, &[(0, 1), (0, 2), (1, 0), (2, 1)]),
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[0]`",
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[2]` → `outputs[1]` → `outputs[0]`",
+        ]
+    );
+    let needs: [&[usize]; 8] = [
+        &[0, 3, 5],
+        &[1, 5],
+        &[0, 2, 4, 5, 6],
+        &[0, 6],
+        &[1, 6, 7],
+        &[1, 2, 4, 5],
+        &[0, 6],
+        &[3, 4],
+    ];
+    let edges: Vec<(usize, usize)> = needs
+        .iter()
+        .enumerate()
+        .flat_map(|(from, to)| to.iter().map(move |&to| (from, to)))
+        .collect();
+    let reasons = sent_back_with(8, &edges);
+    assert_eq!(shown(&reasons), (0..8).collect::<Vec<_>>(), "{reasons:#?}");
+    assert!(reasons.len() <= 8, "{reasons:#?}");
+}
+
+#[test_log::test]
+fn outputs_that_all_depend_on_each_other_go_back_bounded_and_the_same_each_time() {
+    let count = 300;
+    let edges: Vec<(usize, usize)> = (0..count)
+        .flat_map(|from| {
+            (0..count)
+                .filter(move |&to| to != from)
+                .map(move |to| (from, to))
+        })
+        .collect();
+
+    let started = std::time::Instant::now();
+    let first = sent_back_with(count, &edges);
+    let took = started.elapsed();
+
+    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    assert!(!first.is_empty() && first.len() <= count, "{}", first.len());
+    assert_eq!(sent_back_with(count, &edges), first);
+}
+
+proptest::proptest! {
+    #[test_log::test]
+    fn each_output_is_made_after_what_it_depends_on_and_the_first_ready_one_each_time(
+        edges in proptest::collection::vec((0..12usize, 0..12usize), 0..30),
+        rank in proptest::strategy::Strategy::prop_shuffle(proptest::strategy::Just(
+            (0..12usize).collect::<Vec<_>>()
+        )),
+    ) {
+        let count = 12;
+        let acyclic: Vec<(usize, usize)> = edges
+            .into_iter()
+            .filter(|&(from, to)| rank[from] > rank[to])
+            .collect();
+        let asked = asked(&comments_can(count), &comments_depending(count, &acyclic));
+
+        let mut done = vec![false; count];
+        for step in asked.steps() {
+            let Step::One(made) = *step else {
+                panic!("{step:?} is not one output");
+            };
+            let ready = |at: usize| {
+                !done[at] && acyclic.iter().all(|&(from, to)| from != at || done[to])
+            };
+            proptest::prop_assert!(ready(made), "{made} made before what it depends on");
+            proptest::prop_assert_eq!((0..count).find(|&at| ready(at)), Some(made));
+            done[made] = true;
+        }
+        proptest::prop_assert!(done.iter().all(|&made| made));
+    }
 }
 
 #[test_log::test]
@@ -1443,6 +1649,18 @@ fn the_schema_refuses_a_fraction_a_zero_and_a_number_as_text() {
         assert!(!at.is_empty(), "{number}");
         assert!(at.iter().all(|at| at.starts_with("/0")), "{number}: {at:?}");
     }
+    let close =
+        |number: Value| json!([{ "type": "close_issue", "body": "B", "duplicate_of": number }]);
+    assert_eq!(
+        refused_at("close_issue: {}\n", &close(json!(12))),
+        Vec::<String>::new()
+    );
+    for number in [json!("12"), json!(0), json!(12.5)] {
+        assert!(
+            !refused_at("close_issue: {}\n", &close(number.clone())).is_empty(),
+            "a duplicate is a whole number: {number}"
+        );
+    }
     assert!(
         !refused_at(
             "set_issue_status: {}\n",
@@ -1461,7 +1679,7 @@ fn the_schema_refuses_a_fraction_a_zero_and_a_number_as_text() {
 }
 
 #[test_log::test]
-fn a_comment_on_an_issue_that_an_earlier_output_files_waits_for_it() {
+fn a_comment_on_an_issue_that_another_output_files_waits_for_it() {
     let outputs = json!([
         { "type": "create_issue", "title": "T", "body": "", "temporary_id": "lw_new" },
         { "type": "add_comment", "body": "Hello.", "item_number": "lw_new" }
@@ -1493,7 +1711,7 @@ fn a_comment_on_an_issue_that_an_earlier_output_files_waits_for_it() {
             can,
             &json!([{ "type": "add_comment", "body": "B", "item_number": "lw_gone" }])
         ),
-        ["no earlier `create_issue` of the result has the `temporary_id` `lw_gone`"]
+        ["no `create_issue` of the result has the `temporary_id` `lw_gone`"]
     );
 }
 

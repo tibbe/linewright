@@ -436,16 +436,23 @@ What each filter key's values are, and what a value fits
 ## Outputs
 
 The writes that an agent can ask for in its result, under `outputs`. After the
-stage ends, Linewright makes them one after another, in the order of the list,
-each once the outputs that it needs are done. An output is tried only where
-the outputs that it needs succeeded: those of its `depends-on`, and the
-`create_issue` of each `temporary_id` that it names.
+stage ends, Linewright makes them one after another: each time, the first
+output of the list whose dependencies are all done, so outputs that do not
+depend on each other keep the order of the list. An output depends on the
+outputs of its `depends-on`, and on the `create_issue` of each `temporary_id`
+that it names, wherever they are in the list. It is tried only where those
+succeeded. Where outputs depend on each other in a cycle, an output that
+depends on itself included, the result goes back to the session with each
+cycle, such as `` `outputs[0]` → `outputs[2]` → `outputs[0]` ``, and no output
+is made.
 
 A `submit_pull_request_review` and the review comments of its pull request are
-one step, made at the review's place in the list. The review comments of a pull
-request that no review is for are one step too, posted as a `COMMENT` review
-after the other outputs. Where an output of a step fails or is skipped, nothing
-is posted, and each output of the step fails.
+one step, which takes the review's place in the list and depends on what each
+of its outputs depends on. The review comments of a pull request that no review
+is for are one step too, posted as a `COMMENT` review, which takes a place
+after the end of the list. Where an output of a step fails or is skipped,
+nothing is posted, and each output of the step fails. A review comment that
+depends on its own review is a cycle.
 
 | Output | Linewright |
 | --- | --- |
@@ -481,15 +488,15 @@ Each output also takes these fields:
 | --- | --- | --- | --- |
 | `type` | yes | string | The output's name. |
 | `output_id` | no | string | A name of the agent's choice for the output, unique in the result. |
-| `depends-on` | no | string or a list of strings | The `output_id` of an earlier output, or a list of them. Linewright tries the output only after each of them has succeeded. |
+| `depends-on` | no | string or a list of strings | The `output_id` of another output, or a list of them. Linewright tries the output only after each of them has succeeded. |
 
 - **A number or a `temporary_id`.** Where a field takes "its number, or the
-  `temporary_id` of an issue that an earlier output of the result files", a
+  `temporary_id` of an issue that a `create_issue` of the result files", a
   `create_issue` of the result gives the `temporary_id`: `lw_` and 3 to 8
   letters or digits, unique in the result. `#lw_ID` in a body is written as the
-  new issue's number. An output, `create_issue` included, can name only the
-  `temporary_id` of a `create_issue` that is earlier in the list: a result that
-  names a later one goes back to the session.
+  new issue's number. The `create_issue` can be anywhere in the list, and is
+  made first. A `temporary_id` that no `create_issue` of the result has sends
+  the result back to the session.
 - **A whole number.** A JSON number with no fraction, such as `12` or `12.0`,
   1 or more. A number as text, such as `"12"`, is not one.
 - **The item's number.** Linewright takes a number that the agent gives, such as
@@ -523,7 +530,7 @@ Writes to an issue.
 | `status` | no | `open` or `closed` | The new state. |
 | `title` | no | string | The title. |
 | `body` | no | string | The text, in Markdown. |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `operation` | no | `replace` or `append` or `prepend` or `replace-island` | Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote. |
 | `labels` | no | a list of strings | Label names. |
 | `assignees` | no | a list of strings | Logins. |
@@ -540,8 +547,8 @@ Writes to an issue.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `body` | yes | string | The text, in Markdown. |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
-| `duplicate_of` | no | number or string | The issue that this one duplicates. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
+| `duplicate_of` | no | whole number | The issue that this one duplicates. |
 | `state_reason` | no | `completed` or `not_planned` or `duplicate` | Why the issue is closed. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
@@ -554,8 +561,8 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `parent_issue_number` | yes | whole number or `temporary_id` | The parent: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
-| `sub_issue_number` | yes | whole number or `temporary_id` | The sub-issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `parent_issue_number` | yes | whole number or `temporary_id` | The parent: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
+| `sub_issue_number` | yes | whole number or `temporary_id` | The sub-issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 
 With `target` `triggering`, the sub-issue is made a sub-issue of the run's item.
 
@@ -571,7 +578,7 @@ or a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `body` | yes | string | The text, in Markdown. |
-| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `comment_id` | no | number or string | The comment's ID, as the session was given it. |
 
 With `comment_id`, Linewright puts `body` in place of that comment's text. It
@@ -605,7 +612,7 @@ pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `labels` | yes | a list of strings | Label names. |
-| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 
 A label that the repository does not have fails the output, unless
 `create-if-missing` is `true`: then Linewright creates the label first.
@@ -622,7 +629,7 @@ or a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `labels` | yes | a list of strings | Label names. |
-| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`, `allowed`, `blocked`. `max` is 5
@@ -634,7 +641,7 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | yes | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | yes | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `milestone_number` | no | whole number | The milestone's number. |
 | `milestone_title` | no | string | The milestone's title. |
 
@@ -665,7 +672,7 @@ issue or a pull request.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `assignees` | no | a list of strings | Logins. |
 | `assignee` | no | string | One login. |
 
@@ -679,7 +686,7 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `issue_type` | yes | string | One of the repository's issue types, or empty for none. |
 
 An `issue_type` that the repository does not have goes back to the session, with
@@ -694,13 +701,13 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `status` | yes | string | The new status, by its name. |
 | `duplicate_of` | no | whole number | The issue that this one duplicates. |
 
 A status that would close an open issue without `allow-close`, or open a
 closed one without `allow-reopen`, sends the result back to the session, before
-any output is made. An issue that an earlier output of the result files counts
+any output is made. An issue that a `create_issue` of the result files counts
 as open. Where the issue is closed or opened after that check, the output is
 skipped, and the run's record says why.
 
@@ -714,7 +721,7 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
 | `field_name` | no | string | The field's name. |
 | `field_node_id` | no | string | The field's ID. |
 | `value` | yes | string | The field's value. |

@@ -56,7 +56,7 @@ impl fmt::Display for TemporaryId {
 }
 
 /// An issue or a pull request as an output names it: its number, or the
-/// `temporary_id` of an issue that an earlier output of the result files.
+/// `temporary_id` of an issue that a `create_issue` of the result files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemRef {
     Number(Number),
@@ -936,9 +936,10 @@ pub struct ResolveThread {
 }
 
 /// The outputs that a result asks for, checked: each `output_id` and
-/// `temporary_id` unique, each `depends-on` naming an earlier output, each
-/// `temporary_id` named that of an earlier `create_issue`, and each output
-/// within its `max`; with the steps in which to make them.
+/// `temporary_id` unique, each `depends-on` naming an output of the result,
+/// each `temporary_id` named that of a `create_issue` of the result, each
+/// output within its `max`, and no outputs that depend on each other in a
+/// cycle; with the steps in which to make them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     requested: Vec<Requested>,
@@ -1208,16 +1209,21 @@ pub fn check(
             .filter_map(|one| one.output.temporary_id().map(|id| id.as_str().to_string())),
         &mut reasons,
     );
-    let mut earlier: BTreeSet<&str> = BTreeSet::new();
+    let output_ids: BTreeSet<&str> = requested
+        .iter()
+        .filter_map(|one| one.output_id.as_deref())
+        .collect();
     for one in &requested {
         for id in &one.depends_on {
-            if !earlier.contains(id.as_str()) {
+            if !output_ids.contains(id.as_str()) {
                 reasons.push(Reason::UnknownDependency { id: id.clone() });
             }
         }
-        earlier.extend(one.output_id.as_deref());
     }
-    let mut filed: BTreeSet<&TemporaryId> = BTreeSet::new();
+    let filed: BTreeSet<&TemporaryId> = requested
+        .iter()
+        .filter_map(|one| one.output.temporary_id())
+        .collect();
     for one in &requested {
         for id in one.output.names() {
             if !filed.contains(&id) {
@@ -1226,7 +1232,6 @@ pub fn check(
                 });
             }
         }
-        filed.extend(one.output.temporary_id());
     }
     for one in &mut requested {
         if let Output::SetIssueType(set) = &mut one.output
@@ -1257,60 +1262,113 @@ pub fn check(
         .map(|one| review_of(&one.output, can, run))
         .collect();
     let needs = needs_of(&requested);
-    let mut dependents: Vec<Vec<usize>> = vec![vec![]; requested.len()];
+    let mut dependents: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); requested.len()];
     for (index, needed) in needs.iter().enumerate() {
         for &(need, _) in needed {
-            if !dependents[need].contains(&index) {
-                dependents[need].push(index);
-            }
+            dependents[need].insert(index);
         }
     }
-    let (steps, places) = steps_of(&reviews);
-    let mut looping = review_needs(&dependents, &reviews);
-    looping.extend(needs_around(&dependents, &reviews, &steps));
-    if let Some(looping) = NonEmpty::from_vec(looping) {
-        return Err(looping);
-    }
-    let mut step_of = vec![0; requested.len()];
+    let Ordered { steps, step_of } = ordered_steps(&needs, &reviews).map_err(|cycles| {
+        cycles.map(|cycle| Reason::DependencyCycle {
+            cycle: cycle.clone(),
+        })
+    })?;
+    Ok(Asked {
+        requested,
+        needs,
+        dependents: dependents
+            .into_iter()
+            .map(|needing| needing.into_iter().collect())
+            .collect(),
+        step_of,
+        steps,
+    })
+}
+
+/// The steps of the outputs that `needs` says what each needs of, and
+/// `reviews` which review each is of, in the order in which to make them.
+///
+/// # Errors
+///
+/// Where outputs depend on each other in a cycle, the cycles, by the
+/// places of their outputs, as [`through_outputs`] and [`within_review`]
+/// give them: each showing an output that none before it shows, in the
+/// order of their first outputs.
+fn ordered_steps(
+    needs: &[Vec<(usize, OutputError)>],
+    reviews: &[Option<(ReviewOf, InReview)>],
+) -> Result<Ordered, NonEmpty<Vec<usize>>> {
+    let (steps, places) = steps_of(reviews);
+    let mut step_of = vec![0; needs.len()];
     for (at, step) in steps.iter().enumerate() {
         for index in step.outputs() {
             step_of[index] = at;
         }
     }
-    let step_needs: Vec<Vec<usize>> = steps
-        .iter()
-        .enumerate()
-        .map(|(at, step)| {
-            let needed: BTreeSet<usize> = step
-                .outputs()
-                .into_iter()
-                .flat_map(|index| &needs[index])
-                .map(|&(need, _)| step_of[need])
-                .filter(|&need| need != at)
-                .collect();
-            needed.into_iter().collect()
-        })
-        .collect();
+    let mut edges: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+    for (index, needed) in needs.iter().enumerate() {
+        for &(need, _) in needed {
+            let (from, to) = (step_of[index], step_of[need]);
+            if from != to || (index == need && matches!(steps[from], Step::One(_))) {
+                let pair = edges.entry((from, to)).or_insert((index, need));
+                *pair = (*pair).min((index, need));
+            }
+        }
+    }
+    let mut step_needs: Vec<Vec<usize>> = vec![vec![]; steps.len()];
+    for &(from, to) in edges.keys() {
+        step_needs[from].push(to);
+    }
     let ordered = super::order::order(&step_needs, &places);
-    debug_assert_eq!(ordered.len(), steps.len(), "each step is ordered");
+    let mut cycles: Vec<Vec<usize>> = match &ordered {
+        Ok(_) => vec![],
+        Err(cycles) => cycles
+            .iter()
+            .map(|cycle| through_outputs(cycle, &edges))
+            .collect(),
+    };
+    let mut shown: BTreeSet<usize> = cycles.iter().flatten().copied().collect();
+    for step in &steps {
+        if let Step::Review(review) = step {
+            for cycle in within_review(review, needs) {
+                if cycle.iter().any(|index| !shown.contains(index)) {
+                    shown.extend(&cycle);
+                    cycles.push(cycle);
+                }
+            }
+        }
+    }
+    let ordered = match ordered {
+        Ok(ordered) if cycles.is_empty() => ordered,
+        Ok(_) | Err(_) => {
+            cycles.sort_by_key(|cycle| cycle[0]);
+            return Err(
+                NonEmpty::from_vec(cycles).expect("steps that cannot be ordered are on a cycle")
+            );
+        }
+    };
     let mut place_in_order = vec![0; steps.len()];
     for (at, &step) in ordered.iter().enumerate() {
         place_in_order[step] = at;
     }
     let mut unordered: Vec<Option<Step>> = steps.into_iter().map(Some).collect();
-    Ok(Asked {
-        requested,
-        needs,
-        dependents,
-        step_of: step_of
-            .into_iter()
-            .map(|step| place_in_order[step])
-            .collect(),
+    Ok(Ordered {
         steps: ordered
             .into_iter()
             .filter_map(|step| unordered[step].take())
             .collect(),
+        step_of: step_of
+            .into_iter()
+            .map(|step| place_in_order[step])
+            .collect(),
     })
+}
+
+/// A result's steps, in the order in which to make them, with the place in
+/// that order of each output's step, by the output's index.
+struct Ordered {
+    steps: Vec<Step>,
+    step_of: Vec<usize>,
 }
 
 /// What each of `requested` needs to have succeeded, by its index: the
@@ -1346,74 +1404,63 @@ fn needs_of(requested: &[Requested]) -> Vec<Vec<(usize, OutputError)>> {
         .collect()
 }
 
-/// A reason for each review comment that needs, through what needs what,
-/// as `dependents` says, the review that posts it, `reviews` saying which
-/// review each output is of.
-fn review_needs(
-    dependents: &[Vec<usize>],
-    reviews: &[Option<(ReviewOf, InReview)>],
-) -> Vec<Reason> {
-    let mut reasons = Vec::new();
-    for (review, of) in reviews.iter().enumerate() {
-        let Some((of, InReview::Review)) = of else {
-            continue;
-        };
-        for comment in reached([review], |index| dependents[index].clone()) {
-            if reviews[comment] == Some((*of, InReview::Comment)) {
-                reasons.push(Reason::Unreadable(format!(
-                    "`outputs[{comment}]`: a review comment needs the review that posts it, \
-                     `outputs[{review}]`"
-                )));
-            }
+/// The closed path of outputs that `cycle`, a closed path of steps in
+/// which each step needs the next, comes to, where `edges` gives for each
+/// pair of steps the first pair of outputs in the list of which the first
+/// needs the second: of each step, the output that the step before needs,
+/// then, where it is another, the output that needs the step after; started
+/// and ended at the output that is first in the list.
+fn through_outputs(
+    cycle: &[usize],
+    edges: &BTreeMap<(usize, usize), (usize, usize)>,
+) -> Vec<usize> {
+    let pairs: Vec<(usize, usize)> = cycle
+        .windows(2)
+        .map(|edge| edges[&(edge[0], edge[1])])
+        .collect();
+    let mut outputs = Vec::new();
+    for (at, &(needing, _)) in pairs.iter().enumerate() {
+        let (_, needed) = pairs[(at + pairs.len() - 1) % pairs.len()];
+        if needed != needing {
+            outputs.push(needed);
         }
+        outputs.push(needing);
     }
-    reasons
+    let first = (0..outputs.len())
+        .min_by_key(|&at| outputs[at])
+        .unwrap_or(0);
+    outputs.rotate_left(first);
+    outputs.extend(outputs.first().copied());
+    outputs
 }
 
-/// A reason for each output of a review's step of `steps` that needs
-/// another output of the step through an output outside it, as
-/// `dependents` says, which would have to be made between them: but for a
-/// review comment that needs its review, which [`review_needs`] gives,
-/// `reviews` saying which review each output is of.
-fn needs_around(
-    dependents: &[Vec<usize>],
-    reviews: &[Option<(ReviewOf, InReview)>],
-    steps: &[Step],
-) -> Vec<Reason> {
-    let mut reasons = Vec::new();
-    for step in steps {
-        let Step::Review(review) = step else {
-            continue;
-        };
-        let inside = review.outputs();
-        for &needed in &inside {
-            let outside = |index: usize| -> Vec<usize> {
-                dependents[index]
-                    .iter()
-                    .copied()
-                    .filter(|next| !inside.contains(next))
-                    .collect()
-            };
-            let around = reached(outside(needed), |index| {
-                if inside.contains(&index) {
-                    vec![]
-                } else {
-                    dependents[index].clone()
-                }
-            });
-            for &needing in inside.iter().filter(|index| around.contains(index)) {
-                let its_review = reviews[needed].is_some_and(|(_, is)| is == InReview::Review)
-                    && reviews[needing].is_some_and(|(_, is)| is == InReview::Comment);
-                if !its_review {
-                    reasons.push(Reason::Unreadable(format!(
-                        "`outputs[{needing}]`: it is in one step with `outputs[{needed}]`, which \
-                         it needs through another output"
-                    )));
-                }
+/// The cycles inside the step of `review`, by the places of their outputs,
+/// where `needs` says what each output needs: the review needs each of its
+/// comments, since it posts them, so a comment that needs the review is in
+/// one, as an output that needs itself is.
+fn within_review(review: &ReviewStep, needs: &[Vec<(usize, OutputError)>]) -> Vec<Vec<usize>> {
+    let outputs = review.outputs();
+    let local = |index: usize| outputs.binary_search(&index).ok();
+    let local_needs: Vec<Vec<usize>> = outputs
+        .iter()
+        .map(|&index| {
+            let mut needed: Vec<usize> = needs[index]
+                .iter()
+                .filter_map(|&(need, _)| local(need))
+                .collect();
+            if review.review == Some(index) {
+                needed.extend(review.comments.iter().filter_map(|&comment| local(comment)));
             }
-        }
-    }
-    reasons
+            needed.sort_unstable();
+            needed.dedup();
+            needed
+        })
+        .collect();
+    let places: Vec<usize> = (0..outputs.len()).collect();
+    super::order::cycles(&local_needs, &places)
+        .into_iter()
+        .map(|cycle| cycle.into_iter().map(|at| outputs[at]).collect())
+        .collect()
 }
 
 /// The steps of the outputs that `reviews` says the review of, each with
