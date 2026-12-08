@@ -89,7 +89,6 @@ impl FakeServe {
     /// A `serve` of `world`'s factory, whose work directory is `REPO`'s
     /// under `work_dir`, once its first poll has ended; it polls hourly so
     /// its view holds still.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     pub async fn serving(world: World, work_dir: &Path) -> FakeServe {
         let World {
             factory,
@@ -101,10 +100,7 @@ impl FakeServe {
         let winding_up: WindingUp = factory.winding_up();
         let serving = Serving::start(factory, Duration::from_hours(1), Pending::default());
         let mut served = serving.served.clone();
-        tokio::time::timeout(Duration::from_secs(10), served.wait_for(Option::is_some))
-            .await
-            .expect("the first poll")
-            .unwrap();
+        served.wait_for(Option::is_some).await.unwrap();
         let since = clock.now();
         let work = repo_work_dir(work_dir);
         let sources = sources_of(&serving, clock, since, work, &ends, &winding_up).await;

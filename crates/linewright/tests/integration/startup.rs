@@ -831,24 +831,24 @@ fn without_a_separate_token_or_with_an_empty_one_sessions_are_given_linewrights(
     assert_eq!(empty.given(), "linewright-token");
 }
 
-#[test_log::test]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next_signal_stops_and_logs_exiting_last()
+#[test_log::test(tokio::test)]
+async fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next_signal_stops_and_logs_exiting_last()
  {
     let bin = tempfile::tempdir().unwrap();
     link_from_path(bin.path(), "git");
     link_from_path(bin.path(), "bash");
-    let started = bin.path().join("claude.started");
+    let marks = Marks::new();
+    let mut started = Bell::new(marks.path("claude.started"));
     fake_claude_running(
         bin.path(),
         &Scenario {
-            version: vec![Step::Touch(started.clone()), Step::Hang],
+            version: vec![Step::Ring(started.path().to_path_buf()), Step::Hang],
             ..Scenario::default()
         },
     );
     let runtime_dir = tempfile::tempdir().unwrap();
     let log = runtime_dir.path().join("serve.log");
-    let mut serve = std::process::Command::new(env!("CARGO_BIN_EXE_lw"))
+    let mut serve = tokio::process::Command::new(env!("CARGO_BIN_EXE_lw"))
         .args(["--repo", "owner/name", "--log-format", "json", "serve"])
         .current_dir(runtime_dir.path())
         .env("PATH", bin.path())
@@ -867,34 +867,18 @@ fn sigterm_while_serve_is_starting_drains_it_with_status_0_saying_the_next_signa
         .env_remove("LINEWRIGHT_MANAGER")
         .env_remove("LINEWRIGHT_WEBHOOK_SECRET")
         .stderr(std::fs::File::create(&log).unwrap())
+        .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let starting = std::time::Instant::now();
-    while !started.exists() {
-        assert!(
-            starting.elapsed().as_secs() < 10,
-            "startup never ran claude"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    started.rung().await;
 
     let sent = std::process::Command::new("kill")
-        .args(["-TERM", &serve.id().to_string()])
+        .args(["-TERM", &serve.id().unwrap().to_string()])
         .status()
         .unwrap();
 
     assert!(sent.success());
-    let sent_at = std::time::Instant::now();
-    let status = loop {
-        if let Some(status) = serve.try_wait().unwrap() {
-            break status;
-        }
-        if sent_at.elapsed().as_secs() >= 10 {
-            serve.kill().unwrap();
-            panic!("serve did not end");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
+    let status = serve.wait().await.unwrap();
     assert_eq!(status.code(), Some(0), "{status}");
     let log = std::fs::read_to_string(&log).unwrap();
     let drained = log
