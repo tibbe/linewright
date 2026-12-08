@@ -407,13 +407,20 @@ pub enum Reason {
         key: String,
         id: String,
     },
-    /// A `temporary_id` that no earlier `create_issue` of the result has.
+    /// A `temporary_id` that no `create_issue` of the result has.
     UnknownId {
         id: String,
     },
-    /// A `depends-on` that names the `output_id` of no earlier output.
+    /// A `depends-on` that names the `output_id` of no output of the
+    /// result.
     UnknownDependency {
         id: String,
+    },
+    /// Outputs that depend on each other in a cycle: their places in the
+    /// list, the first one last again, each output depending on the next
+    /// or in one step with it.
+    DependencyCycle {
+        cycle: Vec<usize>,
     },
     /// What the outputs' types cannot hold, though the schema allows it,
     /// in the words of the reader.

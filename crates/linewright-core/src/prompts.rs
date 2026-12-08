@@ -24,6 +24,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("parts/attachment-refused.md", ATTACHMENT_REFUSED),
     ("parts/attachment-secret.md", ATTACHMENT_SECRET),
     ("parts/attachments.md", ATTACHMENTS),
+    ("parts/dependency-cycle.md", DEPENDENCY_CYCLE),
     ("parts/duplicate-id.md", DUPLICATE_ID),
     ("parts/facts.md", FACTS),
     ("parts/held-credential.md", HELD_CREDENTIAL),
@@ -64,6 +65,7 @@ const ATTACHMENT_NOT_A_FILE: &str = include_str!("../prompts/parts/attachment-no
 const ATTACHMENT_OUTSIDE: &str = include_str!("../prompts/parts/attachment-outside.md");
 const ATTACHMENT_REFUSED: &str = include_str!("../prompts/parts/attachment-refused.md");
 const ATTACHMENT_SECRET: &str = include_str!("../prompts/parts/attachment-secret.md");
+const DEPENDENCY_CYCLE: &str = include_str!("../prompts/parts/dependency-cycle.md");
 const DUPLICATE_ID: &str = include_str!("../prompts/parts/duplicate-id.md");
 const HELD_CREDENTIAL: &str = include_str!("../prompts/parts/held-credential.md");
 const NO_TYPES: &str = include_str!("../prompts/parts/no-types.md");
@@ -277,6 +279,10 @@ pub fn reason(reason: &Reason) -> String {
         Reason::DuplicateId { key, id } => part(DUPLICATE_ID, &[("key", key), ("id", id)]),
         Reason::UnknownId { id } => part(UNKNOWN_ID, &[("id", id)]),
         Reason::UnknownDependency { id } => part(UNKNOWN_DEPENDENCY, &[("id", id)]),
+        Reason::DependencyCycle { cycle } => {
+            let places: Vec<String> = cycle.iter().map(|at| format!("`outputs[{at}]`")).collect();
+            part(DEPENDENCY_CYCLE, &[("cycle", &places.join(" → "))])
+        }
         Reason::Unreadable(why) => why.clone(),
         Reason::UnknownType { issue_type, types } => part(
             UNKNOWN_TYPE,
