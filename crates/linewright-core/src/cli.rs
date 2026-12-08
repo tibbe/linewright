@@ -262,10 +262,6 @@ async fn ask<T: serde::de::DeserializeOwned>(
 /// How often `drain` asks what is in flight while it waits.
 const DRAIN_ASKS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
-)]
 async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: bool) -> u8 {
     let say = |lines: &[Said]| {
         for said in lines {
@@ -296,8 +292,30 @@ async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: b
     if no_wait {
         return SUCCESS;
     }
+    match drained(&SystemClock, &dir, &repo, &taken, waiting, say).await {
+        Ok(()) => SUCCESS,
+        Err(e) => print_answer(Err(e)),
+    }
+}
+
+/// Once the `serve` in `dir` that took the drain `taken` has exited, asking
+/// it every `DRAIN_ASKS_EVERY` by `clock` what it waits for and saying
+/// each change of that, as `waiting` saw it so far, to `say`.
+///
+/// # Errors
+///
+/// The exit code and message `drain` ends with when `serve`'s answer cannot
+/// be read, or it refuses.
+pub async fn drained(
+    clock: &dyn Clock,
+    dir: &Path,
+    repo: &str,
+    taken: &Taken,
+    mut waiting: Waiting,
+    say: impl Fn(&[Said]),
+) -> Result<(), (u8, String)> {
     let mut stop = (taken.was != Was::Stopping).then(|| {
-        let (dir, repo) = (dir.clone(), repo.to_string());
+        let (dir, repo) = (dir.to_path_buf(), repo.to_string());
         tokio::spawn(async move {
             let body = api::get_answer_once(&dir, &repo, "/api/stop").await.ok()?;
             read_as::<Stop>(&body, "a stop").ok()?.by
@@ -308,7 +326,7 @@ async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: b
     loop {
         if let Some(answering) = &mut stop {
             tokio::select! {
-                () = tokio::time::sleep(DRAIN_ASKS_EVERY) => {}
+                () = clock.sleep(DRAIN_ASKS_EVERY) => {}
                 answered = answering => {
                     stop = None;
                     say(&stop_begun(answered));
@@ -316,27 +334,24 @@ async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: b
                 }
             }
         } else {
-            tokio::time::sleep(DRAIN_ASKS_EVERY).await;
+            clock.sleep(DRAIN_ASKS_EVERY).await;
         }
-        let answered = match api::get_answer(&dir, &repo, "/api/status").await {
-            Ok(body) => match read_as::<status::Status>(&body, "a status") {
-                Ok(status) => Some(status),
-                Err(e) => return print_answer(Err(e)),
-            },
-            Err(RequestError::NotServing { .. }) => match api::is_claimed(&dir, &repo) {
+        let answered = match api::get_answer(dir, repo, "/api/status").await {
+            Ok(body) => Some(read_as::<status::Status>(&body, "a status")?),
+            Err(RequestError::NotServing { .. }) => match api::is_claimed(dir, repo) {
                 Ok(true) => continue,
                 Ok(false) => None,
-                Err(e) => return print_answer(Err(failed(&e))),
+                Err(e) => return Err(failed(&e)),
             },
             Err(RequestError::HungUp(_)) => continue,
-            Err(e) => return print_answer(Err(refused(&e))),
+            Err(e) => return Err(refused(&e)),
         };
         let of_same_serve =
             answered.filter(|status| status.linewright.serving_since == taken.serving_since);
         match of_same_serve {
             Some(_status) => {
                 say(&waiting.seen(&[]));
-                if let Some(waits) = exiting(&dir, &repo, taken.serving_since).await {
+                if let Some(waits) = exiting(dir, repo, taken.serving_since).await {
                     say(&waiting.seen_exiting(&waits));
                 }
             }
@@ -345,7 +360,7 @@ async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: b
                     say(&stop_begun(answering.await));
                 }
                 say(&waiting.exited());
-                return SUCCESS;
+                return Ok(());
             }
         }
     }

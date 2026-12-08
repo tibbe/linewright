@@ -1459,20 +1459,34 @@ async fn drain_returns_once_serve_has_exited_though_another_has_started_since() 
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing() {
     use tokio::io::AsyncWriteExt;
     let answering = Answering::start(World::new().await).await;
-    let runtime_dir = answering.runtime_dir.path().to_path_buf();
-    let dir = socket_dir_in(&runtime_dir);
+    let dir = socket_dir_in(answering.runtime_dir.path());
     let socket = api::socket_path(&dir, REPO);
     let mut half_a_request = tokio::net::UnixStream::connect(&socket).await.unwrap();
     half_a_request
         .write_all(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n")
         .await
         .unwrap();
-    let drain = Watching::start(&runtime_dir, &["drain"]);
-    drain.shows("drain: begun\n").await;
+    let taken = api::post_answer(&dir, REPO, "/api/drain").await.unwrap();
+    let taken: linewright_core::drain::Taken = serde_json::from_slice(&taken).unwrap();
+    let clock = std::sync::Arc::new(FakeClock::new());
+    let said = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let mut draining = tokio::spawn({
+        let (clock, dir, said) = (clock.clone(), dir.clone(), said.clone());
+        async move {
+            linewright_core::cli::drained(
+                clock.as_ref(),
+                &dir,
+                REPO,
+                &taken,
+                linewright_core::drain::Waiting::default(),
+                |lines| said.lock().unwrap().extend_from_slice(lines),
+            )
+            .await
+        }
+    });
     let Answering {
         serving,
         api,
@@ -1480,23 +1494,30 @@ async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing(
         _dir,
         ..
     } = answering;
-    within(STOPPING, "serve drains", serving.finished()).await;
+    serving.finished().await;
+    let refusing = api.refusing();
     let stopped = tokio::spawn(api.stop());
-    eventually(|| {
-        matches!(
-            std::os::unix::net::UnixStream::connect(&socket),
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused
-        )
-    })
-    .await;
+    refusing.await;
+    let connected = std::os::unix::net::UnixStream::connect(&socket);
 
-    let four_times_drains_wait_between_asking = Duration::from_secs(2);
-    tokio::time::sleep(four_times_drains_wait_between_asking).await;
-    let while_stopping = drain.shown();
+    let mut asks = chrono::TimeDelta::zero();
+    for _ in 0..5 {
+        clock.advance(asks);
+        asks = tokio::select! {
+            next = next_ask(&clock) => next,
+            ended = &mut draining => panic!(
+                "drain ended, {ended:?}, saying {:?}, while serve held its claim",
+                said.lock().unwrap()
+            ),
+        };
+    }
+    let said_while_stopping = said.lock().unwrap().clone();
     let claimed_while_stopping = api::claim(&dir, REPO);
     assert!(socket.exists());
     drop(half_a_request);
-    let (code, shown, stderr) = drain.exits().await;
+    stopped.await.unwrap();
+    clock.advance(asks);
+    let drained = draining.await.unwrap();
     let claimed = api::claim(&dir, REPO);
 
     assert!(
@@ -1506,11 +1527,31 @@ async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing(
         ),
         "the claim was released while stopping"
     );
-    assert_eq!(while_stopping, "drain: begun\n");
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(shown, "drain: begun\nserve: exited\n");
+    assert_eq!(
+        connected.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::ConnectionRefused)
+    );
+    assert_eq!(said_while_stopping, []);
+    assert_eq!(drained, Ok(()));
+    assert_eq!(
+        *said.lock().unwrap(),
+        [linewright_core::drain::Said::Exited]
+    );
     assert!(claimed.is_ok(), "{:?}", claimed.err());
-    within(STOPPING, "the API stops", stopped).await.unwrap();
+}
+
+/// How far `clock` is to be moved for the next wait on it still to end to
+/// end, once one begins, as `drain` waits before it asks again.
+async fn next_ask(clock: &FakeClock) -> chrono::TimeDelta {
+    loop {
+        let ends = clock.next_wait().await;
+        if let Some(by) = ends
+            .checked_sub(clock.advanced())
+            .filter(|by| !by.is_zero())
+        {
+            return chrono::TimeDelta::from_std(by).unwrap();
+        }
+    }
 }
 
 /// A world whose work dir is `REPO`'s, with `command` as its setup command.

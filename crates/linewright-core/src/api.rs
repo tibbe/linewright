@@ -580,6 +580,8 @@ pub struct Api {
     listening: Listening,
     /// Held until the socket is removed.
     lock: File,
+    /// True once the socket refuses connections.
+    refusing: watch::Receiver<bool>,
 }
 
 impl Api {
@@ -591,6 +593,11 @@ impl Api {
         } = claimed;
         let stopping = CancellationToken::new();
         let router = router(sources, stopping.clone());
+        let (refused, refusing) = watch::channel(false);
+        let listener = Closing {
+            listener: Some(listener),
+            refused,
+        };
         let listening = Listening::spawn(listener, router, "answering on the local API");
         info!(socket = %path.display(), "answering the monitoring commands and `drain`");
         Api {
@@ -598,6 +605,17 @@ impl Api {
             stopping,
             listening,
             lock,
+            refusing,
+        }
+    }
+
+    /// Returns once the socket refuses connections, as it does from early in
+    /// [`Api::stop`], while the answers being given end and the claim is
+    /// still held.
+    pub fn refusing(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut refusing = self.refusing.clone();
+        async move {
+            let _ = refusing.wait_for(|refusing| *refusing).await;
         }
     }
 
@@ -611,6 +629,33 @@ impl Api {
             );
         }
         drop(self.lock);
+    }
+}
+
+/// The socket's listener, which says once it is closed.
+struct Closing {
+    /// `None` once closed.
+    listener: Option<UnixListener>,
+    refused: watch::Sender<bool>,
+}
+
+impl axum::serve::Listener for Closing {
+    type Io = <UnixListener as axum::serve::Listener>::Io;
+    type Addr = <UnixListener as axum::serve::Listener>::Addr;
+
+    fn accept(&mut self) -> impl Future<Output = (Self::Io, Self::Addr)> + Send {
+        axum::serve::Listener::accept(self.listener.as_mut().expect("open until dropped"))
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        axum::serve::Listener::local_addr(self.listener.as_ref().expect("open until dropped"))
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        drop(self.listener.take());
+        self.refused.send_replace(true);
     }
 }
 
