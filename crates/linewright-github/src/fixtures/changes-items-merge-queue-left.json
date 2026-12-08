@@ -1,0 +1,1181 @@
+{
+  "data": {
+    "repository": {
+      "i26748": {
+        "__typename": "PullRequest",
+        "number": 26748,
+        "url": "https://github.com/bevyengine/bevy/pull/26748",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Keep pathtracer accumulation textures attached to their cameras",
+        "body": "# Objective\n\nFix cross-camera history corruption in the Solari pathtracer when multiple cameras share the same viewport resolution.\n\nMinimal reproduction: warm up two cameras with the same resolution. Set `Pathtracer::reset` on one camera and run one frame. Clear its reset flag, disable the other camera, and advance a single frame. The surviving camera should have 2 accumulated samples, but with the previous implementation it ended up with 16 or 26 samples depending on camera order.\n\n## Solution\n\nAn accumulation texture stores the sample history of a specific camera. After the first frame, two textures with the same size are no longer interchangeable because each holds a different camera's accumulated history. Fetching `PathtracerAccumulationTexture` from the shared `TextureCache` every frame allowed a surviving camera to inherit another camera's cached texture when that camera was disabled.\n\nUpdate `prepare_pathtracer_accumulation_texture` in `crates/bevy_solari/src/pathtracer/prepare.rs` so each camera owns its accumulation texture.\n\n- Keep the camera's existing `PathtracerAccumulationTexture` as long as its size still matches `camera.physical_viewport_size`.\n- Allocate a texture with `RenderDevice::create_texture` and create its default view only when the camera does not have one yet or its viewport resolution changes.\n\n## Testing\n\nVerified with an external headless Bevy test harness that reads back the accumulated sample count from the GPU and runs the reproduction in both camera orders.\n\n- **Result with this patch:** `2` samples in both orders (previously `16` or `26` depending on order).\n- **Environment:** NVIDIA RTX 3070 Ti Laptop GPU on Vulkan.\n- **Note:** The reproduction harness lives in an external test lab and is not part of this patch.\n\n## AI Disclosure\n\nUsed GPT 6.2 Astra to write the code and Gemini 4 Neon to audit the changes.\n",
+        "createdAt": "2026-12-02T14:12:35Z",
+        "updatedAt": "2026-12-05T21:36:43Z",
+        "closedAt": "2026-12-05T21:36:43Z",
+        "headRefName": "fix/solari-per-camera-accumulation",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-05T21:36:43Z",
+        "headRefOid": "1475ea6e8cb2eb6ac8c1eb56c61e0431c4624738",
+        "baseRef": {
+          "target": {
+            "oid": "4ca090fd21b1e14a9390fba821c22e682d157b50"
+          }
+        },
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "calinrus-dev"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "C-Bug"
+            },
+            {
+              "name": "A-Rendering"
+            },
+            {
+              "name": "S-Ready-For-Final-Review"
+            },
+            {
+              "name": "D-Straightforward"
+            },
+            {
+              "name": "AI-Assisted"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": []
+        },
+        "isCrossRepository": true,
+        "headRepository": {
+          "nameWithOwner": "calinrus-dev/bevy"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-02T19:08:45Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "C-Bug"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-02T19:08:45Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "A-Rendering"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-02T19:08:45Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "D-Straightforward"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-02T19:08:46Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "S-Needs-Review"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-12-02T19:08:50Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "JMS55"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-02T19:08:57Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "AI-Assisted"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-03T22:11:26Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "S-Ready-For-Final-Review"
+              }
+            },
+            {
+              "__typename": "AddedToMergeQueueEvent",
+              "createdAt": "2026-12-03T22:11:28Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              }
+            },
+            {
+              "__typename": "RemovedFromMergeQueueEvent",
+              "createdAt": "2026-12-03T22:11:34Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "reason": "manual"
+            },
+            {
+              "__typename": "AddedToMergeQueueEvent",
+              "createdAt": "2026-12-05T20:58:37Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              }
+            },
+            {
+              "__typename": "RemovedFromMergeQueueEvent",
+              "createdAt": "2026-12-05T21:36:42Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-merge-queue"
+              },
+              "reason": "merged"
+            },
+            {
+              "__typename": "ClosedEvent",
+              "createdAt": "2026-12-05T21:36:43Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              }
+            }
+          ]
+        },
+        "reviewRequests": {
+          "nodes": []
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "alice-i-cecile"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MQ"
+          },
+          "nodes": [
+            {
+              "path": "crates/bevy_solari/src/pathtracer/prepare.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDODf6-U88AAAABuLwnNQ",
+              "url": "https://github.com/bevyengine/bevy/pull/26748#issuecomment-7394305845",
+              "author": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "body": "Sorry, you need to reformat this PR after my crude edits 😅 ",
+              "createdAt": "2026-12-03T22:30:36Z",
+              "publishedAt": "2026-12-03T22:30:36Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDODf6-U88AAAABbv4ndQ",
+              "author": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "state": "APPROVED",
+              "body": "",
+              "submittedAt": "2026-12-02T19:09:09Z",
+              "commit": {
+                "oid": "8434955dae2ce10575b6ea302d45a71c13163bb0"
+              }
+            },
+            {
+              "id": "PRR_kwDODf6-U88AAAABb0vCYA",
+              "author": {
+                "__typename": "User",
+                "login": "JMS55"
+              },
+              "state": "APPROVED",
+              "body": "Approved with two small changes",
+              "submittedAt": "2026-12-03T01:37:24Z",
+              "commit": {
+                "oid": "8434955dae2ce10575b6ea302d45a71c13163bb0"
+              }
+            },
+            {
+              "id": "PRR_kwDODf6-U88AAAABcFO_Ew",
+              "author": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-03T22:11:48Z",
+              "commit": {
+                "oid": "8434955dae2ce10575b6ea302d45a71c13163bb0"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDODf6-U86-7h-5",
+              "path": "crates/bevy_solari/src/pathtracer/prepare.rs",
+              "line": null,
+              "isOutdated": true,
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODf6-U88AAAABHNTZtQ",
+                    "url": "https://github.com/bevyengine/bevy/pull/26748#discussion_r4778678709",
+                    "author": {
+                      "__typename": "User",
+                      "login": "JMS55"
+                    },
+                    "body": "Please delete the comment",
+                    "createdAt": "2026-12-03T01:36:56Z",
+                    "publishedAt": "2026-12-03T01:37:24Z"
+                  },
+                  {
+                    "id": "PRRC_kwDODf6-U88AAAABHaQYSw",
+                    "url": "https://github.com/bevyengine/bevy/pull/26748#discussion_r4792260683",
+                    "author": {
+                      "__typename": "User",
+                      "login": "alice-i-cecile"
+                    },
+                    "body": "```suggestion\n```",
+                    "createdAt": "2026-12-03T22:11:47Z",
+                    "publishedAt": "2026-12-03T22:11:48Z"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDODf6-U86-7iVj",
+              "path": "crates/bevy_solari/src/pathtracer/prepare.rs",
+              "line": 54,
+              "isOutdated": false,
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODf6-U88AAAABHNTjFQ",
+                    "url": "https://github.com/bevyengine/bevy/pull/26748#discussion_r4778681109",
+                    "author": {
+                      "__typename": "User",
+                      "login": "JMS55"
+                    },
+                    "body": "```suggestion\n        \n        commands\n```",
+                    "createdAt": "2026-12-03T01:37:15Z",
+                    "publishedAt": "2026-12-03T01:37:24Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "build-and-install-on-iOS",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-cargo-metadata",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-macos-metal",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL Analyze (actions)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL Analyze (rust)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-linux-vulkan",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-android",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (windows-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "zizmor",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (ubuntu-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (macos-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-on-wasm",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-brp-integration-test",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-on-windows-dx12",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-without-default-features",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "miri",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Compare Macos screenshots",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-unused-dependencies",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "toml",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Compare Linux screenshots",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-example-showcase-patches-still-work",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "typos",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Compare Windows screenshots",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-without-default-features-status",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-bevy-internal-imports",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-release-content",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz-prepare",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-missing-examples-in-docs",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-wasm",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-wasm-atomics",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "msrv",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles-no-std",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles-no-std-portable-atomic",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles-no-std-examples",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (command_queue)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (hierarchy)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (messages)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (observers)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (query_system)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (schedule)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (world_lifecycle)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-missing-features-in-docs",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "markdownlint",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "zizmor",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      },
+      "i26858": {
+        "__typename": "PullRequest",
+        "number": 26858,
+        "url": "https://github.com/bevyengine/bevy/pull/26858",
+        "state": "OPEN",
+        "isDraft": false,
+        "title": "Ignore inactive cameras in UI picking",
+        "body": "# Objective\n\n- Previously, the picking system considered all cameras rendering to the same target, regardless of whether they were active. This could cause inactive cameras to incorrectly participate in UI picking.\n- Fixes #26842\n\n## Solution\n\n- Fixed UI picking to ignore inactive cameras when determining which camera should receive a pointer interaction.\n- Added an `is_active` check to the camera filtering logic, matching the behavior already used by the sprite backend.\n\n## Testing\n\n- Added a regression test verifying that active cameras produce a hit while inactive cameras do not (`ui_picking_ignores_inactive_cameras`): `cargo test -p bevy_ui`.\n- Tested on macOS.\n\n## AI Disclosure\n\nDeveloped with AI assistance (Claude Code) and reviewed by me. The code, the regression test and this description were checked by me before opening the PR.\n",
+        "createdAt": "2026-12-07T15:17:08Z",
+        "updatedAt": "2026-12-08T03:09:57Z",
+        "closedAt": null,
+        "headRefName": "fix-26842-ui-picking-inactive-camera",
+        "baseRefName": "main",
+        "mergedAt": null,
+        "headRefOid": "dfe99ad899fab000a0b195284e8bcc46b1d5b32c",
+        "baseRef": {
+          "target": {
+            "oid": "4ca090fd21b1e14a9390fba821c22e682d157b50"
+          }
+        },
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN",
+        "author": {
+          "__typename": "User",
+          "login": "carlosrobert0"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "A-UI"
+            },
+            {
+              "name": "S-Ready-For-Final-Review"
+            },
+            {
+              "name": "D-Straightforward"
+            },
+            {
+              "name": "A-Picking"
+            },
+            {
+              "name": "AI-Assisted"
+            }
+          ]
+        },
+        "assignees": {
+          "nodes": []
+        },
+        "isCrossRepository": true,
+        "headRepository": {
+          "nameWithOwner": "carlosrobert0/bevy"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T17:51:05Z",
+              "actor": {
+                "__typename": "User",
+                "login": "mnmaita"
+              },
+              "label": {
+                "name": "D-Straightforward"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T17:51:05Z",
+              "actor": {
+                "__typename": "User",
+                "login": "mnmaita"
+              },
+              "label": {
+                "name": "S-Needs-Review"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T17:51:05Z",
+              "actor": {
+                "__typename": "User",
+                "login": "mnmaita"
+              },
+              "label": {
+                "name": "A-Camera"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T17:51:05Z",
+              "actor": {
+                "__typename": "User",
+                "login": "mnmaita"
+              },
+              "label": {
+                "name": "AI-Assisted"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T17:51:31Z",
+              "actor": {
+                "__typename": "User",
+                "login": "mnmaita"
+              },
+              "label": {
+                "name": "A-UI"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T17:51:31Z",
+              "actor": {
+                "__typename": "User",
+                "login": "mnmaita"
+              },
+              "label": {
+                "name": "A-Picking"
+              }
+            },
+            {
+              "__typename": "LabeledEvent",
+              "createdAt": "2026-12-07T18:11:04Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "label": {
+                "name": "S-Ready-For-Final-Review"
+              }
+            },
+            {
+              "__typename": "AddedToMergeQueueEvent",
+              "createdAt": "2026-12-08T01:11:29Z",
+              "actor": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              }
+            },
+            {
+              "__typename": "RemovedFromMergeQueueEvent",
+              "createdAt": "2026-12-08T01:42:16Z",
+              "actor": {
+                "__typename": "Bot",
+                "login": "github-merge-queue"
+              },
+              "reason": "failed_checks"
+            }
+          ]
+        },
+        "reviewRequests": {
+          "nodes": []
+        },
+        "mergedBy": null,
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MQ"
+          },
+          "nodes": [
+            {
+              "path": "crates/bevy_ui/src/picking_backend.rs"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDODf6-U88AAAABvoQzDQ",
+              "url": "https://github.com/bevyengine/bevy/pull/26858#issuecomment-7491302157",
+              "author": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "body": "@HaMeRoNy, can I get your review here please? :)",
+              "createdAt": "2026-12-07T18:01:55Z",
+              "publishedAt": "2026-12-07T18:01:55Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDODf6-U88AAAABcyXCFA",
+              "author": {
+                "__typename": "User",
+                "login": "alice-i-cecile"
+              },
+              "state": "APPROVED",
+              "body": "",
+              "submittedAt": "2026-12-07T18:01:24Z",
+              "commit": {
+                "oid": "dfe99ad899fab000a0b195284e8bcc46b1d5b32c"
+              }
+            },
+            {
+              "id": "PRR_kwDODf6-U88AAAABcyfnjw",
+              "author": {
+                "__typename": "User",
+                "login": "ickshonpe"
+              },
+              "state": "APPROVED",
+              "body": "Makes sense.",
+              "submittedAt": "2026-12-07T18:10:18Z",
+              "commit": {
+                "oid": "dfe99ad899fab000a0b195284e8bcc46b1d5b32c"
+              }
+            },
+            {
+              "id": "PRR_kwDODf6-U88AAAABc46drA",
+              "author": {
+                "__typename": "User",
+                "login": "HaMeRoNy"
+              },
+              "state": "APPROVED",
+              "body": "Tested on 0.20.1 (the diff applies cleanly, only line offsets), Windows 11, RTX 5080, Vulkan, in our game, where #26842 came from: a full-screen map drawn by its own camera, while the game camera is switched off (`is_active = false`) and its UI stays spawned.\n\nWithout our workaround (a blocking node on top of the inactive camera's UI) and without this PR, a right click on the map hits a node of the inactive game camera, so the map's context menu never opens. With this PR the same click hits nothing from the inactive camera and the menu opens (2 of 2 runs). UI on the active map camera is still picked as before: a click on its side panel hits the panel's node.\n\nWorks as described. We'll drop our workaround once this lands.",
+              "submittedAt": "2026-12-08T03:09:56Z",
+              "commit": {
+                "oid": "dfe99ad899fab000a0b195284e8bcc46b1d5b32c"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "build-and-install-on-iOS",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-cargo-metadata",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-macos-metal",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "trigger",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL Analyze (actions)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL Analyze (rust)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-linux-vulkan",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-android",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (windows-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "zizmor",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (ubuntu-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build (macos-latest)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-on-wasm",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-brp-integration-test",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "run-examples-on-windows-dx12",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-without-default-features",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "miri",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Compare Macos screenshots",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-unused-dependencies",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "toml",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Compare Linux screenshots",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-example-showcase-patches-still-work",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "typos",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "Compare Windows screenshots",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-without-default-features-status",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-bevy-internal-imports",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-release-content",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz-prepare",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-missing-examples-in-docs",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-wasm",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "build-wasm-atomics",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "msrv",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles-no-std",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles-no-std-portable-atomic",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-compiles-no-std-examples",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (command_queue)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (hierarchy)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (messages)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (observers)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (query_system)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (schedule)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "bevy_ecs-fuzz (world_lifecycle)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "check-missing-features-in-docs",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "markdownlint",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "CodeQL",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "zizmor",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

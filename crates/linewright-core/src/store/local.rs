@@ -1483,7 +1483,7 @@ impl LocalStore {
         self.transition(pr, Happened::Enqueued { by, at })
     }
 
-    /// `actor` removes the pull request from the merge queue.
+    /// `actor` removes the pull request from the merge queue unmerged.
     pub fn dequeue_as(&self, actor: &str, pr: Number) -> Result<()> {
         let at = self.now();
         let by = Some(Login::new(actor));

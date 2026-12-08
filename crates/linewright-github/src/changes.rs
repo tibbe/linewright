@@ -77,7 +77,7 @@ const ITEM_FIELDS: Fragment = Fragment {
         ... on ReadyForReviewEvent { createdAt actor { __typename login } }
         ... on ReviewRequestedEvent { createdAt actor { __typename login } requestedReviewer { __typename ... on Actor { login } } }
         ... on AddedToMergeQueueEvent { createdAt actor { __typename login } }
-        ... on RemovedFromMergeQueueEvent { createdAt actor { __typename login } }
+        ... on RemovedFromMergeQueueEvent { createdAt actor { __typename login } reason }
       }
     }
     reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on Actor { login } } } }
@@ -235,7 +235,24 @@ enum GqlHappened {
     #[serde(rename = "AddedToMergeQueueEvent")]
     Enqueued(GqlActed),
     #[serde(rename = "RemovedFromMergeQueueEvent")]
-    Dequeued(GqlActed),
+    Dequeued(GqlRemoved),
+}
+
+/// A pull request's removal from the merge queue
+/// (<https://docs.github.com/en/graphql/reference/objects#removedfrommergequeueevent>).
+#[derive(Deserialize)]
+struct GqlRemoved {
+    #[serde(flatten)]
+    acted: GqlActed,
+    /// Whether the merge queue removed it by merging it.
+    #[serde(rename = "reason", deserialize_with = "by_the_merge")]
+    by_the_merge: bool,
+}
+
+/// Whether a removal's `reason` is `merged`, whatever its case.
+fn by_the_merge<'de, D: serde::Deserializer<'de>>(reason: D) -> Result<bool, D::Error> {
+    let reason: Option<String> = Deserialize::deserialize(reason)?;
+    Ok(reason.is_some_and(|reason| reason.eq_ignore_ascii_case("merged")))
 }
 
 /// What someone did to an item, and when.
@@ -325,7 +342,8 @@ impl GqlHappened {
                 by: actor_login(acted.actor),
                 at: acted.created_at,
             },
-            GqlHappened::Dequeued(acted) => Happened::Dequeued {
+            GqlHappened::Dequeued(removed) if removed.by_the_merge => return None,
+            GqlHappened::Dequeued(GqlRemoved { acted, .. }) => Happened::Dequeued {
                 by: actor_login(acted.actor),
                 at: acted.created_at,
             },
@@ -1457,27 +1475,74 @@ mod tests {
         assert_eq!(head.branch, "fix/pr-files-commits-pagination");
     }
 
+    /// bevyengine/bevy's #26709, which the merge queue merged, as GitHub gave
+    /// it on 2026-12-01, with its removal's `reason` as GitHub gave it on
+    /// 2026-12-08.
+    const MERGED_BY_THE_QUEUE: &str = include_str!("fixtures/changes-items-merge-queue.json");
+
+    /// bevyengine/bevy's #26748, removed from the merge queue by hand and
+    /// later merged by it, and #26858, removed from it by failed checks, as
+    /// GitHub gave them on 2026-12-08.
+    const LEFT_THE_QUEUE: &str = include_str!("fixtures/changes-items-merge-queue-left.json");
+
+    /// The merge queue entries and exits of `pull`.
+    fn queue(pull: &StorePull) -> Vec<&Happened> {
+        pull.timeline
+            .iter()
+            .filter(|h| matches!(h, Happened::Enqueued { .. } | Happened::Dequeued { .. }))
+            .collect()
+    }
+
     #[test_log::test]
-    fn a_pull_requests_entry_to_and_exit_from_the_merge_queue_are_read() {
-        let items = read(include_str!("fixtures/changes-items-merge-queue.json"));
+    fn a_pull_requests_entry_to_the_merge_queue_is_read_and_its_removal_by_the_merge_is_not() {
+        let items = read(MERGED_BY_THE_QUEUE);
 
         let read = pull(&items[&26709]);
 
-        let queue: Vec<&Happened> = read
-            .timeline
-            .iter()
-            .filter(|h| matches!(h, Happened::Enqueued { .. } | Happened::Dequeued { .. }))
-            .collect();
         assert_eq!(
-            queue,
+            queue(read),
+            [&Happened::Enqueued {
+                by: Some(Login::new("alice-i-cecile")),
+                at: at("2026-12-01T21:53:13Z"),
+            }]
+        );
+    }
+
+    #[test_log::test]
+    fn a_pull_requests_removals_from_the_merge_queue_unmerged_are_read() {
+        let items = read(LEFT_THE_QUEUE);
+
+        let by_hand = pull(&items[&26748]);
+        let failed = pull(&items[&26858]);
+
+        assert_eq!(
+            queue(by_hand),
             [
                 &Happened::Enqueued {
                     by: Some(Login::new("alice-i-cecile")),
-                    at: at("2026-12-01T21:53:13Z"),
+                    at: at("2026-12-03T22:11:28Z"),
+                },
+                &Happened::Dequeued {
+                    by: Some(Login::new("alice-i-cecile")),
+                    at: at("2026-12-03T22:11:34Z"),
+                },
+                &Happened::Enqueued {
+                    by: Some(Login::new("alice-i-cecile")),
+                    at: at("2026-12-05T20:58:37Z"),
+                },
+            ],
+            "the removal by the merge is left out"
+        );
+        assert_eq!(
+            queue(failed),
+            [
+                &Happened::Enqueued {
+                    by: Some(Login::new("alice-i-cecile")),
+                    at: at("2026-12-08T01:11:29Z"),
                 },
                 &Happened::Dequeued {
                     by: Some(Login::new("github-merge-queue[bot]")),
-                    at: at("2026-12-01T23:17:06Z"),
+                    at: at("2026-12-08T01:42:16Z"),
                 },
             ]
         );

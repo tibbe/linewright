@@ -355,7 +355,7 @@ event's name, beside what the last column gives.
 | `pull_request_closed` | a pull request is closed without a merge | as `pull_request_synchronized` | the pull request | `actor` |
 | `pull_request_merged` | a pull request is merged | as `pull_request_synchronized` | the pull request | `actor` |
 | `pull_request_enqueued` | a pull request is added to the merge queue | as `pull_request_synchronized` | the pull request | `actor` |
-| `pull_request_dequeued` | a pull request is removed from the merge queue | as `pull_request_synchronized` | the pull request | `actor` |
+| `pull_request_dequeued` | a pull request leaves the merge queue unmerged | as `pull_request_synchronized` | the pull request | `actor` |
 | `pull_request_assigned` | an account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the pull request | `actor` |
 | `pull_request_commented` | a comment is posted on a pull request | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
 | `pull_request_mentioned` | a pull request's text or a comment on it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
