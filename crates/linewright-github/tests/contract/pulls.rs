@@ -14,7 +14,7 @@ use linewright_core::store::changes::{ItemRead, StorePull, ThreadIds};
 use linewright_core::store::json;
 use linewright_core::store::{
     AnyItem, IssueRead, NewPull, NewReview, PeoplesPullRead, PostedReview, PushMode, ReviewComment,
-    ReviewEvent, Side,
+    ReviewEvent, Side, ThreadShown,
 };
 
 use crate::check::{contracts, equal};
@@ -38,6 +38,7 @@ contracts![
     closing_a_pull_request_moves_when_it_was_last_updated,
     a_reply_in_a_thread_reads_back_as_linewrights_last_comment_in_it,
     a_resolved_thread_reads_back_resolved,
+    a_thread_read_by_its_id_names_its_pull_request,
     a_resolved_thread_is_read_among_the_threads_with_its_comments,
     a_title_edited_reads_back,
     a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each,
@@ -585,6 +586,37 @@ async fn a_resolved_thread_reads_back_resolved(sandbox: Sandbox) -> Result<()> {
         "when it was last updated, once resolved",
         &sandbox.store().pull(pr).await?.updated_at,
         &before,
+    )
+}
+
+async fn a_thread_read_by_its_id_names_its_pull_request(sandbox: Sandbox) -> Result<()> {
+    let what = "thread-by-id";
+    let Opened { pr, .. } = opened(&sandbox, what).await?;
+    let path = added(&sandbox, what);
+    let id = sandbox.start_thread(pr, &path, "Is this read?").await?;
+
+    let read = |resolved: bool| {
+        let id = &id;
+        let sandbox = &sandbox;
+        async move {
+            sandbox
+                .eventually(async || {
+                    equal(
+                        "the thread read by its ID",
+                        &sandbox.store().review_thread(id).await?,
+                        &Some(ThreadShown { pull: pr, resolved }),
+                    )
+                })
+                .await
+        }
+    };
+    read(false).await?;
+    sandbox.store().resolve_thread(pr, &id).await?;
+    read(true).await?;
+    equal(
+        "an ID of no thread",
+        &sandbox.store().review_thread("PRRT_nosuchthread").await?,
+        &None,
     )
 }
 

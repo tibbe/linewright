@@ -531,6 +531,14 @@ pub struct Milestone {
     pub title: String,
 }
 
+/// A review thread, as [`Store::review_thread`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadShown {
+    /// The pull request that it is a thread of.
+    pub pull: Number,
+    pub resolved: bool,
+}
+
 /// A status that the repository's issues can have, apart from whether
 /// they are open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -941,6 +949,10 @@ pub trait Store: Send + Sync {
     /// move when the pull request was last updated, as GitHub doesn't. Fails
     /// when there is no such pull request or thread.
     async fn resolve_thread(&self, pr: Number, thread: &str) -> Result<()>;
+    /// The review thread whose ID is `id`, as a session is given it:
+    /// `None` where it is no review thread of a pull request of the
+    /// repository.
+    async fn review_thread(&self, id: &str) -> Result<Option<ThreadShown>>;
 
     /// Each issue or pull request of `numbers` as GitHub's REST API gives it,
     /// read with [`API_VERSION`]; fails when the store lacks one.

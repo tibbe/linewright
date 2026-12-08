@@ -13,7 +13,7 @@ use linewright_core::store::{
     API_VERSION, AnyItem, AttachError, Blob, FailedBy, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange, NewIssue, NewPull,
     NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, RequestFailed, Resource, Store, holds, hour_of, properties,
+    RecordedProperties, RequestFailed, Resource, Store, ThreadShown, holds, hour_of, properties,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -685,6 +685,43 @@ struct ThreadData {
 #[derive(Deserialize)]
 struct ThreadNode {
     comments: Nodes<ThreadComment>,
+}
+
+#[derive(Deserialize)]
+struct ReviewThreadData {
+    node: Option<ReviewThreadNode>,
+}
+
+/// A node as the query of [`GitHub::review_thread`] reads it: with its
+/// fields where it is a review thread, and without them otherwise.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewThreadNode {
+    is_resolved: Option<bool>,
+    pull_request: Option<ThreadPull>,
+}
+
+#[derive(Deserialize)]
+struct ThreadPull {
+    number: u64,
+    repository: ThreadRepository,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadRepository {
+    database_id: u64,
+}
+
+/// The review thread that `node` reads, where it is one of a pull request
+/// of the repository whose numeric id is `repository_id`.
+fn thread_shown(node: Option<ReviewThreadNode>, repository_id: u64) -> Option<ThreadShown> {
+    let node = node?;
+    let pull = node.pull_request?;
+    (pull.repository.database_id == repository_id).then_some(ThreadShown {
+        pull: Number(pull.number),
+        resolved: node.is_resolved?,
+    })
 }
 
 /// The issue among `listed` that `linewright` opened as `issue` since
@@ -4999,6 +5036,27 @@ impl Store for GitHub {
         Ok(replies_since(comments, &self.linewright(), since))
     }
 
+    /// The node whose ID is `id`, compared by its repository, as GitHub
+    /// resolves the ID of a node of any repository
+    /// (<https://docs.github.com/en/graphql/reference/queries#node>).
+    async fn review_thread(&self, id: &str) -> Result<Option<ThreadShown>> {
+        let data: Option<ReviewThreadData> = self
+            .graphql_found(
+                "query($thread: ID!) {
+                  node(id: $thread) {
+                    ... on PullRequestReviewThread {
+                      isResolved
+                      pullRequest { number repository { databaseId } }
+                    }
+                  }
+                }",
+                json!({"thread": id}),
+            )
+            .await?;
+        let node = data.and_then(|data| data.node);
+        Ok(thread_shown(node, self.repository_id().await?))
+    }
+
     async fn resolve_thread(&self, _pr: Number, thread: &str) -> Result<()> {
         let _: Value = self
             .graphql(
@@ -7348,6 +7406,54 @@ mod retry_tests {
         let response: GqlResponse<ThreadData> =
             serde_json::from_str(include_str!("fixtures/thread-comments.json")).unwrap();
         response.data.unwrap().node.comments.nodes
+    }
+
+    /// What GitHub answers the query of [`GitHub::review_thread`] with,
+    /// in `fixture`.
+    fn thread_node(fixture: &str) -> Option<ReviewThreadNode> {
+        let response: GqlResponse<ReviewThreadData> = serde_json::from_str(fixture).unwrap();
+        response.data.unwrap().node
+    }
+
+    /// The numeric id of <https://github.com/tibbe/linewright>.
+    const LINEWRIGHT_REPOSITORY: u64 = 1_408_918_149;
+
+    /// `fixtures/review-thread.json` is what GitHub returned for a review
+    /// thread of <https://github.com/tibbe/linewright/pull/862>.
+    #[test_log::test]
+    fn a_thread_of_the_repository_is_shown_with_its_pull_request() {
+        assert_eq!(
+            thread_shown(
+                thread_node(include_str!("fixtures/review-thread.json")),
+                LINEWRIGHT_REPOSITORY
+            ),
+            Some(ThreadShown {
+                pull: Number(862),
+                resolved: false,
+            })
+        );
+    }
+
+    /// `fixtures/review-thread-other-repo.json` is what GitHub returned for
+    /// a review thread of <https://github.com/cli/cli/pull/15159>, and
+    /// `fixtures/review-thread-an-issue.json` for the ID of
+    /// <https://github.com/tibbe/linewright/issues/2037>.
+    #[test_log::test]
+    fn a_thread_of_another_repository_or_a_node_that_is_no_thread_is_none() {
+        assert_eq!(
+            thread_shown(
+                thread_node(include_str!("fixtures/review-thread-other-repo.json")),
+                LINEWRIGHT_REPOSITORY
+            ),
+            None
+        );
+        assert_eq!(
+            thread_shown(
+                thread_node(include_str!("fixtures/review-thread-an-issue.json")),
+                LINEWRIGHT_REPOSITORY
+            ),
+            None
+        );
     }
 
     #[test_log::test]
