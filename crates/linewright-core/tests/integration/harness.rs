@@ -42,7 +42,7 @@ fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
         waits: UsageLimitWaits::default()
-            .session(tokio::time::Instant::now(), Duration::from_hours(1)),
+            .session(Arc::new(linewright_core::testing::FakeClock::new()), Duration::from_hours(1)),
         report: Reporter::new(|_| {}),
     }
 }

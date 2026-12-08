@@ -1,76 +1,99 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::TimeDelta;
+use futures_util::FutureExt as _;
 use linewright_core::domain::Timestamp;
-use linewright_core::usage_limit::{Deadline, UsageLimitHeld, UsageLimitWaits};
+use linewright_core::testing::FakeClock;
+use linewright_core::usage_limit::{Deadline, UsageLimitHeld, UsageLimitWaits, Waits};
 use serde_json::{Value, json};
-use tokio::time::Instant;
 
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
-/// Whether `deadline` is reached within `within`, the paused clock moving
-/// on by as much.
-async fn reached_within(deadline: &Deadline, within: Duration) -> bool {
-    tokio::time::timeout(within, deadline.reached())
-        .await
-        .is_ok()
+fn minutes(minutes: i64) -> TimeDelta {
+    TimeDelta::minutes(minutes)
 }
 
-#[test_log::test(tokio::test(start_paused = true))]
+/// Whether `deadline` is reached, as of its clock now.
+fn reached(deadline: &Deadline) -> bool {
+    deadline.reached().now_or_never().is_some()
+}
+
+/// The waits of an hour-long session that starts now on `clock`.
+fn an_hours_session(registry: &UsageLimitWaits, clock: &Arc<FakeClock>) -> Waits {
+    registry.session(clock.clone(), Duration::from_mins(60))
+}
+
+#[test_log::test(tokio::test)]
 async fn a_deadline_is_reached_once_its_timeout_has_passed() {
-    let waits = UsageLimitWaits::default().session(Instant::now(), Duration::from_mins(60));
-    let deadline = waits.deadline().clone();
+    let clock = Arc::new(FakeClock::new());
+    let deadline = an_hours_session(&UsageLimitWaits::default(), &clock)
+        .deadline()
+        .clone();
 
-    assert!(!reached_within(&deadline, Duration::from_mins(59)).await);
-    assert!(reached_within(&deadline, Duration::from_mins(2)).await);
-    assert_eq!(deadline.counted(Instant::now()), Duration::from_mins(60));
+    clock.advance(minutes(59));
+    assert!(!reached(&deadline));
+    clock.advance(minutes(1));
+    assert!(reached(&deadline));
+    assert_eq!(deadline.counted(), Duration::from_mins(60));
 }
 
-#[test_log::test(tokio::test(start_paused = true))]
+#[test_log::test(tokio::test)]
 async fn a_wait_does_not_count_toward_the_session_timeout() {
-    let start = Instant::now();
-    let waits = UsageLimitWaits::default().session(start, Duration::from_mins(60));
+    let clock = Arc::new(FakeClock::new());
+    let waits = an_hours_session(&UsageLimitWaits::default(), &clock);
     let deadline = waits.deadline().clone();
-    tokio::time::advance(Duration::from_mins(20)).await;
+    clock.advance(minutes(20));
 
     let (waiting, _) = waits.begin(at("2026-10-13T06:20:00Z"), None);
-    assert!(!reached_within(&deadline, Duration::from_mins(120)).await);
-    assert_eq!(deadline.counted(Instant::now()), Duration::from_mins(20));
+    clock.advance(minutes(120));
+    assert!(!reached(&deadline));
+    assert_eq!(deadline.counted(), Duration::from_mins(20));
     drop(waiting);
 
-    assert!(!reached_within(&deadline, Duration::from_mins(39)).await);
-    assert_eq!(deadline.counted(Instant::now()), Duration::from_mins(59));
-    assert!(reached_within(&deadline, Duration::from_mins(2)).await);
-    assert_eq!(Instant::now() - start, Duration::from_mins(180));
+    clock.advance(minutes(39));
+    assert!(!reached(&deadline));
+    assert_eq!(deadline.counted(), Duration::from_mins(59));
+    clock.advance(minutes(1));
+    assert!(reached(&deadline));
 }
 
-#[test_log::test(tokio::test(start_paused = true))]
+#[test_log::test(tokio::test)]
 async fn a_deadline_reached_during_a_wait_holds_off_until_it_ends() {
-    let waits = UsageLimitWaits::default().session(Instant::now(), Duration::from_mins(60));
+    let clock = Arc::new(FakeClock::new());
+    let waits = an_hours_session(&UsageLimitWaits::default(), &clock);
     let deadline = waits.deadline().clone();
-    let reached = tokio::spawn(async move { deadline.reached().await });
-    tokio::time::advance(Duration::from_mins(30)).await;
+    let mut reaching = std::pin::pin!(deadline.reached());
+    assert!((&mut reaching).now_or_never().is_none());
+    clock.advance(minutes(30));
 
     let (waiting, _) = waits.begin(at("2026-10-13T06:30:00Z"), None);
-    tokio::time::sleep(Duration::from_mins(90)).await;
-    assert!(!reached.is_finished());
+    assert!((&mut reaching).now_or_never().is_none());
+    clock.advance(minutes(90));
+    assert!((&mut reaching).now_or_never().is_none());
     drop(waiting);
-    tokio::time::sleep(Duration::from_mins(31)).await;
+    assert!((&mut reaching).now_or_never().is_none());
+    clock.advance(minutes(29));
+    assert!((&mut reaching).now_or_never().is_none());
+    clock.advance(minutes(1));
 
-    assert!(reached.is_finished());
+    assert!(reaching.now_or_never().is_some());
 }
 
-#[test_log::test(tokio::test(start_paused = true))]
+#[test_log::test(tokio::test)]
 async fn a_wait_pauses_only_its_own_sessions_deadline() {
+    let clock = Arc::new(FakeClock::new());
     let registry = UsageLimitWaits::default();
-    let waits = registry.session(Instant::now(), Duration::from_mins(60));
-    let other = registry.session(Instant::now(), Duration::from_mins(60));
+    let waits = an_hours_session(&registry, &clock);
+    let other = an_hours_session(&registry, &clock);
 
     let _waiting = waits.begin(at("2026-10-13T06:00:00Z"), None);
+    clock.advance(minutes(60));
 
-    assert!(reached_within(other.deadline(), Duration::from_mins(61)).await);
-    assert_eq!(waits.deadline().counted(Instant::now()), Duration::ZERO);
+    assert!(reached(other.deadline()));
+    assert_eq!(waits.deadline().counted(), Duration::ZERO);
 }
 
 /// The usage limit is in force while a session waits for it, and ends when none
@@ -79,7 +102,7 @@ async fn a_wait_pauses_only_its_own_sessions_deadline() {
 async fn the_hold_is_in_force_while_a_session_waits_with_its_stated_reset() {
     let registry = UsageLimitWaits::default();
     let held = registry.held();
-    let waits = registry.session(Instant::now(), Duration::from_mins(60));
+    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
     assert_eq!(*held.borrow(), None);
 
     let (waiting, _) = waits.begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T07:50:00Z")));
@@ -97,7 +120,7 @@ async fn the_hold_is_in_force_while_a_session_waits_with_its_stated_reset() {
 #[test_log::test(tokio::test)]
 async fn a_wait_with_no_reset_time_holds_with_none() {
     let registry = UsageLimitWaits::default();
-    let waits = registry.session(Instant::now(), Duration::from_mins(60));
+    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
 
     let _waiting = waits.begin(at("2026-10-13T06:00:00Z"), None);
 
@@ -115,8 +138,8 @@ async fn two_sessions_waiting_hold_until_both_stop_with_the_reset_stated_last() 
             resets_at: Some(at(resets_at)),
         })
     };
-    let first = registry.session(Instant::now(), Duration::from_mins(60));
-    let second = registry.session(Instant::now(), Duration::from_mins(60));
+    let first = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
+    let second = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
 
     let (first_wait, _) = first.begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T08:00:00Z")));
     let (mut second_wait, _) =
@@ -137,7 +160,7 @@ async fn two_sessions_waiting_hold_until_both_stop_with_the_reset_stated_last() 
 async fn a_change_of_the_hold_wakes_who_watches_it() {
     let registry = UsageLimitWaits::default();
     let mut held = registry.held();
-    let waits = registry.session(Instant::now(), Duration::from_mins(60));
+    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
 
     let (waiting, _) = waits.begin(at("2026-10-13T06:00:00Z"), None);
     held.changed().await.unwrap();
@@ -151,7 +174,7 @@ async fn a_change_of_the_hold_wakes_who_watches_it() {
 #[test_log::test(tokio::test)]
 async fn a_wait_gives_the_transcript_lines_of_its_start_its_restatements_and_its_end() {
     let registry = UsageLimitWaits::default();
-    let waits = registry.session(Instant::now(), Duration::from_mins(60));
+    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
 
     let (mut waiting, began) =
         waits.begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T07:00:00Z")));

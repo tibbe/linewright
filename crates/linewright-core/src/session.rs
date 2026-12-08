@@ -456,7 +456,7 @@ pub(crate) fn end(sessions: &Sessions, record: &Path, report: &Reporter, deadlin
             "the session's end is not recorded"
         );
     }
-    report.ended(deadline.counted(tokio::time::Instant::now()));
+    report.ended(deadline.counted());
 }
 
 /// [`converse`], up to the session's end.
@@ -707,7 +707,7 @@ pub(crate) async fn open_session<'a, T>(
         .map_err(infra)?;
     let waits = sessions
         .usage_limit
-        .session(tokio::time::Instant::now(), settings.session_timeout.value);
+        .session(sessions.clock.clone(), settings.session_timeout.value);
     let opened = open_in(
         sessions,
         ctx,
@@ -787,7 +787,7 @@ pub(crate) async fn open_in_run<'a>(
         .await
         .map_err(infra)?;
     let waits = sessions.usage_limit.session(
-        tokio::time::Instant::now(),
+        sessions.clock.clone(),
         settings.session_timeout.value.saturating_sub(counted),
     );
     let begun = Begun {
@@ -851,7 +851,7 @@ async fn make_clone<T>(
 ) -> Result<(Workspace, T), Failure> {
     let Begun { record, waits, .. } = begun;
     let started_at = sessions.clock.now();
-    let started = tokio::time::Instant::now();
+    let started = sessions.clock.instant();
     append_event(record, &transcript::clone_started(started_at))
         .context("writing the clone's start")
         .map_err(infra)?;
@@ -869,7 +869,7 @@ async fn make_clone<T>(
         () = waits.deadline().reached() => Err(Unmade::TimedOut),
         made = making => made.map_err(Unmade::Failed),
     };
-    let duration = started.elapsed();
+    let duration = sessions.clock.instant() - started;
     let error = made
         .as_ref()
         .err()

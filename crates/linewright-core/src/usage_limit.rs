@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tokio::time::Instant;
+
+use crate::clock::{Clock, Instant};
 
 use crate::domain::Timestamp;
 use crate::session::lock_set_whole;
@@ -94,12 +95,12 @@ impl std::fmt::Debug for UsageLimitWaits {
 }
 
 impl UsageLimitWaits {
-    /// The waits of a session that starts at `start` with the session
-    /// timeout `timeout`.
-    pub fn session(&self, start: Instant, timeout: Duration) -> Waits {
+    /// The waits of a session that starts now on `clock`, with the session
+    /// timeout `timeout` counted on it.
+    pub fn session(&self, clock: Arc<dyn Clock>, timeout: Duration) -> Waits {
         Waits {
             registry: self.clone(),
-            deadline: Deadline::after(start, timeout),
+            deadline: Deadline::after(clock, timeout),
         }
     }
 
@@ -141,13 +142,13 @@ impl Waits {
     /// [`Waiting`] is dropped, the session's deadline is paused and the hold
     /// is in force. Gives the line to append to the session's transcript.
     pub fn begin(&self, at: Timestamp, stated: Option<Timestamp>) -> (Waiting, String) {
+        self.deadline.pause();
         let id = self.registry.change(|live| {
             let id = WaitId(live.event());
             let stated = stated.map(|resets_at| live.stated(resets_at));
             live.waits.insert(id, stated);
             id
         });
-        self.deadline.pause(Instant::now());
         let waiting = Waiting {
             id,
             waits: self.clone(),
@@ -186,7 +187,7 @@ impl Drop for Waiting {
     fn drop(&mut self) {
         let id = self.id;
         self.waits.registry.change(|live| live.waits.remove(&id));
-        self.waits.deadline.resume(Instant::now());
+        self.waits.deadline.resume();
     }
 }
 
@@ -196,14 +197,25 @@ pub struct Paused(Deadline);
 
 impl Drop for Paused {
     fn drop(&mut self) {
-        self.0.resume(Instant::now());
+        self.0.resume();
     }
 }
 
 /// When a session times out: its session timeout counts from its start,
-/// less its waits for the usage limit. Its clones share it.
-#[derive(Clone, Debug)]
-pub struct Deadline(Arc<watch::Sender<Counting>>);
+/// less its waits for the usage limit, on its clock. Its clones share it.
+#[derive(Clone)]
+pub struct Deadline {
+    clock: Arc<dyn Clock>,
+    counting: Arc<watch::Sender<Counting>>,
+}
+
+impl std::fmt::Debug for Deadline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Deadline")
+            .field(&*self.counting.borrow())
+            .finish()
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Counting {
@@ -243,18 +255,22 @@ impl Counting {
 }
 
 impl Deadline {
-    fn after(start: Instant, timeout: Duration) -> Deadline {
-        Deadline(Arc::new(watch::Sender::new(Counting {
-            start,
-            timeout,
-            paused: Duration::ZERO,
-            pause: None,
-        })))
+    fn after(clock: Arc<dyn Clock>, timeout: Duration) -> Deadline {
+        let start = clock.instant();
+        Deadline {
+            clock,
+            counting: Arc::new(watch::Sender::new(Counting {
+                start,
+                timeout,
+                paused: Duration::ZERO,
+                pause: None,
+            })),
+        }
     }
 
     /// Ends once the session timeout has counted the whole timeout.
     pub async fn reached(&self) {
-        let mut changes = self.0.subscribe();
+        let mut changes = self.counting.subscribe();
         loop {
             let due = changes.borrow_and_update().due();
             let paused_or_resumed = async {
@@ -262,7 +278,7 @@ impl Deadline {
             };
             match due {
                 Some(due) => tokio::select! {
-                    () = tokio::time::sleep_until(due) => return,
+                    () = self.clock.sleep_until_instant(due) => return,
                     () = paused_or_resumed => {},
                 },
                 None => paused_or_resumed.await,
@@ -270,21 +286,22 @@ impl Deadline {
         }
     }
 
-    /// What the session timeout has counted by `now`.
-    pub fn counted(&self, now: Instant) -> Duration {
-        self.0.borrow().counted(now)
+    /// What the session timeout has counted by now.
+    pub fn counted(&self) -> Duration {
+        self.counting.borrow().counted(self.clock.instant())
     }
 
     /// Pauses it from now until the returned guard is dropped, as for
     /// time that the session does not work, such as while Linewright writes
     /// what its result asks for.
     pub fn paused(&self) -> Paused {
-        self.pause(Instant::now());
+        self.pause();
         Paused(self.clone())
     }
 
-    fn pause(&self, now: Instant) {
-        self.0.send_modify(|counting| {
+    fn pause(&self) {
+        let now = self.clock.instant();
+        self.counting.send_modify(|counting| {
             counting.pause = Some(match counting.pause {
                 Some(pause) => Pause {
                     waits: pause.waits + 1,
@@ -298,8 +315,9 @@ impl Deadline {
         });
     }
 
-    fn resume(&self, now: Instant) {
-        self.0.send_modify(|counting| match counting.pause {
+    fn resume(&self) {
+        let now = self.clock.instant();
+        self.counting.send_modify(|counting| match counting.pause {
             Some(Pause { since, waits: 1 }) => {
                 counting.paused = counting
                     .paused
