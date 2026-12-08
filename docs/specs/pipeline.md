@@ -395,8 +395,8 @@ on [Server](operation.md#server).
   | a worker whose settings do not hold | "the worker `NAME`: ERROR", where ERROR is the error of the setting ([Configuration](operation.md#configuration)) |
   | a prompt that is not a file | "the stage `NAME` names the prompt `PATH`, which is not a file under `.linewright/`" |
   | a result schema that is not a file | "the stage `NAME` names the result schema `PATH`, which is not a file under `.linewright/`" |
-  | an outcome of the schema that `next` lacks | "the stage `NAME`'s `next` has no entry for the outcome `OUTCOME`, which RESULT allows" |
-  | an entry of `next` for no outcome of the schema | "the stage `NAME`'s `next` has an entry for `OUTCOME`, which is not an outcome that RESULT allows" |
+  | an outcome of the schema that `next` lacks | "the stage `NAME`'s `next` has no entry for the outcome `OUTCOME`, which RESULT" |
+  | an entry of `next` for no outcome of the schema | "the stage `NAME`'s `next` has an entry for `OUTCOME`, which is not an outcome that RESULT" |
   | a name in `can` that is no output | "the stage `NAME` can ask for `OUTPUT`, which is not an output" |
   | a setting that the output does not take | "the stage `NAME` gives `OUTPUT` the setting `SETTING`, which it does not take: its settings are LIST" |
   | a setting with a value that the setting does not take | "the stage `NAME` gives `OUTPUT`'s `SETTING` the value `VALUE`: VALUES" |
@@ -406,7 +406,7 @@ on [Server](operation.md#server).
   | a loop in a loop | "the stage `NAME` is a loop in the loop `LOOP`: a loop holds no loop" |
   | a `start` that is no stage of the loop | "the loop `LOOP` starts with `STAGE`, which is not a stage of the loop" |
   | a `then` of a stage outside a loop to what is no stage | "FROM leads to `TO`, which is not a stage" |
-  | a `then` of a stage in a loop to a stage outside the loop | "FROM leads to `TO`, which is not a stage of the loop `LOOP`: a stage of a loop names a stage of the same loop, or `end`" |
+  | a `then` of a stage in a loop to what is no stage of the loop | "FROM leads to `TO`, which is not a stage of the loop `LOOP`: a stage of a loop names a stage of the same loop, or `end`" |
   | a `then` of a stage outside a loop to a stage in a loop | "FROM leads to `TO`, which is a stage of the loop `LOOP`: a stage outside a loop names the loop" |
   | a path that leads back to a stage, outside a loop | "a path leads from the stage `NAME` back to it, by LIST: only a loop repeats stages", where LIST is the stages of the path, other than the first stage, as a list |
 
@@ -468,14 +468,16 @@ on [Server](operation.md#server).
   | leads to an output that the event rules out | "the stage `NAME` can ask for `OUTPUT`, and entry N of `on` leads there: LACK" |
 
   ERROR in a text is the error that the parser or the check gives. LACK says
-  what the run lacks. STARTER is "`EVENT`", the entry's event.
+  what the wait or the output needs and the run lacks. STARTER is "`EVENT`", the
+  entry's event.
 
-  | The run that STARTER starts | LACK |
-  | --- | --- |
-  | has no item | "a run that STARTER starts has no item" |
-  | has no branch | "a run that STARTER starts has no branch" |
-  | has no pull request | "a run that STARTER starts has no pull request" |
-  | has a pull request as the run's item, and an output needs an issue | "the item of a run that STARTER starts is a pull request, not an issue" |
+  | The wait or the output needs | The run that STARTER starts | LACK |
+  | --- | --- | --- |
+  | an item | has no item | "a run that STARTER starts has no item" |
+  | a branch | has no branch | "a run that STARTER starts has no branch" |
+  | a pull request | has no pull request | "a run that STARTER starts has no pull request" |
+  | an issue | has no item | "a run that STARTER starts has no item" |
+  | an issue | has a pull request as the run's item | "the item of a run that STARTER starts is a pull request, not an issue" |
 
 - **A prompt.** The problem of a prompt is in the prompt's file: "uses the
   placeholder `{{NAME}}`: a prompt's placeholders are `{{facts}}`, `{{item}}`
