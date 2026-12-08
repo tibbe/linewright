@@ -354,10 +354,16 @@ session's worker ([Workers](pipeline.md#workers)).
   takes the session settings from the mapping at `scorer` in the operator's
   config file. The mapping has the session settings as the mapping's keys. The
   session takes each setting that the mapping leaves out from the whole
-  pipeline ([Scoring](benchmarks.md#scoring)). The mapping is the operator's:
-  the mapping's `session-pass-env` names variables of Linewright's environment,
-  as the operator's own `session-pass-env` does. Only the operator's config
-  file sets `scorer`. A `scorer` that is not a mapping is a wrong value
+  pipeline ([Scoring](benchmarks.md#scoring)). Only the operator's config file
+  sets `scorer`.
+- **The scorer's variables.** The mapping at `scorer` is the operator's. For
+  the session of a scorer, the mapping's `session-pass-env` and `session-env`
+  take the place of the repository's. Linewright gives the session each
+  variable that the mapping's `session-pass-env` names. The operator's
+  `session-env` sets the operator's values in the session, as in every
+  session. Where the mapping's `session-env` sets the same name, the session
+  has the mapping's value.
+- **A wrong `scorer`.** A `scorer` that is not a mapping is a wrong value
   ([Configuration](#configuration)): "`scorer` is VALUE, not a mapping of
   session settings". A key of `scorer` that is not a session setting is a
   wrong value too: "`scorer` has an unknown setting `KEY`: it holds LIST",
