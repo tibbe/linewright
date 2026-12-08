@@ -1488,12 +1488,12 @@ async fn each_turn_ends_when_the_harnesss_clock_says_the_agents_output_ended() {
 #[test_log::test(tokio::test)]
 async fn each_line_the_agent_streams_is_in_the_sessions_record_while_it_runs() {
     let dir = tempfile::tempdir().unwrap();
-    let go = dir.path().join("go");
+    let go = Turnstile::new(dir.path().join("go"));
     let harness = harness_running(
         dir.path(),
         vec![
             Step::Stream(vec![saying("Looking.")]),
-            Step::WaitFor(go.clone()),
+            Step::WaitFor(go.path().into()),
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
@@ -1501,7 +1501,7 @@ async fn each_line_the_agent_streams_is_in_the_sessions_record_while_it_runs() {
 
     let turn = tokio::spawn(async move { harness.start(&spec).await });
     until_said(dir.path(), "Looking.").await;
-    std::fs::write(&go, "").unwrap();
+    go.turn();
 
     assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
 }
@@ -1753,19 +1753,22 @@ fn a_minute_from_now() -> Timestamp {
 }
 
 /// A wait for the usage limit, the reset time `resets_at` if stated, that
-/// Claude Code's retry watchdog ends as the limit `lifts`, retrying every
-/// tenth of a second.
-fn waiting_for_the_usage_limit(resets_at: Option<Timestamp>, lifts: Lift) -> Step {
+/// Claude Code's retry watchdog ends as the limit lifts, once `lifts` lets
+/// it through, retrying every tenth of a second.
+fn waiting_for_the_usage_limit(resets_at: Option<Timestamp>, lifts: &Turnstile) -> Step {
     Step::WaitForUsageLimit {
         resets_at,
-        lifts,
+        lifts: lifts.path().into(),
         retry_every_millis: 100,
     }
 }
 
-/// A limit that lifts `after` the refusal.
-fn after(after: Duration) -> Lift {
-    Lift::AfterMillis(after.as_millis().try_into().unwrap())
+/// A turnstile in `dir` that has let one wait through already, for a limit
+/// that lifts as soon as the session waits for it.
+fn lifted_at_once(dir: &Path) -> Turnstile {
+    let lifted = Turnstile::new(dir.join("lifted"));
+    lifted.turn();
+    lifted
 }
 
 /// Starts `harness`'s turn of the session in `dir`, its waits being those of
@@ -1812,6 +1815,7 @@ fn transcript_of(dir: &Path) -> transcript::Session {
 async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on() {
     let dir = tempfile::tempdir().unwrap();
     let resets_at = a_minute_from_now();
+    let lifted = lifted_at_once(dir.path());
     let harness = harness_running(
         dir.path(),
         vec![
@@ -1819,7 +1823,7 @@ async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on
                 dir: dir.path().into(),
             },
             Step::Stream(vec![json!({"type": "system", "subtype": "init"})]),
-            waiting_for_the_usage_limit(Some(resets_at), after(Duration::from_millis(300))),
+            waiting_for_the_usage_limit(Some(resets_at), &lifted),
             Step::Stream(vec![saying("Carried on."), saying("Done."), done()]),
         ],
     );
@@ -1836,18 +1840,18 @@ async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on
 #[test_log::test(tokio::test)]
 async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
     let dir = tempfile::tempdir().unwrap();
-    let refuse = dir.path().join("refuse");
-    let lift = dir.path().join("lift");
-    let finish = dir.path().join("finish");
+    let refuse = Turnstile::new(dir.path().join("refuse"));
+    let lift = Turnstile::new(dir.path().join("lift"));
+    let finish = Turnstile::new(dir.path().join("finish"));
     let resets_at = a_minute_from_now();
     let harness = harness_running(
         dir.path(),
         vec![
             Step::Stream(vec![saying("Reading.")]),
-            Step::WaitFor(refuse.clone()),
-            waiting_for_the_usage_limit(Some(resets_at), Lift::Once(lift.clone())),
+            Step::WaitFor(refuse.path().into()),
+            waiting_for_the_usage_limit(Some(resets_at), &lift),
             Step::Stream(vec![saying("Carried on.")]),
-            Step::WaitFor(finish.clone()),
+            Step::WaitFor(finish.path().into()),
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
@@ -1855,13 +1859,13 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
 
     until_said(dir.path(), "Reading.").await;
     let before = *held.borrow();
-    std::fs::write(&refuse, "").unwrap();
+    refuse.turn();
     eventually(|| held.borrow().is_some()).await;
     let during = *held.borrow();
-    std::fs::write(&lift, "").unwrap();
+    lift.turn();
     until_said(dir.path(), "Carried on.").await;
     let after = *held.borrow();
-    std::fs::write(&finish, "").unwrap();
+    finish.turn();
 
     assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
     assert_eq!(before, None);
@@ -1877,11 +1881,11 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
     let dir = tempfile::tempdir().unwrap();
-    let lift = dir.path().join("lift");
+    let lift = Turnstile::new(dir.path().join("lift"));
     let harness = harness_running(
         dir.path(),
         vec![
-            waiting_for_the_usage_limit(Some(a_minute_from_now()), Lift::Once(lift.clone())),
+            waiting_for_the_usage_limit(Some(a_minute_from_now()), &lift),
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
@@ -1895,7 +1899,7 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
 
     held.wait_for(Option::is_some).await.unwrap();
     clock.advance(chrono::TimeDelta::seconds(3));
-    std::fs::write(&lift, "").unwrap();
+    lift.turn();
 
     assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
     assert_eq!(deadline.counted(), Duration::ZERO);
@@ -1904,14 +1908,12 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_comes_before_the_thought_that_waited() {
     let dir = tempfile::tempdir().unwrap();
+    let lifted = lifted_at_once(dir.path());
     let harness = harness_running(
         dir.path(),
         vec![
             Step::Stream(vec![saying("Reading.")]),
-            waiting_for_the_usage_limit(
-                Some(a_minute_from_now()),
-                after(Duration::from_millis(300)),
-            ),
+            waiting_for_the_usage_limit(Some(a_minute_from_now()), &lifted),
             Step::Stream(vec![thinking("Now the tests."), done()]),
         ],
     );
@@ -1937,11 +1939,11 @@ async fn a_wait_in_its_turn_comes_before_the_thought_that_waited() {
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_waits() {
     let dir = tempfile::tempdir().unwrap();
-    let lift = dir.path().join("lift");
+    let lift = Turnstile::new(dir.path().join("lift"));
     let harness = harness_running(
         dir.path(),
         vec![
-            waiting_for_the_usage_limit(None, Lift::Once(lift.clone())),
+            waiting_for_the_usage_limit(None, &lift),
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
@@ -1949,7 +1951,7 @@ async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_wait
 
     eventually(|| held.borrow().is_some()).await;
     let during = *held.borrow();
-    std::fs::write(&lift, "").unwrap();
+    lift.turn();
 
     assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
     assert_eq!(during, Some(UsageLimitHeld { resets_at: None }));
@@ -1961,13 +1963,11 @@ async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_wait
 #[test_log::test(tokio::test)]
 async fn a_turn_that_carried_on_from_the_usage_limit_and_then_failed_is_not_refused() {
     let dir = tempfile::tempdir().unwrap();
+    let lifted = lifted_at_once(dir.path());
     let harness = harness_running(
         dir.path(),
         vec![
-            waiting_for_the_usage_limit(
-                Some(a_minute_from_now()),
-                after(Duration::from_millis(300)),
-            ),
+            waiting_for_the_usage_limit(Some(a_minute_from_now()), &lifted),
             Step::Stream(vec![
                 saying("Carried on."),
                 json!({

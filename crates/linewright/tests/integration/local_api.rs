@@ -1556,11 +1556,8 @@ fn built_and_idle(answer: &serde_json::Value) -> bool {
 async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when_it_ends() {
     use tokio::io::AsyncBufReadExt as _;
     let marks = testing::Marks::new();
-    let gate = marks.path("go");
-    let world = setting_up_with(&format!(
-        "echo started; while [ ! -e '{}' ]; do sleep 0.05; done; echo done",
-        gate.display()
-    ))
+    let go = testing::Turnstile::new(marks.path("go"));
+    let world = setting_up_with(&format!("echo started; {}; echo done", go.shell_wait()))
     .await;
     let answering = Answering::start(world).await;
     answering
@@ -1590,7 +1587,7 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
     })
     .await;
     let before_its_end = printed.len();
-    std::fs::write(&gate, "").unwrap();
+    go.turn();
     within(ANSWERING, "the build's end is printed", async {
         while let Some(line) = lines.next_line().await.unwrap() {
             printed.push(line);
@@ -1602,7 +1599,7 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
         .unwrap();
 
     assert_eq!(status.code(), Some(0));
-    let command = "setup: echo started; while [ ! -e";
+    let command = "setup: echo started; dd if=";
     assert!(
         printed[before_its_end - 2].starts_with("build 1: started ")
             && printed[before_its_end - 1].starts_with(command),
@@ -1625,9 +1622,11 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
 async fn environment_rebuild_returns_once_the_build_ends_with_a_status_saying_how() {
     let marks = testing::Marks::new();
     let (hold, fail) = (marks.path("hold"), marks.path("fail"));
+    let go = testing::Turnstile::new(marks.path("go"));
     let world = setting_up_with(&format!(
-        "echo built; while [ -e '{}' ]; do sleep 0.05; done; test ! -e '{}'",
+        "echo built; if [ -e '{}' ]; then {}; fi; test ! -e '{}'",
         hold.display(),
+        go.shell_wait(),
         fail.display()
     ))
     .await;
@@ -1650,6 +1649,7 @@ async fn environment_rebuild_returns_once_the_build_ends_with_a_status_saying_ho
         .await;
     let in_progress = answering.lw(&["environment"]).await;
     std::fs::remove_file(&hold).unwrap();
+    go.turn();
 
     assert_eq!(succeeded.code, Some(0), "{}", succeeded.stderr);
     let lines: Vec<&str> = succeeded.stdout.lines().collect();

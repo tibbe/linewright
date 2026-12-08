@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
-use scenario::{Lift, LoggedTurn, STAGE_VARIABLE, Scenario, Step};
+use scenario::{LoggedTurn, STAGE_VARIABLE, Scenario, Step};
 
 use crate::domain::Timestamp;
 
@@ -27,7 +27,8 @@ const SLEEP: &str = "--fake-claude-sleep";
 /// How long a process the fake leaves, or the fake hanging, sleeps.
 const LEFT_FOR: Duration = Duration::from_secs(300);
 
-/// How often the fake looks for a file it waits for.
+/// How often the fake looks for the PID file of the process it leaves in a
+/// session of its own.
 const POLL: Duration = Duration::from_millis(10);
 
 pub fn main() -> anyhow::Result<()> {
@@ -146,11 +147,8 @@ fn carry_out(
             name.push(".jsonl");
             append(&projects.join(name), format!("{entry}\n").as_bytes())?;
         }
-        Step::WaitFor(path) => {
-            while !path.exists() {
-                std::thread::sleep(POLL);
-            }
-        }
+        Step::WaitFor(gate) => crate::testing::wait_at_turnstile(&gate)
+            .with_context(|| format!("waiting at the turnstile {}", gate.display()))?,
         Step::Touch(path) => append(&path, b"")?,
         Step::WriteProcessGroup(path) => {
             let group = rustix::process::getpgrp().as_raw_nonzero();
@@ -214,15 +212,15 @@ fn carry_out(
 /// [`Scenario::stamped_ahead_millis`] says.
 fn wait_for_usage_limit(
     resets_at: Option<Timestamp>,
-    lifts: &Lift,
+    lifts: &Path,
     retry_every: Duration,
     stamped_ahead_millis: Option<i64>,
 ) -> anyhow::Result<()> {
-    let refused = std::time::Instant::now();
-    let lifted = || match lifts {
-        Lift::AfterMillis(millis) => refused.elapsed() >= Duration::from_millis(*millis),
-        Lift::Once(path) => path.exists(),
-    };
+    let lifts = lifts.to_path_buf();
+    let (lift, lifted) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = lift.send(crate::testing::wait_at_turnstile(&lifts));
+    });
     say(&serde_json::json!({
         "type": "rate_limit_event",
         "rate_limit_info": {
@@ -232,26 +230,26 @@ fn wait_for_usage_limit(
         },
     })
     .to_string())?;
-    let mut next_retry = refused;
-    let mut attempt = 1;
-    while !lifted() {
-        if std::time::Instant::now() >= next_retry {
-            let now = chrono::Utc::now()
-                + chrono::TimeDelta::milliseconds(stamped_ahead_millis.unwrap_or(0));
-            let delay = resets_at.map_or(retry_every, |at| (at - now).to_std().unwrap_or_default());
-            say(&serde_json::json!({
-                "type": "system",
-                "subtype": "api_retry",
-                "attempt": attempt,
-                "retry_delay_ms": u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
-                "error_status": 429,
-                "error": "rate_limit",
-            })
-            .to_string())?;
-            attempt += 1;
-            next_retry += retry_every;
+    for attempt in 1.. {
+        let now = chrono::Utc::now()
+            + chrono::TimeDelta::milliseconds(stamped_ahead_millis.unwrap_or(0));
+        let delay = resets_at.map_or(retry_every, |at| (at - now).to_std().unwrap_or_default());
+        say(&serde_json::json!({
+            "type": "system",
+            "subtype": "api_retry",
+            "attempt": attempt,
+            "retry_delay_ms": u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+            "error_status": 429,
+            "error": "rate_limit",
+        })
+        .to_string())?;
+        match lifted.recv_timeout(retry_every) {
+            Ok(waited) => return waited.context("waiting for the usage limit to lift"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                bail!("the wait for the usage limit to lift ended")
+            }
         }
-        std::thread::sleep(POLL);
     }
     Ok(())
 }

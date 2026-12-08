@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::cost::TurnSpend;
 use crate::domain::Timestamp;
-pub use crate::fake_claude::scenario::{Lift, LoggedTurn, Scenario, Step};
+pub use crate::fake_claude::scenario::{LoggedTurn, Scenario, Step};
 
 /// The variables of the scripted harness's program, in the namespaces the
 /// table of sessions' variables passes.
