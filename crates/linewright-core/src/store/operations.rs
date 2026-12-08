@@ -228,9 +228,8 @@ pub enum Write {
     },
 }
 
-/// An issue to file, with its links to the issues that block it, and to
-/// those filed earlier that it blocks. A link that fails leaves the issue,
-/// with a warning.
+/// An issue to file, with its links to the issues that block it. A link
+/// that fails leaves the issue, with a warning.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileIssue {
     #[serde(default)]
@@ -244,8 +243,6 @@ pub struct FileIssue {
     pub fields: Vec<IssueField>,
     #[serde(default)]
     pub blocked_by: Vec<Number>,
-    #[serde(default)]
-    pub blocks: Vec<Number>,
 }
 
 /// The changes that an output makes to an issue at once.
@@ -401,7 +398,7 @@ pub enum Reason {
         key: String,
         id: String,
     },
-    /// A `temporary_id` that no `create_issue` of the result has.
+    /// A `temporary_id` that no earlier `create_issue` of the result has.
     UnknownId {
         id: String,
     },

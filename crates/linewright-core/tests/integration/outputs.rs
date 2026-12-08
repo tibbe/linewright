@@ -187,41 +187,6 @@ async fn a_result_that_asks_for_more_than_max_goes_back_to_the_session() {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_issue_blocked_by_a_later_issue_of_the_result_is_marked_as_blocked_by_it() {
-    let (mut world, _) = asked_for(json!([
-        { "type": "create_issue", "title": "Export it", "body": "After #lw_stream.",
-          "blocked_by": "lw_stream" },
-        { "type": "create_issue", "title": "Stream it", "body": "", "temporary_id": "lw_stream" }
-    ]))
-    .await;
-
-    world.poll().await;
-
-    let filed = |title: &str| {
-        world
-            .store
-            .issues()
-            .into_iter()
-            .find(|issue| issue.title == title)
-            .unwrap()
-    };
-    let (export, stream) = (filed("Export it"), filed("Stream it"));
-    assert_eq!(
-        export
-            .blocked_by
-            .iter()
-            .map(|b| b.number)
-            .collect::<Vec<_>>(),
-        [stream.number]
-    );
-    assert_eq!(
-        export.body, "After #lw_stream.",
-        "a later issue's number is not known yet"
-    );
-    assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
-}
-
-#[test_log::test(tokio::test)]
 async fn an_issue_type_that_the_repository_lacks_goes_back_to_the_session() {
     let (mut world, issue) = asked_for(json!([
         { "type": "add_comment", "body": "Typed." },

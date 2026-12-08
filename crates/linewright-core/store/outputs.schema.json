@@ -134,7 +134,7 @@
           "type": "string"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -195,7 +195,7 @@
           "type": "string"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -237,14 +237,14 @@
           "const": "link_sub_issue"
         },
         "parent_issue_number": {
-          "description": "The parent: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The parent: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
           ]
         },
         "sub_issue_number": {
-          "description": "The sub-issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The sub-issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -277,7 +277,7 @@
           "maxLength": 524288
         },
         "item_number": {
-          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": "number"
         },
         "comment_id": {
@@ -353,7 +353,7 @@
           }
         },
         "item_number": {
-          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -390,7 +390,7 @@
           }
         },
         "item_number": {
-          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -418,7 +418,7 @@
           "const": "assign_milestone"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -494,7 +494,7 @@
           "const": "unassign_from_user"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -531,7 +531,7 @@
           "const": "set_issue_type"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -562,7 +562,7 @@
           "const": "set_issue_status"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"
@@ -604,7 +604,7 @@
           "const": "set_issue_field"
         },
         "issue_number": {
-          "description": "The issue: its number, or the `temporary_id` of an issue that an output of the result files.",
+          "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
             "number",
             "string"

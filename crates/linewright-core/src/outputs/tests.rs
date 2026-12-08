@@ -124,9 +124,9 @@ fn a_temporary_id_that_no_create_issue_has_goes_back() {
             ])
         ),
         [
-            "no `create_issue` of the result has the `temporary_id` `lw_gone`",
-            "no `create_issue` of the result has the `temporary_id` `lw_lost`",
-            "no `create_issue` of the result has the `temporary_id` `lw_missing`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_gone`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_lost`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_missing`",
         ]
     );
 }
@@ -156,40 +156,72 @@ fn a_number_that_is_no_whole_number_goes_back() {
 }
 
 #[test_log::test]
-fn an_output_that_waits_for_a_later_issue_is_made_after_it() {
+fn an_output_that_names_the_temporary_id_of_a_later_issue_goes_back() {
+    assert_eq!(
+        sent_back(
+            "create_issue: { max: 3 }\nlink_sub_issue: {}\nadd_labels: {}\n",
+            &json!([
+                { "type": "link_sub_issue", "parent_issue_number": 1, "sub_issue_number": "lw_bbb" },
+                { "type": "add_labels", "labels": ["x"], "item_number": "lw_bbb" },
+                { "type": "create_issue", "title": "A", "body": "", "blocked_by": "lw_bbb" },
+                { "type": "create_issue", "title": "B", "body": "See #lw_ccc.", "temporary_id": "lw_bbb" },
+                { "type": "create_issue", "title": "C", "body": "", "temporary_id": "lw_ccc",
+                  "blocked_by": "lw_ccc" }
+            ])
+        ),
+        [
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_bbb`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_bbb`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_bbb`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_ccc`",
+            "no earlier `create_issue` of the result has the `temporary_id` `lw_ccc`",
+        ],
+        "nor its own"
+    );
+}
+
+#[test_log::test]
+fn an_output_that_names_an_earlier_issue_needs_it_filed() {
     let asked = asked(
-        "create_issue: { max: 2 }\nlink_sub_issue: {}\nadd_comment: {}\n",
+        "create_issue: { max: 3 }\nlink_sub_issue: {}\nadd_comment: {}\n",
         &json!([
+            { "type": "create_issue", "title": "B", "body": "", "temporary_id": "lw_bbb" },
+            { "type": "create_issue", "title": "A", "body": "", "blocked_by": "lw_bbb",
+              "temporary_id": "lw_aaa" },
+            { "type": "create_issue", "title": "C", "body": "After #lw_aaa." },
             { "type": "link_sub_issue", "parent_issue_number": 1, "sub_issue_number": "lw_bbb",
               "output_id": "link" },
-            { "type": "add_comment", "body": "Filed.", "depends-on": "link" },
-            { "type": "create_issue", "title": "A", "body": "", "blocked_by": "lw_bbb" },
-            { "type": "create_issue", "title": "B", "body": "See #lw_bbb.", "temporary_id": "lw_bbb" }
+            { "type": "add_comment", "body": "Filed.", "depends-on": "link" }
         ]),
     );
 
-    assert_eq!(asked.order(), [2, 3, 0, 1]);
-    assert_eq!(asked.prerequisites(0), [3]);
-    assert_eq!(asked.prerequisites(1), [0]);
+    assert_eq!(asked.order(), [0, 1, 2, 3, 4], "the order of the result");
+    assert_eq!(asked.prerequisites(1), [0], "by `blocked_by`");
+    assert_eq!(asked.prerequisites(2), [1], "by its body");
+    assert_eq!(asked.prerequisites(3), [0]);
+    assert_eq!(asked.prerequisites(4), [3]);
     assert_eq!(
-        asked.prerequisites(3),
-        Vec::<usize>::new(),
-        "an issue neither waits for its own `temporary_id` nor for one that blocks it"
-    );
-    assert_eq!(
-        asked.unmet(1, &[false, false, true, true]),
-        Some(OutputError::DidNotSucceed { id: "link".into() })
-    );
-    assert_eq!(
-        asked.unmet(0, &[false, false, true, false]),
+        asked.unmet(1, &[false, false, false, false, false]),
         Some(OutputError::NotFiled {
             id: temporary("lw_bbb")
-        })
+        }),
+        "an issue blocked by an issue that was not filed fails without a try"
     );
-    assert_eq!(asked.unmet(0, &[false, false, false, true]), None);
     assert_eq!(
-        asked.with_dependents(&[3].into()),
-        [0, 1, 3].into(),
+        asked.unmet(2, &[true, false, false, false, false]),
+        Some(OutputError::NotFiled {
+            id: temporary("lw_aaa")
+        }),
+        "an issue whose body names an issue that was not filed fails without a try"
+    );
+    assert_eq!(
+        asked.unmet(4, &[false, false, false, false, false]),
+        Some(OutputError::DidNotSucceed { id: "link".into() })
+    );
+    assert_eq!(asked.unmet(3, &[true, false, false, false, false]), None);
+    assert_eq!(
+        asked.with_dependents(&[0].into()),
+        [0, 1, 2, 3, 4].into(),
         "what fails takes what needs it with it"
     );
 }
@@ -266,7 +298,6 @@ fn label(name: &str, missing: Missing) -> Label {
 fn an_issue_is_filed_with_its_settings_and_the_numbers_of_the_issues_filed() {
     let made = Made {
         filed: BTreeMap::from([(temporary("lw_first"), Number(20))]),
-        blocked: vec![(Number(18), temporary("lw_second"))],
         ..Made::default()
     };
 
@@ -294,7 +325,6 @@ fn an_issue_is_filed_with_its_settings_and_the_numbers_of_the_issues_filed() {
             assignees: vec![Login::new("alice")],
             fields: vec![],
             blocked_by: vec![Number(20), Number(3)],
-            blocks: vec![Number(18)],
         })]
     );
 }
