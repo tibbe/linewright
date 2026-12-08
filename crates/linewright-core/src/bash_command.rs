@@ -15,10 +15,10 @@ use rustix::process::{Pid, Signal};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt as _;
 use tokio::net::unix::pipe;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::child;
+use crate::clock::Clock;
 use crate::redaction::Redaction;
 
 /// How a command ended.
@@ -47,6 +47,8 @@ pub struct Request<'a> {
     /// Once this ends, the command, if still running, is ended, as
     /// [`Status::TimedOut`].
     pub deadline: std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>>,
+    /// The clock that times it.
+    pub clock: &'a dyn Clock,
     /// The file its output is appended to, created if missing.
     pub log: &'a Path,
 }
@@ -66,17 +68,13 @@ pub struct Ran {
 /// the group at once, as the deadline passing does. Its output is appended
 /// to the request's log as it arrives, all of it before this returns. `Err`
 /// is a failure to start the command or to keep its log.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
-)]
 pub async fn run(
     bash: &Path,
     request: Request<'_>,
     redaction: &Redaction,
     cancelled: impl Future<Output = ()>,
 ) -> Result<(Ran, Leftovers)> {
-    let started = Instant::now();
+    let started = request.clock.instant();
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -156,7 +154,7 @@ pub async fn run(
         Ran {
             status,
             output: text,
-            duration: started.elapsed(),
+            duration: request.clock.instant() - started,
         },
         leftovers,
     ))
@@ -336,10 +334,6 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
     async fn a_secret_in_the_output_is_redacted_where_it_is_kept() {
         let secret = "sk-output-0123456789";
         let secrets = Secrets::of(
@@ -355,7 +349,8 @@ mod tests {
             command: &format!("echo 'token {secret}'; exit 1"),
             dir: dir.path(),
             environment: vec![],
-            deadline: Box::pin(tokio::time::sleep(Duration::from_secs(30))),
+            deadline: Box::pin(std::future::pending()),
+            clock: &crate::testing::FakeClock::new(),
             log: &log,
         };
 

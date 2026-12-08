@@ -13,14 +13,13 @@ pub use journal::Journal;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
-use crate::clock::{Clock, RunningFrom, SystemClock};
+use crate::clock::{Clock, Instant, RunningFrom, SystemClock};
 use crate::clones::Clones;
 use crate::cost::{Figures, RunCost, Spend, Usd};
 use crate::database::Database;
@@ -91,6 +90,8 @@ fn attachment_link(name: &str) -> String {
 #[derive(Clone, Debug)]
 pub struct Output {
     dir: PathBuf,
+    /// The clock that times the trial.
+    clock: Arc<dyn Clock>,
     /// When the trial started.
     started: Instant,
     written: Arc<Mutex<Parts>>,
@@ -253,19 +254,17 @@ pub enum OutputRefusal {
 }
 
 impl Output {
-    /// The output in `dir`, which it makes when it is missing.
+    /// The output in `dir`, which it makes when it is missing, of a trial
+    /// timed on `clock`.
     ///
     /// # Errors
     ///
     /// When `dir` holds anything, or cannot be made or read.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
-    pub fn make(dir: &Path) -> Result<Output, OutputRefusal> {
+    pub fn make(clock: Arc<dyn Clock>, dir: &Path) -> Result<Output, OutputRefusal> {
         Ok(Output {
             dir: make_empty_dir(dir)?,
-            started: Instant::now(),
+            started: clock.instant(),
+            clock,
             written: Arc::default(),
         })
     }
@@ -284,7 +283,7 @@ impl Output {
         if written.cost_written {
             return;
         }
-        let time = self.started.elapsed();
+        let time = self.clock.instant() - self.started;
         let seconds = time.as_secs_f64();
         let recorded =
             written
@@ -933,13 +932,13 @@ async fn in_own_dir<T>(
     prefix: &str,
     work: impl AsyncFnOnce(OwnDir<'_>) -> T,
 ) -> Result<T> {
-    let trials = Clones::new(&work_dir.join(TRIALS), winding_up);
+    let trials = Clones::new(&work_dir.join(TRIALS), winding_up.clone());
     trials.sweep(std::collections::BTreeSet::new());
     let own = trials
         .make(prefix)
         .await
         .with_context(|| format!("creating the {prefix}'s own directory"))?;
-    let clones_winding_up = WindingUp::default();
+    let clones_winding_up = WindingUp::new(winding_up.clock().clone());
     let done = work(OwnDir {
         path: own.path(),
         clones_winding_up: &clones_winding_up,

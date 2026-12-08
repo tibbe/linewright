@@ -45,7 +45,8 @@ pub(crate) async fn ran_trial_with(
         .await
         .unwrap_or_else(|e| panic!("opening the case: {e}"));
     let out = under.join("out");
-    let output = trial::Output::make(&out).unwrap_or_else(|e| panic!("the output: {e}"));
+    let output = trial::Output::make(Arc::new(FakeClock::new()), &out)
+        .unwrap_or_else(|e| panic!("the output: {e}"));
     let config = config(&under.join("work").join(REPO)).await;
     let winding_up = config.winding_up.clone();
     let ended = trial::run(

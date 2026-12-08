@@ -12,7 +12,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::Arc;
-use std::time::Instant;
 
 use anyhow::{Context, Result};
 use tracing::{info, warn};
@@ -154,10 +153,6 @@ impl Clones {
             });
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
     fn remove_left_behind(&self, kept: &BTreeSet<OsString>) -> Result<()> {
         let Some(entries) = unless_missing(std::fs::read_dir(&self.dir))
             .with_context(|| format!("listing {}", self.dir.display()))?
@@ -192,7 +187,8 @@ impl Clones {
         if left.is_empty() {
             return Ok(());
         }
-        let began = Instant::now();
+        let clock = self.winding_up.clock();
+        let began = clock.instant();
         info!(
             clones = ?left.iter().map(|(name, ..)| name.to_string_lossy()).collect::<Vec<_>>(),
             "removing the clones left behind"
@@ -202,7 +198,7 @@ impl Clones {
                 warn!(error = format!("{e:#}"), "removing a clone left behind");
             }
         }
-        info!(took = ?began.elapsed(), "removed the clones left behind");
+        info!(took = ?(clock.instant() - began), "removed the clones left behind");
         Ok(())
     }
 }
@@ -370,7 +366,7 @@ mod tests {
     use super::*;
 
     fn clones(work_dir: &Path) -> (Clones, WindingUp) {
-        let winding_up = WindingUp::default();
+        let winding_up = WindingUp::new(Arc::new(crate::testing::FakeClock::new()));
         (Clones::new(work_dir, winding_up.clone()), winding_up)
     }
 

@@ -3,22 +3,24 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio_util::task::TaskTracker;
 use tracing::info;
 
+use crate::clock::{Clock, Instant};
 use crate::environment::BuildId;
 
 /// Spawns the work Linewright waits for before it exits, and waits for it.
 /// Clones share the same work.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct WindingUp(Arc<Inner>);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Inner {
+    clock: Arc<dyn Clock>,
     tracker: TaskTracker,
     registry: Mutex<Registry>,
     exiting: watch::Sender<Vec<Remaining>>,
@@ -58,35 +60,26 @@ impl Logged {
 }
 
 impl Registry {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
-    fn begin_waiting(&mut self) {
+    fn begin_waiting(&mut self, now: Instant) {
         self.waiting = true;
-        let now = Instant::now();
         for waited in self.pending.values_mut() {
             waited.since = Some(now);
             self.unlogged.push(Logged::Waiting(waited.what.clone()));
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
-    fn add(&mut self, what: Remaining) -> u64 {
+    fn add(&mut self, what: Remaining, now: Instant) -> u64 {
         let id = self.next;
         self.next += 1;
         let since = self.waiting.then(|| {
             self.unlogged.push(Logged::Waiting(what.clone()));
-            Instant::now()
+            now
         });
         self.pending.insert(id, Waited { what, since });
         id
     }
 
-    fn remove(&mut self, id: u64) {
+    fn remove(&mut self, id: u64, now: Instant) {
         if let Some(Waited {
             what,
             since: Some(since),
@@ -94,18 +87,19 @@ impl Registry {
         {
             self.unlogged.push(Logged::Waited {
                 what,
-                took: since.elapsed(),
+                took: now - since,
             });
         }
     }
 }
 
 impl Inner {
-    /// Changes the registry, then publishes what is still pending, once the
-    /// wait has begun.
-    fn change<T>(&self, change: impl FnOnce(&mut Registry) -> T) -> T {
+    /// Changes the registry as of now, then publishes what is still
+    /// pending, once the wait has begun.
+    fn change<T>(&self, change: impl FnOnce(&mut Registry, Instant) -> T) -> T {
+        let now = self.clock.instant();
         let mut registry = self.registry.lock().expect("never poisoned");
-        let changed = change(&mut registry);
+        let changed = change(&mut registry, now);
         if registry.waiting {
             self.exiting.send_replace(
                 registry
@@ -131,13 +125,29 @@ struct Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.inner.change(|registry| registry.remove(self.id));
+        self.inner
+            .change(|registry, now| registry.remove(self.id, now));
     }
 }
 
 impl WindingUp {
+    /// Winding up that times its waits on `clock`.
+    pub fn new(clock: Arc<dyn Clock>) -> WindingUp {
+        WindingUp(Arc::new(Inner {
+            clock,
+            tracker: TaskTracker::default(),
+            registry: Mutex::default(),
+            exiting: watch::Sender::default(),
+        }))
+    }
+
+    /// The clock it times its waits on.
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.0.clock
+    }
+
     fn pending(&self, what: Remaining) -> Pending {
-        let id = self.0.change(|registry| registry.add(what));
+        let id = self.0.change(|registry, now| registry.add(what, now));
         Pending {
             inner: self.0.clone(),
             id,

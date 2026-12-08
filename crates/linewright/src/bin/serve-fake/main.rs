@@ -129,7 +129,7 @@ async fn serve() -> Result<()> {
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
     }
-    let winding_up = WindingUp::default();
+    let winding_up = WindingUp::new(clock.clone());
     tokio::spawn(front.forward(([127, 0, 0, 1], ui_port).into()));
     serving::serve(
         &config,

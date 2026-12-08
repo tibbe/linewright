@@ -870,13 +870,13 @@ pub async fn sources_before_polling(work_dir: RepoWorkDir) -> Sources {
         served,
         polling,
         deliveries: None,
-        clock,
+        clock: clock.clone(),
         work_dir,
         runs,
         ends: Ends::new(),
         environment: EnvironmentLink::default(),
         benchmark_runs: BenchmarkRunsLink::default(),
         failed_runs: crate::api::FailedRunsLink::default(),
-        exiting: WindingUp::default().exiting(),
+        exiting: WindingUp::new(clock).exiting(),
     }
 }
