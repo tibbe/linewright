@@ -91,7 +91,7 @@
 //! - `NOW`: the time the functional core is asked at.
 //! - `at`: the `Timestamp` an RFC 3339 string names.
 //! - `FakeClock`: a clock that moves only when advanced, recording its sleeps;
-//!   `new`, `advance`, `next_sleep`.
+//!   `new`, `advance`, `next_sleep`, `next_wait`, `advanced`.
 //!
 //! # `items`: item and view builders
 //!
