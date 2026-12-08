@@ -160,6 +160,9 @@ locale), the proxy and certificate variables, and Claude Code's own
 1. Name it in your `session-pass-env`.
 2. Name it in the repository's `session-pass-env`, in `.linewright/config.yaml`
    or a worker's mapping.
+3. For a scorer's session, name it in `scorer`'s `session-pass-env` in
+   `linewright.yaml` instead: a scorer is given only the variables named
+   there.
 
 | for | name in your and the repository's `session-pass-env` |
 |---|---|

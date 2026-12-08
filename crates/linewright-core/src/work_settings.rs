@@ -715,10 +715,12 @@ impl SessionWork {
     /// `model`, `effort` and `session-timeout` take the first value set
     /// among: the `scorer` mapping, the flags and environment, the
     /// repository's file, the operator's file and the default.
-    /// `maintenance` is the whole pipeline's. The session is given the
-    /// variables that the operator's `session-pass-env` or the mapping's
-    /// names, and the values of the operator's `session-env` and of the
-    /// mapping's, the mapping's where both set a name.
+    /// `maintenance` is the whole pipeline's. The mapping's `session-env`
+    /// and `session-pass-env` take the place of the repository's: the
+    /// session is given the variables that the mapping's
+    /// `session-pass-env` names, and the values of the operator's
+    /// `session-env` and of the mapping's, the mapping's where both set a
+    /// name.
     pub fn for_scorer(
         &self,
         scorer: &ScorerSettings,
@@ -735,9 +737,6 @@ impl SessionWork {
             Rung::new(&repo.top, Layer::Repository, TimeoutSetting::Pipeline),
             Rung::new(&self.layers.file, Layer::Operator, TimeoutSetting::Pipeline),
         ];
-        let operator_if_given = |given: bool, otherwise: Layer| {
-            if given { Layer::Operator } else { otherwise }
-        };
         self.resolve(
             &ladder,
             repo,
@@ -746,11 +745,12 @@ impl SessionWork {
                 scorer.session_pass_env.as_ref(),
             ),
             EnvLayers {
-                set: operator_if_given(scorer.session_env.is_some(), self.layers.env_layers.set),
-                pass: operator_if_given(
-                    scorer.session_pass_env.is_some(),
-                    self.layers.env_layers.pass,
-                ),
+                set: Layer::Operator,
+                pass: if scorer.session_pass_env.is_some() {
+                    Layer::Operator
+                } else {
+                    Layer::Linewright
+                },
             },
         )
     }
