@@ -21,7 +21,7 @@ use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange, NewIssue, NewPull,
     NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, holds,
+    RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, ThreadShown, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -4229,6 +4229,20 @@ impl Store for LocalStore {
             .find(|t| t.id == thread)
             .with_context(|| format!("no thread {thread} on {pr}"))?;
         Ok(bodies_since(&thread.comments, &state.linewright, since))
+    }
+
+    async fn review_thread(&self, id: &str) -> Result<Option<ThreadShown>> {
+        self.readable()?;
+        let state = self.state();
+        Ok(state.pulls.values().find_map(|pull| {
+            pull.threads
+                .iter()
+                .find(|thread| thread.id == id)
+                .map(|thread| ThreadShown {
+                    pull: pull.number,
+                    resolved: thread.resolved,
+                })
+        }))
     }
 
     async fn resolve_thread(&self, pr: Number, thread: &str) -> Result<()> {

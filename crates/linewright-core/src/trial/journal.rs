@@ -19,7 +19,7 @@ use crate::store::{
     AnyItem, AttachError, Blob, HideReason, Identity, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
     PeoplesPullRead, PostedReview, PushError, PushMode, RecordedItem, RecordedProperties,
-    RepoSettings, Store,
+    RepoSettings, Store, ThreadShown,
 };
 use crate::workflow_run::{AttemptId, CompletedAttempt};
 
@@ -546,6 +546,10 @@ impl Store for Journal {
 
     async fn issue_statuses(&self) -> Result<Vec<IssueStatus>> {
         self.inner.issue_statuses().await
+    }
+
+    async fn review_thread(&self, id: &str) -> Result<Option<ThreadShown>> {
+        self.inner.review_thread(id).await
     }
 
     async fn set_issue_status(
