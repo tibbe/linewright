@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
 use super::changes::{
-    self, Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, PushRead, Reviewer,
-    StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds, Watched,
+    self, Approval, Changes, Compared, Cursor, Happened, ItemRead, MergeState, Mergeable, PushRead,
+    Reviewer, StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds, Watched,
 };
 use super::hour_of;
 use super::json::{
@@ -169,6 +169,14 @@ pub enum Write {
     },
     /// A fetch into a clone.
     Fetch,
+}
+
+/// A commit for [`LocalStore::write_commits`] to write: the files it writes,
+/// the paths it removes and its message.
+struct CommitToWrite<'a> {
+    files: &'a [(&'a str, &'a [u8])],
+    removed: &'a [&'a str],
+    message: &'a str,
 }
 
 /// How [`LocalStore::refuse_attachments`] has GitHub refuse an upload.
@@ -562,6 +570,36 @@ impl LocalStore {
         self.write_commit(author, branch, files, &[], message).await
     }
 
+    /// Commits each of `commits`, its text files and its message, on
+    /// `branch`, in order, and pushes them in one push. Returns the commits,
+    /// oldest first. Fails where `commits` is empty.
+    pub async fn push_commits(
+        &self,
+        author: &str,
+        branch: &str,
+        commits: &[(&[(&str, &str)], &str)],
+    ) -> Result<Vec<String>> {
+        let files: Vec<Vec<(&str, &[u8])>> = commits
+            .iter()
+            .map(|(files, _)| {
+                files
+                    .iter()
+                    .map(|(path, text)| (*path, text.as_bytes()))
+                    .collect()
+            })
+            .collect();
+        let written: Vec<CommitToWrite<'_>> = commits
+            .iter()
+            .zip(&files)
+            .map(|((_, message), files)| CommitToWrite {
+                files,
+                removed: &[],
+                message,
+            })
+            .collect();
+        self.write_commits(author, branch, &written).await
+    }
+
     /// Commits the removal of the files at `paths` on `branch`.
     pub async fn remove(
         &self,
@@ -581,23 +619,47 @@ impl LocalStore {
         removed: &[&str],
         message: &str,
     ) -> Result<String> {
+        let written = CommitToWrite {
+            files,
+            removed,
+            message,
+        };
+        let mut commits = self.write_commits(author, branch, &[written]).await?;
+        commits.pop().context("one commit written")
+    }
+
+    /// Writes each of `commits` on `branch`, in order, and records them as
+    /// one push by `author`. Returns the commits, oldest first. Fails where
+    /// `commits` is empty.
+    async fn write_commits(
+        &self,
+        author: &str,
+        branch: &str,
+        commits: &[CommitToWrite<'_>],
+    ) -> Result<Vec<String>> {
         let default_branch = self.state().default_branch.clone();
         let before = self.rev(branch).await.ok();
-        let commit = history::write_commit(
-            &self.repository(),
-            NewCommit {
-                branch,
-                default_branch: &default_branch,
-                author,
-                message,
-                files,
-                removed,
-            },
-        )
-        .await?;
-        self.record_push(branch, &Login::new(author), before, &commit)
+        let mut written = vec![];
+        for commit in commits {
+            written.push(
+                history::write_commit(
+                    &self.repository(),
+                    NewCommit {
+                        branch,
+                        default_branch: &default_branch,
+                        author,
+                        message: commit.message,
+                        files: commit.files,
+                        removed: commit.removed,
+                    },
+                )
+                .await?,
+            );
+        }
+        let head = written.last().context("no commit to push")?;
+        self.record_push(branch, &Login::new(author), before, head)
             .await;
-        Ok(commit)
+        Ok(written)
     }
 
     pub fn open_issue(&self, author: &str, title: &str, body: &str, labels: &[&str]) -> Number {
@@ -1337,19 +1399,36 @@ impl LocalStore {
         )
     }
 
+    /// The commits of `head` that `base` lacks, oldest first.
+    async fn commits_between(&self, base: &str, head: &str) -> Result<Vec<String>> {
+        let range = format!("{base}..{head}");
+        Ok(
+            git::git(&self.repository(), &["rev-list", "--reverse", &range])
+                .await?
+                .lines()
+                .map(str::to_string)
+                .collect(),
+        )
+    }
+
     /// Records `by`'s push of `commit` to `branch`, whose head was `before`,
-    /// `None` for a new branch, with the paths that git shows it changes:
-    /// none where git cannot compare the two.
+    /// `None` for a new branch, with the paths that git shows it changes and
+    /// the commits it pushes: none where git cannot compare the two.
     async fn record_push(&self, branch: &str, by: &Login, before: Option<String>, commit: &str) {
         let default_branch = self.state().default_branch.clone();
-        let paths = match before {
-            Some(before) => self.changed_files(&before, commit).await,
-            None => match self.rev(&default_branch).await {
-                Ok(base) => self.changed_paths(&base, commit).await,
-                Err(error) => Err(error),
-            },
+        let compared = async {
+            let (paths, base) = match before {
+                Some(before) => (self.changed_files(&before, commit).await?, before),
+                None => {
+                    let base = self.rev(&default_branch).await?;
+                    (self.changed_paths(&base, commit).await?, base)
+                }
+            };
+            let commits = self.commits_between(&base, commit).await?;
+            anyhow::Ok(Compared::New { paths, commits })
         }
-        .unwrap_or_default();
+        .await
+        .unwrap_or_else(|_| Compared::uncomparable());
         let now = self.now();
         let mut state = self.state();
         let id = (state.branch_pushes.len() + 1).to_string();
@@ -1359,7 +1438,7 @@ impl LocalStore {
             commit: commit.to_string(),
             by: Some(by.clone()),
             at: now,
-            paths,
+            compared,
         });
         for pull in state.pulls.values_mut() {
             if pull.head_ref == branch && matches!(pull.state, PullState::Open { .. }) {
@@ -3014,6 +3093,21 @@ impl Store for LocalStore {
 
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.readable()?;
+        let mut open_heads = BTreeSet::new();
+        if since.is_some() {
+            let open_refs: Vec<String> = self
+                .state()
+                .pulls
+                .values()
+                .filter(|pull| matches!(pull.state, PullState::Open { .. }))
+                .map(|pull| pull.head_ref.clone())
+                .collect();
+            for head_ref in open_refs {
+                if let Ok(head) = self.rev(&head_ref).await {
+                    open_heads.insert(head);
+                }
+            }
+        }
         let (issues, pulls, attempts, pushes, suites, statuses) = {
             let state = self.state();
             let changed = |updated_at: Timestamp| since.is_some_and(|since| updated_at >= since.0);
@@ -3044,12 +3138,22 @@ impl Store for LocalStore {
                 .branch_pushes
                 .iter()
                 .filter(|push| changed(push.at))
-                .cloned()
+                .map(|push| {
+                    if watched.pushes.contains(&push.id) {
+                        PushRead {
+                            compared: Compared::Known,
+                            ..push.clone()
+                        }
+                    } else {
+                        push.clone()
+                    }
+                })
                 .collect();
             let commits: BTreeSet<&String> = watched
                 .commits
                 .iter()
-                .chain(pushes.iter().map(|push| &push.commit))
+                .chain(&open_heads)
+                .chain(pushes.iter().flat_map(PushRead::commits))
                 .collect();
             let suites = state
                 .suites

@@ -120,7 +120,13 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(WHOLE_RUNS),
     Migration::Sql(RESUMES),
     Migration::Sql(WHOLE_BENCHMARKS),
+    Migration::Sql(NO_HEAD_MARKS),
 ];
+
+/// Deletes every mark of a pull request's head, which [`Mark`] cannot read.
+///
+/// [`Mark`]: crate::store::events::Mark
+const NO_HEAD_MARKS: &str = r#"DELETE FROM observed_marks WHERE mark LIKE '{"head":%';"#;
 
 /// Since when each failed run that a person resumed has waited to go on,
 /// until it does or is discarded: NULL for every other run, and for each

@@ -26,10 +26,12 @@ pub struct Watched {
     /// again.
     pub attempts: BTreeSet<AttemptId>,
     /// The commits whose check suites and statuses it reads, as well as
-    /// those of the pushes it reads.
+    /// the heads of the open pull requests and the commits of the pushes it
+    /// reads: those pushed in the last day that Linewright remembers, and
+    /// those that deliveries name.
     pub commits: BTreeSet<String>,
-    /// The pushes read before, by their IDs, whose paths it need not read
-    /// again.
+    /// The pushes read before, by their IDs, whose paths and commits it need
+    /// not read again.
     pub pushes: BTreeSet<String>,
     /// Whether it reads every open pull request, as after a push to the
     /// default branch, which can change whether each conflicts.
@@ -46,8 +48,9 @@ pub struct Changes {
     /// The pushes to the repository's branches since the cursor, oldest
     /// first.
     pub pushes: Vec<PushRead>,
-    /// The completed check suites of the commits pushed since the cursor and
-    /// of the watched commits.
+    /// The completed check suites of the heads of the pull requests open at
+    /// the read, of the commits of the pushes since the cursor, and of the
+    /// watched commits.
     pub suites: Vec<SuiteRead>,
     /// The statuses, other than pending, of the same commits: the latest of
     /// each name on each commit.
@@ -68,9 +71,47 @@ pub struct PushRead {
     /// Who pushed: `None` where the store names no one.
     pub by: Option<Login>,
     pub at: Timestamp,
-    /// The paths of the files that it changes: for a new branch, those that
-    /// the branch changes from the default branch.
-    pub paths: Vec<String>,
+    /// What it changes, where it was not read before.
+    pub compared: Compared,
+}
+
+impl PushRead {
+    /// The commits whose check suites and statuses a read of it reads: those
+    /// that it pushes, where it was not read before, and its head.
+    pub fn commits(&self) -> impl Iterator<Item = &String> {
+        let pushed = match &self.compared {
+            Compared::New { commits, .. } => commits.as_slice(),
+            Compared::Known => &[],
+        };
+        pushed.iter().chain([&self.commit])
+    }
+}
+
+/// What a push changes, from a comparison of the branch's heads before and
+/// after it: for a new branch, of the default branch's head and the new
+/// branch's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Compared {
+    /// A push not read before. Where the store cannot compare the two, as
+    /// for a branch of a history of its own, both are empty.
+    New {
+        /// The paths of the files that it changes.
+        paths: Vec<String>,
+        /// The commits that it pushes.
+        commits: Vec<String>,
+    },
+    /// A push read before, whose paths and commits are not read again.
+    Known,
+}
+
+impl Compared {
+    /// A push not read before whose heads the store cannot compare.
+    pub fn uncomparable() -> Compared {
+        Compared::New {
+            paths: vec![],
+            commits: vec![],
+        }
+    }
 }
 
 /// A check suite that completed.

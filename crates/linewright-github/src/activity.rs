@@ -1,6 +1,7 @@
 //! What [`Store::changes`] reads beside the items: the pushes to the
 //! repository's branches, the check suites and statuses of the commits
-//! pushed, and the teams that reviews are asked of.
+//! pushed and of the open pull requests' heads, and the teams that reviews
+//! are asked of.
 //!
 //! [`Store::changes`]: linewright_core::store::Store::changes
 
@@ -10,7 +11,7 @@ use anyhow::Result;
 use futures_util::future::try_join_all;
 use linewright_core::domain::{Login, Number, Timestamp};
 use linewright_core::store::changes::{
-    Cursor, Happened, PushRead, Reviewer, StatusRead, SuiteRead,
+    Compared, Cursor, Happened, PushRead, Reviewer, StatusRead, SuiteRead,
 };
 use linewright_core::store::json::StatusState;
 use linewright_core::workflow_run::{AttemptConclusion, Conclusion};
@@ -319,13 +320,16 @@ impl RequestedReviewers {
     }
 }
 
-/// The files that a comparison of two commits changes
-/// (<https://docs.github.com/en/rest/commits/commits#compare-two-commits>):
-/// the first 300 at most.
+/// The files that a comparison of two commits changes, the first 300 at
+/// most, and the commits that the later has and the earlier lacks, the
+/// first 250 at most
+/// (<https://docs.github.com/en/rest/commits/commits#compare-two-commits>).
 #[derive(Deserialize)]
-pub(super) struct Compared {
+pub(super) struct Comparison {
     #[serde(default)]
     files: Vec<ComparedFile>,
+    #[serde(default)]
+    commits: Vec<ComparedCommit>,
 }
 
 #[derive(Deserialize)]
@@ -333,9 +337,17 @@ struct ComparedFile {
     filename: String,
 }
 
-impl Compared {
-    pub(super) fn paths(self) -> Vec<String> {
-        self.files.into_iter().map(|file| file.filename).collect()
+#[derive(Deserialize)]
+struct ComparedCommit {
+    sha: String,
+}
+
+impl Comparison {
+    pub(super) fn read(self) -> Compared {
+        Compared::New {
+            paths: self.files.into_iter().map(|file| file.filename).collect(),
+            commits: self.commits.into_iter().map(|commit| commit.sha).collect(),
+        }
     }
 }
 
@@ -378,26 +390,26 @@ impl GitHub {
         Ok(pushes_of(activity.unwrap_or_default()))
     }
 
-    /// `pushed` with the paths of the files it changes: for a new branch,
-    /// those that it changes from the default branch. A push of `known`, by
-    /// the IDs of those read before, has its paths read no more, and one
-    /// whose commits GitHub cannot compare, as for a branch of a history of
-    /// its own, has none.
+    /// `pushed` with the paths of the files it changes and the commits it
+    /// pushes: for a new branch, those that it changes from the default
+    /// branch. A push of `known`, by the IDs of those read before, is not
+    /// compared again, and one whose commits GitHub cannot compare, as for a
+    /// branch of a history of its own, has neither.
     pub(super) async fn push_read(
         &self,
         pushed: Pushed,
         known: &BTreeSet<String>,
     ) -> Result<PushRead> {
-        let paths = if known.contains(&pushed.id.to_string()) {
-            vec![]
+        let compared = if known.contains(&pushed.id.to_string()) {
+            Compared::Known
         } else {
             let base = pushed.before.as_deref().unwrap_or(DEFAULT_BRANCH);
             let path = self.repo_path(&format!("/compare/{base}...{}", pushed.after));
-            let compared: Option<Compared> = refused_as_none(
+            let comparison: Option<Comparison> = refused_as_none(
                 self.rest(Method::GET, &path, None).await,
                 &[StatusCode::NOT_FOUND, StatusCode::UNPROCESSABLE_ENTITY],
             )?;
-            compared.map(Compared::paths).unwrap_or_default()
+            comparison.map_or_else(Compared::uncomparable, Comparison::read)
         };
         Ok(PushRead {
             id: pushed.id.to_string(),
@@ -405,7 +417,7 @@ impl GitHub {
             commit: pushed.after,
             by: pushed.by,
             at: pushed.at,
-            paths,
+            compared,
         })
     }
 
@@ -646,10 +658,52 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_comparison_gives_the_paths_that_a_push_changes() {
-        let compared: Compared =
-            serde_json::from_str(include_str!("fixtures/compare-pushed.json")).unwrap();
+    fn a_comparison_gives_the_paths_that_a_push_changes_and_the_commits_it_pushes() {
+        let comparison: Comparison =
+            serde_json::from_str(include_str!("fixtures/compare-pushed-commits.json")).unwrap();
 
-        assert_eq!(compared.paths(), ["go.mod", "go.sum"]);
+        let Compared::New { paths, commits } = comparison.read() else {
+            panic!("a comparison is of a new push");
+        };
+        assert_eq!(paths.len(), 14);
+        assert_eq!(paths[0], ".github/workflows/dependabot-triage.lock.yml");
+        assert_eq!(
+            commits,
+            [
+                "151cd6f54c6a4f81944b4dc71f6379ebea554c8e",
+                "daf60673e5d8a362d8057f1a1bb1188861f6fcd3",
+                "eeff197f045c916055ac21c16bca39d85d71a4fa",
+                "73e7b01ed3b25f7d21842031e42cee8583410bf3",
+            ],
+            "oldest first, the head last"
+        );
+    }
+
+    #[test_log::test]
+    fn a_fork_pull_requests_head_is_read_through_the_base_repository() {
+        let response: GqlResponse<RepoData<BTreeMap<String, Option<GqlCommitChecks>>>> =
+            serde_json::from_str(include_str!("fixtures/commit-checks-fork-heads.json")).unwrap();
+        let mut commits = response.data.unwrap().repository;
+
+        let (suites, _) = commits.remove("c0").flatten().unwrap().read();
+
+        let read: Vec<(u64, &str, Option<&str>)> = suites
+            .iter()
+            .map(|suite| (suite.id, &suite.commit[..7], suite.branch.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (128_407_306_278, "170ccbf", None),
+                (128_407_310_875, "170ccbf", None),
+                (128_407_311_146, "170ccbf", None),
+                (128_409_169_680, "170ccbf", None),
+            ],
+            "cli/cli #15251's head, from a fork, has no head branch in cli/cli"
+        );
+        assert!(
+            commits.remove("c1").flatten().is_some(),
+            "cli/cli #15111's head, from a fork, is in cli/cli"
+        );
     }
 }

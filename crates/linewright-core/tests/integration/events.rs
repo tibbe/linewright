@@ -539,3 +539,132 @@ async fn a_reply_in_a_thread_is_a_review_of_its_own_and_its_mention_one_event() 
         "one mention for each review, and no comment for the reply"
     );
 }
+
+/// The events seen since `earlier` of them were.
+fn seen_after(world: &World, earlier: usize) -> Vec<(EventName, Option<Item>)> {
+    seen(world).split_off(earlier)
+}
+
+/// Opens alice's pull request, has Linewright see it, and lets more than
+/// a day pass with no read of it. Returns it and its head.
+async fn pull_untouched_for_a_day(world: &mut World) -> (Item, String) {
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let pull = world
+        .store
+        .open_pull_as(
+            "alice",
+            "stream",
+            "Stream it",
+            "",
+            &[("src/export.rs", "a\n")],
+        )
+        .await
+        .unwrap();
+    let head = world.store.pull_read(pull).await.head_sha;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world.poll().await;
+    world.clock.advance(TimeDelta::hours(25));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    (Item::Pull(pull), head)
+}
+
+#[test_log::test(tokio::test)]
+async fn a_check_suite_on_the_head_of_a_pull_request_untouched_for_over_a_day_is_an_event() {
+    let mut world = World::new().await;
+    let (pull, head) = pull_untouched_for_a_day(&mut world).await;
+    let earlier = seen(&world).len();
+    world.store.complete_check_suite(
+        &head,
+        Some("stream"),
+        AttemptConclusion::Known(Conclusion::Success),
+        "alice",
+        &[pull.number()],
+    );
+
+    world.poll().await;
+
+    assert_eq!(
+        seen_after(&world, earlier),
+        [(EventName::CheckSuiteCompleted, Some(pull))],
+        "the head of an open pull request is read on every poll"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_check_suite_on_a_commit_inside_a_push_is_an_event_within_the_day() {
+    let mut world = World::new().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let one: &[(&str, &str)] = &[("src/export.rs", "a\n")];
+    let two: &[(&str, &str)] = &[("src/export.rs", "b\n")];
+    let commits = world
+        .store
+        .push_commits("alice", "stream", &[(one, "One"), (two, "Two")])
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world.poll().await;
+    world.clock.advance(TimeDelta::hours(23));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let earlier = seen(&world).len();
+    world.store.complete_check_suite(
+        &commits[0],
+        Some("stream"),
+        AttemptConclusion::Known(Conclusion::Failure),
+        "alice",
+        &[],
+    );
+
+    world.poll().await;
+
+    assert_eq!(
+        seen_after(&world, earlier),
+        [(EventName::CheckSuiteCompleted, None)]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_check_suite_on_a_commit_neither_pushed_in_the_day_nor_a_head_is_an_event_only_delivered()
+{
+    let mut world = World::new().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let commit = world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world.poll().await;
+    world.clock.advance(TimeDelta::hours(25));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let earlier = seen(&world).len();
+    world.store.complete_check_suite(
+        &commit,
+        Some("stream"),
+        AttemptConclusion::Known(Conclusion::Failure),
+        "alice",
+        &[],
+    );
+    world.poll().await;
+    let polled = seen_after(&world, earlier);
+
+    world
+        .factory
+        .refresh([Subject::Commit(commit.clone())].into())
+        .await
+        .unwrap();
+
+    assert_eq!(polled, [], "the commit was pushed over a day ago");
+    assert_eq!(
+        seen_after(&world, earlier),
+        [(EventName::CheckSuiteCompleted, None)]
+    );
+}
