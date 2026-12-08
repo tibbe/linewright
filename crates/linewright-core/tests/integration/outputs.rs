@@ -7,12 +7,12 @@ use chrono::TimeDelta;
 use linewright_core::database::Database;
 use linewright_core::domain::Number;
 use linewright_core::harness::Purpose;
-use linewright_core::runs::{Outcome, RunId, Runs};
+use linewright_core::runs::{End, Outcome, RunId, Runs};
 use linewright_core::testing::*;
 use serde_json::{Value, json};
 
 /// A pipeline of one stage, `act`, whose agent can ask for comments,
-/// labels and issues; an issue labeled `go` starts it.
+/// labels, issues and statuses; an issue labeled `go` starts it.
 const PIPELINE: &str = "\
 workers:
   w: {}
@@ -33,6 +33,7 @@ stages:
       create_issue: { max: 2 }
       set_issue_type: {}
       close_issue: {}
+      set_issue_status: {}
     next:
       done: {}
 ";
@@ -222,4 +223,69 @@ async fn closing_the_runs_issue_comments_closes_it_and_ends_the_run_done() {
     assert_eq!(comments(&world, issue), ["Not a bug."]);
     assert!(!world.issue(issue).open);
     assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_status_that_would_close_the_issue_without_allow_close_goes_back_and_nothing_is_written()
+{
+    let (mut world, issue) = asked_for(json!([
+        { "type": "add_comment", "body": "Finished." },
+        { "type": "set_issue_status", "status": "Done" }
+    ]))
+    .await;
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(turns.len(), 2, "the result goes back once");
+    assert_eq!(
+        turns[1].prompt,
+        format!(
+            "Your final message could not be used: the status `Done` would close the issue \
+             #{}, and the stage may not close an issue\n\nAnswer again with only the result JSON \
+             object.\n",
+            issue.0
+        )
+    );
+    assert_eq!(
+        comments(&world, issue),
+        Vec::<String>::new(),
+        "nothing is written"
+    );
+    assert!(world.issue(issue).open);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_status_whose_issue_was_closed_after_the_check_is_skipped_saying_why() {
+    let (mut world, issue) = asked_for(json!([
+        { "type": "close_issue", "body": "Not a bug." },
+        { "type": "set_issue_status", "status": "In progress" }
+    ]))
+    .await;
+
+    world.poll().await;
+
+    assert_eq!(
+        world.harness.turns().len(),
+        1,
+        "the result passes the check"
+    );
+    assert!(!world.issue(issue).open, "it is not opened again");
+    let ends = Runs::new(Database::open(&world.work_dir).await.unwrap())
+        .ends(RunId::new(1).unwrap())
+        .await
+        .unwrap();
+    let whys: Vec<&End> = ends.values().collect();
+    assert_eq!(
+        whys,
+        [
+            &End::Done { warnings: vec![] },
+            &End::Skipped {
+                why: format!(
+                    "the status `In progress` would open {issue}, which is closed now, and \
+                     `allow-reopen` is false"
+                )
+            }
+        ]
+    );
 }

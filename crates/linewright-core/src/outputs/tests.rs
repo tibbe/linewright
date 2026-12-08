@@ -524,6 +524,7 @@ fn an_item_that_does_not_fit_the_required_settings_says_why() {
         can.get(OutputName::AddComment).unwrap(),
         &run_on_issue(),
         &Made::default(),
+        &Shown::default(),
     )
     .unwrap();
     let shown = |labels: &[&str], title: &str| ItemShown {
@@ -952,7 +953,7 @@ fn an_issue_type_is_written_as_the_repository_spells_it_and_empty_clears_it() {
 }
 
 #[test_log::test]
-fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
+fn a_status_whose_effect_the_setting_no_longer_allows_at_the_write_is_skipped() {
     let statuses = vec![
         IssueStatus {
             id: 1,
@@ -992,7 +993,8 @@ fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
     assert_eq!(
         status("set_issue_status: {}\n", json!("Done"), true),
         Ok(Planned::Skip(
-            "the status `Done` would close #7, and `allow-close` is false".into()
+            "the status `Done` would close #7, which is open now, and `allow-close` is false"
+                .into()
         ))
     );
     assert_eq!(
@@ -1006,7 +1008,8 @@ fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
     assert_eq!(
         status("set_issue_status: {}\n", json!("In progress"), false),
         Ok(Planned::Skip(
-            "the status `In progress` would reopen #7, and `allow-reopen` is false".into()
+            "the status `In progress` would open #7, which is closed now, and `allow-reopen` is false"
+                .into()
         ))
     );
     assert_eq!(
@@ -1022,6 +1025,157 @@ fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
         Err(OutputError::Refused {
             reason: "the repository has no issue status `Blocked`".into()
         })
+    );
+}
+
+fn statuses() -> Vec<IssueStatus> {
+    vec![
+        IssueStatus {
+            id: 1,
+            name: "In progress".into(),
+            category: StatusCategory::Started,
+        },
+        IssueStatus {
+            id: 2,
+            name: "Done".into(),
+            category: StatusCategory::Completed,
+        },
+    ]
+}
+
+/// What the check against the store sends back of `outputs`, from `can`,
+/// where it shows #7 `open` and [`statuses`], with what it reads.
+fn status_checked(can: &str, outputs: &Value, open: bool) -> (Reads, Vec<String>) {
+    let can = can_of(can);
+    let asked = check(
+        &json!({ "outcome": "done", "outputs": outputs }),
+        &can,
+        &repo(),
+        &run_on_issue(),
+    )
+    .unwrap();
+    let shown = Shown {
+        statuses: statuses(),
+        ..showing_issue("", open)
+    };
+    let reasons = store_reasons(&asked, &can, &run_on_issue(), &shown)
+        .iter()
+        .map(Reason::to_string)
+        .collect();
+    (store_reads(&asked, &can, &run_on_issue()), reasons)
+}
+
+#[test_log::test]
+fn a_status_that_would_close_an_open_issue_without_allow_close_goes_back() {
+    let done = json!([{ "type": "set_issue_status", "status": "done" }]);
+
+    assert_eq!(
+        status_checked("set_issue_status: {}\n", &done, true),
+        (
+            Reads {
+                items: vec![Number(7)],
+                statuses: true,
+                ..Reads::default()
+            },
+            vec![
+                "the status `done` would close the issue #7, and the stage may not close an issue"
+                    .to_string()
+            ]
+        )
+    );
+    assert_eq!(
+        status_checked("set_issue_status: { allow-close: true }\n", &done, true).1,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        status_checked("set_issue_status: {}\n", &done, false).1,
+        Vec::<String>::new(),
+        "a closed issue stays closed"
+    );
+}
+
+#[test_log::test]
+fn a_status_that_would_open_a_closed_issue_without_allow_reopen_goes_back() {
+    let started = json!([{ "type": "set_issue_status", "status": "In progress" }]);
+
+    assert_eq!(
+        status_checked("set_issue_status: {}\n", &started, false).1,
+        [
+            "the status `In progress` would open the closed issue #7, and the stage may not open a \
+          closed issue"
+        ]
+    );
+    assert_eq!(
+        status_checked(
+            "set_issue_status: { allow-reopen: true }\n",
+            &started,
+            false
+        )
+        .1,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        status_checked("set_issue_status: {}\n", &started, true).1,
+        Vec::<String>::new()
+    );
+}
+
+#[test_log::test]
+fn a_status_on_an_issue_that_the_result_files_counts_it_open_and_names_it_by_its_temporary_id() {
+    let (reads, reasons) = status_checked(
+        "create_issue: {}\nset_issue_status: { target: \"*\" }\n",
+        &json!([
+            { "type": "create_issue", "title": "T", "body": "", "temporary_id": "lw_new" },
+            { "type": "set_issue_status", "status": "Done", "issue_number": "lw_new" },
+            { "type": "set_issue_status", "status": "In progress", "issue_number": "lw_new" }
+        ]),
+        false,
+    );
+
+    assert_eq!(
+        reads,
+        Reads {
+            statuses: true,
+            ..Reads::default()
+        },
+        "nothing to read of the issue"
+    );
+    assert_eq!(
+        reasons,
+        ["the status `Done` would close the issue #lw_new, and the stage may not close an issue"]
+    );
+}
+
+#[test_log::test]
+fn a_status_that_the_repository_lacks_or_an_issue_that_cannot_be_read_gives_no_reason() {
+    let can = can_of("set_issue_status: {}\n");
+    let asked = check(
+        &json!({ "outcome": "done", "outputs": [
+            { "type": "set_issue_status", "status": "Done" }
+        ] }),
+        &can,
+        &repo(),
+        &run_on_issue(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        store_reasons(&asked, &can, &run_on_issue(), &showing_issue("", true)),
+        [],
+        "no statuses shown"
+    );
+    assert_eq!(
+        store_reasons(
+            &asked,
+            &can,
+            &run_on_issue(),
+            &Shown {
+                statuses: statuses(),
+                ..Shown::default()
+            }
+        ),
+        [],
+        "no issue shown"
     );
 }
 
@@ -1137,6 +1291,7 @@ fn an_output_on_an_issue_that_the_run_lacks_is_refused_and_one_that_does_not_fit
         can.get(OutputName::SetIssueType).unwrap(),
         &run_on_issue(),
         &Made::default(),
+        &Shown::default(),
     )
     .unwrap();
 

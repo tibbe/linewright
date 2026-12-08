@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::{can_of, planned_where, repo, run_on_issue, sent_back};
 use crate::domain::{Check, CheckState, Login, MergeMethod, Number};
 use crate::outputs::*;
+use crate::store::ThreadShown;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
 use crate::store::operations::{Reason, RunFacts, Write};
@@ -663,22 +664,15 @@ fn with_threads() -> PullShown {
 }
 
 #[test_log::test]
-fn a_reply_is_posted_in_the_thread_of_its_comment_and_a_resolved_thread_is_already_so() {
-    let planned = |can: &str, output: Value| {
+fn a_reply_is_posted_in_the_thread_of_its_comment() {
+    assert_eq!(
         planned_where(
-            can,
-            &json!([output]),
+            "reply_to_pull_request_review_comment: {}\n",
+            &json!([{ "type": "reply_to_pull_request_review_comment", "comment_id": "C2",
+                "body": "Done." }]),
             &run_with_pull(),
             &Made::default(),
             &showing(with_threads()),
-        )
-    };
-
-    assert_eq!(
-        planned(
-            "reply_to_pull_request_review_comment: {}\n",
-            json!({ "type": "reply_to_pull_request_review_comment", "comment_id": "C2",
-                "body": "Done." })
         ),
         Ok(Planned::Writes(vec![Write::Reply {
             pull: Number(8),
@@ -686,65 +680,233 @@ fn a_reply_is_posted_in_the_thread_of_its_comment_and_a_resolved_thread_is_alrea
             body: "Done.".into(),
         }]))
     );
-    assert_eq!(
-        planned(
-            "resolve_pull_request_review_thread: {}\n",
-            json!({ "type": "resolve_pull_request_review_thread", "thread_id": "T1" })
-        ),
+}
+
+/// What the store shows of the threads `T1`, open on #8, `T2`, resolved
+/// on #8, and `T3`, open on #9; and of `T9`, no thread of the repository.
+fn showing_threads() -> Shown {
+    let thread = |pull: u64, resolved: bool| {
+        Some(ThreadShown {
+            pull: Number(pull),
+            resolved,
+        })
+    };
+    Shown {
+        threads: BTreeMap::from([
+            ("T1".to_string(), thread(8, false)),
+            ("T2".to_string(), thread(8, true)),
+            ("T3".to_string(), thread(9, false)),
+            ("T9".to_string(), None),
+        ]),
+        ..Shown::default()
+    }
+}
+
+/// What a `resolve_pull_request_review_thread` from `can` of the thread
+/// `thread` comes to, where the store shows [`showing_threads`].
+fn resolving(can: &str, thread: &str) -> Result<Planned, OutputError> {
+    planned_where(
+        can,
+        &json!([{ "type": "resolve_pull_request_review_thread", "thread_id": thread }]),
+        &run_with_pull(),
+        &Made::default(),
+        &showing_threads(),
+    )
+}
+
+#[test_log::test]
+fn a_thread_is_resolved_on_its_pull_request_and_a_resolved_thread_is_already_so() {
+    let resolve = |pull: u64, thread: &str| {
         Ok(Planned::Writes(vec![Write::Resolve {
-            pull: Number(8),
-            thread: "T1".into(),
+            pull: Number(pull),
+            thread: thread.into(),
         }]))
+    };
+
+    assert_eq!(
+        resolving("resolve_pull_request_review_thread: {}\n", "T1"),
+        resolve(8, "T1")
     );
     assert_eq!(
-        planned(
-            "resolve_pull_request_review_thread: {}\n",
-            json!({ "type": "resolve_pull_request_review_thread", "thread_id": "T2" })
-        ),
+        resolving("resolve_pull_request_review_thread: {}\n", "T2"),
         Ok(Planned::Writes(vec![]))
+    );
+    assert_eq!(
+        resolving("resolve_pull_request_review_thread: { target: 9 }\n", "T3"),
+        resolve(9, "T3")
+    );
+    assert_eq!(
+        resolving(
+            "resolve_pull_request_review_thread: { target: \"*\" }\n",
+            "T3"
+        ),
+        resolve(9, "T3"),
+        "with `*`, a thread of any pull request, on its own"
     );
 }
 
 #[test_log::test]
-fn a_comment_or_a_thread_that_the_pull_request_lacks_goes_back_with_its_part() {
-    let can = can_of(
-        "reply_to_pull_request_review_comment: { max: 2 }\nresolve_pull_request_review_thread: { max: 2 }\n",
+fn a_thread_of_another_pull_request_than_the_target_is_not_resolved() {
+    assert_eq!(
+        resolving("resolve_pull_request_review_thread: {}\n", "T3"),
+        Err(OutputError::Refused {
+            reason: "no thread of #8 has the ID `T3`".into()
+        })
     );
+    assert_eq!(
+        resolving("resolve_pull_request_review_thread: {}\n", "T9"),
+        Err(OutputError::Refused {
+            reason: "no thread of #8 has the ID `T9`".into()
+        })
+    );
+    assert_eq!(
+        resolving(
+            "resolve_pull_request_review_thread: { target: \"*\" }\n",
+            "T9"
+        ),
+        Err(OutputError::Refused {
+            reason: "no thread of the repository has the ID `T9`".into()
+        })
+    );
+}
+
+#[test_log::test]
+fn a_thread_with_target_any_needs_no_pull_request_of_the_run() {
+    assert_eq!(
+        planned_where(
+            "resolve_pull_request_review_thread: { target: \"*\" }\n",
+            &json!([{ "type": "resolve_pull_request_review_thread", "thread_id": "T3" }]),
+            &run_on_issue(),
+            &Made::default(),
+            &showing_threads(),
+        ),
+        Ok(Planned::Writes(vec![Write::Resolve {
+            pull: Number(9),
+            thread: "T3".into(),
+        }]))
+    );
+}
+
+#[test_log::test]
+fn with_target_any_a_thread_must_fit_the_settings_on_its_own_pull_request() {
+    let required = |can: &str, run: &RunFacts| {
+        let can = can_of(can);
+        let asked = check(
+            &json!({ "outcome": "done", "outputs": [
+                { "type": "resolve_pull_request_review_thread", "thread_id": "T3" }
+            ] }),
+            &can,
+            &repo(),
+            run,
+        )
+        .unwrap();
+        let requested = &asked.requested()[0];
+        requirements(
+            requested,
+            can.get(requested.output.name()).unwrap(),
+            run,
+            &Made::default(),
+            &showing_threads(),
+        )
+    };
+
+    assert_eq!(
+        required(
+            "resolve_pull_request_review_thread: { target: \"*\", required-labels: [ok] }\n",
+            &run_with_pull()
+        ),
+        Ok(vec![Required {
+            item: Number(9),
+            labels: vec!["ok".into()],
+            title_prefix: None,
+            author: None,
+        }])
+    );
+    assert_eq!(
+        required(
+            "resolve_pull_request_review_thread: { target: \"*\" }\n",
+            &run_on_issue()
+        ),
+        Ok(vec![]),
+        "a run without a pull request"
+    );
+}
+
+/// What the check against the store reads, and sends back, of `outputs`
+/// from `can`, where it shows #8 [`with_threads`] and [`showing_threads`].
+fn store_checked(can: &str, outputs: &Value) -> (Reads, Vec<String>) {
+    let can = can_of(can);
     let asked = check(
-        &json!({ "outcome": "done", "outputs": [
-            { "type": "reply_to_pull_request_review_comment", "comment_id": "C3", "body": "A." },
-            { "type": "reply_to_pull_request_review_comment", "comment_id": 99, "body": "B." },
-            { "type": "resolve_pull_request_review_thread", "thread_id": "T2" },
-            { "type": "resolve_pull_request_review_thread", "thread_id": "T9" }
-        ] }),
+        &json!({ "outcome": "done", "outputs": outputs }),
         &can,
         &repo(),
         &run_with_pull(),
     )
     .unwrap();
+    let shown = Shown {
+        pulls: showing(with_threads()).pulls,
+        ..showing_threads()
+    };
+    let reasons = store_reasons(&asked, &can, &run_with_pull(), &shown)
+        .iter()
+        .map(Reason::to_string)
+        .collect();
+    (store_reads(&asked, &can, &run_with_pull()), reasons)
+}
 
-    let reads = store_reads(&asked, &can, &run_with_pull());
-    let reasons: Vec<String> =
-        store_reasons(&asked, &can, &run_with_pull(), &showing(with_threads()))
-            .iter()
-            .map(Reason::to_string)
-            .collect();
+#[test_log::test]
+fn a_comment_or_a_thread_that_the_pull_request_lacks_goes_back_with_its_part() {
+    let (reads, reasons) = store_checked(
+        "reply_to_pull_request_review_comment: { max: 2 }\nresolve_pull_request_review_thread: { max: 3 }\n",
+        &json!([
+            { "type": "reply_to_pull_request_review_comment", "comment_id": "C3", "body": "A." },
+            { "type": "reply_to_pull_request_review_comment", "comment_id": 99, "body": "B." },
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T2" },
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T3" },
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T9" }
+        ]),
+    );
 
     assert_eq!(
         reads,
         Reads {
             pulls: vec![Number(8)],
+            threads: vec!["T2".into(), "T3".into(), "T9".into()],
             ..Reads::default()
         },
-        "one read of the pull request that they name"
+        "one read of the pull request that the replies name, and one of each thread"
     );
     assert_eq!(
         reasons,
         [
             "no review comment of the pull request has the ID `99`",
+            "no thread of the pull request has the ID `T3`",
             "no thread of the pull request has the ID `T9`",
         ]
     );
+}
+
+#[test_log::test]
+fn with_target_any_a_thread_of_any_pull_request_passes_and_one_of_none_goes_back() {
+    let (_, reasons) = store_checked(
+        "resolve_pull_request_review_thread: { target: \"*\", max: 2 }\n",
+        &json!([
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T3" },
+            { "type": "resolve_pull_request_review_thread", "thread_id": "T9" }
+        ]),
+    );
+
+    assert_eq!(reasons, ["no thread of the repository has the ID `T9`"]);
+}
+
+#[test_log::test]
+fn a_thread_that_the_store_did_not_show_gives_no_reason() {
+    let (_, reasons) = store_checked(
+        "resolve_pull_request_review_thread: {}\n",
+        &json!([{ "type": "resolve_pull_request_review_thread", "thread_id": "T7" }]),
+    );
+
+    assert_eq!(reasons, Vec::<String>::new());
 }
 
 #[test_log::test]

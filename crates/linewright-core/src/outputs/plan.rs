@@ -21,7 +21,7 @@ use crate::store::operations::{
 };
 use crate::store::{
     HideReason, IssueFieldDefinition, IssueStatus, Milestone, MilestoneChange, NewReview,
-    ReviewComment, ReviewEvent, Side, StatusCategory,
+    ReviewComment, ReviewEvent, Side, StatusCategory, ThreadShown,
 };
 
 /// What the outputs of a result made so far that later ones use.
@@ -184,7 +184,9 @@ impl Required {
     }
 }
 
-/// What the items that `requested` writes to must be, by `settings`.
+/// What the items that `requested` writes to must be, by `settings`,
+/// where the store shows `shown`, as [`reads`] asks: none for a thread
+/// that it does not show, which [`plan`] refuses.
 ///
 /// # Errors
 ///
@@ -194,6 +196,7 @@ pub fn requirements(
     settings: &Settings,
     run: &RunFacts,
     made: &Made,
+    shown: &Shown,
 ) -> Result<Vec<Required>, OutputError> {
     let required = |item: Number, labels: SettingName, prefix: SettingName| Required {
         item,
@@ -221,6 +224,16 @@ pub fn requirements(
             ]
         }
         Output::HideComment(_) => vec![],
+        Output::ResolvePullRequestReviewThread(resolve) if settings.target() == Target::Any => {
+            match shown.threads.get(&resolve.thread_id) {
+                Some(Some(thread)) => vec![required(
+                    thread.pull,
+                    SettingName::RequiredLabels,
+                    SettingName::RequiredTitlePrefix,
+                )],
+                Some(None) | None => vec![],
+            }
+        }
         other @ (Output::UpdateIssue(_)
         | Output::CloseIssue(_)
         | Output::AddComment(_)
@@ -269,6 +282,8 @@ pub struct Reads {
     pub fields: bool,
     /// The pull requests to read in full.
     pub pulls: Vec<Number>,
+    /// The review threads to read, by their IDs.
+    pub threads: Vec<String>,
 }
 
 /// What the store shows, as [`Reads`] asks for it.
@@ -279,6 +294,9 @@ pub struct Shown {
     pub statuses: Vec<IssueStatus>,
     pub fields: Vec<IssueFieldDefinition>,
     pub pulls: BTreeMap<Number, PullShown>,
+    /// Each review thread read, by its ID: `None` where it is no thread of
+    /// a pull request of the repository.
+    pub threads: BTreeMap<String, Option<ThreadShown>>,
 }
 
 /// A pull request as the store shows it, as [`plan`] reads it.
@@ -444,10 +462,12 @@ pub fn reads(
             },
             ..Reads::default()
         },
-        Output::MergePullRequest(_)
-        | Output::ReplyToPullRequestReviewComment(_)
-        | Output::ResolvePullRequestReviewThread(_) => Reads {
+        Output::MergePullRequest(_) | Output::ReplyToPullRequestReviewComment(_) => Reads {
             pulls: vec![item()?],
+            ..Reads::default()
+        },
+        Output::ResolvePullRequestReviewThread(resolve) => Reads {
+            threads: vec![resolve.thread_id.clone()],
             ..Reads::default()
         },
         Output::CreateIssue(_)
@@ -648,17 +668,22 @@ pub fn plan(
                 | StatusCategory::Completed
                 | StatusCategory::NotPlanned => None,
             };
-            if open && closes && !settings.flag(SettingName::AllowClose) {
-                return Ok(Planned::Skip(format!(
-                    "the status `{}` would close {issue}, and `allow-close` is false",
-                    status.name
-                )));
-            }
-            if !open && !closes && !settings.flag(SettingName::AllowReopen) {
-                return Ok(Planned::Skip(format!(
-                    "the status `{}` would reopen {issue}, and `allow-reopen` is false",
-                    status.name
-                )));
+            match unallowed(open, closes, settings) {
+                Some(Unallowed::Closes) => {
+                    return Ok(Planned::Skip(format!(
+                        "the status `{}` would close {issue}, which is open now, and \
+                         `allow-close` is false",
+                        status.name
+                    )));
+                }
+                Some(Unallowed::Opens) => {
+                    return Ok(Planned::Skip(format!(
+                        "the status `{}` would open {issue}, which is closed now, and \
+                         `allow-reopen` is false",
+                        status.name
+                    )));
+                }
+                None => {}
             }
             vec![Write::SetStatus {
                 issue,
@@ -829,20 +854,28 @@ pub fn plan(
             }]
         }
         Output::ResolvePullRequestReviewThread(resolve) => {
-            let number = item()?;
-            let thread = shown_pull(shown, number)?
-                .threads
-                .iter()
-                .find(|thread| thread.id == resolve.thread_id)
-                .ok_or_else(|| OutputError::Refused {
-                    reason: format!("no thread of {number} has the ID `{}`", resolve.thread_id),
-                })?;
+            let id = &resolve.thread_id;
+            let read = shown.threads.get(id).ok_or_else(|| OutputError::Refused {
+                reason: format!("the thread `{id}` was not read"),
+            })?;
+            let thread = if settings.target() == Target::Any {
+                read.as_ref().ok_or_else(|| OutputError::Refused {
+                    reason: format!("no thread of the repository has the ID `{id}`"),
+                })?
+            } else {
+                let number = item()?;
+                read.as_ref()
+                    .filter(|thread| thread.pull == number)
+                    .ok_or_else(|| OutputError::Refused {
+                        reason: format!("no thread of {number} has the ID `{id}`"),
+                    })?
+            };
             if thread.resolved {
                 vec![]
             } else {
                 vec![Write::Resolve {
-                    pull: number,
-                    thread: thread.id.clone(),
+                    pull: thread.pull,
+                    thread: id.clone(),
                 }]
             }
         }
@@ -1103,9 +1136,34 @@ fn milestone_of(milestone: &MilestoneRef, shown: &Shown) -> Result<Number, Outpu
     }
 }
 
+/// What a status does to its issue that the settings of its output do not
+/// allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unallowed {
+    /// It closes the open issue, without `allow-close`.
+    Closes,
+    /// It opens the closed issue, without `allow-reopen`.
+    Opens,
+}
+
+/// What a status that `closes` its issue, or opens it, does to the issue,
+/// `open` or closed, that `settings` do not allow, if anything.
+pub(super) fn unallowed(open: bool, closes: bool, settings: &Settings) -> Option<Unallowed> {
+    if open && closes && !settings.flag(SettingName::AllowClose) {
+        Some(Unallowed::Closes)
+    } else if !open && !closes && !settings.flag(SettingName::AllowReopen) {
+        Some(Unallowed::Opens)
+    } else {
+        None
+    }
+}
+
 /// The status that `status` names in `shown`, by its name whatever its
 /// case.
-fn status_of<'a>(status: &str, shown: &'a Shown) -> Result<&'a IssueStatus, OutputError> {
+pub(super) fn status_of<'a>(
+    status: &str,
+    shown: &'a Shown,
+) -> Result<&'a IssueStatus, OutputError> {
     shown
         .statuses
         .iter()

@@ -1400,22 +1400,33 @@ impl Run<'_> {
             return failed(error);
         }
         let facts = self.facts(attachments);
+        let reads = match outputs::reads(requested, settings, &facts, &making.made) {
+            Ok(reads) => reads,
+            Err(error) => return failed(error),
+        };
+        let mut shown = match self.shown(&reads, &[]).await {
+            Ok(shown) => shown,
+            Err(error) => return failed(error),
+        };
         let required = if unchecked {
-            match outputs::requirements(requested, settings, &facts, &making.made) {
+            match outputs::requirements(requested, settings, &facts, &making.made, &shown) {
                 Ok(required) => required,
                 Err(error) => return failed(error),
             }
         } else {
             vec![]
         };
-        let reads = match outputs::reads(requested, settings, &facts, &making.made) {
-            Ok(reads) => reads,
-            Err(error) => return failed(error),
-        };
-        let shown = match self.shown(&reads, &required).await {
-            Ok(shown) => shown,
-            Err(error) => return failed(error),
-        };
+        let unread: Vec<Required> = required
+            .iter()
+            .filter(|one| !shown.items.contains_key(&one.item))
+            .cloned()
+            .collect();
+        if !unread.is_empty() {
+            match self.shown(&Reads::default(), &unread).await {
+                Ok(more) => shown.items.extend(more.items),
+                Err(error) => return failed(error),
+            }
+        }
         for one in &required {
             if let Some(why) = shown.items.get(&one.item).and_then(|item| one.fits(item)) {
                 return Ok(One::Ended(End::Skipped { why }, vec![]));
@@ -1587,6 +1598,14 @@ impl Run<'_> {
                 Ok(Some(ItemRead::Issue(_)) | None) => unread.push(OutputError::Store {
                     error: format!("there is no pull request {number}"),
                 }),
+                Err(error) => unread.push(store_error(error)),
+            }
+        }
+        for id in &reads.threads {
+            match self.store().review_thread(id).await {
+                Ok(thread) => {
+                    shown.threads.insert(id.clone(), thread);
+                }
                 Err(error) => unread.push(store_error(error)),
             }
         }
