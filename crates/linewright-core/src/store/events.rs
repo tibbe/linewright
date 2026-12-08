@@ -2148,6 +2148,81 @@ mod tests {
         assert_eq!(events[1].item, Some(Item::Pull(Number(51))));
     }
 
+    #[test_log::test]
+    fn entering_and_leaving_the_merge_queue_between_two_reads_is_pull_request_dequeued_alone() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let enqueued = happened(
+            pull(),
+            Happened::Enqueued {
+                by: Some(login("alice")),
+                at: at(10, 1),
+            },
+        );
+        let left = happened(
+            enqueued,
+            Happened::Dequeued {
+                by: Some(login("alice")),
+                at: at(10, 2),
+            },
+        );
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(left)]));
+
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "pull_request_dequeued", "actor": "alice"})]
+        );
+    }
+
+    #[test_log::test]
+    fn entering_the_merge_queue_and_merging_between_two_reads_is_enqueued_and_merged() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let enqueued = happened(
+            pull(),
+            Happened::Enqueued {
+                by: Some(login("alice")),
+                at: at(10, 1),
+            },
+        );
+        let merged = merged(enqueued, "github-merge-queue[bot]", at(10, 2));
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(merged)]));
+
+        assert_eq!(
+            jsons(&events),
+            [
+                json!({"event": "pull_request_enqueued", "actor": "alice"}),
+                json!({"event": "pull_request_merged", "actor": "github-merge-queue[bot]"}),
+            ]
+        );
+    }
+
+    #[test_log::test]
+    fn closing_and_reopening_a_pull_request_between_two_reads_is_pull_request_reopened_alone() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let closed = happened(
+            pull(),
+            Happened::Closed {
+                by: Some(login("alice")),
+                at: at(10, 1),
+            },
+        );
+        let reopened = happened(
+            closed,
+            Happened::Reopened {
+                by: Some(login("bob")),
+                at: at(10, 2),
+            },
+        );
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(reopened)]));
+
+        assert_eq!(
+            jsons(&events),
+            [json!({"event": "pull_request_reopened", "actor": "bob"})]
+        );
+    }
+
     fn push(id: &str, branch: &str, by: &str, time: Timestamp) -> PushRead {
         PushRead {
             id: id.into(),
