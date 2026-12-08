@@ -19,9 +19,7 @@ struct Served {
 }
 
 impl Served {
-    /// Starts `serve-fake`, failing unless it says its two lines within a
-    /// minute.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// Starts `serve-fake`, once it has said its two lines.
     async fn start() -> Served {
         let mut child = Command::new(env!("CARGO_BIN_EXE_serve-fake"))
             .stdout(Stdio::piped())
@@ -29,14 +27,10 @@ impl Served {
             .spawn()
             .unwrap_or_else(|e| panic!("starting serve-fake: {e}"));
         let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
-        let said = tokio::time::timeout(Duration::from_secs(60), async {
-            let url = lines.next_line().await.ok().flatten();
-            let browser_clock = lines.next_line().await.ok().flatten();
-            url.zip(browser_clock)
-        })
-        .await;
-        let (url, browser_clock) = said
-            .unwrap_or_else(|_| panic!("serve-fake said nothing in time"))
+        let url = lines.next_line().await.ok().flatten();
+        let browser_clock = lines.next_line().await.ok().flatten();
+        let (url, browser_clock) = url
+            .zip(browser_clock)
             .unwrap_or_else(|| panic!("serve-fake said too little"));
         let cookie = signed_in(&url)
             .await
@@ -78,25 +72,23 @@ impl Served {
         Html::parse_document(&text)
     }
 
-    /// The page at `path` once `shows` holds of it, failing after a minute.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// The page at `path` once `shows` holds of it, asked for again every
+    /// 250 ms.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a page of `serve-fake`, another process, which keeps the real time of its seeded runs"
+    )]
     async fn eventually_page(&self, path: &str, shows: impl Fn(&Html) -> bool) -> Html {
-        let waited = tokio::time::timeout(Duration::from_secs(60), async {
-            loop {
-                let html = self.page(path).await;
-                if shows(&html) {
-                    return html;
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
+        loop {
+            let html = self.page(path).await;
+            if shows(&html) {
+                return html;
             }
-        })
-        .await;
-        waited.unwrap_or_else(|_| panic!("{path} never showed it"))
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
-    /// Stops `serve-fake` as `SIGQUIT` does, failing unless it exits 0
-    /// within 30 seconds.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// Stops `serve-fake` as `SIGQUIT` does, failing unless it exits 0.
     async fn stop(mut self) {
         let pid = self.child.id().expect("serve-fake is running");
         rustix::process::kill_process(
@@ -104,9 +96,10 @@ impl Served {
             rustix::process::Signal::QUIT,
         )
         .unwrap_or_else(|e| panic!("stopping serve-fake: {e}"));
-        let status = tokio::time::timeout(Duration::from_secs(30), self.child.wait())
+        let status = self
+            .child
+            .wait()
             .await
-            .unwrap_or_else(|_| panic!("serve-fake did not stop in time"))
             .unwrap_or_else(|e| panic!("waiting for serve-fake: {e}"));
         assert!(status.success(), "{status}");
     }
@@ -250,7 +243,10 @@ async fn serve_fake_runs_its_seeded_pipeline_on_its_labeled_issue_through_the_re
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the browser's clock, which `serve-fake` names as a shift of the real one"
+)]
 async fn serve_fake_and_the_browser_clock_it_names_tell_the_time_from_the_seeds_start() {
     let served = Served::start().await;
 

@@ -157,7 +157,7 @@ fn carry_out(
         }
         Step::WaitFor(gate) => crate::testing::wait_at_turnstile(&gate)
             .with_context(|| format!("waiting at the turnstile {}", gate.display()))?,
-        Step::Touch(path) => append(&path, b"")?,
+        Step::Ring(path) => append(&path, b"\n")?,
         Step::WriteProcessGroup(path) => {
             let group = rustix::process::getpgrp().as_raw_nonzero();
             std::fs::write(&path, format!("{group}\n"))?;

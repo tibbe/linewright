@@ -75,6 +75,11 @@ impl Bell {
         Bell { path, rings }
     }
 
+    /// Its path, for a fake program to ring.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// A shell command that rings it.
     pub fn shell_ring(&self) -> String {
         format!("echo > '{}'", self.path.display())

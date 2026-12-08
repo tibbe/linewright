@@ -70,8 +70,8 @@ pub enum Step {
     /// Waits at the [`Turnstile`](crate::testing::Turnstile) at the path
     /// until it lets it through.
     WaitFor(PathBuf),
-    /// Creates the file.
-    Touch(PathBuf),
+    /// Rings the [`Bell`](crate::testing::Bell) at the path.
+    Ring(PathBuf),
     /// Writes its process group's ID to the file.
     WriteProcessGroup(PathBuf),
     /// Starts a process in a session of its own that sleeps 300 s, and
