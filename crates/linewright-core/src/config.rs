@@ -1453,7 +1453,7 @@ impl Config {
             operator_env,
             scorer,
             secrets,
-            result_retries: number("result-retries", "1")?,
+            result_retries: number("result-retries", "2")?,
             require_label: get("require-label"),
             log_format,
             file: config_file,

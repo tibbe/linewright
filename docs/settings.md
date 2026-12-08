@@ -68,7 +68,7 @@ In a trial, a configuration's settings override every layer.
 | `setup.max-age` | `24h` | how old the environment grows before it is built again |
 | `setup.timeout` | `60m` | how long a build of the environment may run |
 | `maintenance` | none | the command that runs once in each new clone, by `bash`, before the agent starts |
-| `result-retries` | `1` | how many times Linewright sends an unusable result back to its session before the run fails |
+| `result-retries` | `2` | how many times Linewright sends an unusable result back to its session before the run fails |
 | `scorer` | none: the whole pipeline's | a mapping of the session settings of a scorer; only in the operator's file |
 | `require-label` | none | a label that an item needs before an event starts a run on it; Linewright adds it to each issue and pull request that a run creates |
 | `log-format` | `text` on a terminal, `json` otherwise | `text` or `json` |

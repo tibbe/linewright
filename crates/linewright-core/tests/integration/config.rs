@@ -534,7 +534,7 @@ fn defaults_follow_the_spec() {
         Sourced::new(Duration::from_hours(6), Layer::Linewright)
     );
     assert_eq!(session(&with_model).effort.value, Effort::Medium);
-    assert_eq!(config.result_retries, 1);
+    assert_eq!(config.result_retries, 2);
     assert_eq!(config.log_format, LogFormat::Json, "not a terminal");
     assert!(config.work_dir.ends_with("linewright"));
     assert_eq!(config.operator_env, OperatorEnv::default());
