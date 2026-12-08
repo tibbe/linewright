@@ -237,10 +237,7 @@ async fn the_capture_dialog_is_drawn_outside_every_region_the_stream_sends() {
     let html = pages.page(RUN_PAGE).await;
     let mut events = stream(&pages, events_path(&html).unwrap()).await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     let first = regions(&first);
     for (id, region) in &first {
@@ -263,10 +260,7 @@ async fn the_stream_of_a_run_page_without_the_capture_offers_no_add_task() {
     let pages = implemented(Recorded::Whole).await;
     let mut events = stream(&pages, &format!("/events{RUN_PAGE}")).await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     let first = regions(&first);
     let (_, buttons) = first.iter().find(|(id, _)| id == "buttons").unwrap();

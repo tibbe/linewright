@@ -148,10 +148,7 @@ async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_th
         .open_issue("maintainer", "Old idea", "Maybe.", &["ready-for-agent"]);
     pages.store.close_issue_as_completed(closed).unwrap();
     let mut events = stream(&pages, &format!("/events/items/{}", closed.0)).await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     let none = regions(&first)
         .into_iter()
         .find(|(id, _)| id == "runs")
@@ -159,10 +156,7 @@ async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_th
     assert_eq!(none.as_deref(), Some("No runs"));
 
     record_cancelled(&pages, 1, closed.0, "2026-10-01T11:00:00Z").await;
-    let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let changed = events.recv().await.unwrap();
 
     let runs = regions(&changed)
         .into_iter()
@@ -956,10 +950,7 @@ async fn the_item_pages_stream_sends_the_related_items_read_with_it() {
         .unwrap();
     let mut events = stream(&pages, "/events/items/1").await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     let item = regions(&first)
         .into_iter()
@@ -989,10 +980,7 @@ async fn a_related_table_of_more_than_25_rows_shows_them_25_at_a_time() {
     let first = pages.page("/items/1").await;
     let second = pages.page("/items/1?sub-issues-page=2").await;
     let mut events = stream(&pages, "/events/items/1?sub-issues-page=2").await;
-    let streamed = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let streamed = events.recv().await.unwrap();
 
     let items = |html: &Html| {
         related_shown(html)[0]

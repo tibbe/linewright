@@ -41,8 +41,10 @@ fn stage_session(dir: &std::path::Path, stage: &str) -> SessionSpec {
         effort: Effort::High,
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
-        waits: UsageLimitWaits::default()
-            .session(Arc::new(linewright_core::testing::FakeClock::new()), Duration::from_hours(1)),
+        waits: UsageLimitWaits::default().session(
+            Arc::new(linewright_core::testing::FakeClock::new()),
+            Duration::from_hours(1),
+        ),
         report: Reporter::new(|_| {}),
     }
 }

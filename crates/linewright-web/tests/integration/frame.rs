@@ -403,10 +403,7 @@ async fn a_refused_delivery_is_a_hold_linking_to_the_server_page() {
 async fn a_hold_comes_and_goes_through_the_stream() {
     let pages = Pages::with_deliveries(a_ticket()).await;
     let mut events = stream(&pages, "/events/runs").await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     let ids: Vec<String> = regions(&first).into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids[..1], ["holds"]);
 
@@ -417,10 +414,7 @@ async fn a_hold_comes_and_goes_through_the_stream() {
     .send(pages.deliveries())
     .await;
 
-    let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let changed = events.recv().await.unwrap();
     let changed = regions(&changed);
     assert_eq!(changed.len(), 1, "{changed:?}");
     assert_eq!(changed[0].0, "holds");
@@ -428,12 +422,9 @@ async fn a_hold_comes_and_goes_through_the_stream() {
 }
 
 /// The holds region of the next event `events` sends that holds it.
-async fn next_holds(events: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Html {
+async fn next_holds(events: &mut Events) -> Html {
     loop {
-        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
-            .await
-            .expect("an event in time")
-            .unwrap();
+        let event = events.recv().await.unwrap();
         if let Some((_, holds)) = regions(&event).into_iter().find(|(id, _)| id == "holds") {
             return holds;
         }
@@ -594,10 +585,7 @@ async fn the_server_pages_stream_sends_the_frame_and_the_facts_then_what_changed
     let pages = Pages::with_deliveries(a_ticket()).await;
     let mut events = stream(&pages, "/events/server").await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     let ids: Vec<String> = regions(&first).into_iter().map(|(id, _)| id).collect();
     assert_eq!(
         ids,
@@ -611,10 +599,7 @@ async fn the_server_pages_stream_sends_the_frame_and_the_facts_then_what_changed
     .send(pages.deliveries())
     .await;
 
-    let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let changed = events.recv().await.unwrap();
     let changed = regions(&changed);
     let server = changed
         .iter()

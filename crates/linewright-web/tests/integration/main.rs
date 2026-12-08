@@ -41,6 +41,7 @@ use tower::ServiceExt as _;
 /// its router driven in-process.
 struct Web {
     serving: Serving,
+    clock: std::sync::Arc<FakeClock>,
     /// A manager's browser.
     cookie: String,
     listener: Listener,
@@ -120,6 +121,7 @@ impl Web {
         let cookie = signed_in_as(&sources, Role::Manager, MANAGER).await;
         let router = linewright_web::router(sources, &ui(), stopping.clone());
         Web {
+            clock,
             serving,
             cookie,
             listener,
@@ -154,6 +156,10 @@ impl Web {
 impl Routed for Web {
     fn router(&self) -> &Router {
         &self.router
+    }
+
+    fn clock(&self) -> &std::sync::Arc<FakeClock> {
+        &self.clock
     }
 
     fn cookie(&self) -> &str {
@@ -396,6 +402,7 @@ impl Pages {
         };
         Asked {
             router: linewright_web::router(self.sources.clone(), &ui, self.stopping.clone()),
+            clock: self.clock.clone(),
             cookie: self.cookie.clone(),
         }
     }
@@ -425,6 +432,7 @@ impl Pages {
         };
         Asked {
             router: linewright_web::router(sources, &ui(), self.stopping.clone()),
+            clock: self.clock.clone(),
             cookie: self.cookie.clone(),
         }
     }
@@ -476,6 +484,10 @@ impl Routed for Pages {
         &self.router
     }
 
+    fn clock(&self) -> &std::sync::Arc<FakeClock> {
+        &self.clock
+    }
+
     fn cookie(&self) -> &str {
         &self.cookie
     }
@@ -495,6 +507,7 @@ impl Pages {
     async fn as_role(&self, role: Role, name: &str) -> AsRole<'_> {
         AsRole {
             router: &self.router,
+            clock: &self.clock,
             cookie: signed_in_as(&self.sources, role, name).await,
         }
     }
@@ -507,12 +520,17 @@ const MANAGER: &str = "Ada Lovelace";
 /// A router asked by a browser of its own.
 struct AsRole<'a> {
     router: &'a Router,
+    clock: &'a std::sync::Arc<FakeClock>,
     cookie: String,
 }
 
 impl Routed for AsRole<'_> {
     fn router(&self) -> &Router {
         self.router
+    }
+
+    fn clock(&self) -> &std::sync::Arc<FakeClock> {
+        self.clock
     }
 
     fn cookie(&self) -> &str {
@@ -523,12 +541,17 @@ impl Routed for AsRole<'_> {
 /// A router of its own, asked by a browser.
 struct Asked {
     router: Router,
+    clock: std::sync::Arc<FakeClock>,
     cookie: String,
 }
 
 impl Routed for Asked {
     fn router(&self) -> &Router {
         &self.router
+    }
+
+    fn clock(&self) -> &std::sync::Arc<FakeClock> {
+        &self.clock
     }
 
     fn cookie(&self) -> &str {
@@ -546,6 +569,9 @@ impl Drop for Pages {
 /// What answers the web UI's requests in-process.
 trait Routed {
     fn router(&self) -> &Router;
+
+    /// The clock the router's pages keep time by.
+    fn clock(&self) -> &std::sync::Arc<FakeClock>;
 
     /// The `Cookie` of the browser that asks: signed in.
     fn cookie(&self) -> &str;
@@ -1005,8 +1031,37 @@ fn assert_badges_hold_no_words(html: &Html, within: &str) {
     }
 }
 
+/// The events of a page's stream, read as its reader would, its clock
+/// moving on while the stream waits to look for what changed.
+struct Events {
+    received: tokio::sync::mpsc::UnboundedReceiver<String>,
+    clock: std::sync::Arc<FakeClock>,
+}
+
+impl Events {
+    /// The data of the next event the stream sends, or `None` once it has
+    /// ended. While it waits, each time a sleep on the clock begins that ends
+    /// a second or less on, as the stream's sleep until its next look does,
+    /// the clock moves on to its end; a longer sleep it leaves, so a stream
+    /// that sleeps longer than a second waits for ever.
+    async fn recv(&mut self) -> Option<String> {
+        loop {
+            tokio::select! {
+                biased;
+                event = self.received.recv() => return event,
+                ends = self.clock.next_wait() => {
+                    let left = ends.saturating_sub(self.clock.advanced());
+                    if !left.is_zero() && left <= Duration::from_secs(1) {
+                        self.clock.advance(chrono::TimeDelta::from_std(left).unwrap());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The data of each event the stream at `path` sends.
-async fn stream(web: &impl Routed, path: &str) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+async fn stream(web: &impl Routed, path: &str) -> Events {
     let response = web.response(path).await;
     assert_eq!(response.status(), 200);
     assert!(
@@ -1036,7 +1091,10 @@ async fn stream(web: &impl Routed, path: &str) -> tokio::sync::mpsc::UnboundedRe
             }
         }
     });
-    receiver
+    Events {
+        received: receiver,
+        clock: web.clock().clone(),
+    }
 }
 
 /// The regions an event replaces, by id.

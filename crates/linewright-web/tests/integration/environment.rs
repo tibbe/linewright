@@ -29,16 +29,12 @@ async fn the_server_page_follows_a_build_shows_those_that_ended_and_asks_for_att
         .await;
     let mut events = stream(&web, "/events/server").await;
     go.turn();
-    let ended = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let message = events.recv().await.unwrap();
-            if message.contains(r#"<hx-partial id="server""#) && message.contains("exit 1") {
-                return message;
-            }
+    let ended = loop {
+        let message = events.recv().await.unwrap();
+        if message.contains(r#"<hx-partial id="server""#) && message.contains("exit 1") {
+            break message;
         }
-    })
-    .await
-    .expect("the build's end streamed");
+    };
     let failed = web
         .eventually_page("/server", |html| {
             !select(html, "#server .build details").is_empty()

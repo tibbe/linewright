@@ -510,10 +510,26 @@ async fn no_such_screen_events(
 /// How often a stream looks for what changed.
 const SAMPLED_EVERY: Duration = Duration::from_secs(1);
 
-fn samples() -> tokio::time::Interval {
-    let mut samples = tokio::time::interval(SAMPLED_EVERY);
-    samples.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    samples
+/// When a stream looks for what changed: at once, then [`SAMPLED_EVERY`]
+/// after each look, on the clock of its watch.
+struct Samples {
+    clock: std::sync::Arc<dyn linewright_core::clock::Clock>,
+    due: linewright_core::clock::Instant,
+}
+
+impl Samples {
+    fn of(watch: &caller::Watch) -> Samples {
+        let clock = watch.clock().clone();
+        let due = clock.instant();
+        Samples { clock, due }
+    }
+
+    /// Returns once the next look is due. Cancelling it leaves that look
+    /// due.
+    async fn tick(&mut self) {
+        self.clock.sleep_until_instant(self.due).await;
+        self.due = self.clock.instant() + SAMPLED_EVERY;
+    }
 }
 
 /// The path of run `id`'s page, each character of `id` that a path
@@ -664,14 +680,14 @@ where
     Regions: Future<Output = Vec<(&'static str, String)>> + Send,
 {
     let events = futures_util::stream::unfold(
-        (Sent::default(), samples(), regions, watch, false),
+        (Sent::default(), Samples::of(&watch), regions, watch, false),
         |(mut sent, mut samples, regions, watch, signed_out)| async move {
             if signed_out {
                 return None;
             }
             loop {
                 tokio::select! {
-                    _ = samples.tick() => {}
+                    () = samples.tick() => {}
                     () = watch.stopping().cancelled() => return None,
                 }
                 match watch.signed().await {
