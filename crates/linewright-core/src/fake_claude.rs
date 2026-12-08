@@ -31,6 +31,10 @@ const LEFT_FOR: Duration = Duration::from_secs(300);
 /// session of its own.
 const POLL: Duration = Duration::from_millis(10);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
 pub fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os();
     let invoked = args.next().context("no argv[0]")?;
@@ -110,6 +114,10 @@ impl Invoked<'_> {
 /// status to exit with if the step ends the fake. Streamed events are
 /// stamped as [`Scenario::stamped_ahead_millis`], `stamped_ahead_millis`,
 /// says.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
 fn carry_out(
     step: Step,
     invoked: &Invoked,
@@ -210,6 +218,10 @@ fn carry_out(
 /// Waits for the usage limit as [`Step::WaitForUsageLimit`] says, counting
 /// down to the reset on the clock `stamped_ahead_millis` names, as
 /// [`Scenario::stamped_ahead_millis`] says.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
 fn wait_for_usage_limit(
     resets_at: Option<Timestamp>,
     lifts: &Path,
@@ -351,6 +363,10 @@ fn append(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 /// Starts the fake again in a session of its own, sharing its standard
 /// output and error, and waits until that has written its PID to `pid`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
 fn leave_in_own_session(pid: &Path) -> anyhow::Result<()> {
     let mut left = Command::new(std::env::current_exe()?)
         .arg(OWN_SESSION)
@@ -368,6 +384,10 @@ fn leave_in_own_session(pid: &Path) -> anyhow::Result<()> {
 
 /// Moves into a session of its own, writes its PID to `pid`, which appears
 /// whole, and sleeps.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
 fn in_own_session(pid: &Path) -> anyhow::Result<()> {
     rustix::process::setsid()?;
     let mut writing = pid.as_os_str().to_owned();

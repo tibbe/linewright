@@ -36,6 +36,7 @@ impl Answering {
     }
 
     /// As [`Answering::start`], on the socket claimed in `runtime_dir`.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn start_claimed(
         world: World,
         runtime_dir: tempfile::TempDir,
@@ -182,6 +183,7 @@ const STOPPING: Duration = Duration::from_secs(30);
 
 /// Waits up to `limit` for `future`, saying `what` did not happen when it
 /// does not finish, so a hang fails its test rather than the whole run.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn within<T>(
     limit: Duration,
     what: impl std::fmt::Display,
@@ -721,6 +723,7 @@ impl Watching {
         self.stdout.lock().unwrap().clone()
     }
 
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn shows(&self, text: &str) {
         let shown = || self.shown().contains(text);
         let waited = tokio::time::timeout(Duration::from_secs(10), async {
@@ -732,6 +735,7 @@ impl Watching {
         assert!(waited.is_ok(), "{text:?} not in\n{}", self.shown());
     }
 
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn exits(mut self) -> (Option<i32>, String, String) {
         let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
             .await
@@ -869,6 +873,7 @@ async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_pr
 /// Asks the `serve` in `runtime_dir` for `resource` as server-sent events,
 /// after the event `last_id` if one is given, and reads the first `wanted`
 /// events, or all of them when `None`, until the stream ends.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn events(
     runtime_dir: &Path,
     resource: &str,
@@ -1412,6 +1417,7 @@ async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn drain_returns_once_serve_has_exited_though_another_has_started_since() {
     let (agent, answering) = removal_held().await;
     let restarted = World::new().await;
@@ -1453,6 +1459,7 @@ async fn drain_returns_once_serve_has_exited_though_another_has_started_since() 
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn drain_waits_while_serve_still_holds_its_claim_with_its_socket_refusing() {
     use tokio::io::AsyncWriteExt;
     let answering = Answering::start(World::new().await).await;
@@ -1527,6 +1534,7 @@ async fn setting_up_with(command: &str) -> World {
 
 impl Answering {
     /// Waits for `GET /api/environment` to answer what `done` accepts.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn environment_until(&self, done: impl Fn(&serde_json::Value) -> bool) {
         let waited = tokio::time::timeout(ANSWERING, async {
             loop {

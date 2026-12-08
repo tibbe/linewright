@@ -158,6 +158,10 @@ const AFTER_FAILED_ACCEPT: Duration = Duration::from_millis(100);
 
 /// Serves each connection to `listener` on a task of its own, until it is
 /// aborted, which ends them all.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn serve(listener: UnixListener, forward: Arc<Forward>) {
     let mut connections = tokio::task::JoinSet::new();
     loop {

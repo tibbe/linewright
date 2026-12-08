@@ -21,6 +21,7 @@ struct Served {
 impl Served {
     /// Starts `serve-fake`, failing unless it says its two lines within a
     /// minute.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn start() -> Served {
         let mut child = Command::new(env!("CARGO_BIN_EXE_serve-fake"))
             .stdout(Stdio::piped())
@@ -78,6 +79,7 @@ impl Served {
     }
 
     /// The page at `path` once `shows` holds of it, failing after a minute.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn eventually_page(&self, path: &str, shows: impl Fn(&Html) -> bool) -> Html {
         let waited = tokio::time::timeout(Duration::from_secs(60), async {
             loop {
@@ -94,6 +96,7 @@ impl Served {
 
     /// Stops `serve-fake` as `SIGQUIT` does, failing unless it exits 0
     /// within 30 seconds.
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn stop(mut self) {
         let pid = self.child.id().expect("serve-fake is running");
         rustix::process::kill_process(
@@ -247,6 +250,7 @@ async fn serve_fake_runs_its_seeded_pipeline_on_its_labeled_issue_through_the_re
 }
 
 #[test_log::test(tokio::test)]
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn serve_fake_and_the_browser_clock_it_names_tell_the_time_from_the_seeds_start() {
     let served = Served::start().await;
 

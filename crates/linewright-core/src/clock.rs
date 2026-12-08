@@ -20,6 +20,10 @@ pub struct SystemClock;
 
 #[async_trait]
 impl Clock for SystemClock {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's clocks, which `Clock` stands for"
+    )]
     fn now(&self) -> Timestamp {
         chrono::Utc::now()
     }
@@ -28,10 +32,18 @@ impl Clock for SystemClock {
         sleep_until(self, at).await;
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's clocks, which `Clock` stands for"
+    )]
     fn instant(&self) -> Instant {
         Instant::now()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's clocks, which `Clock` stands for"
+    )]
     async fn sleep_until_instant(&self, at: Instant) {
         tokio::time::sleep_until(at).await;
     }
@@ -45,6 +57,10 @@ pub struct RunningFrom {
 }
 
 impl RunningFrom {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's clocks, which `Clock` stands for"
+    )]
     pub fn new(from: Timestamp) -> RunningFrom {
         RunningFrom {
             from,
@@ -65,10 +81,18 @@ impl Clock for RunningFrom {
         sleep_until(self, at).await;
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's clocks, which `Clock` stands for"
+    )]
     fn instant(&self) -> Instant {
         Instant::now()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's clocks, which `Clock` stands for"
+    )]
     async fn sleep_until_instant(&self, at: Instant) {
         tokio::time::sleep_until(at).await;
     }
@@ -76,6 +100,10 @@ impl Clock for RunningFrom {
 
 /// Returns once `clock` is at or past `at`, for a clock that keeps the
 /// system's pace.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the system's clocks, which `Clock` stands for"
+)]
 async fn sleep_until(clock: &dyn Clock, at: Timestamp) {
     loop {
         let Ok(left) = (at - clock.now()).to_std() else {

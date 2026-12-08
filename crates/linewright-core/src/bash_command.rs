@@ -66,6 +66,10 @@ pub struct Ran {
 /// the group at once, as the deadline passing does. Its output is appended
 /// to the request's log as it arrives, all of it before this returns. `Err`
 /// is a failure to start the command or to keep its log.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 pub async fn run(
     bash: &Path,
     request: Request<'_>,
@@ -288,6 +292,10 @@ impl Group {
 
     /// Sends the group SIGTERM, then SIGKILL to what is left of it after
     /// `grace`; SIGKILL at once without a grace.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     fn end(mut self, grace: Duration) {
         let signal = if grace.is_zero() {
             Signal::KILL
@@ -328,6 +336,10 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn a_secret_in_the_output_is_redacted_where_it_is_kept() {
         let secret = "sk-output-0123456789";
         let secrets = Secrets::of(

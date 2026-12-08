@@ -262,6 +262,10 @@ async fn ask<T: serde::de::DeserializeOwned>(
 /// How often `drain` asks what is in flight while it waits.
 const DRAIN_ASKS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn drain(config: &Config, no_wait: bool, timeout: Option<Timeout>, json: bool) -> u8 {
     let say = |lines: &[Said]| {
         for said in lines {
@@ -433,6 +437,10 @@ async fn setup_command_before_any_poll(lw: Lw<'_>, config: &Config) -> Result<bo
 
 /// Prints build `build`'s output past the first `from` bytes as it comes,
 /// then its end: through `serve`, or else from what is kept.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn follow_build(config: &Config, build: BuildId, from: u64, json: bool) -> u8 {
     let work_dir = match config.repo_work_dir() {
         Ok(work_dir) => work_dir,
@@ -660,6 +668,10 @@ async fn show_logs(config: &Config, which: &Which, printing: Printing, follow: b
     print_answer(answer.map(|answer| printing.transcript(answer.value())))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn follow_logs(
     config: &Config,
     query: FollowQuery,

@@ -14,6 +14,10 @@ pub struct Cadence {
 
 impl Cadence {
     /// A cadence whose first poll is due at once.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     pub fn new(interval: Duration) -> Cadence {
         Cadence {
             interval,
@@ -23,12 +27,20 @@ impl Cadence {
 
     /// Starts a poll at `now`, and returns the time the next poll is due at:
     /// one interval later.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     pub fn start(&mut self, now: Timestamp) -> Timestamp {
         self.due = Instant::now() + self.interval;
         now + self.interval
     }
 
     /// Returns once the next poll is due, at once when it is overdue.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     pub async fn due(&self) {
         tokio::time::sleep_until(self.due).await;
     }
@@ -48,6 +60,10 @@ mod tests {
 
     /// When each poll started, as offsets from the first, for polls that take
     /// `durations` and a select woken every `wake_every` between them.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn starts(durations: &[Duration], wake_every: Duration) -> Vec<Duration> {
         let mut cadence = Cadence::new(Duration::from_millis(100));
         let mut wakes = tokio::time::interval(wake_every);

@@ -37,6 +37,10 @@ async fn linewright(sandbox: &Sandbox) -> Result<Login> {
 
 /// A cursor before what the contract does next, as far back as the store's
 /// clock may be from the runner's.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GitHub's own lag, which only the real time waits out"
+)]
 fn cursor_now() -> Cursor {
     Cursor(chrono::Utc::now() - chrono::TimeDelta::minutes(1))
 }

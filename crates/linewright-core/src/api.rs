@@ -89,6 +89,10 @@ const TRIES_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(
 
 /// Claims `repo` on this host for this process, until it ends however it
 /// ends: a claim left by a `serve` that has ended never blocks the next.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 pub fn claim(dir: &Path, repo: &str) -> Result<Claimed, ClaimError> {
     private_dir(dir)?;
     let path = socket_path(dir, repo);
@@ -1262,6 +1266,10 @@ pub async fn get_answer_once(
 
 /// The answer to a GET of `resource`, asked again on a hang-up, up to
 /// `HANG_UP_TRIES` tries in all.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 pub async fn get_answer(dir: &Path, repo: &str, resource: &str) -> Result<Bytes, RequestError> {
     let mut hang_ups = HangUps::default();
     loop {

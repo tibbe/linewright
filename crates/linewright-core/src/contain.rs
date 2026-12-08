@@ -184,6 +184,10 @@ enum Reaping {
 
 /// Sends every process under `me` SIGTERM, and SIGKILL to those left after
 /// [`GRACE`], again and again, so that one started meanwhile ends too.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 fn end_all(me: Pid, reaping: Reaping) {
     signal_all(&descendants(&running(), me), Signal::TERM);
     let deadline = Instant::now() + GRACE;

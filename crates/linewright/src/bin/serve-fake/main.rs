@@ -162,6 +162,10 @@ async fn serve() -> Result<()> {
 }
 
 /// How far `clock` runs ahead of the system's, in milliseconds.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a fake program, which keeps the real time of what it stands for"
+)]
 fn ahead_millis(clock: &dyn Clock) -> i64 {
     (clock.now() - chrono::Utc::now()).num_milliseconds()
 }

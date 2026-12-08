@@ -55,6 +55,10 @@ impl Front {
     /// Forwards each connection's bytes, decrypted, to `to` and back, as
     /// they come: an event stream's events pass as it sends them. It never
     /// returns.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fake program, which keeps the real time of what it stands for"
+    )]
     pub async fn forward(self, to: SocketAddr) {
         loop {
             match self.listener.accept().await {

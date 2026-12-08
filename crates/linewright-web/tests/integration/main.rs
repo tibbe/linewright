@@ -138,6 +138,7 @@ impl Web {
         self.listener.stop().await;
     }
 
+    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn eventually_page(&self, path: &str, shown: impl Fn(&Html) -> bool) -> Html {
         let waited = tokio::time::timeout(Duration::from_secs(10), async {
             loop {

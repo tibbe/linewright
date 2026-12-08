@@ -94,6 +94,7 @@ pub async fn launch(
 
 /// Waits up to a minute for the benchmark run `id` to come to rest as `done`
 /// says, and gives it.
+#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 pub async fn rests(
     benchmark_runs: &BenchmarkRuns,
     id: BenchmarkRunId,

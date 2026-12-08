@@ -399,6 +399,10 @@ impl StepContext {
     /// stop left in its place removed first, and gives how it ended: a trial
     /// whose build failed has no score, and a run that did not run or end
     /// otherwise failed.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn trial(&self, at: &StepAt, under: &Under) -> TrialChange {
         let started = Instant::now();
         let dir = self.output_dir(at);

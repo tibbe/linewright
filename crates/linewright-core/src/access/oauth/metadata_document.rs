@@ -249,6 +249,10 @@ fn proxy_of(intercept: &Intercept) -> anyhow::Result<reqwest::Proxy> {
 
 /// The address `host` resolves to, on `port`, when every address it
 /// resolves to is public.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keeps tokio's time, which no test steers"
+)]
 async fn public_address(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let addresses: Vec<SocketAddr> = match bare.parse::<IpAddr>() {

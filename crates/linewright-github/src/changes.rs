@@ -2089,6 +2089,10 @@ mod tests {
     /// `delay` is the margin against a false link in the chain: a request
     /// sent alongside others counts one deeper if it reaches the fake over
     /// one `delay` after them.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keeps tokio's time, which no test steers"
+    )]
     async fn slow_github(delay: std::time::Duration, changed: u64) -> (GitHub, Arc<Chained>) {
         let chained = Arc::<Chained>::default();
         let answering = chained.clone();
