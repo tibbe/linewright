@@ -129,33 +129,33 @@ impl Checked {
     }
 
     /// The schema of a stage that names it and whose agent `can` ask for
-    /// outputs, with the key `outputs` that `can` allows added to each
-    /// shape, the parts of the store's outputs schema that those reach
-    /// under its `definitions`, and `type: object` at its root.
+    /// outputs, with the key `outputs` that `can` allows, `false` where it
+    /// allows none, added to each shape, the parts of the store's outputs
+    /// schema that those reach under its `definitions`, and `type: object`
+    /// at its root.
     pub(super) fn contract(&self, can: &Can) -> Value {
         let mut merged = self.value.clone();
-        if let Some(outputs) = outputs::schema(can) {
-            for shape in &self.shapes {
-                let at = match shape.index {
-                    None => &mut merged,
-                    Some(index) => &mut merged["oneOf"][index],
-                };
-                let at = at.as_object_mut().expect("a shape is an object");
-                // Draft-07 ignores the keys beside a `$ref`:
-                // https://datatracker.ietf.org/doc/html/draft-handrews-json-schema-01#section-8.3
-                if let Some(reference) = at.remove("$ref") {
-                    at.entry("allOf")
-                        .or_insert_with(|| json!([]))
-                        .as_array_mut()
-                        .expect("`allOf` is a list in a JSON Schema")
-                        .push(json!({ "$ref": reference }));
-                }
-                at.entry("properties")
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut()
-                    .expect("`properties` is a mapping in a JSON Schema")
-                    .insert("outputs".to_string(), outputs.clone());
+        let outputs = outputs::schema(can);
+        for shape in &self.shapes {
+            let at = match shape.index {
+                None => &mut merged,
+                Some(index) => &mut merged["oneOf"][index],
+            };
+            let at = at.as_object_mut().expect("a shape is an object");
+            // Draft-07 ignores the keys beside a `$ref`:
+            // https://datatracker.ietf.org/doc/html/draft-handrews-json-schema-01#section-8.3
+            if let Some(reference) = at.remove("$ref") {
+                at.entry("allOf")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .expect("`allOf` is a list in a JSON Schema")
+                    .push(json!({ "$ref": reference }));
             }
+            at.entry("properties")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .expect("`properties` is a mapping in a JSON Schema")
+                .insert("outputs".to_string(), outputs.clone());
         }
         composed(merged)
     }

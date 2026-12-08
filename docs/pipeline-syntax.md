@@ -194,7 +194,8 @@ stage's outcomes.
 A mapping of the name of each output that the stage's agent may ask for to
 that output's settings ([Outputs](#outputs),
 [Output settings](#output-settings)). `{}` takes the default of each setting.
-Without `can`, the agent may ask for no output.
+Without `can`, the agent may ask for no output: a result with the key
+`outputs`, even `[]`, does not match the stage's schema.
 
 ```yaml
 can:
@@ -316,8 +317,9 @@ of object under `oneOf`.
   No value is in two shapes.
 - **`outputs`.** Linewright adds the key `outputs` to each shape, from the
   stage's `can`: a list of objects, each with an output's name as its `type`,
-  and that output's fields ([Outputs](#outputs)). A schema that has the key
-  `outputs` itself is a problem. A result without `outputs` asks for no write.
+  and that output's fields ([Outputs](#outputs)). Without `can`, each shape
+  refuses the key. A schema that has the key `outputs` itself is a problem. A
+  result without `outputs` asks for no write.
 - **`$ref`.** A schema is one file: each `$ref` points to a part of that file,
   such as `#/definitions/summary`. A `$ref` that does not start with `#`, or
   that points to no part of the file, is a problem.
