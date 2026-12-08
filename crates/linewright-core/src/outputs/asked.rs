@@ -13,7 +13,7 @@ use super::settings::{Can, Target};
 use crate::domain::{Login, MergeMethod, Number};
 use crate::store::json::IssueState;
 use crate::store::operations::{Reason, RepoFacts, RunFacts};
-use crate::store::{Categories, HideReason, ReviewEvent, Side};
+use crate::store::{Categories, HideReason, MilestoneChange, ReviewEvent, Side};
 
 /// A name that an output of a result gives itself, unique in the result.
 pub type OutputId = String;
@@ -28,13 +28,12 @@ impl TemporaryId {
         &self.0
     }
 
-    /// The id that `text` names: `lw_ID`, with or without a leading `#`,
-    /// where ID is 3 to 8 letters or digits.
+    /// The id that `text` is: `lw_ID`, where ID is 3 to 8 letters or
+    /// digits.
     pub fn named(text: &str) -> Option<TemporaryId> {
-        let id = text.strip_prefix('#').unwrap_or(text);
-        let rest = id.strip_prefix("lw_")?;
+        let rest = text.strip_prefix("lw_")?;
         ((3..=8).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_alphanumeric()))
-            .then(|| TemporaryId(id.to_string()))
+            .then(|| TemporaryId(text.to_string()))
     }
 }
 
@@ -76,33 +75,47 @@ impl<'de> Deserialize<'de> for ItemRef {
 
 fn item_ref(value: &Value) -> Option<ItemRef> {
     match value {
-        Value::Number(number) => number
-            .as_u64()
-            .filter(|n| *n > 0)
-            .map(|n| ItemRef::Number(Number(n))),
-        Value::String(text) => {
-            let digits = text.strip_prefix('#').unwrap_or(text);
-            match digits.parse::<u64>() {
-                Ok(n) if n > 0 => Some(ItemRef::Number(Number(n))),
-                _ => TemporaryId::named(text).map(ItemRef::Temporary),
-            }
+        Value::String(text) => TemporaryId::named(text).map(ItemRef::Temporary),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+            whole_number(value).map(|n| ItemRef::Number(Number(n)))
         }
-        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
-/// An item's number, given as a number or as its text.
+/// The whole number, 1 or more, that `value` is, as an
+/// [`integer` of JSON Schema](https://json-schema.org/draft-07/json-schema-validation#rfc.section.6.1.1)
+/// is: a number with no fraction, however JSON writes it, which prints as
+/// its digits alone. Text is never a number.
+fn whole_number(value: &Value) -> Option<u64> {
+    let Value::Number(number) = value else {
+        return None;
+    };
+    let whole = number.as_u64().or_else(|| {
+        number
+            .as_f64()
+            .filter(|n| n.fract() == 0.0)
+            .and_then(|n| format!("{n:.0}").parse::<u64>().ok())
+    });
+    whole.filter(|n| *n > 0)
+}
+
+/// The whole number that `deserializer` gives, or else an error that it is
+/// not one, saying of `what`.
+fn read_whole_number<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    what: &str,
+) -> Result<u64, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    whole_number(&value).ok_or_else(|| serde::de::Error::custom(format!("{value} is not {what}")))
+}
+
+/// An item's number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ItemNumber(pub Number);
 
 impl<'de> Deserialize<'de> for ItemNumber {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ItemNumber, D::Error> {
-        match ItemRef::deserialize(deserializer)? {
-            ItemRef::Number(number) => Ok(ItemNumber(number)),
-            ItemRef::Temporary(id) => Err(serde::de::Error::custom(format!(
-                "`{id}` is not an item's number"
-            ))),
-        }
+        read_whole_number(deserializer, "an item's whole number").map(|n| ItemNumber(Number(n)))
     }
 }
 
@@ -276,7 +289,10 @@ impl Output {
             Output::AddLabels(labels) | Output::RemoveLabels(labels) => {
                 (labels.item_number.iter().collect(), vec![])
             }
-            Output::AddComment(comment) => (vec![], vec![comment.body.as_str()]),
+            Output::AddComment(comment) => (
+                comment.item_number.iter().collect(),
+                vec![comment.body.as_str()],
+            ),
             Output::CreatePullRequest(pull) => (vec![], vec![pull.body.as_str()]),
             Output::MarkPullRequestAsReadyForReview(ready) => (vec![], vec![ready.reason.as_str()]),
         };
@@ -409,8 +425,26 @@ pub struct UpdateIssue {
     pub labels: Option<Vec<String>>,
     #[serde(default)]
     pub assignees: Option<Vec<String>>,
-    #[serde(default)]
-    pub milestone: Option<MilestoneRef>,
+    /// `None` where it gives none, [`MilestoneChange::Remove`] where it
+    /// gives `null`.
+    #[serde(default, deserialize_with = "milestone_change")]
+    pub milestone: Option<MilestoneChange>,
+}
+
+/// What an `update_issue`'s `milestone` does: a number puts the issue in
+/// that milestone, and `null` takes it out of its milestone.
+fn milestone_change<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<MilestoneChange>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(Some(MilestoneChange::Remove));
+    }
+    whole_number(&value)
+        .map(|n| Some(MilestoneChange::Set(Number(n))))
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!("{value} is neither a milestone's number nor null"))
+        })
 }
 
 /// Why an issue is closed, as an output gives it.
@@ -452,27 +486,6 @@ pub struct HideComment {
 pub enum MilestoneRef {
     Number(Number),
     Title(String),
-}
-
-impl<'de> Deserialize<'de> for MilestoneRef {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<MilestoneRef, D::Error> {
-        match Value::deserialize(deserializer)? {
-            Value::Number(number) => number
-                .as_u64()
-                .filter(|n| *n > 0)
-                .map(|n| MilestoneRef::Number(Number(n)))
-                .ok_or_else(|| {
-                    serde::de::Error::custom(format!("{number} is not a milestone's whole number"))
-                }),
-            Value::String(text) => Ok(match text.parse::<u64>() {
-                Ok(n) if n > 0 => MilestoneRef::Number(Number(n)),
-                _ => MilestoneRef::Title(text),
-            }),
-            other @ (Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_)) => Err(
-                serde::de::Error::custom(format!("{other} is not a milestone's number or title")),
-            ),
-        }
-    }
 }
 
 /// An `assign_milestone`, which names its milestone by number, or else
@@ -594,28 +607,12 @@ fn empty_is_none<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<St
     Ok((!text.is_empty()).then_some(text))
 }
 
-/// An issue status, by its ID or by its name.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
-pub enum StatusRef {
-    Id(u64),
-    Name(String),
-}
-
-impl fmt::Display for StatusRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            StatusRef::Id(id) => write!(f, "{id}"),
-            StatusRef::Name(name) => f.write_str(name),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct SetIssueStatus {
     #[serde(default)]
     pub issue_number: Option<ItemRef>,
-    pub status: StatusRef,
+    /// The status, by its name.
+    pub status: String,
     #[serde(default)]
     pub duplicate_of: Option<ItemNumber>,
 }
@@ -674,7 +671,7 @@ pub struct LinkSubIssue {
 pub struct AddComment {
     pub body: String,
     #[serde(default)]
-    pub item_number: Option<ItemNumber>,
+    pub item_number: Option<ItemRef>,
     #[serde(default)]
     pub comment_id: Option<CommentRef>,
 }
@@ -687,16 +684,13 @@ impl<'de> Deserialize<'de> for CommentRef {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<CommentRef, D::Error> {
         match Value::deserialize(deserializer)? {
             Value::String(text) => Ok(CommentRef(text)),
-            Value::Number(number) if number.as_u64().is_some() => {
-                Ok(CommentRef(number.to_string()))
-            }
             other @ (Value::Null
             | Value::Bool(_)
             | Value::Number(_)
             | Value::Array(_)
-            | Value::Object(_)) => Err(serde::de::Error::custom(format!(
-                "{other} is not a comment's ID"
-            ))),
+            | Value::Object(_)) => whole_number(&other)
+                .map(|n| CommentRef(n.to_string()))
+                .ok_or_else(|| serde::de::Error::custom(format!("{other} is not a comment's ID"))),
         }
     }
 }
@@ -778,23 +772,16 @@ fn logins<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Login>, D::E
         .to_vec())
 }
 
-/// A line of a file, given as a whole number or as its text.
+/// A line of a file, 1 or more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineNumber(pub u32);
 
 impl<'de> Deserialize<'de> for LineNumber {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<LineNumber, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        let line = match &value {
-            Value::Number(number) => number.as_u64().and_then(|n| u32::try_from(n).ok()),
-            Value::String(text) => text.trim().parse::<u32>().ok(),
-            Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
-        };
-        line.filter(|line| *line > 0)
+        let line = read_whole_number(deserializer, "a line's whole number")?;
+        u32::try_from(line)
             .map(LineNumber)
-            .ok_or_else(|| {
-                serde::de::Error::custom(format!("{value} is not a line's whole number"))
-            })
+            .map_err(|_| serde::de::Error::custom(format!("{line} is past a file's last line")))
     }
 }
 

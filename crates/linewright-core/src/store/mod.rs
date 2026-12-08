@@ -480,8 +480,48 @@ pub struct IssueChange {
     pub labels: Option<Vec<String>>,
     /// Its assignees, in place of those it has.
     pub assignees: Option<Vec<Login>>,
-    /// The number of the milestone to put it in.
-    pub milestone: Option<Number>,
+    /// What to do with its milestone.
+    pub milestone: Option<MilestoneChange>,
+}
+
+/// What a write does with an issue's milestone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MilestoneChange {
+    /// Puts the issue in the milestone of this number.
+    Set(Number),
+    /// Takes the issue out of its milestone.
+    Remove,
+}
+
+/// The text that a journalled [`MilestoneChange::Remove`] is. A
+/// [`MilestoneChange::Set`] is the milestone's number.
+const REMOVE_MILESTONE: &str = "remove";
+
+impl Serialize for MilestoneChange {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            MilestoneChange::Set(number) => number.serialize(serializer),
+            MilestoneChange::Remove => serializer.serialize_str(REMOVE_MILESTONE),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MilestoneChange {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Set(Number),
+            Text(String),
+        }
+        match Written::deserialize(deserializer)? {
+            Written::Set(number) => Ok(MilestoneChange::Set(number)),
+            Written::Text(text) if text == REMOVE_MILESTONE => Ok(MilestoneChange::Remove),
+            Written::Text(text) => Err(serde::de::Error::custom(format!(
+                "`{text}` is neither a milestone's number nor `{REMOVE_MILESTONE}`"
+            ))),
+        }
+    }
 }
 
 /// A milestone of the repository.

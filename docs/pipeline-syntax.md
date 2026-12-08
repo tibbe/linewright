@@ -484,6 +484,8 @@ Each output also takes these fields:
   new issue's number. An output, `create_issue` included, can name only the
   `temporary_id` of a `create_issue` that is earlier in the list: a result that
   names a later one goes back to the session.
+- **A whole number.** A JSON number with no fraction, such as `12` or `12.0`,
+  1 or more. A number as text, such as `"12"`, is not one.
 - **The item's number.** Linewright takes a number that the agent gives, such as
   `issue_number`, only where the output's `target` is `"*"`
   ([Output settings](#output-settings)).
@@ -496,7 +498,7 @@ Each output also takes these fields:
 | `body` | yes | string | The text, in Markdown. |
 | `labels` | no | string or a list of strings | Label names. |
 | `fields` | no | a list of objects | Issue fields to set on the new issue, each with a `name` and a `value`. |
-| `blocked_by` | no | number or string or a list of numbers or strings | The issues that block the new issue: one reference or a list, each a number or a `temporary_id`. |
+| `blocked_by` | no | whole number or `temporary_id` or a list of them | The issues that block the new issue: one reference or a list, each a number or a `temporary_id`. |
 | `temporary_id` | no | string | A name of the session's choosing for the issue that this output files. |
 
 Linewright marks the new issue as blocked by each issue of `blocked_by`. Where
@@ -515,11 +517,11 @@ Writes to an issue.
 | `status` | no | `open` or `closed` | The new state. |
 | `title` | no | string | The title. |
 | `body` | no | string | The text, in Markdown. |
-| `issue_number` | no | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 | `operation` | no | `replace` or `append` or `prepend` or `replace-island` | Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote. |
 | `labels` | no | a list of strings | Label names. |
 | `assignees` | no | a list of strings | Logins. |
-| `milestone` | no | number or string | The milestone's number or title. Left out, the milestone is unchanged. |
+| `milestone` | no | whole number or null | The milestone's number, or null to remove the issue's milestone. Left out, the milestone is unchanged. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`, `title`, `body`, `status`,
@@ -532,7 +534,7 @@ Writes to an issue.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `body` | yes | string | The text, in Markdown. |
-| `issue_number` | no | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 | `duplicate_of` | no | number or string | The issue that this one duplicates. |
 | `state_reason` | no | `completed` or `not_planned` or `duplicate` | Why the issue is closed. |
 
@@ -546,8 +548,8 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `parent_issue_number` | yes | number or string | The parent: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
-| `sub_issue_number` | yes | number or string | The sub-issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `parent_issue_number` | yes | whole number or `temporary_id` | The parent: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `sub_issue_number` | yes | whole number or `temporary_id` | The sub-issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 
 With `target` `triggering`, the sub-issue is made a sub-issue of the run's item.
 
@@ -563,7 +565,7 @@ or a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `body` | yes | string | The text, in Markdown. |
-| `item_number` | no | number | The issue or pull request: its number. |
+| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 | `comment_id` | no | number or string | The comment's ID, as the session was given it. |
 
 With `comment_id`, Linewright puts `body` in place of that comment's text. It
@@ -597,7 +599,7 @@ pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `labels` | yes | a list of strings | Label names. |
-| `item_number` | no | number or string | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 
 A label that the repository does not have fails the output, unless
 `create-if-missing` is `true`: then Linewright creates the label first.
@@ -614,7 +616,7 @@ or a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `labels` | yes | a list of strings | Label names. |
-| `item_number` | no | number or string | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`, `allowed`, `blocked`. `max` is 5
@@ -626,8 +628,8 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | yes | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
-| `milestone_number` | no | number or string | The milestone's number. |
+| `issue_number` | yes | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `milestone_number` | no | whole number | The milestone's number. |
 | `milestone_title` | no | string | The milestone's title. |
 
 The agent gives `milestone_number` or `milestone_title`.
@@ -642,7 +644,7 @@ or a pull request.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | yes | number or string | The issue's or the pull request's number. |
+| `issue_number` | yes | whole number | The issue's or the pull request's number. |
 | `assignees` | no | a list of strings | Logins. |
 | `assignee` | no | string | One login. |
 
@@ -657,7 +659,7 @@ issue or a pull request.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 | `assignees` | no | a list of strings | Logins. |
 | `assignee` | no | string | One login. |
 
@@ -671,7 +673,7 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 | `issue_type` | yes | string | One of the repository's issue types, or empty for none. |
 
 An `issue_type` that the repository does not have goes back to the session, with
@@ -686,8 +688,8 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
-| `status` | yes | string or whole number | The new state. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `status` | yes | string | The new status, by its name. |
 | `duplicate_of` | no | whole number | The issue that this one duplicates. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
@@ -700,7 +702,7 @@ Writes to an issue.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | number or string | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
+| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files. |
 | `field_name` | no | string | The field's name. |
 | `field_node_id` | no | string | The field's ID. |
 | `value` | yes | string | The field's value. |
@@ -741,7 +743,7 @@ pull request.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 The push follows the rules of [`create_pull_request`](#create_pull_request).
 
@@ -759,7 +761,7 @@ Writes to a pull request.
 | `body` | no | string | The text, in Markdown. |
 | `operation` | no | `replace` or `append` or `prepend` or `replace-island` | Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote. |
 | `update_branch` | no | boolean | Whether to bring the branch up to date with its base. |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 Where `update_branch` or the `update-branch` setting is `true`, GitHub merges
 the base branch into the pull request's branch, and the run goes on from the
@@ -776,7 +778,7 @@ Writes to a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `reason` | yes | string | The reason. |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`. `max` is 1 unless set.
@@ -788,7 +790,7 @@ Writes to a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `body` | yes | string | The text, in Markdown. |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`, `allow-body`, `comment`. `max` is 10
@@ -800,7 +802,7 @@ Writes to a pull request.
 
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 | `merge_method` | no | `merge` or `squash` or `rebase` | How to merge. |
 
 Linewright skips the merge, and records why, unless the pull request is not a
@@ -825,7 +827,7 @@ pull request.
 | --- | --- | --- | --- |
 | `reviewers` | no | a list of strings | Logins. |
 | `team_reviewers` | no | a list of strings | Team slugs. |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`, `allowed-reviewers`,
@@ -838,10 +840,10 @@ Writes to a pull request.
 | Field | Required | Type | Description |
 | --- | --- | --- | --- |
 | `path` | yes | string | The file. |
-| `line` | yes | number or string | The line, or the last line of several. |
+| `line` | yes | whole number | The line, or the last line of several. |
 | `body` | yes | string | The text, in Markdown. |
-| `pull_request_number` | no | number or string | The pull request's number. |
-| `start_line` | no | number or string | The first line, for a comment on several lines. |
+| `pull_request_number` | no | whole number | The pull request's number. |
+| `start_line` | no | whole number | The first line, for a comment on several lines. |
 | `side` | no | `LEFT` or `RIGHT` | The side of the diff. |
 
 Linewright holds the comment for the stage's `submit_pull_request_review`. Where
@@ -859,7 +861,7 @@ Writes to a pull request.
 | --- | --- | --- | --- |
 | `body` | no | string | The text, in Markdown. |
 | `event` | no | `APPROVE` or `REQUEST_CHANGES` or `COMMENT` | What the review concludes. |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 Linewright posts the review with the comments that the stage's
 `create_pull_request_review_comment` outputs hold, wherever it is in the list.
@@ -878,7 +880,7 @@ Writes to a pull request.
 | --- | --- | --- | --- |
 | `comment_id` | yes | number or string | The comment's ID, as the session was given it. |
 | `body` | yes | string | The text, in Markdown. |
-| `pull_request_number` | no | number or string | The pull request's number. |
+| `pull_request_number` | no | whole number | The pull request's number. |
 
 Settings ([Output settings](#output-settings)): `max`, `target`,
 `required-labels`, `required-title-prefix`. `max` is 10 unless set.

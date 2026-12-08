@@ -21,8 +21,8 @@ use linewright_core::outputs::{FieldValue, IssueField};
 use linewright_core::store::changes::ItemRead;
 use linewright_core::store::json::IssueState;
 use linewright_core::store::{
-    AnyItem, HideReason, IssueChange, IssueDetails, IssueRead, IssueStatus, NewIssue,
-    StatusCategory,
+    AnyItem, HideReason, IssueChange, IssueDetails, IssueRead, IssueStatus, MilestoneChange,
+    NewIssue, StatusCategory,
 };
 
 use crate::check::{contracts, equal};
@@ -39,6 +39,7 @@ contracts![
     an_issue_field_that_the_repository_lacks_is_refused,
     a_repository_of_a_person_has_no_issue_fields,
     an_update_changes_what_it_gives_and_reads_back,
+    an_update_that_removes_the_milestone_reads_back_none,
     an_update_that_closes_and_reopens_reads_back_so,
     an_update_with_a_milestone_the_repository_lacks_is_refused,
     the_milestones_are_listed_with_their_titles,
@@ -983,7 +984,7 @@ async fn an_update_changes_what_it_gives_and_reads_back(sandbox: Sandbox) -> Res
                 state: None,
                 labels: Some(vec![kept.clone()]),
                 assignees: Some(vec![owner.clone()]),
-                milestone: Some(milestone),
+                milestone: Some(MilestoneChange::Set(milestone)),
             },
         )
         .await?;
@@ -997,6 +998,31 @@ async fn an_update_changes_what_it_gives_and_reads_back(sandbox: Sandbox) -> Res
             equal("the assignees", &issue.assignees, &vec![owner.clone()])?;
             let details = sandbox.store().issue_details(number).await?;
             equal("the milestone", &details.milestone, &Some(milestone))
+        })
+        .await
+}
+
+async fn an_update_that_removes_the_milestone_reads_back_none(sandbox: Sandbox) -> Result<()> {
+    let number = open(&sandbox, "an update removing the milestone").await?;
+    let (milestone, _) = sandbox.new_milestone("removed").await?;
+    let milestone_change = |change| IssueChange {
+        milestone: Some(change),
+        ..IssueChange::default()
+    };
+    sandbox
+        .store()
+        .update_issue(number, &milestone_change(MilestoneChange::Set(milestone)))
+        .await?;
+
+    sandbox
+        .store()
+        .update_issue(number, &milestone_change(MilestoneChange::Remove))
+        .await?;
+
+    sandbox
+        .eventually(async || {
+            let details = sandbox.store().issue_details(number).await?;
+            equal("the milestone", &details.milestone, &None)
         })
         .await
 }
@@ -1041,7 +1067,7 @@ async fn an_update_with_a_milestone_the_repository_lacks_is_refused(
         .update_issue(
             number,
             &IssueChange {
-                milestone: Some(Number(999_999)),
+                milestone: Some(MilestoneChange::Set(Number(999_999))),
                 ..IssueChange::default()
             },
         )

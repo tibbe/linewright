@@ -7,8 +7,8 @@ use std::fmt;
 use super::asked::{
     Accounts, AddReviewer, AssignToUser, BodyOperation, ClosePullRequest, CreateReviewComment,
     FieldRef, FieldValue, IssueField, ItemNumber, ItemRef, MarkReady, MergePullRequest,
-    MilestoneRef, Output, ReplyToReviewComment, Requested, StateReason, StatusRef, SubmitReview,
-    TemporaryId, UnassignFromUser, UpdatePullRequest, with_numbers,
+    MilestoneRef, Output, ReplyToReviewComment, Requested, StateReason, SubmitReview, TemporaryId,
+    UnassignFromUser, UpdatePullRequest, with_numbers,
 };
 use super::names::{Needs, OutputName, SettingName};
 use super::schema::glob_fits;
@@ -20,8 +20,8 @@ use crate::store::operations::{
     CloseAs, FileIssue, IssueUpdate, OpenPull, RepoFacts, RunFacts, Write,
 };
 use crate::store::{
-    HideReason, IssueFieldDefinition, IssueStatus, Milestone, NewReview, ReviewComment,
-    ReviewEvent, Side, StatusCategory,
+    HideReason, IssueFieldDefinition, IssueStatus, Milestone, MilestoneChange, NewReview,
+    ReviewComment, ReviewEvent, Side, StatusCategory,
 };
 
 /// What the outputs of a result made so far that later ones use.
@@ -413,7 +413,6 @@ pub fn reads(
             } else {
                 vec![]
             },
-            milestones: matches!(update.milestone, Some(MilestoneRef::Title(_))),
             ..Reads::default()
         },
         Output::AssignMilestone(assign) => Reads {
@@ -520,10 +519,6 @@ pub fn plan(
                 }
                 Some(_) | None => None,
             };
-            let milestone = match &update.milestone {
-                Some(milestone) => Some(milestone_of(milestone, shown)?),
-                None => None,
-            };
             let write = IssueUpdate {
                 issue,
                 title: update
@@ -543,7 +538,7 @@ pub fn plan(
                     }
                     people
                 }),
-                milestone,
+                milestone: update.milestone,
             };
             if write.changes_nothing() {
                 vec![]
@@ -605,7 +600,10 @@ pub fn plan(
         Output::AssignMilestone(assign) => {
             let issue = item()?;
             vec![Write::UpdateIssue(IssueUpdate {
-                milestone: Some(milestone_of(&assign.milestone, shown)?),
+                milestone: Some(MilestoneChange::Set(milestone_of(
+                    &assign.milestone,
+                    shown,
+                )?)),
                 ..IssueUpdate::of(issue)
             })]
         }
@@ -640,14 +638,6 @@ pub fn plan(
         Output::SetIssueStatus(set) => {
             let issue = item()?;
             let status = status_of(&set.status, shown)?;
-            if settings.has(SettingName::Allowed)
-                && !globs_fit(settings.texts(SettingName::Allowed), &status.name)
-            {
-                return Ok(Planned::Skip(format!(
-                    "`allowed` does not allow the status `{}`",
-                    status.name
-                )));
-            }
             let closes = status.category.closes();
             let open = shown_item(shown, issue)?.open;
             let duplicate_of = match status.category {
@@ -1113,16 +1103,13 @@ fn milestone_of(milestone: &MilestoneRef, shown: &Shown) -> Result<Number, Outpu
     }
 }
 
-/// The status that `status` names in `shown`, by its ID, or by its name
-/// whatever its case.
-fn status_of<'a>(status: &StatusRef, shown: &'a Shown) -> Result<&'a IssueStatus, OutputError> {
+/// The status that `status` names in `shown`, by its name whatever its
+/// case.
+fn status_of<'a>(status: &str, shown: &'a Shown) -> Result<&'a IssueStatus, OutputError> {
     shown
         .statuses
         .iter()
-        .find(|known| match status {
-            StatusRef::Id(id) => known.id == *id,
-            StatusRef::Name(name) => known.name.trim().eq_ignore_ascii_case(name.trim()),
-        })
+        .find(|known| known.name.trim().eq_ignore_ascii_case(status.trim()))
         .ok_or_else(|| OutputError::Refused {
             reason: format!("the repository has no issue status `{status}`"),
         })
@@ -1142,7 +1129,7 @@ pub(super) fn item_of(
     made: &Made,
 ) -> Result<Number, OutputError> {
     let given: Option<ItemRef> = match output {
-        Output::AddComment(comment) => comment.item_number.map(|ItemNumber(n)| ItemRef::Number(n)),
+        Output::AddComment(comment) => comment.item_number.clone(),
         Output::AddLabels(labels) | Output::RemoveLabels(labels) => labels.item_number.clone(),
         Output::UpdateIssue(super::asked::UpdateIssue { issue_number, .. })
         | Output::CloseIssue(super::asked::CloseIssue { issue_number, .. })

@@ -10,7 +10,8 @@ use crate::store::operations::{
     CloseAs, FileIssue, IssueUpdate, Label, Missing, OpenPull, Reason, RepoFacts, RunFacts, Write,
 };
 use crate::store::{
-    Categories, HideReason, IssueFieldDefinition, IssueStatus, Milestone, StatusCategory,
+    Categories, HideReason, IssueFieldDefinition, IssueStatus, Milestone, MilestoneChange,
+    StatusCategory,
 };
 
 /// The `can` of the mapping `text`, which has no problem.
@@ -133,10 +134,10 @@ fn a_temporary_id_that_no_create_issue_has_goes_back() {
 
 #[test_log::test]
 fn a_temporary_id_is_lw_and_3_to_8_letters_or_digits() {
-    for id in ["lw_abc", "lw_a1b2c3d4", "#lw_abc"] {
+    for id in ["lw_abc", "lw_a1b2c3d4"] {
         assert!(TemporaryId::named(id).is_some(), "{id}");
     }
-    for id in ["lw_ab", "lw_abcdefghi", "lw_a_bc", "abc"] {
+    for id in ["lw_ab", "lw_abcdefghi", "lw_a_bc", "abc", "#lw_abc"] {
         assert_eq!(TemporaryId::named(id), None, "{id}");
     }
 }
@@ -599,7 +600,7 @@ fn an_issue_update_changes_only_what_its_settings_allow() {
             state: None,
             labels: Some(vec![label("bug", Missing::Fail)]),
             assignees: Some(vec![Login::new("alice"), Login::new("linewright-bot")]),
-            milestone: Some(Number(3)),
+            milestone: Some(MilestoneChange::Set(Number(3))),
         })],
         "`title`, `body` and `status` are `false` by default"
     );
@@ -612,7 +613,7 @@ fn an_issue_update_changes_only_what_its_settings_allow() {
             state: Some(IssueState::Closed),
             labels: Some(vec![label("bug", Missing::Fail)]),
             assignees: Some(vec![Login::new("alice"), Login::new("linewright-bot")]),
-            milestone: Some(Number(3)),
+            milestone: Some(MilestoneChange::Set(Number(3))),
         })]
     );
 }
@@ -688,12 +689,12 @@ fn a_milestone_is_named_by_its_number_or_its_title() {
 
     assert_eq!(
         milestone(json!({ "milestone_number": 5 }), &Shown::default()),
-        Ok((Number(7), Some(Number(5)))),
+        Ok((Number(7), Some(MilestoneChange::Set(Number(5))))),
         "the triggering issue, not the number the agent gives"
     );
     assert_eq!(
         milestone(json!({ "milestone_title": "v1.0" }), &shown),
-        Ok((Number(7), Some(Number(2))))
+        Ok((Number(7), Some(MilestoneChange::Set(Number(2)))))
     );
     assert_eq!(
         milestone(json!({ "milestone_title": "v2.0" }), &shown),
@@ -987,7 +988,7 @@ fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
         set(0)
     );
     assert_eq!(
-        status("set_issue_status: {}\n", json!(2), true),
+        status("set_issue_status: {}\n", json!("Done"), true),
         Ok(Planned::Skip(
             "the status `Done` would close #7, and `allow-close` is false".into()
         ))
@@ -1013,17 +1014,6 @@ fn a_status_that_would_close_or_reopen_the_issue_needs_its_setting() {
             false
         ),
         set(0)
-    );
-    assert_eq!(
-        status(
-            "set_issue_status: { allowed: [\"In *\"] }\n",
-            json!(2),
-            false
-        ),
-        Ok(Planned::Skip(
-            "`allowed` does not allow the status `Done`".into()
-        )),
-        "a status given by its ID is held to `allowed` too"
     );
     assert_eq!(
         status("set_issue_status: {}\n", json!("Blocked"), true),
@@ -1161,3 +1151,194 @@ fn an_output_on_an_issue_that_the_run_lacks_is_refused_and_one_that_does_not_fit
 }
 
 mod pulls;
+
+#[test_log::test]
+fn a_number_field_reads_a_whole_number_however_json_writes_it() {
+    let labels = |number: Value| {
+        planned(
+            "add_labels: { target: \"*\" }\n",
+            &json!([{ "type": "add_labels", "labels": ["a"], "item_number": number }]),
+            &run_on_issue(),
+            &Made::default(),
+        )
+        .map(|writes| added(&writes[0]).0)
+    };
+    let update = planned(
+        "update_issue: { target: \"*\", title: true }\n",
+        &json!([{ "type": "update_issue", "issue_number": 12.0, "title": "T" }]),
+        &run_on_issue(),
+        &Made::default(),
+    );
+
+    assert_eq!(labels(json!(12.0)), Ok(Number(12)));
+    assert_eq!(labels(serde_json::from_str("1e1").unwrap()), Ok(Number(10)));
+    assert_eq!(
+        update,
+        Ok(vec![Write::UpdateIssue(IssueUpdate {
+            title: Some("T".into()),
+            ..IssueUpdate::of(Number(12))
+        })])
+    );
+    let line = planned_where(
+        "create_pull_request_review_comment: {}\n",
+        &json!([{ "type": "create_pull_request_review_comment", "path": "a.rs",
+            "line": 3.0, "body": "B" }]),
+        &RunFacts {
+            pull: Some(Number(4)),
+            ..RunFacts::default()
+        },
+        &Made::default(),
+        &Shown::default(),
+    );
+    match line {
+        Ok(Planned::Held { comment, .. }) => assert_eq!(comment.line, 3),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test_log::test]
+fn a_number_field_reads_no_text_and_no_fraction() {
+    for (output, can) in [
+        (
+            json!({ "type": "add_labels", "labels": ["a"], "item_number": "12" }),
+            "add_labels: {}\n",
+        ),
+        (
+            json!({ "type": "add_labels", "labels": ["a"], "item_number": "#lw_abc" }),
+            "add_labels: {}\n",
+        ),
+        (
+            json!({ "type": "close_issue", "body": "B", "duplicate_of": "12" }),
+            "close_issue: {}\n",
+        ),
+        (
+            json!({ "type": "close_pull_request", "body": "B", "pull_request_number": "12" }),
+            "close_pull_request: {}\n",
+        ),
+        (
+            json!({ "type": "assign_milestone", "issue_number": 1, "milestone_number": "3" }),
+            "assign_milestone: {}\n",
+        ),
+        (
+            json!({ "type": "create_pull_request_review_comment", "path": "a.rs",
+                "line": "3", "body": "B" }),
+            "create_pull_request_review_comment: {}\n",
+        ),
+        (
+            json!({ "type": "update_issue", "milestone": "3" }),
+            "update_issue: {}\n",
+        ),
+        (
+            json!({ "type": "update_issue", "milestone": 2.5 }),
+            "update_issue: {}\n",
+        ),
+    ] {
+        let reasons = sent_back(can, &json!([output]));
+        assert_eq!(reasons.len(), 1, "{output}: {reasons:?}");
+        assert!(reasons[0].starts_with("`outputs[0]`: "), "{reasons:?}");
+    }
+}
+
+/// The ways the stage's schema of `can` refuses `outputs`, each by its
+/// pointer.
+fn refused_at(can: &str, outputs: &Value) -> Vec<String> {
+    let schema = schema(&can_of(can)).unwrap();
+    let validator = crate::store::schemas::validator(&schema).unwrap();
+    validator
+        .iter_errors(outputs)
+        .map(|error| error.instance_path().to_string())
+        .collect()
+}
+
+#[test_log::test]
+fn the_schema_refuses_a_fraction_a_zero_and_a_number_as_text() {
+    let labels =
+        |number: Value| json!([{ "type": "add_labels", "labels": ["a"], "item_number": number }]);
+
+    assert_eq!(
+        refused_at("add_labels: {}\n", &labels(json!(12.0))),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        refused_at("add_labels: {}\n", &labels(json!("lw_abc"))),
+        Vec::<String>::new()
+    );
+    for number in [json!(12.5), json!(0), json!("12"), json!("#lw_abc")] {
+        let at = refused_at("add_labels: {}\n", &labels(number.clone()));
+        assert!(!at.is_empty(), "{number}");
+        assert!(at.iter().all(|at| at.starts_with("/0")), "{number}: {at:?}");
+    }
+    assert!(
+        !refused_at(
+            "set_issue_status: {}\n",
+            &json!([{ "type": "set_issue_status", "status": 2 }])
+        )
+        .is_empty(),
+        "a status is a name"
+    );
+    assert_eq!(
+        refused_at(
+            "update_issue: {}\n",
+            &json!([{ "type": "update_issue", "milestone": null }])
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[test_log::test]
+fn a_comment_on_an_issue_that_an_earlier_output_files_waits_for_it() {
+    let outputs = json!([
+        { "type": "create_issue", "title": "T", "body": "", "temporary_id": "lw_new" },
+        { "type": "add_comment", "body": "Hello.", "item_number": "lw_new" }
+    ]);
+    let can = "create_issue: {}\nadd_comment: { target: \"*\" }\n";
+    let made = Made {
+        filed: BTreeMap::from([(temporary("lw_new"), Number(20))]),
+        ..Made::default()
+    };
+
+    assert_eq!(asked(can, &outputs).prerequisites(1), [0]);
+    assert_eq!(
+        planned(can, &outputs, &run_on_issue(), &made),
+        Ok(vec![Write::Comment {
+            on: Number(20),
+            body: "Hello.".into(),
+        }])
+    );
+    assert_eq!(
+        sent_back(
+            can,
+            &json!([{ "type": "add_comment", "body": "B", "item_number": "lw_gone" }])
+        ),
+        ["no earlier `create_issue` of the result has the `temporary_id` `lw_gone`"]
+    );
+}
+
+#[test_log::test]
+fn an_issue_update_removes_its_milestone_with_null_and_leaves_it_when_absent() {
+    let milestone = |given: Option<Value>| {
+        let mut output = json!({ "type": "update_issue", "title": "T" });
+        if let Some(given) = given {
+            output["milestone"] = given;
+        }
+        match planned(
+            "update_issue: { title: true }\n",
+            &json!([output]),
+            &run_on_issue(),
+            &Made::default(),
+        )
+        .unwrap()
+        .as_slice()
+        {
+            [Write::UpdateIssue(update)] => update.milestone,
+            other => panic!("{other:?}"),
+        }
+    };
+
+    assert_eq!(milestone(None), None);
+    assert_eq!(milestone(Some(Value::Null)), Some(MilestoneChange::Remove));
+    assert_eq!(
+        milestone(Some(json!(3))),
+        Some(MilestoneChange::Set(Number(3)))
+    );
+}

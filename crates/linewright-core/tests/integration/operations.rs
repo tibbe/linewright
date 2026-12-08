@@ -22,8 +22,8 @@ use linewright_core::store::operations::{
     Written, execute,
 };
 use linewright_core::store::{
-    AnyItem, HideReason, NewReview, Resource, ReviewComment, ReviewEvent, Side, StatusCategory,
-    Store,
+    AnyItem, HideReason, MilestoneChange, NewReview, Resource, ReviewComment, ReviewEvent, Side,
+    StatusCategory, Store,
 };
 use linewright_core::testing::{FakeClock, LINEWRIGHT, REPO, secrets_of};
 
@@ -1278,7 +1278,7 @@ async fn an_issue_update_sets_what_it_gives_and_leaves_the_rest() {
             missing: Missing::Fail,
         }]),
         assignees: Some(vec![Login::new("alice")]),
-        milestone: Some(milestone),
+        milestone: Some(MilestoneChange::Set(milestone)),
     });
 
     repo.execute(&write, &on_issue(), Doubt::Fresh)
