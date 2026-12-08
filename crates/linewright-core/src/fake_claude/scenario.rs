@@ -67,7 +67,8 @@ pub enum Step {
     /// <https://code.claude.com/docs/en/agent-sdk/typescript#sdkassistantmessage>,
     /// <https://code.claude.com/docs/en/headless>.
     Answer { result: Value },
-    /// Waits until the path exists.
+    /// Waits at the [`Turnstile`](crate::testing::Turnstile) at the path
+    /// until it lets it through.
     WaitFor(PathBuf),
     /// Creates the file.
     Touch(PathBuf),
@@ -85,11 +86,13 @@ pub enum Step {
     /// 2.1.323 with its retry watchdog was seen to (#1765): streams a
     /// `rate_limit_event` that says the limit refused the request, and resets
     /// at `resets_at` or at a time not stated, then a `system/api_retry`
-    /// every `retry_every_millis`, its `retry_delay_ms` counting down to the
-    /// reset, until the limit `lifts`. The steps after it are the reply.
+    /// at once and then every `retry_every_millis`, its `retry_delay_ms`
+    /// counting down to the reset, until the
+    /// [`Turnstile`](crate::testing::Turnstile) at `lifts` lets it through.
+    /// The steps after it are the reply.
     WaitForUsageLimit {
         resets_at: Option<Timestamp>,
-        lifts: Lift,
+        lifts: PathBuf,
         #[serde(default = "watchdog_retry_every_millis")]
         retry_every_millis: u64,
     },
@@ -115,15 +118,6 @@ pub struct LoggedTurn {
     pub dir: PathBuf,
     /// What it read on its standard input.
     pub prompt: String,
-}
-
-/// When the usage limit a [`Step::WaitForUsageLimit`] waits for lifts.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Lift {
-    /// This many milliseconds after the refusal.
-    AfterMillis(u64),
-    /// Once the path exists.
-    Once(PathBuf),
 }
 
 /// How often Claude Code's retry watchdog retries a request the usage limit

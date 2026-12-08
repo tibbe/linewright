@@ -163,12 +163,8 @@ async fn two_trials_of_the_same_head_and_setup_build_once_the_second_waiting_for
     let world = World::new().await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
-    let gate = marks.path("go");
-    let command = format!(
-        "{}; while [ ! -e '{}' ]; do sleep 0.05; done",
-        installing(&marks, "v1"),
-        gate.display()
-    );
+    let go = Turnstile::new(marks.path("go"));
+    let command = format!("{}; {}", installing(&marks, "v1"), go.shell_wait());
     let now = world.clock.now();
 
     let first = trials.ready(Some(&command), "hi", now);
@@ -179,7 +175,7 @@ async fn two_trials_of_the_same_head_and_setup_build_once_the_second_waiting_for
         let mut second = std::pin::pin!(trials.ready(Some(&command), "hi", now));
         let waited = tokio::time::timeout(Duration::from_millis(300), &mut second).await;
         assert!(waited.is_err(), "the second replay did not wait");
-        std::fs::write(&gate, "").unwrap();
+        go.turn();
         second.await
     };
     let (first, second) = tokio::join!(first, second);

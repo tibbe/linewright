@@ -26,12 +26,12 @@ async fn commit(world: &World, files: &[(&str, &str)]) {
 async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
     let marks = Marks::new();
     let world = World::new().await;
-    let gate = marks.path("go");
+    let go = Turnstile::new(marks.path("go"));
     set_up_with(
         &world,
         &format!(
-            "while [ ! -e '{}' ]; do sleep 0.05; done; mkdir -p node_modules && touch node_modules/x",
-            gate.display()
+            "{}; mkdir -p node_modules && touch node_modules/x",
+            go.shell_wait()
         ),
     )
     .await;
@@ -46,7 +46,7 @@ async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
     let mut served = serving.served.clone();
     served.wait_for(Option::is_some).await.unwrap();
 
-    std::fs::write(&gate, "").unwrap();
+    go.turn();
     let built = tokio::time::timeout(
         Duration::from_secs(20),
         served.wait_for(|served| {

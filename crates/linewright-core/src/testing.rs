@@ -86,6 +86,12 @@
 //! - `Scenario`, `Step`: what the fake `claude` does on `--version` and on a
 //!   turn.
 //!
+//! # `turnstile`: turnstiles
+//!
+//! - `Turnstile`: a FIFO a fake program or a command waits at until the test
+//!   lets it through; `new`, `path`, `shell_wait`, `turn`.
+//! - `wait_at_turnstile`: waits at the turnstile at a path until let through.
+//!
 //! # `clock`: clocks and times
 //!
 //! - `NOW`: the time the functional core is asked at.
@@ -216,6 +222,7 @@ mod records;
 mod same_state;
 mod transcripts;
 mod trials;
+mod turnstile;
 mod webhooks;
 mod world;
 
@@ -232,5 +239,6 @@ pub use records::*;
 pub use same_state::*;
 pub use transcripts::*;
 pub use trials::*;
+pub use turnstile::*;
 pub use webhooks::*;
 pub use world::*;

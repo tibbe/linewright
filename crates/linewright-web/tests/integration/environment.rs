@@ -8,14 +8,14 @@ use super::*;
 async fn the_server_page_follows_a_build_shows_those_that_ended_and_asks_for_attention_until_one_succeeds()
  {
     let marks = Marks::new();
-    let (go, fail) = (marks.path("go"), marks.path("fail"));
+    let (go, fail) = (Turnstile::new(marks.path("go")), marks.path("fail"));
     std::fs::write(&fail, "").unwrap();
     let world = World::with(|config| config.work_dir = config.work_dir.join(REPO)).await;
     set_up_with(
         &world,
         &format!(
-            "echo step; while [ ! -e '{}' ]; do sleep 0.05; done; test ! -e '{}'",
-            go.display(),
+            "echo step; {}; test ! -e '{}'",
+            go.shell_wait(),
             fail.display()
         ),
     )
@@ -28,7 +28,7 @@ async fn the_server_page_follows_a_build_shows_those_that_ended_and_asks_for_att
         })
         .await;
     let mut events = stream(&web, "/events/server").await;
-    std::fs::write(&go, "").unwrap();
+    go.turn();
     let ended = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let message = events.recv().await.unwrap();
