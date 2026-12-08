@@ -163,9 +163,7 @@
 //! # `assert`: assertions and waiting
 //!
 //! - `Log`: what a thread logs, from `capture`, as `text`, `lines` by level or
-//!   `usage_limit_warnings`.
-//! - `eventually`: waits until a condition holds.
-//! - `eventually_async`: waits until an async condition holds.
+//!   `usage_limit_warnings`, and `until` it has logged what a test waits for.
 //! - `run_ids`: the run ids in `lw runs` output.
 //! - `shared`: the keys two JSON objects have in common, each checked to
 //!   hold the same value in both.

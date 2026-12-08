@@ -62,7 +62,21 @@ fn saying(text: &str) -> Value {
 /// Waits until the session whose record is `record` has streamed `text`.
 async fn until_said(record: &Path, text: &str) {
     let output = record.join(linewright_core::transcript::OUTPUT);
-    eventually(|| std::fs::read_to_string(&output).is_ok_and(|output| output.contains(text))).await;
+    polled_until(|| std::fs::read_to_string(&output).is_ok_and(|output| output.contains(text)))
+        .await;
+}
+
+/// Waits until `done` holds, looking again every 10 ms. Only for what
+/// nothing announces: the session's output as the harness writes it while
+/// it reads, and a process's end that is not its parent's to see.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a file the harness writes as it reads and the end of a process not ours, which no event announces"
+)]
+async fn polled_until(done: impl Fn() -> bool) {
+    while !done() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// Runs `session` on `harness` and times it out once it has streamed `said`,
@@ -1701,7 +1715,7 @@ async fn what_a_session_started_ends_once_its_turn_is_dropped() {
     turn.abort();
     let left = left_process(dir.path());
 
-    eventually(|| has_ended(left)).await;
+    polled_until(|| has_ended(left)).await;
 }
 
 #[test_log::test(tokio::test)]
@@ -1746,11 +1760,10 @@ async fn a_process_a_session_left_holding_its_output_does_not_hold_the_turn() {
     assert_eq!(turn.message, "Done.");
 }
 
-/// A reset time a minute from now, as the harness states it, to the second.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-fn a_minute_from_now() -> Timestamp {
-    let now = chrono::Utc::now() + chrono::TimeDelta::minutes(1);
-    chrono::DateTime::from_timestamp(now.timestamp(), 0).unwrap()
+/// A reset time a minute past where the harness's clock starts, as the
+/// harness states it, to the second.
+fn a_minute_after_the_start() -> Timestamp {
+    at(STARTED) + chrono::TimeDelta::minutes(1)
 }
 
 /// A wait for the usage limit, the reset time `resets_at` if stated, that
@@ -1815,7 +1828,7 @@ fn transcript_of(dir: &Path) -> transcript::Session {
 #[test_log::test(tokio::test)]
 async fn a_session_that_reaches_the_usage_limit_waits_in_its_turn_and_carries_on() {
     let dir = tempfile::tempdir().unwrap();
-    let resets_at = a_minute_from_now();
+    let resets_at = a_minute_after_the_start();
     let lifted = lifted_at_once(dir.path());
     let harness = harness_running(
         dir.path(),
@@ -1844,7 +1857,7 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
     let refuse = Turnstile::new(dir.path().join("refuse"));
     let lift = Turnstile::new(dir.path().join("lift"));
     let finish = Turnstile::new(dir.path().join("finish"));
-    let resets_at = a_minute_from_now();
+    let resets_at = a_minute_after_the_start();
     let harness = harness_running(
         dir.path(),
         vec![
@@ -1856,12 +1869,12 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
-    let (held, turn) = started_held(harness, dir.path());
+    let (mut held, turn) = started_held(harness, dir.path());
 
     until_said(dir.path(), "Reading.").await;
     let before = *held.borrow();
     refuse.turn();
-    eventually(|| held.borrow().is_some()).await;
+    held.wait_for(Option::is_some).await.unwrap();
     let during = *held.borrow();
     lift.turn();
     until_said(dir.path(), "Carried on.").await;
@@ -1886,7 +1899,7 @@ async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
     let harness = harness_running(
         dir.path(),
         vec![
-            waiting_for_the_usage_limit(Some(a_minute_from_now()), &lift),
+            waiting_for_the_usage_limit(Some(a_minute_after_the_start()), &lift),
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
@@ -1914,7 +1927,7 @@ async fn a_wait_in_its_turn_comes_before_the_thought_that_waited() {
         dir.path(),
         vec![
             Step::Stream(vec![saying("Reading.")]),
-            waiting_for_the_usage_limit(Some(a_minute_from_now()), &lifted),
+            waiting_for_the_usage_limit(Some(a_minute_after_the_start()), &lifted),
             Step::Stream(vec![thinking("Now the tests."), done()]),
         ],
     );
@@ -1948,9 +1961,9 @@ async fn a_wait_in_its_turn_with_no_reset_time_lasts_as_long_as_the_harness_wait
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
-    let (held, turn) = started_held(harness, dir.path());
+    let (mut held, turn) = started_held(harness, dir.path());
 
-    eventually(|| held.borrow().is_some()).await;
+    held.wait_for(Option::is_some).await.unwrap();
     let during = *held.borrow();
     lift.turn();
 
@@ -1968,7 +1981,7 @@ async fn a_turn_that_carried_on_from_the_usage_limit_and_then_failed_is_not_refu
     let harness = harness_running(
         dir.path(),
         vec![
-            waiting_for_the_usage_limit(Some(a_minute_from_now()), &lifted),
+            waiting_for_the_usage_limit(Some(a_minute_after_the_start()), &lifted),
             Step::Stream(vec![
                 saying("Carried on."),
                 json!({

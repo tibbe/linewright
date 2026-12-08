@@ -36,7 +36,6 @@ impl Answering {
     }
 
     /// As [`Answering::start`], on the socket claimed in `runtime_dir`.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn start_claimed(
         world: World,
         runtime_dir: tempfile::TempDir,
@@ -45,10 +44,7 @@ impl Answering {
         let answering =
             Answering::serve(world, runtime_dir, claimed, Duration::from_hours(1)).await;
         let mut served = answering.serving.served.clone();
-        tokio::time::timeout(Duration::from_secs(10), served.wait_for(Option::is_some))
-            .await
-            .expect("the first poll")
-            .unwrap();
+        served.wait_for(Option::is_some).await.unwrap();
         answering
     }
 
@@ -131,21 +127,16 @@ impl Answering {
                 ui: Some(ui),
                 api,
             };
-            within(
-                STOPPING,
-                "serve lets go of the repository",
-                listeners.let_go_after(&winding_up),
-            )
-            .await;
+            listeners.let_go_after(&winding_up).await;
             drop((runtime_dir, _dir));
             end
         })
     }
 
     async fn stop(self) {
-        within(STOPPING, "the web UI stops", self.ui.stop()).await;
-        within(STOPPING, "the API stops", self.api.stop()).await;
-        within(STOPPING, "serving stops", self.serving.stop()).await;
+        self.ui.stop().await;
+        self.api.stop().await;
+        self.serving.stop().await;
     }
 }
 
@@ -175,25 +166,6 @@ pub(crate) async fn sources_of(
     }
 }
 
-/// How long a test gives one `lw` to answer: more than the 5s `lw` asks a
-/// serve that hangs up again for.
-const ANSWERING: Duration = Duration::from_secs(8);
-/// How long a test gives a part of serve to stop.
-const STOPPING: Duration = Duration::from_secs(30);
-
-/// Waits up to `limit` for `future`, saying `what` did not happen when it
-/// does not finish, so a hang fails its test rather than the whole run.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-async fn within<T>(
-    limit: Duration,
-    what: impl std::fmt::Display,
-    future: impl Future<Output = T>,
-) -> T {
-    tokio::time::timeout(limit, future)
-        .await
-        .unwrap_or_else(|_| panic!("{what}: not within {limit:?}"))
-}
-
 async fn lw(runtime_dir: &Path, args: &[&str]) -> Output {
     let args: Vec<&str> = ["--repo", REPO].iter().chain(args).copied().collect();
     lw_with(runtime_dir, &args, &[]).await
@@ -218,9 +190,7 @@ async fn lw_with(runtime_dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out
         .envs(env.iter().copied())
         .kill_on_drop(true)
         .output();
-    let output = within(ANSWERING, format!("lw {args:?} exits"), output)
-        .await
-        .unwrap();
+    let output = output.await.unwrap();
     Output {
         code: output.status.code(),
         stdout: String::from_utf8(output.stdout).unwrap(),
@@ -370,13 +340,7 @@ async fn polls_failed(answering: &Answering, count: u64) {
             .and_then(|polling| polling.failed.as_ref())
             .is_some_and(|failed| failed.count.get() == count)
     });
-    within(
-        Duration::from_secs(10),
-        format!("{count} failed polls"),
-        failed,
-    )
-    .await
-    .unwrap();
+    failed.await.unwrap();
 }
 
 #[test_log::test(tokio::test)]
@@ -549,8 +513,8 @@ async fn runs_gives_the_same_answer_with_serve_running_and_without() {
         _dir,
         ..
     } = answering;
-    within(STOPPING, "the API stops", api.stop()).await;
-    within(STOPPING, "serving stops", serving.stop()).await;
+    api.stop().await;
+    serving.stop().await;
     let read = [
         lw(runtime_dir.path(), &args).await,
         lw(runtime_dir.path(), &[&args[..], &["--json"]].concat()).await,
@@ -596,7 +560,7 @@ async fn a_run_whose_serve_died_is_listed_as_working_still() {
     } = answering;
 
     serving.kill().await;
-    within(STOPPING, "the API stops", api.stop()).await;
+    api.stop().await;
 
     let output = lw(runtime_dir.path(), &args).await;
     let line = output.stdout.lines().next().unwrap_or_default();
@@ -666,8 +630,8 @@ async fn logs_gives_the_same_answer_with_serve_running_and_without() {
         _dir,
         ..
     } = answering;
-    within(STOPPING, "the API stops", api.stop()).await;
-    within(STOPPING, "serving stops", serving.stop()).await;
+    api.stop().await;
+    serving.stop().await;
     let mut read = vec![];
     for command in &commands {
         read.push(lw(runtime_dir.path(), command).await);
@@ -695,8 +659,8 @@ async fn logs_gives_the_same_answer_with_serve_running_and_without() {
 
 struct Watching {
     child: tokio::process::Child,
-    stdout: std::sync::Arc<std::sync::Mutex<String>>,
-    stderr: std::sync::Arc<std::sync::Mutex<String>>,
+    stdout: Gathered,
+    stderr: Gathered,
 }
 
 impl Watching {
@@ -720,47 +684,46 @@ impl Watching {
     }
 
     fn shown(&self) -> String {
-        self.stdout.lock().unwrap().clone()
+        self.stdout.borrow().clone()
     }
 
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// Returns once what it printed holds `text`.
     async fn shows(&self, text: &str) {
-        let shown = || self.shown().contains(text);
-        let waited = tokio::time::timeout(Duration::from_secs(10), async {
-            while !shown() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
-        assert!(waited.is_ok(), "{text:?} not in\n{}", self.shown());
+        let shown = self
+            .stdout
+            .clone()
+            .wait_for(|shown| shown.contains(text))
+            .await
+            .is_ok();
+        assert!(shown, "{text:?} not in\n{}", self.shown());
     }
 
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// Its exit status and all it printed, once it has exited and its
+    /// output is read to its end.
     async fn exits(mut self) -> (Option<i32>, String, String) {
-        let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
-            .await
-            .expect("it exits")
-            .unwrap();
-        let to_print_what_it_printed_last = Duration::from_millis(50);
-        tokio::time::sleep(to_print_what_it_printed_last).await;
-        let stderr = self.stderr.lock().unwrap().clone();
+        let status = self.child.wait().await.unwrap();
+        for gathered in [&self.stdout, &self.stderr] {
+            let mut gathered = gathered.clone();
+            while gathered.changed().await.is_ok() {}
+        }
+        let stderr = self.stderr.borrow().clone();
         (status.code(), self.shown(), stderr)
     }
 }
 
-fn gathered(
-    mut from: impl tokio::io::AsyncRead + Unpin + Send + 'static,
-) -> std::sync::Arc<std::sync::Mutex<String>> {
+/// What has been read of a stream, as it is read; its sender goes once the
+/// stream ends.
+type Gathered = tokio::sync::watch::Receiver<String>;
+
+/// What is read of `from`, gathered as it comes.
+fn gathered(mut from: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> Gathered {
     use tokio::io::AsyncReadExt;
-    let gathered = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    tokio::spawn({
-        let gathered = gathered.clone();
-        async move {
-            let mut buffer = [0; 4096];
-            while let Ok(n @ 1..) = from.read(&mut buffer).await {
-                let read = String::from_utf8_lossy(&buffer[..n]).into_owned();
-                gathered.lock().unwrap().push_str(&read);
-            }
+    let (gathering, gathered) = tokio::sync::watch::channel(String::new());
+    tokio::spawn(async move {
+        let mut buffer = [0; 4096];
+        while let Ok(n @ 1..) = from.read(&mut buffer).await {
+            let read = String::from_utf8_lossy(&buffer[..n]).into_owned();
+            gathering.send_modify(|so_far| so_far.push_str(&read));
         }
     });
     gathered
@@ -773,14 +736,8 @@ async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_pr
     let answering = Answering::start(world).await;
     let turn = turn_1();
     agent.writes(&turn.through_the_first_bash_result);
-    eventually_async(|| async {
-        answering
-            .lw(&["logs", "1"])
-            .await
-            .stdout
-            .contains("Bash(ls;")
-    })
-    .await;
+    let logged = answering.lw(&["logs", "1"]).await.stdout;
+    assert!(logged.contains("Bash(ls;"), "{logged}");
 
     let follow = Watching::start(answering.runtime_dir.path(), &["logs", "1", "--follow"]);
     let json = Watching::start(
@@ -873,7 +830,6 @@ async fn logs_follow_shows_the_transcript_so_far_then_each_entry_as_the_agent_pr
 /// Asks the `serve` in `runtime_dir` for `resource` as server-sent events,
 /// after the event `last_id` if one is given, and reads the first `wanted`
 /// events, or all of them when `None`, until the stream ends.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn events(
     runtime_dir: &Path,
     resource: &str,
@@ -894,16 +850,11 @@ async fn events(
         }
     });
     let mut read = vec![];
-    let collecting = async {
-        while wanted.is_none_or(|wanted| read.len() < wanted)
-            && let Some(event) = received.recv().await
-        {
-            read.push(event);
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), collecting)
-        .await
-        .expect("the events");
+    while wanted.is_none_or(|wanted| read.len() < wanted)
+        && let Some(event) = received.recv().await
+    {
+        read.push(event);
+    }
     reading.abort();
     read
 }
@@ -924,14 +875,8 @@ async fn the_api_streams_a_transcript_as_events_that_a_reader_resumes_by_event_i
     let runtime_dir = answering.runtime_dir.path();
     let turn = turn_1();
     agent.writes(&turn.through_the_first_bash_result);
-    eventually_async(|| async {
-        answering
-            .lw(&["logs", "1"])
-            .await
-            .stdout
-            .contains("Bash(ls;")
-    })
-    .await;
+    let logged = answering.lw(&["logs", "1"]).await.stdout;
+    assert!(logged.contains("Bash(ls;"), "{logged}");
 
     let first = events(runtime_dir, "/api/logs/follow?item=1", None, Some(2)).await;
     agent.writes(&turn.after_the_first_bash_result());
@@ -1040,14 +985,8 @@ async fn triage_under_way() -> (RunUnderWay, Answering, tempfile::TempDir) {
     let agent = RunUnderWay::start(&world).await;
     let answering = Answering::start(world).await;
     agent.writes(&turn_1().through_the_first_bash_result);
-    eventually_async(|| async {
-        answering
-            .lw(&["logs", "1"])
-            .await
-            .stdout
-            .contains("Bash(ls;")
-    })
-    .await;
+    let logged = answering.lw(&["logs", "1"]).await.stdout;
+    assert!(logged.contains("Bash(ls;"), "{logged}");
     (agent, answering, tempfile::tempdir().unwrap())
 }
 
@@ -1135,14 +1074,8 @@ async fn logs_follow_says_why_and_exits_1_when_serve_cannot_follow_the_run() {
     let answering = Answering::start(world).await;
     let turn = turn_1();
     agent.writes(&turn.through_the_first_bash_result);
-    eventually_async(|| async {
-        answering
-            .lw(&["logs", "1"])
-            .await
-            .stdout
-            .contains("Bash(ls;")
-    })
-    .await;
+    let logged = answering.lw(&["logs", "1"]).await.stdout;
+    assert!(logged.contains("Bash(ls;"), "{logged}");
     let follow = Watching::start(answering.runtime_dir.path(), &["logs", "1", "--follow"]);
     follow.shows("→ exit 0, 19 lines\n").await;
 
@@ -1212,10 +1145,7 @@ async fn drain_names_what_serve_waits_for_and_again_as_it_ends_and_returns_once_
              ended: the removal of clone issue-1-held\nserve: exited\n"
         )
     );
-    assert_eq!(
-        within(STOPPING, "serve exits", exited).await.unwrap(),
-        ServeEnd::Drained
-    );
+    assert_eq!(exited.await.unwrap(), ServeEnd::Drained);
 }
 
 #[test_log::test(tokio::test)]
@@ -1234,10 +1164,7 @@ async fn drain_no_wait_returns_once_serve_has_taken_it_and_serve_goes_on_drainin
     );
     let exited = answering.exits_once_served();
     drop(agent);
-    assert_eq!(
-        within(STOPPING, "serve exits", exited).await.unwrap(),
-        ServeEnd::Drained
-    );
+    assert_eq!(exited.await.unwrap(), ServeEnd::Drained);
 }
 
 /// Each line logged, with whether the repository was claimed as it was.
@@ -1332,10 +1259,7 @@ async fn serve_waits_for_a_removal_pending_at_exit_logging_it_and_lets_go_of_the
         "{shown}"
     );
     assert!(shown.ends_with("\nserve: exited\n"), "{shown}");
-    assert_eq!(
-        within(STOPPING, "serve exits", exited).await.unwrap(),
-        ServeEnd::Drained
-    );
+    assert_eq!(exited.await.unwrap(), ServeEnd::Drained);
     assert_eq!(
         (
             logged.claimed_as("waiting_for=the removal of clone issue-1-held"),
@@ -1358,10 +1282,7 @@ async fn killing_a_waiting_drain_leaves_serve_draining() {
 
     assert!(drain_line(&status.stdout).is_some(), "{}", status.stdout);
     drop(agent);
-    assert_eq!(
-        within(STOPPING, "serve exits", exited).await.unwrap(),
-        ServeEnd::Drained
-    );
+    assert_eq!(exited.await.unwrap(), ServeEnd::Drained);
 }
 
 #[test_log::test(tokio::test)]
@@ -1383,10 +1304,7 @@ async fn drain_of_serve_draining_after_an_earlier_drain_says_so_and_waits_for_it
         Some("drain: already under way"),
         "{shown}"
     );
-    assert_eq!(
-        within(STOPPING, "serve exits", exited).await.unwrap(),
-        ServeEnd::Drained
-    );
+    assert_eq!(exited.await.unwrap(), ServeEnd::Drained);
 }
 
 #[test_log::test(tokio::test)]
@@ -1400,12 +1318,12 @@ async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
         ..
     } = answering;
     ends.on(Event::Signal(Signal::Quit));
-    within(STOPPING, "serving stops", serving.finished()).await;
+    serving.finished().await;
     drop(agent);
 
     let drain = Watching::start(runtime_dir.path(), &["drain"]);
     drain.shows("stop: already under way\n").await;
-    within(STOPPING, "the API stops", api.stop()).await;
+    api.stop().await;
     let (code, shown, stderr) = drain.exits().await;
 
     assert_eq!(code, Some(0), "{stderr}");
@@ -1417,7 +1335,6 @@ async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn drain_returns_once_serve_has_exited_though_another_has_started_since() {
     let (agent, answering) = removal_held().await;
     let restarted = World::new().await;
@@ -1433,20 +1350,9 @@ async fn drain_returns_once_serve_has_exited_though_another_has_started_since() 
     } = answering;
 
     drop(agent);
-    within(STOPPING, "serve drains", serving.finished()).await;
-    within(STOPPING, "the API stops", api.stop()).await;
-    let claimed = within(STOPPING, "the socket is claimed again", async {
-        loop {
-            // A process another test forks holds the lock until it closes
-            // the inherited descriptor:
-            // https://man7.org/linux/man-pages/man2/flock.2.html
-            match api::claim(&socket_dir_in(runtime_dir.path()), REPO) {
-                Ok(claimed) => return claimed,
-                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
-            }
-        }
-    })
-    .await;
+    serving.finished().await;
+    api.stop().await;
+    let claimed = api::claim(&socket_dir_in(runtime_dir.path()), REPO).unwrap();
     let restarted = Answering::start_claimed(restarted, runtime_dir, claimed).await;
     let (code, shown, stderr) = drain.exits().await;
 
@@ -1574,23 +1480,23 @@ async fn setting_up_with(command: &str) -> World {
 }
 
 impl Answering {
-    /// Waits for `GET /api/environment` to answer what `done` accepts.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// Waits for `GET /api/environment` to answer what `done` accepts,
+    /// asking again each time serve has turned its loop.
     async fn environment_until(&self, done: impl Fn(&serde_json::Value) -> bool) {
-        let waited = tokio::time::timeout(ANSWERING, async {
-            loop {
-                let (_, body) = get(self.runtime_dir.path(), "localhost", "/api/environment").await;
-                if done(&serde_json::from_str(&body).unwrap()) {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut served = self.serving.served.clone();
+        loop {
+            served.mark_unchanged();
+            if done(&self.environment().await) {
+                return;
             }
-        })
-        .await;
-        assert!(
-            waited.is_ok(),
-            "the environment had not answered as waited for"
-        );
+            served.changed().await.unwrap();
+        }
+    }
+
+    /// The answer to `GET /api/environment`.
+    async fn environment(&self) -> serde_json::Value {
+        let (_, body) = get(self.runtime_dir.path(), "localhost", "/api/environment").await;
+        serde_json::from_str(&body).unwrap()
     }
 }
 
@@ -1608,9 +1514,11 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
     let go = testing::Turnstile::new(marks.path("go"));
     let world = setting_up_with(&format!("echo started; {}; echo done", go.shell_wait())).await;
     let answering = Answering::start(world).await;
-    answering
-        .environment_until(|answer| !answer["environment"]["building_since"].is_null())
-        .await;
+    let answer = answering.environment().await;
+    assert!(
+        !answer["environment"]["building_since"].is_null(),
+        "{answer}"
+    );
 
     let cwd = tempfile::tempdir().unwrap();
     let mut following = tokio::process::Command::new(env!("CARGO_BIN_EXE_lw"))
@@ -1623,28 +1531,25 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
         .unwrap();
     let mut lines = tokio::io::BufReader::new(following.stdout.take().unwrap()).lines();
     let mut printed = vec![];
-    within(ANSWERING, "the build in progress is printed", async {
-        while let Some(line) = lines.next_line().await.unwrap() {
-            let running = line.ends_with("→ running");
-            printed.push(line);
-            if running {
-                return;
-            }
+    while let Some(line) = lines.next_line().await.unwrap() {
+        let running = line.ends_with("→ running");
+        printed.push(line);
+        if running {
+            break;
         }
-        panic!("{printed:?}");
-    })
-    .await;
+    }
+    assert!(
+        printed
+            .last()
+            .is_some_and(|line| line.ends_with("→ running")),
+        "{printed:?}"
+    );
     let before_its_end = printed.len();
     go.turn();
-    within(ANSWERING, "the build's end is printed", async {
-        while let Some(line) = lines.next_line().await.unwrap() {
-            printed.push(line);
-        }
-    })
-    .await;
-    let status = within(ANSWERING, "lw exits", following.wait())
-        .await
-        .unwrap();
+    while let Some(line) = lines.next_line().await.unwrap() {
+        printed.push(line);
+    }
+    let status = following.wait().await.unwrap();
 
     assert_eq!(status.code(), Some(0));
     let command = "setup: echo started; dd if=";
@@ -1671,9 +1576,11 @@ async fn environment_rebuild_returns_once_the_build_ends_with_a_status_saying_ho
     let marks = testing::Marks::new();
     let (hold, fail) = (marks.path("hold"), marks.path("fail"));
     let go = testing::Turnstile::new(marks.path("go"));
+    let mut built = testing::Bell::new(marks.path("built"));
     let world = setting_up_with(&format!(
-        "echo built; if [ -e '{}' ]; then {}; fi; test ! -e '{}'",
+        "echo built; if [ -e '{}' ]; then {}; {}; fi; test ! -e '{}'",
         hold.display(),
+        built.shell_ring(),
         go.shell_wait(),
         fail.display()
     ))
@@ -1687,14 +1594,7 @@ async fn environment_rebuild_returns_once_the_build_ends_with_a_status_saying_ho
     std::fs::write(&hold, "").unwrap();
     let started = answering.lw(&["environment", "rebuild", "--no-wait"]).await;
     let queued = answering.lw(&["environment", "rebuild", "--no-wait"]).await;
-    answering
-        .environment_until(|answer| {
-            answer["environment"]["builds"]
-                .as_array()
-                .and_then(|builds| builds.last())
-                .is_some_and(|build| build["so_far"]["output"] == "built\n")
-        })
-        .await;
+    built.rung().await;
     let in_progress = answering.lw(&["environment"]).await;
     std::fs::remove_file(&hold).unwrap();
     go.turn();
@@ -1843,13 +1743,10 @@ async fn resume_and_discard_print_what_serve_did_or_why_it_refused() {
         .unwrap();
     let runs = runs_in(&world.work_dir).await;
     let answering = Answering::start(world).await;
-    eventually_async(|| async {
-        runs.get(linewright_core::runs::RunId::new(2).unwrap())
-            .await
-            .unwrap()
-            .is_some()
-    })
-    .await;
+    let second = runs
+        .get(linewright_core::runs::RunId::new(2).unwrap())
+        .await;
+    assert!(second.unwrap().is_some(), "the first poll started run 2");
 
     let held_by_another = answering.lw(&["resume", "1"]).await;
     let working = answering.lw(&["resume", "2"]).await;

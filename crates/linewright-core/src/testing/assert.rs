@@ -1,4 +1,3 @@
-use std::future::Future;
 use std::sync::Arc;
 
 use tracing_subscriber::fmt::TestWriter;
@@ -82,23 +81,6 @@ impl Log {
             .filter(|line| line.contains("usage limit") && line.contains("2026-10-13 07:50:00"))
             .collect()
     }
-}
-
-/// Waits until `done` holds, failing the test if it doesn't within 10s.
-pub async fn eventually(done: impl Fn() -> bool) {
-    eventually_async(move || std::future::ready(done())).await;
-}
-
-/// [`eventually`], for a condition that is async.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-pub async fn eventually_async<F: Future<Output = bool>>(done: impl Fn() -> F) {
-    let waited = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while !done().await {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await;
-    assert!(waited.is_ok(), "timed out waiting");
 }
 
 /// The keys `shown` and `answered`, both objects, have in common, each
