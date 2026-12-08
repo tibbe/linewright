@@ -10,8 +10,8 @@ use linewright_core::session_env::{OperatorEnv, PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::{VARIABLES, model};
 use linewright_core::variable_names::VariableNames;
 use linewright_core::work_settings::{
-    Effort, Environments, Maintenance, Partial, RepoSettings, SessionSettings, SessionWork,
-    Setting, SetupCommand, SetupSettings, TimeoutSetting,
+    Effort, Environments, Maintenance, Partial, RepoSettings, Resolved, SessionSettings,
+    SessionWork, Setting, SetupCommand, SetupSettings, TimeoutSetting,
 };
 
 fn resolve(args: &[&str], env: &[(&str, &str)], file: Option<&str>) -> Result<Config, String> {
@@ -1895,6 +1895,21 @@ fn operator_env(config: &Config) -> OperatorEnv {
     config.operator_env.clone()
 }
 
+/// `name` and `value` as [`given`] gives them.
+fn pair(name: &str, value: &str) -> (String, String) {
+    (name.to_string(), value.to_string())
+}
+
+/// What a scorer's session runs with under `config`, beside a repository
+/// that sets nothing.
+fn scorer_session(config: &Config) -> Resolved {
+    sessions(config).for_scorer(
+        &config.scorer,
+        &RepoSettings::default(),
+        &operator_env(config),
+    )
+}
+
 /// The names of the variables of `environment` that `env` gives a
 /// session, with their values.
 fn given(env: &SessionEnv, environment: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -2028,7 +2043,6 @@ fn the_repositorys_variables_are_a_setting_apart_from_the_operators() {
         )
         .unwrap();
 
-    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
     assert_eq!(
         given(&from_repo.session_env, &environment),
         [
@@ -2131,8 +2145,10 @@ fn a_scorers_session_takes_its_mapping_then_the_whole_pipelines_settings() {
         ),
     )
     .unwrap();
-    let repo =
-        RepoSettings::parse("session-timeout: 30m\nsession-pass-env: [CARGO_HOME]\n").unwrap();
+    let repo = RepoSettings::parse(
+        "session-timeout: 30m\nsession-pass-env: [CARGO_HOME]\nsession-env:\n  MODE: ci\n",
+    )
+    .unwrap();
 
     let resolved = sessions(&config).for_scorer(&config.scorer, &repo, &operator_env(&config));
 
@@ -2145,21 +2161,82 @@ fn a_scorers_session_takes_its_mapping_then_the_whole_pipelines_settings() {
         resolved.session_timeout,
         Sourced::new(Duration::from_mins(30), Layer::Repository)
     );
-    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
     assert_eq!(
         given(
             &resolved.session_env,
             &[
+                ("CARGO_HOME", "/cargo"),
                 ("CARGO_TARGET_DIR", "/target"),
                 ("NPM_TOKEN", "t"),
                 ("OTHER", "o")
             ]
         ),
-        [
-            pair("CARGO_TARGET_DIR", "/target"),
-            pair("NPM_TOKEN", "t"),
-            pair("MODE", "score")
-        ]
+        [pair("NPM_TOKEN", "t"), pair("MODE", "score")]
+    );
+    assert_eq!(resolved.sources()[&Setting::SESSION_ENV], Layer::Operator);
+    assert_eq!(
+        resolved.sources()[&Setting::SESSION_PASS_ENV],
+        Layer::Operator
+    );
+}
+
+#[test_log::test]
+fn a_scorers_session_is_given_only_the_variables_its_mapping_names() {
+    let config = resolve(
+        &[],
+        &[],
+        Some("session-pass-env: [A, B]\nscorer:\n  session-pass-env: [B]\n"),
+    )
+    .unwrap();
+
+    let resolved = scorer_session(&config);
+
+    assert_eq!(
+        given(&resolved.session_env, &[("A", "a"), ("B", "b")]),
+        [pair("B", "b")]
+    );
+}
+
+#[test_log::test]
+fn a_scorers_session_without_its_own_pass_env_is_given_only_the_tables_variables() {
+    let config = resolve(
+        &[],
+        &[],
+        Some("session-pass-env: [A, B]\nscorer:\n  model: haiku\n"),
+    )
+    .unwrap();
+
+    let resolved = scorer_session(&config);
+
+    assert_eq!(
+        given(
+            &resolved.session_env,
+            &[("A", "a"), ("B", "b"), ("PATH", "/bin")]
+        ),
+        [pair("PATH", "/bin")]
+    );
+    assert_eq!(
+        resolved.sources()[&Setting::SESSION_PASS_ENV],
+        Layer::Linewright
+    );
+}
+
+#[test_log::test]
+fn a_scorers_session_has_the_mappings_value_over_the_operators() {
+    let config = resolve(
+        &[],
+        &[],
+        Some(
+            "session-env:\n  X: operator\n  Y: operator\nscorer:\n  session-env:\n    X: scorer\n",
+        ),
+    )
+    .unwrap();
+
+    let resolved = scorer_session(&config);
+
+    assert_eq!(
+        given(&resolved.session_env, &[]),
+        [pair("X", "scorer"), pair("Y", "operator")]
     );
     assert_eq!(resolved.sources()[&Setting::SESSION_ENV], Layer::Operator);
 }

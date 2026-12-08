@@ -119,8 +119,13 @@ in
   and a resume.
 - **`scorer`.** A scorer's session belongs to no worker. It takes `model`,
   `effort` and `session-timeout` from `scorer`, and the whole pipeline's for
-  what `scorer` leaves out. Its `session-env` and `session-pass-env` are added
-  to the operator's. The repository's and the workers' do not apply to a scorer.
+  what `scorer` leaves out. `scorer`'s `session-pass-env` and `session-env` take
+  the place of the repository's: a scorer's session is given the variables that
+  `scorer`'s `session-pass-env` lists, and none of them if it lists none. The
+  operator's `session-env` sets its values, as in every session, and
+  `scorer`'s value wins where both set the same name. Your own
+  `session-pass-env` does not reach a scorer, and neither do the repository's
+  and the workers' `session-env` and `session-pass-env`.
 
 ```yaml
 model: sonnet

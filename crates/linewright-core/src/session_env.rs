@@ -513,13 +513,14 @@ impl OperatorEnv {
     }
 
     /// What a scorer's session is given, where the operator's `scorer`
-    /// mapping gives `set` and `pass`: the variables that the operator's
-    /// `session-pass-env` or `pass` names, and the values of the
-    /// operator's `session-env` and of `set`, `set`'s where both set a
-    /// name.
+    /// mapping gives `set` and `pass`, which take the place of the
+    /// repository's: the variables that `pass` names, and none where the
+    /// mapping gives none, and the values of the operator's `session-env`
+    /// and of `set`, `set`'s where both set a name. The operator's
+    /// `session-pass-env` need not cover `pass`.
     pub fn for_scorer(&self, set: Option<&SetEnv>, pass: Option<&PassEnv>) -> SessionEnv {
         SessionEnv {
-            pass: self.pass.and(&pass.cloned().unwrap_or_default()),
+            pass: pass.cloned().unwrap_or_default(),
             set: set.cloned().unwrap_or_default().over(&self.set),
         }
     }
