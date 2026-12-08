@@ -752,15 +752,14 @@ async fn a_serve_killed_at_any_write_of_a_results_outputs_makes_those_left_and_n
 async fn a_serve_stopped_while_a_stage_works_starts_it_again_in_the_workers_session_and_the_runs_clone()
  {
     let mut world = with_the_pipeline().await;
-    let held = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (holds, mut held) = tokio::sync::mpsc::unbounded_channel();
     world.harness.on_stage("design", {
         let harness = world.harness.clone();
-        let held = held.clone();
         move |call| {
             std::fs::write(call.spec.dir.join("notes.txt"), "left by design\n").unwrap();
             let turn = harness.hold();
             turn.writes("implementing\n");
-            *held.lock().unwrap() = Some(turn);
+            holds.send(turn).unwrap();
             Ok(designed().into())
         }
     });
@@ -782,16 +781,8 @@ async fn a_serve_stopped_while_a_stage_works_starts_it_again_in_the_workers_sess
     });
     ask_for_work(&world);
     world.factory.cycle().await.unwrap();
-    let design_records = world.work_dir.join("sessions/1/stage-design");
-    eventually(|| {
-        std::fs::read_dir(&design_records).is_ok_and(|records| {
-            records.flatten().any(|record| {
-                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
-                    .is_ok_and(|output| output.contains("implementing"))
-            })
-        })
-    })
-    .await;
+    let held = held.recv().await.unwrap();
+    held.written("implementing").await;
 
     world.stop_and_restart().await;
     world.poll().await;
@@ -840,16 +831,7 @@ async fn a_serve_stopped_while_a_workers_first_stage_works_starts_it_again_in_a_
     held.writes("designing\n");
     ask_for_work(&world);
     world.factory.cycle().await.unwrap();
-    let design_records = world.work_dir.join("sessions/1/stage-design");
-    eventually(|| {
-        std::fs::read_dir(&design_records).is_ok_and(|records| {
-            records.flatten().any(|record| {
-                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
-                    .is_ok_and(|output| output.contains("designing"))
-            })
-        })
-    })
-    .await;
+    held.written("designing").await;
 
     world.stop_and_restart().await;
     world.poll().await;
@@ -893,15 +875,7 @@ async fn a_workers_first_session_is_in_the_runs_record_while_it_works() {
     world.factory.cycle().await.unwrap();
     let design_records = world.work_dir.join("sessions/1/stage-design");
     held.writes("designing\n");
-    eventually(|| {
-        std::fs::read_dir(&design_records).is_ok_and(|records| {
-            records.flatten().any(|record| {
-                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
-                    .is_ok_and(|output| output.contains("designing"))
-            })
-        })
-    })
-    .await;
+    held.written("designing").await;
 
     let runs = runs_of(&world).await;
     let recorded = runs.get(run(1)).await.unwrap().unwrap();
@@ -1694,16 +1668,7 @@ async fn a_run_resumed_while_max_runs_work_goes_on_once_one_stops_across_a_resta
         .store
         .open_issue("alice", "Import it", "Too.", &["ready-for-agent"]);
     world.factory.cycle().await.unwrap();
-    let design_records = world.work_dir.join("sessions/2/stage-design");
-    eventually(|| {
-        std::fs::read_dir(&design_records).is_ok_and(|records| {
-            records.flatten().any(|record| {
-                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
-                    .is_ok_and(|output| output.contains("designing"))
-            })
-        })
-    })
-    .await;
+    before_restart.written("designing").await;
 
     world.factory.resume(run(1)).await.unwrap();
 
@@ -1879,16 +1844,7 @@ async fn stopped_while_a_run_designs(world: &mut World) {
     held.writes("designing\n");
     ask_for_work(world);
     world.factory.cycle().await.unwrap();
-    let design_records = world.work_dir.join("sessions/1/stage-design");
-    eventually(|| {
-        std::fs::read_dir(&design_records).is_ok_and(|records| {
-            records.flatten().any(|record| {
-                std::fs::read_to_string(record.path().join(linewright_core::transcript::OUTPUT))
-                    .is_ok_and(|output| output.contains("designing"))
-            })
-        })
-    })
-    .await;
+    held.written("designing").await;
     world.factory.stop().await;
 }
 

@@ -62,8 +62,7 @@ pub struct ScriptedTurn {
 pub struct ScriptedHarness {
     scripts: Mutex<HashMap<Purpose, Script>>,
     turns: Mutex<Vec<ScriptedTurn>>,
-    turn_time: Mutex<std::time::Duration>,
-    held: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>,
+    held: Mutex<Option<Holding>>,
     /// The model each turn reports it runs, as the turn starts; `None`
     /// reports none.
     model: Mutex<Option<String>>,
@@ -93,11 +92,30 @@ impl InTurnLimit {
 
 /// The agent of a turn held open: it writes output each time it is told
 /// to, and ends its turn when dropped.
-pub struct HeldTurn(tokio::sync::mpsc::UnboundedSender<String>);
+pub struct HeldTurn {
+    says: tokio::sync::mpsc::UnboundedSender<String>,
+    written: tokio::sync::watch::Receiver<String>,
+}
+
+/// What the harness holds of a held turn: what it is told to write, and
+/// what it has written.
+struct Holding {
+    said: tokio::sync::mpsc::UnboundedReceiver<String>,
+    written: tokio::sync::watch::Sender<String>,
+}
 
 impl HeldTurn {
     pub fn writes(&self, output: &str) {
-        self.0.send(output.to_string()).unwrap();
+        self.says.send(output.to_string()).unwrap();
+    }
+
+    /// Returns once the turn has written `text` to its session's output.
+    pub async fn written(&self, text: &str) {
+        self.written
+            .clone()
+            .wait_for(|written| written.contains(text))
+            .await
+            .expect("the harness keeps what the turn wrote");
     }
 }
 
@@ -138,16 +156,16 @@ impl ScriptedHarness {
         *self.spend.lock().unwrap() = Some(spend);
     }
 
-    pub fn takes(&self, time: std::time::Duration) {
-        *self.turn_time.lock().unwrap() = time;
-    }
-
     /// Holds the next turn open, its agent producing output as the turn
     /// returned tells it to, over time, until that is dropped.
     pub fn hold(&self) -> HeldTurn {
         let (says, said) = tokio::sync::mpsc::unbounded_channel();
-        *self.held.lock().unwrap() = Some(said);
-        HeldTurn(says)
+        let (written, watched) = tokio::sync::watch::channel(String::new());
+        *self.held.lock().unwrap() = Some(Holding { said, written });
+        HeldTurn {
+            says,
+            written: watched,
+        }
     }
 
     /// Has the next turn wait for the usage limit in its turn from `at`, as
@@ -187,7 +205,6 @@ impl ScriptedHarness {
         turn
     }
 
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn unreported_turn(
         &self,
         spec: &SessionSpec,
@@ -202,10 +219,6 @@ impl ScriptedHarness {
         if let Some(model) = model {
             spec.report.report(Reported::Model(model));
         }
-        let time = std::mem::take(&mut *self.turn_time.lock().unwrap());
-        if !time.is_zero() {
-            tokio::time::sleep(time).await;
-        }
         let wait = self.wait.lock().unwrap().take();
         if let Some(wait) = wait {
             let (waiting, line) = spec.waits.begin(wait.at, wait.stated);
@@ -215,9 +228,10 @@ impl ScriptedHarness {
             }
         }
         let held = self.held.lock().unwrap().take();
-        if let Some(mut said) = held {
+        if let Some(Holding { mut said, written }) = held {
             while let Some(output) = said.recv().await {
                 append_output(spec, &output);
+                written.send_modify(|written| written.push_str(&output));
             }
         }
         self.turns.lock().unwrap().push(ScriptedTurn {

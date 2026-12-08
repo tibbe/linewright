@@ -67,14 +67,14 @@
 //! - `ScriptedHarness`: a harness whose turns run the script of their purpose.
 //!   - `on_scorer`, `on_stage`: sets the scorer's script, or a stage's.
 //!   - `reports_model`, `reports_spend`: what each turn reports.
-//!   - `takes`: makes the next turn take some time.
 //!   - `hold`: holds the next turn open, as a `HeldTurn`.
 //!   - `waits_in_turn`: the next turn waits for the usage limit in its turn,
 //!     until the `InTurnLimit` lifts.
 //!   - `scorer_prompts`: the prompts its scorers' turns were given.
 //!   - `turns`: what each turn was given.
 //! - `HeldTurn`: the agent of a turn held open, producing output when told to
-//!   (`writes`) and ending its turn when dropped.
+//!   (`writes`), telling once the turn has `written` it, and ending its turn
+//!   when dropped.
 //! - `fake_environment`: the environment a fake harness's session starts from.
 //! - `usage_limit_resets_at`: when the usage limit the refusals hit resets.
 //! - `refused_for_the_usage_limit`: a turn refused for the usage limit.
