@@ -1640,7 +1640,7 @@ impl LocalStore {
             (Mergeability::Blocked { .. }, _) => (Mergeable::Mergeable, MergeState::Blocked),
             (Mergeability::Clean, _) => (Mergeable::Mergeable, MergeState::Clean),
         };
-        let (approvals, review_threads) = {
+        let (approvals, review_threads, review_comments) = {
             let state = self.state();
             let record = state.pull(number)?;
             let approvals = record
@@ -1664,7 +1664,13 @@ impl LocalStore {
                         .collect(),
                 })
                 .collect();
-            (approvals, threads)
+            let review_comments = record
+                .reviewed
+                .iter()
+                .enumerate()
+                .map(|(i, reviewed)| (review_id(number, i), reviewed.comments.clone()))
+                .collect();
+            (approvals, threads, review_comments)
         };
         let comment = |id: String, c: &Comment| comment_json(&url, id, c);
         let comments = issue_comments(&url, number, &pull.comments);
@@ -1674,7 +1680,7 @@ impl LocalStore {
             .enumerate()
             .filter_map(|(i, r)| {
                 Some(ReviewJson {
-                    id: format!("PRR_{}-{}", number.0, i + 1),
+                    id: review_id(number, i),
                     author: r.author.clone(),
                     state: match r.state {
                         ReviewState::Approved => json::ReviewState::Approved,
@@ -1749,6 +1755,7 @@ impl LocalStore {
             checks: pull.checks,
             approvals,
             review_threads,
+            review_comments,
         })
     }
 
@@ -1812,6 +1819,11 @@ impl LocalStore {
             },
         )
     }
+}
+
+/// The ID of the review at `index`, from 0, of the pull request `pr`.
+fn review_id(pr: Number, index: usize) -> String {
+    format!("PRR_{}-{}", pr.0, index + 1)
 }
 
 /// The ID of the `nth` comment, from 1, of the review thread `thread`.
@@ -2691,6 +2703,39 @@ impl PullRecord {
             head,
             comments: texts,
         });
+    }
+
+    /// Takes in `author`'s reply of `body` in the thread `thread`, at `at`
+    /// on `head`: as GitHub does, a review of its own in the state
+    /// `commented`, with an empty body, holding the reply
+    /// (<https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment>,
+    /// whose answer gives the reply's `pull_request_review_id`). `None` where
+    /// it has no such thread.
+    fn replied(
+        &mut self,
+        thread: &str,
+        author: Login,
+        body: &str,
+        head: String,
+        at: Timestamp,
+    ) -> Option<()> {
+        let thread = self.threads.iter_mut().find(|t| t.id == thread)?;
+        thread.comments.push(Comment {
+            author: author.clone(),
+            body: body.into(),
+            created_at: at,
+        });
+        self.reviews.push(Review {
+            author,
+            state: ReviewState::Commented,
+            body: String::new(),
+            submitted_at: at,
+        });
+        self.reviewed.push(Reviewed {
+            head,
+            comments: vec![body.into()],
+        });
+        Some(())
     }
 
     /// What its resource at `resource` shares with an issue's.
@@ -3975,21 +4020,15 @@ impl Store for LocalStore {
     }
 
     async fn reply_in_thread(&self, pr: Number, thread: &str, body: &str) -> Result<()> {
+        let head_ref = self.state().pull(pr)?.head_ref.clone();
+        let head = self.rev(&head_ref).await.unwrap_or_default();
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
-        let thread = state
+        state
             .pull_written(pr, now)?
-            .threads
-            .iter_mut()
-            .find(|t| t.id == thread)
-            .with_context(|| format!("no thread {thread} on {pr}"))?;
-        thread.comments.push(Comment {
-            author: linewright,
-            body: body.into(),
-            created_at: now,
-        });
-        Ok(())
+            .replied(thread, linewright, body, head, now)
+            .with_context(|| format!("no thread {thread} on {pr}"))
     }
 
     async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<git::CommitId> {

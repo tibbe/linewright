@@ -3,7 +3,7 @@
 //! [`Store::item`](super::Store::item) read them, and the completed attempts
 //! of workflow runs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -311,6 +311,9 @@ pub struct StorePull {
     /// Its review threads, resolved or not: the first hundred, each with
     /// its first hundred comments.
     pub review_threads: Vec<ThreadIds>,
+    /// The bodies of each review's comments, oldest first, by the review's
+    /// ID. A reply in a thread is a review of its own.
+    pub review_comments: BTreeMap<String, Vec<String>>,
 }
 
 /// A review that approved a pull request.

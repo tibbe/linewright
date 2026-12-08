@@ -785,6 +785,16 @@ fn text_facts(text: &str) -> EventFacts {
     }
 }
 
+/// The text of a review: its `body`, then its `comments`' bodies, each on
+/// lines of its own, a blank one left out.
+fn review_text(body: &str, comments: &[String]) -> String {
+    let parts = std::iter::once(body).chain(comments.iter().map(String::as_str));
+    parts
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn pull_events(
     pull: &StorePull,
     state: ItemState,
@@ -822,11 +832,18 @@ fn pull_events(
             let reviewed = EventJson::PullRequestReviewSubmitted {
                 actor: review.author.clone(),
             };
+            let text = review_text(
+                &review.body,
+                pull.review_comments
+                    .get(&review.id)
+                    .map_or(&[], Vec::as_slice),
+            );
             let facts = EventFacts {
                 review_state: Some(review.state),
-                ..text_facts(&review.body)
+                ..text_facts(&text)
             };
             found.add(review.created_at, &review.author, reviewed, facts);
+            found.mentioned(review.created_at, &review.author, &text);
         }
     }
     let is_new = |happened: &&Happened| since.is_new(happened.at(), &ChangeKey::happened(happened));
@@ -1109,6 +1126,7 @@ mod tests {
             }],
             approvals: vec![],
             review_threads: vec![],
+            review_comments: BTreeMap::new(),
             requested: vec![],
         }
     }
@@ -1912,6 +1930,134 @@ mod tests {
         );
         assert_eq!(events[1].item, Some(Item::Pull(Number(50))));
         assert_eq!(events[1].facts.base.as_deref(), Some("main"));
+    }
+
+    /// `pull` reviewed in `review`, with comments of `bodies`.
+    fn reviewed(mut pull: StorePull, review: ReviewJson, bodies: &[&str]) -> StorePull {
+        pull.updated_at = pull.updated_at.max(review.created_at);
+        let bodies = bodies.iter().map(|b| (*b).to_string()).collect();
+        pull.review_comments.insert(review.id.clone(), bodies);
+        pull.json.reviews.push(review);
+        pull
+    }
+
+    /// Whether `event` fits a `mentioned` filter of `name`.
+    fn mentions(event: &Event, name: &str) -> bool {
+        let matcher = filters::Matcher::new(vec![name.to_string()], vec![]).unwrap();
+        let filter =
+            filters::Filter::new(event.name(), vec![filters::KeyMatcher::Mentioned(matcher)])
+                .unwrap();
+        filter.fits(&filters::Facts {
+            json: &event.json,
+            event: &event.facts,
+            item: None,
+        })
+    }
+
+    #[test_log::test]
+    fn a_review_whose_comments_mention_is_pull_request_mentioned_once() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let review = review(
+            "R1",
+            "carol",
+            ReviewState::Commented,
+            "Two things.",
+            at(10, 3),
+        );
+        let read = reviewed(
+            pull(),
+            review,
+            &["@dave look here", "and @acme/reviewers here"],
+        );
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
+
+        assert_eq!(
+            jsons(&events),
+            [
+                json!({"event": "pull_request_review_submitted", "actor": "carol"}),
+                json!({"event": "pull_request_mentioned", "actor": "carol"}),
+            ]
+        );
+        let text = "Two things.\n@dave look here\nand @acme/reviewers here";
+        assert_eq!(events[0].facts.new_text.as_deref(), Some(text));
+        assert_eq!(events[1].facts.new_text.as_deref(), Some(text));
+    }
+
+    #[test_log::test]
+    fn a_mention_only_in_a_reviews_comment_fits_the_reviews_mentioned_filter() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let review = review("R1", "carol", ReviewState::ChangesRequested, "", at(10, 3));
+        let read = reviewed(pull(), review, &["@linewright please fix"]);
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
+
+        assert_eq!(
+            jsons(&events),
+            [
+                json!({"event": "pull_request_review_submitted", "actor": "carol"}),
+                json!({"event": "pull_request_mentioned", "actor": "carol"}),
+            ]
+        );
+        assert!(mentions(&events[0], "linewright"));
+        assert!(!mentions(&events[0], "dave"));
+    }
+
+    #[test_log::test]
+    fn a_reply_in_a_thread_that_mentions_is_a_review_and_one_mention_and_no_comment() {
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let reply = review("R2", "carol", ReviewState::Commented, "", at(10, 3));
+        let read = reviewed(pull(), reply, &["@linewright see above"]);
+
+        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
+
+        assert_eq!(
+            jsons(&events),
+            [
+                json!({"event": "pull_request_review_submitted", "actor": "carol"}),
+                json!({"event": "pull_request_mentioned", "actor": "carol"}),
+            ]
+        );
+        assert_eq!(events[0].facts.review_state, Some(ReviewState::Commented));
+        assert_eq!(
+            events[0].facts.new_text.as_deref(),
+            Some("@linewright see above"),
+            "an empty body adds no line"
+        );
+    }
+
+    #[test_log::test]
+    fn an_edit_that_adds_a_mention_to_a_review_or_its_comment_is_no_event() {
+        let first = reviewed(
+            pull(),
+            review(
+                "R1",
+                "carol",
+                ReviewState::Commented,
+                "Looks odd.",
+                at(10, 3),
+            ),
+            &["Why this?"],
+        );
+        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
+        let posted = linewright.poll(at(10, 5), items(vec![pull_read(first)]));
+        assert_eq!(posted.len(), 1, "{posted:?}");
+        let mut edited = reviewed(
+            pull(),
+            review(
+                "R1",
+                "carol",
+                ReviewState::Commented,
+                "Looks odd, @dave.",
+                at(10, 3),
+            ),
+            &["Why this, @linewright?"],
+        );
+        edited.updated_at = at(10, 7);
+
+        let events = linewright.poll(at(10, 8), items(vec![pull_read(edited)]));
+
+        assert_eq!(jsons(&events), Vec::<serde_json::Value>::new());
     }
 
     #[test_log::test]

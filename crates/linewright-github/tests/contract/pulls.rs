@@ -11,6 +11,7 @@ use linewright_core::domain::{
     Thread,
 };
 use linewright_core::store::changes::{ItemRead, StorePull, ThreadIds};
+use linewright_core::store::json;
 use linewright_core::store::{
     AnyItem, IssueRead, NewPull, NewReview, PeoplesPullRead, PostedReview, PushMode, ReviewComment,
     ReviewEvent, Side,
@@ -508,6 +509,9 @@ async fn thread(
         .await
 }
 
+/// A reply in a thread is a review of its own, in the state `commented`,
+/// with an empty body
+/// (<https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment>).
 async fn a_reply_in_a_thread_reads_back_as_linewrights_last_comment_in_it(
     sandbox: Sandbox,
 ) -> Result<()> {
@@ -535,7 +539,32 @@ async fn a_reply_in_a_thread_reads_back_as_linewrights_last_comment_in_it(
         "Because the contract adds it.",
     )?;
     equal("the thread's path", thread.path.as_str(), path.as_str())?;
-    equal("whether it is resolved", &thread.resolved, &false)
+    equal("whether it is resolved", &thread.resolved, &false)?;
+    let reply = vec!["Because the contract adds it.".to_string()];
+    let read = sandbox
+        .eventually(async || {
+            let read = read(&sandbox, pr).await?;
+            ensure!(
+                read.review_comments.values().any(|bodies| *bodies == reply),
+                "no review holds the reply: {:?}",
+                read.review_comments
+            );
+            Ok(read)
+        })
+        .await?;
+    let review = read
+        .json
+        .reviews
+        .iter()
+        .find(|review| read.review_comments.get(&review.id) == Some(&reply))
+        .context("the reply's review is read")?;
+    equal("who posted the reply's review", &review.author, &linewright)?;
+    equal(
+        "the reply's review's state",
+        &review.state,
+        &json::ReviewState::Commented,
+    )?;
+    equal("the reply's review's body", review.body.as_str(), "")
 }
 
 async fn a_resolved_thread_reads_back_resolved(sandbox: Sandbox) -> Result<()> {

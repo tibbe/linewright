@@ -4,7 +4,7 @@
 //! [`Store::changes`]: linewright_core::store::Store::changes
 //! [`Store::item`]: linewright_core::store::Store::item
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use anyhow::{Context, Result};
@@ -86,7 +86,7 @@ const ITEM_FIELDS: Fragment = Fragment {
     comments(last: 100) { nodes { id url author { __typename login } body createdAt publishedAt } }
     reviews(last: 100) { nodes { id author { __typename login } state body submittedAt commit { oid } } }
     reviewThreads(first: 100) {
-      nodes { id path line isOutdated isResolved comments(first: 100) { nodes { id url author { __typename login } body createdAt publishedAt } } }
+      nodes { id path line isOutdated isResolved comments(first: 100) { nodes { id url author { __typename login } body createdAt publishedAt pullRequestReview { id } } } }
     }
     statusCheckRollup {
       contexts(first: 100) {
@@ -144,6 +144,18 @@ struct GqlStoreComment {
     created_at: Timestamp,
     /// `None` for a comment of a review not yet submitted.
     published_at: Option<Timestamp>,
+    /// For a comment of a thread, the review that posted it: a reply in a
+    /// thread is a review of its own
+    /// (<https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment>,
+    /// whose answer gives the reply's `pull_request_review_id`). `None` for
+    /// a comment outside a review.
+    #[serde(default)]
+    pull_request_review: Option<ReviewOfComment>,
+}
+
+#[derive(Deserialize)]
+struct ReviewOfComment {
+    id: String,
 }
 
 impl From<GqlStoreComment> for CommentJson {
@@ -625,6 +637,27 @@ impl GqlStorePull {
                 comments: t.comments.nodes.iter().map(|c| c.id.clone()).collect(),
             })
             .collect();
+        let mut review_comments: BTreeMap<String, Vec<(Timestamp, String)>> = BTreeMap::new();
+        for comment in self
+            .review_threads
+            .nodes
+            .iter()
+            .flat_map(|t| &t.comments.nodes)
+        {
+            if let Some(review) = &comment.pull_request_review {
+                review_comments
+                    .entry(review.id.clone())
+                    .or_default()
+                    .push((comment.created_at, comment.body.clone()));
+            }
+        }
+        let review_comments = review_comments
+            .into_iter()
+            .map(|(review, mut comments)| {
+                comments.sort_by_key(|(at, _)| *at);
+                (review, comments.into_iter().map(|(_, body)| body).collect())
+            })
+            .collect();
         let threads = self
             .review_threads
             .nodes
@@ -696,6 +729,7 @@ impl GqlStorePull {
             checks,
             approvals,
             review_threads,
+            review_comments,
         })
     }
 }
@@ -1049,7 +1083,6 @@ impl GitHub {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
     use linewright_core::domain::{CheckState, Openness};
@@ -1315,6 +1348,48 @@ mod tests {
         assert_eq!(
             read.review_threads[2].comments,
             ["PRRC_kwDOAAsO6M8AAAABHLWHog", "PRRC_kwDOAAsO6M8AAAABHLfz1g"]
+        );
+    }
+
+    /// tibbe/linewright's #1862 as GitHub gave it on 2026-12-08: a review
+    /// that opened a thread, a reply in it, and an approval.
+    const REPLY: &str = include_str!("fixtures/changes-items-reply.json");
+
+    #[test_log::test]
+    fn a_reviews_comments_are_read_by_its_id_and_a_reply_in_a_thread_is_a_review_of_its_own() {
+        let items = read(REPLY);
+
+        let read = pull(&items[&1862]);
+
+        let reviews: Vec<(&str, json::ReviewState)> = read
+            .json
+            .reviews
+            .iter()
+            .map(|r| (r.id.as_str(), r.state))
+            .collect();
+        assert_eq!(
+            reviews,
+            [
+                (
+                    "PRR_kwDOU_pihc8AAAABbkzdXA",
+                    json::ReviewState::ChangesRequested
+                ),
+                ("PRR_kwDOU_pihc8AAAABbk2IgA", json::ReviewState::Commented),
+                ("PRR_kwDOU_pihc8AAAABbk53dg", json::ReviewState::Approved),
+            ]
+        );
+        let starts: Vec<(&str, Vec<&str>)> = read
+            .review_comments
+            .iter()
+            .map(|(id, bodies)| (id.as_str(), bodies.iter().map(|b| &b[..20]).collect()))
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                ("PRR_kwDOU_pihc8AAAABbk2IgA", vec!["I removed the sectio"]),
+                ("PRR_kwDOU_pihc8AAAABbkzdXA", vec!["This file doesn't ex"]),
+            ],
+            "the reply is the comment of its own review, the approval has none"
         );
     }
 
