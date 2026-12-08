@@ -903,7 +903,7 @@ takes `max`.
 
 | Setting | Says | Default |
 | --- | --- | --- |
-| `max` | how many of the output the agent may ask for in one result; for `add_reviewer` and `assign_to_user`, how many accounts and teams it may name | under each output |
+| `max` | how many of the output the agent may ask for in one result; for `add_reviewer` and `assign_to_user`, how many accounts and teams it may name, an account or a team counted once for each issue or pull request that it names it for | under each output |
 | `target` | which item the output writes to: `triggering` (the run's item, or its pull request for an output on a pull request), `"*"` (the item whose number the agent gives) or a number (that item) | `triggering` |
 | `required-labels` | labels that the item must all have; Linewright skips an output whose item lacks one | none |
 | `required-title-prefix` | how the item's title must start; Linewright skips an output whose item's title does not | none |

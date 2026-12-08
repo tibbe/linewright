@@ -131,6 +131,37 @@ impl OutputName {
         }
     }
 
+    /// Whether its `max` counts the accounts and teams that its outputs
+    /// name, each once for each item, rather than the outputs.
+    pub fn counts_accounts(self) -> bool {
+        match self {
+            OutputName::AssignToUser | OutputName::AddReviewer => true,
+            OutputName::CreateIssue
+            | OutputName::UpdateIssue
+            | OutputName::CloseIssue
+            | OutputName::LinkSubIssue
+            | OutputName::AddComment
+            | OutputName::HideComment
+            | OutputName::AddLabels
+            | OutputName::RemoveLabels
+            | OutputName::AssignMilestone
+            | OutputName::UnassignFromUser
+            | OutputName::SetIssueType
+            | OutputName::SetIssueStatus
+            | OutputName::SetIssueField
+            | OutputName::CreatePullRequest
+            | OutputName::PushToPullRequestBranch
+            | OutputName::UpdatePullRequest
+            | OutputName::MarkPullRequestAsReadyForReview
+            | OutputName::ClosePullRequest
+            | OutputName::MergePullRequest
+            | OutputName::CreatePullRequestReviewComment
+            | OutputName::SubmitPullRequestReview
+            | OutputName::ReplyToPullRequestReviewComment
+            | OutputName::ResolvePullRequestReviewThread => false,
+        }
+    }
+
     /// The settings that it takes, in the order of a list of them.
     pub fn settings(self) -> Vec<SettingName> {
         use SettingName as S;
