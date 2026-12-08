@@ -8,18 +8,19 @@ use super::names::{OutputName, SettingName};
 use super::settings::{Can, Settings, Target};
 use crate::store::schemas::{self, OUTPUTS};
 
-/// The schema of `outputs` that `can` allows, `None` where it names no
-/// output. Each `$ref` in it names the store's outputs schema by its `$id`.
-pub fn schema(can: &Can) -> Option<Value> {
+/// The schema of `outputs` that `can` allows: `false`, which nothing
+/// matches, where it names no output. Each `$ref` in it names the store's
+/// outputs schema by its `$id`.
+pub fn schema(can: &Can) -> Value {
     if can.is_empty() {
-        return None;
+        return Value::Bool(false);
     }
     let shapes: Vec<Value> = can.iter().map(shape).collect();
-    Some(json!({
+    json!({
         "description": "The writes to the store that the agent asks for, in the order to make them.",
         "type": "array",
         "items": { "oneOf": shapes },
-    }))
+    })
 }
 
 /// The shape of an entry for the output of `settings`.

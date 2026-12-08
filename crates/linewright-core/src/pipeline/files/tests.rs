@@ -372,6 +372,26 @@ fn messages(contract: &Contract, result: &Value) -> Vec<String> {
 }
 
 #[test_log::test]
+fn a_contract_without_can_refuses_the_key_outputs_in_each_shape() {
+    let by_ref = r##"{"oneOf": [{"$ref": "#/definitions/done"}], "definitions": {"done":
+        {"type": "object", "properties": {"outcome": {"const": "done"}}, "required": ["outcome"]}}}"##;
+
+    for schema in [DONE, by_ref] {
+        let contract = contract_of("", schema);
+        assert!(
+            contract.validator().is_valid(&json!({"outcome": "done"})),
+            "{schema}"
+        );
+        assert!(
+            !contract
+                .validator()
+                .is_valid(&json!({"outcome": "done", "outputs": []})),
+            "{schema}"
+        );
+    }
+}
+
+#[test_log::test]
 fn a_contract_holds_the_outputs_that_can_allows_and_no_others() {
     let contract = contract_of(
         "      add_comment: {}\n      create_issue: { max: 2 }\n",
@@ -415,13 +435,6 @@ fn a_contract_holds_the_outputs_that_can_allows_and_no_others() {
     let alone = jsonschema::draft7::new(composed).unwrap();
     assert!(alone.is_valid(&json!({"outcome": "done", "outputs": [comment]})));
     assert!(!alone.is_valid(&json!({"outcome": "done", "outputs": [{"type": "add_comment"}]})));
-}
-
-#[test_log::test]
-fn a_stage_that_can_ask_for_no_output_has_no_outputs_in_its_contract() {
-    let contract = contract_of("", DONE);
-
-    assert_eq!(contract.schema()["properties"].get("outputs"), None);
 }
 
 #[test_log::test]

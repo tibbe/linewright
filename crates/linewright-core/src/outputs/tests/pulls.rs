@@ -631,7 +631,7 @@ fn a_review_is_a_comment_by_default() {
 
 #[test_log::test]
 fn a_review_must_give_its_event_where_allowed_events_lacks_comment() {
-    let shape = |can: &str| schema(&can_of(can)).unwrap()["items"]["oneOf"][0].clone();
+    let shape = |can: &str| schema(&can_of(can))["items"]["oneOf"][0].clone();
     let requires_event = |of: &Value| of["required"].as_array().unwrap().contains(&json!("event"));
 
     let approving = shape("submit_pull_request_review: { allowed-events: [APPROVE] }\n");

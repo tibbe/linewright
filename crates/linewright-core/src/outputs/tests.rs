@@ -1251,7 +1251,7 @@ fn a_field_is_named_by_its_name_or_its_id_and_held_to_the_allowed_fields() {
 
 #[test_log::test]
 fn the_schema_limits_types_statuses_and_fields_to_those_allowed() {
-    let shape = |can: &str| schema(&can_of(can)).unwrap()["items"]["oneOf"][0].clone();
+    let shape = |can: &str| schema(&can_of(can))["items"]["oneOf"][0].clone();
 
     let types = shape("set_issue_type: { allowed: [Bug] }\n");
     let fields = shape("set_issue_field: { allowed-fields: [Priority] }\n");
@@ -1273,8 +1273,7 @@ fn the_schema_limits_types_statuses_and_fields_to_those_allowed() {
 #[test_log::test]
 fn a_login_that_an_assignment_gives_with_an_at_is_held_to_allowed_and_blocked() {
     let assignees = |can: &str| {
-        schema(&can_of(can)).unwrap()["items"]["oneOf"][0]["properties"]["assignees"]["items"]
-            .clone()
+        schema(&can_of(can))["items"]["oneOf"][0]["properties"]["assignees"]["items"].clone()
     };
 
     let blocked = assignees("assign_to_user: { blocked: [\"ali*\"] }\n");
@@ -1418,7 +1417,7 @@ fn a_number_field_reads_no_text_and_no_fraction() {
 /// The ways the stage's schema of `can` refuses `outputs`, each by its
 /// pointer.
 fn refused_at(can: &str, outputs: &Value) -> Vec<String> {
-    let schema = schema(&can_of(can)).unwrap();
+    let schema = schema(&can_of(can));
     let validator = crate::store::schemas::validator(&schema).unwrap();
     validator
         .iter_errors(outputs)
