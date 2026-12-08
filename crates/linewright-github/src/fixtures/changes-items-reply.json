@@ -1,0 +1,397 @@
+{
+  "data": {
+    "repository": {
+      "i1862": {
+        "__typename": "PullRequest",
+        "number": 1862,
+        "url": "https://github.com/tibbe/linewright/pull/1862",
+        "state": "MERGED",
+        "isDraft": false,
+        "title": "Bring the guides in step with the pipeline, with a pipeline to start from",
+        "body": "No UI change.\n\nThe user-facing guides change here, so this PR needs a person's approval before it merges.\n\n## Summary\n\n```diff\n README.md                      # quick start: copy a pipeline to .linewright/, run lw validate, then serve\n docs/user-guide.md             # the pipeline, what starts a run, assignment, stopping a run,\n                                #   failed runs: comment, Resume / Discard, starting over,\n                                #   Board's statuses, Runs and Run's stages, recurring work as `on` entries\n docs/running.md                # max-runs, require-label, result-retries, ci-grace, merge-method;\n                                #   session settings by worker, the repository's session-env/-pass-env,\n                                #   `scorer`; the repository's files and lw validate in CI;\n                                #   lw resume / lw discard; monitoring; trials of a stage or the whole pipeline\n-docs/tuning-briefs.md\n+docs/tuning-a-pipeline.md      # prompts, result schemas and workers, tried against benchmarks\n AGENTS.md                      # the Briefs section removed; the area guide links docs/tuning-a-pipeline.md\n deploy/README.md               # session records: sessions/RUN_ID/stage-NAME/…, no automation-NAME\n+examples/pipeline/             # a pipeline to start from\n+  pipeline.yaml, prompts/*.md, results/*.schema.json\n```\n\nThe starter pipeline in `examples/pipeline/`:\n\n```mermaid\nflowchart LR\n  nt[labeled needs-triage] --> triage\n  ni[comment on needs-info] --> triage\n  triage -- ready --> design\n  ra[labeled / assigned ready-for-agent] --> design\n  rd[ready-for-agent + linewright:designed] --> implement\n  merged[pr.merged in docs/specs/**] --> dsc[design-spec-change] -- cut --> issues[issues filed ready-for-agent]\n  design -- build --> implement\n  design -- cut --> issues\n  implement -- draft PR --> checks{checks}\n  checks -- passed --> ready[pr.ready]\n  checks -- failed --> fix[fix-checks loop: fix-ci, checks-again, at most 2 rounds]\n  fb[pr.feedback / pr.conflict] --> rework --> checks\n```\n\nNo guide names a fixed stage, an automation, the brief layers or a removed setting (`stages.*`, `briefs`, `spec-glob`, `spec-lookback`, `ci-timeout`, `ci-attempts`, `auto-merge`). The only label whose meaning to Linewright the guides give is `ready-for-human`, as `repository.md` (Labels) does. Every other label's meaning comes from the example pipeline. I checked each command and flag the guides name against `lw --help`, and each screen and button against `crates/linewright-web`.\n\n`AGENTS.md` loses its Briefs section and gets nothing in its place. The spec already links the prompts, and the Specs section already says where the code keeps its copies of the spec's files.\n\nThis PR also fixes two things the old guides had wrong. The maintenance command's output is in `setup.log`, not `maintenance.log`. Session records are kept by run ID, as `deploy/README.md` now says.\n\n## Evidence\n\n- **Before:** the README had no pipeline to start from. A repository without `.linewright/pipeline.yaml` starts no run.\n  **After:** `validate_passes_the_pipeline_to_start_from` runs `lw validate examples/pipeline` and expects exit 0 with no output. It fails without the example and passes with it.\n- The quick start as written passes in a fresh directory:\n  ```\n  $ mkdir -p .linewright && cp -r …/examples/pipeline/. .linewright/ && lw validate; echo $?\n  0\n  ```\n- `scripts/check` passes: fmt, markdown, compose, css, comments, spec, clippy, test and doc.\n\n## Merge Danger\n\n**Door:** two-way\n\nIt changes documentation, adds an example directory and one test.\n\n**Blast Radius:** docs\n\nThe guide `docs/tuning-briefs.md` moves to `docs/tuning-a-pipeline.md`, so outside links to the old path break.\n\nThe review found three things outside this ticket that the maintainer should know about:\n\n- **A run started by `pr.merged` may be cancelled at its next poll (unverified).** A reviewer traced it, but no test confirms it. `factory.rs` `cancel_stopped` reads the run's merged pull request as `Openness::Closed`, and `engine::stopped` then stops the run. No test covers a `pr.merged` run across a poll, and the starter's `design-spec-change` entry depends on one.\n- **Every `pr.feedback` may carry all past feedback.** `factory.rs` passes `Answered::default()`, so it carries everything rather than only the new feedback.\n- **This repository's own setup is not migrated.** Its `.linewright/` still holds only `automations/` and has no `pipeline.yaml`. `deploy/Dockerfile` sets only the operator's `session-pass-env`. Linewright's own deployment needs both before it is redeployed.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nCloses #1824",
+        "createdAt": "2026-12-01T23:58:00Z",
+        "updatedAt": "2026-12-02T06:07:15Z",
+        "closedAt": "2026-12-02T06:07:13Z",
+        "headRefName": "1824-the-guides-in-step-with-the-pipeline",
+        "baseRefName": "main",
+        "mergedAt": "2026-12-02T06:07:13Z",
+        "headRefOid": "a081f3241bd25a06833fa1e45f012708c00b474d",
+        "baseRef": {
+          "target": {
+            "oid": "f81e56dcb91d060182b3ffc9427fd5249ece233c"
+          }
+        },
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "author": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "labels": {
+          "nodes": []
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "tibbe-bot"
+            }
+          ]
+        },
+        "isCrossRepository": false,
+        "headRepository": {
+          "nameWithOwner": "tibbe/linewright"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "__typename": "AssignedEvent",
+              "createdAt": "2026-12-01T23:58:02Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "assignee": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            },
+            {
+              "__typename": "ReadyForReviewEvent",
+              "createdAt": "2026-12-02T00:07:06Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-12-02T00:07:06Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "tibbe"
+              }
+            },
+            {
+              "__typename": "ReviewRequestedEvent",
+              "createdAt": "2026-12-02T06:00:38Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "requestedReviewer": {
+                "__typename": "User",
+                "login": "tibbe"
+              }
+            },
+            {
+              "__typename": "ClosedEvent",
+              "createdAt": "2026-12-02T06:07:13Z",
+              "actor": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              }
+            }
+          ]
+        },
+        "reviewRequests": {
+          "nodes": []
+        },
+        "mergedBy": {
+          "__typename": "User",
+          "login": "tibbe-bot"
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "MjI"
+          },
+          "nodes": [
+            {
+              "path": ".rumdl.toml"
+            },
+            {
+              "path": "AGENTS.md"
+            },
+            {
+              "path": "README.md"
+            },
+            {
+              "path": "crates/linewright/tests/integration/validate.rs"
+            },
+            {
+              "path": "deploy/README.md"
+            },
+            {
+              "path": "docs/running.md"
+            },
+            {
+              "path": "docs/tuning-a-pipeline.md"
+            },
+            {
+              "path": "docs/tuning-briefs.md"
+            },
+            {
+              "path": "docs/user-guide.md"
+            },
+            {
+              "path": "examples/pipeline/pipeline.yaml"
+            },
+            {
+              "path": "examples/pipeline/prompts/design-spec-change.md"
+            },
+            {
+              "path": "examples/pipeline/prompts/design.md"
+            },
+            {
+              "path": "examples/pipeline/prompts/fix-ci.md"
+            },
+            {
+              "path": "examples/pipeline/prompts/implement.md"
+            },
+            {
+              "path": "examples/pipeline/prompts/rework.md"
+            },
+            {
+              "path": "examples/pipeline/prompts/triage.md"
+            },
+            {
+              "path": "examples/pipeline/results/design-spec-change.schema.json"
+            },
+            {
+              "path": "examples/pipeline/results/design.schema.json"
+            },
+            {
+              "path": "examples/pipeline/results/fix-ci.schema.json"
+            },
+            {
+              "path": "examples/pipeline/results/implement.schema.json"
+            },
+            {
+              "path": "examples/pipeline/results/rework.schema.json"
+            },
+            {
+              "path": "examples/pipeline/results/triage.schema.json"
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOU_pihc8AAAABtOllGA",
+              "url": "https://github.com/tibbe/linewright/pull/1862#issuecomment-7330161944",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "CI is green: ready for review.",
+              "createdAt": "2026-12-02T00:07:07Z",
+              "publishedAt": "2026-12-02T00:07:07Z"
+            },
+            {
+              "id": "IC_kwDOU_pihc8AAAABtOlq6Q",
+              "url": "https://github.com/tibbe/linewright/pull/1862#issuecomment-7330163433",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "GitHub requires a code owner's review (@tibbe) before merging. Linewright merges it once GitHub allows it.",
+              "createdAt": "2026-12-02T00:07:11Z",
+              "publishedAt": "2026-12-02T00:07:11Z"
+            },
+            {
+              "id": "IC_kwDOU_pihc8AAAABtUqclw",
+              "url": "https://github.com/tibbe/linewright/pull/1862#issuecomment-7336533143",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "body": "Removed the Prompts section from `AGENTS.md`. The spec already links the prompts, and the Specs section already says that the code keeps its copies of the spec's files at the same paths. The old Briefs section is gone too, and nothing replaces it. The only other change in `AGENTS.md` is the link to the renamed guide, now `docs/tuning-a-pipeline.md`.\n\nThe change is folded into \"Bring the guides in step with the pipeline\", the commit that had written the section. `scripts/check` passes.",
+              "createdAt": "2026-12-02T06:00:38Z",
+              "publishedAt": "2026-12-02T06:00:38Z"
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDOU_pihc8AAAABbkzdXA",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe"
+              },
+              "state": "CHANGES_REQUESTED",
+              "body": "",
+              "submittedAt": "2026-12-02T05:56:43Z",
+              "commit": {
+                "oid": "985000670c821ddaf75c354fde1c45b0e8b42fde"
+              }
+            },
+            {
+              "id": "PRR_kwDOU_pihc8AAAABbk2IgA",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe-bot"
+              },
+              "state": "COMMENTED",
+              "body": "",
+              "submittedAt": "2026-12-02T06:00:36Z",
+              "commit": {
+                "oid": "985000670c821ddaf75c354fde1c45b0e8b42fde"
+              }
+            },
+            {
+              "id": "PRR_kwDOU_pihc8AAAABbk53dg",
+              "author": {
+                "__typename": "User",
+                "login": "tibbe"
+              },
+              "state": "APPROVED",
+              "body": "",
+              "submittedAt": "2026-12-02T06:06:57Z",
+              "commit": {
+                "oid": "a081f3241bd25a06833fa1e45f012708c00b474d"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDOU_pihc6-c2cu",
+              "path": "AGENTS.md",
+              "line": null,
+              "isOutdated": true,
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOU_pihc8AAAABHAmy4g",
+                    "url": "https://github.com/tibbe/linewright/pull/1862#discussion_r4765364962",
+                    "author": {
+                      "__typename": "User",
+                      "login": "tibbe"
+                    },
+                    "body": "This file doesn't exist to narrate the implementation. The prompts are already linked from the spec. Only include what coding agents can't easily find out otherwise.",
+                    "createdAt": "2026-12-02T05:56:20Z",
+                    "publishedAt": "2026-12-02T05:56:43Z",
+                    "pullRequestReview": {
+                      "id": "PRR_kwDOU_pihc8AAAABbkzdXA"
+                    }
+                  },
+                  {
+                    "id": "PRRC_kwDOU_pihc8AAAABHAo__A",
+                    "url": "https://github.com/tibbe/linewright/pull/1862#discussion_r4765401084",
+                    "author": {
+                      "__typename": "User",
+                      "login": "tibbe-bot"
+                    },
+                    "body": "I removed the section and put nothing in its place. The spec links the prompts, and the Specs section already says that the code keeps its copies of the spec's files at the same paths, so nothing in it was hard to find. The only other change in `AGENTS.md` is the area guide's link, now to `docs/tuning-a-pipeline.md`.",
+                    "createdAt": "2026-12-02T06:00:36Z",
+                    "publishedAt": "2026-12-02T06:00:36Z",
+                    "pullRequestReview": {
+                      "id": "PRR_kwDOU_pihc8AAAABbk2IgA"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "statusCheckRollup": {
+          "contexts": {
+            "nodes": [
+              {
+                "__typename": "CheckRun",
+                "name": "markdown",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "compose",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "css",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "comments",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "spec",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "changes",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "fmt",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "clippy (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "test (ubuntu-26.04)",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "doc",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "base-image",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "deploy-images / build",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "binaries",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED"
+              },
+              {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

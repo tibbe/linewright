@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 use chrono::TimeDelta;
 use linewright_core::clock::Clock;
 use linewright_core::domain::{IssueCloseReason, Item, Login, ReviewState};
+use linewright_core::store::Store as _;
 use linewright_core::store::changes::Reviewer;
 use linewright_core::store::filters::EventName;
 use linewright_core::store::json::StatusState;
@@ -480,4 +481,61 @@ async fn a_delivery_about_a_commit_reads_its_check_suites_and_statuses() {
         "no read names the commit, pushed before first sight"
     );
     assert_eq!(seen(&world), [(EventName::CommitStatus, None)]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_reply_in_a_thread_is_a_review_of_its_own_and_its_mention_one_event() {
+    let mut world = World::new().await;
+    world.poll().await;
+    let step = |w: &World| w.clock.advance(TimeDelta::minutes(1));
+    step(&world);
+    let pull = world
+        .store
+        .open_pull_as(
+            "alice",
+            "stream",
+            "Stream it",
+            "",
+            &[("src/export.rs", "a\n")],
+        )
+        .await
+        .unwrap();
+    step(&world);
+    world
+        .store
+        .review_as(
+            "bob",
+            pull,
+            ReviewState::Commented,
+            "Two things.",
+            &[
+                ("src/export.rs", "@carol is this right?"),
+                ("src/export.rs", "@dave and this?"),
+            ],
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    step(&world);
+    world
+        .store
+        .reply_in_thread(pull, &format!("T{}-1", pull.0), "Yes, @bob.")
+        .await
+        .unwrap();
+
+    world.poll().await;
+
+    let by = |login: &str| Some(login.to_string());
+    let on = Some(Item::Pull(pull));
+    assert_eq!(
+        seen_by(&world)[1..],
+        [
+            (EventName::PullRequestOpened, on, by("alice")),
+            (EventName::PullRequestReviewSubmitted, on, by("bob")),
+            (EventName::PullRequestMentioned, on, by("bob")),
+            (EventName::PullRequestReviewSubmitted, on, by(LINEWRIGHT)),
+            (EventName::PullRequestMentioned, on, by(LINEWRIGHT)),
+        ],
+        "one mention for each review, and no comment for the reply"
+    );
 }

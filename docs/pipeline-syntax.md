@@ -357,8 +357,8 @@ event's name, beside what the last column gives.
 | `pull_request_enqueued` | a pull request is added to the merge queue | as `pull_request_synchronized` | the pull request | `actor` |
 | `pull_request_dequeued` | a pull request leaves the merge queue unmerged | as `pull_request_synchronized` | the pull request | `actor` |
 | `pull_request_assigned` | an account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_commented` | a comment is posted on a pull request | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_mentioned` | a pull request's text or a comment on it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
+| `pull_request_commented` | a comment is posted on a pull request, outside a review | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
+| `pull_request_mentioned` | a pull request's text, a comment on it or a review of it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
 | `pull_request_review_requested` | a review of a pull request is asked of an account or a team | `reviewers`, `reviewer_teams`, `authors`, `states`, `skip_bots` | the pull request | `actor` |
 | `pull_request_review_submitted` | a review is posted on a pull request | `mentioned`, `labels`, `review_states`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
 | `pull_request_conflicted` | a pull request comes to conflict with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | the pull request | nothing more |
@@ -424,7 +424,12 @@ What each filter key's values are, and what a value fits
   another character in a segment is refused: a leading `!` does not negate a
   glob, as `not_in` excludes.
 - **The new text,** for `keywords` and `mentioned`: the title and body of an
-  item that is opened, the body of a comment, or the body of a review.
+  item that is opened, the body of a comment, or the text of a review. The
+  text of a review is its body and the bodies of its review comments. An edit
+  is no new text.
+- **A review.** `pull_request_mentioned` happens once for a review whose text
+  mentions an account or a team. A reply in a thread is a review, in the state
+  `commented`.
 
 ## Outputs
 
