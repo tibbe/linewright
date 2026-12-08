@@ -1271,7 +1271,7 @@ impl Run<'_> {
             .collect();
         let started = !ends.is_empty() || self.journal.keys().any(|write| write.visit == visit);
         if !started {
-            let reasons = self.unknown_references(&asked, can, attachments).await;
+            let reasons = self.store_reasons(&asked, can, attachments).await;
             if !reasons.is_empty() {
                 return Ok(Making::SendBack {
                     output: None,
@@ -1499,10 +1499,27 @@ impl Run<'_> {
     /// What the store shows of what `reads` asks for, and of the items that
     /// `required` must fit.
     async fn shown(&self, reads: &Reads, required: &[Required]) -> Result<Shown, OutputError> {
+        let (shown, mut unread) = self.shown_what_it_can(reads, required).await;
+        if unread.is_empty() {
+            Ok(shown)
+        } else {
+            Err(unread.swap_remove(0))
+        }
+    }
+
+    /// What the store shows of what `reads` asks for, and of the items that
+    /// `required` must fit, without what it could not read; with why it
+    /// could not read each of that, in order.
+    async fn shown_what_it_can(
+        &self,
+        reads: &Reads,
+        required: &[Required],
+    ) -> (Shown, Vec<OutputError>) {
         let store_error = |error: anyhow::Error| OutputError::Store {
             error: self.redacted(&error),
         };
         let mut shown = Shown::default();
+        let mut unread = Vec::new();
         let items = reads
             .items
             .iter()
@@ -1511,79 +1528,88 @@ impl Run<'_> {
             if shown.items.contains_key(&number) {
                 continue;
             }
-            let item = match self.store().item(number).await.map_err(store_error)? {
-                Some(ItemRead::Issue(issue)) => ItemShown {
-                    labels: issue.json.labels.clone(),
-                    title: issue.json.title.clone(),
-                    body: issue.json.body.clone(),
-                    author: issue.json.author.clone(),
-                    open: issue.json.state == crate::store::json::IssueState::Open,
-                    comments: issue.json.comments.iter().map(|c| c.id.clone()).collect(),
-                },
-                Some(ItemRead::Pull(pull)) => ItemShown {
-                    labels: pull.labels.clone(),
-                    title: pull.json.title.clone(),
-                    body: pull.json.body.clone(),
-                    author: pull.json.author.clone(),
-                    open: pull.json.state == crate::store::json::PullState::Open,
-                    comments: pull.json.comments.iter().map(|c| c.id.clone()).collect(),
-                },
-                None => {
-                    return Err(OutputError::Store {
-                        error: format!("there is no item {number}"),
-                    });
+            match self.store().item(number).await {
+                Ok(Some(ItemRead::Issue(issue))) => {
+                    shown.items.insert(
+                        number,
+                        ItemShown {
+                            labels: issue.json.labels.clone(),
+                            title: issue.json.title.clone(),
+                            body: issue.json.body.clone(),
+                            author: issue.json.author.clone(),
+                            open: issue.json.state == crate::store::json::IssueState::Open,
+                            comments: issue.json.comments.iter().map(|c| c.id.clone()).collect(),
+                        },
+                    );
                 }
-            };
-            shown.items.insert(number, item);
+                Ok(Some(ItemRead::Pull(pull))) => {
+                    shown.items.insert(
+                        number,
+                        ItemShown {
+                            labels: pull.labels.clone(),
+                            title: pull.json.title.clone(),
+                            body: pull.json.body.clone(),
+                            author: pull.json.author.clone(),
+                            open: pull.json.state == crate::store::json::PullState::Open,
+                            comments: pull.json.comments.iter().map(|c| c.id.clone()).collect(),
+                        },
+                    );
+                }
+                Ok(None) => unread.push(OutputError::Store {
+                    error: format!("there is no item {number}"),
+                }),
+                Err(error) => unread.push(store_error(error)),
+            }
         }
         if reads.milestones {
-            shown.milestones = self.store().milestones().await.map_err(store_error)?;
+            match self.store().milestones().await {
+                Ok(milestones) => shown.milestones = milestones,
+                Err(error) => unread.push(store_error(error)),
+            }
         }
         if reads.statuses {
-            shown.statuses = self.store().issue_statuses().await.map_err(store_error)?;
+            match self.store().issue_statuses().await {
+                Ok(statuses) => shown.statuses = statuses,
+                Err(error) => unread.push(store_error(error)),
+            }
         }
         if reads.fields {
-            shown.fields = self.store().issue_fields().await.map_err(store_error)?;
+            match self.store().issue_fields().await {
+                Ok(fields) => shown.fields = fields,
+                Err(error) => unread.push(store_error(error)),
+            }
         }
         for &number in &reads.pulls {
-            let pull = match self.store().item(number).await.map_err(store_error)? {
-                Some(ItemRead::Pull(pull)) => pull_shown(&pull),
-                Some(ItemRead::Issue(_)) | None => {
-                    return Err(OutputError::Store {
-                        error: format!("there is no pull request {number}"),
-                    });
+            match self.store().item(number).await {
+                Ok(Some(ItemRead::Pull(pull))) => {
+                    shown.pulls.insert(number, pull_shown(&pull));
                 }
-            };
-            shown.pulls.insert(number, pull);
+                Ok(Some(ItemRead::Issue(_)) | None) => unread.push(OutputError::Store {
+                    error: format!("there is no pull request {number}"),
+                }),
+                Err(error) => unread.push(store_error(error)),
+            }
         }
-        Ok(shown)
+        (shown, unread)
     }
 
-    /// The reason for each review comment and thread that `asked`, from
-    /// `can`, names, and that its pull request lacks. A pull request that
-    /// the store does not show is passed over: the outputs on it fail as
-    /// they are made.
-    async fn unknown_references(
+    /// The reason for each output of `asked`, from `can`, that what the
+    /// store shows fails, from one read of what the check needs. What the
+    /// read cannot show is passed over with a warning: the outputs that
+    /// need it fail or skip as they are made.
+    async fn store_reasons(
         &self,
         asked: &Asked,
         can: &Can,
         attachments: Option<&attachments::Dir>,
     ) -> Vec<Reason> {
         let facts = self.facts(attachments);
-        let mut shown = Shown::default();
-        for number in outputs::referenced_pulls(asked, can, &facts) {
-            let reads = Reads {
-                pulls: vec![number],
-                ..Reads::default()
-            };
-            match self.shown(&reads, &[]).await {
-                Ok(one) => shown.pulls.extend(one.pulls),
-                Err(error) => {
-                    warn!(run = %self.id(), item = %number, %error, "the pull request that a result names cannot be read");
-                }
-            }
+        let reads = outputs::store_reads(asked, can, &facts);
+        let (shown, unread) = self.shown_what_it_can(&reads, &[]).await;
+        for error in unread {
+            warn!(run = %self.id(), %error, "what a result names cannot be read to check it");
         }
-        outputs::unknown_references(asked, can, &facts, &shown)
+        outputs::store_reasons(asked, can, &facts, &shown)
     }
 
     /// Makes `write`, journalled as `key`, retried once where a retry could
