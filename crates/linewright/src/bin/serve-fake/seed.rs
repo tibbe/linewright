@@ -1757,8 +1757,7 @@ pub async fn waited_run(work_dir: &Path) -> Result<()> {
         ),
         event("2026-03-01T19:40:12Z", returned("w1", "fn heading")),
         thinking_tokens,
-        json!({"type": "result", "subtype": "success", "is_error": true, "result": "usage limit"})
-            .to_string(),
+        usage_limit_ended(),
         turn_ended_marker(at("2026-03-01T19:40:15Z")?),
         usage_limit_waiting(
             at("2026-03-01T19:40:20Z")?,
@@ -1967,9 +1966,7 @@ const FIRST_SESSION_RUN: i64 = GONE_ON_RUN + 1;
 ///
 /// When the database or the session's record cannot be written.
 pub async fn first_session_run(work_dir: &Path) -> Result<()> {
-    use linewright_core::transcript::{
-        BRIEF, StartedBy, clone_ended, clone_started, record_prompt_stage, turn_marker,
-    };
+    use linewright_core::transcript::{BRIEF, StartedBy, clone_ended, clone_started, turn_marker};
     let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
     let event = |timestamp: &str, mut event: Value| {
         event["timestamp"] = json!(timestamp);
@@ -2002,43 +1999,130 @@ pub async fn first_session_run(work_dir: &Path) -> Result<()> {
             ),
         ],
     )?;
-    record_prompt_stage(&work_dir.join(dir), BRIEF, "sketch")?;
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(work_dir.join("linewright.db"))
-        .foreign_keys(true);
-    let pool = sqlx::SqlitePool::connect_with(options).await?;
-    SeedRun {
+    SketchingRun {
         id: FIRST_SESSION_RUN,
         started_at: "2026-03-02T08:00:00Z",
-        event: scheduled("2026-03-02T08:00:00Z"),
-        item: None,
-        entry: 2,
-        files: keep_seed_files(&pool, "held", &held_files()).await?,
-        branch: None,
-        outcome: "working",
-        ended_at: None,
-        reason: None,
-        discarded: false,
+        dir,
+        harness: "5a1e7c4e-0000-4000-8000-000000000005",
     }
-    .insert(&pool)
-    .await?;
-    insert_session(
-        &pool,
-        FIRST_SESSION_RUN,
-        0,
-        (dir, "sketcher", "5a1e7c4e-0000-4000-8000-000000000005"),
-        false,
-    )
-    .await?;
-    sqlx::query(
-        "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, session)
-         VALUES (?, 1, 'sketch', 1, 0, '2026-03-02T08:00:00Z', 0)",
-    )
-    .bind(FIRST_SESSION_RUN)
-    .execute(&pool)
-    .await?;
-    pool.close().await;
-    Ok(())
+    .record(work_dir)
+    .await
+}
+
+/// A run with no item, working at `sketch`, its first stage, in its first
+/// session, whose record is in `dir`, below the work directory. A schedule
+/// started it, from [`held_files`], so a start leaves it in flight as it
+/// is.
+struct SketchingRun {
+    id: i64,
+    started_at: &'static str,
+    dir: &'static str,
+    /// The harness's ID of its session.
+    harness: &'static str,
+}
+
+impl SketchingRun {
+    /// Records it in the database of `work_dir`, with its brief's stage.
+    async fn record(&self, work_dir: &Path) -> Result<()> {
+        use linewright_core::transcript::{BRIEF, record_prompt_stage};
+        record_prompt_stage(&work_dir.join(self.dir), BRIEF, "sketch")?;
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(work_dir.join("linewright.db"))
+            .foreign_keys(true);
+        let pool = sqlx::SqlitePool::connect_with(options).await?;
+        SeedRun {
+            id: self.id,
+            started_at: self.started_at,
+            event: scheduled(self.started_at),
+            item: None,
+            entry: 2,
+            files: keep_seed_files(&pool, "held", &held_files()).await?,
+            branch: None,
+            outcome: "working",
+            ended_at: None,
+            reason: None,
+            discarded: false,
+        }
+        .insert(&pool)
+        .await?;
+        insert_session(
+            &pool,
+            self.id,
+            0,
+            (self.dir, "sketcher", self.harness),
+            false,
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, session)
+             VALUES (?, 1, 'sketch', 1, 0, ?, 0)",
+        )
+        .bind(self.id)
+        .bind(self.started_at)
+        .execute(&pool)
+        .await?;
+        pool.close().await;
+        Ok(())
+    }
+}
+
+/// The working run whose session waits for the usage limit between turns:
+/// after [`FIRST_SESSION_RUN`].
+const WAITING_RUN: i64 = FIRST_SESSION_RUN + 1;
+
+/// Records in the database of `work_dir` the run [`WAITING_RUN`], with no
+/// item, working at `sketch` in its first session, whose turn ended for
+/// the usage limit and which waits for it, until 10:00, the reset time it
+/// stated. A schedule started it, from [`held_files`], so a start leaves
+/// it in flight as it is.
+///
+/// # Errors
+///
+/// When the database or the session's record cannot be written.
+pub async fn waiting_run(work_dir: &Path) -> Result<()> {
+    use linewright_core::transcript::{
+        BRIEF, StartedBy, turn_ended_marker, turn_marker, usage_limit_waiting,
+    };
+    let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
+    let event = |timestamp: &str, mut event: Value| {
+        event["timestamp"] = json!(timestamp);
+        event.to_string()
+    };
+    let dir = "sessions/waiting/20260302T083000Z-sketch";
+    let lines = [
+        turn_marker(at("2026-03-02T08:30:00Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T08:30:04Z",
+            said("I'll read how the board lays out its lanes."),
+        ),
+        usage_limit_ended(),
+        turn_ended_marker(at("2026-03-02T08:30:06Z")?),
+        usage_limit_waiting(
+            at("2026-03-02T08:30:10Z")?,
+            Some(at("2026-03-02T10:00:00Z")?),
+        ),
+    ];
+    write_files(
+        work_dir,
+        [
+            (
+                format!("{dir}/output.jsonl"),
+                lines.map(|line| line + "\n").concat(),
+            ),
+            (
+                format!("{dir}/{BRIEF}"),
+                "Sketch how to build the change.\n".to_string(),
+            ),
+        ],
+    )?;
+    SketchingRun {
+        id: WAITING_RUN,
+        started_at: "2026-03-02T08:30:00Z",
+        dir,
+        harness: "5a1e7c4e-0000-4000-8000-000000000007",
+    }
+    .record(work_dir)
+    .await
 }
 
 /// The runs of the seed's pipeline that walked its stages before the clock
@@ -2529,6 +2613,12 @@ fn said(text: &str) -> Value {
         "type": "assistant",
         "message": {"content": [{"type": "text", "text": text}]},
     })
+}
+
+/// The harness's result of a turn that the usage limit ended.
+fn usage_limit_ended() -> String {
+    json!({"type": "result", "subtype": "success", "is_error": true, "result": "usage limit"})
+        .to_string()
 }
 
 /// Thinking that shows `text`.
