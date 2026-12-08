@@ -582,6 +582,7 @@ async fn a_scorers_setting_refuses_a_task_whose_config_yaml_cannot_be_used() {
     let prepared = trial::Setting::prepare(
         &task,
         &config,
+        &(world.clock.clone() as Arc<dyn linewright_core::clock::Clock>),
         Arc::new(ScriptedHarness::default()),
         &under.path().join("store"),
         &under.path().join("commits.git"),

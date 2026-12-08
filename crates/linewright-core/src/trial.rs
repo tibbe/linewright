@@ -19,7 +19,7 @@ use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
-use crate::clock::{Clock, Instant, RunningFrom, SystemClock};
+use crate::clock::{Clock, Instant, RunningFrom};
 use crate::clones::Clones;
 use crate::cost::{Figures, RunCost, Spend, Usd};
 use crate::database::Database;
@@ -74,11 +74,13 @@ const BUILD_SECONDS: &str = "build-seconds";
 const COST: &str = "cost.json";
 const COMMITS: &str = "commits.git";
 
-/// What a trial or a scorer runs under: what cancels its run, and where its
-/// sessions' waits for the usage limit hold runs.
+/// What a trial or a scorer runs under: what cancels its run, where its
+/// sessions' waits for the usage limit hold runs, and the clock whose pace
+/// its own clock keeps.
 pub struct Under {
     pub cancel: Cancellation,
     pub usage_limit: UsageLimitWaits,
+    pub clock: Arc<dyn Clock>,
 }
 
 /// The link to the attachment `name` from the writes, its path from them.
@@ -751,6 +753,7 @@ async fn run_in(
     let setting = Setting::prepare(
         task,
         config,
+        &under.clock,
         harness.clone(),
         &own.path.join("store"),
         &out.path().join(COMMITS),
@@ -970,7 +973,8 @@ pub struct Setting {
 
 impl Setting {
     /// Prepares the setting of a scorer's session on `task` with `config`
-    /// and `harness`: seeds the model of GitHub at `root`, its repository at
+    /// and `harness`, its clock keeping `base`'s pace from the task's start:
+    /// seeds the model of GitHub at `root`, its repository at
     /// `repository`, refuses a `config.yaml` on the task's default branch
     /// that Linewright cannot use, prepares the environment, handing the
     /// output of its build and its time to `build_log` when this built it,
@@ -985,12 +989,13 @@ impl Setting {
     pub async fn prepare(
         task: &Task,
         config: &FactoryConfig,
+        base: &Arc<dyn Clock>,
         harness: Arc<dyn Harness>,
         root: &Path,
         repository: &Path,
         build_log: impl Fn(&BuildLog) -> Result<()>,
     ) -> Result<Setting, Unrun> {
-        let clock: Arc<dyn Clock> = Arc::new(RunningFrom::new(task.start()));
+        let clock: Arc<dyn Clock> = Arc::new(RunningFrom::new(base.clone(), task.start()));
         let seeded = LocalStore::from_task(root, repository, task, clock.clone())
             .await
             .context("seeding the model of GitHub from the task")?;
@@ -1020,7 +1025,7 @@ impl Setting {
             store: store.clone(),
             harness,
             bash: config.bash.clone(),
-            clock: Arc::new(SystemClock),
+            clock: base.clone(),
             redaction: config.secrets.redaction().clone(),
             given: config.environments.pipeline.clone(),
             default_branch: settings.default_branch.clone(),
@@ -1034,7 +1039,7 @@ impl Setting {
             head,
             builder,
             config.work.setup(&repo.settings),
-            SystemClock.now(),
+            base.now(),
             max_age,
         )
         .await;
