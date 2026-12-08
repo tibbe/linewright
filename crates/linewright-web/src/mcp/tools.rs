@@ -8,6 +8,8 @@ mod failed_runs;
 mod people;
 mod work;
 
+use std::collections::BTreeSet;
+
 use rmcp::ErrorData;
 use rmcp::handler::server::common::{schema_for_input, schema_for_output};
 use rmcp::model::{CallToolRequestParams, JsonObject, Tool as Listed, ToolAnnotations};
@@ -19,6 +21,7 @@ use linewright_core::access::people::ManagerName;
 use linewright_core::access::{Caller, LevelMarker, NeedsLevel, Permit};
 use linewright_core::actions::Action;
 use linewright_core::api::Sources;
+use linewright_core::phrase::Phrase;
 
 /// What a tool acts on.
 pub(super) struct Context<'a> {
@@ -111,63 +114,55 @@ fn permitted<T: Tool>(
     (read, permit)
 }
 
-/// `arguments` as `T`, or else the refusal of a wrong argument. Where several
-/// are wrong, it names one the call gives ahead of a missing one, and the first
-/// by name within each, whatever order the validator reports its errors in.
+/// `arguments` as `T`, or else the refusal that names each wrong argument:
+/// one the schema does not allow and a required one the call leaves out
+/// alike, once each and in alphabetical order, whatever order the validator
+/// reports its errors in.
 fn read<T: Tool>(arguments: serde_json::Value) -> Result<T, String> {
     let schema = schema_for_input::<T>().expect("the arguments of a tool are an object");
     let schema = serde_json::Value::Object(schema.as_ref().clone());
     let validator = jsonschema::validator_for(&schema).expect("a tool's input schema compiles");
-    if let Some(wrong) = validator
+    let wrong: BTreeSet<String> = validator
         .iter_errors(&arguments)
         .flat_map(|e| wrong_arguments(&e))
-        .min()
-    {
-        return Err(format!("The argument {} is not valid.", wrong.into_name()));
+        .collect();
+    if let Some(refusal) = refusal_naming(wrong) {
+        return Err(refusal);
     }
     serde_json::from_value(arguments).map_err(|e| format!("The arguments do not read: {e}."))
 }
 
-/// An argument that a validation error is about. The variants are in the
-/// order [`read`] prefers them in.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum WrongArgument {
-    /// An argument the call gives that the schema does not allow.
-    Given(String),
-    /// A required argument the call lacks.
-    Missing(String),
-}
-
-impl WrongArgument {
-    /// The argument's name.
-    fn into_name(self) -> String {
-        let (Self::Given(name) | Self::Missing(name)) = self;
-        name
+/// The refusal that names the arguments `wrong`, `None` for none: "The
+/// argument A is not valid." for one, "The arguments A, B and C are not
+/// valid." for more.
+fn refusal_naming(wrong: BTreeSet<String>) -> Option<String> {
+    if wrong.is_empty() {
+        return None;
     }
+    let several = wrong.len() > 1;
+    let named = Phrase::list(wrong.into_iter().map(Phrase::from), "and");
+    Some(if several {
+        format!("The arguments {named} are not valid.")
+    } else {
+        format!("The argument {named} is not valid.")
+    })
 }
 
 /// The arguments that `error` is about: the first of its instance path;
 /// or, for an error about the arguments as a whole, the missing one for
 /// `required` and every unexpected one for `additionalProperties`, and
 /// else none.
-fn wrong_arguments(error: &jsonschema::ValidationError<'_>) -> Vec<WrongArgument> {
+fn wrong_arguments(error: &jsonschema::ValidationError<'_>) -> Vec<String> {
     use jsonschema::error::ValidationErrorKind;
     use jsonschema::paths::LocationSegment;
     if let Some(LocationSegment::Property(name)) = error.instance_path().iter().next() {
-        return vec![WrongArgument::Given(name.into_owned())];
+        return vec![name.into_owned()];
     }
     if let ValidationErrorKind::Required { property } = error.kind() {
-        return property
-            .as_str()
-            .map(|name| WrongArgument::Missing(name.to_string()))
-            .into_iter()
-            .collect();
+        return property.as_str().map(str::to_string).into_iter().collect();
     }
     if let ValidationErrorKind::AdditionalProperties { unexpected } = error.kind() {
-        return unexpected
-            .iter()
-            .map(|name| WrongArgument::Given(name.clone()))
-            .collect();
+        return unexpected.clone();
     }
     Vec::new()
 }

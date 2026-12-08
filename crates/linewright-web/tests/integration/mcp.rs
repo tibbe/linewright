@@ -966,9 +966,8 @@ async fn people_are_listed_100_or_limit_at_a_time_in_the_order_of_their_names() 
     );
 }
 
-/// One the tool's input schema does not allow, named as the schema names it.
-/// Where several are wrong, one the call gives comes ahead of a missing one,
-/// and the first by name within each.
+/// One the tool's input schema does not allow, named as the schema names it,
+/// and once however many errors are about it.
 #[test_log::test(tokio::test)]
 async fn a_call_with_an_argument_its_input_schema_does_not_allow_names_the_argument() {
     let pages = super::benchmarks::with_benchmarks().await;
@@ -989,16 +988,51 @@ async fn a_call_with_an_argument_its_input_schema_does_not_allow_names_the_argum
             json!({ "person_id": 1, "role": "boss" }),
             "role",
         ),
-        ("get_item", json!({ "x": 1 }), "x"),
         ("get_server", json!({ "x": 1 }), "x"),
-        ("list_people", json!({ "limt": 2, "limit": 0 }), "limit"),
-        ("list_people", json!({ "aaa": 1, "limit": 0 }), "aaa"),
+        ("list_people", json!({ "limit": -0.5 }), "limit"),
     ] {
         let called = mcp.call(name, arguments.clone()).await;
 
         assert_eq!(
             refusal(&called),
             format!("The argument {argument} is not valid."),
+            "{name} {arguments}"
+        );
+    }
+}
+
+/// Each argument the tool's input schema does not allow and each required one
+/// the call leaves out, once, in alphabetical order.
+#[test_log::test(tokio::test)]
+async fn a_call_with_several_wrong_arguments_names_each_one() {
+    let pages = super::benchmarks::with_benchmarks().await;
+    let token = token_of(&pages, Role::Manager, "Mona Manager").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    for (name, arguments, arguments_named) in [
+        (
+            "edit_person",
+            json!({ "role": "viewer", "x": 1 }),
+            "person_id and x",
+        ),
+        ("edit_person", json!({ "x": 1 }), "person_id, role and x"),
+        ("get_item", json!({ "x": 1 }), "number and x"),
+        (
+            "list_people",
+            json!({ "limt": 2, "limit": -0.5 }),
+            "limit and limt",
+        ),
+        (
+            "list_people",
+            json!({ "zzz": 1, "aaa": 1, "limit": 0 }),
+            "aaa, limit and zzz",
+        ),
+    ] {
+        let called = mcp.call(name, arguments.clone()).await;
+
+        assert_eq!(
+            refusal(&called),
+            format!("The arguments {arguments_named} are not valid."),
             "{name} {arguments}"
         );
     }
