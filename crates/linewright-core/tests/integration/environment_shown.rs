@@ -25,7 +25,7 @@ async fn environment_of(world: &World, dir: &Path) -> Environment {
         redaction: Redaction::default(),
         given: Arc::default(),
         default_branch: "main".into(),
-        winding_up: linewright_core::winding_up::WindingUp::default(),
+        winding_up: linewright_core::winding_up::WindingUp::new(world.clock.clone()),
         database: Database::open(dir)
             .await
             .unwrap_or_else(|e| panic!("opening the database failed: {e:#}")),

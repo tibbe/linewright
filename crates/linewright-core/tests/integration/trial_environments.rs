@@ -37,7 +37,7 @@ fn builder(world: &World, database: &Database, greeting: &str) -> Builder {
         redaction: Redaction::default(),
         given: Arc::new(given),
         default_branch: "main".into(),
-        winding_up: linewright_core::winding_up::WindingUp::default(),
+        winding_up: linewright_core::winding_up::WindingUp::new(world.clock.clone()),
         database: database.clone(),
     }
 }

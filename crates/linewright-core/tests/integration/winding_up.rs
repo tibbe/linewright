@@ -1,5 +1,7 @@
 //! What Linewright waits for before it exits, and its logging of the wait.
 
+use std::sync::Arc;
+
 use linewright_core::testing::*;
 use linewright_core::winding_up::{Remaining, WindingUp};
 
@@ -35,7 +37,8 @@ fn logged_of(log: &Log, what: &str) -> Vec<String> {
 #[test_log::test(tokio::test)]
 async fn the_wait_logs_each_thing_pending_as_it_begins_and_how_long_it_took_as_it_ends() {
     let (log, _guard) = Log::capture();
-    let winding_up = WindingUp::default();
+    let clock = Arc::new(FakeClock::new());
+    let winding_up = WindingUp::new(clock.clone());
     let release = held(&winding_up, clone("issue-1-AbC123"));
     let mut exiting = winding_up.exiting();
     let published_before = exiting.borrow().clone();
@@ -48,6 +51,7 @@ async fn the_wait_logs_each_thing_pending_as_it_begins_and_how_long_it_took_as_i
     let published_while = exiting.borrow().clone();
     eventually(|| !logged_of(&log, "issue-1-AbC123").is_empty()).await;
     let logged_while = logged_of(&log, "issue-1-AbC123");
+    clock.advance(chrono::TimeDelta::seconds(3));
     release.send(()).unwrap();
     waiting.await.unwrap();
 
@@ -69,7 +73,7 @@ async fn the_wait_logs_each_thing_pending_as_it_begins_and_how_long_it_took_as_i
     );
     assert!(
         log.text()
-            .contains("waited_for=the removal of clone issue-1-AbC123 took="),
+            .contains("waited_for=the removal of clone issue-1-AbC123 took=3s"),
         "{}",
         log.text()
     );
@@ -78,7 +82,7 @@ async fn the_wait_logs_each_thing_pending_as_it_begins_and_how_long_it_took_as_i
 #[test_log::test(tokio::test)]
 async fn the_wait_waits_for_and_logs_what_is_spawned_while_it_waits() {
     let (log, _guard) = Log::capture();
-    let winding_up = WindingUp::default();
+    let winding_up = WindingUp::new(Arc::new(FakeClock::new()));
     let first = held(&winding_up, clone("issue-1-AbC123"));
     let mut exiting = winding_up.exiting();
     let waiting = tokio::spawn({
@@ -111,7 +115,7 @@ async fn the_wait_waits_for_and_logs_what_is_spawned_while_it_waits() {
 #[test_log::test(tokio::test)]
 async fn with_nothing_pending_the_wait_logs_nothing() {
     let (log, _guard) = Log::capture();
-    let winding_up = WindingUp::default();
+    let winding_up = WindingUp::new(Arc::new(FakeClock::new()));
 
     winding_up.wait().await;
 

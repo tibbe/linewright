@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::TimeDelta;
@@ -105,10 +105,6 @@ fn is_set_aside(name: &std::ffi::OsStr) -> bool {
 /// [`Unprepared::Failed`] when the build fails, which leaves no
 /// environment, and [`Unprepared::Unavailable`] when the environment's
 /// directory or locks cannot be had.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
-)]
 pub async fn prepare(
     base: &Path,
     head: &CommitId,
@@ -142,10 +138,10 @@ pub async fn prepare(
                 .map_err(Unprepared::Unavailable)?;
             info!(%head, "the environment of a trial is building");
             let start = Start::Commit(head);
-            let started = Instant::now();
+            let started = builder.clock.instant();
             let built =
                 build_locked(&builder, &builds, &lock, id, start, &settings, fingerprint).await;
-            let time = started.elapsed();
+            let time = builder.clock.instant() - started;
             let output = builds.output(id).map(|output| BuildLog { output, time });
             match built {
                 Ok(built) => (built.id, output),

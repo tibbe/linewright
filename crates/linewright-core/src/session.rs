@@ -956,6 +956,7 @@ async fn run_maintenance(
             &sessions.gh,
         ),
         deadline: Box::pin(deadline.reached()),
+        clock: sessions.clock.as_ref(),
         log: &record.join(transcript::MAINTENANCE_OUTPUT),
     };
     let (ran, leftovers) =

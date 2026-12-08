@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use anyhow::{Context as _, Result, anyhow};
 use tokio::task::{Id, JoinError, JoinSet};
@@ -399,15 +398,11 @@ impl StepContext {
     /// stop left in its place removed first, and gives how it ended: a trial
     /// whose build failed has no score, and a run that did not run or end
     /// otherwise failed.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
     async fn trial(&self, at: &StepAt, under: &Under) -> TrialChange {
-        let started = Instant::now();
+        let started = self.clock.instant();
         let dir = self.output_dir(at);
         remove_left_behind(dir.clone()).await;
-        let (outcome, spent) = match Output::make(&dir) {
+        let (outcome, spent) = match Output::make(self.clock.clone(), &dir) {
             Ok(out) => {
                 let ended = self.trial_into(at, &out, under).await;
                 out.finished();
@@ -430,7 +425,7 @@ impl StepContext {
         ran(
             &outcome,
             spent.unwrap_or(Spent {
-                time: started.elapsed(),
+                time: self.clock.instant() - started,
                 money: None,
                 stages: vec![],
             }),

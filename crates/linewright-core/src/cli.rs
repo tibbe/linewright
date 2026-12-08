@@ -931,7 +931,7 @@ fn read_files(dir: &Path) -> Result<pipeline::FilesRead> {
 /// Runs `command`, then waits for what its work left before Linewright
 /// exits; returns the exit status.
 async fn run(lw: Lw<'_>, command: Command, config: Config, log: &Log) -> u8 {
-    let winding_up = WindingUp::default();
+    let winding_up = WindingUp::new(Arc::new(SystemClock));
     let done = work(lw, command, config, &winding_up, log).await;
     winding_up.wait().await;
     done.unwrap_or_else(|e| {

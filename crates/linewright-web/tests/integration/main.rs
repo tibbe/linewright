@@ -83,7 +83,8 @@ async fn sources(
         environment: linewright_core::api::EnvironmentLink::default(),
         benchmark_runs: linewright_core::api::BenchmarkRunsLink::default(),
         failed_runs: linewright_core::api::FailedRunsLink::default(),
-        exiting: linewright_core::winding_up::WindingUp::default().exiting(),
+        exiting: linewright_core::winding_up::WindingUp::new(std::sync::Arc::new(FakeClock::new()))
+            .exiting(),
     }
 }
 
@@ -138,19 +139,17 @@ impl Web {
         self.listener.stop().await;
     }
 
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+    /// The page at `path` once it is `shown`, looked at again each time its
+    /// stream of events sends a change.
     async fn eventually_page(&self, path: &str, shown: impl Fn(&Html) -> bool) -> Html {
-        let waited = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let html = self.page(path).await;
-                if shown(&html) {
-                    return html;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+        let mut events = stream(self, &format!("/events{path}")).await;
+        loop {
+            let html = self.page(path).await;
+            if shown(&html) {
+                return html;
             }
-        })
-        .await;
-        waited.expect("shown in time")
+            events.recv().await.expect("the page's events go on");
+        }
     }
 }
 

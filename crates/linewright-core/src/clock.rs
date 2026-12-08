@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 pub use tokio::time::Instant;
 
@@ -14,6 +16,26 @@ pub trait Clock: Send + Sync {
     fn instant(&self) -> Instant;
     /// Returns once [`Clock::instant`] is at or past `at`.
     async fn sleep_until_instant(&self, at: Instant);
+}
+
+impl dyn Clock + '_ {
+    /// Returns once [`Clock::instant`] is `wait` past what it was when this
+    /// was called; never, where that is past what an instant holds.
+    pub fn sleep(&self, wait: Duration) -> impl Future<Output = ()> + Send + '_ {
+        let at = self.instant().checked_add(wait);
+        async move {
+            match at {
+                Some(at) => self.sleep_until_instant(at).await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for dyn Clock + '_ {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Clock")
+    }
 }
 
 pub struct SystemClock;

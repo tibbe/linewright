@@ -190,7 +190,7 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         session_token: SessionToken::Separate("session-token".into()),
         secrets: Secrets::default(),
         ends: crate::ending::Ends::new(),
-        winding_up: crate::winding_up::WindingUp::default(),
+        winding_up: crate::winding_up::WindingUp::new(Arc::new(FakeClock::new())),
         commit: COMMIT,
     }
 }
@@ -251,6 +251,7 @@ impl World {
         }
         let harness = Arc::new(ScriptedHarness::default());
         let mut config = config(&dir.path().join("work")).await;
+        config.winding_up = crate::winding_up::WindingUp::new(clock.clone());
         adjust(&mut config);
         config.database = Database::open(&config.work_dir).await?;
         let work_dir = config.work_dir.clone();
