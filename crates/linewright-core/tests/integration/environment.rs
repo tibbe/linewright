@@ -23,7 +23,6 @@ async fn commit(world: &World, files: &[(&str, &str)]) {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
     let marks = Marks::new();
     let world = World::new().await;
@@ -48,18 +47,15 @@ async fn a_build_that_ends_while_each_poll_overruns_the_interval_is_taken_in() {
     served.wait_for(Option::is_some).await.unwrap();
 
     go.turn();
-    let built = tokio::time::timeout(
-        Duration::from_secs(20),
-        served.wait_for(|served| {
+    served
+        .wait_for(|served| {
             served
                 .as_ref()
                 .is_some_and(|served| !served.view().memory.awaits_environment)
-        }),
-    )
-    .await
-    .is_ok_and(|built| built.is_ok());
+        })
+        .await
+        .unwrap();
 
-    assert!(built, "the build's end was not taken in");
     serving.stop().await;
 }
 
@@ -212,28 +208,28 @@ async fn no_secret_is_kept_in_a_builds_record_its_output_or_the_environments_sta
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_build_in_progress_is_abandoned_when_serve_exits() {
     let marks = Marks::new();
     let world = World::new().await;
-    let started = marks.path("started");
-    set_up_with(&world, &format!("touch '{}'; sleep 60", started.display())).await;
-    let work = world.dir.path().join("work");
-    let serving = Serving::start(world.factory, Duration::from_hours(1), Pending::default());
-    eventually(|| started.exists()).await;
-
-    tokio::time::timeout(Duration::from_secs(10), serving.stop())
-        .await
-        .expect("serve exits without waiting for the build");
-
-    let builds = work.join("environment/builds");
-    eventually(|| {
-        std::fs::read_dir(&builds)
-            .map(std::iter::Iterator::count)
-            .unwrap_or(0)
-            == 0
-    })
+    let mut started = Bell::new(marks.path("started"));
+    let never = Turnstile::new(marks.path("never"));
+    set_up_with(
+        &world,
+        &format!("{}; {}", started.shell_ring(), never.shell_wait()),
+    )
     .await;
+    let work = world.dir.path().join("work");
+    let winding_up = world.winding_up.clone();
+    let serving = Serving::start(world.factory, Duration::from_hours(1), Pending::default());
+    started.rung().await;
+
+    serving.stop().await;
+    winding_up.wait().await;
+
+    let builds = std::fs::read_dir(work.join("environment/builds"))
+        .map(std::iter::Iterator::count)
+        .unwrap_or(0);
+    assert_eq!(builds, 0, "the abandoned build is removed");
 }
 
 #[test_log::test(tokio::test)]

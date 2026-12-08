@@ -14,7 +14,7 @@ async fn a_trial_on_a_pipeline_linewright_cannot_use_ends_refused() {
     let (benchmark_runs, id) = launch(&repo, vec![], 1).await;
 
     let serving = serve(world.factory);
-    let record = rests(&benchmark_runs, id, |record| {
+    let record = rests(&benchmark_runs, &serving, id, |record| {
         matches!(record.state, BenchmarkRunState::Ended { .. })
     })
     .await;
@@ -69,7 +69,7 @@ async fn a_benchmark_run_kept_with_no_files_keeps_the_repositorys_files_as_its_t
     assert!(benchmark_runs.pipeline(id).unwrap().is_none());
 
     let serving = serve(world.factory);
-    let record = rests(&benchmark_runs, id, |record| {
+    let record = rests(&benchmark_runs, &serving, id, |record| {
         matches!(record.state, BenchmarkRunState::Ended { .. })
     })
     .await;

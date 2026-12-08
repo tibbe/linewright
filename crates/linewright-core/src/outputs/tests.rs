@@ -337,7 +337,6 @@ fn each_output_on_a_cycle_is_on_a_cycle_that_goes_back() {
 }
 
 #[test_log::test]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 fn outputs_that_all_depend_on_each_other_go_back_bounded_and_the_same_each_time() {
     let count = 300;
     let edges: Vec<(usize, usize)> = (0..count)

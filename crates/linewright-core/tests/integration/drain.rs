@@ -14,7 +14,6 @@ struct Served {
 impl Served {
     /// Serves `world`'s repository with a factory of its own, and waits for
     /// its first poll.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
     async fn start(world: World) -> Served {
         let factory = Factory::start(
             world.store.clone(),
@@ -30,10 +29,7 @@ impl Served {
             Pending::default(),
         );
         let mut served = serving.served.clone();
-        tokio::time::timeout(Duration::from_secs(10), served.wait_for(Option::is_some))
-            .await
-            .expect("the first poll")
-            .unwrap();
+        served.wait_for(Option::is_some).await.unwrap();
         Served { world, serving }
     }
 }
@@ -44,7 +40,7 @@ async fn a_drain_with_nothing_in_flight_ends_serving_as_drained() {
 
     served.serving.drain();
 
-    assert_eq!(served.serving.ended().await, ServeEnd::Drained);
+    assert_eq!(served.serving.finished().await, ServeEnd::Drained);
     drop(served.world);
 }
 

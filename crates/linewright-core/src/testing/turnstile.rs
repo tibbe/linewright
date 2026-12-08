@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 /// or after it.
 pub struct Turnstile {
     path: PathBuf,
-    /// Held open for reading and writing, so that what a turn writes
-    /// outlives it until a wait reads it, and a wait's open does not block
-    /// on a writer (<https://man7.org/linux/man-pages/man7/fifo.7.html>).
     held: std::fs::File,
 }
 
@@ -17,17 +14,7 @@ impl Turnstile {
     /// A turnstile at `path`, letting nothing through yet.
     pub fn new(path: impl Into<PathBuf>) -> Turnstile {
         let path = path.into();
-        let made = std::process::Command::new("mkfifo")
-            .arg(&path)
-            .status()
-            .unwrap_or_else(|e| panic!("running mkfifo {}: {e}", path.display()));
-        assert!(made.success(), "mkfifo {} failed, {made}", path.display());
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
-            .open(&path)
-            .unwrap_or_else(|e| panic!("opening {}: {e}", path.display()));
+        let held = fifo(&path);
         Turnstile { path, held }
     }
 
@@ -48,6 +35,57 @@ impl Turnstile {
         (&self.held)
             .write_all(b"\n")
             .unwrap_or_else(|e| panic!("turning {}: {e}", self.path.display()));
+    }
+}
+
+/// A FIFO made at `path`, held open for reading and writing, so that what is
+/// written to it outlives its writer until it is read, and an open of it
+/// does not block (<https://man7.org/linux/man-pages/man7/fifo.7.html>).
+fn fifo(path: &Path) -> std::fs::File {
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap_or_else(|e| panic!("running mkfifo {}: {e}", path.display()));
+    assert!(made.success(), "mkfifo {} failed, {made}", path.display());
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(path)
+        .unwrap_or_else(|e| panic!("opening {}: {e}", path.display()))
+}
+
+/// A FIFO that a command or a fake program rings, which the test waits on:
+/// each wait takes one ring, whether the ring comes before or after it.
+pub struct Bell {
+    path: PathBuf,
+    rings: tokio::net::unix::pipe::Receiver,
+}
+
+impl Bell {
+    /// A bell at `path`, not rung yet.
+    ///
+    /// # Panics
+    ///
+    /// Outside a runtime.
+    pub fn new(path: impl Into<PathBuf>) -> Bell {
+        let path = path.into();
+        let rings = tokio::net::unix::pipe::Receiver::from_file(fifo(&path))
+            .unwrap_or_else(|e| panic!("listening at {}: {e}", path.display()));
+        Bell { path, rings }
+    }
+
+    /// A shell command that rings it.
+    pub fn shell_ring(&self) -> String {
+        format!("echo > '{}'", self.path.display())
+    }
+
+    /// Returns once it has been rung.
+    pub async fn rung(&mut self) {
+        let mut ring = [0; 1];
+        tokio::io::AsyncReadExt::read_exact(&mut self.rings, &mut ring)
+            .await
+            .unwrap_or_else(|e| panic!("listening at {}: {e}", self.path.display()));
     }
 }
 

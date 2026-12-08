@@ -19,7 +19,7 @@ async fn serve_ends_every_trial_on_a_pipeline_linewright_cannot_use_with_no_scor
         launch(&repo, vec![("short".parse().unwrap(), configuration)], 2).await;
 
     let serving = serve(world.factory);
-    let record = rests(&benchmark_runs, id, |record| {
+    let record = rests(&benchmark_runs, &serving, id, |record| {
         matches!(record.state, BenchmarkRunState::Ended { .. })
     })
     .await;

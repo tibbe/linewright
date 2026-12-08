@@ -95,8 +95,6 @@ impl FakeClock {
     /// The time the next sleep on the wall's clock to begin sleeps until,
     /// waiting for one to begin.
     pub async fn next_sleep(&self) -> Timestamp {
-        // A timeout here would fire while git runs: paused time auto-advances
-        // (<https://docs.rs/tokio/latest/tokio/time/fn.pause.html>).
         self.slept.lock().await.recv().await.unwrap()
     }
 

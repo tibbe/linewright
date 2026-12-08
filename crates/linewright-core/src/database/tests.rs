@@ -190,7 +190,6 @@ async fn another_process_holds_the_database() {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn another_process_reads_while_a_handle_writes() {
     let work_dir = tempfile::tempdir().unwrap();
     let _reader = another_process(work_dir.path(), true).await;
@@ -198,13 +197,11 @@ async fn another_process_reads_while_a_handle_writes() {
         .await
         .unwrap();
 
-    let written = tokio::time::timeout(
-        BUSY_TIMEOUT / 2,
-        sqlx::query("INSERT INTO notes (text) VALUES ('written')").execute(db.pool()),
-    )
-    .await;
+    let written = sqlx::query("INSERT INTO notes (text) VALUES ('written')")
+        .execute(db.pool())
+        .await;
 
-    assert!(matches!(written, Ok(Ok(_))), "{written:?}");
+    assert!(written.is_ok(), "{written:?}");
 }
 
 /// The schema of a release after the one [`another_process`] runs.

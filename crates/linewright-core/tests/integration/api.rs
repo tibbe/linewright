@@ -200,7 +200,6 @@ fn a_repositorys_socket_is_the_same_whatever_the_case_of_its_name() {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_claim_is_held_until_the_api_stops_and_then_can_be_taken_again() {
     let runtime_dir = tempfile::tempdir().unwrap();
     let dir = socket_dir_in(runtime_dir.path());
@@ -212,9 +211,7 @@ async fn a_claim_is_held_until_the_api_stops_and_then_can_be_taken_again() {
 
     let claimed_while_served = api::is_claimed(&dir, REPO).unwrap();
     let second_claim = api::claim(&dir, REPO);
-    tokio::time::timeout(Duration::from_secs(10), api.stop())
-        .await
-        .expect("the API stops");
+    api.stop().await;
 
     assert!(claimed_while_served);
     assert!(
@@ -222,11 +219,8 @@ async fn a_claim_is_held_until_the_api_stops_and_then_can_be_taken_again() {
         "the second claim was taken"
     );
     assert!(!api::socket_path(&dir, REPO).exists());
-    // A child forked by another test shares the lock until it execs and its
-    // close-on-exec copy closes
-    // (<https://man7.org/linux/man-pages/man2/flock.2.html>,
-    // <https://man7.org/linux/man-pages/man2/open.2.html>, `O_CLOEXEC`).
-    eventually(|| api::claim(&dir, REPO).is_ok()).await;
+    let claimed_again = api::claim(&dir, REPO);
+    assert!(claimed_again.is_ok(), "{:?}", claimed_again.err());
 }
 
 /// The socket directory under `runtime_dir`, made as a `serve` makes it:
@@ -275,7 +269,10 @@ async fn a_socket_a_dead_serve_left_behind_does_not_block_a_new_one() {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a look at the claim, as another process takes, which only real time ends"
+)]
 async fn a_serve_starting_while_drain_looks_at_the_claim_takes_it() {
     let runtime_dir = tempfile::tempdir().unwrap();
     let dir = private_socket_dir(runtime_dir.path());

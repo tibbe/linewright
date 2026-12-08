@@ -43,8 +43,8 @@
 //! - `Serving`: a factory serving in the background.
 //!   - `start`: starts serving.
 //!   - `drain`, `stop`, `kill`: drains, stops or aborts it.
-//!   - `has_ended`, `ended`, `finished`: whether it has ended, and waits for
-//!     it to end of its own accord, or however long that takes.
+//!   - `has_ended`, `finished`: whether it has ended, and waits for it to
+//!     end, however long that takes.
 //!   - `failed_polls`: the polls failed since the last that succeeded.
 //! - `view_served`: the view `serve` holds once its first poll ended.
 //! - `before_the_recorded_transcript`: moves a world's clock to just before
@@ -86,11 +86,13 @@
 //! - `Scenario`, `Step`: what the fake `claude` does on `--version` and on a
 //!   turn.
 //!
-//! # `turnstile`: turnstiles
+//! # `turnstile`: turnstiles and bells
 //!
 //! - `Turnstile`: a FIFO a fake program or a command waits at until the test
 //!   lets it through; `new`, `path`, `shell_wait`, `turn`.
 //! - `wait_at_turnstile`: waits at the turnstile at a path until let through.
+//! - `Bell`: a FIFO a command rings, which the test waits on; `new`,
+//!   `shell_ring`, `rung`.
 //!
 //! # `clock`: clocks and times
 //!
