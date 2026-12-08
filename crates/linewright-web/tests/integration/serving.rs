@@ -126,49 +126,6 @@ async fn a_pages_stream_passes_through_a_proxy_unbuffered_unchanged_and_uncached
     assert_passes_through_a_proxy(response.headers());
 }
 
-/// A quiet stream sends a keep-alive once it has been quiet for 15 seconds.
-#[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-async fn a_quiet_pages_stream_sends_a_comment_15_seconds_after_its_last_event_and_none_before() {
-    let pages = pages().await;
-    let response = pages.response("/events/items/1").await;
-    let mut body = response.into_body();
-    let mut next = async || {
-        let frame = body.frame().await.unwrap().unwrap();
-        String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap()
-    };
-
-    let regions = next().await;
-    // The clock is paused only once the regions are sent: the page reads the
-    // runs from SQLite on a thread of SQLx's, which a paused clock does not
-    // wait for before it jumps ahead
-    // (<https://docs.rs/tokio/latest/tokio/time/fn.pause.html>).
-    tokio::time::pause();
-    let sent = tokio::time::Instant::now();
-    let first = next().await;
-    let first_after = sent.elapsed();
-    let second = next().await;
-    let second_after = sent.elapsed();
-
-    assert!(regions.starts_with("data: "), "{regions}");
-    // An event stream's comment line:
-    // https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
-    assert_eq!([first, second], [":\n\n", ":\n\n"]);
-    // Tokio's timer works in milliseconds:
-    // https://docs.rs/tokio/latest/tokio/time/fn.sleep.html
-    let tick = Duration::from_millis(1);
-    let quiet = Duration::from_secs(15);
-    let before_the_pause = Duration::from_secs(1);
-    assert!(
-        (quiet.checked_sub(before_the_pause).unwrap()..=quiet + tick).contains(&first_after),
-        "{first_after:?}"
-    );
-    assert!(
-        (quiet..=quiet + tick).contains(&second_after.checked_sub(first_after).unwrap()),
-        "{first_after:?}, then {second_after:?}"
-    );
-}
-
 /// A `serve` restarted after a drain serves the web UI on the address the
 /// one before it had, though a page's stream was still open as it stopped.
 #[test_log::test(tokio::test)]

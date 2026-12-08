@@ -679,6 +679,7 @@ fn events<Regions>(regions: impl Fn() -> Regions + Send + 'static, watch: caller
 where
     Regions: Future<Output = Vec<(&'static str, String)>> + Send,
 {
+    let clock = watch.clock().clone();
     let events = futures_util::stream::unfold(
         (Sent::default(), Samples::of(&watch), regions, watch, false),
         |(mut sent, mut samples, regions, watch, signed_out)| async move {
@@ -705,5 +706,5 @@ where
             }
         },
     );
-    linewright_core::event_stream::respond(events)
+    linewright_core::event_stream::respond(clock, events)
 }
