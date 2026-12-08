@@ -46,7 +46,7 @@ use linewright::COMMIT;
 use linewright_claude::{ClaudeCode, PROGRAM};
 use linewright_core::access::providers::fake::{FakeGitHub, FakeGoogle};
 use linewright_core::access::providers::{GITHUB_SECRET_VARIABLE, GOOGLE_SECRET_VARIABLE};
-use linewright_core::clock::{Clock, RunningFrom};
+use linewright_core::clock::{Clock, RunningFrom, SystemClock};
 use linewright_core::config::{Config, Settings};
 use linewright_core::factory::{Factory, SessionToken};
 use linewright_core::serving::{self, Starting};
@@ -76,7 +76,8 @@ async fn serve() -> Result<()> {
         .parent()
         .context("serve-fake is in a directory")?
         .to_path_buf();
-    let clock: Arc<dyn Clock> = Arc::new(RunningFrom::new(seed::started_at()));
+    let clock: Arc<dyn Clock> =
+        Arc::new(RunningFrom::new(Arc::new(SystemClock), seed::started_at()));
     let agent = fake_agent(dir, &beside.join("fake-claude"), clock.as_ref())?;
     let front = tls::Front::bind().await?;
     let url = front.url()?;

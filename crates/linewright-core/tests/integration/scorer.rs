@@ -41,7 +41,7 @@ pub(crate) async fn scoring(
     let scoreable = scorer::ScoreableTrial::open(out, &task)
         .await
         .unwrap_or_else(|e| panic!("opening the output: {e}"));
-    let record = ScorerRecord::make(&scoreable)
+    let record = ScorerRecord::make(&scoreable, task.start())
         .unwrap_or_else(|e| panic!("making the scorer's record: {e}"));
     let mut config = config(&under.join("work").join(REPO)).await;
     adjust(&mut config);
@@ -341,7 +341,7 @@ async fn a_score_is_not_kept_over_one_the_output_came_to_hold_while_it_was_made(
     let (task_dir, out) = triage_output(under.path(), "done").await;
     let task = Task::open(&task_dir).await.unwrap();
     let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
-    let record = ScorerRecord::make(&scoreable).unwrap();
+    let record = ScorerRecord::make(&scoreable, task.start()).unwrap();
     let harness = Arc::new(ScriptedHarness::default());
     harness.on_scorer(|_| Ok(scored_as("pass", &[])));
     let config = config(&under.path().join("work").join(REPO)).await;
@@ -380,18 +380,18 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
     let under = tempfile::tempdir().unwrap();
     let (task_dir, out) = triage_output(under.path(), "done").await;
     let task = Task::open(&task_dir).await.unwrap();
-    let reset = soon_after(task.start());
+    let reset = task.start() + chrono::TimeDelta::seconds(1);
     let scoreable = scorer::ScoreableTrial::open(&out, &task).await.unwrap();
-    let record = ScorerRecord::make(&scoreable).unwrap();
+    let record = ScorerRecord::make(&scoreable, task.start()).unwrap();
     let harness = Arc::new(ScriptedHarness::default());
     let followups = Arc::new(Mutex::new(vec![]));
     harness.on_scorer({
-        let (followups, reset) = (followups.clone(), reset.clone());
+        let followups = followups.clone();
         move |call| {
             let mut followups = followups.lock().unwrap();
             followups.push(call.followup.map(str::to_string));
             if followups.len() == 1 {
-                refused_until(reset.at(), call)
+                refused_until(reset, call)
             } else {
                 Ok(scored_as("pass", &[]))
             }
@@ -399,19 +399,26 @@ async fn a_scorers_session_refused_for_the_usage_limit_holds_runs_while_it_waits
     });
     let config = config(&under.path().join("work").join(REPO)).await;
     let winding_up = config.winding_up.clone();
-    let (runner_under, held) = trial_runs::under_reporting();
+    let clock = Arc::new(FakeClock::new());
+    let (runner_under, held) = trial_runs::under_reporting(clock.clone());
 
-    let scored = scorer::run(&task, &scoreable, record, harness, config, &runner_under).await;
+    let (scored, ()) = tokio::join!(
+        scorer::run(&task, &scoreable, record, harness, config, &runner_under),
+        async {
+            held.until(|values| values.last().is_some_and(Option::is_some))
+                .await;
+            clock.advance(chrono::TimeDelta::seconds(1));
+        }
+    );
     winding_up.wait().await;
 
     assert!(scored.is_ok(), "{scored:?}");
-    let resets_at = reset.given();
-    eventually(|| held.values().last() == Some(&None)).await;
+    held.until(|values| values.last() == Some(&None)).await;
     assert_eq!(
         held.values(),
         [
             Some(UsageLimitHeld {
-                resets_at: Some(resets_at)
+                resets_at: Some(reset)
             }),
             None
         ]

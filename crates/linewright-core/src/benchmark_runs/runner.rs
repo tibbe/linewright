@@ -230,6 +230,7 @@ impl BenchmarkRunsRunner {
         let under = Under {
             cancel: cancel.clone(),
             usage_limit: context.usage_limit.clone(),
+            clock: context.clock.clone(),
         };
         info!(benchmark_run = %trial.benchmark_run, task = %at.task, configuration = %at.configuration, repetition = trial.key.repetition, ?step, "a step of a benchmark run starts");
         let task = self.steps.spawn(async move {
@@ -514,7 +515,7 @@ impl StepContext {
         {
             warn!(error = %e, "removing the scorers' records a stop left failed");
         }
-        let record = match ScorerRecord::make(&scoreable) {
+        let record = match ScorerRecord::make(&scoreable, self.clock.now()) {
             Ok(record) => record,
             Err(e) => return scorer_makes_none(Unscored::Unexpected(e)),
         };

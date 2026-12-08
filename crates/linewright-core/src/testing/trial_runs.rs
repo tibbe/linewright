@@ -1,16 +1,17 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::session::Cancellation;
-use crate::testing::write_files;
+use crate::testing::{FakeClock, write_files};
 use crate::trial::{Configuration, Under};
 use crate::usage_limit::{UsageLimitHeld, UsageLimitWaits};
 
 /// What the benchmark runner runs a trial or a scorer under: a cancellation
 /// that nothing else holds, and sessions whose waits for the usage limit
 /// make a hold, each value of which it gives is kept in, in order, as a task
-/// spawned on the current tokio runtime sees it change.
-pub fn under_reporting() -> (Under, Held) {
+/// spawned on the current tokio runtime sees it change; its clock keeps
+/// `clock`'s pace.
+pub fn under_reporting(clock: Arc<FakeClock>) -> (Under, Held) {
     let usage_limit = UsageLimitWaits::default();
     let held = Held::default();
     let mut watched = usage_limit.held();
@@ -19,61 +20,35 @@ pub fn under_reporting() -> (Under, Held) {
         async move {
             while watched.changed().await.is_ok() {
                 let now = *watched.borrow_and_update();
-                held.0.lock().unwrap().push(now);
+                held.0.send_modify(|values| values.push(now));
             }
         }
     });
     let under = Under {
         cancel: Cancellation::default(),
         usage_limit,
+        clock,
     };
     (under, held)
 }
 
 /// The values a usage limit's hold took, in order.
 #[derive(Clone, Debug, Default)]
-pub struct Held(Arc<Mutex<Vec<Option<UsageLimitHeld>>>>);
+pub struct Held(Arc<tokio::sync::watch::Sender<Vec<Option<UsageLimitHeld>>>>);
 
 impl Held {
     /// The values so far.
     pub fn values(&self) -> Vec<Option<UsageLimitHeld>> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-/// A usage limit's reset a second after the moment it is asked for, as the
-/// clock of a trial of a task that starts at `start` tells it: the clock
-/// runs from `start` once the trial begins, after this is made, so the
-/// reset is always ahead of it, by about a second.
-#[derive(Clone)]
-pub struct SoonAfter {
-    start: crate::domain::Timestamp,
-    made: std::time::Instant,
-    given: std::sync::Arc<std::sync::Mutex<Option<crate::domain::Timestamp>>>,
-}
-
-/// A [`SoonAfter`] made now, for a trial of a task that starts at `start`.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-pub fn soon_after(start: crate::domain::Timestamp) -> SoonAfter {
-    SoonAfter {
-        start,
-        made: std::time::Instant::now(),
-        given: std::sync::Arc::default(),
-    }
-}
-
-impl SoonAfter {
-    /// The reset, as of now, which [`SoonAfter::given`] then gives.
-    pub fn at(&self) -> crate::domain::Timestamp {
-        let elapsed = chrono::TimeDelta::from_std(self.made.elapsed()).unwrap();
-        let at = self.start + elapsed + chrono::TimeDelta::seconds(1);
-        *self.given.lock().unwrap() = Some(at);
-        at
+        self.0.borrow().clone()
     }
 
-    /// The last reset [`SoonAfter::at`] gave, failing when it gave none.
-    pub fn given(&self) -> crate::domain::Timestamp {
-        self.given.lock().unwrap().expect("a reset was given")
+    /// Returns once the values so far are `done`.
+    pub async fn until(&self, done: impl FnMut(&Vec<Option<UsageLimitHeld>>) -> bool) {
+        self.0
+            .subscribe()
+            .wait_for(done)
+            .await
+            .expect("the values are kept");
     }
 }
 
@@ -83,6 +58,7 @@ pub fn under_unread() -> Under {
     Under {
         cancel: Cancellation::default(),
         usage_limit: UsageLimitWaits::default(),
+        clock: Arc::new(FakeClock::new()),
     }
 }
 

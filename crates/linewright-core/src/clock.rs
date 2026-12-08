@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -71,52 +72,41 @@ impl Clock for SystemClock {
     }
 }
 
-/// The time as the system's clock would tell it had it read `from` when this
-/// was made: it runs on from there at the system's pace.
+/// A clock that keeps `base`'s pace, its wall's time running from `from` as
+/// `base`'s instant runs from when it was made.
 pub struct RunningFrom {
+    base: Arc<dyn Clock>,
     from: Timestamp,
     made: Instant,
 }
 
 impl RunningFrom {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the system's clocks, which `Clock` stands for"
-    )]
-    pub fn new(from: Timestamp) -> RunningFrom {
-        RunningFrom {
-            from,
-            made: Instant::now(),
-        }
+    pub fn new(base: Arc<dyn Clock>, from: Timestamp) -> RunningFrom {
+        let made = base.instant();
+        RunningFrom { base, from, made }
     }
 }
 
 #[async_trait]
 impl Clock for RunningFrom {
     fn now(&self) -> Timestamp {
-        let elapsed = chrono::TimeDelta::from_std(self.made.elapsed())
+        let elapsed = chrono::TimeDelta::from_std(self.base.instant() - self.made)
             .expect("a running clock is younger than chrono's limit");
         self.from + elapsed
     }
 
     async fn sleep_until(&self, at: Timestamp) {
-        sleep_until(self, at).await;
+        if let Ok(since) = (at - self.from).to_std() {
+            self.base.sleep_until_instant(self.made + since).await;
+        }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the system's clocks, which `Clock` stands for"
-    )]
     fn instant(&self) -> Instant {
-        Instant::now()
+        self.base.instant()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the system's clocks, which `Clock` stands for"
-    )]
     async fn sleep_until_instant(&self, at: Instant) {
-        tokio::time::sleep_until(at).await;
+        self.base.sleep_until_instant(at).await;
     }
 }
 

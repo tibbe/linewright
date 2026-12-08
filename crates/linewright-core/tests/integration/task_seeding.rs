@@ -104,7 +104,7 @@ async fn seeded(root: &Path, task: &Task) -> LocalStore {
         &root.join("store"),
         &root.join("repository.git"),
         task,
-        Arc::new(RunningFrom::new(task.start())),
+        Arc::new(RunningFrom::new(Arc::new(FakeClock::new()), task.start())),
     )
     .await
     .unwrap_or_else(|e| panic!("seeding the store: {e:#}"))

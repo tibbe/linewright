@@ -14,7 +14,6 @@ use super::{
     write_whole_new,
 };
 use crate::benchmarks::ScoreFigures;
-use crate::clock::{Clock, SystemClock};
 use crate::cost::{RunCost, SessionCost, Usd};
 use crate::domain::Timestamp;
 use crate::factory::FactoryConfig;
@@ -222,13 +221,14 @@ pub struct ScorerRecord {
 }
 
 impl ScorerRecord {
-    /// A new, empty directory for the record of a scorer of `scoreable`.
+    /// A new, empty directory for the record of a scorer of `scoreable`,
+    /// made `now`.
     ///
     /// # Errors
     ///
     /// When the directory cannot be made.
-    pub fn make(scoreable: &ScoreableTrial) -> Result<ScorerRecord> {
-        let dir = session::new_record_dir(&scoreable.dir, &Purpose::Scorer, SystemClock.now())
+    pub fn make(scoreable: &ScoreableTrial, now: Timestamp) -> Result<ScorerRecord> {
+        let dir = session::new_record_dir(&scoreable.dir, &Purpose::Scorer, now)
             .context("making the record of the scorer's session")?;
         let relative = dir
             .strip_prefix(&scoreable.dir)
@@ -647,6 +647,7 @@ async fn scorer_in(
     let prepared = Setting::prepare(
         task,
         config,
+        &under.clock,
         harness.clone(),
         &own.path.join("store"),
         &repository,
