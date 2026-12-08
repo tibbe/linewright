@@ -44,33 +44,24 @@ impl Made {
 }
 
 impl Made {
-    /// Holds `comment` for the review of the pull request `pull`: the
-    /// writes that post the comments held for it as a `COMMENT` review
-    /// where it `posts` them, and none otherwise.
-    pub fn hold(&mut self, pull: Number, comment: ReviewComment, posts: bool) -> Vec<Write> {
-        let held = self.held.entry(pull).or_default();
-        held.push(comment);
-        if !posts {
-            return vec![];
-        }
-        vec![Write::Review {
+    /// Holds `comment` for the review of the pull request `pull`.
+    pub fn hold(&mut self, pull: Number, comment: ReviewComment) {
+        self.held.entry(pull).or_default().push(comment);
+    }
+
+    /// The write that posts the comments held for the review of the pull
+    /// request `pull` as a `COMMENT` review, with no body, which holds them
+    /// no more: `None` where none is held.
+    pub fn post_held(&mut self, pull: Number) -> Option<Write> {
+        let comments = self.held.remove(&pull).filter(|held| !held.is_empty())?;
+        Some(Write::Review {
             pull,
             review: NewReview {
                 event: ReviewEvent::Comment,
                 body: String::new(),
-                comments: self.held.remove(&pull).unwrap_or_default(),
+                comments,
             },
-        }]
-    }
-
-    /// Takes in that `writes` are made: the comments that a review of them
-    /// posts are held no more.
-    pub fn record_posted(&mut self, writes: &[Write]) {
-        for write in writes {
-            if let Write::Review { pull, .. } = write {
-                self.held.remove(pull);
-            }
-        }
+        })
     }
 }
 

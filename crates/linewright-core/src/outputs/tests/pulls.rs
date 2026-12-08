@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::{can_of, planned_where, repo, run_on_issue, sent_back};
 use crate::domain::{Check, CheckState, Login, MergeMethod, Number};
 use crate::outputs::*;
+use crate::runs::End;
 use crate::store::ThreadShown;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
@@ -466,8 +467,24 @@ fn comment(body: &str) -> Value {
         "body": body })
 }
 
+/// The outputs of each of `asked`'s steps, in order, each with whether it
+/// has a review.
+fn steps(asked: &Asked) -> Vec<(Vec<usize>, bool)> {
+    asked
+        .steps()
+        .iter()
+        .map(|step| {
+            let review = match step {
+                Step::One(_) => false,
+                Step::Review(review) => review.review().is_some(),
+            };
+            (step.outputs(), review)
+        })
+        .collect()
+}
+
 #[test_log::test]
-fn the_review_comes_after_its_comments_wherever_it_is_in_the_list() {
+fn a_review_and_its_comments_are_one_step_at_the_reviews_place() {
     let asked = super::asked(
         REVIEWS,
         &json!([
@@ -478,12 +495,31 @@ fn the_review_comes_after_its_comments_wherever_it_is_in_the_list() {
         ]),
     );
 
-    assert_eq!(asked.order(), [1, 2, 3, 0]);
-    assert!((0..4).all(|index| !asked.posts_review(index)));
+    assert_eq!(steps(&asked), [(vec![0, 2, 3], true), (vec![1], false)]);
 }
 
 #[test_log::test]
-fn comments_without_a_review_come_after_the_other_outputs_and_the_last_posts_them() {
+fn a_review_whose_comment_needs_a_later_output_waits_for_it() {
+    let asked = super::asked(
+        "create_pull_request_review_comment: {}\nsubmit_pull_request_review: {}\n\
+         add_comment: { max: 2 }\n",
+        &json!([
+            { "type": "submit_pull_request_review", "event": "APPROVE" },
+            { "type": "add_comment", "body": "First.", "output_id": "first" },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "depends-on": "first" },
+            { "type": "add_comment", "body": "Reviewed." },
+        ]),
+    );
+
+    assert_eq!(
+        steps(&asked),
+        [(vec![1], false), (vec![0, 2], true), (vec![3], false)]
+    );
+}
+
+#[test_log::test]
+fn comments_without_a_review_are_one_step_after_the_other_outputs() {
     let asked = super::asked(
         REVIEWS,
         &json!([
@@ -493,22 +529,41 @@ fn comments_without_a_review_come_after_the_other_outputs_and_the_last_posts_the
         ]),
     );
 
-    assert_eq!(asked.order(), [2, 0, 1]);
+    assert_eq!(steps(&asked), [(vec![2], false), (vec![0, 1], false)]);
+}
+
+#[test_log::test]
+fn comments_without_a_review_on_two_pull_requests_go_last_in_the_order_of_their_first_comments() {
+    let on = |pull: u64, body: &str| {
+        json!({ "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+            "body": body, "pull_request_number": pull })
+    };
+    let asked = super::asked(
+        "create_pull_request_review_comment: { target: \"*\", max: 3 }\nadd_comment: { max: 2 }\n",
+        &json!([
+            on(9, "One."),
+            { "type": "add_comment", "body": "Reviewed." },
+            on(8, "Two."),
+            on(9, "Three."),
+            { "type": "add_comment", "body": "Done." },
+        ]),
+    );
+
     assert_eq!(
-        (0..3)
-            .filter(|&index| asked.posts_review(index))
-            .collect::<Vec<_>>(),
-        [1]
+        steps(&asked),
+        [
+            (vec![1], false),
+            (vec![4], false),
+            (vec![0, 3], false),
+            (vec![2], false)
+        ]
     );
 }
 
 #[test_log::test]
 fn held_comments_are_posted_with_the_review_or_else_as_a_comment_review() {
     let mut made = Made::default();
-    assert_eq!(
-        made.hold(Number(8), on_line_3("One.", Side::Right), false),
-        []
-    );
+    made.hold(Number(8), on_line_3("One.", Side::Right));
     let review = planned_where(
         REVIEWS,
         &json!([{ "type": "submit_pull_request_review", "event": "APPROVE", "body": "Good." }]),
@@ -529,12 +584,13 @@ fn held_comments_are_posted_with_the_review_or_else_as_a_comment_review() {
     );
 
     let mut posting = Made::default();
-    posting.hold(Number(8), on_line_3("One.", Side::Right), false);
-    let posted = posting.hold(Number(8), on_line_3("Two.", Side::Right), true);
+    posting.hold(Number(8), on_line_3("One.", Side::Right));
+    posting.hold(Number(8), on_line_3("Two.", Side::Right));
+    let posted = posting.post_held(Number(8));
 
     assert_eq!(
         posted,
-        [Write::Review {
+        Some(Write::Review {
             pull: Number(8),
             review: NewReview {
                 event: ReviewEvent::Comment,
@@ -544,9 +600,10 @@ fn held_comments_are_posted_with_the_review_or_else_as_a_comment_review() {
                     on_line_3("Two.", Side::Right)
                 ],
             },
-        }]
+        })
     );
     assert_eq!(posting.held, BTreeMap::new());
+    assert_eq!(posting.post_held(Number(8)), None, "nothing is held");
 }
 
 #[test_log::test]
@@ -617,7 +674,7 @@ fn a_review_comment_that_needs_its_own_review_goes_back() {
 }
 
 #[test_log::test]
-fn a_held_comment_that_fails_fails_the_output_that_posts_it_and_a_resume_makes_both_again() {
+fn a_review_step_waits_on_what_its_outputs_need_and_a_resume_makes_it_whole_again() {
     let with_review = super::asked(
         "create_pull_request_review_comment: { max: 2 }\nsubmit_pull_request_review: {}\nadd_comment: {}\n",
         &json!([
@@ -631,18 +688,136 @@ fn a_held_comment_that_fails_fails_the_output_that_posts_it_and_a_resume_makes_b
         "create_pull_request_review_comment: { max: 2 }\nadd_comment: {}\n",
         &json!([comment("One."), comment("Two.")]),
     );
+    let review = &with_review.steps()[1];
 
     assert_eq!(
-        with_review.unmet(2, &[false, false, false]),
-        Some(OutputError::CommentFailed)
+        with_review.unmet(review, &[false, false, false]),
+        Some((1, OutputError::DidNotSucceed { id: "first".into() })),
+        "what its own outputs did does not count"
     );
-    assert_eq!(with_review.unmet(2, &[true, true, false]), None);
+    assert_eq!(with_review.unmet(review, &[true, false, false]), None);
     assert_eq!(with_review.with_dependents(&[1].into()), [1, 2].into());
-    assert_eq!(
-        without.unmet(1, &[false, false]),
-        Some(OutputError::CommentFailed)
-    );
+    assert_eq!(with_review.with_dependents(&[2].into()), [1, 2].into());
+    assert_eq!(with_review.with_dependents(&[0].into()), [0, 1, 2].into());
     assert_eq!(without.with_dependents(&[0].into()), [0, 1].into());
+}
+
+#[test_log::test]
+fn an_output_of_a_review_that_needs_another_of_it_through_an_output_between_goes_back() {
+    let reasons = sent_back(
+        REVIEWS,
+        &json!([
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "output_id": "one" },
+            { "type": "add_comment", "body": "Commented.", "depends-on": "one",
+              "output_id": "said" },
+            { "type": "submit_pull_request_review", "body": "B.", "depends-on": "said" }
+        ]),
+    );
+
+    assert_eq!(
+        reasons,
+        [
+            "`outputs[2]`: it is in one step with `outputs[0]`, which it needs through another \
+          output"
+        ]
+    );
+}
+
+/// The step of a review with two comments, `outputs[0]` and `outputs[1]`,
+/// and the review, `outputs[2]`.
+fn review_of_two() -> (Step, ReviewStep) {
+    let asked = super::asked(
+        "create_pull_request_review_comment: { max: 2 }\nsubmit_pull_request_review: {}\n",
+        &json!([comment("One."), comment("Two."),
+            { "type": "submit_pull_request_review", "body": "B." }]),
+    );
+    let step = asked.steps()[0].clone();
+    let Step::Review(review) = step.clone() else {
+        panic!("{step:?} is no review's step");
+    };
+    (step, review)
+}
+
+fn failed(error: OutputError) -> End {
+    End::Failed { error }
+}
+
+#[test_log::test]
+fn where_a_comment_of_a_review_fails_each_other_output_of_its_step_fails_with_it() {
+    let (_, review) = review_of_two();
+    let refused = OutputError::Refused {
+        reason: "no line 9".into(),
+    };
+
+    assert_eq!(
+        review.ended_early(1, &failed(refused.clone())),
+        [
+            (0, failed(OutputError::CommentFailed)),
+            (1, failed(refused)),
+            (2, failed(OutputError::CommentFailed)),
+        ]
+    );
+    assert_eq!(
+        review.ended_early(
+            0,
+            &End::Skipped {
+                why: "it lacks `go`".into()
+            }
+        ),
+        [
+            (
+                0,
+                failed(OutputError::Refused {
+                    reason: "it lacks `go`".into()
+                })
+            ),
+            (1, failed(OutputError::CommentFailed)),
+            (2, failed(OutputError::CommentFailed)),
+        ],
+        "a skipped comment fails its step"
+    );
+}
+
+#[test_log::test]
+fn each_output_of_a_review_ends_as_its_write_and_only_the_review_has_its_warnings() {
+    let (_, review) = review_of_two();
+    let store = failed(OutputError::Store {
+        error: "#8 does not change `src/a.rs`".into(),
+    });
+    let done = |warnings: &[&str]| End::Done {
+        warnings: warnings.iter().map(ToString::to_string).collect(),
+    };
+
+    assert_eq!(
+        review.ended(&store),
+        [(0, store.clone()), (1, store.clone()), (2, store.clone())]
+    );
+    assert_eq!(
+        review.ended(&done(&["late"])),
+        [(0, done(&[])), (1, done(&[])), (2, done(&["late"]))]
+    );
+}
+
+#[test_log::test]
+fn a_review_whose_record_keeps_an_output_failed_is_not_made_again() {
+    let (step, _) = review_of_two();
+    let kept = |ends: Vec<(usize, End)>| ends.into_iter().collect::<BTreeMap<_, _>>();
+    let done = End::Done { warnings: vec![] };
+
+    assert_eq!(step.settled(&kept(vec![])), None);
+    assert_eq!(step.settled(&kept(vec![(0, done.clone())])), None);
+    assert_eq!(
+        step.settled(&kept(vec![
+            (0, done.clone()),
+            (1, failed(OutputError::NothingToPush))
+        ])),
+        Some(vec![
+            (0, done),
+            (1, failed(OutputError::NothingToPush)),
+            (2, failed(OutputError::CommentFailed)),
+        ])
+    );
 }
 
 fn with_threads() -> PullShown {

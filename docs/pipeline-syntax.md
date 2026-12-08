@@ -435,11 +435,15 @@ What each filter key's values are, and what a value fits
 
 The writes that an agent can ask for in its result, under `outputs`. After the
 stage ends, Linewright makes them one after another, in the order of the list,
-but for a review, which it makes after its review comments, and the review
-comments of a pull request that no review is for, which it makes after the
-other outputs. An output is tried
-only where the outputs that it needs succeeded: those of its `depends-on`, and
-the `create_issue` of each `temporary_id` that it names.
+each once the outputs that it needs are done. An output is tried only where
+the outputs that it needs succeeded: those of its `depends-on`, and the
+`create_issue` of each `temporary_id` that it names.
+
+A `submit_pull_request_review` and the review comments of its pull request are
+one step, made at the review's place in the list. The review comments of a pull
+request that no review is for are one step too, posted as a `COMMENT` review
+after the other outputs. Where an output of a step fails or is skipped, nothing
+is posted, and each output of the step fails.
 
 | Output | Linewright |
 | --- | --- |
