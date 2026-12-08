@@ -484,24 +484,18 @@ async fn stream_with_ids(
     receiver
 }
 
-/// The transcript's events, those with an ID, until none comes for a
-/// while.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+/// The transcript's events, those with an ID, until `until` holds of them.
 async fn transcript_events(
     events: &mut tokio::sync::mpsc::UnboundedReceiver<(Option<String>, String)>,
     until: impl Fn(&[(String, String)]) -> bool,
 ) -> Vec<(String, String)> {
     let mut read = vec![];
-    let waited = tokio::time::timeout(Duration::from_secs(10), async {
-        while !until(&read) {
-            let (id, data) = events.recv().await.unwrap();
-            if let Some(id) = id {
-                read.push((id, data));
-            }
+    while !until(&read) {
+        let (id, data) = events.recv().await.unwrap();
+        if let Some(id) = id {
+            read.push((id, data));
         }
-    })
-    .await;
-    assert!(waited.is_ok(), "{read:?}");
+    }
     read
 }
 

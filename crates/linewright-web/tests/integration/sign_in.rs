@@ -658,19 +658,14 @@ fn in_place_of_the_screen(answer: &Answer) -> (Option<(String, bool)>, String) {
 }
 
 /// The events a stream sends, as their text, until it ends.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn sent_until_it_ends(response: axum::response::Response) -> String {
     let mut body = response.into_body();
     let mut sent = Vec::new();
-    let ended = tokio::time::timeout(Duration::from_secs(10), async {
-        while let Some(Ok(frame)) = body.frame().await {
-            if let Ok(data) = frame.into_data() {
-                sent.extend_from_slice(&data);
-            }
+    while let Some(Ok(frame)) = body.frame().await {
+        if let Ok(data) = frame.into_data() {
+            sent.extend_from_slice(&data);
         }
-    })
-    .await;
-    assert!(ended.is_ok(), "the stream still runs");
+    }
     String::from_utf8(sent).expect("a stream sends text")
 }
 
