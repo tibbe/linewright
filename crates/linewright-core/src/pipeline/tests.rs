@@ -1194,6 +1194,13 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         ],
     );
     assert_problems(
+        &in_loop("xx"),
+        &[
+            "the stage `x`'s outcome `passed` leads to `xx`, which is not a stage of the loop `l`: \
+           a stage of a loop names a stage of the same loop, or `end`",
+        ],
+    );
+    assert_problems(
         &format!(
             "{}  b:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done:\n        then: x\n",
             in_loop("end")
