@@ -531,19 +531,19 @@ impl SessionView {
 /// it goes on: while it waits for the usage limit, in a turn or between
 /// turns, a step that says so and until the reset time stated last, if any;
 /// or else while a turn goes on with no entry running, one that says
-/// "working". Each says how long the turn has gone on so far or, between
-/// turns, how long since the last entry.
+/// "working" and how long the turn has gone on so far. The waiting step
+/// shows no time.
 fn working_html(n: usize, model: &Session) -> String {
     let step = model.working().map(|working| {
         let (text, lasted) = match working {
-            Working::Waiting { until, lasted } => (
+            Working::Waiting { until } => (
                 match until {
                     Some(until) => {
                         format!("waiting for the usage limit, until {}", html::time(until))
                     }
                     None => "waiting for the usage limit".to_string(),
                 },
-                lasted.map(Lasted::from),
+                None,
             ),
             Working::Working(lasted) => (WORKING.to_string(), Some(lasted.into())),
         };

@@ -814,14 +814,7 @@ impl Session {
             return None;
         }
         match self.waiting() {
-            Some(wait) => Some(Working::Waiting {
-                until: wait.until,
-                lasted: self.turn_so_far().or_else(|| {
-                    self.last_at()
-                        .or(self.started_at)
-                        .map(|from| self.lasted_from(from))
-                }),
-            }),
+            Some(wait) => Some(Working::Waiting { until: wait.until }),
             None if !self.runs_an_entry() => self.turn_so_far().map(Working::Working),
             None => None,
         }
@@ -900,12 +893,8 @@ impl Session {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Working {
     /// It waits for the usage limit, `until` the reset time stated last, if
-    /// any. In a turn, the turn has gone on `lasted`; between turns, it
-    /// went on `lasted` from its last entry; each where that is known.
-    Waiting {
-        until: Option<Timestamp>,
-        lasted: Option<SessionLasted>,
-    },
+    /// any.
+    Waiting { until: Option<Timestamp> },
     /// Its turn has gone on as long as this, while no entry runs.
     Working(SessionLasted),
 }

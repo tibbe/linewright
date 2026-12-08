@@ -1416,7 +1416,7 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
         [
             heading("30s"),
             step(Some(
-                "waiting for the usage limit, until 2026-10-14 14:30:00 UTC | 5s @ 2026-10-14T14:30:00Z"
+                "waiting for the usage limit, until 2026-10-14 14:30:00 UTC @ 2026-10-14T14:30:00Z"
             ))
         ]
     );
@@ -1439,6 +1439,24 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
         .filter(|(target, _)| target == "#s1-heading" || target == "#s1-working")
         .collect();
     assert_eq!(ended_heading, [heading("50s")]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_session_that_waits_between_turns_with_no_reset_time_says_so_with_no_time() {
+    let waiting = format!(
+        "{}{}\n{}\n",
+        cloned_and_called(),
+        turn_ended_marker(at("2026-10-14T12:00:28Z")),
+        usage_limit_waiting(at("2026-10-14T12:00:30Z"), None),
+    );
+    let pages = triaged(&waiting, serde_json::Value::Null).await;
+
+    let html = pages.page("/runs/1").await;
+
+    assert_eq!(
+        working_step(&html).as_deref(),
+        Some("waiting for the usage limit")
+    );
 }
 
 /// "working" is in secondary text, after a daisyUI `loading` in the
@@ -1618,14 +1636,14 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
         [
             heading("30s"),
             step(
-                "waiting for the usage limit, until 2026-10-14 14:30:00 UTC | 28s @ 2026-10-14T14:30:00Z"
+                "waiting for the usage limit, until 2026-10-14 14:30:00 UTC @ 2026-10-14T14:30:00Z"
             )
         ]
     );
     assert_eq!(
         restated,
         [step(
-            "waiting for the usage limit, until 2026-10-14 15:00:00 UTC | 28s @ 2026-10-14T15:00:00Z"
+            "waiting for the usage limit, until 2026-10-14 15:00:00 UTC @ 2026-10-14T15:00:00Z"
         )],
         "the reset time stated last"
     );
@@ -1653,7 +1671,7 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
     );
     assert_eq!(
         waiting_with_no_reset,
-        [heading("40s"), step("waiting for the usage limit | 38s")]
+        [heading("40s"), step("waiting for the usage limit")]
     );
 }
 
