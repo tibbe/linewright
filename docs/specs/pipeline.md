@@ -116,17 +116,20 @@ the stage's result schema ([Contract](runs.md#contract)).
   without the key `outputs` asks for no write. Linewright defines the key
   `outputs` from the stage's `can`, and adds the key to each shape. The
   stage's result schema does not have the key. Where `can` names no output,
-  the shapes have no `outputs`.
+  each shape gives `outputs` the schema `false`, so that a result with the key
+  `outputs` does not match the result schema.
 - **What `can` puts in the result schema.** One shape of list entry for each
   output that `can` names. The shape has the output's fields, as
   [`store/outputs.schema.json`](store/outputs.schema.json) defines the fields,
   and the output's settings limit the fields ([Outputs](store.md#outputs)).
   The result schema then holds each part of that file that those shapes point
   to. The `$ref`s of those shapes point to those parts in the result schema.
-- **What only Linewright checks.** `max`, an `output_id` or a `temporary_id`
-  that two outputs share, a `depends-on` that names the `output_id` of no
-  earlier output, and a `temporary_id` that an output names and that no
-  earlier `create_issue` has ([Contract](runs.md#contract)).
+- **What only Linewright checks.** Linewright checks `max`, and an
+  `output_id` or a `temporary_id` that two outputs share. Linewright checks a
+  `depends-on` that names the `output_id` of no output. Linewright checks a
+  `temporary_id` that an output names and that no `create_issue` has.
+  Linewright also checks for outputs that depend on each other in a cycle
+  ([Contract](runs.md#contract)).
 - **Any other key.** A result can hold keys other than `outcome` and
   `outputs`. Linewright keeps those keys with the result, and does nothing
   more with those keys.

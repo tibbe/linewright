@@ -233,8 +233,9 @@ steps.
   | [`prompts/parts/too-many-outputs.md`](prompts/parts/too-many-outputs.md) | as the reason when the result asks for more of an output than the output's `max`, but for `assign_to_user` and `add_reviewer` | `{{output}}`: the output's `type`. `{{count}}`: how many of the output the result asks for. `{{max}}`: the output's `max` |
   | [`prompts/parts/too-many-accounts.md`](prompts/parts/too-many-accounts.md) | as the reason when the result names more accounts and teams with `assign_to_user` or `add_reviewer` than the output's `max` ([Outputs](store.md#outputs)) | `{{output}}`: the output's `type`. `{{count}}`: how many accounts and teams the result names with the output. `{{max}}`: the output's `max` |
   | [`prompts/parts/duplicate-id.md`](prompts/parts/duplicate-id.md) | as the reason when two outputs have the same `output_id`, or the same `temporary_id` | `{{key}}`: `output_id` or `temporary_id`. `{{id}}`: the value of the key |
-  | [`prompts/parts/unknown-id.md`](prompts/parts/unknown-id.md) | as the reason when an output names a `temporary_id` that no earlier `create_issue` of the result has | `{{id}}`: that `temporary_id` |
-  | [`prompts/parts/unknown-dependency.md`](prompts/parts/unknown-dependency.md) | as the reason when a `depends-on` names an `output_id` that no earlier output has | `{{id}}`: that `output_id` |
+  | [`prompts/parts/unknown-id.md`](prompts/parts/unknown-id.md) | as the reason when an output names a `temporary_id` that no `create_issue` of the result has | `{{id}}`: that `temporary_id` |
+  | [`prompts/parts/unknown-dependency.md`](prompts/parts/unknown-dependency.md) | as the reason when a `depends-on` names an `output_id` that no output of the result has | `{{id}}`: that `output_id` |
+  | [`prompts/parts/dependency-cycle.md`](prompts/parts/dependency-cycle.md) | as the reason when outputs depend on each other in a cycle ([How Linewright makes the writes](store.md#how-linewright-makes-the-writes)), once for each cycle | `{{cycle}}`: the outputs of the cycle, each as `outputs[N]` in backticks, joined by " → ". N is the place of the output in the list, counted from 0. Each output depends on the next output, or is in one step with the next output. The first output is the output of the cycle that is first in the list. The last output is that output again. A review that has no place in the list does not show |
   | [`prompts/parts/unknown-type.md`](prompts/parts/unknown-type.md), [`prompts/parts/no-types.md`](prompts/parts/no-types.md) | as the reason when an `issue_type` is not one of the repository's issue types: the first file where the repository has issue types, the second file where the repository has none | `{{type}}`: the `issue_type`. `{{types}}`: the repository's issue types, each in backticks, joined by ", " |
   | [`prompts/parts/unknown-review-comment.md`](prompts/parts/unknown-review-comment.md) | as the reason when a `comment_id` is no review comment of the pull request | `{{id}}`: the `comment_id` |
   | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a `thread_id` is no thread of the output's pull request | `{{thread}}`: the `thread_id` |
@@ -271,10 +272,11 @@ steps.
   result with an output that the store refuses for a reason that the session can
   fix. An example is a push that GitHub refuses over a secret. Where the result
   does not match the result schema, each message of the schema's validator is a
-  reason. The agent answers again. Then Linewright makes the outputs of the new
-  result, from the first output. Linewright sends a result back at most
-  `result-retries` times for a stage. After that, the run fails
-  ([Ending](#ending)).
+  reason. The agent answers again. Then Linewright makes each output of the new
+  result
+  ([How Linewright makes the writes](store.md#how-linewright-makes-the-writes)).
+  Linewright sends a result back at most `result-retries` times for a stage.
+  After that, the run fails ([Ending](#ending)).
 - **The reasons that a result fails its schema.** The reasons are those of the
   first row of this table that fits:
 
@@ -428,7 +430,7 @@ A run goes from one outcome to the next as this table says.
   | What happened | The reason |
   | --- | --- |
   | a session reached its `session-timeout` | "it timed out after DURATION", where DURATION is the `session-timeout`, such as "30m" |
-  | Linewright could not use a session's result, and again after Linewright sent the result back ([Contract](#contract)) | "its result was not accepted: WHY", where WHY is what Linewright last sent back to the session |
+  | Linewright could not use a session's result, after Linewright sent results back `result-retries` times ([Contract](#contract)) | "its result was not accepted: WHY", where WHY is each reason for which the session's last result failed, joined by "; " |
   | a session failed on its infrastructure, and again on the retry ([Retries](#ending)) | "it failed on its infrastructure: ERROR", where ERROR is what the part that failed gives, such as the harness's API |
   | a read of GitHub that the run needed failed, and again on the retry ("GitHub fails" below) | "the request to GitHub failed: ERROR", where ERROR is what GitHub gives |
   | the harness ended a session with an error | "the harness ended it with `KIND`", where KIND is the harness's name for the error, such as `error_max_turns` |
