@@ -177,13 +177,18 @@ async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     harness
         .on_scorer(|_| Ok(json!({"outcome": "gave-up", "reason": "The output is empty."}).into()));
     let gave_up = scoring(&task, &out, under.path(), harness.clone(), |_| {}).await;
-    harness.on_scorer(|_| {
-        Ok(json!({
-            "outcome": "judged",
-            "correctness": {"reasoning": "It passes.", "verdict": "pass"},
-            "leak": {"reasoning": "It read the pull request.", "found": true},
+    harness.on_scorer(|call| {
+        Ok(match call.followup {
+            None => Answer {
+                message: "It passes.".to_string(),
+            },
+            Some(_) => json!({
+                "outcome": "judged",
+                "correctness": {"reasoning": "It passes.", "verdict": "pass"},
+                "leak": {"reasoning": "It read the pull request.", "found": true},
+            })
+            .into(),
         })
-        .into())
     });
     let unmatched = scoring(&task, &out, under.path(), harness, |config| {
         config.result_retries = 1;
@@ -197,11 +202,13 @@ async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     );
     let unmatched = unmatched.expect_err("a result never accepted is no score");
     let said = unmatched.to_string();
-    assert!(
-        said.starts_with(
-            "The scorer's session ended without a score: its result was not accepted: "
-        ) && said.contains("/leak"),
-        "{said}"
+    assert_eq!(
+        said.split("\n\n").next(),
+        Some(
+            "The scorer's session ended without a score: its result was not accepted: \
+             `/leak`: \"calls\" is a required property"
+        ),
+        "the reason is the last result's reasons, not the follow-up prompt: {said}"
     );
     assert_eq!(entries(&out), vec!["outcome", "task"]);
 }

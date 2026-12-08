@@ -9,7 +9,7 @@ use crate::attachments::{BadReference, Refusal};
 use crate::domain;
 use crate::outputs::ItemRef;
 use crate::results::{Mismatch, ParseError};
-use crate::store::json::{self, EventJson, ItemJson};
+use crate::store::json::{self, EventJson, ItemJson, NonEmpty};
 use crate::store::operations::Reason;
 use crate::trial::scorer::TrialCopy;
 
@@ -228,8 +228,17 @@ pub fn result(schema: &Value) -> String {
 
 /// `prompts/follow-ups/result-error.md`, with each of `reasons` that the
 /// result failed for, joined by "; ".
-pub fn result_error(reasons: &[String]) -> String {
-    fill(RESULT_ERROR, &[("error", &reasons.join("; "))])
+pub fn result_error(reasons: &NonEmpty<String>) -> String {
+    fill(RESULT_ERROR, &[("error", &joined(reasons))])
+}
+
+/// Each of `reasons` that a result failed for, joined by "; ".
+pub fn joined(reasons: &NonEmpty<String>) -> String {
+    reasons
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// `prompts/follow-ups/usage-limit-reset.md`.
@@ -352,23 +361,20 @@ fn attachment(refusal: &Refusal) -> String {
 /// The reasons a result cannot be used, for `error`: a part for a missing
 /// JSON object or outcome, and the validator's message, at its place, for
 /// any other mismatch.
-pub fn parse_reasons(error: &ParseError) -> Vec<String> {
+pub fn parse_reasons(error: &ParseError) -> NonEmpty<String> {
     match error {
-        ParseError::NotAnObject => vec![part(NO_JSON_OBJECT, &[])],
-        ParseError::Schema(mismatches) => mismatches
-            .iter()
-            .map(|mismatch| match mismatch {
-                Mismatch::NoOutcome { outcomes } => {
-                    part(NO_OUTCOME, &[("outcomes", &listed(outcomes))])
-                }
-                Mismatch::UnknownOutcome { outcome, outcomes } => part(
-                    UNKNOWN_OUTCOME,
-                    &[("outcome", outcome), ("outcomes", &listed(outcomes))],
-                ),
-                Mismatch::At { at, error: message } => format!("`{at}`: {message}"),
-                Mismatch::Whole { error: message } => message.clone(),
-            })
-            .collect(),
+        ParseError::NotAnObject => NonEmpty::new(part(NO_JSON_OBJECT, &[]), vec![]),
+        ParseError::Schema(mismatches) => mismatches.map(|mismatch| match mismatch {
+            Mismatch::NoOutcome { outcomes } => {
+                part(NO_OUTCOME, &[("outcomes", &listed(outcomes))])
+            }
+            Mismatch::UnknownOutcome { outcome, outcomes } => part(
+                UNKNOWN_OUTCOME,
+                &[("outcome", outcome), ("outcomes", &listed(outcomes))],
+            ),
+            Mismatch::At { at, error: message } => format!("`{at}`: {message}"),
+            Mismatch::Whole { error: message } => message.clone(),
+        }),
     }
 }
 
@@ -452,7 +458,7 @@ mod tests {
         );
         assert_eq!(
             parse_reasons(&ParseError::NotAnObject),
-            ["it is not a JSON object alone"]
+            NonEmpty::new("it is not a JSON object alone".to_string(), vec![])
         );
     }
 

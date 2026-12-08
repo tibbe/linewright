@@ -22,6 +22,7 @@ use crate::redaction::Redaction;
 use crate::results::{self, ParseError, ResultObject};
 use crate::runs::UnexpectedEnd;
 use crate::secrets::Secrets;
+use crate::store::json::NonEmpty;
 use crate::store::{Identity, Store};
 use crate::transcript::{self, MaintenanceStatus};
 use crate::usage_limit::{Deadline, UsageLimitWaits, Waits};
@@ -386,13 +387,46 @@ pub(crate) fn new_record_dir(
 
 /// Why a result goes back to its session.
 pub(crate) enum Rejection {
-    /// Sent back with `followup`, counted against `result-retries`.
-    Retry(String),
+    /// Sent back for these reasons, counted against `result-retries`.
+    Retry(NonEmpty<String>),
 }
 
 /// Sends a result that does not parse back to the session with its `error`.
 pub(crate) fn parse_retry(error: &ParseError) -> Rejection {
-    Rejection::Retry(prompts::result_error(&prompts::parse_reasons(error)))
+    Rejection::Retry(prompts::parse_reasons(error))
+}
+
+/// How many results a session has sent back, out of the `result-retries`
+/// allowed: it decides, for each result that is not accepted, between
+/// sending it back and giving up.
+pub(crate) struct SendBacks {
+    allowed: u32,
+    sent: u32,
+}
+
+impl SendBacks {
+    pub(crate) fn new(result_retries: u32) -> SendBacks {
+        SendBacks {
+            allowed: result_retries,
+            sent: 0,
+        }
+    }
+
+    /// The follow-up prompt that sends back a result not accepted for
+    /// `reasons`, or, once `result-retries` results have gone back,
+    /// `NotAccepted` with `reasons` joined by "; ".
+    pub(crate) fn send_back(
+        &mut self,
+        reasons: &NonEmpty<String>,
+    ) -> Result<String, UnexpectedEnd> {
+        if self.sent >= self.allowed {
+            return Err(UnexpectedEnd::NotAccepted {
+                why: prompts::joined(reasons),
+            });
+        }
+        self.sent += 1;
+        Ok(prompts::result_error(reasons))
+    }
 }
 
 /// Runs a session until `accept` takes the result its turn's last message
@@ -433,29 +467,29 @@ async fn conversation<T>(
     first: NextTurn,
     accept: impl Fn(&ResultObject) -> Result<T, Rejection>,
 ) -> Result<(T, Turn), Failure> {
-    let mut sent_back = 0;
+    let mut send_backs = SendBacks::new(sessions.result_retries);
     let mut turn = take_turn(sessions, ctx, spec, first).await?;
     loop {
         let read = results::read(&turn.message, sessions.secrets.redaction())
             .map_err(|error| parse_retry(&error));
-        let followup = match read.and_then(|object| Ok((accept(&object)?, object))) {
+        let reasons = match read.and_then(|object| Ok((accept(&object)?, object))) {
             Ok((result, object)) => {
                 record(spec, "result.json", &object.pretty());
                 return Ok((result, turn));
             }
-            Err(Rejection::Retry(followup)) => followup,
+            Err(Rejection::Retry(reasons)) => reasons,
         };
-        if sent_back >= sessions.result_retries {
-            let session_log = scrub(&turn.message, &spec.dir);
-            return Err(Ended {
-                end: UnexpectedEnd::NotAccepted {
-                    why: followup.trim_end().to_string(),
-                },
-                log_tail: LogTail::session(&tail(&session_log)),
+        let followup = match send_backs.send_back(&reasons) {
+            Ok(followup) => followup,
+            Err(end) => {
+                let session_log = scrub(&turn.message, &spec.dir);
+                return Err(Ended {
+                    end,
+                    log_tail: LogTail::session(&tail(&session_log)),
+                }
+                .into());
             }
-            .into());
-        }
-        sent_back += 1;
+        };
         let step = NextTurn::Resume {
             session: SessionRef::Id(turn.session.clone()),
             prompt: followup,
@@ -1067,4 +1101,66 @@ pub(crate) fn lock_set_whole<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reasons(first: &str, rest: &[&str]) -> NonEmpty<String> {
+        NonEmpty::new(
+            first.to_string(),
+            rest.iter().map(ToString::to_string).collect(),
+        )
+    }
+
+    #[test_log::test]
+    fn a_session_is_sent_back_as_often_as_allowed_and_then_ends_with_its_last_results_reasons() {
+        let mut send_backs = SendBacks::new(2);
+
+        let first = send_backs.send_back(&reasons("it is not a JSON object alone", &[]));
+        let second = send_backs.send_back(&reasons(
+            "`/outputs`: \"none\" is not of type \"array\"",
+            &[],
+        ));
+        let third = send_backs.send_back(&reasons(
+            "no `create_issue` of the result has the `temporary_id` `lw_abc`",
+            &["`/leak`: \"calls\" is a required property"],
+        ));
+
+        assert_eq!(
+            first,
+            Ok(
+                "Your final message could not be used: it is not a JSON object alone\n\n\
+                Answer again with only the result JSON object.\n"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            second,
+            Ok("Your final message could not be used: `/outputs`: \"none\" is not of type \"array\"\n\n\
+                Answer again with only the result JSON object.\n"
+                .to_string())
+        );
+        assert_eq!(
+            third,
+            Err(UnexpectedEnd::NotAccepted {
+                why: "no `create_issue` of the result has the `temporary_id` `lw_abc`; \
+                      `/leak`: \"calls\" is a required property"
+                    .to_string()
+            })
+        );
+    }
+
+    #[test_log::test]
+    fn with_no_retries_the_first_result_not_accepted_ends_the_session() {
+        let mut send_backs = SendBacks::new(0);
+
+        assert_eq!(
+            send_backs.send_back(&reasons("it is not a JSON object alone", &[])),
+            Err(UnexpectedEnd::NotAccepted {
+                why: "it is not a JSON object alone".to_string()
+            })
+        );
+    }
 }

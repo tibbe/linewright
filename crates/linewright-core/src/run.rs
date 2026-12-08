@@ -40,7 +40,7 @@ use crate::session::{
 };
 use crate::session_env::{Given, OperatorEnv, SessionEnv};
 use crate::store::changes::ItemRead;
-use crate::store::json::{EventJson, ItemJson};
+use crate::store::json::{EventJson, ItemJson, NonEmpty};
 use crate::store::operations::{
     self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Write, WriteError, Written,
 };
@@ -459,7 +459,7 @@ enum Making {
     /// to the session: they are those of `output` where one was refused.
     SendBack {
         output: Option<OutputName>,
-        reasons: Vec<Reason>,
+        reasons: NonEmpty<Reason>,
     },
     Failed(FailReason),
     /// `serve` stops before the next write.
@@ -583,19 +583,17 @@ impl Run<'_> {
                             });
                             let reason = match output {
                                 _ if secret => FailReason::SecretPushedOutsideAResult,
-                                Some(output) => {
-                                    FailReason::OutputsFailed(crate::store::json::NonEmpty::new(
-                                        OutputFailed {
-                                            output,
-                                            error: OutputError::Store {
-                                                error: texts(&reasons).join("; "),
-                                            },
+                                Some(output) => FailReason::OutputsFailed(NonEmpty::new(
+                                    OutputFailed {
+                                        output,
+                                        error: OutputError::Store {
+                                            error: prompts::joined(&texts(&reasons)),
                                         },
-                                        vec![],
-                                    ))
-                                }
+                                    },
+                                    vec![],
+                                )),
                                 None => FailReason::Session(UnexpectedEnd::NotAccepted {
-                                    why: texts(&reasons).join("; "),
+                                    why: prompts::joined(&texts(&reasons)),
                                 }),
                             };
                             self.next(Happened::Failed(reason))?
@@ -1114,8 +1112,7 @@ impl Run<'_> {
             },
             (None, None) => NextTurn::Start,
         };
-        let mut sent_back = 0;
-        let mut last_sent: Option<Vec<String>> = None;
+        let mut send_backs = session::SendBacks::new(sessions.result_retries);
         let conversed = loop {
             let turn = match session::take_turn(sessions, ctx, &mut spec, next).await {
                 Ok(turn) => turn,
@@ -1186,22 +1183,21 @@ impl Run<'_> {
                     }
                 }
             };
-            if sent_back >= sessions.result_retries {
-                let log = session::scrub(&turn.message, &spec.dir);
-                break Err(Ended {
-                    end: UnexpectedEnd::NotAccepted {
-                        why: last_sent.unwrap_or(reasons).join("; "),
-                    },
-                    log_tail: LogTail::session(&session::tail(&log)),
+            let prompt = match send_backs.send_back(&reasons) {
+                Ok(prompt) => prompt,
+                Err(end) => {
+                    let log = session::scrub(&turn.message, &spec.dir);
+                    break Err(Ended {
+                        end,
+                        log_tail: LogTail::session(&session::tail(&log)),
+                    }
+                    .into());
                 }
-                .into());
-            }
-            sent_back += 1;
+            };
             next = NextTurn::Resume {
                 session: SessionRef::Id(turn.session.clone()),
-                prompt: prompts::result_error(&reasons),
+                prompt,
             };
-            last_sent = Some(reasons);
         };
         session::end(sessions, &spec.record, &spec.report, spec.waits.deadline());
         conversed
@@ -1293,7 +1289,7 @@ impl Run<'_> {
         let started = !ends.is_empty() || self.journal.keys().any(|write| write.visit == visit);
         if !started {
             let reasons = self.store_reasons(&asked, can, attachments).await;
-            if !reasons.is_empty() {
+            if let Some(reasons) = NonEmpty::from_vec(reasons) {
                 return Ok(Making::SendBack {
                     output: None,
                     reasons,
@@ -1339,7 +1335,7 @@ impl Run<'_> {
                 Stepped::SendBack(name, reason) => {
                     return Ok(Making::SendBack {
                         output: Some(name),
-                        reasons: vec![reason],
+                        reasons: NonEmpty::new(reason, vec![]),
                     });
                 }
             };
@@ -2035,8 +2031,8 @@ enum Conversed {
 }
 
 /// `reasons`, each in the words that send it back to the session.
-fn texts(reasons: &[Reason]) -> Vec<String> {
-    reasons.iter().map(ToString::to_string).collect()
+fn texts(reasons: &NonEmpty<Reason>) -> NonEmpty<String> {
+    reasons.map(ToString::to_string)
 }
 
 /// The agent stage `name` of the pipeline of `files`, loops' own included.

@@ -854,8 +854,8 @@ pub enum UnexpectedEnd {
         after: std::time::Duration,
         setting: TimeoutSetting,
     },
-    /// Its last result was still not accepted, `why` being what was last
-    /// sent back to it.
+    /// Its last result was still not accepted, `why` being each reason
+    /// that result failed for, joined by "; ".
     NotAccepted { why: String },
     /// It failed on its infrastructure, and again on the retry, with `error`.
     Infrastructure { error: String },
