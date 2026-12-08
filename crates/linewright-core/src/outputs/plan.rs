@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::asked::Asked;
 use super::asked::{
     Accounts, AddReviewer, AssignToUser, BodyOperation, ClosePullRequest, CreateReviewComment,
     FieldRef, FieldValue, IssueField, ItemNumber, ItemRef, MarkReady, MergePullRequest,
@@ -13,12 +12,12 @@ use super::asked::{
 };
 use super::names::{Needs, OutputName, SettingName};
 use super::schema::glob_fits;
-use super::settings::{Can, Settings, Target};
+use super::settings::{Settings, Target};
 use crate::domain::{Check, CheckState, Item, Login, MergeMethod, Number, UpdateMethod};
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
 use crate::store::operations::{
-    CloseAs, FileIssue, IssueUpdate, OpenPull, Reason, RepoFacts, RunFacts, Write,
+    CloseAs, FileIssue, IssueUpdate, OpenPull, RepoFacts, RunFacts, Write,
 };
 use crate::store::{
     HideReason, IssueFieldDefinition, IssueStatus, Milestone, NewReview, ReviewComment,
@@ -86,98 +85,6 @@ impl Made {
             }
         }
     }
-}
-
-/// The pull requests whose review comments and threads the outputs of
-/// `asked`, from `can`, name, which [`unknown_references`] reads.
-pub fn referenced_pulls(asked: &Asked, can: &Can, run: &RunFacts) -> Vec<Number> {
-    let mut pulls = Vec::new();
-    for (requested, _) in references(asked) {
-        if let Some(pull) = referenced_pull(requested, can, run)
-            && !pulls.contains(&pull)
-        {
-            pulls.push(pull);
-        }
-    }
-    pulls
-}
-
-/// The pull request whose review comment or thread `requested`, from
-/// `can`, names: `None` where it cannot be told.
-fn referenced_pull(requested: &Requested, can: &Can, run: &RunFacts) -> Option<Number> {
-    let settings = can.get(requested.output.name())?;
-    item_of(&requested.output, settings, run, &Made::default()).ok()
-}
-
-/// The reason for each review comment and each thread that an output of
-/// `asked`, from `can`, names and its pull request, as `shown` shows it,
-/// does not have, in the order of the result.
-pub fn unknown_references(asked: &Asked, can: &Can, run: &RunFacts, shown: &Shown) -> Vec<Reason> {
-    let mut reasons = Vec::new();
-    for (requested, reference) in references(asked) {
-        let Some(pull) =
-            referenced_pull(requested, can, run).and_then(|number| shown.pulls.get(&number))
-        else {
-            continue;
-        };
-        match reference {
-            Reference::Comment(id) if pull.thread_of(id).is_none() => {
-                reasons.push(Reason::UnknownReviewComment { id: id.to_string() });
-            }
-            Reference::Thread(id) if !pull.threads.iter().any(|thread| thread.id == id) => {
-                reasons.push(Reason::UnknownThread {
-                    thread: id.to_string(),
-                });
-            }
-            Reference::Comment(_) | Reference::Thread(_) => {}
-        }
-    }
-    reasons
-}
-
-/// A review comment or a thread that an output names, by its ID.
-enum Reference<'a> {
-    Comment(&'a str),
-    Thread(&'a str),
-}
-
-/// Each output of `asked` that names a review comment or a thread, with
-/// what it names.
-fn references(asked: &Asked) -> impl Iterator<Item = (&Requested, Reference<'_>)> {
-    asked
-        .requested()
-        .iter()
-        .filter_map(|requested| match &requested.output {
-            Output::ReplyToPullRequestReviewComment(reply) => {
-                Some((requested, Reference::Comment(&reply.comment_id.0)))
-            }
-            Output::ResolvePullRequestReviewThread(resolve) => {
-                Some((requested, Reference::Thread(&resolve.thread_id)))
-            }
-            Output::CreateIssue(_)
-            | Output::UpdateIssue(_)
-            | Output::CloseIssue(_)
-            | Output::LinkSubIssue(_)
-            | Output::AddComment(_)
-            | Output::HideComment(_)
-            | Output::AddLabels(_)
-            | Output::RemoveLabels(_)
-            | Output::AssignMilestone(_)
-            | Output::AssignToUser(_)
-            | Output::UnassignFromUser(_)
-            | Output::SetIssueType(_)
-            | Output::SetIssueStatus(_)
-            | Output::SetIssueField(_)
-            | Output::CreatePullRequest(_)
-            | Output::PushToPullRequestBranch(_)
-            | Output::MarkPullRequestAsReadyForReview(_)
-            | Output::UpdatePullRequest(_)
-            | Output::ClosePullRequest(_)
-            | Output::MergePullRequest(_)
-            | Output::AddReviewer(_)
-            | Output::CreatePullRequestReviewComment(_)
-            | Output::SubmitPullRequestReview(_) => None,
-        })
 }
 
 /// What becomes of an output whose push found nothing to push, by its
@@ -488,7 +395,7 @@ impl PullShown {
     }
 
     /// The thread that holds the review comment `id`.
-    fn thread_of(&self, id: &str) -> Option<&ThreadIds> {
+    pub(super) fn thread_of(&self, id: &str) -> Option<&ThreadIds> {
         self.threads
             .iter()
             .find(|thread| thread.comments.iter().any(|comment| comment == id))
@@ -1250,7 +1157,7 @@ fn globs_fit(globs: &[String], name: &str) -> bool {
 }
 
 /// The item that `output` writes to, by its `target`.
-fn item_of(
+pub(super) fn item_of(
     output: &Output,
     settings: &Settings,
     run: &RunFacts,

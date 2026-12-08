@@ -723,14 +723,21 @@ fn a_comment_or_a_thread_that_the_pull_request_lacks_goes_back_with_its_part() {
     )
     .unwrap();
 
-    let pulls = referenced_pulls(&asked, &can, &run_with_pull());
+    let reads = store_reads(&asked, &can, &run_with_pull());
     let reasons: Vec<String> =
-        unknown_references(&asked, &can, &run_with_pull(), &showing(with_threads()))
+        store_reasons(&asked, &can, &run_with_pull(), &showing(with_threads()))
             .iter()
             .map(Reason::to_string)
             .collect();
 
-    assert_eq!(pulls, [Number(8)]);
+    assert_eq!(
+        reads,
+        Reads {
+            pulls: vec![Number(8)],
+            ..Reads::default()
+        },
+        "one read of the pull request that they name"
+    );
     assert_eq!(
         reasons,
         [

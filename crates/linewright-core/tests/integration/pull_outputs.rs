@@ -39,6 +39,11 @@ const SCHEMA: &str =
 /// alice's that changes `src/export.rs`, which bob has just reviewed with
 /// a comment on it, not yet seen.
 async fn reviewed(outputs: Value) -> (World, Number) {
+    reviewed_in(PIPELINE, outputs).await
+}
+
+/// [`reviewed`], with `pipeline` as the repository's pipeline.
+async fn reviewed_in(pipeline: &str, outputs: Value) -> (World, Number) {
     let mut world = World::new().await;
     world
         .store
@@ -46,7 +51,7 @@ async fn reviewed(outputs: Value) -> (World, Number) {
             "maintainer",
             "main",
             &[
-                (".linewright/pipeline.yaml", PIPELINE),
+                (".linewright/pipeline.yaml", pipeline),
                 (".linewright/prompts/review.md", "Review {{item}}.\n"),
                 (".linewright/results/review.schema.json", SCHEMA),
             ],
@@ -143,6 +148,35 @@ async fn a_reply_to_a_comment_that_the_pull_request_lacks_goes_back_and_nothing_
         .filter(|body| !body.starts_with("The run failed"))
         .collect();
     assert_eq!(written, Vec::<String>::new(), "nothing is written");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_reply_to_a_comment_that_its_pull_request_lacks_goes_back_though_another_pull_request_cannot_be_read()
+ {
+    let pipeline = PIPELINE.replace(
+        "reply_to_pull_request_review_comment: {}",
+        "reply_to_pull_request_review_comment: { target: '*', max: 2 }",
+    );
+    let (mut world, pull) = reviewed_in(&pipeline, json!([])).await;
+    world.harness.on_stage("review", move |_| {
+        Ok(json!({ "outcome": "done", "outputs": [
+            { "type": "reply_to_pull_request_review_comment", "comment_id": "PRRC_gone",
+              "body": "Done.", "pull_request_number": pull.0 },
+            { "type": "reply_to_pull_request_review_comment", "comment_id": "PRRC_else",
+              "body": "Done.", "pull_request_number": 404 }
+        ] })
+        .into())
+    });
+
+    world.poll().await;
+
+    let turns = world.harness.turns();
+    assert_eq!(turns.len(), 2, "the result goes back once");
+    assert_eq!(
+        turns[1].prompt,
+        "Your final message could not be used: no review comment of the pull request has the \
+         ID `PRRC_gone`\n\nAnswer again with only the result JSON object.\n"
+    );
 }
 
 #[test_log::test(tokio::test)]

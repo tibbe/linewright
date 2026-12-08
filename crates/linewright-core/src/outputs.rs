@@ -8,6 +8,7 @@ mod names;
 mod plan;
 mod schema;
 mod settings;
+mod store_check;
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +24,8 @@ pub use asked::{
 pub use names::{Needs, OutputName, SettingName};
 pub use plan::{
     ItemShown, Made, OutputError, Planned, PullShown, Reads, Required, Shown, nothing_to_push,
-    plan, reads, referenced_pulls, requirements, unknown_references,
+    plan, reads, requirements,
 };
 pub use schema::schema;
 pub use settings::{Can, Settings, Target, can};
+pub use store_check::{store_reads, store_reasons};
