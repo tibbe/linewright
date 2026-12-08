@@ -251,7 +251,7 @@ value is a setting apart from the operator's value
 | `setup.max-age`                              | 24h                                         |
 | `setup.timeout`                              | 60m                                         |
 | `maintenance` (a command, [Maintenance](runs.md#maintenance)) | none                       |
-| `result-retries`                             | 1                                           |
+| `result-retries`                             | 2                                           |
 | `scorer` (the session settings of a scorer, [Session settings](#session-settings)) | none: the whole pipeline's |
 | `require-label`                              | none: every issue and pull request          |
 | `log-format` (`text`, `json`)                | `text` on a terminal, `json` otherwise      |

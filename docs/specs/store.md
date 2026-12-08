@@ -209,11 +209,12 @@ the writes.
 | `resolve_pull_request_review_thread` | resolves a review thread | `thread_id` | |
 
 - **The fields.** [`store/outputs.schema.json`](store/outputs.schema.json)
-  defines the fields of each output, under the output's name.
+  defines the fields of each output, under the output's name. Linewright can
+  read each value that the result schema allows.
 - **`output_id` and `depends-on`.** Each output may also give an `output_id`
   and `depends-on`. An `output_id` is a name of the agent's choice that is
-  unique in the result. `depends-on` is the `output_id` of an earlier output,
-  or a list of such `output_id`s.
+  unique in the result. `depends-on` is the `output_id` of another output of
+  the result, or a list of such `output_id`s.
 
 ### Settings
 
@@ -291,8 +292,25 @@ Each output takes `max`. The table gives the other settings.
 ### How Linewright makes the writes
 
 After a stage ends, Linewright makes the outputs of the stage's result, one
-after another, in the order of the list.
+after another. Each time, Linewright makes the first output of the list that is
+ready. An output is ready when each output on which the output depends is done.
+An output is done when the output has succeeded, failed or been skipped.
 
+- **What an output depends on.** An output depends on each output that the
+  output's `depends-on` names. An output that names a `temporary_id`, in a
+  field or as `#ID` in a body, depends on the `create_issue` that has the
+  `temporary_id`.
+- **A review and the review's comments.** A `submit_pull_request_review` and
+  the comments that the review posts are one step in the order. The step
+  depends on each output on which the review or one of the comments depends.
+  An output that depends on the review or on one of the comments depends on
+  the step. Where the result has no `submit_pull_request_review`, the step is
+  at the end of the list. Where the step fails, the review and each of the
+  comments fail.
+- **A cycle.** Where outputs depend on each other in a cycle, the result goes
+  back to the session ([Contract](runs.md#contract)). An output that depends on
+  itself is a cycle. A comment that depends on the review that posts the
+  comment is also a cycle.
 - **Each output whole.** Linewright writes an output whole, or not at all,
   but for the links of a new issue. Where Linewright files the issue and
   cannot then mark the issue as blocked, the issue stays. The run's record
@@ -300,21 +318,16 @@ after another, in the order of the list.
 - **A failure stops no other output.** Where an output fails, Linewright
   goes on with the next output. The run fails after its outputs are done
   ([Ending](runs.md#ending)).
-- **`depends-on`.** The `depends-on` of an output names other outputs.
-  Linewright tries the output only after each of those named outputs has
-  succeeded. Where one of the named outputs failed or was skipped, the output
-  fails without a try. Each output that depends on that output also fails
-  without a try.
+- **A dependency that does not succeed.** Linewright tries an output only
+  after each output on which the output depends has succeeded. Where one of
+  those outputs failed or was skipped, the output fails without a try.
 - **`temporary_id`.** A `create_issue` can have a `temporary_id`. A
   `temporary_id` is `lw_` and 3 to 8 letters or digits, and is unique in the
   result. The `temporary_id` stands for the new issue in `blocked_by` and in
   `sub_issue_number`. The `temporary_id` also stands for the new issue in the
   number field of an output whose `target` is `"*"`, but for
   `assign_to_user`. As `#ID` in a body, the `temporary_id` also stands for the
-  new issue, and Linewright writes that `#ID` as the issue's number. An output
-  can name only the `temporary_id` of a `create_issue` that is earlier in the
-  list. An output that names a `temporary_id` fails where Linewright does not
-  file that issue.
+  new issue, and Linewright writes that `#ID` as the issue's number.
 - **An open pull request.** `create_pull_request` on a branch that has an
   open pull request takes that pull request as the run's pull request.
 - **A push.** `create_pull_request` and `push_to_pull_request_branch` make
@@ -343,8 +356,8 @@ after another, in the order of the list.
 - **The comments of a review.** Linewright posts the comments that
   `create_pull_request_review_comment` holds with the stage's
   `submit_pull_request_review`, wherever that output is in the list. Where the
-  result has no `submit_pull_request_review`, Linewright posts the comments
-  after the other outputs, as a review whose `event` is `COMMENT`. `event` is
+  result has no `submit_pull_request_review`, Linewright posts the comments as
+  a review with no `event`. `event` is
   `COMMENT` where the agent gives no `event`. A review that asks for changes
   needs a `body`.
 - **A hidden comment.** The `reason` is `SPAM` where the agent gives no
