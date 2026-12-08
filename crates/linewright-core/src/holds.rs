@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::Timestamp;
+use crate::engine;
 use crate::repo_files::FileError;
 use crate::usage_limit::UsageLimitHeld;
 
@@ -64,11 +65,11 @@ pub enum BenchmarkRunHold {
     UsageLimit { resets_at: Option<Timestamp> },
 }
 
-impl From<BenchmarkRunHold> for Hold {
-    fn from(hold: BenchmarkRunHold) -> Hold {
+impl From<BenchmarkRunHold> for engine::Hold {
+    fn from(hold: BenchmarkRunHold) -> engine::Hold {
         match hold {
-            BenchmarkRunHold::Drain => Hold::Drain,
-            BenchmarkRunHold::UsageLimit { resets_at } => Hold::UsageLimit { resets_at },
+            BenchmarkRunHold::Drain => engine::Hold::Drain,
+            BenchmarkRunHold::UsageLimit { resets_at } => engine::Hold::UsageLimit { resets_at },
         }
     }
 }

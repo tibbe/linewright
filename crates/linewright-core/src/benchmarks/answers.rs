@@ -6,8 +6,10 @@ use std::num::NonZeroU32;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::board::{self, WaitFor};
 use crate::cost::Usd;
 use crate::domain::Timestamp;
+use crate::engine::Hold;
 use crate::holds::BenchmarkRunHold;
 use crate::name::Name;
 use crate::phrase::Phrase;
@@ -61,15 +63,7 @@ impl WaitingFor {
                 in_flight,
                 max_trials,
             } => format!("a place under max-trials: {in_flight} of {max_trials} in flight").into(),
-            WaitingFor::Hold(BenchmarkRunHold::Drain) => Phrase::from("the drain, until ")
-                .code("serve")
-                .text(" restarts"),
-            WaitingFor::Hold(BenchmarkRunHold::UsageLimit {
-                resets_at: Some(resets_at),
-            }) => Phrase::from("the usage limit, until ").time(*resets_at),
-            WaitingFor::Hold(BenchmarkRunHold::UsageLimit { resets_at: None }) => {
-                "the usage limit, until no session waits for it".into()
-            }
+            WaitingFor::Hold(hold) => board::waiting_for_line(&WaitFor::Hold(Hold::from(*hold))),
         }
     }
 }
@@ -980,6 +974,7 @@ mod tests {
                     in_flight: 1,
                     max_trials: 1
                 }),
+                Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::Drain)),
                 Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::UsageLimit {
                     resets_at: Some("2026-11-17T14:30:00Z".parse().unwrap())
                 })),
@@ -996,6 +991,8 @@ mod tests {
                 "benchmark run 3: waiting for the pipeline: a run waits for a place under max-runs, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
                 "benchmark run 3: waiting for a place under max-trials: 1 of 1 in flight, \
+                 launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
+                "benchmark run 3: waiting for the drain, until `serve` restarts, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
                 "benchmark run 3: waiting for the usage limit, until 2026-11-17 14:30:00 UTC, \
                  launched 2026-11-17 12:00:00 UTC, pass rates as-is none\n",
@@ -1025,6 +1022,34 @@ mod tests {
         assert_eq!(
             Shown::of(BenchmarkRunState::Open, None),
             Shown::Waiting(WaitingFor::Serve)
+        );
+    }
+
+    #[test_log::test]
+    fn benchmark_run_show_says_a_benchmark_run_held_by_a_drain_waits_for_the_drain() {
+        let record = BenchmarkRunRecord {
+            id: "3".parse().unwrap(),
+            benchmark: Benchmark {
+                id: "1".parse().unwrap(),
+                name: "board".parse().unwrap(),
+                target: Target::Stage(StageName::new("design").unwrap()),
+            },
+            launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
+            repetitions: NonZeroU32::MIN,
+            state: BenchmarkRunState::Open,
+            tasks: run_tasks(&["columns"]),
+            configurations: vec!["as-is".parse().unwrap()],
+            trials: BTreeMap::from([(key(0, 0), TrialState::Pending)]),
+        };
+
+        let text = render_benchmark_run(&BenchmarkRunAnswer::new(
+            &record,
+            Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::Drain)),
+        ));
+
+        assert!(
+            text.contains("\nstate: waiting for the drain, until `serve` restarts\n"),
+            "{text}"
         );
     }
 }
