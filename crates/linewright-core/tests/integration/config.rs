@@ -6,7 +6,7 @@ use linewright_core::access::providers::Providers;
 use linewright_core::config::{Cli, Config, LogFormat, ResolveError};
 use linewright_core::layer::{Layer, Sourced};
 use linewright_core::pipeline::{WorkerSettings, check_pipeline};
-use linewright_core::session_env::{PassEnv, SessionEnv, SetEnv};
+use linewright_core::session_env::{OperatorEnv, PassEnv, SessionEnv, SetEnv};
 use linewright_core::testing::{VARIABLES, model};
 use linewright_core::variable_names::VariableNames;
 use linewright_core::work_settings::{
@@ -537,7 +537,7 @@ fn defaults_follow_the_spec() {
     assert_eq!(config.result_retries, 1);
     assert_eq!(config.log_format, LogFormat::Json, "not a terminal");
     assert!(config.work_dir.ends_with("linewright"));
-    assert_eq!(config.session_env, SessionEnv::default());
+    assert_eq!(config.operator_env, OperatorEnv::default());
     assert_eq!(config.secrets, VariableNames::default());
 }
 
@@ -848,8 +848,8 @@ fn set_env(values: &[(&str, &str)]) -> SetEnv {
     .unwrap()
 }
 
-fn session_env(names: &[&str], values: &[(&str, &str)]) -> SessionEnv {
-    SessionEnv::new(pass_env(names), set_env(values))
+fn operator_env_of(names: &[&str], values: &[(&str, &str)]) -> OperatorEnv {
+    OperatorEnv::new(pass_env(names), set_env(values))
 }
 
 #[test_log::test]
@@ -861,10 +861,10 @@ fn session_pass_env_joins_the_names_of_the_flag_the_environment_and_the_file() {
     let joined = resolve(&["--session-pass-env", "RUSTC_WRAPPER"], &env, file).unwrap();
 
     assert_eq!(
-        from_file.session_env,
-        session_env(&["CARGO_HOME", "RUSTUP_HOME"], &[])
+        from_file.operator_env,
+        operator_env_of(&["CARGO_HOME", "RUSTUP_HOME"], &[])
     );
-    let given = joined.session_env.split(
+    let given = joined.operator_env.split(
         [
             "RUSTC_WRAPPER",
             "CARGO_TARGET_DIR",
@@ -888,8 +888,8 @@ fn session_env_sets_each_name_from_the_flag_over_the_file() {
     .unwrap();
 
     assert_eq!(
-        config.session_env,
-        session_env(&[], &[("A", "1"), ("B", "2")])
+        config.operator_env,
+        operator_env_of(&[], &[("A", "1"), ("B", "2")])
     );
 }
 
@@ -903,8 +903,8 @@ fn session_env_takes_its_values_as_written() {
     .unwrap();
 
     assert_eq!(
-        config.session_env,
-        session_env(
+        config.operator_env,
+        operator_env_of(
             &[],
             &[
                 ("URL", "a=b,c"),
@@ -921,8 +921,8 @@ fn session_env_takes_a_number_or_a_boolean_as_its_text() {
     let config = resolve(&[], &[], Some("session-env: {DEBUG: 1, CI: true}\n")).unwrap();
 
     assert_eq!(
-        config.session_env,
-        session_env(&[], &[("CI", "true"), ("DEBUG", "1")])
+        config.operator_env,
+        operator_env_of(&[], &[("CI", "true"), ("DEBUG", "1")])
     );
 }
 
@@ -930,7 +930,7 @@ fn session_env_takes_a_number_or_a_boolean_as_its_text() {
 fn session_env_has_no_environment_variable() {
     let config = resolve(&[], &[("LINEWRIGHT_SESSION_ENV", "A=1")], None).unwrap();
 
-    assert_eq!(config.session_env, SessionEnv::default());
+    assert_eq!(config.operator_env, OperatorEnv::default());
 }
 
 #[test_log::test]
@@ -1891,8 +1891,8 @@ fn worker(mapping: &str) -> WorkerSettings {
 }
 
 /// The operator's `session-env` and `session-pass-env` of `config`.
-fn operator_env(config: &Config) -> SessionEnv {
-    config.session_env.clone()
+fn operator_env(config: &Config) -> OperatorEnv {
+    config.operator_env.clone()
 }
 
 /// The names of the variables of `environment` that `env` gives a

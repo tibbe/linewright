@@ -37,7 +37,7 @@ use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
     infra, lock_set_whole, retries_infrastructure_failure,
 };
-use crate::session_env::{Given, SessionEnv};
+use crate::session_env::{Given, OperatorEnv, SessionEnv};
 use crate::store::changes::ItemRead;
 use crate::store::json::{EventJson, ItemJson};
 use crate::store::operations::{
@@ -53,9 +53,9 @@ pub(crate) struct Shell {
     pub runs: Runs,
     pub work: SessionWork,
     /// The operator's `session-env` and `session-pass-env` that a run
-    /// starts with. A run's sessions are given its own
+    /// starts with. A run's sessions' variables are made from its own
     /// ([`Begun::operator_env`]).
-    pub operator_env: SessionEnv,
+    pub operator_env: OperatorEnv,
     pub linewright_env: LinewrightEnv,
     pub repo: store::RepoSettings,
     /// The label that `require-label` names.
@@ -106,8 +106,8 @@ pub(crate) struct Begun {
     pub state: RunState,
     pub files: Arc<Files>,
     /// The operator's `session-env` and `session-pass-env` as the run
-    /// started, which its sessions are given.
-    pub operator_env: Arc<SessionEnv>,
+    /// started, which its sessions' variables are made from.
+    pub operator_env: Arc<OperatorEnv>,
     pub event: EventJson,
     pub branch: Option<String>,
     pub whence: Whence,
@@ -155,7 +155,7 @@ pub(crate) struct Parked {
     pub files: Arc<Files>,
     /// The operator's `session-env` and `session-pass-env` as the run
     /// started.
-    pub operator_env: Arc<SessionEnv>,
+    pub operator_env: Arc<OperatorEnv>,
     /// What started the run.
     pub event: EventJson,
     /// The run's branch, `None` for the default branch.
@@ -377,7 +377,7 @@ struct Run<'a> {
     files: Arc<Files>,
     /// The operator's `session-env` and `session-pass-env` as the run
     /// started.
-    operator_env: Arc<SessionEnv>,
+    operator_env: Arc<OperatorEnv>,
     event: EventJson,
     branch: Option<String>,
     clone: Option<Workspace>,

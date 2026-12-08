@@ -134,7 +134,7 @@ pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
 /// gives where.
 async fn keep_operator_env(
     tx: &mut sqlx::SqliteConnection,
-    env: &crate::session_env::SessionEnv,
+    env: &crate::session_env::OperatorEnv,
 ) -> Result<i64> {
     let text = json(env)?;
     let hash = hex::encode(Sha256::digest(text.as_bytes()));
@@ -155,7 +155,7 @@ async fn keep_operator_env(
 
 pub(super) async fn give_operator_env(
     pool: &SqlitePool,
-    env: &crate::session_env::SessionEnv,
+    env: &crate::session_env::OperatorEnv,
 ) -> Result<u64> {
     let giving = || "giving the runs of an earlier release the operator's settings".to_owned();
     let mut tx = pool.begin_with(WRITING).await.with_context(giving)?;

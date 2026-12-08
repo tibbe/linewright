@@ -56,7 +56,7 @@ fn problems(read: &FilesRead) -> Vec<String> {
     problems_with(read, None)
 }
 
-fn problems_with(read: &FilesRead, operator: Option<&SessionEnv>) -> Vec<String> {
+fn problems_with(read: &FilesRead, operator: Option<&OperatorEnv>) -> Vec<String> {
     match check(read, operator) {
         Ok(_) => Vec::new(),
         Err(problems) => problems.iter().map(ToString::to_string).collect(),
@@ -799,8 +799,8 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
 
 /// The operator's settings: `session-pass-env` of `A` and `B_*`, and
 /// `session-env` setting `SET`.
-fn operator() -> SessionEnv {
-    SessionEnv::new(
+fn operator() -> OperatorEnv {
+    OperatorEnv::new(
         PassEnv::new(["A".to_string(), "B_*".to_string()]).unwrap(),
         SetEnv::new([("SET".to_string(), "1".to_string())], &VARIABLES).unwrap(),
     )

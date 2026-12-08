@@ -26,7 +26,7 @@ use linewright_core::name::Name;
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, FilesId, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
-use linewright_core::session_env::SessionEnv;
+use linewright_core::session_env::OperatorEnv;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
 use linewright_core::trial::scorer::Unscored;
@@ -393,7 +393,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 pull,
                 branch: Some(format!("linewright/{}", item.0)),
                 files,
-                operator_env: SessionEnv::default(),
+                operator_env: OperatorEnv::default(),
                 at: at(start)?,
             })
             .await?;
@@ -439,7 +439,7 @@ pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
             pull: None,
             branch: Some(format!("linewright/{}", ticket.0)),
             files,
-            operator_env: SessionEnv::default(),
+            operator_env: OperatorEnv::default(),
             at: at("08:05")?,
         })
         .await?;
@@ -525,7 +525,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
             pull: None,
             branch: Some(format!("linewright/{}", STACK.0)),
             files,
-            operator_env: SessionEnv::default(),
+            operator_env: OperatorEnv::default(),
             at: "2026-03-02T08:12:00Z".parse()?,
         })
         .await?;
@@ -556,7 +556,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
             pull: None,
             branch: Some(branch.to_string()),
             files: held,
-            operator_env: SessionEnv::default(),
+            operator_env: OperatorEnv::default(),
             at,
         })
         .await?;
@@ -622,7 +622,7 @@ pub async fn merged_closing_run(store: &LocalStore, work_dir: &Path) -> Result<(
             pull: Some(pull),
             branch: Some(branch.clone()),
             files,
-            operator_env: SessionEnv::default(),
+            operator_env: OperatorEnv::default(),
             at: start,
         })
         .await?;
@@ -666,7 +666,7 @@ async fn sketch_once_merged(
             pull: None,
             branch: None,
             files,
-            operator_env: SessionEnv::default(),
+            operator_env: OperatorEnv::default(),
             at,
         })
         .await?;

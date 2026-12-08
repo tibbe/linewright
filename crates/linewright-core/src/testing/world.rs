@@ -166,7 +166,7 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         max_runs: 4,
         done_window: chrono::TimeDelta::days(7),
         require_label: None,
-        operator_env: crate::session_env::SessionEnv::default(),
+        operator_env: crate::session_env::OperatorEnv::default(),
         linewright_env: crate::run::LinewrightEnv::default(),
         max_trials: 1,
         result_retries: 1,

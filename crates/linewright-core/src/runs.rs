@@ -26,7 +26,7 @@ use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
-use crate::session_env::SessionEnv;
+use crate::session_env::OperatorEnv;
 use crate::status::Paint;
 use crate::transcript::Live;
 use crate::work_settings::{Effort, SessionSettings, Setting, TimeoutSetting};
@@ -470,8 +470,9 @@ pub struct Begin {
     pub branch: Option<String>,
     pub files: FilesId,
     /// The operator's `session-env` and `session-pass-env` as the run
-    /// starts, which its sessions are given whatever they are later.
-    pub operator_env: SessionEnv,
+    /// starts, which its sessions' variables are made from whatever they
+    /// are later.
+    pub operator_env: OperatorEnv,
     pub at: Timestamp,
 }
 
@@ -679,7 +680,7 @@ pub struct InFlight {
     pub branch: Option<String>,
     pub files: FilesId,
     /// The operator's `session-env` and `session-pass-env` as it started.
-    pub operator_env: SessionEnv,
+    pub operator_env: OperatorEnv,
     /// Its stage, the time it came to it, and the stage's visit; `None`
     /// before its first.
     pub at: Option<(Visit, Position, Timestamp)>,
@@ -705,7 +706,7 @@ struct Beside {
     wait_commit: Option<CommitId>,
     clone: Option<String>,
     taken: Option<CommitId>,
-    operator_env: SessionEnv,
+    operator_env: OperatorEnv,
 }
 
 impl InFlight {
@@ -1022,7 +1023,7 @@ impl Runs {
     /// operator's settings as the release starts: an earlier release gave a
     /// run in flight the settings of its last start, and that start is this
     /// one. Gives how many runs it gave them.
-    pub async fn give_operator_env(&self, operator_env: &SessionEnv) -> Result<u64> {
+    pub async fn give_operator_env(&self, operator_env: &OperatorEnv) -> Result<u64> {
         rows::give_operator_env(self.db.pool(), operator_env).await
     }
 

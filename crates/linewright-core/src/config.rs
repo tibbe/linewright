@@ -24,7 +24,7 @@ use crate::pipeline::StageName;
 use crate::prompts;
 use crate::runs::{RepoWorkDir, RunId};
 use crate::secrets;
-use crate::session_env::{PassEnv, SessionEnv, SetEnv};
+use crate::session_env::{OperatorEnv, PassEnv, SetEnv};
 use crate::settings_file::{self, Value};
 use crate::variable_names::{self, VariableNames};
 use crate::webhook::{self, Webhooks};
@@ -572,7 +572,8 @@ pub struct Config {
     /// `model`, `effort`, `session-timeout` and `maintenance`, and where
     /// `session-env` and `session-pass-env` came from.
     pub work: WorkSettings,
-    pub session_env: SessionEnv,
+    /// The operator's `session-env` and `session-pass-env`.
+    pub operator_env: OperatorEnv,
     /// The session settings of a scorer, from the operator's config file.
     pub scorer: ScorerSettings,
     pub secrets: VariableNames,
@@ -1375,7 +1376,7 @@ impl Config {
             harness,
         )
         .expect("each layer's values were checked as it was read, and a name is set once");
-        let session_env = SessionEnv::new(pass, values);
+        let operator_env = OperatorEnv::new(pass, values);
         let secrets = joined(
             list_of(secrets::SETTING),
             &blame_on,
@@ -1449,7 +1450,7 @@ impl Config {
             max_trials: number("max-trials", "1")? as usize,
             work_dir,
             work,
-            session_env,
+            operator_env,
             scorer,
             secrets,
             result_retries: number("result-retries", "1")?,

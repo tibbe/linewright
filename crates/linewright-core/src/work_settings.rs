@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layer::{Layer, Sourced};
 use crate::pipeline::WorkerSettings;
-use crate::session_env::{Given, PassEnv, SessionEnv, SetEnv};
+use crate::session_env::{Given, OperatorEnv, PassEnv, SessionEnv, SetEnv};
 
 /// `session-timeout`'s default.
 pub const SESSION_TIMEOUT: Duration = Duration::from_hours(6);
@@ -659,7 +659,7 @@ impl SessionWork {
         &self,
         worker: &WorkerSettings,
         repo: &RepoSettings,
-        operator_env: &SessionEnv,
+        operator_env: &OperatorEnv,
         configuration: Option<&Partial>,
     ) -> Result<Resolved, SettingProblem> {
         let none = Partial::default();
@@ -702,7 +702,7 @@ impl SessionWork {
             .unwrap_or(Layer::Linewright),
         };
         let session_env = operator_env
-            .with_repository(set, pass)
+            .for_repository(set, pass)
             .map_err(SettingProblem)?;
         Ok(self.resolve(&ladder, repo, session_env, env_layers))
     }
@@ -723,7 +723,7 @@ impl SessionWork {
         &self,
         scorer: &ScorerSettings,
         repo: &RepoSettings,
-        operator_env: &SessionEnv,
+        operator_env: &OperatorEnv,
     ) -> Resolved {
         let ladder = [
             Rung::new(&scorer.settings, Layer::Operator, TimeoutSetting::Pipeline),
@@ -735,17 +735,16 @@ impl SessionWork {
             Rung::new(&repo.top, Layer::Repository, TimeoutSetting::Pipeline),
             Rung::new(&self.layers.file, Layer::Operator, TimeoutSetting::Pipeline),
         ];
-        let own = SessionEnv::new(
-            scorer.session_pass_env.clone().unwrap_or_default(),
-            scorer.session_env.clone().unwrap_or_default(),
-        );
         let operator_if_given = |given: bool, otherwise: Layer| {
             if given { Layer::Operator } else { otherwise }
         };
         self.resolve(
             &ladder,
             repo,
-            operator_env.and(&own),
+            operator_env.for_scorer(
+                scorer.session_env.as_ref(),
+                scorer.session_pass_env.as_ref(),
+            ),
             EnvLayers {
                 set: operator_if_given(scorer.session_env.is_some(), self.layers.env_layers.set),
                 pass: operator_if_given(
@@ -812,12 +811,12 @@ impl SessionWork {
     /// As [`WorkSettings::environments`].
     pub fn environments(
         &self,
-        session_env: &SessionEnv,
+        operator_env: &OperatorEnv,
         environment: impl IntoIterator<Item = (OsString, OsString)>,
         set_by_linewright: &[&str],
     ) -> Split {
         self.layers
-            .environments(session_env, environment, set_by_linewright)
+            .environments(operator_env, environment, set_by_linewright)
     }
 }
 
@@ -873,21 +872,22 @@ impl WorkSettings {
     }
 
     /// Splits `environment` by what the sessions are given: the whole
-    /// pipeline's `session_env`. `set_by_linewright` names the variables
-    /// Linewright sets for sessions itself, which are not withheld.
+    /// pipeline's, by the operator's `operator_env`. `set_by_linewright`
+    /// names the variables Linewright sets for sessions itself, which are
+    /// not withheld.
     pub fn environments(
         &self,
-        session_env: &SessionEnv,
+        operator_env: &OperatorEnv,
         environment: impl IntoIterator<Item = (OsString, OsString)>,
         set_by_linewright: &[&str],
     ) -> Split {
-        let pipeline = session_env.split(environment, set_by_linewright);
+        let pipeline = operator_env.split(environment, set_by_linewright);
         Split {
             environments: Environments {
                 pipeline: Arc::new(pipeline.given),
             },
             withheld: pipeline.withheld,
-            set: session_env.set_names(),
+            set: operator_env.set_names(),
         }
     }
 }
