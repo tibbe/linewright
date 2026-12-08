@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::names::OutputName;
-use super::plan::OutputError;
+use super::plan::{Made, OutputError, item_of};
 use super::settings::{Can, Target};
 use crate::domain::{Login, MergeMethod, Number};
 use crate::store::json::IssueState;
@@ -243,6 +243,54 @@ impl Output {
             | Output::SubmitPullRequestReview(_)
             | Output::ReplyToPullRequestReviewComment(_)
             | Output::ResolvePullRequestReviewThread(_) => None,
+        }
+    }
+
+    /// The accounts and the teams that it names, for an output whose `max`
+    /// counts them.
+    fn accounts_and_teams(&self) -> Vec<Named> {
+        match self {
+            Output::AssignToUser(assign) => assign
+                .people
+                .logins()
+                .iter()
+                .cloned()
+                .map(Named::Account)
+                .collect(),
+            Output::AddReviewer(add) => add
+                .reviewers
+                .iter()
+                .cloned()
+                .map(Named::Account)
+                .chain(
+                    add.team_reviewers
+                        .iter()
+                        .map(|team| Named::Team(Login::new(team.as_str()))),
+                )
+                .collect(),
+            Output::CreateIssue(_)
+            | Output::UpdateIssue(_)
+            | Output::CloseIssue(_)
+            | Output::LinkSubIssue(_)
+            | Output::AddComment(_)
+            | Output::HideComment(_)
+            | Output::AddLabels(_)
+            | Output::RemoveLabels(_)
+            | Output::AssignMilestone(_)
+            | Output::UnassignFromUser(_)
+            | Output::SetIssueType(_)
+            | Output::SetIssueStatus(_)
+            | Output::SetIssueField(_)
+            | Output::CreatePullRequest(_)
+            | Output::PushToPullRequestBranch(_)
+            | Output::MarkPullRequestAsReadyForReview(_)
+            | Output::UpdatePullRequest(_)
+            | Output::ClosePullRequest(_)
+            | Output::MergePullRequest(_)
+            | Output::CreatePullRequestReviewComment(_)
+            | Output::SubmitPullRequestReview(_)
+            | Output::ReplyToPullRequestReviewComment(_)
+            | Output::ResolvePullRequestReviewThread(_) => vec![],
         }
     }
 
@@ -1042,51 +1090,23 @@ pub fn check(
     if !reasons.is_empty() {
         return Err(reasons);
     }
-    let mut counts: BTreeMap<OutputName, u32> = BTreeMap::new();
-    for one in &requested {
-        let count = match &one.output {
-            Output::AssignToUser(assign) => {
-                u32::try_from(assign.people.logins().len()).unwrap_or(u32::MAX)
-            }
-            Output::AddReviewer(add) => {
-                u32::try_from(add.reviewers.len() + add.team_reviewers.len()).unwrap_or(u32::MAX)
-            }
-            Output::CreateIssue(_)
-            | Output::UpdateIssue(_)
-            | Output::CloseIssue(_)
-            | Output::LinkSubIssue(_)
-            | Output::AddComment(_)
-            | Output::HideComment(_)
-            | Output::AddLabels(_)
-            | Output::RemoveLabels(_)
-            | Output::AssignMilestone(_)
-            | Output::UnassignFromUser(_)
-            | Output::SetIssueType(_)
-            | Output::SetIssueStatus(_)
-            | Output::SetIssueField(_)
-            | Output::CreatePullRequest(_)
-            | Output::PushToPullRequestBranch(_)
-            | Output::MarkPullRequestAsReadyForReview(_)
-            | Output::UpdatePullRequest(_)
-            | Output::ClosePullRequest(_)
-            | Output::MergePullRequest(_)
-            | Output::CreatePullRequestReviewComment(_)
-            | Output::SubmitPullRequestReview(_)
-            | Output::ReplyToPullRequestReviewComment(_)
-            | Output::ResolvePullRequestReviewThread(_) => 1,
-        };
-        let counted = counts.entry(one.output.name()).or_default();
-        *counted = counted.saturating_add(count);
-    }
+    let counts = tally(requested.iter().map(|one| one.output.name()));
+    let named = named_per_item(&requested, can, run);
     for settings in can.iter() {
-        let count = counts.get(&settings.output()).copied().unwrap_or_default();
-        if count > settings.max() {
-            reasons.push(Reason::TooManyOutputs {
-                output: settings.output().name().to_string(),
-                count,
-                max: settings.max(),
-            });
+        let accounts = settings.output().counts_accounts();
+        let count = if accounts { &named } else { &counts }
+            .get(&settings.output())
+            .copied()
+            .unwrap_or_default();
+        if count <= settings.max() {
+            continue;
         }
+        let (output, max) = (settings.output().name().to_string(), settings.max());
+        reasons.push(if accounts {
+            Reason::TooManyAccounts { output, count, max }
+        } else {
+            Reason::TooManyOutputs { output, count, max }
+        });
     }
     for (name, count) in &counts {
         if can.get(*name).is_none() {
@@ -1312,6 +1332,46 @@ fn review_of(output: &Output, can: &Can, run: &RunFacts) -> Option<(ReviewOf, In
         Some(_) | None => ReviewOf::Run,
     };
     Some((of, is))
+}
+
+/// An account or a team that an output asks for something of. Teams, as
+/// accounts, compare whatever their case, as GitHub's slugs do.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    Account(Login),
+    Team(Login),
+}
+
+/// How many of each of `names` there are.
+fn tally(names: impl Iterator<Item = OutputName>) -> BTreeMap<OutputName, u32> {
+    let mut counts: BTreeMap<OutputName, u32> = BTreeMap::new();
+    for name in names {
+        let counted = counts.entry(name).or_default();
+        *counted = counted.saturating_add(1);
+    }
+    counts
+}
+
+/// How many accounts and teams the `assign_to_user` and the `add_reviewer`
+/// outputs of `requested`, from `can`, in a run of `run`, name: each once
+/// for each item that they write to, summed over the items. Outputs whose
+/// item cannot be told, which fail when they are made, count as on one
+/// item.
+fn named_per_item(requested: &[Requested], can: &Can, run: &RunFacts) -> BTreeMap<OutputName, u32> {
+    let mut per_item: BTreeSet<(OutputName, Option<Number>, Named)> = BTreeSet::new();
+    for one in requested {
+        let output = one.output.name();
+        let item = can
+            .get(output)
+            .and_then(|settings| item_of(&one.output, settings, run, &Made::default()).ok());
+        per_item.extend(
+            one.output
+                .accounts_and_teams()
+                .into_iter()
+                .map(|named| (output, item, named)),
+        );
+    }
+    tally(per_item.into_iter().map(|(output, _, _)| output))
 }
 
 /// A reason for each value of `key` that two outputs share, once each.

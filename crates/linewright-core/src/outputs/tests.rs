@@ -813,7 +813,9 @@ fn assigning_counts_each_account_named_against_its_max() {
 
     assert_eq!(
         sent_back("assign_to_user: { max: 2 }\n", &json!([assign])),
-        ["it asks for 3 `assign_to_user` outputs, and the stage may ask for at most 2"]
+        [
+            "its `assign_to_user` outputs name 3 accounts and teams, and the stage may name at most 2"
+        ]
     );
     assert_eq!(
         planned(
@@ -1340,5 +1342,61 @@ fn an_issue_update_removes_its_milestone_with_null_and_leaves_it_when_absent() {
     assert_eq!(
         milestone(Some(json!(3))),
         Some(MilestoneChange::Set(Number(3)))
+    );
+}
+
+#[test_log::test]
+fn the_accounts_of_an_item_count_once_against_max() {
+    let assign = |issue: u64, people: &[&str]| json!({ "type": "assign_to_user", "issue_number": issue, "assignees": people });
+    let reviewer = |pull: u64, people: &[&str], teams: &[&str]| {
+        json!({ "type": "add_reviewer", "pull_request_number": pull, "reviewers": people,
+            "team_reviewers": teams })
+    };
+
+    asked(
+        "assign_to_user: { max: 2 }\n",
+        &json!([assign(7, &["alice", "bob"]), assign(7, &["bob", "@alice"])]),
+    );
+    assert_eq!(
+        sent_back(
+            "assign_to_user: { max: 2 }\n",
+            &json!([assign(7, &["alice", "bob"]), assign(7, &["carol"])])
+        ),
+        [
+            "its `assign_to_user` outputs name 3 accounts and teams, and the stage may name \
+             at most 2"
+        ]
+    );
+    assert_eq!(
+        sent_back(
+            "assign_to_user: { max: 3, target: \"*\" }\n",
+            &json!([assign(7, &["alice", "bob"]), assign(8, &["alice", "bob"])])
+        ),
+        [
+            "its `assign_to_user` outputs name 4 accounts and teams, and the stage may name \
+             at most 3"
+        ],
+        "summed over the items"
+    );
+    asked(
+        "assign_to_user: { max: 2 }\n",
+        &json!([assign(7, &["alice", "bob"]), assign(8, &["alice", "bob"])]),
+    );
+    assert_eq!(
+        sent_back(
+            "add_reviewer: { target: \"*\" }\n",
+            &json!([
+                reviewer(4, &["alice", "bob"], &["core"]),
+                reviewer(4, &["alice"], &["web"])
+            ])
+        ),
+        [
+            "its `add_reviewer` outputs name 4 accounts and teams, and the stage may name \
+             at most 3"
+        ]
+    );
+    asked(
+        "add_reviewer: { max: 1 }\n",
+        &json!([reviewer(4, &[], &["core"]), reviewer(4, &[], &["Core"])]),
     );
 }

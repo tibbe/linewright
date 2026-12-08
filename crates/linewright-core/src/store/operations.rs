@@ -394,6 +394,13 @@ pub enum Reason {
         count: u32,
         max: u32,
     },
+    /// The `output` outputs of the result name more accounts and teams
+    /// than its `max`, `count` of them: each once for each item.
+    TooManyAccounts {
+        output: String,
+        count: u32,
+        max: u32,
+    },
     /// Two outputs have the `id` as their `key`, `output_id` or
     /// `temporary_id`.
     DuplicateId {

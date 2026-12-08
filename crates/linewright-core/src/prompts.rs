@@ -33,6 +33,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("parts/pushed-secret-found.md", PUSHED_SECRET_FOUND),
     ("parts/pushed-secret.md", PUSHED_SECRET),
     ("parts/result.md", RESULT),
+    ("parts/too-many-accounts.md", TOO_MANY_ACCOUNTS),
     ("parts/too-many-outputs.md", TOO_MANY_OUTPUTS),
     ("parts/trial-output.md", TRIAL_OUTPUT),
     ("parts/unknown-dependency.md", UNKNOWN_DEPENDENCY),
@@ -66,6 +67,7 @@ const PUSHED_OVER: &str = include_str!("../prompts/parts/pushed-over.md");
 const PUSHED_SECRET: &str = include_str!("../prompts/parts/pushed-secret.md");
 const PUSHED_SECRET_FOUND: &str = include_str!("../prompts/parts/pushed-secret-found.md");
 const RESULT: &str = include_str!("../prompts/parts/result.md");
+const TOO_MANY_ACCOUNTS: &str = include_str!("../prompts/parts/too-many-accounts.md");
 const TOO_MANY_OUTPUTS: &str = include_str!("../prompts/parts/too-many-outputs.md");
 const UNKNOWN_DEPENDENCY: &str = include_str!("../prompts/parts/unknown-dependency.md");
 const UNKNOWN_ID: &str = include_str!("../prompts/parts/unknown-id.md");
@@ -242,6 +244,14 @@ pub fn reason(reason: &Reason) -> String {
     match reason {
         Reason::TooManyOutputs { output, count, max } => part(
             TOO_MANY_OUTPUTS,
+            &[
+                ("output", output),
+                ("count", &count.to_string()),
+                ("max", &max.to_string()),
+            ],
+        ),
+        Reason::TooManyAccounts { output, count, max } => part(
+            TOO_MANY_ACCOUNTS,
             &[
                 ("output", output),
                 ("count", &count.to_string()),
