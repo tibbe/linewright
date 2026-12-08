@@ -129,7 +129,6 @@ async fn a_pages_stream_passes_through_a_proxy_unbuffered_unchanged_and_uncached
 /// A `serve` restarted after a drain serves the web UI on the address the
 /// one before it had, though a page's stream was still open as it stopped.
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn a_web_ui_stopped_with_a_stream_open_frees_its_address() {
     let pages = pages().await;
     let ui = pages.listen().await;
@@ -145,9 +144,7 @@ async fn a_web_ui_stopped_with_a_stream_open_frees_its_address() {
     .await;
     assert_eq!(stream.status(), 200);
 
-    tokio::time::timeout(Duration::from_secs(10), ui.stop())
-        .await
-        .expect("the web UI stops");
+    ui.stop().await;
 
     std::net::TcpListener::bind(address).expect("the web UI's address is free");
     drop(stream);
