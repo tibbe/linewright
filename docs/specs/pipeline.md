@@ -452,6 +452,10 @@ on [Server](operation.md#server).
   | has a value in both `in` and `not_in` | "entry N of `on`'s `KEY` has `VALUE` in both `in` and `not_in`" |
   | has a value that the key does not take | "entry N of `on`'s `KEY` holds `VALUE`: VALUES" |
   | has a `paths` value that is no glob | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: ERROR" |
+  | has a `paths` value that starts with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob starts at the root of the repository, without a leading `/`" |
+  | has a `paths` value that starts with `!` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob has no negation; use `not_in`" |
+  | has a `paths` value that ends with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob matches files; end it with `/**` for every file below a directory" |
+  | has a `paths` value with `**` beside another character in a segment | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: `**` is a whole segment, as in `docs/**/*.md`" |
   | has a `skip_bots` other than `all`, `self` or `none` | "entry N of `on`'s `skip_bots` is `VALUE`: it is `all`, `self` or `none`" |
   | has an `overlap` other than `queue` or `skip` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue` or `skip`" |
   | is for `cron_fired`, and has no `schedule` | "entry N of `on` is for `cron_fired`, and has no `schedule`" |

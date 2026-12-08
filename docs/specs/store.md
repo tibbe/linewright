@@ -57,11 +57,11 @@ An event is something that happens in the store and can start a run
 | `pull_request_closed` | a pull request is closed | as `pull_request_synchronized` | the pull request |
 | `pull_request_merged` | a pull request is merged | as `pull_request_synchronized` | the pull request |
 | `pull_request_enqueued` | a pull request is added to the merge queue | as `pull_request_synchronized` | the pull request |
-| `pull_request_dequeued` | a pull request is removed from the merge queue | as `pull_request_synchronized` | the pull request |
+| `pull_request_dequeued` | a pull request leaves the merge queue unmerged | as `pull_request_synchronized` | the pull request |
 | `pull_request_conflicted` | a pull request comes to conflict with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | the pull request |
 | `pull_request_assigned` | an account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the pull request |
-| `pull_request_commented` | a comment is posted on a pull request | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
-| `pull_request_mentioned` | a pull request's text or a comment on it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
+| `pull_request_commented` | a comment is posted on a pull request, outside a review | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
+| `pull_request_mentioned` | a pull request's text, a comment on it or a review of it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
 | `pull_request_review_requested` | a review of a pull request is asked of an account or a team | `reviewers`, `reviewer_teams`, `authors`, `states`, `skip_bots` | the pull request |
 | `pull_request_review_submitted` | a review is posted on a pull request | `mentioned`, `labels`, `review_states`, `authors`, `keywords`, `states`, `skip_bots` | the pull request |
 | `push` | commits are pushed to a branch | `branches`, `paths`, `skip_bots` | none |
@@ -90,7 +90,7 @@ An event is something that happens in the store and can start a run
   | `review_states` | `approved`, `changes_requested`, `commented` | the review's state |
   | `base_branches` | branch names | the branch that the pull request is to merge into |
   | `branches` | branch names | the branch that was pushed, or the head branch of the check suite or workflow run |
-  | `paths` | globs, from the root of the repository | a file that the pull request or the push changes |
+  | `paths` | globs of paths | a file that the pull request or the push changes |
   | `pr_numbers` | whole numbers | the pull request's number |
   | `workflows` | workflow names | the workflow run's workflow |
   | `conclusions` | the conclusions that GitHub gives, such as `success`, `failure` or `cancelled` | the conclusion of the check suite or of the attempt |
@@ -101,8 +101,31 @@ An event is something that happens in the store and can start a run
 - **`labels` on a label event.** On `issue_labeled` and
   `pull_request_labeled`, `in` fits the label that the event adds, and
   `not_in` fits the labels that the item has.
+- **A glob of paths.** A glob matches the whole path of a file, from the root
+  of the repository. Case matters, and a leading dot is a character like any
+  other. Only `**` matches `/`.
+
+  | In a glob | Matches |
+  | --- | --- |
+  | `*` | any run of characters, the empty run included |
+  | `**`, as a whole segment | any number of segments, none included |
+  | `?` | one character |
+  | `[abc]`, `[a-z]` | one character of the set or of the range |
+  | `[!abc]` | one character that is not of the set |
+  | `{a,b}` | one of the alternatives |
+  | `\` before a character | that character itself |
+  | any other character | itself |
+
+  For example, `README.md` matches only the file at the root. `docs/**`
+  matches every file below `docs`, and `**/*.md` matches every Markdown file.
+  A leading `!` does not negate a glob: `not_in` excludes.
 - **The new text.** For `keywords` and `mentioned`: the title and body of an
-  item that is opened, the body of a comment, or the body of a review.
+  item that is opened, the body of a comment, or the text of a review. The
+  text of a review is its body and the bodies of its review comments. An edit
+  is no new text.
+- **A review.** `pull_request_mentioned` happens once for a review whose text
+  mentions an account or a team. A reply in a thread is a review, in the state
+  `commented`.
 - **`skip_bots`.** One value, not a matcher. `all`, the default, fits no
   event that a bot or Linewright's own account causes. `self` fits no event
   that Linewright's own account causes. `none` fits them all.
@@ -130,7 +153,16 @@ An event is something that happens in the store and can start a run
 - **While Linewright was not running.** A change that the store still shows
   when Linewright runs again is an event then. A change that was undone
   before then is no event. For a workflow run, the store still shows only
-  the latest attempt of each workflow on each branch.
+  the latest attempt of each workflow on each branch. For a check suite, the
+  store still shows only the latest completion.
+- **A check suite that runs again** completes again, and that completion is
+  an event too.
+- **Events that undo each other.** Where one event undoes another, the earlier
+  of the two is the change that was undone. The later of the two is an event.
+  A pull request that enters the merge queue and then leaves the merge queue
+  gives `pull_request_dequeued` alone. A pull request that is closed and then
+  opened again gives `pull_request_reopened` alone. The same holds between
+  two polls.
 - **Told twice.** Something that Linewright is told of twice is one event.
 - **A workflow run's branch** is the head branch that GitHub gives it. A
   workflow run for a fork's commit has none.
@@ -349,7 +381,7 @@ GitHub is the one store. This is what the words of this area mean there.
 | one issue blocks another | GitHub's issue dependencies |
 | a sub-issue | GitHub's sub-issues |
 | an issue's type | GitHub's issue types |
-| a review | a pull request review |
+| a review | a pull request review; GitHub posts a reply in a thread as a review of its own |
 | a review comment | a comment of a pull request review, on lines of a file |
 | a thread | a review thread of the pull request |
 | a conflict | GitHub reports that the pull request cannot be merged because of conflicts with its base branch |
@@ -370,12 +402,20 @@ it also acts on GitHub's deliveries as they arrive ([Webhooks](webhooks.md)).
 - **One poll at a time.** When a poll takes longer than the interval, the next
   poll starts as soon as it ends.
 - **What a poll reads.** The issues and pull requests that changed since the
-  last poll, and what the runs in flight hold and wait for. It does not grow
-  with the rest of the repository.
+  last poll, and what the runs in flight hold and wait for. A poll also reads
+  the check suites and the commit statuses of two sets of commits. One set is
+  the head of each open pull request. The other set is each commit pushed to
+  a branch in the last day. A poll does not grow with the rest of the
+  repository.
+- **Any other commit.** A check suite or a status on a commit outside those
+  two sets is no event, but for a commit that a delivery names
+  ([Deliveries](webhooks.md#deliveries)).
 - **Reaction time.** Without webhooks, Linewright starts to do what a change
   asks of it at most one interval and 10 s after the change. A change that
   waits, such as for a run to end or for a hold, counts from the end of its
-  wait. This bound holds when a poll reads at most 100 issues, pull requests
-  and branches, and GitHub answers each request within 1 s.
+  wait. This bound holds under three conditions. The repository has at most 100
+  open pull requests and 100 commits pushed in the last day. A poll reads at
+  most 100 issues, pull requests and branches that changed. GitHub answers each
+  request within 1 s.
 - **Beyond these conditions.** With more to read, or with slower answers from
   GitHub, the 10 s grows in proportion to them.
