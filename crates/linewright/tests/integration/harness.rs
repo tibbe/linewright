@@ -66,19 +66,18 @@ async fn until_said(record: &Path, text: &str) {
 }
 
 /// Runs `session` on `harness` and times it out once it has streamed `said`,
-/// returning the error it ends with. A test may call this at most once, on
-/// the default current-thread runtime.
+/// returning the error it ends with.
 async fn timed_out_once_said(
     harness: ClaudeCode,
     mut session: SessionSpec,
     said: &str,
 ) -> SessionError {
-    session.waits =
-        UsageLimitWaits::default().session(tokio::time::Instant::now(), Duration::from_hours(1));
+    let clock = Arc::new(FakeClock::new());
+    session.waits = UsageLimitWaits::default().session(clock.clone(), Duration::from_hours(1));
     let record = session.record.clone();
     let turn = tokio::spawn(async move { harness.start(&session).await });
     until_said(&record, said).await;
-    tokio::time::pause();
+    clock.advance(chrono::TimeDelta::hours(1));
     match turn.await.unwrap() {
         Ok(_) => panic!("expected the session to time out, but it finished"),
         Err(error) => error,
@@ -136,7 +135,7 @@ fn scorer_session(dir: &Path) -> SessionSpec {
         environment: Arc::new(Given::default()),
         gh: GhReach::Direct,
         waits: UsageLimitWaits::default()
-            .session(tokio::time::Instant::now(), Duration::from_secs(30)),
+            .session(Arc::new(FakeClock::new()), Duration::from_secs(30)),
         report: Reporter::new(|_| {}),
     }
 }
@@ -1781,7 +1780,7 @@ fn started_held(
     let waits = UsageLimitWaits::default();
     let held = waits.held();
     let mut session = scorer_session(dir);
-    session.waits = waits.session(tokio::time::Instant::now(), Duration::from_hours(1));
+    session.waits = waits.session(Arc::new(FakeClock::new()), Duration::from_hours(1));
     let turn = tokio::spawn(async move { harness.start(&session).await });
     (held, turn)
 }
@@ -1878,25 +1877,28 @@ async fn a_session_waiting_in_its_turn_holds_runs_while_it_waits_only() {
 #[test_log::test(tokio::test)]
 async fn a_wait_in_its_turn_does_not_count_toward_the_session_timeout() {
     let dir = tempfile::tempdir().unwrap();
+    let lift = dir.path().join("lift");
     let harness = harness_running(
         dir.path(),
         vec![
-            waiting_for_the_usage_limit(Some(a_minute_from_now()), after(Duration::from_secs(3))),
+            waiting_for_the_usage_limit(Some(a_minute_from_now()), Lift::Once(lift.clone())),
             Step::Stream(vec![saying("Done."), done()]),
         ],
     );
+    let clock = Arc::new(FakeClock::new());
+    let registry = UsageLimitWaits::default();
+    let mut held = registry.held();
     let mut session = scorer_session(dir.path());
-    session.waits =
-        UsageLimitWaits::default().session(tokio::time::Instant::now(), Duration::from_secs(2));
+    session.waits = registry.session(clock.clone(), Duration::from_secs(2));
+    let deadline = session.waits.deadline().clone();
+    let turn = tokio::spawn(async move { harness.start(&session).await });
 
-    let turn = harness.start(&session).await.unwrap();
+    held.wait_for(Option::is_some).await.unwrap();
+    clock.advance(chrono::TimeDelta::seconds(3));
+    std::fs::write(&lift, "").unwrap();
 
-    assert_eq!(turn.message, "Done.");
-    let counted = session
-        .waits
-        .deadline()
-        .counted(tokio::time::Instant::now());
-    assert!(counted < Duration::from_secs(2), "{counted:?}");
+    assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
+    assert_eq!(deadline.counted(), Duration::ZERO);
 }
 
 #[test_log::test(tokio::test)]
