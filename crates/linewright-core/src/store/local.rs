@@ -19,9 +19,9 @@ use super::json::{
 };
 use super::{
     AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
-    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
-    PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem, RecordedProperties,
-    RequestFailed, Resource, ReviewEvent, Store, holds,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange, NewIssue, NewPull,
+    NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
+    RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, holds,
 };
 use crate::clock::Clock;
 use crate::domain::{
@@ -3784,7 +3784,7 @@ impl Store for LocalStore {
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
-        if let Some(milestone) = change.milestone
+        if let Some(MilestoneChange::Set(milestone)) = change.milestone
             && !state
                 .milestones
                 .iter()
@@ -3799,8 +3799,10 @@ impl Store for LocalStore {
         if let Some(body) = &change.body {
             record.issue.body.clone_from(body);
         }
-        if let Some(milestone) = change.milestone {
-            record.milestone = Some(milestone);
+        match change.milestone {
+            Some(MilestoneChange::Set(milestone)) => record.milestone = Some(milestone),
+            Some(MilestoneChange::Remove) => record.milestone = None,
+            None => {}
         }
         let had_labels = record.issue.labels.clone();
         let had_assignees = record.issue.assignees.clone();

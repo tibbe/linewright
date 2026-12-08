@@ -412,7 +412,7 @@ fn on_line_3(body: &str, side: Side) -> ReviewComment {
 fn a_review_comment_is_held_on_the_side_given_or_its_settings() {
     let held = |can: &str, comment: Value| {
         let mut output = json!({ "type": "create_pull_request_review_comment",
-            "path": "src/a.rs", "line": "3", "body": "Why?" });
+            "path": "src/a.rs", "line": 3, "body": "Why?" });
         for (key, value) in comment.as_object().unwrap() {
             output[key] = value.clone();
         }

@@ -13,7 +13,7 @@ use crate::git::CommitId;
 use crate::outputs::{IssueField, TemporaryId};
 use crate::secrets::{Held, Secrets};
 use crate::store::json::IssueState;
-use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, NewReview};
+use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, MilestoneChange, NewReview};
 
 pub use crate::domain::CloseAs;
 pub use execute::{execute, lacking_label};
@@ -261,8 +261,10 @@ pub struct IssueUpdate {
     /// The issue's assignees, in place of those it has.
     #[serde(default)]
     pub assignees: Option<Vec<Login>>,
+    /// What to do with its milestone, `None` to leave it: journalled as
+    /// the milestone's number, `"remove"`, or `null` to leave it.
     #[serde(default)]
-    pub milestone: Option<Number>,
+    pub milestone: Option<MilestoneChange>,
 }
 
 impl IssueUpdate {
@@ -441,5 +443,48 @@ pub enum Reason {
 impl std::fmt::Display for Reason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&crate::prompts::reason(self))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn milestone_of(record: serde_json::Value) -> Option<MilestoneChange> {
+        serde_json::from_value::<IssueUpdate>(record)
+            .unwrap()
+            .milestone
+    }
+
+    #[test_log::test]
+    fn a_journalled_issue_update_reads_its_milestone_as_an_earlier_release_wrote_it() {
+        assert_eq!(
+            milestone_of(json!({ "issue": 1, "milestone": 3 })),
+            Some(MilestoneChange::Set(Number(3)))
+        );
+        assert_eq!(milestone_of(json!({ "issue": 1, "milestone": null })), None);
+        assert_eq!(milestone_of(json!({ "issue": 1 })), None);
+    }
+
+    #[test_log::test]
+    fn an_issue_update_reads_back_as_it_was_written() {
+        for milestone in [
+            None,
+            Some(MilestoneChange::Set(Number(3))),
+            Some(MilestoneChange::Remove),
+        ] {
+            let update = IssueUpdate {
+                milestone,
+                ..IssueUpdate::of(Number(1))
+            };
+            let written = serde_json::to_value(&update).unwrap();
+
+            assert_eq!(
+                serde_json::from_value::<IssueUpdate>(written).unwrap(),
+                update
+            );
+        }
     }
 }

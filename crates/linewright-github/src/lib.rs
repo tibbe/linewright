@@ -11,9 +11,9 @@ use futures_util::future::try_join_all;
 use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
 use linewright_core::store::{
     API_VERSION, AnyItem, AttachError, Blob, FailedBy, HideReason, IssueChange, IssueDetails,
-    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
-    PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem, RecordedProperties,
-    RequestFailed, Resource, Store, holds, hour_of, properties,
+    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange, NewIssue, NewPull,
+    NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
+    RecordedProperties, RequestFailed, Resource, Store, holds, hour_of, properties,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -4493,8 +4493,14 @@ impl Store for GitHub {
         if let Some(assignees) = assignees {
             fields.insert("assignees".into(), json!(assignees));
         }
-        if let Some(milestone) = milestone {
-            fields.insert("milestone".into(), json!(milestone.0));
+        match milestone {
+            Some(MilestoneChange::Set(milestone)) => {
+                fields.insert("milestone".into(), json!(milestone.0));
+            }
+            Some(MilestoneChange::Remove) => {
+                fields.insert("milestone".into(), Value::Null);
+            }
+            None => {}
         }
         if fields.is_empty() {
             return Ok(());

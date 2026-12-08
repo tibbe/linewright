@@ -76,17 +76,21 @@
           "oneOf": [
             {
               "type": [
-                "number",
+                "integer",
                 "string"
-              ]
+              ],
+              "minimum": 1,
+              "pattern": "^lw_[A-Za-z0-9]{3,8}$"
             },
             {
               "type": "array",
               "items": {
                 "type": [
-                  "number",
+                  "integer",
                   "string"
-                ]
+                ],
+                "minimum": 1,
+                "pattern": "^lw_[A-Za-z0-9]{3,8}$"
               }
             }
           ]
@@ -136,9 +140,11 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "operation": {
           "description": "Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote.",
@@ -165,11 +171,12 @@
           }
         },
         "milestone": {
-          "description": "The milestone's number, or null for none.",
+          "description": "The milestone's number, or null to remove the issue's milestone.",
           "type": [
-            "number",
-            "string"
-          ]
+            "integer",
+            "null"
+          ],
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -197,9 +204,11 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "duplicate_of": {
           "description": "The issue that this one duplicates.",
@@ -239,16 +248,20 @@
         "parent_issue_number": {
           "description": "The parent: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "sub_issue_number": {
           "description": "The sub-issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -278,7 +291,12 @@
         },
         "item_number": {
           "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
-          "type": "number"
+          "type": [
+            "integer",
+            "string"
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "comment_id": {
           "description": "The comment's ID, as the session was given it.",
@@ -355,10 +373,11 @@
         "item_number": {
           "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
           ],
-          "pattern": "^(\\d+|#?lw_[A-Za-z0-9_]{3,12})$"
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -392,10 +411,11 @@
         "item_number": {
           "description": "The issue or pull request: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
           ],
-          "pattern": "^(\\d+|#?lw_[A-Za-z0-9_]{3,12})$"
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -420,16 +440,16 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "milestone_number": {
           "description": "The milestone's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "milestone_title": {
           "description": "The milestone's title.",
@@ -457,10 +477,8 @@
         },
         "issue_number": {
           "description": "The issue's or the pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "assignees": {
           "description": "Logins.",
@@ -496,9 +514,11 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "assignees": {
           "description": "Logins.",
@@ -533,9 +553,11 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "issue_type": {
           "description": "One of the repository's issue types, or empty for none.",
@@ -564,19 +586,17 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "status": {
-          "description": "The new state.",
-          "type": [
-            "string",
-            "integer"
-          ],
+          "description": "The new status, by its name.",
+          "type": "string",
           "minLength": 1,
-          "maxLength": 256,
-          "minimum": 1
+          "maxLength": 256
         },
         "duplicate_of": {
           "description": "The issue that this one duplicates.",
@@ -606,9 +626,11 @@
         "issue_number": {
           "description": "The issue: its number, or the `temporary_id` of an issue that an earlier output of the result files.",
           "type": [
-            "number",
+            "integer",
             "string"
-          ]
+          ],
+          "minimum": 1,
+          "pattern": "^lw_[A-Za-z0-9]{3,8}$"
         },
         "field_name": {
           "description": "The field's name.",
@@ -680,10 +702,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -729,10 +749,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -760,10 +778,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -792,10 +808,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -819,10 +833,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "merge_method": {
           "description": "How to merge.",
@@ -868,10 +880,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -898,10 +908,8 @@
         },
         "line": {
           "description": "The line, or the last line of several.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "body": {
           "description": "The text, in Markdown.",
@@ -910,17 +918,13 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "start_line": {
           "description": "The first line, for a comment on several lines.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "side": {
           "description": "The side of the diff.",
@@ -968,10 +972,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"
@@ -1006,10 +1008,8 @@
         },
         "pull_request_number": {
           "description": "The pull request's number.",
-          "type": [
-            "number",
-            "string"
-          ]
+          "type": "integer",
+          "minimum": 1
         },
         "output_id": {
           "$ref": "#/definitions/output_id"

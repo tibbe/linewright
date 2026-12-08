@@ -18,8 +18,8 @@ pub use asked::{
     FieldRef, FieldValue, HideComment, IssueField, ItemNumber, ItemRef, Labels, LineNumber,
     LinkSubIssue, MarkReady, MergePullRequest, MilestoneRef, Output, OutputId,
     PushToPullRequestBranch, ReplyToReviewComment, Requested, ResolveThread, SetIssueField,
-    SetIssueStatus, SetIssueType, StateReason, StatusRef, SubmitReview, TemporaryId,
-    UnassignFromUser, UpdateIssue, UpdatePullRequest, check,
+    SetIssueStatus, SetIssueType, StateReason, SubmitReview, TemporaryId, UnassignFromUser,
+    UpdateIssue, UpdatePullRequest, check,
 };
 pub use names::{Needs, OutputName, SettingName};
 pub use plan::{
