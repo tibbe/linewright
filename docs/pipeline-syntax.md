@@ -392,7 +392,7 @@ What each filter key's values are, and what a value fits
 | `review_states` | `approved`, `changes_requested`, `commented` | the review's state |
 | `base_branches` | branch names | the branch that the pull request is to merge into |
 | `branches` | branch names | the branch that was pushed, or the head branch of the check suite or workflow run |
-| `paths` | globs, from the root of the repository | a file that the pull request or the push changes |
+| `paths` | globs of paths (see below) | a file that the pull request or the push changes |
 | `pr_numbers` | whole numbers | the pull request's number |
 | `workflows` | workflow names | the workflow run's workflow |
 | `conclusions` | the conclusions that GitHub gives, such as `success`, `failure` or `cancelled` | the conclusion of the check suite or of the attempt |
@@ -403,6 +403,26 @@ What each filter key's values are, and what a value fits
 
 - **`labels` on `issue_labeled` and `pull_request_labeled`.** `in` fits the
   label that the event adds, and `not_in` fits the labels that the item has.
+- **A glob of paths.** A glob matches the whole path of a file, from the root
+  of the repository. Case matters, and a leading dot is a character like any
+  other. Only `**` matches `/`.
+
+  | In a glob | Matches |
+  | --- | --- |
+  | `*` | any run of characters, the empty run included |
+  | `**`, as a whole segment | any number of segments, none included |
+  | `?` | one character |
+  | `[abc]`, `[a-z]` | one character of the set or of the range |
+  | `[!abc]` | one character that is not of the set |
+  | `{a,b}` | one of the alternatives |
+  | `\` before a character | that character itself |
+  | any other character | itself |
+
+  For example, `README.md` matches only the file at the root. `docs/**`
+  matches every file below `docs`, and `**/*.md` matches every Markdown file.
+  A glob that starts with `/` or `!`, ends with `/`, or has `**` beside
+  another character in a segment is refused: a leading `!` does not negate a
+  glob, as `not_in` excludes.
 - **The new text,** for `keywords` and `mentioned`: the title and body of an
   item that is opened, the body of a comment, or the body of a review.
 

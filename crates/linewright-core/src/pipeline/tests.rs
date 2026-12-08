@@ -1478,10 +1478,40 @@ fn a_paths_value_that_is_no_glob_is_a_problem() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
         problems[0].starts_with(
-            "entry 1 of `on`'s `paths` holds `src/[a-`, which is not a glob: unclosed character class"
+            "entry 1 of `on`'s `paths` holds `src/[a-`, which is not a glob: a `[` is never closed by a `]`"
         ),
         "{problems:?}"
     );
+}
+
+#[test_log::test]
+fn a_paths_value_of_a_form_that_no_glob_takes_is_a_problem_saying_why() {
+    for (pattern, why) in [
+        (
+            "/docs/**",
+            "a glob starts at the root of the repository, without a leading `/`",
+        ),
+        ("!docs/**", "a glob has no negation; use `not_in`"),
+        (
+            "docs/",
+            "a glob matches files; end it with `/**` for every file below a directory",
+        ),
+        (
+            "docs/**.md",
+            "`**` is a whole segment, as in `docs/**/*.md`",
+        ),
+    ] {
+        let problems = problems(&with_on(&format!(
+            "  - event: push\n    filter:\n      paths: [\"{pattern}\"]\n    then: a\n"
+        )));
+        assert_eq!(
+            problems,
+            [format!(
+                "entry 1 of `on`'s `paths` holds `{pattern}`, which is not a glob: {why}"
+            )],
+            "{pattern}"
+        );
+    }
 }
 
 #[test_log::test]
