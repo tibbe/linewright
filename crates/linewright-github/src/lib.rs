@@ -25,7 +25,9 @@ mod changes;
 mod head_checks;
 mod job_log;
 pub mod rate_limit;
-mod timer;
+#[cfg(test)]
+mod skipping;
+use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{
     Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
     ClosedKind, ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling,
@@ -40,7 +42,6 @@ use linewright_core::outputs::IssueField;
 use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, WorkflowRunId,
 };
-use timer::Timer;
 
 const API: &str = "https://api.github.com";
 
@@ -66,7 +67,7 @@ pub struct GitHub {
     repository_id: Arc<tokio::sync::OnceCell<u64>>,
     sending: Arc<Sending>,
     /// What every wait of the store waits by.
-    timer: Arc<dyn Timer>,
+    clock: Arc<dyn Clock>,
     runs_listed: Arc<RunsListed>,
 }
 
@@ -103,10 +104,10 @@ impl Default for Sending {
 }
 
 impl Sending {
-    /// Holds back every request for `wait` from now, by `timer`, or longer
+    /// Holds back every request for `wait` from now, by `clock`, or longer
     /// when a limit given before lasts longer.
-    fn limit_for(&self, timer: &dyn Timer, wait: std::time::Duration) {
-        let until = timer.now() + wait;
+    fn limit_for(&self, clock: &dyn Clock, wait: std::time::Duration) {
+        let until = clock.instant() + wait;
         let mut limited = self
             .limited_until
             .lock()
@@ -114,14 +115,14 @@ impl Sending {
         *limited = Some(limited.map_or(until, |before| before.max(until)));
     }
 
-    /// Once the rate limits given so far are waited out, by `timer`.
-    async fn limits_waited_out(&self, timer: &dyn Timer) {
+    /// Once the rate limits given so far are waited out, by `clock`.
+    async fn limits_waited_out(&self, clock: &dyn Clock) {
         let until = *self
             .limited_until
             .lock()
             .expect("the rate limit is readable");
         if let Some(until) = until {
-            timer.sleep_until(until).await;
+            clock.sleep_until_instant(until).await;
         }
     }
 }
@@ -402,23 +403,19 @@ fn unanswered(request: &str, error: &reqwest::Error) -> anyhow::Error {
 /// The answer to `request`, which `send` sends once, as `sending` lets it:
 /// an error where GitHub fails it, and where GitHub limits the rate of
 /// requests, every request of `sending` is held back until the limit is
-/// waited out by `timer`. Any other answer, a refusal among them, is given
+/// waited out by `clock`. Any other answer, a refusal among them, is given
 /// as it is.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
-)]
 async fn answer_once<F, Fut>(
     request: &str,
     sending: &Sending,
-    timer: &dyn Timer,
+    clock: &dyn Clock,
     send: F,
 ) -> Result<Answer>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<reqwest::Response, reqwest::Error>>,
 {
-    sending.limits_waited_out(timer).await;
+    sending.limits_waited_out(clock).await;
     let answer = {
         let _in_flight = sending.in_flight.acquire().await?;
         match send().await {
@@ -431,11 +428,11 @@ where
         answer.status,
         &answer.headers,
         &answer.body,
-        SystemTime::now(),
+        SystemTime::from(clock.now()),
     );
     if let Some(wait) = limit {
         tracing::warn!(request, wait = %humantime::format_duration(wait), "rate limited");
-        sending.limit_for(timer, wait);
+        sending.limit_for(clock, wait);
         return Err(answer.failing(Fault::RateLimited).into());
     }
     if answer.status.is_server_error() {
@@ -471,13 +468,13 @@ fn rate_limited(error: &anyhow::Error) -> bool {
 /// What `attempt`, one request of `request`, gives, attempted once more
 /// where GitHub failed it ([`githubs_failure`]): after a rate limit, once
 /// the limit is waited out, however long that is; after any other failure,
-/// [`RETRY_WAIT`] by `timer` later. GitHub may have made what a write asked
+/// [`RETRY_WAIT`] by `clock` later. GitHub may have made what a write asked
 /// for though its answer was lost, so before the second attempt `look`
 /// looks for it, and what it finds stands in for that attempt. A refusal is
 /// not attempted again.
 async fn retried_once<T, A, AFut, L, LFut>(
     request: &str,
-    timer: &dyn Timer,
+    clock: &dyn Clock,
     mut attempt: A,
     look: L,
 ) -> Result<T>
@@ -493,7 +490,7 @@ where
     };
     tracing::warn!(request, error = format!("{first:#}"), "retrying");
     if !rate_limited(&first) {
-        timer.sleep(RETRY_WAIT).await;
+        clock.sleep(RETRY_WAIT).await;
     }
     let found = look().await.with_context(|| {
         format!("{request} failed ({first:#}), and looking for what it made failed")
@@ -506,13 +503,10 @@ where
         .with_context(|| format!("{request} failed twice, first with {first:#}, then"))
 }
 
-/// When a write about to be sent may have been made, by GitHub's clock.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps tokio's time, which no test steers"
-)]
-fn since_sent() -> Timestamp {
-    chrono::Utc::now() - CLOCK_SKEW
+/// When a write about to be sent now by `clock` may have been made, by
+/// GitHub's clock.
+fn since_sent(clock: &dyn Clock) -> Timestamp {
+    clock.now() - CLOCK_SKEW
 }
 
 /// `time` as GitHub takes it in a query: `YYYY-MM-DDTHH:MM:SSZ`.
@@ -856,7 +850,7 @@ const UPDATE_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(1)
 const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The head of pull request `pr` once it is no longer `from`, as `read`
-/// gives it about every [`UPDATE_READ_EVERY`] by `timer`. GitHub updates a pull
+/// gives it about every [`UPDATE_READ_EVERY`] by `clock`. GitHub updates a pull
 /// request's branch in the background, and answers the update with the head
 /// before it lands
 /// (<https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch>
@@ -866,21 +860,21 @@ const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 async fn head_once_moved_from<R, RFut>(
     pr: Number,
     from: &git::CommitId,
-    timer: &dyn Timer,
+    clock: &dyn Clock,
     mut read: R,
 ) -> Result<git::CommitId>
 where
     R: FnMut() -> RFut,
     RFut: Future<Output = Result<git::CommitId>>,
 {
-    let start = timer.now();
+    let start = clock.instant();
     loop {
-        timer.sleep(UPDATE_READ_EVERY).await;
+        clock.sleep(UPDATE_READ_EVERY).await;
         let head = read().await?;
         if head != *from {
             return Ok(head);
         }
-        if timer.now() - start >= UPDATE_WAIT {
+        if clock.instant() - start >= UPDATE_WAIT {
             bail!(
                 "GitHub did not move the head of #{} from {from} within {}s",
                 pr.0,
@@ -1023,7 +1017,7 @@ impl GitHub {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(timer::Tokio),
+            clock: Arc::new(SystemClock),
             runs_listed: Arc::default(),
         };
         github.viewer = github
@@ -1116,7 +1110,7 @@ impl GitHub {
         request: &str,
         build: impl FnOnce() -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
-        answer_once(request, &self.sending, &*self.timer, || build().send()).await
+        answer_once(request, &self.sending, &*self.clock, || build().send()).await
     }
 
     /// The answer to the request, of the API's `version`, sent once.
@@ -1143,7 +1137,7 @@ impl GitHub {
     ) -> Result<Answer> {
         retried_once(
             request,
-            &*self.timer,
+            &*self.clock,
             || self.answer_to(request, &build),
             finds_nothing,
         )
@@ -1200,7 +1194,7 @@ impl GitHub {
     ) -> Result<T> {
         retried_once(
             &format!("{method} {path}"),
-            &*self.timer,
+            &*self.clock,
             || self.rest_once_of(method.clone(), path, body.clone(), version),
             finds_nothing,
         )
@@ -1468,7 +1462,7 @@ impl GitHub {
     {
         retried_once(
             &format!("POST {path}"),
-            &*self.timer,
+            &*self.clock,
             || self.rest_once(Method::POST, path, Some(body.clone())),
             look,
         )
@@ -1899,15 +1893,11 @@ impl GitHub {
     /// Every run GitHub lists as created within `window`, with the URL of
     /// each page read. A range GitHub counts more than [`RUNS_LISTED_AT_MOST`]
     /// runs in is read in halves.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
     async fn runs_created(
         &self,
         window: Created,
     ) -> Result<(Vec<RestWorkflowRun>, BTreeSet<String>)> {
-        let now = chrono::Utc::now();
+        let now = self.clock.now();
         let mut ranges = vec![window];
         let mut runs = vec![];
         let mut read = BTreeSet::new();
@@ -4240,7 +4230,7 @@ impl Store for GitHub {
         let request = format!("POST {ATTACHMENTS}");
         let answer = retried_once(
             &request,
-            &*self.timer,
+            &*self.clock,
             || {
                 self.answer_to(&request, || {
                     self.attach_request(repository_id, name, content_type, bytes.clone())
@@ -4363,7 +4353,7 @@ impl Store for GitHub {
 
     async fn comment(&self, number: Number, body: &str) -> Result<()> {
         let path = self.repo_path(&format!("/issues/{}/comments", number.0));
-        let since = since_sent();
+        let since = since_sent(&*self.clock);
         let IgnoredAny = self
             .make(&path, json!({"body": body}), || async {
                 let listed: Vec<ListedComment> = self
@@ -4381,7 +4371,7 @@ impl Store for GitHub {
 
     async fn create_issue(&self, issue: NewIssue) -> Result<Number> {
         let path = self.repo_path("/issues");
-        let since = since_sent();
+        let since = since_sent(&*self.clock);
         let body = json!({"title": issue.title, "body": issue.body, "labels": issue.labels});
         let made: Made = self
             .make(&path, body, || async {
@@ -4813,7 +4803,7 @@ impl Store for GitHub {
     /// <https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request>
     async fn submit_review(&self, pr: Number, review: &NewReview) -> Result<()> {
         let path = self.repo_path(&format!("/pulls/{}/reviews", pr.0));
-        let since = since_sent();
+        let since = since_sent(&*self.clock);
         let IgnoredAny = self
             .make(&path, review_request(review), || async {
                 let posted = self.linewright_reviews(pr, since).await?;
@@ -4856,7 +4846,7 @@ impl Store for GitHub {
         let path = self.repo_path(&format!("/pulls/{}/merge", pr.0));
         retried_once(
             &format!("PUT {path}"),
-            &*self.timer,
+            &*self.clock,
             || async {
                 let merged = self
                     .rest_once::<IgnoredAny>(
@@ -4892,10 +4882,10 @@ impl Store for GitHub {
     }
 
     async fn reply_in_thread(&self, _pr: Number, thread: &str, body: &str) -> Result<()> {
-        let since = since_sent();
+        let since = since_sent(&*self.clock);
         retried_once(
             "POST /graphql addPullRequestReviewThreadReply",
-            &*self.timer,
+            &*self.clock,
             || async {
                 self.graphql_once::<Value>(
                     "mutation($thread: ID!, $body: String!) {
@@ -4937,7 +4927,7 @@ impl Store for GitHub {
         };
         retried_once(
             "POST /graphql updatePullRequestBranch",
-            &*self.timer,
+            &*self.clock,
             || {
                 self.graphql_once::<Value>(
                     "mutation($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
@@ -4954,7 +4944,7 @@ impl Store for GitHub {
             },
         )
         .await?;
-        let head = head_once_moved_from(pr, &pull.head_ref_oid, &*self.timer, || async {
+        let head = head_once_moved_from(pr, &pull.head_ref_oid, &*self.clock, || async {
             Ok(self.pull_branches(pr).await?.head_ref_oid)
         })
         .await?;
@@ -5092,6 +5082,8 @@ impl Store for GitHub {
 mod tests {
 
     use chrono::TimeDelta;
+
+    use linewright_core::testing::FakeClock;
 
     use super::*;
 
@@ -6483,7 +6475,7 @@ mod tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(timer::Tokio),
+            clock: Arc::new(skipping::Skipping::new(std::time::Duration::from_hours(1))),
             runs_listed: Arc::default(),
         }
     }
@@ -6601,36 +6593,34 @@ mod tests {
     /// A rate limit GitHub gives one request holds back the requests sent
     /// after it until it is waited out, as GitHub asks
     /// (<https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit>).
-    #[test_log::test(tokio::test(start_paused = true))]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
+    #[test_log::test(tokio::test)]
     async fn a_rate_limit_holds_back_the_requests_sent_after_it_until_it_is_waited_out() {
-        let start = tokio::time::Instant::now();
+        let clock = FakeClock::new();
         let sending = Sending::default();
-        let limited = answer_once(UPLOAD, &sending, &timer::Tokio, || {
+        let limited = answer_once(UPLOAD, &sending, &clock, || {
             std::future::ready(Ok(response(answer(
                 429,
                 &[("retry-after", "120")],
                 include_str!("fixtures/attachment-rate-limited.json"),
             ))))
-        });
-        let mut sent_at = None;
-        let after = async {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            answer_once(UPLOAD, &sending, &timer::Tokio, || {
-                sent_at = Some(start.elapsed());
-                std::future::ready(Ok(response(answer(
-                    201,
-                    &[],
-                    include_str!("fixtures/attachment-uploaded.json"),
-                ))))
-            })
-            .await
-        };
-
-        let (limited, after) = tokio::join!(limited, after);
+        })
+        .await;
+        clock.advance(chrono::TimeDelta::seconds(1));
+        let sent = std::sync::atomic::AtomicBool::new(false);
+        let mut after = std::pin::pin!(answer_once(UPLOAD, &sending, &clock, || {
+            sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(Ok(response(answer(
+                201,
+                &[],
+                include_str!("fixtures/attachment-uploaded.json"),
+            ))))
+        }));
+        let held = futures_util::FutureExt::now_or_never(&mut after).is_none();
+        clock.advance(chrono::TimeDelta::seconds(118));
+        let held_until_just_before = futures_util::FutureExt::now_or_never(&mut after).is_none()
+            && !sent.load(std::sync::atomic::Ordering::SeqCst);
+        clock.advance(chrono::TimeDelta::seconds(1));
+        let after = after.await;
 
         let Err(limited) = limited else {
             panic!("the rate limited request was answered");
@@ -6640,12 +6630,11 @@ mod tests {
             Some(FailedBy::GitHub),
             "{limited:#}"
         );
-        after.unwrap();
-        let sent_at = sent_at.unwrap();
         assert!(
-            sent_at >= std::time::Duration::from_secs(120),
-            "{sent_at:?}"
+            held && held_until_just_before,
+            "sent before the limit was waited out"
         );
+        after.unwrap();
     }
 
     /// [`Store::completed_attempts`] against a fake GitHub serving recorded
@@ -7029,7 +7018,7 @@ mod retry_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(timer::Tokio),
+            clock: Arc::new(skipping::Skipping::new(std::time::Duration::from_hours(1))),
             runs_listed: Arc::default(),
         }
     }
@@ -7046,14 +7035,14 @@ mod retry_tests {
         .into()
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_lost_answer_whose_look_finds_the_write_gives_what_it_found_sending_nothing_again() {
         let mut tries = vec![Err(lost_answer().await)].into_iter();
         let sent = Cell::new(0);
 
         let made = retried_once(
             CREATE,
-            &timer::Tokio,
+            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
             || {
                 sent.set(sent.get() + 1);
                 std::future::ready(tries.next().expect("a try left"))
@@ -7067,18 +7056,15 @@ mod retry_tests {
         assert_eq!(sent.get(), 1);
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
+    #[test_log::test(tokio::test)]
     async fn a_lost_answer_whose_look_finds_nothing_is_sent_once_more() {
         let mut tries = vec![Err(lost_answer().await), Ok(Number(934))].into_iter();
-        let start = tokio::time::Instant::now();
+        let clock = skipping::Skipping::new(std::time::Duration::from_hours(1));
+        let start = clock.instant();
 
         let made = retried_once(
             CREATE,
-            &timer::Tokio,
+            &clock,
             || std::future::ready(tries.next().expect("a try left")),
             || async { Ok(None) },
         )
@@ -7086,16 +7072,16 @@ mod retry_tests {
         .unwrap();
 
         assert_eq!(made, Number(934));
-        assert!(start.elapsed() >= Duration::from_secs(1));
+        assert!(clock.instant() - start >= Duration::from_secs(1));
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_server_error_is_retried_once() {
         let mut tries = vec![Err(answered(502, Fault::GitHub)), Ok(Number(934))].into_iter();
 
         let made = retried_once(
             CREATE,
-            &timer::Tokio,
+            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
             || std::future::ready(tries.next().expect("a try left")),
             finds_nothing,
         )
@@ -7104,14 +7090,14 @@ mod retry_tests {
         assert_eq!(made.unwrap(), Number(934));
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_refusal_is_not_retried() {
         let mut tries = vec![Err(answered(422, Fault::Refused))].into_iter();
         let looked = Cell::new(false);
 
         let made: Result<Number> = retried_once(
             CREATE,
-            &timer::Tokio,
+            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
             || std::future::ready(tries.next().expect("a try left")),
             || async {
                 looked.set(true);
@@ -7128,14 +7114,14 @@ mod retry_tests {
         assert!(!looked.get());
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_second_failure_fails_saying_both() {
         let mut tries =
             vec![Err(lost_answer().await), Err(answered(503, Fault::GitHub))].into_iter();
 
         let made: Result<Number> = retried_once(
             CREATE,
-            &timer::Tokio,
+            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
             || std::future::ready(tries.next().expect("a try left")),
             finds_nothing,
         )
@@ -7153,13 +7139,13 @@ mod retry_tests {
         assert!(error.contains("503 Service Unavailable"), "{error}");
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_failed_look_fails_saying_what_the_write_met() {
         let mut tries = vec![Err(lost_answer().await)].into_iter();
 
         let made: Result<Number> = retried_once(
             CREATE,
-            &timer::Tokio,
+            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
             || std::future::ready(tries.next().expect("a try left")),
             || async { Err(answered(500, Fault::GitHub)) },
         )
@@ -7680,7 +7666,7 @@ mod update_tests {
     const BEFORE: &str = "31859654f564891332c6299a483b8e11c0be1484";
     const AFTER: &str = "4ce0ed0f2a89eadbbce1b9638739bcefbe99cf8d";
 
-    /// How far the store's timer sleeps, from where it starts, before it
+    /// How far the store's clock sleeps, from where it starts, before it
     /// fails the test, saying the wait never stops.
     const HORIZON: Duration = Duration::from_secs(300);
 
@@ -7690,8 +7676,8 @@ mod update_tests {
     const READS_UP_TO_THE_HORIZON: u64 = HORIZON.as_secs() / UPDATE_READ_EVERY.as_secs();
 
     /// What a fake GitHub was sent: the variables of each update of the
-    /// branch, when by the store's timer it got the first of them, how
-    /// many times it read the pull request, and when by the timer it read it
+    /// branch, when by the store's clock it got the first of them, how
+    /// many times it read the pull request, and when by the clock it read it
     /// after that update.
     #[derive(Default)]
     struct Sent {
@@ -7709,14 +7695,14 @@ mod update_tests {
     /// [`AFTER`] from then on. It answers `updatePullRequestBranch` as GitHub
     /// documents it
     /// (<https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>).
-    /// The store waits by the [`timer::Skipping`] it gives too, so only the
+    /// The store waits by the [`skipping::Skipping`] it gives too, so only the
     /// store's own sleeps move the time, never the I/O. Past
     /// [`READS_UP_TO_THE_HORIZON`] reads after an update, it refuses them.
     async fn serving(
         compared: &'static str,
         reads_before_the_move: usize,
-    ) -> (GitHub, Arc<Mutex<Sent>>, Arc<timer::Skipping>) {
-        let timer = Arc::new(timer::Skipping::new(HORIZON));
+    ) -> (GitHub, Arc<Mutex<Sent>>, Arc<skipping::Skipping>) {
+        let clock = Arc::new(skipping::Skipping::new(HORIZON));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|e| panic!("serving GitHub: {e}"));
@@ -7724,10 +7710,10 @@ mod update_tests {
         let sent = Arc::new(Mutex::new(Sent::default()));
         let app = axum::Router::new().fallback({
             let sent = sent.clone();
-            let timer = timer.clone();
+            let clock = clock.clone();
             move |method: HttpMethod, uri: Uri, body: String| {
                 let sent = sent.clone();
-                let timer = timer.clone();
+                let clock = clock.clone();
                 async move {
                     let mut sent = sent.lock().unwrap();
                     match (method, uri.path()) {
@@ -7742,13 +7728,13 @@ mod update_tests {
                             let query = request["query"].as_str().unwrap_or_default();
                             if query.contains("updatePullRequestBranch") {
                                 sent.updates.push(request["variables"].clone());
-                                sent.updated_at.get_or_insert(timer.now());
+                                sent.updated_at.get_or_insert(clock.instant());
                                 let answer = json!({"data": {"updatePullRequestBranch": {"clientMutationId": null}}});
                                 return (Status::OK, answer.to_string());
                             }
                             sent.pull_reads += 1;
                             if sent.updated_at.is_some() {
-                                sent.pull_reads_after_update.push(timer.now());
+                                sent.pull_reads_after_update.push(clock.instant());
                             }
                             if sent.pull_reads_after_update.len() as u64 > READS_UP_TO_THE_HORIZON {
                                 let refusal = format!(
@@ -7787,15 +7773,15 @@ mod update_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: timer.clone(),
+            clock: clock.clone(),
             runs_listed: Arc::default(),
         };
-        (github, sent, timer)
+        (github, sent, clock)
     }
 
     #[test_log::test(tokio::test)]
     async fn a_branch_behind_gives_the_head_once_github_moves_it() {
-        let (github, sent, timer) = serving(include_str!("fixtures/compare-behind.json"), 2).await;
+        let (github, sent, clock) = serving(include_str!("fixtures/compare-behind.json"), 2).await;
 
         let head = github
             .update_branch(Number(1845), UpdateMethod::Rebase)
@@ -7819,12 +7805,12 @@ mod update_tests {
             [1, 2, 3].map(Duration::from_secs),
             "the pull request read after the update"
         );
-        assert_eq!(timer.now() - updated_at, Duration::from_secs(3));
+        assert_eq!(clock.instant() - updated_at, Duration::from_secs(3));
     }
 
     #[test_log::test(tokio::test)]
     async fn a_branch_behind_whose_head_github_never_moves_fails_at_the_limit() {
-        let (github, sent, timer) =
+        let (github, sent, clock) =
             serving(include_str!("fixtures/compare-behind.json"), usize::MAX).await;
 
         let updated = github
@@ -7836,7 +7822,7 @@ mod update_tests {
             format!("GitHub did not move the head of #1845 from {BEFORE} within 60s")
         );
         let sent = sent.lock().unwrap();
-        let waited = timer.now() - sent.updated_at.unwrap();
+        let waited = clock.instant() - sent.updated_at.unwrap();
         assert!(
             waited >= Duration::from_secs(60) && waited < Duration::from_secs(61),
             "gave up {waited:?} after the update"
@@ -7861,14 +7847,14 @@ mod update_tests {
         assert_eq!(sent.lock().unwrap().updates, Vec::<Value>::new());
     }
 
-    #[test_log::test(tokio::test(start_paused = true))]
+    #[test_log::test(tokio::test)]
     async fn a_read_that_fails_ends_the_wait_with_its_error() {
         let reads = std::cell::Cell::new(0);
 
         let moved = head_once_moved_from(
             Number(1845),
             &git::CommitId::from(BEFORE),
-            &timer::Tokio,
+            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
             || {
                 reads.set(reads.get() + 1);
                 std::future::ready(if reads.get() < 2 {
@@ -8049,7 +8035,7 @@ mod recording_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(timer::Tokio),
+            clock: Arc::new(skipping::Skipping::new(std::time::Duration::from_hours(1))),
             runs_listed: Arc::default(),
         }
     }
@@ -8247,7 +8233,7 @@ mod failing_tests {
 
     use super::*;
 
-    /// How far the store's timer sleeps before it fails the test.
+    /// How far the store's clock sleeps before it fails the test.
     const HORIZON: Duration = Duration::from_hours(2);
 
     /// How long the store's client waits for an answer in these tests.
@@ -8299,16 +8285,12 @@ mod failing_tests {
 
     /// A GitHub store on tibbe/linewright, served by a fake GitHub that
     /// does with each request the next of `script`, and the time by the
-    /// store's timer at which each request came. The store waits by the
-    /// [`timer::Skipping`] it gives too.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
+    /// store's clock at which each request came. The store waits by the
+    /// [`skipping::Skipping`] it gives too.
     async fn scripted(
         script: Vec<Scripted>,
-    ) -> (GitHub, Arc<Mutex<Vec<Instant>>>, Arc<timer::Skipping>) {
-        let timer = Arc::new(timer::Skipping::new(HORIZON));
+    ) -> (GitHub, Arc<Mutex<Vec<Instant>>>, Arc<skipping::Skipping>) {
+        let clock = Arc::new(skipping::Skipping::new(HORIZON));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|e| panic!("serving GitHub: {e}"));
@@ -8316,13 +8298,13 @@ mod failing_tests {
         let sent = Arc::new(Mutex::new(vec![]));
         tokio::spawn({
             let sent = sent.clone();
-            let timer = timer.clone();
+            let clock = clock.clone();
             async move {
                 let mut script = script.into_iter();
                 loop {
                     let (mut stream, _) = listener.accept().await.unwrap();
                     read_request(&mut stream).await;
-                    sent.lock().unwrap().push(timer.now());
+                    sent.lock().unwrap().push(clock.instant());
                     match script.next().expect("a scripted answer left") {
                         Scripted::Answer(status, headers, body) => {
                             let mut response = format!(
@@ -8344,8 +8326,8 @@ mod failing_tests {
                         Scripted::Close => drop(stream),
                         Scripted::Hang => {
                             tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_secs(60)).await;
-                                drop(stream);
+                                let _held = stream;
+                                std::future::pending::<()>().await;
                             });
                         }
                     }
@@ -8366,10 +8348,10 @@ mod failing_tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: timer.clone(),
+            clock: clock.clone(),
             runs_listed: Arc::default(),
         };
-        (github, sent, timer)
+        (github, sent, clock)
     }
 
     /// Reads a request whole: its head, and as much body as its
@@ -8612,16 +8594,10 @@ mod failing_tests {
     }
 
     #[test_log::test(tokio::test)]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
-    )]
     async fn a_retry_after_a_spent_rate_limit_waits_until_it_resets() {
-        let reset = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            + Duration::from_secs(600);
-        let reset = reset.as_secs().to_string();
+        let reset = (skipping::wall_start() + chrono::TimeDelta::seconds(600))
+            .timestamp()
+            .to_string();
         let (github, sent, _) = scripted(vec![
             answer(
                 403,

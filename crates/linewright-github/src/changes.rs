@@ -1867,7 +1867,7 @@ mod tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(crate::timer::Tokio),
+            clock: Arc::new(linewright_core::clock::SystemClock),
             runs_listed: Arc::default(),
         }
     }
@@ -2091,7 +2091,7 @@ mod tests {
     /// one `delay` after them.
     #[expect(
         clippy::disallowed_methods,
-        reason = "keeps tokio's time, which no test steers"
+        reason = "a fake GitHub's latency, which only real time gives requests sent together"
     )]
     async fn slow_github(delay: std::time::Duration, changed: u64) -> (GitHub, Arc<Chained>) {
         let chained = Arc::<Chained>::default();
@@ -2190,7 +2190,7 @@ mod tests {
             },
             repository_id: Arc::default(),
             sending: Arc::default(),
-            timer: Arc::new(crate::timer::Tokio),
+            clock: Arc::new(linewright_core::clock::SystemClock),
             runs_listed: Arc::default(),
         };
         (github, chained)
