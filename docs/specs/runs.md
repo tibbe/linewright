@@ -572,8 +572,9 @@ Those runs start, or go on, once the hold ends.
 A session reaches the usage limit when the harness refuses a request of the
 session because of the usage limit. The session then waits for the limit to
 lift ([Holds](#holds)). If the harness can check whether the limit has lifted,
-the session carries on within one minute of the lift. If the harness can't
-check, the session carries on at the reset time that the harness stated.
+the session carries on when the harness finds that the limit has lifted. If the
+harness can't check, the session carries on at the reset time that the harness
+stated.
 
 - **Waiting.** A session that reaches the usage limit has not failed. The
   session waits in its turn. Once the limit lifts, the session carries on.
@@ -627,9 +628,9 @@ check, the session carries on at the reset time that the harness stated.
   is an entry: "waited for the usage limit", with how long the wait lasted
   ([Usage limit](#usage-limit)). The entry comes before the entry of the step
   that waited, such as a "thought" entry. After a turn that the harness ended,
-  the entry comes before the follow-up. Each other time that Linewright shows
-  for a session, a turn or an entry leaves out the session's waits for the
-  usage limit.
+  the entry comes before the follow-up. Each other time that says how long a
+  session, a turn or an entry took leaves out the session's waits for the
+  usage limit. A time that says when something happened includes those waits.
 - **The clone.** When Linewright makes a clone for a stage
   ([Where a run works](#where-a-run-works)), the clone is an entry in the
   transcript of the stage's session. The entry is a line with how long
@@ -708,7 +709,7 @@ started a session.
 - **Times.** Each entry starts with the time since the entry's session started.
   The time is in the form h:mm:ss, such as `2:10` or `1:02:10`. Under an hour,
   the time leaves out the hours. The time is not in the form of a duration, so
-  that the entries align.
+  that the entries align. The time says when the entry happened.
 - **`--verbose`.** `--verbose` shows the transcripts in full.
 - **`--follow`.** `--follow` shows the transcripts so far, then follows the
   transcripts. `logs --follow` ends when the run ends.

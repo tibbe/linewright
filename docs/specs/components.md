@@ -401,9 +401,9 @@ How the transcript works:
   the session's last line says "working" and how long the turn has gone on.
   The time goes up as the turn goes on. Between turns, there is no such line.
   While the session waits for the usage limit, in a turn or between turns, the
-  line instead says that the session waits, and until when, such as "waiting
-  for the usage limit, until 14:30". With no reset time, the line says
-  "waiting for the usage limit".
+  line is instead "waiting for the usage limit, until TIME", where TIME is the
+  reset time, such as 14:30. With no reset time, the line is "waiting for the
+  usage limit".
 - **Folding.** An entry opens on click to what the entry's line leaves out. For
   a tool call, that is the call's full input and result, and the work of the
   call's sub-agent. For the clone, it is the clone's error. For the
