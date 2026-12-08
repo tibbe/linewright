@@ -8,7 +8,8 @@ use linewright_core::domain::{Login, Number, Openness, Timestamp};
 use linewright_core::store::NewIssue;
 use linewright_core::store::PushMode;
 use linewright_core::store::changes::{
-    Changes, Cursor, Happened, ItemRead, Mergeable, Reviewer, StoreIssue, StorePull, Watched,
+    Changes, Compared, Cursor, Happened, ItemRead, Mergeable, Reviewer, StoreIssue, StorePull,
+    Watched,
 };
 use linewright_core::store::json::{IssueState, PullState};
 
@@ -26,7 +27,7 @@ contracts![
     a_merged_pull_request_is_read_with_who_merged_it_and_the_paths_it_changed,
     a_pull_request_that_comes_to_conflict_is_read_conflicting,
     an_item_is_read_by_its_number_and_none_for_a_number_the_store_lacks,
-    a_push_is_read_with_its_pusher_and_the_paths_it_changes,
+    a_push_is_read_with_its_pusher_and_the_paths_and_commits_it_pushes,
     a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each,
 ];
 
@@ -494,16 +495,24 @@ async fn an_item_is_read_by_its_number_and_none_for_a_number_the_store_lacks(
     Ok(())
 }
 
-async fn a_push_is_read_with_its_pusher_and_the_paths_it_changes(sandbox: Sandbox) -> Result<()> {
+async fn a_push_is_read_with_its_pusher_and_the_paths_and_commits_it_pushes(
+    sandbox: Sandbox,
+) -> Result<()> {
     let cursor = cursor_now();
     let path = file(&sandbox, "pushed");
     let branch = sandbox
         .push_branch(
             "pushed",
-            &[NewCommit {
-                message: "Add a file",
-                files: &[(&path, b"pushed\n")],
-            }],
+            &[
+                NewCommit {
+                    message: "Add a file",
+                    files: &[(&path, b"pushed\n")],
+                },
+                NewCommit {
+                    message: "Change the file",
+                    files: &[(&path, b"pushed again\n")],
+                },
+            ],
         )
         .await?;
     let linewright = linewright(&sandbox).await?;
@@ -525,7 +534,12 @@ async fn a_push_is_read_with_its_pusher_and_the_paths_it_changes(sandbox: Sandbo
 
     equal("the commit", &push.commit, &branch.head)?;
     equal("who pushed", &push.by, &Some(linewright))?;
-    equal("the paths", &push.paths, &vec![path])
+    let Compared::New { paths, commits } = push.compared else {
+        bail!("a new push is read as one read before");
+    };
+    equal("the paths", &paths, &vec![path])?;
+    equal("how many commits", &commits.len(), &2)?;
+    equal("the last commit", &commits[1], &branch.head)
 }
 
 async fn a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each(

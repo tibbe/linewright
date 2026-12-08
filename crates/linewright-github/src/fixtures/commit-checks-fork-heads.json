@@ -1,0 +1,106 @@
+{
+    "data": {
+        "repository": {
+            "c0": {
+                "oid": "170ccbfe762dc9398f59211bdf427e0b9dab7518",
+                "associatedPullRequests": {
+                    "nodes": []
+                },
+                "checkSuites": {
+                    "nodes": [
+                        {
+                            "databaseId": 128407306278,
+                            "status": "COMPLETED",
+                            "conclusion": "STARTUP_FAILURE",
+                            "updatedAt": "2026-12-05T05:52:24Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "nitishhsinghhh"
+                            }
+                        },
+                        {
+                            "databaseId": 128407310875,
+                            "status": "COMPLETED",
+                            "conclusion": "ACTION_REQUIRED",
+                            "updatedAt": "2026-12-05T05:52:25Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "nitishhsinghhh"
+                            }
+                        },
+                        {
+                            "databaseId": 128407311146,
+                            "status": "COMPLETED",
+                            "conclusion": "ACTION_REQUIRED",
+                            "updatedAt": "2026-12-05T05:52:25Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "nitishhsinghhh"
+                            }
+                        },
+                        {
+                            "databaseId": 128409169680,
+                            "status": "COMPLETED",
+                            "conclusion": "STARTUP_FAILURE",
+                            "updatedAt": "2026-12-05T06:00:57Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "nitishhsinghhh"
+                            }
+                        }
+                    ]
+                },
+                "status": null
+            },
+            "c1": {
+                "oid": "0a4c026604c7ea2d24c447e246900b0c004b5757",
+                "associatedPullRequests": {
+                    "nodes": []
+                },
+                "checkSuites": {
+                    "nodes": [
+                        {
+                            "databaseId": 120881046547,
+                            "status": "COMPLETED",
+                            "conclusion": "FAILURE",
+                            "updatedAt": "2026-12-04T19:44:00Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "lazerg"
+                            }
+                        },
+                        {
+                            "databaseId": 120881046617,
+                            "status": "COMPLETED",
+                            "conclusion": "SUCCESS",
+                            "updatedAt": "2026-12-04T19:43:23Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "lazerg"
+                            }
+                        },
+                        {
+                            "databaseId": 120881046666,
+                            "status": "COMPLETED",
+                            "conclusion": "SUCCESS",
+                            "updatedAt": "2026-12-04T19:49:52Z",
+                            "branch": null,
+                            "creator": {
+                                "login": "lazerg"
+                            }
+                        },
+                        {
+                            "databaseId": 128210974632,
+                            "status": "COMPLETED",
+                            "conclusion": "SUCCESS",
+                            "updatedAt": "2026-12-04T19:43:13Z",
+                            "branch": null,
+                            "creator": null
+                        }
+                    ]
+                },
+                "status": null
+            }
+        }
+    }
+}

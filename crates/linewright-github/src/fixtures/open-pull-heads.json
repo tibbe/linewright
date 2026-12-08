@@ -1,0 +1,29 @@
+{
+    "data": {
+        "repository": {
+            "pullRequests": {
+                "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "Y3Vyc29yOnYyOpHOivUPaw=="
+                },
+                "nodes": [
+                    {
+                        "headRefOid": "9d50cfc37de553870844565c204dd17b2476dae5"
+                    },
+                    {
+                        "headRefOid": "f5b50e0660e26713cf66cbad775c45c8b3da07cf"
+                    },
+                    {
+                        "headRefOid": "8107da8820b7263908ba2a05825c9cf709af8565"
+                    },
+                    {
+                        "headRefOid": "dc16499be87ac81f8443f74d641150c4f14cf49c"
+                    },
+                    {
+                        "headRefOid": "fdc6dfb42c8679677e6b0c1481ca796b8eb773f7"
+                    }
+                ]
+            }
+        }
+    }
+}

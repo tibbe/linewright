@@ -2758,3 +2758,46 @@ async fn a_benchmark_record_that_lacks_what_this_release_keeps_fails_the_upgrade
         assert_eq!(trials, 2, "lacking {lacking}");
     }
 }
+
+/// The schema of the builds that kept the heads of open pull requests as
+/// marks.
+static BEFORE_NO_HEAD_MARKS: &[Migration] = MIGRATIONS.split_at(48).0;
+
+#[test_log::test(tokio::test)]
+async fn a_work_directory_that_remembers_heads_of_pull_requests_loads_with_its_other_marks() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(work_dir.path(), BEFORE_NO_HEAD_MARKS, Absent::Make)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO observed (id, first_sight, cursor)
+            VALUES (1, '2026-12-01T09:00:00.000Z', '2026-12-02T09:00:00.000Z');
+        INSERT INTO observed_marks (mark, at) VALUES
+            ('{"head":{"commit":"1111111111111111111111111111111111111111"}}',
+                '2026-12-02T08:00:00.000Z'),
+            ('{"push":{"id":"7","commit":"2222222222222222222222222222222222222222"}}',
+                '2026-12-02T08:30:00.000Z'),
+            ('{"suite":12}', '2026-12-02T08:45:00.000Z');"#,
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let observed =
+        crate::store::observed::ObservedRecord::new(Database::open(work_dir.path()).await.unwrap())
+            .load()
+            .await
+            .unwrap();
+
+    assert_eq!(
+        observed.marks.keys().cloned().collect::<Vec<_>>(),
+        [
+            crate::store::events::Mark::Push {
+                id: "7".into(),
+                commit: "2222222222222222222222222222222222222222".into(),
+            },
+            crate::store::events::Mark::Suite(12),
+        ]
+    );
+}

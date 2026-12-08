@@ -12,8 +12,8 @@ use futures_util::future::try_join_all;
 use linewright_core::domain::{Check, Login, Number, Openness, Timestamp};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::{
-    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, Reviewer,
-    StoreIssue, StorePull, ThreadIds, Watched,
+    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, PushRead,
+    Reviewer, StoreIssue, StorePull, ThreadIds, Watched,
 };
 use linewright_core::store::events::KEPT;
 use linewright_core::store::json::{
@@ -862,12 +862,26 @@ impl GitHub {
                 anyhow::Ok(BTreeSet::new())
             }
         };
-        let (changed, linewrights, attempts, pushed, open): (BTreeSet<Number>, _, _, _, _) = tokio::try_join!(
+        let open_heads = async {
+            match since {
+                Some(_) => self.open_heads().await,
+                None => anyhow::Ok(BTreeSet::new()),
+            }
+        };
+        let (changed, linewrights, attempts, pushed, open, open_heads): (
+            BTreeSet<Number>,
+            _,
+            _,
+            _,
+            _,
+            _,
+        ) = tokio::try_join!(
             changed,
             self.open_pulls(Some(&self.viewer.login)),
             attempts,
             pushed,
-            open
+            open,
+            open_heads
         )?;
         let numbers: BTreeSet<Number> = changed
             .into_iter()
@@ -875,15 +889,6 @@ impl GitHub {
             .chain(open)
             .chain(watched.pulls.iter().copied())
             .collect();
-        let commits: BTreeSet<String> = match since {
-            Some(_) => watched
-                .commits
-                .iter()
-                .cloned()
-                .chain(pushed.iter().map(|push| push.after.clone()))
-                .collect(),
-            None => BTreeSet::new(),
-        };
         let reads = match since {
             Some(since) => Reads::Since {
                 since: since.0,
@@ -891,16 +896,29 @@ impl GitHub {
             },
             None => Reads::FirstSight,
         };
-        let (items, pushes, (suites, statuses)) = tokio::try_join!(
-            self.items_read(&numbers, reads),
-            try_join_all(
+        let pushes_and_checks = async {
+            let pushes = try_join_all(
                 pushed
                     .iter()
                     .cloned()
-                    .map(|push| self.push_read(push, &watched.pushes))
-            ),
-            self.commit_checks(&commits),
-        )?;
+                    .map(|push| self.push_read(push, &watched.pushes)),
+            )
+            .await?;
+            let commits: BTreeSet<String> = match since {
+                Some(_) => watched
+                    .commits
+                    .iter()
+                    .cloned()
+                    .chain(open_heads)
+                    .chain(pushes.iter().flat_map(PushRead::commits).cloned())
+                    .collect(),
+                None => BTreeSet::new(),
+            };
+            let checks = self.commit_checks(&commits).await?;
+            anyhow::Ok((pushes, checks))
+        };
+        let (items, (pushes, (suites, statuses))) =
+            tokio::try_join!(self.items_read(&numbers, reads), pushes_and_checks)?;
         Ok(Changes {
             items,
             pushes,
@@ -945,6 +963,44 @@ impl GitHub {
         })
         .await?;
         listed.iter().map(ListedComment::number).collect()
+    }
+
+    /// The heads of the open pull requests, those from forks among them,
+    /// which the repository holds too.
+    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Heads {
+            pull_requests: Page<HeadOid>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct HeadOid {
+            head_ref_oid: String,
+        }
+        let query = "query($owner: String!, $name: String!, $after: String) {
+          repository(owner: $owner, name: $name) {
+            pullRequests(states: OPEN, first: 100, after: $after) {
+              pageInfo { hasNextPage endCursor } nodes { headRefOid }
+            }
+          }
+        }";
+        let mut heads = BTreeSet::new();
+        let mut after: Option<String> = None;
+        loop {
+            let read: RepoData<Heads> = self
+                .graphql(
+                    query,
+                    json!({"owner": self.owner, "name": self.name, "after": after}),
+                )
+                .await?;
+            let page = read.repository.pull_requests;
+            heads.extend(page.nodes.into_iter().map(|node| node.head_ref_oid));
+            match page.page_info.end_cursor {
+                Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
+                _ => return Ok(heads),
+            }
+        }
     }
 
     /// The open pull requests, or those that `author` opened, by a search
@@ -1086,6 +1142,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use linewright_core::domain::{CheckState, Openness};
+    use linewright_core::store::changes::Compared;
     use serde_json::Value;
 
     use super::*;
@@ -1720,8 +1777,10 @@ mod tests {
     /// payloads: the items updated and commented on since 2026-12-01, those
     /// items, no open pull request of tibbe-bot's, #1827's later pages of
     /// files, and no workflow run; with `with_pushes`, cli/cli's activity
-    /// as the repository's, one comparison for every push, and two commits'
-    /// check suites for every read of them, and otherwise no push.
+    /// as the repository's, a comparison of four commits for every new
+    /// branch and one of one commit for every other push, two commits'
+    /// check suites for every read of them, and two pages of five open pull
+    /// requests' heads, and otherwise no push and no open pull request.
     async fn recorded_github(sent: Arc<Sent>) -> GitHub {
         recorded_github_of(sent, false).await
     }
@@ -1751,6 +1810,11 @@ mod tests {
                         "/repos/tibbe/linewright/activity" => {
                             include_str!("fixtures/activity.json")
                         }
+                        compare
+                            if compare.starts_with("/repos/tibbe/linewright/compare/HEAD...") =>
+                        {
+                            include_str!("fixtures/compare-pushed-commits.json")
+                        }
                         compare if compare.starts_with("/repos/tibbe/linewright/compare/") => {
                             include_str!("fixtures/compare-pushed.json")
                         }
@@ -1759,6 +1823,17 @@ mod tests {
                         }
                         "/graphql" if query.contains("search(") => {
                             include_str!("fixtures/changes-search-open.json")
+                        }
+                        "/graphql"
+                            if query.contains("pullRequests(states: OPEN") && !with_pushes =>
+                        {
+                            include_str!("fixtures/open-pull-heads-none.json")
+                        }
+                        "/graphql" if query.contains("pullRequests(states: OPEN") => {
+                            match request["variables"]["after"].as_str() {
+                                None => include_str!("fixtures/open-pull-heads.json"),
+                                Some(_) => include_str!("fixtures/open-pull-heads-page-2.json"),
+                            }
                         }
                         "/graphql" if query.contains("after: $after") => {
                             match request["variables"]["after"].as_str() {
@@ -1848,9 +1923,11 @@ mod tests {
                 "POST /graphql",
                 "POST /graphql",
                 "POST /graphql",
+                "POST /graphql",
             ],
-            "a listing of each, a search, one query of the items and #1827's three later pages \
-             of files, and no query of commits, with no push"
+            "a listing of each, a search, a page of the open pull requests' heads, one query of \
+             the items and #1827's three later pages of files, and no query of commits, with no \
+             push and no open pull request"
         );
     }
 
@@ -1872,19 +1949,31 @@ mod tests {
             .await
             .unwrap();
 
-        let pushes: Vec<(&str, &str, usize)> = changes
+        let pushes: Vec<String> = changes
             .pushes
             .iter()
-            .map(|p| (p.id.as_str(), p.branch.as_str(), p.paths.len()))
+            .map(|push| {
+                let compared = match &push.compared {
+                    Compared::New { paths, commits } => {
+                        let commits: Vec<&str> =
+                            commits.iter().map(|commit| &commit[..7]).collect();
+                        format!("{} paths, {}", paths.len(), commits.join(" "))
+                    }
+                    Compared::Known => "known".into(),
+                };
+                format!("{} {}: {compared}", push.id, push.branch)
+            })
             .collect();
         assert_eq!(
             pushes,
             [
-                ("52700428237", "trunk", 0),
-                ("52700438830", "trunk", 2),
-                ("52799903524", "babakks/refresh-reject-warning", 2),
+                "52700428237 trunk: known",
+                "52700438830 trunk: 2 paths, 88e8d7a",
+                "52799903524 babakks/refresh-reject-warning: 14 paths, \
+                 151cd6f daf6067 eeff197 73e7b01",
             ],
-            "the pushes at or after the cursor, oldest first, but the deletions"
+            "the pushes at or after the cursor, oldest first, but the deletions, each with \
+             the paths and commits of its comparison but the one read before"
         );
         let requests: Vec<(String, Value)> = sent.0.lock().unwrap().clone();
         let mut compared: Vec<&str> = requests
@@ -1905,19 +1994,38 @@ mod tests {
             .filter_map(|(_, body)| body["query"].as_str())
             .filter(|query| query.contains("CommitChecks"))
             .collect();
-        assert_eq!(checks.len(), 1, "one query of the commits");
-        for commit in [
+        let read: Vec<&str> = checks
+            .iter()
+            .flat_map(|query| query.split("object(oid: \"").skip(1))
+            .map(|part| &part[..40])
+            .collect();
+        let mut expected = vec![
             "1509ff2cfd68e37315d6cc5999d9f5fbc6b4aceb",
             "9b4afd01ddcec8780174c33c2d0875860fe081ef",
             "88e8d7abc3e5b1429f05d6902e7da61b91f23f1b",
             "c75307c6b7ec7b8dd090e7e0b4ab6d22cdb40192",
-        ] {
-            assert!(checks[0].contains(commit), "{commit}");
-        }
+            "151cd6f54c6a4f81944b4dc71f6379ebea554c8e",
+            "daf60673e5d8a362d8057f1a1bb1188861f6fcd3",
+            "eeff197f045c916055ac21c16bca39d85d71a4fa",
+            "73e7b01ed3b25f7d21842031e42cee8583410bf3",
+            "9d50cfc37de553870844565c204dd17b2476dae5",
+            "f5b50e0660e26713cf66cbad775c45c8b3da07cf",
+            "8107da8820b7263908ba2a05825c9cf709af8565",
+            "dc16499be87ac81f8443f74d641150c4f14cf49c",
+            "fdc6dfb42c8679677e6b0c1481ca796b8eb773f7",
+            "dfef036ff9dbfcbcf04b6a4f05ce5a3318a882f9",
+            "afd5c714767e551b09fabc8d7bc6638bcf75a41a",
+            "887a69d5f789038a2ff18af755c304eb67ec3b57",
+            "e7a8e4559c3cb60f2cd7e6208f01ea80df3d9e4f",
+            "68d56144aa3d45e0263931407ee02bb7fb5c1853",
+        ];
+        let mut read_sorted = read.clone();
+        read_sorted.sort_unstable();
+        expected.sort_unstable();
         assert_eq!(
-            changes.suites.len(),
-            3,
-            "those that GitHub gave as completed"
+            read_sorted, expected,
+            "the watched commit, the heads and commits of the pushes and the open pull \
+             requests' heads, each once"
         );
     }
 
@@ -1974,8 +2082,9 @@ mod tests {
     /// request #1804, from SebTardif/cli's fork and branch of cli/cli #13340,
     /// opened when it was and updated on 2026-12-02, under its own number; the fork's activity as cli/cli #13340's; no
     /// comment, workflow run or open pull request of tibbe-bot's; cli/cli's
-    /// activity as the repository's, one comparison for every push, and two
-    /// commits' check suites for every read of them.
+    /// activity as the repository's, one comparison for every push, two
+    /// commits' check suites for every read of them, and two pages of five
+    /// open pull requests' heads.
     ///
     /// `delay` is the margin against a false link in the chain: a request
     /// sent alongside others counts one deeper if it reaches the fake over
@@ -2033,6 +2142,12 @@ mod tests {
                     }
                     "/graphql" if query.contains("search(") => {
                         include_str!("fixtures/changes-search-open.json").into()
+                    }
+                    "/graphql" if query.contains("pullRequests(states: OPEN") => {
+                        match request["variables"]["after"].as_str() {
+                            None => include_str!("fixtures/open-pull-heads.json").into(),
+                            Some(_) => include_str!("fixtures/open-pull-heads-page-2.json").into(),
+                        }
                     }
                     "/graphql" if query.contains("CommitChecks") => {
                         include_str!("fixtures/commit-checks-suites.json").into()

@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 
 use crate::domain::{Item, Login, Number, Timestamp};
-use crate::store::changes::{Changes, Cursor, Happened, ItemRead, Reviewer, StoreIssue, StorePull};
+use crate::store::changes::{
+    Changes, Compared, Cursor, Happened, ItemRead, Reviewer, StoreIssue, StorePull,
+};
 use crate::store::filters::{self, EventName};
 use crate::store::json::{
     CheckSuiteJson, CommitStatusJson, EventJson, PullState, PushJson, ReviewState, WorkflowRunJson,
@@ -35,8 +37,9 @@ pub struct Observed {
     /// The attempts of workflow runs seen, by when they completed, those that
     /// completed within [`KEPT`] of the cursor.
     pub attempts: BTreeMap<AttemptId, Timestamp>,
-    /// The pushes, check suites and commits' statuses seen, each by when it
-    /// happened, those that happened within [`KEPT`] of the cursor.
+    /// The pushes, the commits they pushed, the check suites and the
+    /// commits' statuses seen, each by when it happened, those that happened
+    /// within [`KEPT`] of the cursor.
     pub marks: BTreeMap<Mark, Timestamp>,
 }
 
@@ -47,13 +50,13 @@ impl Observed {
         self.sight.map(|sight| sight.cursor)
     }
 
-    /// The commits pushed, and the heads of open pull requests, that
-    /// Linewright remembers, whose check suites and statuses can still come.
+    /// The commits pushed that Linewright remembers, whose check suites and
+    /// statuses can still come.
     pub fn watched_commits(&self) -> BTreeSet<String> {
         self.marks
             .keys()
             .filter_map(|mark| match mark {
-                Mark::Push { commit, .. } | Mark::Head { commit } => Some(commit.clone()),
+                Mark::Push { commit, .. } | Mark::Pushed { commit } => Some(commit.clone()),
                 Mark::Suite(_) | Mark::Status { .. } => None,
             })
             .collect()
@@ -65,7 +68,7 @@ impl Observed {
             .keys()
             .filter_map(|mark| match mark {
                 Mark::Push { id, .. } => Some(id.clone()),
-                Mark::Head { .. } | Mark::Suite(_) | Mark::Status { .. } => None,
+                Mark::Pushed { .. } | Mark::Suite(_) | Mark::Status { .. } => None,
             })
             .collect()
     }
@@ -80,9 +83,8 @@ pub enum Mark {
         id: String,
         commit: String,
     },
-    /// The head commit of an open pull request, by when Linewright last read
-    /// it.
-    Head {
+    /// A commit that a push pushed, by the time of the push.
+    Pushed {
         commit: String,
     },
     /// A check suite, by its ID: seen again with a later completion, it ran
@@ -285,16 +287,6 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
         marks: seen.marks.clone(),
     };
     let mut events = vec![];
-    let heads: Vec<String> = read
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            ItemRead::Pull(pull) if pull.json.state == PullState::Open => {
-                Some(pull.head_commit.clone())
-            }
-            ItemRead::Pull(_) | ItemRead::Issue(_) => None,
-        })
-        .collect();
     for item in read.items {
         let before = seen.items.get(&item.number());
         let since = SeenItem {
@@ -377,6 +369,15 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
             id: push.id.clone(),
             commit: push.commit.clone(),
         };
+        let paths = match push.compared {
+            Compared::New { paths, commits } => {
+                for commit in commits {
+                    marked(Mark::Pushed { commit }, push.at);
+                }
+                paths
+            }
+            Compared::Known => vec![],
+        };
         if marked(mark, push.at) {
             let by = actor(push.by.as_ref());
             events.push(Event {
@@ -389,7 +390,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
                 }),
                 facts: EventFacts {
                     actor: Some(by),
-                    paths: push.paths,
+                    paths,
                     ..EventFacts::default()
                 },
             });
@@ -436,9 +437,6 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
                 },
             });
         }
-    }
-    for commit in heads {
-        observed.marks.insert(Mark::Head { commit }, observing.now);
     }
     observed.marks.retain(|_, at| *at >= remembered_since);
     events.sort_by_key(|event| (event.at, event.item.map(Item::number)));
@@ -2376,7 +2374,10 @@ mod tests {
             commit: HEAD.into(),
             by: Some(login(by)),
             at: time,
-            paths: vec!["src/export.rs".into()],
+            compared: Compared::New {
+                paths: vec!["src/export.rs".into()],
+                commits: vec![HEAD.into()],
+            },
         }
     }
 
@@ -2597,18 +2598,35 @@ mod tests {
     }
 
     #[test_log::test]
-    fn the_head_of_an_open_pull_request_read_has_its_check_suites_and_statuses_read() {
+    fn each_commit_of_a_new_push_has_its_check_suites_and_statuses_read_for_a_day() {
+        let inside = "1111111111111111111111111111111111111111";
+        let known_head = "2222222222222222222222222222222222222222";
         let mut linewright = Linewright::first_sight(Changes::default());
-        let mut closed = pull();
-        closed.json.number = Number(51);
-        closed.json.state = PullState::Closed;
-        closed.openness = Openness::Closed {
-            at: closed.updated_at,
+        let mut pushed = push("2", "feature", "alice", at(10, 2));
+        pushed.compared = Compared::New {
+            paths: vec!["src/export.rs".into()],
+            commits: vec![inside.into(), HEAD.into()],
         };
-        closed.head_commit = "1111111111111111111111111111111111111111".into();
+        let mut known = push("3", "other", "alice", at(10, 3));
+        known.commit = known_head.into();
+        known.compared = Compared::Known;
 
-        linewright.poll(at(10, 5), items(vec![pull_read(pull()), pull_read(closed)]));
+        let events = linewright.poll(
+            at(10, 5),
+            Changes {
+                pushes: vec![pushed, known],
+                ..Changes::default()
+            },
+        );
+        let watched = linewright.seen.watched_commits();
+        linewright.poll(at(10, 2) + KEPT + TimeDelta::minutes(5), Changes::default());
 
-        assert_eq!(linewright.seen.watched_commits(), [HEAD.to_string()].into());
+        assert_eq!(events[1].facts.paths, Vec::<String>::new(), "{events:?}");
+        assert_eq!(
+            watched,
+            [inside.to_string(), HEAD.to_string(), known_head.to_string()].into(),
+            "each commit of the new push, and the head of the one read before"
+        );
+        assert_eq!(linewright.seen.watched_commits(), BTreeSet::new());
     }
 }
