@@ -126,7 +126,7 @@ the stage's result schema ([Contract](runs.md#contract)).
 - **What only Linewright checks.** `max`, an `output_id` or a `temporary_id`
   that two outputs share, a `depends-on` that names the `output_id` of no
   earlier output, and a `temporary_id` that an output names and that no
-  `create_issue` has ([Contract](runs.md#contract)).
+  earlier `create_issue` has ([Contract](runs.md#contract)).
 - **Any other key.** A result can hold keys other than `outcome` and
   `outputs`. Linewright keeps those keys with the result, and does nothing
   more with those keys.
@@ -424,7 +424,7 @@ on [Server](operation.md#server).
   | `side` | "it is `LEFT` or `RIGHT`" |
   | `allowed-events` | "it is a list of `COMMENT`, `APPROVE` and `REQUEST_CHANGES`" |
   | `allowed-reasons` | "it is a list of `SPAM`, `ABUSE`, `OFF_TOPIC`, `OUTDATED`, `RESOLVED` and `LOW_QUALITY`" |
-  | `title-prefix`, `required-title-prefix`, `required-author`, `comment` | "it is a text" |
+  | `title-prefix`, `required-title-prefix`, `parent-title-prefix`, `sub-title-prefix`, `required-author`, `comment` | "it is a text" |
   | any other | "it is a list of texts" |
 
   A stage that can ask for `merge_pull_request` without `allowed-base-branches`
