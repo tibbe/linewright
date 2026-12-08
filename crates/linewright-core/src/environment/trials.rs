@@ -124,6 +124,9 @@ pub async fn prepare(
     let dir = base.join(name(head, &fingerprint));
     let held = hold(dir.clone()).await.map_err(Unprepared::Unavailable)?;
     let builds = Builds::new(dir);
+    if let Ok(true) = builds.is_building() {
+        info!(%head, "the environment of a trial waits for its build in progress");
+    }
     let lock = builds.lock().await.map_err(Unprepared::Unavailable)?;
     let named = builds
         .named(&builder.database)

@@ -77,6 +77,8 @@ pub struct World {
     pub harness: Arc<ScriptedHarness>,
     pub clock: Arc<FakeClock>,
     pub factory: Box<Factory>,
+    /// What its factory winds up before it exits.
+    pub winding_up: crate::winding_up::WindingUp,
     pub dir: tempfile::TempDir,
     /// The work directory its factory was started with: `work` under `dir`
     /// unless the start set another.
@@ -253,6 +255,7 @@ impl World {
         let mut config = config(&dir.path().join("work")).await;
         config.winding_up = crate::winding_up::WindingUp::new(clock.clone());
         adjust(&mut config);
+        let winding_up = config.winding_up.clone();
         config.database = Database::open(&config.work_dir).await?;
         let work_dir = config.work_dir.clone();
         let factory = Factory::start(store.clone(), harness.clone(), clock.clone(), config).await?;
@@ -261,6 +264,7 @@ impl World {
             harness,
             clock,
             factory: Box::new(factory),
+            winding_up,
             dir,
             work_dir,
         })
@@ -268,7 +272,9 @@ impl World {
 
     pub async fn restart(&mut self, adjust: impl FnOnce(&mut FactoryConfig)) {
         let mut config = config(&self.dir.path().join("work")).await;
+        config.winding_up = crate::winding_up::WindingUp::new(self.clock.clone());
         adjust(&mut config);
+        self.winding_up = config.winding_up.clone();
         config.database = Database::open(&config.work_dir).await.unwrap();
         self.work_dir.clone_from(&config.work_dir);
         *self.factory = Factory::start(
@@ -458,16 +464,6 @@ impl Serving {
 
     pub fn has_ended(&self) -> bool {
         self.handle.is_finished()
-    }
-
-    /// Waits for serving to end of its own accord, failing the test if it
-    /// doesn't within 10s.
-    #[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
-    pub async fn ended(self) -> ServeEnd {
-        tokio::time::timeout(std::time::Duration::from_secs(10), self.handle)
-            .await
-            .unwrap_or_else(|_| panic!("serving had not ended when waited for"))
-            .unwrap()
     }
 
     pub async fn stop(self) -> ServeEnd {

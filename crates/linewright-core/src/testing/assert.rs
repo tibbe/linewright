@@ -1,11 +1,17 @@
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tracing_subscriber::fmt::TestWriter;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 
-#[derive(Clone, Default)]
-pub struct Log(Arc<Mutex<Vec<u8>>>);
+#[derive(Clone)]
+pub struct Log(Arc<tokio::sync::watch::Sender<Vec<u8>>>);
+
+impl Default for Log {
+    fn default() -> Self {
+        Log(Arc::new(tokio::sync::watch::Sender::new(Vec::new())))
+    }
+}
 
 impl Log {
     /// Captures what this thread logs until the guard is dropped, as well as
@@ -26,12 +32,21 @@ impl Log {
 
     /// All that was logged.
     pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        String::from_utf8_lossy(&self.0.borrow()).into_owned()
+    }
+
+    /// Returns once all that was logged is `done`.
+    pub async fn until(&self, mut done: impl FnMut(&str) -> bool) {
+        self.0
+            .subscribe()
+            .wait_for(|logged| done(&String::from_utf8_lossy(logged)))
+            .await
+            .expect("the log is kept");
     }
 
     /// The lines logged at `level`, such as `WARN`.
     pub fn lines(&self, level: &str) -> Vec<String> {
-        String::from_utf8_lossy(&self.0.lock().unwrap())
+        String::from_utf8_lossy(&self.0.borrow())
             .lines()
             .filter(|line| line.split_whitespace().nth(1) == Some(level))
             .map(str::to_string)
@@ -51,7 +66,7 @@ pub fn json_messages(log: &str, level: &str) -> Vec<String> {
 
 impl std::io::Write for Log {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        self.0.send_modify(|logged| logged.extend_from_slice(bytes));
         Ok(bytes.len())
     }
 

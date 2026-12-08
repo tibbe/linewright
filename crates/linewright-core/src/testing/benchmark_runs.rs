@@ -92,30 +92,27 @@ pub async fn launch(
     (benchmark_runs, launched.id)
 }
 
-/// Waits up to a minute for the benchmark run `id` to come to rest as `done`
-/// says, and gives it.
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
+/// Waits for the benchmark run `id` to come to rest as `done` says, looking
+/// again each time `serving` publishes what it served, and gives it.
 pub async fn rests(
     benchmark_runs: &BenchmarkRuns,
+    serving: &Serving,
     id: BenchmarkRunId,
     done: impl Fn(&BenchmarkRunRecord) -> bool,
 ) -> BenchmarkRunRecord {
-    let waited = tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            let record = benchmark_runs
-                .show(id)
-                .await
-                .unwrap_or_else(|e| panic!("reading benchmark run {id}: {e:#}"))
-                .unwrap_or_else(|| panic!("no benchmark run {id}"));
-            if done(&record) {
-                return record;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut served = serving.served.clone();
+    loop {
+        served.borrow_and_update();
+        let record = benchmark_runs
+            .show(id)
+            .await
+            .unwrap_or_else(|e| panic!("reading benchmark run {id}: {e:#}"))
+            .unwrap_or_else(|| panic!("no benchmark run {id}"));
+        if done(&record) {
+            return record;
         }
-    });
-    waited
-        .await
-        .unwrap_or_else(|_| panic!("benchmark run {id} did not come to rest within a minute"))
+        served.changed().await.expect("serve goes on");
+    }
 }
 
 pub fn serve(factory: Box<Factory>) -> Serving {

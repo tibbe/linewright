@@ -158,24 +158,30 @@ fn installing(marks: &Marks, version: &str) -> String {
 }
 
 #[test_log::test(tokio::test)]
-#[expect(clippy::disallowed_methods, reason = "waits on the real clock")]
 async fn two_trials_of_the_same_head_and_setup_build_once_the_second_waiting_for_the_first() {
+    let (log, _guard) = Log::capture();
     let marks = Marks::new();
     let world = World::new().await;
     let work_dir = tempfile::tempdir().unwrap();
     let trials = Trials::new(&world, work_dir.path()).await;
+    let mut building = Bell::new(marks.path("building"));
     let go = Turnstile::new(marks.path("go"));
-    let command = format!("{}; {}", installing(&marks, "v1"), go.shell_wait());
+    let command = format!(
+        "{}; {}; {}",
+        installing(&marks, "v1"),
+        building.shell_ring(),
+        go.shell_wait()
+    );
     let now = world.clock.now();
 
     let first = trials.ready(Some(&command), "hi", now);
     let second = async {
-        while marks.builds() == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        building.rung().await;
         let mut second = std::pin::pin!(trials.ready(Some(&command), "hi", now));
-        let waited = tokio::time::timeout(Duration::from_millis(300), &mut second).await;
-        assert!(waited.is_err(), "the second replay did not wait");
+        tokio::select! {
+            _ = &mut second => panic!("the second replay did not wait"),
+            () = log.until(|logged| logged.contains("waits for its build in progress")) => {}
+        }
         go.turn();
         second.await
     };

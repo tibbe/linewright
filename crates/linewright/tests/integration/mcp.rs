@@ -47,7 +47,7 @@ impl Rested {
         let (ends, winding_up) = (factory.ends(), factory.winding_up());
         let since = clock.now();
         let serving = serve(factory);
-        rests(&benchmark_runs, id, |record| {
+        rests(&benchmark_runs, &serving, id, |record| {
             matches!(record.state, BenchmarkRunState::Ended { .. })
         })
         .await;

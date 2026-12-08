@@ -49,7 +49,8 @@ async fn the_wait_logs_each_thing_pending_as_it_begins_and_how_long_it_took_as_i
     });
     exiting.wait_for(|waits| !waits.is_empty()).await.unwrap();
     let published_while = exiting.borrow().clone();
-    eventually(|| !logged_of(&log, "issue-1-AbC123").is_empty()).await;
+    log.until(|logged| logged.contains("waiting_for=the removal of clone issue-1-AbC123"))
+        .await;
     let logged_while = logged_of(&log, "issue-1-AbC123");
     clock.advance(chrono::TimeDelta::seconds(3));
     release.send(()).unwrap();
