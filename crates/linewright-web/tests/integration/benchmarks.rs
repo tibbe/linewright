@@ -183,10 +183,7 @@ async fn the_benchmarks_page_shows_its_benchmarks_25_at_a_time_its_link_carrying
         Some("/events/benchmarks?target=implement&page=2")
     );
     let mut events = stream(&pages, "/events/benchmarks?target=implement&page=2").await;
-    let sent = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let sent = events.recv().await.unwrap();
     assert_eq!(
         names(region_of(&regions(&sent), "benchmarks")),
         ["bench-26", "board"]
@@ -598,10 +595,7 @@ async fn the_benchmark_pages_tables_each_show_their_rows_25_at_a_time_on_a_page_
         Some("/events/benchmarks/1?runs-page=2&tasks-page=2")
     );
     let mut events = stream(&pages, "/events/benchmarks/1?tasks-page=2").await;
-    let sent = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let sent = events.recv().await.unwrap();
     let sent = regions(&sent);
     assert_eq!(
         rows(region_of(&sent, "benchmark-runs"), "#benchmark-runs").len(),
@@ -1422,7 +1416,7 @@ async fn the_benchmark_pages_stream_sends_the_runs_to_capture_as_they_change() {
 }
 
 /// The region `id` of the next event of `events` that sends it.
-async fn next_region(events: &mut tokio::sync::mpsc::UnboundedReceiver<String>, id: &str) -> Html {
+async fn next_region(events: &mut Events, id: &str) -> Html {
     loop {
         let event = events
             .recv()
@@ -1815,7 +1809,7 @@ async fn a_refused_benchmark_name_keeps_what_the_reader_typed_with_its_reason() 
 /// `text` in its `selector`: the regions a save changed, which a stream sends
 /// together.
 pub(super) async fn saved_regions(
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    events: &mut Events,
     region: &str,
     selector: &str,
     text_now: &str,

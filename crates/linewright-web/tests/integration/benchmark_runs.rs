@@ -267,12 +267,17 @@ async fn new_benchmark_run_shows_in_the_benchmark_runs_bar_only_on_a_benchmark_w
 /// benchmark runs as it was told.
 struct Showing {
     router: axum::Router,
+    clock: std::sync::Arc<FakeClock>,
     cookie: String,
 }
 
 impl Routed for Showing {
     fn router(&self) -> &axum::Router {
         &self.router
+    }
+
+    fn clock(&self) -> &std::sync::Arc<FakeClock> {
+        &self.clock
     }
 
     fn cookie(&self) -> &str {
@@ -297,6 +302,7 @@ fn showing(pages: &Pages, shown: linewright_core::benchmarks::Shown) -> Showing 
     };
     Showing {
         router: linewright_web::router(sources, &ui(), pages.stopping.clone()),
+        clock: pages.clock.clone(),
         cookie: pages.cookie.clone(),
     }
 }

@@ -231,8 +231,8 @@ fn wait_for_usage_limit(
     })
     .to_string())?;
     for attempt in 1.. {
-        let now = chrono::Utc::now()
-            + chrono::TimeDelta::milliseconds(stamped_ahead_millis.unwrap_or(0));
+        let now =
+            chrono::Utc::now() + chrono::TimeDelta::milliseconds(stamped_ahead_millis.unwrap_or(0));
         let delay = resets_at.map_or(retry_every, |at| (at - now).to_std().unwrap_or_default());
         say(&serde_json::json!({
             "type": "system",

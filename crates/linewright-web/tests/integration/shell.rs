@@ -361,10 +361,7 @@ async fn every_stream_sends_the_shells_regions_first() {
         "/events/server",
     ] {
         let mut events = stream(&pages, path).await;
-        let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let first = events.recv().await.unwrap();
         let first = regions(&first);
         let ids: Vec<&str> = first.iter().take(5).map(|(id, _)| id.as_str()).collect();
         assert_eq!(
@@ -393,10 +390,7 @@ async fn every_page_starts_an_empty_slot_for_what_was_made_under_its_heading_tha
     ] {
         let html = pages.page(path).await;
         let mut events = stream(&pages, &format!("/events{path}")).await;
-        let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let first = events.recv().await.unwrap();
 
         let made = select(&html, "#made");
         assert_eq!(made.len(), 1, "{path}");
@@ -420,10 +414,7 @@ async fn every_page_starts_an_empty_slot_for_what_was_made_under_its_heading_tha
 async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view_changes() {
     let pages = Pages::of(view()).await.holding("Ship gh");
     let mut events = stream(&pages, "/events/items/1").await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     let first = regions(&first);
     let heading = region_of(&first, "heading");
     assert_eq!(text(select(heading, "h1.card-title")[0]), "Ship gh #1");
@@ -439,10 +430,7 @@ async fn an_items_heading_and_then_its_facts_come_through_its_stream_as_the_view
         },
         ..view()
     });
-    let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let changed = events.recv().await.unwrap();
 
     let changed = regions(&changed);
     assert_eq!(
@@ -458,10 +446,7 @@ async fn cancel_goes_from_the_screens_buttons_through_the_stream_once_the_benchm
     let pages = with_benchmark_run().await;
     let html = pages.page("/benchmark-runs/1").await;
     let mut events = stream(&pages, events_path(&html).unwrap()).await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     let first = regions(&first);
     assert_eq!(
         select(region_of(&first, "buttons"), "button")
@@ -483,16 +468,12 @@ async fn cancel_goes_from_the_screens_buttons_through_the_stream_once_the_benchm
         .await
         .unwrap();
 
-    let sent = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let sent = regions(&events.recv().await.unwrap());
-            if sent.iter().any(|(id, _)| id == "buttons") {
-                break sent;
-            }
+    let sent = loop {
+        let sent = regions(&events.recv().await.unwrap());
+        if sent.iter().any(|(id, _)| id == "buttons") {
+            break sent;
         }
-    })
-    .await
-    .expect("the buttons sent again");
+    };
     assert_eq!(
         select(region_of(&sent, "buttons"), "button"),
         [] as [ElementRef<'_>; 0]
@@ -512,10 +493,7 @@ async fn the_stream_of_a_benchmark_run_page_without_the_cancel_dialog_offers_no_
     let missing = Html::parse_document(&body);
     let mut events = stream(&pages, "/events/benchmark-runs/1").await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     assert_eq!(events_path(&missing), Some("/events/benchmark-runs/9"));
     assert_eq!(
@@ -604,10 +582,7 @@ async fn the_stream_of_no_such_thing_keeps_it_so() {
         "/events/not-found",
     ] {
         let mut events = stream(&pages, address).await;
-        let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let first = events.recv().await.unwrap();
 
         let first = regions(&first);
         let heading = select(region_of(&first, "heading"), "#heading")[0];
@@ -630,10 +605,7 @@ async fn a_followed_runs_stream_asked_for_once_it_is_gone_streams_no_such_thing(
     let pages = with_a_run().await;
 
     let mut events = stream(&pages, "/events/runs/9?follow=start").await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     assert_eq!(title(region_of(&regions(&first), "title")), NOT_FOUND_TITLE);
 }
@@ -644,10 +616,7 @@ async fn a_followed_runs_stream_asked_for_once_it_is_gone_streams_no_such_thing(
 async fn a_run_that_goes_away_while_its_page_is_open_becomes_no_such_thing() {
     let pages = with_a_run().await;
     let mut events = stream(&pages, "/events/runs/1").await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     assert_eq!(
         title(region_of(&regions(&first), "title")),
         "Run 1 · Linewright"
@@ -660,10 +629,7 @@ async fn a_run_that_goes_away_while_its_page_is_open_becomes_no_such_thing() {
         .unwrap();
 
     let gone = loop {
-        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let event = events.recv().await.unwrap();
         let sent = regions(&event);
         if sent.iter().any(|(id, _)| id == "run") {
             break sent;

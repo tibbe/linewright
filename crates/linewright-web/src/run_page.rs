@@ -45,7 +45,7 @@ use super::shell::{self, Frame, Heading, Navigation};
 use super::table::TableRows;
 use super::write::{Refused, Write, alert};
 use super::{
-    ErrorPage, NothingThereRegion, Page, Sent, nothing_there, render, run_path, samples,
+    ErrorPage, NothingThereRegion, Page, Samples, Sent, nothing_there, render, run_path,
     unanswered, with_query,
 };
 
@@ -1851,7 +1851,7 @@ pub(super) async fn transcript_events(
     };
     let stream = RunStream {
         sent: Sent::default(),
-        samples: samples(),
+        samples: Samples::of(&watch),
         transcript,
         page,
         permit,
@@ -1868,7 +1868,7 @@ pub(super) async fn transcript_events(
 
 struct RunStream {
     sent: Sent,
-    samples: tokio::time::Interval,
+    samples: Samples,
     /// `None` once the run has ended, or with the page not following it.
     transcript: Option<FollowedRun>,
     page: PageOf,
@@ -1897,7 +1897,7 @@ impl RunStream {
             let wake = tokio::select! {
                 () = self.watch.stopping().cancelled() => return None,
                 events = next_events(self.transcript.as_mut()) => Wake::Transcript(events),
-                _ = self.samples.tick() => Wake::Sample,
+                () = self.samples.tick() => Wake::Sample,
             };
             let events = match wake {
                 Wake::Transcript(Ok(Some(events))) => events,

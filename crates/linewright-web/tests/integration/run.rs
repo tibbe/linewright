@@ -609,10 +609,7 @@ async fn the_run_pages_stream_sends_its_heading_with_its_item_under_it() {
     let pages = implemented_as_recorded().await;
     let mut events = stream(&pages, "/events/runs/1").await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     let first = regions(&first);
     let (_, heading) = first.iter().find(|(id, _)| id == "heading").unwrap();
@@ -1954,10 +1951,7 @@ async fn the_run_pages_stream_sends_its_stages_and_why_it_failed() {
     let pages = through_the_pipeline("failed").await;
     let mut events = stream(&pages, "/events/runs/1").await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     let first = regions(&first);
     let outline = region_of(&first, "outline");

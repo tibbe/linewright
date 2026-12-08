@@ -213,6 +213,11 @@ impl Watch {
         &self.stopping
     }
 
+    /// The clock the stream keeps time by.
+    pub(super) fn clock(&self) -> &std::sync::Arc<dyn linewright_core::clock::Clock> {
+        &self.clock
+    }
+
     /// Whether the browser still signs someone in, as its record has them
     /// now. A sign-in that does not read, it logs.
     pub(super) async fn signed(&self) -> Signed {

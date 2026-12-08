@@ -52,10 +52,7 @@ async fn the_boards_stream_sends_the_frame_the_tab_title_and_the_board() {
     let pages = Pages::of(view()).await;
     let mut events = stream(&pages, "/events/").await;
 
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
 
     let first = regions(&first);
     let ids: Vec<&str> = first.iter().map(|(id, _)| id.as_str()).collect();

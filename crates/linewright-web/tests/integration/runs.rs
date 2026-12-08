@@ -216,10 +216,7 @@ async fn the_runs_page_narrowed_to_an_item_without_runs_says_so_in_place_of_the_
     let events_path = events_path(&html).unwrap().to_string();
     assert_eq!(events_path, "/events/runs?item=5");
     let mut events = stream(&pages, &events_path).await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     let runs = regions(&first)
         .into_iter()
         .find(|(id, _)| id == "runs")
@@ -416,10 +413,7 @@ async fn the_runs_page_shows_its_runs_25_at_a_time_with_the_pages_under_the_tabl
 async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
     let pages = triaged_in_runs(26).await;
     let mut events = stream(&pages, "/events/runs?page=2").await;
-    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = events.recv().await.unwrap();
     assert_eq!(run_ids(region_of(&regions(&first), "runs")), ["1"]);
 
     pages
@@ -433,10 +427,7 @@ async fn the_runs_pages_stream_keeps_the_readers_page_number_as_runs_come() {
         }))
         .await;
     let runs = loop {
-        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let event = events.recv().await.unwrap();
         if let Some((_, runs)) = regions(&event).into_iter().find(|(id, _)| id == "runs") {
             break runs;
         }

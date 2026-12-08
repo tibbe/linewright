@@ -305,20 +305,13 @@ async fn disabling_a_person_signs_them_out_and_enabling_lets_them_sign_in_again(
 }
 
 /// The next event of `events` that sends the region `id`, its regions.
-async fn next_sending(
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
-    id: &str,
-) -> Vec<(String, Html)> {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let regions = regions(&events.recv().await.expect("the stream runs"));
-            if regions.iter().any(|(region, _)| region == id) {
-                return regions;
-            }
+async fn next_sending(events: &mut Events, id: &str) -> Vec<(String, Html)> {
+    loop {
+        let regions = regions(&events.recv().await.expect("the stream runs"));
+        if regions.iter().any(|(region, _)| region == id) {
+            return regions;
         }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("no {id} in time"))
+    }
 }
 
 /// A row People gains has its dialogs, and a reader made a manager gets the
