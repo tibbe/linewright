@@ -2454,6 +2454,37 @@ async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_r
     assert_eq!(kept, 2, "kept once for the runs that began with the same");
 }
 
+#[test_log::test(tokio::test)]
+async fn a_run_in_flight_reads_the_operators_settings_as_the_release_before_kept_them() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let db = Database::open(work_dir.path()).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO run_files (id, hash, files) VALUES (1, 'h', '{\"pipeline.yaml\":\"on: []\\n\"}');
+        INSERT INTO runs (id, started_at, event, entry, item, item_at_start, files, outcome)
+            VALUES (3, '2026-12-01T09:00:00.000Z', '{}', 1, 7, 'open', 1, 'working');
+        INSERT INTO operator_envs (id, hash, env)
+            VALUES (1, 'k', '{\"pass\":[\"CARGO_*\"],\"set\":{\"MODE\":\"then\"}}');
+        INSERT INTO run_operator_envs (run, env) VALUES (3, 1);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let runs = crate::runs::Runs::new(db);
+
+    let goes_on = runs
+        .as_it_goes_on(RunId::new(3).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(goes_on.operator_env, operator_env(&["CARGO_*"], "then"));
+    assert_eq!(
+        serde_json::to_string(&goes_on.operator_env).unwrap(),
+        r#"{"pass":["CARGO_*"],"set":{"MODE":"then"}}"#,
+        "kept again as it was, so that it is kept once"
+    );
+}
+
 /// The schema of the build before the record of runs was whole.
 static BEFORE_WHOLE_RUNS: &[Migration] = MIGRATIONS.split_at(45).0;
 
