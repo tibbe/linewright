@@ -147,6 +147,33 @@ pub fn advance(
     }
 }
 
+/// Where `run` comes to at `position` from outside every group, entering
+/// each group around its stage in the round that `position` gives: work at
+/// an agent stage, or a wait, at `now`.
+///
+/// # Errors
+///
+/// A [`Mismatch`] where `position` names no agent stage or wait of
+/// `pipeline`, or groups other than those around its stage.
+pub fn come_to(
+    run: &RunState,
+    pipeline: &Pipeline,
+    position: Position,
+    now: Timestamp,
+) -> Result<Advance, Mismatch> {
+    let walk = Walk { run, pipeline, now };
+    in_its_groups(pipeline, &position).map_err(|what| walk.mismatch(what))?;
+    let moved = Moved {
+        ends: 0,
+        enters: position.frames.as_slice().to_vec(),
+    };
+    match walk.stage(&position.stage)? {
+        Stage::Agent(_) => Ok(Advance::Work { position, moved }),
+        Stage::Wait(wait) => Ok(walk.wait_at(position, moved, wait)),
+        Stage::Group(_) => Err(walk.mismatch(format!("`{}` is a group", position.stage))),
+    }
+}
+
 /// Where a waiting run's wait stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Waited {

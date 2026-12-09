@@ -388,7 +388,7 @@ pub fn render_benchmark_run(answer: &BenchmarkRunAnswer) -> String {
             percent(configuration.pass_rate),
             describe_figures(&configuration.figures, "  "),
         );
-        if answer.target == Target::Pipeline && !configuration.cost_by_stage.is_empty() {
+        if !configuration.cost_by_stage.is_empty() {
             text.push_str("  cost by stage:\n");
             for stage in &configuration.cost_by_stage {
                 let _ = writeln!(
@@ -841,14 +841,20 @@ mod tests {
         );
     }
 
+    #[rstest::rstest]
+    #[case::of_the_whole_pipeline(Target::Pipeline, "the whole pipeline")]
+    #[case::of_a_group(Target::Stage("build".parse().unwrap()), "build")]
     #[test_log::test]
-    fn a_benchmark_run_of_the_whole_pipeline_prints_each_configurations_cost_by_stage() {
+    fn a_benchmark_run_prints_each_configurations_cost_by_stage(
+        #[case] target: Target,
+        #[case] target_text: &str,
+    ) {
         let record = BenchmarkRunRecord {
             id: "8".parse().unwrap(),
             benchmark: Benchmark {
                 id: "2".parse().unwrap(),
                 name: "flow".parse().unwrap(),
-                target: Target::Pipeline,
+                target,
             },
             launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
             repetitions: NonZeroU32::MIN,
@@ -907,7 +913,7 @@ mod tests {
             ),
             "a configuration whose trials went through no stage has no cost by stage: {text}"
         );
-        assert!(text.contains("target: the whole pipeline\n"), "{text}");
+        assert!(text.contains(&format!("target: {target_text}\n")), "{text}");
     }
 
     #[test_log::test]

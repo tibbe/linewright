@@ -1293,6 +1293,64 @@ async fn the_grid_shows_the_passes_leaks_and_unscored_of_each_task_and_configura
 }
 
 #[test_log::test(tokio::test)]
+async fn a_benchmark_run_of_a_group_shows_the_cost_of_its_own_stages() {
+    let pages = with_benchmark_run().await;
+    let work_dir = pages.path("");
+    let kept = work_dir.join("benchmark-runs/1/.kept/pipeline");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(
+        kept.join("pipeline.yaml"),
+        "workers:
+  agent: {}
+on:
+  - event: issue_labeled
+    then: implement
+stages:
+  implement:
+    start: write
+    stages:
+      write:
+        worker: agent
+        prompt: prompts/implement.md
+        result: results/implement.schema.json
+        next:
+          done:
+            then: review
+      review:
+        worker: agent
+        prompt: prompts/implement.md
+        result: results/implement.schema.json
+        next:
+          done: {}
+    next:
+      done: {}
+",
+    )
+    .unwrap();
+    trial(
+        &work_dir,
+        1,
+        (1, 0, 0),
+        r#"stages = '[{"stage": "write", "money": 0.1}, {"stage": "review", "money": 0.2}]'"#,
+    )
+    .await;
+
+    let html = pages.page("/benchmark-runs/1").await;
+
+    assert!(
+        table_cards(&html)
+            .into_iter()
+            .any(|card| card.name.as_deref() == Some("Cost by stage")),
+        "the benchmark's target, implement, is a group in the trials' pipeline"
+    );
+    let stages: Vec<String> = select(&html, "#cost-by-stage tbody th")
+        .into_iter()
+        .map(text)
+        .collect();
+    assert_eq!(stages, ["write", "review"]);
+}
+
+#[test_log::test(tokio::test)]
 async fn a_benchmark_run_of_the_whole_pipeline_shows_its_cost_by_stage_between_the_table_and_the_grid()
  {
     let pages = with_benchmark_run().await;

@@ -201,9 +201,9 @@ secrets: [AWS_SECRET_ACCESS_KEY]
 ## Try a change with a benchmark
 
 1. **Capture a run as a task.** Find the run's ID with `lw runs N`, make a
-   benchmark, of a stage with `--stage` or of the whole pipeline without it, and
-   capture the run into it, with criteria that say what a good result would have
-   been:
+   benchmark, of an agent stage or a group with `--stage` or of the whole
+   pipeline without it, and capture the run into it, with criteria that say what
+   a good result would have been:
 
    ```sh
    lw benchmark add "Design" --stage design

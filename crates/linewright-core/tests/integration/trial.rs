@@ -28,7 +28,7 @@ use crate::scorer::scoring;
 /// A trial's output, and how its run ended or why it did not run.
 pub(crate) struct RanTrial {
     pub(crate) out: PathBuf,
-    ended: Result<Ending, trial::Unrun>,
+    pub(crate) ended: Result<Ending, trial::Unrun>,
 }
 
 /// Runs the task in `dir` as the benchmark runner does, on `pipeline`, with
@@ -64,13 +64,13 @@ pub(crate) async fn ran_trial_with(
 }
 
 impl RanTrial {
-    fn read(&self, name: &str) -> String {
+    pub(crate) fn read(&self, name: &str) -> String {
         let path = self.out.join(name);
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
     }
 
     /// Why Linewright refused the trial's task, as its reason says it.
-    fn refused(&self) -> String {
+    pub(crate) fn refused(&self) -> String {
         match &self.ended {
             Err(trial::Unrun::Refused(refused)) => refused.to_string(),
             other => panic!("not refused: {other:?}"),
@@ -237,7 +237,7 @@ async fn captured(world: &World, name: &str, target: Target) -> PathBuf {
 
 /// Linewright's files on the default branch of `world`'s repository, as a
 /// benchmark run that starts now keeps them.
-async fn repository_files(world: &World) -> FilesRead {
+pub(crate) async fn repository_files(world: &World) -> FilesRead {
     RepoLayer::read_with_files(&*world.store, "main")
         .await
         .unwrap()
@@ -245,7 +245,7 @@ async fn repository_files(world: &World) -> FilesRead {
 }
 
 /// The stages that the trial in `out` went through, each with its outcome.
-fn stages_gone(out: &Path) -> Vec<(String, Option<String>)> {
+pub(crate) fn stages_gone(out: &Path) -> Vec<(String, Option<String>)> {
     let stages: Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("stages.json")).unwrap()).unwrap();
     stages
@@ -312,7 +312,7 @@ async fn a_trial_of_the_second_stage_goes_on_in_a_copy_of_the_session_under_the_
     };
     assert!(!copy.starts_with(&task), "a copy: {}", copy.display());
     assert_eq!(
-        std::fs::read_to_string(task.join("session/transcript.jsonl")).unwrap(),
+        std::fs::read_to_string(task.join("sessions/builder/transcript.jsonl")).unwrap(),
         "{\"type\":\"scripted\"}\n",
         "the task holds the session as the design stage left it"
     );
@@ -474,7 +474,7 @@ async fn each_task_that_linewright_cannot_run_is_refused_with_its_reason() {
 
     assert_eq!(
         refused(&stage, &without_implement).await,
-        "the pipeline has no agent stage named `implement`"
+        "the pipeline has no agent stage or group named `implement`"
     );
     assert_eq!(
         refused(&whole, &without_implement).await,

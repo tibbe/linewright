@@ -228,8 +228,8 @@ pub(super) struct NewBenchmarkFields {
     /// The target chosen, as it shows.
     target: String,
     /// The targets that "Target" offers, as they show: "Whole pipeline",
-    /// then the agent stages of the pipeline that `serve` last could use,
-    /// in the order of the pipeline file.
+    /// then the agent stages and groups of the pipeline that `serve` last
+    /// could use, in the order of the pipeline file.
     targets: Vec<String>,
 }
 

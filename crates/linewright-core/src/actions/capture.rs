@@ -21,8 +21,9 @@ pub async fn capturable_run(
     task::capturable_run(&sources.runs, run).await
 }
 
-/// The agent stages that run `run` went through, in the order it first came
-/// to each, `None` for a run that does not exist.
+/// The agent stages and groups that run `run` went through, at any depth,
+/// in the order it first came to each, `None` for a run that does not
+/// exist.
 ///
 /// # Errors
 ///
@@ -76,9 +77,9 @@ pub enum AddTaskError {
     /// `serve` has not polled yet.
     #[error("Linewright can't capture a run before its first poll.")]
     NotPolled,
-    /// A new benchmark of a stage that is no agent stage of the pipeline
-    /// that `serve` last could use.
-    #[error("The pipeline has no agent stage named {0}.")]
+    /// A new benchmark of a stage that is no agent stage or group of the
+    /// pipeline that `serve` last could use.
+    #[error("The pipeline has no agent stage or group named {0}.")]
     NoSuchStage(StageName),
     /// The capture was refused or failed for `error`, as `why` says of it,
     /// redacted.

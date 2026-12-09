@@ -100,7 +100,7 @@ async fn lw_benchmark_add_of_a_stage_takes_an_agent_stage_of_the_pipeline_serve_
     assert_eq!(no_such.code, Some(1), "{}", no_such.stderr);
     assert_eq!(
         no_such.stderr,
-        "lw: The pipeline has no agent stage named design.\n"
+        "lw: The pipeline has no agent stage or group named design.\n"
     );
     assert_eq!(made.code, Some(0), "{}", made.stderr);
     assert_eq!(made.stdout, "Made the benchmark 1 (board), of triage\n");

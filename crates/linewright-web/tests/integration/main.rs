@@ -343,7 +343,14 @@ impl Pages {
     /// These pages, their store holding [`PIPELINE_FILES`] on its default
     /// branch, which `serve` last could use.
     async fn with_pipeline(self) -> Pages {
-        let files: Vec<(String, &str)> = PIPELINE_FILES
+        self.with_pipeline_files(&PIPELINE_FILES).await
+    }
+
+    /// These pages, their store holding `pipeline_files`, by their paths
+    /// under `.linewright/`, on its default branch, which `serve` last could
+    /// use.
+    async fn with_pipeline_files(self, pipeline_files: &[(&str, &str)]) -> Pages {
+        let files: Vec<(String, &str)> = pipeline_files
             .iter()
             .map(|(path, text)| (format!(".linewright/{path}"), *text))
             .collect();
@@ -356,7 +363,7 @@ impl Pages {
             .await
             .unwrap();
         let read = linewright_core::pipeline::FilesRead::new(
-            PIPELINE_FILES
+            pipeline_files
                 .iter()
                 .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())),
         );
