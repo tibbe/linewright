@@ -109,8 +109,12 @@ Of the checks on a commit: all of them have reported, and nothing more is to
 come.
 _Avoid_: green, done, finished
 
+**Group**:
+A stage that has stages of its own.
+_Avoid_: scope, subgraph, sub-process, task group
+
 **Loop**:
-A group of stages that a run can go through more than once, up to a limit.
+A group whose stages a run can go through more than once, up to a limit.
 
 **Round**:
 One pass through the stages of a loop.
@@ -168,7 +172,7 @@ A named set of tasks of one target.
 _Avoid_: suite, dataset, task set, collection
 
 **Target**:
-What a benchmark measures: one stage, or the whole pipeline.
+What a benchmark measures: one agent stage, one group, or the whole pipeline.
 
 **Benchmark run**:
 A comparison of configurations on the tasks of a benchmark.

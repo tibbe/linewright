@@ -32,6 +32,8 @@ Linewright uses the changed pipeline once someone merges that pull request.
    no run goes on without end.
 7. As an operator, I want an agent to run on a schedule or when a workflow run
    completes, so that work that recurs happens without me.
+8. As a maintainer, I want to group the stages that do one piece of work, so
+   that I read and measure that piece of work as one stage.
 
 ## The pipeline file
 
@@ -83,12 +85,12 @@ three kinds.
 | --- | --- | --- |
 | an agent stage | a worker's session does the work that the stage's prompt gives, and the session ends with a result | `worker`, `prompt`, `result`, `can`, `next` |
 | a wait | the run pauses until something happens in the store | `wait`, `deadline`, `next` |
-| a loop | the loop does stages of its own, one round after another | `loop`, `start`, `stages`, `then` |
+| a group | the run executes the stages in the group as one stage | `start`, `stages`, `loop`, `next` |
 
 - **A name.** A stage's name is lowercase letters and digits, in one or more
-  groups that a single `-` joins, such as `fix-ci`. The name has at most 32
-  characters. No other stage in the pipeline has the same name, and that
-  includes the stages of loops. `end` is not a stage's name.
+  parts joined by a single `-`, such as `fix-ci`. The name has at most 32
+  characters. No other stage in the pipeline has the same name. `end` is not a
+  stage's name.
 - **`worker`.** The name of the stage's worker ([Workers](#workers)).
 - **`prompt`.** The path, under `.linewright/`, of the prompt that Linewright
   sends the session for this stage ([Contract](runs.md#contract)).
@@ -158,7 +160,7 @@ stages:
   schema allows, and no other entry.
 - **`then`.** The stage that follows, after Linewright has made the outputs of
   the result ([Outputs](store.md#outputs)). `end`, or no `then`, ends the run.
-  For a stage of a loop, `end`, or no `then`, ends the loop.
+  For a stage of a group, `end`, or no `then`, ends the group.
 - **No way back.** Outside a loop, no path of `then` leads from a stage back to
   that stage.
 
@@ -211,7 +213,10 @@ on:
   key `cron`. The value of `cron` is a cron expression of five fields, in UTC.
   The entry starts the entry's first run at the first time of the cron
   expression after Linewright first reads the entry.
-- **`then`.** The stage that the run starts at. Every entry has a `then`.
+- **`then`.** Every entry has a `then` that specifies the stage where the run
+  starts. That stage can be any stage in the pipeline, inside a group or not. A
+  run that starts at a stage inside one or more groups is in each of those
+  groups from that stage on.
 - **`overlap`.** What the entry does when another run holds the item of the
   run that the entry would start
   ([One run at a time](runs.md#one-run-at-a-time)): `queue`, the default, or
@@ -239,49 +244,96 @@ wait's deadline.
   ([Ending](runs.md#ending)).
 - **`next`.** As an agent stage's `next`, with the wait's outcomes.
 
-## Loops
+## Groups
 
-A loop does the loop's own stages one round after another.
+A group is a stage with stages of its own. A run executes the stages in the
+group as one stage: the group ends with one outcome, and `next` maps that
+outcome to the stage that follows.
 
 ```yaml
-  fix-checks:
-    loop: 2
-    start: fix-ci
+  implement:
+    start: write
     stages:
-      fix-ci:
-        worker: fix-ci
-        prompt: prompts/fix-ci.md
-        result: results/pull-request.schema.json
+      write:
+        worker: implement
+        prompt: prompts/implement.md
+        result: results/implement.schema.json
         can:
-          push_to_pull_request_branch: {}
+          create_pull_request: { draft: true }
         next:
           done:
-            then: checks-again
-          # ... and an entry for each other outcome of the schema
-      checks-again:
+            then: checks
+          gave-up: {}
+      checks:
         wait: checks
         deadline: 6h
         next:
-          passed:
-            then: end
+          passed: {}
           failed:
-            then: fix-ci
+            then: fix-checks
+      fix-checks:
+        loop: 2
+        start: fix-ci
+        stages:
+          fix-ci:
+            worker: implement
+            prompt: prompts/fix-ci.md
+            result: results/pull-request.schema.json
+            can:
+              push_to_pull_request_branch: {}
+            next:
+              done:
+                then: checks-again
+              gave-up: {}
+          checks-again:
+            wait: checks
+            deadline: 6h
+            next:
+              passed: {}
+              failed:
+                then: fix-ci
+        next:
+          passed: {}
+          gave-up: {}
+    next:
+      passed:
+        then: ready
+      gave-up: {}
 ```
 
-- **`loop`.** How many rounds the loop does at most: a whole number, 1 or
-  more. Every loop has a `loop`.
-- **`start`.** The stage of the loop that each round starts with.
-- **A round.** A round starts each time the run reaches the loop's `start`
-  stage.
-- **The loop's end.** A `then` of `end`, in a stage of the loop, ends the
-  loop. The loop's own `then` gives what follows the loop, as the `then` of an
-  outcome does.
+- **`start`.** Every group has a `start` that specifies which stage in `stages`
+  a run begins with when entering the group from outside. Where that stage is
+  itself a group, the run enters that inner group at its `start` as well.
+- **`stages`.** `stages` maps each stage directly in the group from its name to
+  its definition. Each stage in `stages` can be of any kind.
+- **Scope.** Under `then`, a stage in a group's `stages` can reference only
+  another stage in the same `stages` or `end`. A stage outside the group can
+  reference the group itself, not any stage inside the group.
+- **The group's outcome.** A group ends with the outcome of whichever stage in
+  its `stages` ended the group. A group's allowed outcomes are all outcomes of
+  stages in its `stages` that end the group. In the example, the allowed
+  outcomes of `fix-checks` are `passed` and `gave-up`, and `implement` has the
+  same two outcomes.
+- **At least one exit.** At least one outcome of a stage in `stages` must end
+  the group.
+- **`next`.** `next` follows the same rules as an agent stage's `next`
+  ([What follows a stage](#what-follows-a-stage)), using the group's allowed
+  outcomes.
+
+### Loops
+
+A loop is a group with `loop`. A loop runs its stages one round after another.
+
+- **`loop`.** `loop` sets the maximum number of rounds the loop runs, as a
+  whole number of 1 or more.
+- **A round.** Round 1 starts when the run enters the loop, whether at `start`
+  or at another stage inside the loop ([What starts a run](#what-starts-a-run)).
+  While the run remains in the loop, each transition to the loop's `start`
+  stage starts the next round.
 - **Out of rounds.** When a loop would start one round more than `loop`
   allows, the run fails ([Ending](runs.md#ending)).
-- **Inside a loop.** A loop's stages are agent stages and waits: a loop holds
-  no loop. A stage of a loop names, under `then`, only stages of the same
-  loop, or `end`. A stage outside the loop names the loop, not a stage in the
-  loop.
+- **Re-entering a loop.** Each time a run enters a loop, the loop counts its
+  rounds starting from 1.
 
 ## Checking a pipeline
 
@@ -292,7 +344,17 @@ so that a mistake costs no run.
   show. Examples are that each file that a stage names exists, that each
   outcome has an entry, and that no path leads back to a stage.
 - **An output that the event rules out.** An entry of `on` leads to a stage
-  when a path of `then` goes from the entry to the stage. Sometimes an entry
+  when a path of transitions reaches that stage from the entry's `then`:
+  - Whenever a path reaches a group, the path enters the group at the group's
+    `start`.
+  - From any stage, the path follows each entry in `next` that specifies a
+    stage under `then`.
+  - When an entry in a stage's `next` ends an enclosing group (`end` or no
+    `then`), the path follows that group's `next` entry for the same outcome,
+    continuing to its `then` or ending the next enclosing group in the same
+    way.
+
+  Sometimes an entry
   leads to a stage, and a run that the entry starts lacks what an output in
   the stage writes to. Then Linewright refuses that output. An output with
   `target` `triggering` writes to the run's item, or to the run's pull
@@ -349,14 +411,14 @@ on [Server](operation.md#server).
   | is `end`, for a stage or a worker | "`end` is not a stage's name", "`end` is not a worker's name" |
 
   WHAT is "the stage's name", "the worker's name", "the stage `STAGE`'s worker",
-  "the loop `LOOP`'s `start`" or "PLACE's `then`", by where the name is.
+  "the group `GROUP`'s `start`" or "PLACE's `then`", by where the name is.
 
   PLACE says where a value is. PLACE is one of these:
 
   | PLACE | Where |
   | --- | --- |
   | "the worker `NAME`" | the worker in `workers` |
-  | "the stage `NAME`" | the stage, in `stages` or in a loop |
+  | "the stage `NAME`" | the stage, in `stages` or in a group |
   | "the stage `NAME`'s outcome `OUTCOME`" | the entry of the stage's `next` for the outcome |
   | "entry N of `on`" | the Nth entry of `on`, from 1 |
 
@@ -383,7 +445,7 @@ on [Server](operation.md#server).
   | a worker | "a worker's keys are the session settings, `model`, `effort`, `session-timeout`, `session-env` and `session-pass-env`" |
   | an agent stage | "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`" |
   | a wait | "a wait's keys are `wait`, `deadline` and `next`" |
-  | a loop | "a loop's keys are `loop`, `start`, `stages` and `then`" |
+  | a group | "a group's keys are `start`, `stages`, `loop` and `next`" |
   | the entry of an outcome | "what follows an outcome is `then`" |
   | an entry of `on` | "an entry's keys are `event`, `filter`, `schedule`, `overlap` and `then`" |
 
@@ -405,18 +467,20 @@ on [Server](operation.md#server).
   | a wait for something other than `checks` or `merge-allowed` | "the stage `NAME` waits for `X`: a run can wait for `checks` or `merge-allowed`" |
   | a `deadline` that is no duration | "the stage `NAME`'s `deadline` is `X`, not a duration such as `6h`" |
   | a `loop` that is no whole number, 1 or more | "the stage `NAME`'s `loop` is `X`, not a whole number of rounds, 1 or more" |
-  | a loop in a loop | "the stage `NAME` is a loop in the loop `LOOP`: a loop holds no loop" |
-  | a `start` that is no stage of the loop | "the loop `LOOP` starts with `STAGE`, which is not a stage of the loop" |
-  | a `then` of a stage outside a loop to what is no stage | "FROM leads to `TO`, which is not a stage" |
-  | a `then` of a stage in a loop to what is no stage of the loop | "FROM leads to `TO`, which is not a stage of the loop `LOOP`: a stage of a loop names a stage of the same loop, or `end`" |
-  | a `then` of a stage outside a loop to a stage in a loop | "FROM leads to `TO`, which is a stage of the loop `LOOP`: a stage outside a loop names the loop" |
+  | a `start` that is no stage of the group | "the group `GROUP` starts with `STAGE`, which is not a stage of the group" |
+  | a group that no outcome ends | "the group `GROUP` has no outcome that ends it" |
+  | a `then` that references no stage in the pipeline | "FROM leads to `TO`, which is not a stage" |
+  | a `then` of a stage in a group that references a stage outside that group | "FROM leads to `TO`, which is not a stage of the group `GROUP`: a stage of a group names a stage of the same group, or `end`" |
+  | a `then` of a stage outside a group that references a stage inside that group | "FROM leads to `TO`, which is a stage of the group `GROUP`: a stage outside a group names the group" |
   | a path that leads back to a stage, outside a loop | "a path leads from the stage `NAME` back to it, by LIST: only a loop repeats stages", where LIST is the stages of the path, other than the first stage, as a list |
 
   For an agent stage, RESULT is "`PATH` allows", where PATH is the stage's
-  result schema. For a wait, RESULT is "a wait for `WAIT` has". FROM is "the
-  stage `NAME`", "the loop `NAME`", "the stage `NAME`'s outcome `OUTCOME`" or
-  "entry N of `on`". LIST is the output's settings, as a list. VALUES says what
-  values the setting takes:
+  result schema. For a wait, RESULT is "a wait for `WAIT` has". For a group,
+  RESULT is "ends the group". FROM is "the stage `NAME`'s outcome `OUTCOME`" or
+  "entry N of `on`". The two rows about a stage of a group do not apply to an
+  entry of `on`. In these rows, a stage of a group is directly in the group's
+  `stages`. LIST is the output's settings, as a list. VALUES says what values
+  the setting takes:
 
   | Setting | VALUES |
   | --- | --- |
@@ -520,3 +584,4 @@ on [Server](operation.md#server).
 - A wait for a person's reply.
 - A stage that reads what the outputs of another stage wrote, other than from
   the store.
+- A group whose stages come from another file.

@@ -60,6 +60,8 @@ harm to the maintainer's other design tasks, and what the change costs.
     against what I mean.
 19. As a maintainer, I want to see what each stage of a trial cost, so that I
     know where the cost of a pipeline goes.
+20. As a maintainer, I want a benchmark of a group of stages, so that I measure
+    one piece of work and not each stage that does a part of that work.
 
 ## Names and IDs
 
@@ -104,11 +106,12 @@ repository's properties. A task also holds what a good result is.
 
 | Part       | Holds                                                                                                                                 |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| target     | the stage that the task is of, by the stage's name, or the whole pipeline                                                             |
-| start      | when the run started or, for a task of a stage, when the stage started                                                                |
+| target     | the agent stage or the group that the task targets, by the stage's name, or the whole pipeline                                        |
+| start      | when the run started or, for a task of a stage, when the run came to the agent stage or entered the group                             |
+| entry      | for a task captured from a group, the stage at which the run entered the group at the start, by the stage's name                      |
 | items      | the items from which Linewright fills `{{item}}` ([Contract](runs.md#contract)), each item with the comments, reviews and threads that the item had before the start |
 | event      | what started the run, from which Linewright fills `{{event}}`                                                                         |
-| session    | for a task of a stage that went on in a session of the stage's worker, the record of that session up to the stage                     |
+| sessions   | for a task of a stage, the record of each session of the stage's workers that the run had at the start, up to the start               |
 | repository | the default branch's head at the start and, where the run's branch held earlier work, the branch's head, with the history of each head |
 | properties | the repository's properties ([The repository's properties](repository.md#the-repositorys-properties))                                |
 | criteria   | what a good result is, in the capturer's words                                                                                        |
@@ -117,6 +120,14 @@ repository's properties. A task also holds what a good result is.
 
 - **The target.** A trial of a task of a stage runs that stage, even where the
   pipeline of the trial starts another stage on the task's event.
+
+- **The entry.** A run that comes to a group from outside enters at the group's
+  `start` ([Groups](pipeline.md#groups)). When `on` starts a run at a stage
+  inside a group, at any depth, the run enters the group at that stage
+  ([What starts a run](pipeline.md#what-starts-a-run)).
+- **The stage's workers.** A task captured from an agent stage uses that
+  stage's worker. A task captured from a group uses the workers of all agent
+  stages inside the group, at any depth.
 - **As GitHub and git give the parts.** Linewright keeps the items, the event
   and the properties as GitHub's API gives those parts. Linewright keeps the
   commits as git gives the commits. So a change to how Linewright reads those
@@ -129,11 +140,11 @@ repository's properties. A task also holds what a good result is.
 
 ## Recording a run's input
 
-Each run records the run's input, as GitHub gave the input then. The run
-records the input at the run's start, and again as each agent stage of the run
-starts. The record holds the items, the event, the properties and the heads of
-the run's branches. Linewright keeps the record for as long as Linewright keeps
-the run ([Runs](runs.md#ending)).
+Each run records the run's input, as GitHub gave the input then. The run records
+the input at the run's start, and again as each agent stage of the run starts
+and as the run enters each group. The record holds the items, the event, the
+properties and the heads of the run's branches. Linewright keeps the record for
+as long as Linewright keeps the run ([Runs](runs.md#ending)).
 
 ## Capturing
 
@@ -147,7 +158,8 @@ run, or one stage of the run.
   benchmark's target ([Benchmarks](#benchmarks-1)).
 - **A stage.** A benchmark of a stage takes a run that went through that stage.
   Where the run went through the stage more than once, as in a loop, the task
-  is of the first time.
+  captures the first visit. A run went through a group when the run entered the
+  group at any stage inside the group.
 - **From the UI.** [Run](runs.md#run) and [New task](#new-task).
 - **From the command line.**
   `lw capture ID --benchmark BENCHMARK --name NAME --criteria FILE`, where
@@ -183,8 +195,9 @@ runs on the benchmark.
 
 - **The name.** Whoever makes the benchmark gives the benchmark's name at that
   time ([Names and IDs](#names-and-ids)).
-- **The target.** An agent stage of the pipeline, by the stage's name, or the
-  whole pipeline. Whoever makes the benchmark gives the target at that time.
+- **The target.** A benchmark's target is an agent stage or a group in the
+  pipeline, identified by the stage's name, or the whole pipeline. Whoever
+  creates the benchmark chooses the target at that time.
 - **One benchmark for each task.** A task belongs to the benchmark that the
   capture put the task into. A run that someone captures into two benchmarks
   gives two tasks, each task with the task's own criteria.
@@ -201,16 +214,26 @@ A trial runs the target of a task on that task as `serve` would: one stage, or
 the whole pipeline. Linewright reads from the task in place of GitHub, and
 writes to the output of the trial in place of GitHub.
 
-- **A trial of a stage** runs that stage. The trial ends with the stage's
-  result and the outputs of that result. Where the task holds a session, the
-  stage goes on in a copy of that session.
+- **A trial of an agent stage.** When the task's target is an agent stage in
+  the trial's pipeline, the trial runs that stage and ignores any `entry` on
+  the task. The trial ends with the stage's result and the outputs of that
+  result. If the task has a recorded session for the stage's worker, the stage
+  continues in a copy of that session.
+- **A trial of a group.** When the task's target is a group in the trial's
+  pipeline, the trial enters the group at the task's `entry`, or at the group's
+  `start` when the task has no `entry`. Where `entry` lies inside inner groups
+  of the target group, the trial's run is in those inner groups as well. The
+  trial follows each stage's `next` as a run does, and ends with the target
+  group's outcome when that group ends, or earlier when the trial's run fails
+  or comes to a wait. For each worker with a recorded session in the task, that
+  worker's stages continue in a copy of that session.
 - **A trial of the whole pipeline** starts where the pipeline's `on` sends the
   task's event ([What starts a run](pipeline.md#what-starts-a-run)). The trial
   ends when the trial's run ends or comes to a wait. No check runs in a trial,
   and nobody reviews.
-- **What a later stage gets.** In a trial of the whole pipeline, Linewright
-  gives a later stage the task's items, with what the trial has written to
-  those items.
+- **What a later stage gets.** In a trial of a group or of the whole pipeline,
+  Linewright sends each later stage the task's items, updated with the writes
+  that earlier stages of the trial made to those items.
 - **The pipeline of a trial.** The repository's files as a run would use the
   files ([Linewright's files](repository.md#linewrights-files)), from the
   default branch as the branch is at the launch of the benchmark run. The files
@@ -235,18 +258,21 @@ writes to the output of the trial in place of GitHub.
   in the trial's output. The run records no input: the task is the run's input.
 - **`max-runs`.** `serve` does not count the run of a trial toward `max-runs`.
 - **A task that Linewright cannot run.** Linewright refuses a task that lacks a
-  part, or that holds a part that Linewright cannot read. Linewright refuses a
-  task of a stage that the trial's pipeline does not have. Linewright also
-  refuses a task of the whole pipeline whose event fits no entry of the `on` of
-  that pipeline. The trial then has no score
-  ([A trial without a score](#benchmark-runs)), and the trial's reason is one of
-  these:
+  required part, or that has a part that Linewright cannot read. Linewright
+  refuses a task whose target stage is neither an agent stage nor a group in the
+  trial's pipeline. Where the target is a group in the trial's pipeline and the
+  task has an `entry`, Linewright refuses the task if that group contains no
+  stage named `entry` at any depth. Linewright also refuses a task of the whole
+  pipeline whose event fits no entry of the `on` of that pipeline. The trial
+  then has no score ([A trial without a score](#benchmark-runs)), and the
+  trial's reason is one of these:
 
   | The task | Why |
   | --- | --- |
-  | lacks a part | "it has no PART", where PART is the part's name in [Tasks](#tasks) |
-  | holds a part that Linewright cannot read | "its PART cannot be read: ERROR", where ERROR is what the file system or the parser gives |
-  | is of a stage that the pipeline does not have | "the pipeline has no agent stage named `NAME`", where NAME is the target |
+  | lacks a required part | "it has no PART", where PART is the part's name in [Tasks](#tasks) |
+  | has a part that Linewright cannot read | "its PART cannot be read: ERROR", where ERROR is what the file system or the parser gives |
+  | targets a stage that is neither an agent stage nor a group in the pipeline | "the pipeline has no agent stage or group named `NAME`", where NAME is the target |
+  | has an `entry`, and its target is a group in the pipeline that contains no stage with that name at any depth | "the pipeline's group `NAME` has no stage named `ENTRY`", where NAME is the target and ENTRY is the task's entry |
   | is of the whole pipeline, and the task's event fits no entry of `on` | "its event, `EVENT`, fits no entry of the pipeline's `on`", where EVENT is the event's name ([Events](store.md#events)) |
   | has items that lack the item that the task's event is about | "its items lack the task's item N", where N is the item's number |
   | has a repository without the default branch | "its repository lacks the default branch NAME" |
@@ -481,11 +507,19 @@ The results of a benchmark run give these figures for each configuration.
 | pass rate | of the configuration's trials with a score and no leak, the share whose correctness is `pass`            |
 | passes    | for each task, how many of the configuration's trials of that task pass, of those trials with a score and no leak |
 | cost      | the mean and the total of the cost of the configuration's trials that have a cost ([Cost](runs.md#cost)), and how many of the trials have no cost |
-| cost by stage | for each stage that the configuration's trials went through, the mean of that stage's cost over the trials that have a cost for that stage |
+| cost by stage | for each stage of the target that the configuration's trials went through, the mean of that stage's cost over the trials that have a cost for that stage |
 | time      | the mean and the total of the time of the configuration's trials                                         |
 | leaks     | how many of the configuration's trials have a score with a leak                                          |
 | unscored  | how many of the configuration's trials have no score, for a reason that [A trial without a score](#benchmark-runs) gives |
 
+- **The stages of the target.** When the target is the whole pipeline, a
+  configuration's target stages are the agent stages and groups in its
+  pipeline's `stages`. When the target is a group in a configuration's
+  pipeline, that configuration's target stages are the agent stages and groups
+  in that group's `stages`. When the target is an agent stage in a
+  configuration's pipeline, that configuration has no target stages. Each group
+  among the target stages counts as a single stage with its group cost
+  ([Cost](runs.md#cost)).
 - **No trials to count.** A pass rate, the passes of a task, or a mean, with no
   trials to count, is absent.
 - **The scorers.** The cost of the scorers, from the records of the scorers'
@@ -538,19 +572,23 @@ is not in BENCHMARK does not exist.
   | "cost: COST" | the cost of all the benchmark run's trials and scorers, such as "$0.70", then ", N without a cost" if any have no cost |
   | "scorers' cost: COST" | as the line above |
 
-  Then, for each configuration, the command writes the line "configuration ID
-  (NAME):". Under that line, each with an indent of two spaces, come "pass rate:
-  PASS-RATE", then FIGURES. For a benchmark of the whole pipeline, where the
-  configuration's trials went through stages, "cost by stage:" comes next, with
-  the same indent. Under "cost by stage:", with an indent of four spaces, comes
-  "STAGE: mean COST" for each stage, or "STAGE: none" for a stage with no cost.
-  Then, for each task, comes "task ID (NAME):", with an indent of two spaces.
-  Under that line, with an indent of four spaces, come "passes: N of M", or
-  "passes: none", then FIGURES. After all the configurations comes a line for
-  each trial, "NAME (CONFIGURATION/TASK/REPETITION): STATE". CONFIGURATION and
-  TASK are the IDs of the trial's configuration and task, REPETITION is the
-  trial's repetition, and NAME is as [A trial's name](#benchmark-runs) gives the
-  name.
+  Then, for each configuration, the command writes these lines, in this order:
+
+  | Line | Indent | When |
+  | --- | --- | --- |
+  | "configuration ID (NAME):" | none | always |
+  | "pass rate: PASS-RATE" | two spaces | always |
+  | FIGURES | two spaces | always |
+  | "cost by stage:" | two spaces | when the configuration's trials went through any stages of the target ([Results](#results)) |
+  | "STAGE: mean COST", or "STAGE: none" for a stage with no cost | four spaces | under "cost by stage:", for each stage |
+  | "task ID (NAME):" | two spaces | for each task, with the two rows below |
+  | "passes: N of M", or "passes: none" | four spaces | under each task |
+  | FIGURES | four spaces | under each task |
+
+  After all the configurations comes a line for each trial, "NAME
+  (CONFIGURATION/TASK/REPETITION): STATE". CONFIGURATION and TASK are the IDs of
+  the trial's configuration and task. REPETITION is the trial's repetition. NAME
+  is the trial's name ([A trial's name](#benchmark-runs)).
 
   FIGURES are four lines: "cost: mean COST, total COST", "time: mean DURATION,
   total DURATION", "leaks: N" and "unscored: N". Where there is nothing to
@@ -634,9 +672,9 @@ is not in BENCHMARK does not exist.
 - **Layout.** A [form dialog](components.md#form-dialog):
   - Title: "New benchmark".
   - Fields: "Name" and "Target" ([Benchmarks](#benchmarks-1)). "Target" is a
-    choice of "Whole pipeline", then the agent stages of the pipeline that
-    `serve` last could use, in the order of the pipeline file. "Target" starts
-    on "Whole pipeline".
+    choice of "Whole pipeline", then the agent stages and the groups of the
+    pipeline that `serve` last could use, in the order of the pipeline file.
+    "Target" starts on "Whole pipeline".
   - The dialog's button: "Create", with the icon `plus`.
 - **Refusals.** This table holds the messages, and the message is the first row
   that fits:
@@ -645,7 +683,7 @@ is not in BENCHMARK does not exist.
   | --- | --- |
   | a name that another benchmark has | "A benchmark named NAME already exists." |
   | before Linewright's first poll, a target that is a stage | "Linewright can't make a benchmark of a stage before its first poll." |
-  | a target that is no agent stage of the pipeline that `serve` last could use ([Linewright's files](repository.md#linewrights-files)) | "The pipeline has no agent stage named NAME." |
+  | a target that is no agent stage or group of the pipeline that `serve` last could use ([Linewright's files](repository.md#linewrights-files)) | "The pipeline has no agent stage or group named NAME." |
 
   The command line and the tools refuse the same things, with the same messages.
 
@@ -898,15 +936,17 @@ is not in BENCHMARK does not exist.
   | Leaks      | the configuration's leaks                   | the configuration's trials of the task with a leak |                                                                                    |
   | Unscored   | the configuration's unscored trials         | the configuration's unscored trials of the task |                                                                                       |
 
-- **The cost by stage.** For a benchmark of the whole pipeline, a
+- **The cost by stage.** Shown when the target is the whole pipeline, or is a
+  group in at least one configuration's pipeline: a
   [table](components.md#table):
   - Icon: `banknotes`.
   - Name: "Cost by stage".
   - Columns: Stage, aligned left, then a column for each configuration, with
     the configuration's name as the column's head, aligned right, in the order
     of the rows of the table of configurations.
-  - Rows: a row for each stage that a trial of the benchmark run went through,
-    in the order of the pipeline file.
+  - Rows: a row for each stage of the target that a trial of the benchmark run
+    went through ([Results](#results)), in the order in which the
+    configurations' pipeline files first list each stage.
   - A cell: the mean cost of the row's stage under the column's configuration
     ([Results](#results)), as Mean cost shows a cost in the table of
     configurations.
