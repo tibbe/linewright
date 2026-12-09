@@ -7,6 +7,7 @@ fn on_7_with_8(id_n: u64) -> RunState {
         entry: entry(1),
         item: Some(Number(7)),
         pull: Some(Number(8)),
+        root: Root::Pipeline,
         at: At::Working(position("implement", 1)),
         failed: false,
     }

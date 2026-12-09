@@ -1,18 +1,16 @@
 //! A run's next step, from what happened to it.
 
-use std::num::NonZeroU32;
-
 use crate::domain::Timestamp;
 use crate::git::CommitId;
 use crate::pipeline::{
-    AgentStage, Inner, LoopStage, Outcome, Pipeline, Stage, StageName, Then, WaitFor, WaitStage,
+    Arrival, Entry, Outcome, Pipeline, Stage, StageName, Transition, WaitFor, WaitStage,
 };
 use crate::runs::RunId;
 use crate::store::RequestFailed;
 
 use super::reason::FailReason;
 use super::wait::{Lack, WaitRead, stands};
-use super::{After, At, Position, RunState};
+use super::{After, At, Frame, Frames, Position, Root, RunState};
 
 /// What happened to a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,18 +49,35 @@ pub enum Advance {
     Make {
         after: After,
     },
-    /// Work at the agent stage.
-    Work(Position),
-    /// Wait at the wait, which fails at `deadline`.
+    /// Work at the agent stage, come to by `moved`.
+    Work {
+        position: Position,
+        moved: Moved,
+    },
+    /// Wait at the wait, come to by `moved`, which fails at `deadline`.
     Wait {
         position: Position,
         deadline: Timestamp,
+        moved: Moved,
     },
-    Done,
+    /// The run is done, its last groups ended by `moved`.
+    Done {
+        moved: Moved,
+    },
     Fail(FailReason),
     Cancelled,
     /// Remove the failed run's clone: it cannot be resumed.
     Discard,
+}
+
+/// How a run moved through its groups to where it comes: it ended the
+/// `ends` innermost groups that it was in, then entered `enters`, outermost
+/// first. A run that starts a new round of a loop neither ends nor enters
+/// the loop.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moved {
+    pub ends: usize,
+    pub enters: Vec<Frame>,
 }
 
 /// What happened does not fit where the run is in `pipeline`, such as a
@@ -103,7 +118,7 @@ pub fn advance(
     match (happened, &run.at) {
         (Happened::Started, At::Acting(After::Entry)) => walk.entry_outputs(),
         (Happened::StageEnded(outcome), At::Working(position)) => {
-            let Located::Agent(..) = walk.locate(&position.stage)? else {
+            let Stage::Agent(_) = walk.stage(&position.stage)? else {
                 return Err(walk.mismatch(format!("`{}` is no agent stage", position.stage)));
             };
             walk.act_on(position.clone(), outcome)
@@ -192,9 +207,9 @@ pub fn waits_for(run: &RunState, pipeline: &Pipeline) -> Result<WaitFor, Mismatc
     let At::Waiting { position, .. } = &run.at else {
         return Err(mismatch(format!("a wait's read to a run at {:?}", run.at)));
     };
-    match locate(pipeline, &position.stage) {
-        Some(Located::Wait(wait, _)) => Ok(wait.wait()),
-        Some(Located::Agent(..) | Located::Loop(_)) | None => Err(mismatch(format!(
+    match pipeline.stage(&position.stage) {
+        Some(Stage::Wait(wait)) => Ok(wait.wait()),
+        Some(Stage::Agent(_) | Stage::Group(_)) | None => Err(mismatch(format!(
             "`{}` is no wait of the pipeline",
             position.stage
         ))),
@@ -243,25 +258,30 @@ pub enum Stood {
 /// # Errors
 ///
 /// A [`Mismatch`] where `kept` names no stage of `pipeline`, or a wait as an
-/// agent stage, or an agent stage as a wait.
+/// agent stage, or an agent stage as a wait, or groups other than those
+/// around its stage.
 pub fn at_restart(run: RunId, kept: Option<&Kept>, pipeline: &Pipeline) -> Result<At, Mismatch> {
     let Some(kept) = kept else {
         return Ok(At::Acting(After::Entry));
     };
     let mismatch = |what: String| Mismatch { run, what };
     let position = kept.position.clone();
-    match (locate(pipeline, &position.stage), &kept.stood) {
-        (Some(Located::Wait(..)), Stood::WaitEnded(outcome))
-        | (Some(Located::Agent(..)), Stood::Accepted(outcome)) => Ok(At::Acting(After::Outcome {
+    let stage = pipeline.stage(&position.stage);
+    if stage.is_some() {
+        in_its_groups(pipeline, &position).map_err(mismatch)?;
+    }
+    match (stage, &kept.stood) {
+        (Some(Stage::Wait(_)), Stood::WaitEnded(outcome))
+        | (Some(Stage::Agent(_)), Stood::Accepted(outcome)) => Ok(At::Acting(After::Outcome {
             position,
             outcome: outcome.clone(),
         })),
-        (Some(Located::Wait(wait, _)), Stood::Waiting(commit)) => Ok(At::Waiting {
+        (Some(Stage::Wait(wait)), Stood::Waiting(commit)) => Ok(At::Waiting {
             deadline: deadline_after(kept.since, wait),
             position,
             commit: commit.clone(),
         }),
-        (Some(Located::Agent(..)), Stood::Working) => Ok(At::Working(position)),
+        (Some(Stage::Agent(_)), Stood::Working) => Ok(At::Working(position)),
         (None, ..) => Err(mismatch(format!(
             "the pipeline has no stage `{}`",
             position.stage
@@ -273,48 +293,28 @@ pub fn at_restart(run: RunId, kept: Option<&Kept>, pipeline: &Pipeline) -> Resul
     }
 }
 
+/// Whether `position` is in the groups around its stage in `pipeline`: else
+/// the words of the mismatch.
+fn in_its_groups(pipeline: &Pipeline, position: &Position) -> Result<(), String> {
+    if position
+        .frames
+        .are_of(pipeline.groups_around(&position.stage))
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{}` is not in the groups {:?}",
+            position.stage, position.frames
+        ))
+    }
+}
+
 /// When the wait `wait` that a run came to at `since` passes its deadline.
 fn deadline_after(since: Timestamp, wait: &WaitStage) -> Timestamp {
     chrono::TimeDelta::from_std(wait.deadline())
         .ok()
         .and_then(|deadline| since.checked_add_signed(deadline))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
-}
-
-/// The stage `name` of `pipeline`, loops' own included.
-fn locate<'a>(pipeline: &'a Pipeline, name: &StageName) -> Option<Located<'a>> {
-    for (top, stage) in pipeline.stages().iter() {
-        match stage {
-            Stage::Agent(agent) if top == name => return Some(Located::Agent(agent, None)),
-            Stage::Wait(wait) if top == name => return Some(Located::Wait(wait, None)),
-            Stage::Loop(stage) => {
-                let found = Loop { name: top, stage };
-                if top == name {
-                    return Some(Located::Loop(found));
-                }
-                match stage.stages().get(name) {
-                    Some(Inner::Agent(agent)) => return Some(Located::Agent(agent, Some(found))),
-                    Some(Inner::Wait(wait)) => return Some(Located::Wait(wait, Some(found))),
-                    None => {}
-                }
-            }
-            Stage::Agent(_) | Stage::Wait(_) => {}
-        }
-    }
-    None
-}
-
-/// A stage found by its name, with the loop that it is in.
-enum Located<'a> {
-    Agent(&'a AgentStage, Option<Loop<'a>>),
-    Wait(&'a WaitStage, Option<Loop<'a>>),
-    Loop(Loop<'a>),
-}
-
-#[derive(Clone, Copy)]
-struct Loop<'a> {
-    name: &'a StageName,
-    stage: &'a LoopStage,
 }
 
 struct Walk<'a> {
@@ -339,31 +339,35 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// What follows `outcome` of the agent stage or the wait at `position`.
-    fn follow(&self, position: &Position, outcome: &Outcome) -> Result<&'a Then, Mismatch> {
-        let next = match self.locate(&position.stage)? {
-            Located::Agent(stage, _) => stage.next(),
-            Located::Wait(stage, _) => stage.next(),
-            Located::Loop(_) => {
-                return Err(self.mismatch(format!("`{}` is a loop", position.stage)));
-            }
-        };
-        next.get(outcome.as_str()).ok_or_else(|| {
-            self.mismatch(format!("`{}` has no outcome `{outcome}`", position.stage))
-        })
+    /// Where `outcome` of the agent stage or the wait at `position` leads.
+    fn follow(&self, position: &Position, outcome: &Outcome) -> Result<&'a Transition, Mismatch> {
+        self.pipeline
+            .follow(&position.stage, outcome)
+            .ok_or_else(|| {
+                self.mismatch(format!(
+                    "`{}` is no agent stage or wait with the outcome `{outcome}`",
+                    position.stage
+                ))
+            })
     }
 
-    /// The stage that the entry that started the run starts at.
-    fn entry(&self) -> Result<Then, Mismatch> {
-        usize::try_from(self.run.entry.get() - 1)
+    /// Where the entry that started the run arrives.
+    fn entry(&self) -> Result<&'a Arrival, Mismatch> {
+        let then = usize::try_from(self.run.entry.get() - 1)
             .ok()
             .and_then(|i| self.pipeline.on().get(i))
-            .map(|entry| Then::Stage(entry.then().clone()))
-            .ok_or_else(|| self.mismatch(format!("the pipeline has no entry {}", self.run.entry)))
+            .map(Entry::then)
+            .ok_or_else(|| {
+                self.mismatch(format!("the pipeline has no entry {}", self.run.entry))
+            })?;
+        self.pipeline
+            .entering(then)
+            .ok_or_else(|| self.mismatch(format!("the pipeline has no stage `{then}`")))
     }
 
-    fn locate(&self, name: &StageName) -> Result<Located<'a>, Mismatch> {
-        locate(self.pipeline, name)
+    fn stage(&self, name: &StageName) -> Result<&'a Stage, Mismatch> {
+        self.pipeline
+            .stage(name)
             .ok_or_else(|| self.mismatch(format!("the pipeline has no stage `{name}`")))
     }
 
@@ -385,24 +389,24 @@ impl<'a> Walk<'a> {
     }
 
     fn wait(&self, position: &Position) -> Result<&'a WaitStage, Mismatch> {
-        match self.locate(&position.stage)? {
-            Located::Wait(wait, _) => Ok(wait),
-            Located::Agent(..) | Located::Loop(_) => {
+        match self.stage(&position.stage)? {
+            Stage::Wait(wait) => Ok(wait),
+            Stage::Agent(_) | Stage::Group(_) => {
                 Err(self.mismatch(format!("`{}` is no wait", position.stage)))
             }
         }
     }
 
-    /// The loop that the stage at `position` is in.
-    fn scope(&self, position: &Position) -> Result<Option<Loop<'a>>, Mismatch> {
-        match self.locate(&position.stage)? {
-            Located::Agent(_, scope) | Located::Wait(_, scope) => Ok(scope),
-            Located::Loop(_) => Err(self.mismatch(format!("`{}` is a loop", position.stage))),
-        }
+    /// The frames of the run at `position`: those of the groups around its
+    /// stage.
+    fn frames(&self, position: &Position) -> Result<Vec<Frame>, Mismatch> {
+        in_its_groups(self.pipeline, position).map_err(|what| self.mismatch(what))?;
+        Ok(position.frames.as_slice().to_vec())
     }
 
     fn act_on(&self, position: Position, outcome: Outcome) -> Result<Advance, Mismatch> {
         self.follow(&position, &outcome)?;
+        self.frames(&position)?;
         Ok(Advance::Make {
             after: After::Outcome { position, outcome },
         })
@@ -410,61 +414,83 @@ impl<'a> Walk<'a> {
 
     fn after_outputs(&self, after: &After) -> Result<Advance, Mismatch> {
         match after {
-            After::Entry => self.then(None, &self.entry()?),
+            After::Entry => self.arrive(Vec::new(), Moved::default(), self.entry()?),
             After::Outcome { position, outcome } => {
-                let then = self.follow(position, outcome)?;
-                let scope = self.scope(position)?.map(|found| (found, position.round));
-                self.then(scope, then)
-            }
-        }
-    }
-
-    /// What follows `then`, from a place in `scope`: a loop in a round, or
-    /// outside any loop.
-    fn then(
-        &self,
-        scope: Option<(Loop<'a>, NonZeroU32)>,
-        then: &Then,
-    ) -> Result<Advance, Mismatch> {
-        match (scope, then) {
-            (None, Then::End) => Ok(Advance::Done),
-            (Some((found, _)), Then::End) => self.then(None, found.stage.then()),
-            (None, Then::Stage(name)) => match self.locate(name)? {
-                Located::Loop(found) => Ok(self.enter(found.stage.start(), NonZeroU32::MIN)?),
-                Located::Agent(..) | Located::Wait(..) => self.enter(name, NonZeroU32::MIN),
-            },
-            (Some((found, round)), Then::Stage(name)) => {
-                if name != found.stage.start() {
-                    return self.enter(name, round);
-                }
-                match round
-                    .checked_add(1)
-                    .filter(|next| *next <= found.stage.rounds())
+                let transition = self.follow(position, outcome)?;
+                let mut frames = self.frames(position)?;
+                let ends = transition.ends();
+                if let Root::Group(root) = &self.run.root
+                    && let Some(at) = ends.iter().position(|ended| ended == root)
                 {
-                    Some(next) => self.enter(name, next),
-                    None => Ok(Advance::Fail(FailReason::OutOfRounds {
-                        name: found.name.clone(),
-                        rounds: found.stage.rounds(),
-                    })),
+                    return Ok(Advance::Done {
+                        moved: Moved {
+                            ends: at + 1,
+                            enters: Vec::new(),
+                        },
+                    });
+                }
+                let left = frames.len().checked_sub(ends.len()).ok_or_else(|| {
+                    self.mismatch(format!(
+                        "`{}` ends more groups than it is in",
+                        position.stage
+                    ))
+                })?;
+                frames.truncate(left);
+                let moved = Moved {
+                    ends: ends.len(),
+                    enters: Vec::new(),
+                };
+                match transition.to() {
+                    None => Ok(Advance::Done { moved }),
+                    Some(arrival) => self.arrive(frames, moved, arrival),
                 }
             }
         }
     }
 
-    /// Coming to the agent stage or the wait `name` in `round`.
-    fn enter(&self, name: &StageName, round: NonZeroU32) -> Result<Advance, Mismatch> {
+    /// Where the run comes to by `arrival`, from the groups `frames`, having
+    /// ended the groups of `moved`: a new round of a loop where it starts
+    /// one, past which the run fails.
+    fn arrive(
+        &self,
+        mut frames: Vec<Frame>,
+        mut moved: Moved,
+        arrival: &Arrival,
+    ) -> Result<Advance, Mismatch> {
+        if let Some(group) = arrival.new_round_of() {
+            let rounds = match self.stage(group)? {
+                Stage::Group(found) => found.rounds(),
+                Stage::Agent(_) | Stage::Wait(_) => None,
+            }
+            .ok_or_else(|| self.mismatch(format!("`{group}` is no loop")))?;
+            let frame = frames
+                .last_mut()
+                .filter(|frame| frame.group == *group)
+                .ok_or_else(|| self.mismatch(format!("the run is not in the loop `{group}`")))?;
+            match frame.round.checked_add(1).filter(|next| *next <= rounds) {
+                Some(next) => frame.round = next,
+                None => {
+                    return Ok(Advance::Fail(FailReason::OutOfRounds {
+                        name: group.clone(),
+                        rounds,
+                    }));
+                }
+            }
+        }
+        moved.enters = arrival.enters().iter().map(Frame::first).collect();
+        frames.extend(moved.enters.iter().cloned());
         let position = Position {
-            stage: name.clone(),
-            round,
+            stage: arrival.stage().clone(),
+            frames: Frames(frames),
         };
-        match self.locate(name)? {
-            Located::Agent(..) => Ok(Advance::Work(position)),
-            Located::Wait(wait, _) => Ok(self.wait_at(position, wait)),
-            Located::Loop(_) => Err(self.mismatch(format!("`{name}` is a loop in a loop"))),
+        match self.stage(&position.stage)? {
+            Stage::Agent(_) => Ok(Advance::Work { position, moved }),
+            Stage::Wait(wait) => Ok(self.wait_at(position, moved, wait)),
+            Stage::Group(_) => Err(self.mismatch(format!("`{}` is a group", position.stage))),
         }
     }
 
-    fn wait_at(&self, position: Position, wait: &WaitStage) -> Advance {
+    fn wait_at(&self, position: Position, moved: Moved, wait: &WaitStage) -> Advance {
         if self.run.pull.is_none() {
             return Advance::Fail(FailReason::NoPull {
                 name: position.stage.to_string(),
@@ -473,6 +499,7 @@ impl<'a> Walk<'a> {
         Advance::Wait {
             position,
             deadline: deadline_after(self.now, wait),
+            moved,
         }
     }
 
@@ -485,7 +512,10 @@ impl<'a> Walk<'a> {
             At::Acting(After::Outcome { position, outcome }) => {
                 self.act_on(position.clone(), outcome.clone())
             }
-            At::Working(position) => Ok(Advance::Work(position.clone())),
+            At::Working(position) => Ok(Advance::Work {
+                position: position.clone(),
+                moved: Moved::default(),
+            }),
             At::Waiting {
                 position, deadline, ..
             } => {
@@ -493,24 +523,31 @@ impl<'a> Walk<'a> {
                 Ok(Advance::Wait {
                     position: position.clone(),
                     deadline: *deadline,
+                    moved: Moved::default(),
                 })
             }
         }
     }
 
-    /// A failed run, resumed at the stage where it failed, its loop's
-    /// rounds counted again from that stage's.
+    /// A failed run, resumed at the stage where it failed, in the same
+    /// groups, each loop's rounds counted again from the first.
     fn resume(&self) -> Result<Advance, Mismatch> {
-        let again = |position: &Position| Position::first(position.stage.clone());
+        let again = |position: &Position| Position {
+            stage: position.stage.clone(),
+            frames: position.frames.first_rounds(),
+        };
         match &self.run.at {
             At::Acting(After::Entry) => self.entry_outputs(),
             At::Acting(After::Outcome { position, outcome }) => {
                 self.act_on(again(position), outcome.clone())
             }
-            At::Working(position) => Ok(Advance::Work(again(position))),
+            At::Working(position) => Ok(Advance::Work {
+                position: again(position),
+                moved: Moved::default(),
+            }),
             At::Waiting { position, .. } => {
                 let wait = self.wait(position)?;
-                Ok(self.wait_at(again(position), wait))
+                Ok(self.wait_at(again(position), Moved::default(), wait))
             }
         }
     }

@@ -1,6 +1,7 @@
 mod advance;
 mod dispatch;
 mod ended;
+mod groups;
 mod reason;
 mod stop;
 mod wait;
@@ -137,10 +138,19 @@ fn stage(name: &str) -> StageName {
     StageName::new(name).unwrap()
 }
 
+/// The stage `name` of [`PIPELINE`] in round `n` of the loop `checks`,
+/// where it is one of the loop's.
 fn position(name: &str, n: u32) -> Position {
+    let frames = match name {
+        "ci" | "fix" => vec![Frame {
+            group: stage("checks"),
+            round: round(n),
+        }],
+        _ => vec![],
+    };
     Position {
         stage: stage(name),
-        round: round(n),
+        frames: Frames::new(frames),
     }
 }
 

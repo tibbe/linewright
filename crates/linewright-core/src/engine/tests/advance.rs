@@ -15,6 +15,7 @@ fn run(at: At, pull: bool) -> RunState {
         entry: entry(2),
         item: Some(Number(7)),
         pull: pull.then_some(Number(8)),
+        root: Root::Pipeline,
         at,
         failed: false,
     }
@@ -92,7 +93,10 @@ fn a_started_run_does_no_actions_then_works_at_its_entrys_stage() {
     );
     assert_eq!(
         next(&started, Happened::OutputsMade),
-        Advance::Work(position("design", 1))
+        Advance::Work {
+            position: position("design", 1),
+            moved: Moved::default(),
+        }
     );
 }
 
@@ -113,7 +117,10 @@ fn a_stage_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows
             &run(acting("design", 1, "designed"), false),
             Happened::OutputsMade
         ),
-        Advance::Work(position("implement", 1))
+        Advance::Work {
+            position: position("implement", 1),
+            moved: Moved::default(),
+        }
     );
 }
 
@@ -126,6 +133,13 @@ fn a_stage_that_ends_with_a_wait_following_waits_until_its_deadline() {
         Advance::Wait {
             position: position("ci", 1),
             deadline: at(18, 0),
+            moved: Moved {
+                ends: 0,
+                enters: vec![Frame {
+                    group: stage("checks"),
+                    round: round(1),
+                }],
+            },
         }
     );
 }
@@ -145,7 +159,9 @@ fn a_stage_that_ends_with_no_stage_following_is_done() {
             &run(acting("design", 1, "nothing"), false),
             Happened::OutputsMade
         ),
-        Advance::Done
+        Advance::Done {
+            moved: Moved::default(),
+        }
     );
 }
 
@@ -226,7 +242,10 @@ fn a_restarted_run_goes_on_where_it_was() {
             &run(At::Working(position("fix", 2)), true),
             Happened::Restarted
         ),
-        Advance::Work(position("fix", 2)),
+        Advance::Work {
+            position: position("fix", 2),
+            moved: Moved::default(),
+        },
         "an agent stage starts again, in the same round"
     );
     assert_eq!(
@@ -244,6 +263,7 @@ fn a_restarted_run_goes_on_where_it_was() {
         Advance::Wait {
             position: position("ci", 1),
             deadline: at(18, 0),
+            moved: Moved::default(),
         },
         "a wait goes on to the same deadline"
     );
@@ -261,7 +281,10 @@ fn a_wait_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows(
     );
     assert_eq!(
         next(&run(acting("ci", 1, "failed"), true), Happened::OutputsMade),
-        Advance::Work(position("fix", 1))
+        Advance::Work {
+            position: position("fix", 1),
+            moved: Moved::default(),
+        }
     );
 }
 
@@ -272,6 +295,10 @@ fn a_wait_that_ends_the_loop_goes_to_the_wait_that_follows_the_loop() {
         Advance::Wait {
             position: position("ready", 1),
             deadline: at(13, 30),
+            moved: Moved {
+                ends: 1,
+                enters: vec![],
+            },
         }
     );
 }
@@ -291,7 +318,9 @@ fn a_wait_that_ends_with_no_stage_following_is_done_after_its_actions() {
             &run(acting("ready", 1, "allowed"), true),
             Happened::OutputsMade
         ),
-        Advance::Done
+        Advance::Done {
+            moved: Moved::default(),
+        }
     );
 }
 
@@ -388,11 +417,15 @@ fn each_return_to_a_loops_start_is_a_round_and_one_round_too_many_fails_the_run(
         Advance::Wait {
             position: position("ci", 2),
             deadline: at(18, 0),
+            moved: Moved::default(),
         }
     );
     assert_eq!(
         next(&run(acting("ci", 2, "failed"), true), Happened::OutputsMade),
-        Advance::Work(position("fix", 2))
+        Advance::Work {
+            position: position("fix", 2),
+            moved: Moved::default(),
+        }
     );
     assert_eq!(
         next(&run(acting("fix", 2, "done"), true), Happened::OutputsMade),
@@ -410,7 +443,10 @@ fn a_resumed_run_works_again_at_the_agent_stage_where_it_failed() {
             &failed(At::Working(position("design", 1))),
             Happened::Resumed
         ),
-        Advance::Work(position("design", 1))
+        Advance::Work {
+            position: position("design", 1),
+            moved: Moved::default(),
+        }
     );
 }
 
@@ -421,6 +457,7 @@ fn a_resumed_run_waits_again_at_the_wait_where_it_failed_with_its_full_deadline(
         Advance::Wait {
             position: position("ready", 1),
             deadline: at(13, 30),
+            moved: Moved::default(),
         }
     );
 }
@@ -448,12 +485,16 @@ fn a_resumed_loop_counts_its_rounds_again_from_the_round_in_which_it_failed() {
         Advance::Wait {
             position: position("ci", 2),
             deadline: at(18, 0),
+            moved: Moved::default(),
         }
     );
 
     assert_eq!(
         next(&failed(At::Working(position("fix", 2))), Happened::Resumed),
-        Advance::Work(position("fix", 1))
+        Advance::Work {
+            position: position("fix", 1),
+            moved: Moved::default(),
+        }
     );
 }
 
