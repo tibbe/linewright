@@ -227,6 +227,52 @@ fn each_condition_of_the_merge_skips_it_and_says_why() {
 }
 
 #[test_log::test]
+fn a_glob_of_branches_is_a_glob_of_paths_where_a_leading_or_trailing_slash_or_bang_is_itself() {
+    let allows = |glob: &str, base: &str| {
+        let can = format!(
+            "merge_pull_request: {{ allowed-base-branches: [{}] }}\n",
+            json!(glob)
+        );
+        let pull = PullShown {
+            base: base.into(),
+            ..mergeable()
+        };
+        match merging(&can, &json!({}), pull) {
+            Ok(Planned::Skip(why)) => !why.starts_with("`allowed-base-branches` does not allow"),
+            _ => true,
+        }
+    };
+
+    for (glob, allowed, not_allowed) in [
+        (
+            "release/*",
+            &["release/1.x"][..],
+            &["release/1.x/fixes", "release"][..],
+        ),
+        (
+            "release/**",
+            &["release/1.x", "release/1.x/fixes"],
+            &["main"],
+        ),
+        ("main", &["main"], &["Main", "main2", "x/main"]),
+        ("{main,dev}", &["main", "dev"], &["{main,dev}", "test"]),
+        ("[!x]*", &["main"], &["xmain", "a/b"]),
+        ("\\*", &["*"], &["main"]),
+        ("v?", &["v1"], &["v", "v12"]),
+        ("/main", &["/main"], &["main"]),
+        ("main/", &["main/"], &["main"]),
+        ("!main", &["!main"], &["main", "dev"]),
+    ] {
+        for base in allowed {
+            assert!(allows(glob, base), "`{glob}` should allow `{base}`");
+        }
+        for base in not_allowed {
+            assert!(!allows(glob, base), "`{glob}` should not allow `{base}`");
+        }
+    }
+}
+
+#[test_log::test]
 fn a_merge_that_fits_every_condition_is_made() {
     let pull = PullShown {
         reviews: vec![

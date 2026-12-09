@@ -1,47 +1,61 @@
 //! A glob of branches, as an output's `allowed-base-branches` and
-//! `allowed-branches` give it.
+//! `allowed-branches` give it: the forms it refuses and the branches it
+//! matches.
 
-/// A glob of the names of branches. It matches a whole name: `*` matches
-/// any run of characters, `?` one character, and every other character is
-/// itself. Case matters.
-#[derive(Clone, Debug, PartialEq, Eq)]
+use super::glob::{ParseError, Program};
+
+/// A glob of the names of branches: a glob of paths, with the name of the
+/// branch as the path.
+///
+/// `*` and `?` match within one segment of the name, `**` as a whole
+/// segment matches any number of segments, `[…]` one character of a set,
+/// `[!…]` one character not of a set, `{a,b}` one of the alternatives, and
+/// `\` the character after it. A leading `/`, a trailing `/` and a leading
+/// `!` are characters like any other. Case matters.
+#[derive(Clone, Debug)]
 pub struct BranchGlob {
     pattern: String,
+    program: Program,
+}
+
+/// Why a pattern is no glob of branches.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BranchGlobError {
+    /// It has `**` beside another character in a segment.
+    #[error("`**` is a whole segment, as in `release/**`")]
+    PartialRecursive,
+    /// It breaks the syntax otherwise, as the text says.
+    #[error("{0}")]
+    Malformed(String),
 }
 
 impl BranchGlob {
-    pub fn new(pattern: &str) -> BranchGlob {
-        BranchGlob {
+    /// The glob of `pattern`.
+    ///
+    /// # Errors
+    ///
+    /// Where `pattern` breaks the syntax of a glob of paths.
+    pub fn new(pattern: &str) -> Result<BranchGlob, BranchGlobError> {
+        let program = Program::parse(pattern).map_err(|error| match error {
+            ParseError::PartialRecursive => BranchGlobError::PartialRecursive,
+            ParseError::Malformed(text) => BranchGlobError::Malformed(text),
+        })?;
+        Ok(BranchGlob {
             pattern: pattern.to_string(),
-        }
+            program,
+        })
     }
 
     /// Whether it matches the whole of `branch`.
     pub fn matches(&self, branch: &str) -> bool {
-        let glob: Vec<char> = self.pattern.chars().collect();
-        let text: Vec<char> = branch.chars().collect();
-        let (mut g, mut t) = (0, 0);
-        let mut star: Option<(usize, usize)> = None;
-        while t < text.len() {
-            match glob.get(g) {
-                Some('*') => {
-                    star = Some((g, t));
-                    g += 1;
-                }
-                Some(&c) if c == '?' || c == text[t] => {
-                    g += 1;
-                    t += 1;
-                }
-                Some(_) | None => match star {
-                    Some((at, from)) => {
-                        g = at + 1;
-                        t = from + 1;
-                        star = Some((at, from + 1));
-                    }
-                    None => return false,
-                },
-            }
-        }
-        glob[g..].iter().all(|c| *c == '*')
+        self.program.matches(branch)
     }
 }
+
+impl PartialEq for BranchGlob {
+    fn eq(&self, other: &BranchGlob) -> bool {
+        self.pattern == other.pattern
+    }
+}
+
+impl Eq for BranchGlob {}

@@ -8,7 +8,7 @@ use super::names::{Kind, OutputName, SettingName};
 use crate::domain::Number;
 use crate::prompts::listed;
 use crate::settings_file::{Mapping, Value};
-use crate::store::branch_glob::BranchGlob;
+use crate::store::branch_glob::{BranchGlob, BranchGlobError};
 
 /// The outputs that a stage's agent may ask for, in the file's order, each
 /// once, with its settings.
@@ -171,16 +171,17 @@ pub fn can(stage: &str, value: Value) -> (Can, Vec<String>) {
             continue;
         };
         let before = problems.len();
-        let settings = match given {
+        let (settings, refused) = match given {
             Value::Mapping(given) => settings(stage, output, given, &mut problems),
             Value::Scalar(_) | Value::List(_) => {
                 problems.push(format!(
                     "the stage `{stage}`'s `can` gives `{output}` settings that are not a mapping"
                 ));
-                Settings::defaults(output)
+                (Settings::defaults(output), Vec::new())
             }
         };
         if output == OutputName::MergePullRequest
+            && !refused.contains(&SettingName::AllowedBaseBranches)
             && settings
                 .branch_globs(SettingName::AllowedBaseBranches)
                 .is_empty()
@@ -197,14 +198,17 @@ pub fn can(stage: &str, value: Value) -> (Can, Vec<String>) {
     (Can(can), problems)
 }
 
+/// The settings that `given` gives `output`, and those of them whose
+/// values it does not take, each with its problem in `problems`.
 fn settings(
     stage: &str,
     output: OutputName,
     given: Mapping,
     problems: &mut Vec<String>,
-) -> Settings {
+) -> (Settings, Vec<SettingName>) {
     let takes = output.settings();
     let mut settings = Settings::defaults(output);
+    let mut refused = Vec::new();
     for (key, value) in given {
         let Some(setting) = SettingName::from_name(&key).filter(|s| takes.contains(s)) else {
             let names: Vec<&str> = takes.iter().map(|s| s.name()).collect();
@@ -219,13 +223,22 @@ fn settings(
             Ok(read) => {
                 settings.given.insert(setting, read);
             }
-            Err(wrong) => problems.push(format!(
-                "the stage `{stage}` gives `{output}`'s `{setting}` the value `{wrong}`: {}",
-                values(setting.kind())
-            )),
+            Err(unfit) => {
+                refused.push(setting);
+                problems.push(match unfit {
+                    Unfit::Value(wrong) => format!(
+                        "the stage `{stage}` gives `{output}`'s `{setting}` the value `{wrong}`: {}",
+                        values(setting.kind())
+                    ),
+                    Unfit::Glob { pattern, error } => format!(
+                        "the stage `{stage}` gives `{output}`'s `{setting}` the value `{pattern}`, \
+                         which is not a glob: {error}"
+                    ),
+                });
+            }
         }
     }
-    settings
+    (settings, refused)
 }
 
 /// What values a setting of `kind` takes, in a problem.
@@ -251,13 +264,45 @@ fn or_listed(names: &[&str]) -> String {
     }
 }
 
+/// Why a setting does not take a value.
+enum Unfit {
+    /// The text of the value that it does not take: the entry of a list,
+    /// or else the whole value.
+    Value(String),
+    /// An entry of a list of globs of branches that is no glob.
+    Glob {
+        pattern: String,
+        error: BranchGlobError,
+    },
+}
+
 /// `value` as a setting of `kind`.
+///
+/// # Errors
+///
+/// Why the setting does not take the value: for a list, by its first entry
+/// that it does not take.
+fn read(kind: Kind, value: Value) -> Result<Given, Unfit> {
+    match (kind, value) {
+        (Kind::BranchGlobs, Value::List(entries)) => texts(entries)
+            .map_err(Unfit::Value)?
+            .into_iter()
+            .map(|pattern| {
+                BranchGlob::new(&pattern).map_err(|error| Unfit::Glob { pattern, error })
+            })
+            .collect::<Result<_, _>>()
+            .map(Given::BranchGlobs),
+        (kind, value) => read_value(kind, value).map_err(Unfit::Value),
+    }
+}
+
+/// `value` as a setting of `kind`, which is no list of globs of branches.
 ///
 /// # Errors
 ///
 /// The text of the value that it does not take: the entry of a list, or
 /// else the whole value.
-fn read(kind: Kind, value: Value) -> Result<Given, String> {
+fn read_value(kind: Kind, value: Value) -> Result<Given, String> {
     match (kind, value) {
         (Kind::Count, Value::Scalar(text)) => match text.parse::<u32>() {
             Ok(count) if count >= 1 && !text.starts_with('+') => Ok(Given::Count(count)),
@@ -296,9 +341,6 @@ fn read(kind: Kind, value: Value) -> Result<Given, String> {
         (Kind::Texts, Value::List(entries)) => texts(entries).map(Given::Texts),
         (Kind::NameGlobs, Value::List(entries)) => texts(entries)
             .map(|texts| Given::NameGlobs(texts.iter().map(|text| NameGlob::new(text)).collect())),
-        (Kind::BranchGlobs, Value::List(entries)) => texts(entries).map(|texts| {
-            Given::BranchGlobs(texts.iter().map(|text| BranchGlob::new(text)).collect())
-        }),
         (_, value) => Err(shown(&value)),
     }
 }
