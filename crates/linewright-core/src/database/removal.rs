@@ -85,6 +85,7 @@ pub(crate) enum RecordKind {
     Run,
     Benchmark,
     Task,
+    TaskCopy,
     BenchmarkRun,
     Trial,
     Bookkeeping,
@@ -97,6 +98,10 @@ impl RecordKind {
             RecordKind::Run => ("run", "runs"),
             RecordKind::Benchmark => ("benchmark", "benchmarks"),
             RecordKind::Task => ("task", "tasks"),
+            RecordKind::TaskCopy => (
+                "copy of a task that a benchmark run kept",
+                "copies of tasks that benchmark runs kept",
+            ),
             RecordKind::BenchmarkRun => ("benchmark run", "benchmark runs"),
             RecordKind::Trial => ("trial", "trials"),
             RecordKind::Bookkeeping => ("row of bookkeeping", "rows of bookkeeping"),

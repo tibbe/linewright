@@ -4012,3 +4012,88 @@ async fn a_loop_in_a_form_that_the_edit_cannot_find_is_written_again_from_what_w
         )]
     );
 }
+
+/// Writes, in `dir`, a task of 0.28 of the stage `stage` of the run `run`,
+/// holding a session.
+fn task_of_0_28(dir: &Path, run: u64, stage: &str) {
+    std::fs::create_dir_all(dir.join("session")).unwrap();
+    std::fs::write(
+        dir.join("task.json"),
+        json!({
+            "target": { "stage": stage },
+            "start": "2026-12-01T09:20:00Z",
+            "run": run,
+            "api_version": "v",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("session/transcript.jsonl"),
+        "{\"type\":\"kept\"}\n",
+    )
+    .unwrap();
+}
+
+#[test_log::test(tokio::test)]
+async fn a_tasks_session_of_0_28_is_kept_by_its_worker_and_a_task_whose_worker_is_unknown_removed()
+{
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        OF_0_28,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "{}
+        INSERT INTO benchmarks (id, name, stage) VALUES (1, 'fixes', 'fix-ci'),
+            (2, 'implements', 'implement');
+        INSERT INTO tasks (id, benchmark, name, run, seq) VALUES (1, 1, 'red', 1, 1),
+            (2, 2, 'gadgets', 4, 1);",
+        runs_of_0_28()
+    )))
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+    let tasks = work_dir.path().join("tasks");
+    task_of_0_28(&tasks.join("1"), 1, "fix-ci");
+    task_of_0_28(&tasks.join("2"), 4, "implement");
+    let kept = work_dir.path().join("benchmark-runs/1/.kept/tasks");
+    task_of_0_28(&kept.join("1"), 1, "fix-ci");
+    task_of_0_28(&kept.join("2"), 4, "implement");
+
+    let upgraded = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    for task in [tasks.join("1"), kept.join("1")] {
+        assert_eq!(
+            std::fs::read_to_string(task.join("sessions/builder/transcript.jsonl")).unwrap(),
+            "{\"type\":\"kept\"}\n",
+            "the worker that the run recorded at fix-ci: {}",
+            task.display()
+        );
+        assert!(!task.join("session").exists(), "{}", task.display());
+    }
+    for task in [tasks.join("2"), kept.join("2")] {
+        assert!(
+            !task.exists(),
+            "its run recorded no session: {}",
+            task.display()
+        );
+    }
+    let left: Vec<i64> = sqlx::query_scalar("SELECT id FROM tasks ORDER BY id")
+        .fetch_all(upgraded.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, [1]);
+    let removed: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM removed_tasks")
+        .fetch_all(upgraded.pool())
+        .await
+        .unwrap();
+    assert_eq!(removed, [(2, "gadgets".to_owned())]);
+}

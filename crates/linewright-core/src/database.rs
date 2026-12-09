@@ -25,6 +25,7 @@ mod operator_env_column;
 pub(crate) mod removal;
 mod removed_records;
 mod stage_tree;
+mod task_sessions;
 
 /// The database's file, in the work directory.
 const DATABASE_FILE: &str = "linewright.db";
@@ -69,6 +70,17 @@ pub(crate) enum Migration {
     /// change of the work directory in the list may move what is at them or
     /// put anything there.
     Removes(fn(&mut sqlx::SqliteConnection) -> BoxFuture<'_, anyhow::Result<removal::Removal>>),
+    /// A change of the rows and of the files of the work directory, given
+    /// the work directory, which gives what it removed as
+    /// [`Migration::Removes`] does. It runs inside the schema's change, so
+    /// its changes of the work directory must be idempotent, as
+    /// [`Migration::WorkDir`]'s.
+    WorkDirRemoves(
+        for<'a> fn(
+            &'a mut sqlx::SqliteConnection,
+            &'a Path,
+        ) -> BoxFuture<'a, anyhow::Result<removal::Removal>>,
+    ),
     /// A change of the rows that reads the operator's settings, run on the
     /// schema as the change has made it so far.
     Settings(
@@ -137,6 +149,7 @@ static MIGRATIONS: &[Migration] = &[
     stage_tree::TRIAL_RUNS,
     group_syntax::RUN_FILES,
     group_syntax::KEPT_FILES,
+    task_sessions::SESSIONS_BY_WORKER,
 ];
 
 /// The schema's version before the pipeline files that earlier releases
@@ -1450,14 +1463,18 @@ async fn migrate_on(
             Migration::Settings(change) => {
                 change(&mut tx, settings).await.with_context(changing)?;
             }
+            Migration::WorkDirRemoves(step) => {
+                foreign_keys_met(&mut tx).await.with_context(changing)?;
+                let removed = step(&mut tx, work_dir).await.with_context(changing)?;
+                plan_removal(work_dir, lock, to, removed)
+                    .await
+                    .with_context(changing)?;
+            }
             Migration::Removes(step) => {
                 let removed = step(&mut tx).await.with_context(changing)?;
-                on_work_dir(work_dir, lock, move |work_dir| {
-                    removal::plan(work_dir, to, &removed)
-                })
-                .await
-                .context("planning the removal of the work directory's files")
-                .with_context(changing)?;
+                plan_removal(work_dir, lock, to, removed)
+                    .await
+                    .with_context(changing)?;
             }
         }
     }
@@ -1478,6 +1495,21 @@ async fn migrate_on(
     tx.commit()
         .await
         .context("committing the database's schema change")
+}
+
+/// Writes `removed`, what the migration to `to` removed, as its plan in
+/// `work_dir`, holding `lock`.
+async fn plan_removal(
+    work_dir: &Path,
+    lock: &Lock,
+    to: u32,
+    removed: removal::Removal,
+) -> anyhow::Result<()> {
+    on_work_dir(work_dir, lock, move |work_dir| {
+        removal::plan(work_dir, to, &removed)
+    })
+    .await
+    .context("planning the removal of the work directory's files")
 }
 
 /// Runs `change` on `work_dir` off the runtime's threads, holding `lock`
