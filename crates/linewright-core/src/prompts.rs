@@ -165,8 +165,10 @@ pub fn facts(facts: &Facts) -> String {
 }
 
 /// `prompts/scorer.md`, filled in for a trial of `target`, such as "the
-/// stage triage", against `criteria`, with the trial's output in `trial`,
-/// followed by [`result`] for the scorer's `schema`.
+/// stage triage", against `criteria`, with the trial's output in `trial`
+/// and the scorer's result `schema` as JSON with an indent of two spaces and
+/// its `$ref`s as they are. It ends with the scorer's own result
+/// instructions.
 pub fn scorer(
     facts: &Facts,
     target: &str,
@@ -182,21 +184,21 @@ pub fn scorer(
             ("writes", &trial.writes().display().to_string()),
         ],
     );
-    let prompt = fill(
+    fill(
         SCORER,
         &[
             ("facts", self::facts(facts).trim_end()),
             ("target", target),
             ("criteria", criteria.trim_end()),
             ("trial", trial.trim_end()),
+            ("schema", &schema_text(schema)),
         ],
-    );
-    followed_by_result(&prompt, schema)
+    )
 }
 
 /// A repository's prompt `text`, with `{{facts}}` filled from `facts`, and
 /// `{{item}}` and `{{event}}` with `item` and `event` as their JSON,
-/// followed by [`result`] for the stage's result `schema`.
+/// then a blank line and [`result`] for the stage's result `schema`.
 pub fn stage(
     text: &str,
     facts: &Facts,
@@ -212,11 +214,6 @@ pub fn stage(
             ("event", &json::render(event)),
         ],
     );
-    followed_by_result(&prompt, schema)
-}
-
-/// `prompt`, then a blank line and [`result`] for `schema`.
-fn followed_by_result(prompt: &str, schema: &Value) -> String {
     format!("{}\n\n{}", prompt.trim_end(), result(schema))
 }
 
@@ -224,8 +221,13 @@ fn followed_by_result(prompt: &str, schema: &Value) -> String {
 /// result is checked against, as JSON with an indent of two spaces and its
 /// `$ref`s as they are.
 pub fn result(schema: &Value) -> String {
-    let schema = serde_json::to_string_pretty(schema).expect("a JSON value has only string keys");
-    fill(RESULT, &[("schema", &schema)])
+    fill(RESULT, &[("schema", &schema_text(schema))])
+}
+
+/// `schema` as a prompt gives it: JSON with an indent of two spaces and
+/// its `$ref`s as they are.
+fn schema_text(schema: &Value) -> String {
+    serde_json::to_string_pretty(schema).expect("a JSON value has only string keys")
 }
 
 /// `prompts/follow-ups/result-error.md`, with each of `reasons` that the
@@ -466,6 +468,62 @@ mod tests {
             parse_reasons(&ParseError::NotAnObject),
             NonEmpty::new("it is not a JSON object alone".to_string(), vec![])
         );
+    }
+
+    /// The scorer's prompt for a trial of the stage triage against
+    /// `criteria`.
+    fn scorer_prompt(criteria: &str) -> String {
+        let repo: domain::Repo = "owner/widgets".parse().unwrap();
+        scorer(
+            &Facts {
+                repo: &repo,
+                default_branch: "main",
+                attachments: Path::new("/work/attachments"),
+            },
+            "the stage triage",
+            criteria,
+            &TrialCopy::at(Path::new("/work/trial")),
+            &serde_json::json!({
+                "properties": {"verdict": {"$ref": "#/definitions/verdict"}},
+                "type": "object"
+            }),
+        )
+    }
+
+    #[test_log::test]
+    fn the_scorers_prompt_ends_with_its_own_result_instructions_and_its_schema() {
+        let prompt = scorer_prompt("It is labelled.");
+
+        assert!(prompt.contains("End with your result."), "{prompt}");
+        assert!(prompt.contains("your turn does not end"), "{prompt}");
+        assert!(!prompt.contains("the stage does not end"), "{prompt}");
+        assert!(!prompt.contains("End the stage"), "{prompt}");
+        assert!(!prompt.contains("{{"), "{prompt}");
+        assert!(
+            prompt.ends_with(
+                r##"
+```json
+{
+  "properties": {
+    "verdict": {
+      "$ref": "#/definitions/verdict"
+    }
+  },
+  "type": "object"
+}
+```
+"##
+            ),
+            "{prompt}"
+        );
+    }
+
+    #[test_log::test]
+    fn a_schema_placeholder_in_the_criteria_is_left_as_it_is() {
+        let prompt = scorer_prompt("It says {{schema}} as it is.");
+
+        assert!(prompt.contains("It says {{schema}} as it is."), "{prompt}");
+        assert_eq!(prompt.matches("\"$ref\"").count(), 1, "{prompt}");
     }
 
     #[test_log::test]
