@@ -670,8 +670,7 @@ stated.
   example, the session ends, or the harness ends the turn for the usage limit.
   The "thought" entry then shows how long the entry lasted until the turn
   ended, and `interrupted`. A "worked for" entry whose session ends first shows
-  the same. Where Linewright does not know when the turn or the session ended,
-  the entry shows no time.
+  the same.
 - **Waits for the usage limit.** Each wait for the usage limit that has ended is
   an entry that shows how long the wait lasted ([Usage limit](#usage-limit)).
   The entry comes before the entry of the step that waited, such as a
@@ -679,6 +678,10 @@ stated.
   the follow-up. Each other time that says how
   long a session, a turn or an entry took leaves out the session's waits for the
   usage limit. A time that says when something happened includes those waits.
+- **Unknown times.** Where Linewright does not know how long an entry took,
+  the entry shows no time. This happens when the agent's record has no times,
+  for example, or when a restart ends a wait for the usage limit. A wait that
+  a restart ends does not show `interrupted`.
 - **The clone.** When Linewright makes a clone for a stage
   ([Where a run works](#where-a-run-works)), the clone is an entry in the
   transcript of the stage's session. The entry is a line with how long
@@ -788,9 +791,9 @@ started a session.
 | Entry | Line |
 | --- | --- |
 | a "thought" entry | "Thought for DURATION" |
-| a "thought" entry that was cut short | "Thought for DURATION, interrupted", or "Thought, interrupted" with no time |
+| a "thought" entry that was cut short | "Thought for DURATION, interrupted" |
 | a "worked for" entry | "Worked for DURATION" |
-| a "worked for" entry whose session ended first | "Worked for DURATION, interrupted", or "Worked, interrupted" with no time |
+| a "worked for" entry whose session ended first | "Worked for DURATION, interrupted" |
 | a wait for the usage limit | "Waited DURATION for the usage limit" |
 | the clone | "Clone → DURATION" |
 | the maintenance command | "Maintenance: COMMAND → STATUS, DURATION" |
@@ -804,6 +807,9 @@ started a session.
 | a part of the agent's output that Linewright does not know, with `--verbose` | "Other: JSON" |
 
 - **The parts of a line.** DURATION is how long the entry took, such as "4s".
+  A line with no time ([Transcripts](#transcripts)) leaves out DURATION, and
+  the "for" or the comma before DURATION. Examples are "Thought", "Thought,
+  interrupted" and "Waited for the usage limit".
   STAGE is the stage's name, with a capital first letter, such as "Implement".
   LINE is the first line of the prompt or the follow-up. COMMAND is the
   maintenance command, as one line ([Transcripts](#transcripts)). STATUS is how
