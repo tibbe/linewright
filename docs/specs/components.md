@@ -346,6 +346,8 @@ under the heading of the transcript's session.
   holds how long the session has worked. Linewright may not know when the
   session ended, such as when a restart interrupted the session's run. Then the
   time goes up to the session's last entry.
+  The heading shows no time where Linewright does not know how long the
+  session has worked, such as when the session's record has no times.
 - **A session's settings** are one line under the session's heading, in
   `text-sm`, in `secondary-text`: "Worker WORKER, model MODEL, effort EFFORT",
   with the session's own worker, model and effort. The line opens on click to
@@ -417,9 +419,9 @@ Linewright writes the line of each of these entries:
 | Entry | Line |
 | --- | --- |
 | a "thought" entry | "Thought for DURATION" |
-| a "thought" entry that was cut short | "Thought for DURATION, interrupted", or "Thought, interrupted" with no time |
+| a "thought" entry that was cut short | "Thought for DURATION, interrupted" |
 | a "worked for" entry | "Worked for DURATION" |
-| a "worked for" entry whose session ended first | "Worked for DURATION, interrupted", or "Worked, interrupted" with no time |
+| a "worked for" entry whose session ended first | "Worked for DURATION, interrupted" |
 | a wait for the usage limit | "Waited DURATION for the usage limit" |
 | the clone | "Clone → done", or "Clone → failed" |
 | the maintenance command | "Maintenance: COMMAND → STATUS" |
@@ -429,6 +431,9 @@ Linewright writes the line of each of these entries:
 | a tool call | "TOOL(ARGUMENT) → ACCOUNT" |
 
 - **The parts of a line.** DURATION is how long the entry took, such as "4s".
+  A line with no time ([Transcripts](runs.md#transcripts)) leaves out
+  DURATION, and the "for" or the comma before DURATION. Examples are
+  "Thought", "Thought, interrupted" and "Waited for the usage limit".
   STAGE is the stage's name, with a capital first letter, such as "Implement".
   LINE is the first line of the prompt or the follow-up. COMMAND is the
   maintenance command, as one line ([Transcripts](runs.md#transcripts)).
