@@ -243,14 +243,14 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         let wait = stage["wait"].as_bool().unwrap_or(false);
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, stage, round, wait, wait_commit, outcome, started_at, ended_at)
+                (run, visit, stage, round, kind, wait_commit, outcome, started_at, ended_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(i64::try_from(visit + 1).unwrap())
         .bind(stage["stage"].as_str().unwrap_or_else(|| unusable("stage")))
         .bind(stage["round"].as_i64().unwrap_or(1))
-        .bind(wait)
+        .bind(if wait { "wait" } else { "agent" })
         .bind(wait.then(|| stage["wait_commit"].as_str().unwrap_or(WAIT_COMMIT)))
         .bind(stage["outcome"].as_str())
         .bind(stage["started_at"].as_str().unwrap_or(started_at))
@@ -417,7 +417,7 @@ pub async fn recorded_input(
             .await
             .unwrap_or_else(|e| read("properties", e)),
         event: labeled_event(),
-        session: None,
+        sessions: vec![],
     }
 }
 

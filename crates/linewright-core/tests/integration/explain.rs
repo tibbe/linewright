@@ -12,7 +12,9 @@ use linewright_core::domain::{
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::explain::{Explanation, explain, render};
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{AfterFailing, Outcome, Output, Recorded, RunId, StageVisit, State};
+use linewright_core::runs::{
+    AfterFailing, Outcome, Output, Recorded, RunId, StageVisit, StageVisits, State, VisitKind,
+};
 use linewright_core::status::View;
 use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{NOW, at, issue_seen as issue, linewright, view};
@@ -46,12 +48,13 @@ fn visit(stage: &str, started: &str, ended: bool) -> StageVisit {
     StageVisit {
         stage: stage.to_owned(),
         round: NonZeroU32::MIN,
-        wait: false,
+        kind: VisitKind::Agent {
+            outputs: vec![],
+            cost: None,
+        },
         outcome: ended.then(|| "done".to_owned()),
-        outputs: vec![],
         started_at: at(started),
         ended_at: ended.then(|| at(started) + chrono::TimeDelta::minutes(1)),
-        cost: None,
     }
 }
 
@@ -77,7 +80,7 @@ fn recorded(id: u64, item: u64, stage: &str, started: &str, outcome: Outcome) ->
         state,
     );
     run.item = Some(open_item(item));
-    run.stages = vec![visit(stage, started, !outcome.in_flight())];
+    run.stages = StageVisits::new(vec![visit(stage, started, !outcome.in_flight())]);
     run
 }
 
@@ -158,7 +161,13 @@ fn a_working_item_shows_its_card_its_run_in_flight_its_parent_and_the_run_that_f
         ..issue(42)
     });
     let mut filer = recorded(3, 40, "design", "2026-10-01T09:00:00Z", Outcome::Done);
-    filer.stages[0].outputs = vec![Output::Issue(42)];
+    filer.stages = StageVisits::new(vec![StageVisit {
+        kind: VisitKind::Agent {
+            outputs: vec![Output::Issue(42)],
+            cost: None,
+        },
+        ..filer.stages.top()[0].clone()
+    }]);
     let working = recorded(7, 42, "implement", "2026-10-01T11:48:30Z", Outcome::Working);
     let view = view_of(vec![read.clone(), ItemSeen::Issue(issue(40))], vec![]);
 
@@ -180,7 +189,10 @@ fn a_pull_request_with_a_working_and_a_waiting_run_shows_the_working_one_first()
     let read = ItemSeen::Pull(pull(43, &[42]));
     let mut waiting = recorded(7, 42, "review", "2026-10-01T11:00:00Z", Outcome::Waiting);
     waiting.pull = Some(Number(43));
-    waiting.stages[0].wait = true;
+    waiting.stages = StageVisits::new(vec![StageVisit {
+        kind: VisitKind::Wait,
+        ..waiting.stages.top()[0].clone()
+    }]);
     let working = recorded(8, 43, "rework", "2026-10-01T11:50:30Z", Outcome::Working);
 
     let explanation = explain(&view(), &[waiting, working], &read, at(NOW));

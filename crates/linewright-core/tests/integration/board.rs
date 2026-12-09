@@ -15,7 +15,8 @@ use linewright_core::domain::{
 };
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::runs::{
-    AfterFailing, AtStart, Output, Recorded, RunId, StageVisit, StartedItem, State,
+    AfterFailing, AtStart, Output, Recorded, RunId, StageVisit, StageVisits, StartedItem, State,
+    VisitKind,
 };
 use linewright_core::testing::runs::{labeled, open_item};
 use linewright_core::testing::{at, issue_seen as issue, linewright, work};
@@ -91,12 +92,13 @@ fn visit(stage: &str, started: &str, ended: Option<&str>, outputs: Vec<Output>) 
     StageVisit {
         stage: stage.into(),
         round: NonZeroU32::MIN,
-        wait: false,
+        kind: VisitKind::Agent {
+            outputs,
+            cost: None,
+        },
         outcome: ended.map(|_| "done".into()),
-        outputs,
         started_at: at(started),
         ended_at: ended.map(at),
-        cost: None,
     }
 }
 
@@ -381,12 +383,12 @@ fn an_issue_a_run_filed_is_linewrights_work() {
     let scene = Scene::of(
         vec![ItemSeen::Issue(issue(1)), ItemSeen::Issue(issue(7))],
         vec![Recorded {
-            stages: vec![visit(
+            stages: StageVisits::new(vec![visit(
                 "design",
                 "2026-10-01T10:00:00Z",
                 Some("2026-10-01T10:20:00Z"),
                 vec![Output::Issue(7)],
-            )],
+            )]),
             ..run(1, 1, done())
         }],
         vec![waits(7, Why::Blocked(vec![Number(1)]))],
@@ -469,7 +471,7 @@ fn working_at_implement() -> Scene {
     Scene::of(
         vec![issue_with(|_| {})],
         vec![Recorded {
-            stages: vec![
+            stages: StageVisits::new(vec![
                 visit(
                     "design",
                     "2026-10-01T10:00:00Z",
@@ -477,7 +479,7 @@ fn working_at_implement() -> Scene {
                     vec![],
                 ),
                 visit("implement", "2026-10-01T11:48:00Z", None, vec![]),
-            ],
+            ]),
             ..run(1, 1, State::Working { session: None })
         }],
         vec![],
@@ -1062,7 +1064,12 @@ fn a_pull_request_shows_on_the_card_of_the_issue_it_closes() {
                 ..run(1, 1, done())
             },
             Recorded {
-                stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
+                stages: StageVisits::new(vec![visit(
+                    "rework",
+                    "2026-10-01T11:50:00Z",
+                    None,
+                    vec![],
+                )]),
                 ..run(2, 42, State::Working { session: None })
             },
             Recorded {
@@ -1094,7 +1101,7 @@ fn a_pull_request_shows_on_the_card_of_the_issue_it_closes() {
 #[test_log::test]
 fn a_card_with_a_waiting_and_a_working_run_shows_the_stage_of_the_working_one() {
     let at_wait = StageVisit {
-        wait: true,
+        kind: VisitKind::Wait,
         ..visit("review", "2026-10-01T11:00:00Z", None, vec![])
     };
     let scene = Scene::of(
@@ -1105,11 +1112,16 @@ fn a_card_with_a_waiting_and_a_working_run_shows_the_stage_of_the_working_one() 
         vec![
             Recorded {
                 pull: Some(Number(42)),
-                stages: vec![at_wait],
+                stages: StageVisits::new(vec![at_wait]),
                 ..run(1, 1, State::Waiting)
             },
             Recorded {
-                stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
+                stages: StageVisits::new(vec![visit(
+                    "rework",
+                    "2026-10-01T11:50:00Z",
+                    None,
+                    vec![],
+                )]),
                 ..run(2, 42, State::Working { session: None })
             },
         ],
@@ -1162,7 +1174,7 @@ fn closed_in_50(undone_closes: UndoneCloses, runs: Vec<Recorded>) -> Scene {
 fn run_at_stage(id: u64, item: u64, started: &str, stage: &str, state: State) -> Recorded {
     Recorded {
         started_at: at(started),
-        stages: vec![visit(stage, started, None, vec![])],
+        stages: StageVisits::new(vec![visit(stage, started, None, vec![])]),
         ..run(id, item, state)
     }
 }
@@ -1411,12 +1423,12 @@ fn a_parent_with_sub_issues() -> Scene {
         ..issue(n)
     };
     let filed = Recorded {
-        stages: vec![visit(
+        stages: StageVisits::new(vec![visit(
             "design",
             "2026-10-01T10:00:00Z",
             Some("2026-10-01T10:10:00Z"),
             vec![Output::Issue(2), Output::Issue(3)],
-        )],
+        )]),
         ..run(1, 1, State::Working { session: None })
     };
     Scene::of(
@@ -1624,12 +1636,12 @@ fn an_issue_a_run_without_an_item_filed_matches_no_one() {
         })],
         vec![Recorded {
             item: None,
-            stages: vec![visit(
+            stages: StageVisits::new(vec![visit(
                 "sweep",
                 "2026-10-01T10:00:00Z",
                 Some("2026-10-01T10:10:00Z"),
                 vec![Output::Issue(7)],
-            )],
+            )]),
             ..run(1, 1, done())
         }],
         vec![waits(7, Why::Queued)],
@@ -1680,7 +1692,7 @@ fn an_issue_that_heads_a_lane_counts_a_working_run_on_a_pull_request_that_closes
     let mut runs = scene.runs;
     runs[0].state = done();
     runs.push(Recorded {
-        stages: vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])],
+        stages: StageVisits::new(vec![visit("rework", "2026-10-01T11:50:00Z", None, vec![])]),
         ..run(4, 42, State::Working { session: None })
     });
     let scene = Scene::of(items, runs, scene.waiting);

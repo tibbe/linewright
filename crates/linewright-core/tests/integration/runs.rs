@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
@@ -24,7 +23,9 @@ const NOW: &str = "2026-10-14T13:00:00Z";
 async fn through(runs: &Runs, run: RunId, stages: &[&str], start: &str) {
     let mut time = at(start);
     for (i, stage) in stages.iter().enumerate() {
-        let visit = runs.at(run, stage, NonZeroU32::MIN, time).await.unwrap();
+        let visit = linewright_core::testing::runs::come_to(runs, run, stage, time)
+            .await
+            .unwrap();
         time += chrono::TimeDelta::minutes(1);
         if i + 1 < stages.len() {
             runs.stage_ended(run, visit, "done", &[], None, time)
@@ -57,10 +58,10 @@ async fn morning(runs: &Runs) {
         .unwrap();
     let waiting = begun(runs, Some(13), "2026-10-14T10:00:00Z").await;
     through(runs, waiting, &["implement"], "2026-10-14T10:00:00Z").await;
-    runs.come_to_wait(
+    linewright_core::testing::runs::come_to_wait(
+        runs,
         waiting,
         "checks",
-        NonZeroU32::MIN,
         &CommitId::from("31859654f564891332c6299a483b8e11c0be1484"),
         at("2026-10-14T10:01:00Z"),
     )
@@ -358,10 +359,10 @@ async fn a_stage_that_a_run_made_issues_in_keeps_them() {
     let dir = tempfile::tempdir().unwrap();
     let runs = runs_in(dir.path()).await;
     let run = begun(&runs, Some(1), "2026-10-14T12:00:00Z").await;
-    let visit = runs
-        .at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:00:00Z"))
-        .await
-        .unwrap();
+    let visit =
+        linewright_core::testing::runs::come_to(&runs, run, "design", at("2026-10-14T12:00:00Z"))
+            .await
+            .unwrap();
     runs.stage_ended(
         run,
         visit,

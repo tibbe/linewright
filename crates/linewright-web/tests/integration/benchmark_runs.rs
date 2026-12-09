@@ -1545,7 +1545,7 @@ fn trial_run_record(started_at: &str, ended_at: &str, session: &str) -> serde_js
         "stages": [{
             "stage": "implement",
             "round": 1,
-            "wait": false,
+            "kind": "agent",
             "outcome": null,
             "outputs": [],
             "started_at": started_at,

@@ -131,10 +131,10 @@ impl StageScreen {
 impl StageScreen {
     /// Each stage of `recorded` as Stages shows it as of `now`.
     pub fn all_of(recorded: &Recorded, now: Timestamp) -> Vec<StageScreen> {
-        let last = recorded.stages.len().checked_sub(1);
-        recorded
-            .stages
-            .iter()
+        let leaves: Vec<&StageVisit> = recorded.stages.leaves().collect();
+        let last = leaves.len().checked_sub(1);
+        leaves
+            .into_iter()
             .enumerate()
             .map(|(i, visit)| StageScreen::of(recorded, visit, Some(i) == last, now))
             .collect()
@@ -146,7 +146,7 @@ impl StageScreen {
         let named = || StageOutcome::Named(visit.outcome.clone());
         let outcome = match run {
             _ if !last || visit.outcome.is_some() => named(),
-            Outcome::Working | Outcome::Waiting if visit.wait => {
+            Outcome::Working | Outcome::Waiting if visit.is_wait() => {
                 StageOutcome::Run(Outcome::Waiting)
             }
             Outcome::Working | Outcome::Waiting => StageOutcome::Run(Outcome::Working),
@@ -166,7 +166,7 @@ impl StageScreen {
             stage: visit.stage.clone(),
             round: visit.round,
             outcome,
-            outputs: visit.outputs.clone(),
+            outputs: visit.outputs(),
             started_at: visit.started_at,
             duration_seconds: (ended_at - visit.started_at).num_seconds(),
         }
@@ -378,7 +378,7 @@ impl RunScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runs::{AfterFailing, State};
+    use crate::runs::{AfterFailing, StageVisits, State, VisitKind};
 
     fn at(time: &str) -> Timestamp {
         time.parse().unwrap()
@@ -395,12 +395,17 @@ mod tests {
         StageVisit {
             stage: stage.into(),
             round: NonZeroU32::MIN,
-            wait,
+            kind: if wait {
+                VisitKind::Wait
+            } else {
+                VisitKind::Agent {
+                    outputs: vec![],
+                    cost: None,
+                }
+            },
             outcome: outcome.map(str::to_owned),
-            outputs: vec![],
             started_at: at(start),
             ended_at: end.map(at),
-            cost: None,
         }
     }
 
@@ -413,7 +418,7 @@ mod tests {
             at("2026-10-14T12:00:00Z"),
             state,
         );
-        run.stages = vec![
+        run.stages = StageVisits::new(vec![
             visit(
                 "design",
                 false,
@@ -421,7 +426,7 @@ mod tests {
                 Some("designed"),
             ),
             last,
-        ];
+        ]);
         run
     }
 

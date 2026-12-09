@@ -210,9 +210,41 @@ async fn stages_of(world: &World, n: u64) -> Vec<(String, u32, Option<String>)> 
         .unwrap()
         .unwrap()
         .stages
-        .iter()
+        .leaves()
         .map(|s| (s.stage.clone(), s.round.get(), s.outcome.clone()))
         .collect()
+}
+
+/// The visits of run `n`, groups' among them, as its tree's rows: each
+/// with its depth, its stage, its round and its outcome.
+async fn tree_of(world: &World, n: u64) -> Vec<(usize, String, u32, Option<String>)> {
+    recorded(world, n)
+        .await
+        .stages
+        .rows()
+        .map(|(depth, s)| (depth, s.stage.clone(), s.round.get(), s.outcome.clone()))
+        .collect()
+}
+
+fn row(
+    depth: usize,
+    name: &str,
+    round: u32,
+    outcome: Option<&str>,
+) -> (usize, String, u32, Option<String>) {
+    (depth, name.into(), round, outcome.map(Into::into))
+}
+
+/// The record of the loop `fix-checks` of [`PIPELINE`], done in two rounds
+/// once the checks failed once and then passed.
+fn two_rounds_passed() -> Vec<(usize, String, u32, Option<String>)> {
+    vec![
+        row(0, "implement", 1, Some("done")),
+        row(0, "fix-checks", 1, Some("passed")),
+        row(1, "checks", 1, Some("failed")),
+        row(1, "fix-ci", 1, Some("done")),
+        row(1, "checks", 2, Some("passed")),
+    ]
 }
 
 fn stage(name: &str, round: u32, outcome: Option<&str>) -> (String, u32, Option<String>) {
@@ -313,8 +345,9 @@ async fn a_run_waits_for_checks_without_a_clone_or_a_place_has_them_fixed_and_en
     let ended = recorded(&world, 1).await;
     assert_eq!(ended.outcome(), Outcome::Done);
     assert_eq!(
-        stages_of(&world, 1).await.last(),
-        Some(&stage("checks", 2, Some("passed")))
+        tree_of(&world, 1).await,
+        two_rounds_passed(),
+        "one visit of the loop, which ends with the outcome that ended it, holds both rounds"
     );
     assert!(
         !world
@@ -357,6 +390,105 @@ async fn a_loop_that_runs_out_of_rounds_fails_the_run_on_its_item() {
         last_comment(&world.issue(issue)),
         format!("The run failed: {reason}.")
     );
+    let open = the_run
+        .stages
+        .rows()
+        .find(|(_, visit)| visit.stage == "fix-checks")
+        .map(|(_, visit)| (visit.outcome.clone(), visit.ended_at))
+        .expect("the loop's visit");
+    assert_eq!(open, (None, None), "the failed run leaves the loop open");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_resumed_in_a_loop_goes_on_in_the_same_visit_of_it_counting_rounds_from_the_first() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    for _ in 0..2 {
+        world.clock.advance(TimeDelta::minutes(1));
+        fail_checks(&world, pull).await;
+        world.poll().await;
+    }
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Failed);
+
+    world.clock.advance(TimeDelta::minutes(1));
+    world.factory.resume(run(1)).await.unwrap();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
+        .await
+        .unwrap();
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
+    assert_eq!(
+        tree_of(&world, 1).await,
+        [
+            row(0, "implement", 1, Some("done")),
+            row(0, "fix-checks", 1, Some("passed")),
+            row(1, "checks", 1, Some("failed")),
+            row(1, "fix-ci", 1, Some("done")),
+            row(1, "checks", 2, Some("failed")),
+            row(1, "fix-ci", 2, Some("done")),
+            row(1, "checks", 2, Some("passed")),
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_restart_at_a_wait_in_a_loop_goes_on_in_the_same_round_of_the_same_visit_of_it() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.clock.advance(TimeDelta::minutes(1));
+    fail_checks(&world, pull).await;
+    world.poll().await;
+
+    world.stop_and_restart().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
+        .await
+        .unwrap();
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
+    assert_eq!(tree_of(&world, 1).await, two_rounds_passed());
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_records_its_input_as_it_enters_a_loop_with_the_sessions_of_the_loops_workers() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+
+    world.poll().await;
+
+    let runs = runs_of(&world).await;
+    let the_run = runs.get(run(1)).await.unwrap().unwrap();
+    let (visit, _) = the_run
+        .stages
+        .first("fix-checks")
+        .expect("the run entered the loop");
+    let input = runs
+        .read_stage_input(run(1), visit)
+        .await
+        .unwrap()
+        .expect("input recorded as the run entered the loop");
+    let workers: Vec<&str> = input
+        .sessions
+        .iter()
+        .map(|session| session.worker.as_str())
+        .collect();
+    assert_eq!(workers, ["builder"]);
+    assert!(input.sessions[0].bytes > 0, "{:?}", input.sessions);
 }
 
 #[test_log::test(tokio::test)]
@@ -494,7 +626,7 @@ async fn a_review_on_a_waiting_runs_pull_request_starts_the_feedbacks_run_at_onc
     assert_eq!(
         second
             .stages
-            .iter()
+            .leaves()
             .map(|s| (s.stage.as_str(), s.outcome.as_deref()))
             .collect::<Vec<_>>(),
         [("rework", Some("done"))]

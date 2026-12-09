@@ -16,14 +16,16 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteExecutor, SqlitePool};
 
 use super::{
-    AfterFailing, AtStart, Begin, Beside, CameToWait, End, Files, FilesId, InFlight, Journalled,
-    Next, NotFailed, NotResuming, NumberedSession, Outcome, Output, OutputKey, Position, Query,
-    Ran, Recorded, RunId, SessionEntry, SessionNumber, StageSession, StageVisit, Standing,
-    StartedBy, StartedItem, State, Visit, WaitingEvent, WaitingEventId, WorkerSession, WriteKey,
+    AfterFailing, Arrived, AtStart, Begin, Beside, CameToWait, End, Files, FilesId, InFlight,
+    Journalled, Next, NotFailed, NotResuming, NumberedSession, Outcome, Output, OutputKey, Query,
+    Ran, Recorded, RunId, SessionEntry, SessionNumber, StageSession, StageVisit, StageVisits,
+    Standing, StartedBy, StartedItem, State, Visit, VisitKind, WaitingEvent, WaitingEventId,
+    WorkerSession, WriteKey,
 };
 use crate::cost::{Figures, SessionCost};
 use crate::database::{parse_time, time_text};
 use crate::domain::{Number, Timestamp};
+use crate::engine::{self, Moved};
 use crate::git::CommitId;
 use crate::input::Input;
 
@@ -162,25 +164,28 @@ async fn in_flight_or_fail(conn: impl SqliteExecutor<'_>, run: RunId) -> Result<
     }
 }
 
-pub(super) async fn at(
+pub(super) async fn arrive(
     pool: &SqlitePool,
     run: RunId,
-    position: &Position,
+    moved: &Moved,
+    to: &engine::Position,
     at: Timestamp,
-) -> Result<Visit> {
+) -> Result<Arrived> {
     let recording = || format!("recording the stage of the run {run}");
     let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
-    let visit = come_to(&mut tx, run, position, at)
+    let arrived = come_to(&mut tx, run, moved, to, &Standing::Working, at)
         .await
         .with_context(recording)?;
     tx.commit().await.with_context(recording)?;
-    Ok(visit)
+    Ok(arrived)
 }
 
 pub(super) async fn come_to_wait(
     pool: &SqlitePool,
     run: RunId,
-    position: &Position,
+    moved: &Moved,
+    to: &engine::Position,
+    commit: &CommitId,
     at: Timestamp,
 ) -> Result<CameToWait> {
     let recording = || format!("recording that the run {run} comes to a wait");
@@ -188,49 +193,201 @@ pub(super) async fn come_to_wait(
     let cancelled = cancel_waiting_beside(&mut tx, run, at)
         .await
         .with_context(recording)?;
-    let visit = come_to(&mut tx, run, position, at)
-        .await
-        .with_context(recording)?;
+    let arrived = come_to(
+        &mut tx,
+        run,
+        moved,
+        to,
+        &Standing::Waiting(commit.clone()),
+        at,
+    )
+    .await
+    .with_context(recording)?;
     tx.commit().await.with_context(recording)?;
-    Ok(CameToWait { visit, cancelled })
+    Ok(CameToWait { arrived, cancelled })
 }
 
-/// Records, in `tx`, that run `run`, in flight, came to `position` at `at`,
-/// and gives the visit.
+/// The kind of a visit, as the column `kind` of `run_stages` keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Agent,
+    Wait,
+    Group,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Agent => "agent",
+            Kind::Wait => "wait",
+            Kind::Group => "group",
+        }
+    }
+
+    fn parse(name: &str) -> Result<Kind> {
+        [Kind::Agent, Kind::Wait, Kind::Group]
+            .into_iter()
+            .find(|kind| kind.name() == name)
+            .with_context(|| format!("{name:?} is no kind of stage"))
+    }
+}
+
+/// Records, in `tx`, that run `run`, in flight, came by `moved` to `to` at
+/// `at`, standing there as `standing`. It gives the visits of the stage and
+/// of the groups it entered.
 async fn come_to(
     tx: &mut sqlx::SqliteConnection,
     run: RunId,
-    position: &Position,
+    moved: &Moved,
+    to: &engine::Position,
+    standing: &Standing,
     at: Timestamp,
-) -> Result<Visit> {
+) -> Result<Arrived> {
     in_flight_or_fail(&mut *tx, run).await?;
-    let (outcome, wait, wait_commit) = match &position.standing {
-        Standing::Working => (Outcome::Working, false, None),
-        Standing::Waiting(commit) => (Outcome::Waiting, true, Some(commit.as_str())),
-    };
-    let visit: i64 = sqlx::query_scalar(
-        "INSERT INTO run_stages (run, visit, stage, round, wait, wait_commit, started_at)
-            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5, ?6
-            FROM run_stages WHERE run = ?1
-            RETURNING visit",
+    let mut open: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT visit, stage FROM run_stages
+            WHERE run = ? AND kind = 'group' AND ended_at IS NULL ORDER BY visit",
     )
     .bind(run.row()?)
-    .bind(&position.stage)
-    .bind(i64::from(position.round.get()))
-    .bind(wait)
-    .bind(wait_commit)
-    .bind(time_text(at))
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    let left = open.len().checked_sub(moved.ends).with_context(|| {
+        format!(
+            "the run ends {} groups and is in {}",
+            moved.ends,
+            open.len()
+        )
+    })?;
+    let ended: Vec<i64> = open
+        .split_off(left)
+        .into_iter()
+        .map(|(visit, _)| visit)
+        .collect();
+    if !ended.is_empty() {
+        end_groups(&mut *tx, run, &ended, at).await?;
+    }
+    let frames = to.frames.as_slice();
+    let names = open
+        .iter()
+        .map(|(_, stage)| stage.as_str())
+        .chain(moved.enters.iter().map(|frame| frame.group.as_str()));
+    anyhow::ensure!(
+        names.eq(frames.iter().map(|frame| frame.group.as_str())),
+        "the groups open around `{}` are not {:?}",
+        to.stage,
+        frames
+    );
+    let round_at = |depth: usize| {
+        depth
+            .checked_sub(1)
+            .and_then(|outer| frames.get(outer))
+            .map_or(NonZeroU32::MIN, |frame| frame.round)
+    };
+    let mut entered = Vec::with_capacity(moved.enters.len());
+    for frame in &moved.enters {
+        let row = VisitRow {
+            parent: open.last().map(|(visit, _)| *visit),
+            stage: frame.group.as_str(),
+            round: round_at(open.len()),
+            kind: Kind::Group,
+            wait_commit: None,
+        };
+        let visit = insert_visit(&mut *tx, run, &row, at).await?;
+        open.push((visit, frame.group.to_string()));
+        entered.push(visit_of(visit)?);
+    }
+    let (outcome, kind, wait_commit) = match standing {
+        Standing::Working => (Outcome::Working, Kind::Agent, None),
+        Standing::Waiting(commit) => (Outcome::Waiting, Kind::Wait, Some(commit.as_str())),
+    };
+    let row = VisitRow {
+        parent: open.last().map(|(visit, _)| *visit),
+        stage: to.stage.as_str(),
+        round: round_at(open.len()),
+        kind,
+        wait_commit,
+    };
+    let visit = insert_visit(&mut *tx, run, &row, at).await?;
     sqlx::query("UPDATE runs SET outcome = ? WHERE id = ?")
         .bind(outcome.name())
         .bind(run.row()?)
         .execute(&mut *tx)
         .await?;
+    Ok(Arrived {
+        visit: visit_of(visit)?,
+        entered,
+    })
+}
+
+/// A visit as a row of `run_stages` begins it.
+struct VisitRow<'a> {
+    /// The visit of the group around it.
+    parent: Option<i64>,
+    stage: &'a str,
+    round: NonZeroU32,
+    kind: Kind,
+    wait_commit: Option<&'a str>,
+}
+
+/// Inserts, through `conn`, `row` as run `run`'s next visit, begun at `at`,
+/// and gives its number.
+async fn insert_visit(
+    conn: &mut sqlx::SqliteConnection,
+    run: RunId,
+    row: &VisitRow<'_>,
+    at: Timestamp,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO run_stages (run, visit, parent, stage, round, kind, wait_commit, started_at)
+            SELECT ?1, COALESCE(MAX(visit), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7
+            FROM run_stages WHERE run = ?1
+            RETURNING visit",
+    )
+    .bind(run.row()?)
+    .bind(row.parent)
+    .bind(row.stage)
+    .bind(i64::from(row.round.get()))
+    .bind(row.kind.name())
+    .bind(row.wait_commit)
+    .bind(time_text(at))
+    .fetch_one(conn)
+    .await?)
+}
+
+fn visit_of(visit: i64) -> Result<Visit> {
     u32::try_from(visit)
         .ok()
         .and_then(Visit::new)
         .with_context(|| format!("{visit} is no stage's visit"))
+}
+
+/// Ends, through `conn`, the visits `groups` of run `run` at `at`, with the
+/// outcome of its last visit to an agent stage or a wait, the stage that
+/// ended them.
+async fn end_groups(
+    conn: &mut sqlx::SqliteConnection,
+    run: RunId,
+    groups: &[i64],
+    at: Timestamp,
+) -> Result<()> {
+    let outcome: Option<String> = sqlx::query_scalar(
+        "SELECT outcome FROM run_stages WHERE run = ? AND kind <> 'group'
+            ORDER BY visit DESC LIMIT 1",
+    )
+    .bind(run.row()?)
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
+    for group in groups {
+        sqlx::query("UPDATE run_stages SET outcome = ?, ended_at = ? WHERE run = ? AND visit = ?")
+            .bind(&outcome)
+            .bind(time_text(at))
+            .bind(run.row()?)
+            .bind(group)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Records, in `tx`, each run other than `run` that waits on `run`'s pull
@@ -253,11 +410,14 @@ async fn cancel_waiting_beside(
     .fetch_all(&mut *tx)
     .await?;
     for id in &cancelled {
-        sqlx::query("UPDATE run_stages SET ended_at = ? WHERE run = ? AND ended_at IS NULL")
-            .bind(time_text(at))
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE run_stages SET ended_at = ?
+                WHERE run = ? AND ended_at IS NULL AND kind <> 'group'",
+        )
+        .bind(time_text(at))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     }
     cancelled.into_iter().map(RunId::of_row).collect()
 }
@@ -706,12 +866,27 @@ pub(super) async fn end(
         .execute(&mut *tx)
         .await
         .with_context(recording)?;
-    sqlx::query("UPDATE run_stages SET ended_at = ? WHERE run = ? AND ended_at IS NULL")
-        .bind(time_text(at))
+    if outcome == Outcome::Done {
+        let open: Vec<i64> = sqlx::query_scalar(
+            "SELECT visit FROM run_stages WHERE run = ? AND kind = 'group' AND ended_at IS NULL",
+        )
         .bind(run.row()?)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
         .with_context(recording)?;
+        end_groups(&mut tx, run, &open, at)
+            .await
+            .with_context(recording)?;
+    }
+    sqlx::query(
+        "UPDATE run_stages SET ended_at = ?
+            WHERE run = ? AND ended_at IS NULL AND kind <> 'group'",
+    )
+    .bind(time_text(at))
+    .bind(run.row()?)
+    .execute(&mut *tx)
+    .await
+    .with_context(recording)?;
     tx.commit().await.with_context(recording)
 }
 
@@ -795,8 +970,8 @@ pub(super) async fn resume(
         return Ok(Err(NotResuming));
     };
     let at_a_wait: bool = sqlx::query_scalar(
-        "SELECT COALESCE((SELECT wait FROM run_stages
-            WHERE run = ? ORDER BY visit DESC LIMIT 1), 0)",
+        "SELECT COALESCE((SELECT kind = 'wait' FROM run_stages
+            WHERE run = ? AND kind <> 'group' ORDER BY visit DESC LIMIT 1), 0)",
     )
     .bind(run.row()?)
     .fetch_one(&mut *tx)
@@ -897,7 +1072,8 @@ async fn going_on(
             .await
             .with_context(reading)?;
     let (result, wait_commit): (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT result, wait_commit FROM run_stages WHERE run = ? ORDER BY visit DESC LIMIT 1",
+        "SELECT result, wait_commit FROM run_stages WHERE run = ? AND kind <> 'group'
+            ORDER BY visit DESC LIMIT 1",
     )
     .bind(run.id.row()?)
     .fetch_optional(&mut **tx)
@@ -1021,7 +1197,7 @@ pub(super) async fn schedules(pool: &SqlitePool) -> Result<BTreeMap<String, Time
 }
 
 pub(super) async fn stages(pool: &SqlitePool) -> Result<Vec<String>> {
-    sqlx::query_scalar("SELECT DISTINCT stage FROM run_stages ORDER BY stage")
+    sqlx::query_scalar("SELECT DISTINCT stage FROM run_stages WHERE kind <> 'group' ORDER BY stage")
         .fetch_all(pool)
         .await
         .context("reading the stages that runs went through")
@@ -1044,7 +1220,8 @@ fn narrow(query: &mut QueryBuilder<Sqlite>, wanted: &Query) -> Result<()> {
     }
     if let Some(stage) = &wanted.stage {
         query.push(
-            " AND EXISTS (SELECT 1 FROM run_stages WHERE run_stages.run = runs.id AND stage = ",
+            " AND EXISTS (SELECT 1 FROM run_stages
+                WHERE run_stages.run = runs.id AND kind <> 'group' AND stage = ",
         );
         query.push_bind(stage.clone());
         query.push(")");
@@ -1192,42 +1369,54 @@ async fn recorded(
             .push(made);
     }
     let stage_rows = sqlx::query(
-        "SELECT visit, stage, round, wait, outcome, started_at, ended_at, cost, session
+        "SELECT visit, parent, stage, round, kind, outcome, started_at, ended_at, cost, session
             FROM run_stages WHERE run = ? ORDER BY visit",
     )
     .bind(id.row()?)
     .fetch_all(&mut *conn)
     .await?;
-    let latest = stage_rows.last();
-    let working: Option<i64> = match latest {
+    let working: Option<i64> = match stage_rows.last() {
         Some(visit) if visit.try_get::<Option<&str>, _>("ended_at")?.is_none() => {
             visit.try_get("session")?
         }
         _ => None,
     };
-    let stages = stage_rows
-        .iter()
-        .map(|stage| {
-            Ok(StageVisit {
+    let mut children: BTreeMap<Option<i64>, Vec<(i64, StageVisit)>> = BTreeMap::new();
+    for stage in &stage_rows {
+        let visit: i64 = stage.try_get("visit")?;
+        let kind = match Kind::parse(stage.try_get("kind")?)? {
+            Kind::Agent => VisitKind::Agent {
+                outputs: outputs.remove(&visit).unwrap_or_default(),
+                cost: stage
+                    .try_get::<Option<&str>, _>("cost")?
+                    .map(serde_json::from_str)
+                    .transpose()?,
+            },
+            Kind::Wait => VisitKind::Wait,
+            Kind::Group => VisitKind::Group {
+                stages: StageVisits::default(),
+            },
+        };
+        children.entry(stage.try_get("parent")?).or_default().push((
+            visit,
+            StageVisit {
                 stage: stage.try_get("stage")?,
                 round: round(stage)?,
-                wait: stage.try_get("wait")?,
+                kind,
                 outcome: stage.try_get("outcome")?,
-                outputs: outputs
-                    .remove(&stage.try_get::<i64, _>("visit")?)
-                    .unwrap_or_default(),
                 started_at: parse_time(stage.try_get("started_at")?)?,
                 ended_at: stage
                     .try_get::<Option<&str>, _>("ended_at")?
                     .map(parse_time)
                     .transpose()?,
-                cost: stage
-                    .try_get::<Option<&str>, _>("cost")?
-                    .map(serde_json::from_str)
-                    .transpose()?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+            },
+        ));
+    }
+    let stages = StageVisits(nested(&mut children, None));
+    anyhow::ensure!(
+        children.is_empty(),
+        "the run {id} has visits in no group that it visited"
+    );
     let session_rows =
         sqlx::query("SELECT seq, dir, ran, cost, worker FROM sessions WHERE run = ? ORDER BY seq")
             .bind(id.row()?)
@@ -1269,6 +1458,25 @@ async fn recorded(
         stages,
         sessions,
     })
+}
+
+/// The visits of `children` whose group is the visit `parent`, each group's
+/// with its own, taken out of `children`.
+fn nested(
+    children: &mut BTreeMap<Option<i64>, Vec<(i64, StageVisit)>>,
+    parent: Option<i64>,
+) -> Vec<StageVisit> {
+    children
+        .remove(&parent)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(visit, mut stage)| {
+            if let VisitKind::Group { stages } = &mut stage.kind {
+                *stages = StageVisits(nested(children, Some(visit)));
+            }
+            stage
+        })
+        .collect()
 }
 
 fn session_entry(row: &SqliteRow, work_dir: &Path) -> Result<SessionEntry> {

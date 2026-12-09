@@ -23,12 +23,13 @@ use tracing::warn;
 use crate::cost::{Figures, RunCost, SessionCost, SessionSpend};
 use crate::database::Database;
 use crate::domain::{Number, Openness, Repo, Timestamp};
-use crate::engine::{LastTimes, ScheduleKey};
+use crate::engine::{self, LastTimes, Moved, ScheduleKey};
 use crate::git::CommitId;
 use crate::harness::Reported;
 use crate::input::Input;
 use crate::layer::Layer;
 use crate::phrase::{Phrase, Status};
+use crate::pipeline::StageName;
 use crate::session_env::OperatorEnv;
 use crate::status::Paint;
 use crate::transcript::Live;
@@ -479,13 +480,14 @@ pub struct Begin {
     pub at: Timestamp,
 }
 
-/// Where a run in flight is: the stage, its round, and whether it waits
-/// there or works.
+/// Where a run in flight is: the stage, the groups around it, and whether
+/// it waits there or works.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     pub stage: String,
-    /// From 1; 1 outside a loop.
-    pub round: NonZeroU32,
+    /// The groups around the stage, outermost first, each with the round
+    /// that the run is in there.
+    pub frames: engine::Frames,
     pub standing: Standing,
 }
 
@@ -498,11 +500,20 @@ pub enum Standing {
     Waiting(CommitId),
 }
 
-/// A run that came to a wait: the visit of the wait, and the runs that
-/// waited on its pull request, which its coming cancelled.
+/// A run that came to a stage: the visit of the stage, and those of the
+/// groups that it entered on the way, outermost first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrived {
+    pub visit: Visit,
+    pub entered: Vec<Visit>,
+}
+
+/// A run that came to a wait: the visits of the wait and of the groups that
+/// it entered on the way, and the runs that waited on its pull request,
+/// which its coming cancelled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CameToWait {
-    pub visit: Visit,
+    pub arrived: Arrived,
     pub cancelled: Vec<RunId>,
 }
 
@@ -549,24 +560,164 @@ impl Output {
     }
 }
 
-/// A stage that a run came to, as the record keeps it.
+/// A stage that a run came to, as the record keeps it: an agent stage, a
+/// wait, or a group with the visits of its own stages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StageVisit {
     pub stage: String,
+    /// The round of the loop around it, from 1; 1 outside a loop.
     pub round: NonZeroU32,
-    /// Whether the stage is a wait.
-    pub wait: bool,
+    #[serde(flatten)]
+    pub kind: VisitKind,
     /// The stage's outcome, by its name in the pipeline; `None` until it
-    /// ends, and for the stage that the run's end ended, failed or
-    /// cancelled, which ends with no outcome of its own.
+    /// ends, for the stage that the run's end ended, failed or cancelled,
+    /// which ends with no outcome of its own, and for a group that a failed
+    /// or cancelled run left open.
     pub outcome: Option<String>,
-    /// What the outputs of its result made, in order.
-    pub outputs: Vec<Output>,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
-    /// What its turns cost; `None` where the harness gave no figures.
-    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
-    pub cost: Option<Figures>,
+}
+
+/// What kind of stage a visit is to, with what the visit holds of its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VisitKind {
+    Agent {
+        /// What the outputs of its result made, in order.
+        outputs: Vec<Output>,
+        /// What its turns cost; `None` where the harness gave no figures.
+        #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+        cost: Option<Figures>,
+    },
+    Wait,
+    Group {
+        /// The visits to its own stages, in order.
+        stages: StageVisits,
+    },
+}
+
+impl StageVisit {
+    /// Whether it is a visit to a group.
+    pub fn is_group(&self) -> bool {
+        matches!(self.kind, VisitKind::Group { .. })
+    }
+
+    /// Whether it is a visit to a wait.
+    pub fn is_wait(&self) -> bool {
+        matches!(self.kind, VisitKind::Wait)
+    }
+
+    /// What its turns cost, or for a group, the turns of every agent stage
+    /// under it; `None` where that is not known, and for a wait, which has
+    /// none.
+    pub fn cost(&self) -> Option<Figures> {
+        match &self.kind {
+            VisitKind::Agent { cost, .. } => cost.clone(),
+            VisitKind::Wait => None,
+            VisitKind::Group { stages } => stages
+                .0
+                .iter()
+                .filter(|visit| !visit.is_wait())
+                .try_fold(Figures::default(), |all, visit| {
+                    Some(all.plus(&visit.cost()?))
+                }),
+        }
+    }
+
+    /// What the outputs of its result made, in order, or for a group, those
+    /// of every agent stage under it.
+    pub fn outputs(&self) -> Vec<Output> {
+        match &self.kind {
+            VisitKind::Agent { outputs, .. } => outputs.clone(),
+            VisitKind::Wait => vec![],
+            VisitKind::Group { stages } => stages.0.iter().flat_map(StageVisit::outputs).collect(),
+        }
+    }
+}
+
+/// The stages that a run came to, as a tree: the visits at the top, each
+/// visit to a group holding those to its own stages. A visit's [`Visit`] is
+/// its place in the tree's rows, from 1.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct StageVisits(#[schemars(with = "Vec<serde_json::Value>")] Vec<StageVisit>);
+
+impl StageVisits {
+    /// The visits `visits`, at the top.
+    pub fn new(visits: Vec<StageVisit>) -> StageVisits {
+        StageVisits(visits)
+    }
+
+    /// The visits at the top, in order.
+    pub fn top(&self) -> &[StageVisit] {
+        &self.0
+    }
+
+    /// Every visit, each with its depth, 0 at the top: each visit to a group
+    /// before those to its own stages.
+    pub fn rows(&self) -> impl Iterator<Item = (usize, &StageVisit)> {
+        let mut rows = vec![];
+        push_rows(&self.0, 0, &mut rows);
+        rows.into_iter()
+    }
+
+    /// The visits to agent stages and waits, in order, without the groups'.
+    pub fn leaves(&self) -> impl Iterator<Item = &StageVisit> {
+        self.rows()
+            .map(|(_, visit)| visit)
+            .filter(|visit| !visit.is_group())
+    }
+
+    /// The last visit at the top, and in each visit to a group on the way,
+    /// its last: where the run is, or where it ended, outermost first.
+    pub fn current(&self) -> Vec<&StageVisit> {
+        let mut chain = vec![];
+        let mut visits = &self.0;
+        while let Some(last) = visits.last() {
+            chain.push(last);
+            match &last.kind {
+                VisitKind::Group { stages } => visits = &stages.0,
+                VisitKind::Agent { .. } | VisitKind::Wait => break,
+            }
+        }
+        chain
+    }
+
+    /// The last visit to an agent stage or a wait, with its [`Visit`].
+    pub fn last_leaf(&self) -> Option<(Visit, &StageVisit)> {
+        self.numbered()
+            .filter(|(_, visit)| !visit.is_group())
+            .last()
+    }
+
+    /// Whether the run went through `stage`, at any depth.
+    pub fn went_through(&self, stage: &str) -> bool {
+        self.rows().any(|(_, visit)| visit.stage == stage)
+    }
+
+    /// The first visit to `stage`, at any depth, with its [`Visit`].
+    pub fn first(&self, stage: &str) -> Option<(Visit, &StageVisit)> {
+        self.numbered().find(|(_, visit)| visit.stage == stage)
+    }
+
+    /// Every visit, in the order of [`StageVisits::rows`], with its
+    /// [`Visit`].
+    pub fn numbered(&self) -> impl Iterator<Item = (Visit, &StageVisit)> {
+        self.rows()
+            .zip(1..)
+            .filter_map(|((_, visit), n)| Some((Visit::new(n)?, visit)))
+    }
+}
+
+/// Pushes onto `rows` each of `visits` at `depth`, each visit to a group
+/// followed by those to its own stages.
+fn push_rows<'a>(visits: &'a [StageVisit], depth: usize, rows: &mut Vec<(usize, &'a StageVisit)>) {
+    for visit in visits {
+        rows.push((depth, visit));
+        if let VisitKind::Group { stages } = &visit.kind {
+            push_rows(&stages.0, depth + 1, rows);
+        }
+    }
 }
 
 /// A write of a run: the write at `write`, from 0, of the output at
@@ -722,14 +873,14 @@ impl InFlight {
     /// `run`, with what the record keeps `beside` it, as it goes on from
     /// where it is.
     fn of(run: Recorded, beside: Beside) -> Result<InFlight> {
-        let visits = u32::try_from(run.stages.len()).context("a run came to too many stages")?;
-        let at = match (run.stages.last(), Visit::new(visits)) {
-            (Some(last), Some(visit)) => Some((
+        let chain = run.stages.current();
+        let at = match (chain.split_last(), run.stages.last_leaf()) {
+            (Some((last, _)), Some((visit, _))) => Some((
                 visit,
                 Position {
                     stage: last.stage.clone(),
-                    round: last.round,
-                    standing: if last.wait {
+                    frames: frames_of(&chain)?,
+                    standing: if last.is_wait() {
                         Standing::Waiting(beside.wait_commit.with_context(|| {
                             format!("the wait of the run {} has no commit", run.id)
                         })?)
@@ -741,7 +892,10 @@ impl InFlight {
             )),
             _ => None,
         };
+        let last = chain.last().filter(|last| !last.is_group());
         Ok(InFlight {
+            stage_outcome: last.and_then(|last| last.outcome.clone()),
+            stage_cost: last.and_then(|last| last.cost()),
             id: run.id,
             item: run.item,
             started_by: run.started_by,
@@ -749,14 +903,32 @@ impl InFlight {
             branch: run.branch,
             files: beside.files,
             operator_env: beside.operator_env,
-            stage_outcome: run.stages.last().and_then(|last| last.outcome.clone()),
-            stage_cost: run.stages.last().and_then(|last| last.cost.clone()),
             at,
             result: beside.result,
             clone: beside.clone,
             taken: beside.taken,
         })
     }
+}
+
+/// The frames of the groups of `chain`, a chain of visits from the top
+/// that [`StageVisits::current`] gives: each group's with the round of the
+/// visit inside it, which is the round that the run is in there.
+fn frames_of(chain: &[&StageVisit]) -> Result<engine::Frames> {
+    chain
+        .windows(2)
+        .map(|pair| {
+            let [group, inner] = pair else {
+                unreachable!("a window of two");
+            };
+            Ok(engine::Frame {
+                group: StageName::new(&group.stage)
+                    .with_context(|| format!("`{}` is not a group's name", group.stage))?,
+                round: inner.round,
+            })
+        })
+        .collect::<Result<_>>()
+        .map(engine::Frames::new)
 }
 
 /// Where the record keeps an event that waits.
@@ -1027,22 +1199,25 @@ impl Runs {
         rows::begin(self.db.pool(), begin).await
     }
 
-    /// Records that run `run` came to the agent stage `stage`, in `round`,
-    /// at `at`, working there. A run comes to a wait by
+    /// Records that run `run` came to the agent stage at `to`, at `at`,
+    /// working there, having moved there by `moved`: it ends the groups
+    /// that `moved` ends, with the outcome of the stage that ended them, and
+    /// enters those it enters, all at once. A run comes to a wait by
     /// [`Runs::come_to_wait`].
-    pub async fn at(
+    ///
+    /// # Errors
+    ///
+    /// Where `run` is not in flight, the groups open in its record are not
+    /// those around `to` once `moved` is applied, or the record cannot be
+    /// written.
+    pub async fn arrive(
         &self,
         run: RunId,
-        stage: &str,
-        round: NonZeroU32,
+        moved: &Moved,
+        to: &engine::Position,
         at: Timestamp,
-    ) -> Result<Visit> {
-        let position = Position {
-            stage: stage.to_owned(),
-            round,
-            standing: Standing::Working,
-        };
-        rows::at(self.db.pool(), run, &position, at).await
+    ) -> Result<Arrived> {
+        rows::arrive(self.db.pool(), run, moved, to, at).await
     }
 
     /// Records that the stage of `visit` ended at `at` with `outcome`, the
@@ -1066,27 +1241,24 @@ impl Runs {
         rows::stage_cost(self.db.pool(), run, visit, cost).await
     }
 
-    /// Records that run `run` came to the wait `stage`, in `round`, about
-    /// `commit`, at `at`, and, in the same transaction, that every other run waiting on
-    /// its pull request was cancelled at `at`.
+    /// Records that run `run` came to the wait at `to`, about `commit`, at
+    /// `at`, having moved there by `moved` as [`Runs::arrive`] says, and, in
+    /// the same transaction, that every other run waiting on its pull
+    /// request was cancelled at `at`.
     ///
     /// # Errors
     ///
-    /// Where `run` is not in flight, or the record cannot be written.
+    /// Where `run` is not in flight, its open groups do not fit `moved` and
+    /// `to`, or the record cannot be written.
     pub async fn come_to_wait(
         &self,
         run: RunId,
-        stage: &str,
-        round: NonZeroU32,
+        moved: &Moved,
+        to: &engine::Position,
         commit: &CommitId,
         at: Timestamp,
     ) -> Result<CameToWait> {
-        let position = Position {
-            stage: stage.to_owned(),
-            round,
-            standing: Standing::Waiting(commit.clone()),
-        };
-        rows::come_to_wait(self.db.pool(), run, &position, at).await
+        rows::come_to_wait(self.db.pool(), run, moved, to, commit, at).await
     }
 
     /// Records that run `run` holds the pull request `pull`.
@@ -1227,7 +1399,9 @@ impl Runs {
         rows::session(self.db.pool(), self.work_dir(), run, worker).await
     }
 
-    /// Records that run `run` ended done at `at`.
+    /// Records that run `run` ended done at `at`, ending each group whose
+    /// visit is still open with the outcome of its last stage. A run that
+    /// fails or is cancelled leaves its groups open.
     pub async fn done(&self, run: RunId, at: Timestamp) -> Result<()> {
         rows::end(self.db.pool(), run, Outcome::Done, None, at).await
     }
@@ -1432,8 +1606,8 @@ pub struct Recorded {
     pub pull: Option<Number>,
     pub branch: Option<String>,
     pub state: State,
-    /// The stages it came to, in order.
-    pub stages: Vec<StageVisit>,
+    /// The stages it came to, as a tree of the visits of its groups.
+    pub stages: StageVisits,
     /// In the order it started them.
     pub sessions: Vec<SessionEntry>,
 }
@@ -1450,7 +1624,7 @@ impl Recorded {
             pull: None,
             branch: None,
             state,
-            stages: vec![],
+            stages: StageVisits::default(),
             sessions: vec![],
         }
     }
@@ -1485,9 +1659,12 @@ impl Recorded {
         self.item_number() == Some(item) || self.pull == Some(item)
     }
 
-    /// The stage it is at, or for a run that ended, the last it was at.
+    /// The agent stage or wait it is at, or for a run that ended, the last
+    /// it was at.
     pub fn stage(&self) -> Option<&str> {
-        self.stages.last().map(|visit| visit.stage.as_str())
+        self.stages
+            .last_leaf()
+            .map(|(_, visit)| visit.stage.as_str())
     }
 
     /// What it holds, or held: its item and its pull request.
@@ -1510,7 +1687,7 @@ impl Recorded {
 
     /// Whether it went through `stage`.
     pub fn went_through(&self, stage: &str) -> bool {
-        self.stages.iter().any(|visit| visit.stage == stage)
+        self.stages.went_through(stage)
     }
 
     /// The time from its start to its end, or for a run in flight, as of
@@ -1540,7 +1717,7 @@ impl Recorded {
             stage,
             started_at: self.started_at,
             duration_seconds,
-            stages: self.stages.into_iter().map(StageListed::from).collect(),
+            stages: self.stages.leaves().map(StageListed::of).collect(),
             sessions: sessions.then(|| {
                 self.sessions
                     .into_iter()
@@ -1617,14 +1794,15 @@ pub struct StageListed {
     pub ended_at: Option<Timestamp>,
 }
 
-impl From<StageVisit> for StageListed {
-    fn from(visit: StageVisit) -> StageListed {
+impl StageListed {
+    /// `visit`, of an agent stage or a wait, as a list of runs gives it.
+    fn of(visit: &StageVisit) -> StageListed {
         StageListed {
-            stage: visit.stage,
+            stage: visit.stage.clone(),
             round: visit.round,
-            wait: visit.wait,
-            outcome: visit.outcome,
-            outputs: visit.outputs,
+            wait: visit.is_wait(),
+            outcome: visit.outcome.clone(),
+            outputs: visit.outputs(),
             started_at: visit.started_at,
             ended_at: visit.ended_at,
         }
@@ -1841,7 +2019,7 @@ mod tests {
     use super::*;
     use crate::cost::{Spend, Tokens, Usd};
     use crate::testing::at;
-    use crate::testing::runs::{begun, labeled, ran};
+    use crate::testing::runs::{begun, come_to, come_to_wait, labeled, ran};
 
     async fn runs_in(work_dir: &Path) -> Runs {
         Runs::new(
@@ -1849,10 +2027,6 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("opening the database: {e:#}")),
         )
-    }
-
-    fn round(n: u32) -> NonZeroU32 {
-        NonZeroU32::new(n).unwrap()
     }
 
     /// The commit that a wait in these tests is about.
@@ -1911,8 +2085,7 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
-        let design = runs
-            .at(run, "design", round(1), at("2026-10-14T12:00:01Z"))
+        let design = come_to(&runs, run, "design", at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         let result = serde_json::json!({"outcome": "designed", "comment": "Stream it."});
@@ -1956,7 +2129,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            runs.get(run).await.unwrap().unwrap().stages[0].cost,
+            runs.get(run).await.unwrap().unwrap().stages.top()[0].cost(),
             Some(figures()),
             "the cost recorded with the result stays"
         );
@@ -2004,7 +2177,7 @@ mod tests {
         let live = async || runs.get(run).await.unwrap().unwrap().live();
         let mut time = at("2026-10-14T12:00:01Z");
         for worker in ["builder", "reviewer"] {
-            let visit = runs.at(run, worker, round(1), time).await.unwrap();
+            let visit = come_to(&runs, run, worker, time).await.unwrap();
             kept_as_it_goes_on(&runs, run, visit, &worker_session(work_dir.path(), worker)).await;
             time += TimeDelta::minutes(1);
             runs.stage_ended(run, visit, "done", &[], None, time)
@@ -2012,7 +2185,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(live().await, Live::InFlight { working: None });
-        let rework = runs.at(run, "rework", round(1), time).await.unwrap();
+        let rework = come_to(&runs, run, "rework", time).await.unwrap();
         assert_eq!(
             live().await,
             Live::InFlight { working: None },
@@ -2029,7 +2202,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
-        runs.come_to_wait(run, "checks", round(1), &wait_commit(), time)
+        come_to_wait(&runs, run, "checks", &wait_commit(), time)
             .await
             .unwrap();
         assert_eq!(live().await, Live::InFlight { working: None });
@@ -2042,8 +2215,7 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(42), "2026-10-14T12:00:00Z").await;
-        let visit = runs
-            .at(run, "design", round(1), at("2026-10-14T12:00:01Z"))
+        let visit = come_to(&runs, run, "design", at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         let started = worker_session(work_dir.path(), "designer");
@@ -2236,8 +2408,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let design = runs
-            .at(run, "design", round(1), at("2026-10-14T12:00:01Z"))
+        let design = come_to(&runs, run, "design", at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         let comment_key = WriteKey {
@@ -2303,16 +2474,24 @@ mod tests {
         )
         .await
         .unwrap();
+        let in_loop = engine::Frame::first(&StageName::new("fix-checks").unwrap());
         let checks = runs
             .come_to_wait(
                 run,
-                "checks",
-                round(2),
+                &Moved {
+                    ends: 0,
+                    enters: vec![in_loop.clone()],
+                },
+                &engine::Position {
+                    stage: StageName::new("checks").unwrap(),
+                    frames: engine::Frames::new(vec![in_loop]),
+                },
                 &wait_commit(),
                 at("2026-10-14T12:20:00Z"),
             )
             .await
             .unwrap()
+            .arrived
             .visit;
         runs.hold_pull(run, Number(50)).await.unwrap();
         runs.keep_clone(run, Some("stage-design-AbC123"))
@@ -2388,27 +2567,35 @@ mod tests {
             )
         );
         assert_eq!(
-            recorded.stages,
+            recorded.stages.top(),
             [
                 StageVisit {
                     stage: "design".to_owned(),
                     round: NonZeroU32::MIN,
-                    wait: false,
+                    kind: VisitKind::Agent {
+                        outputs: vec![Output::Issue(43), Output::Issue(44)],
+                        cost: Some(figures()),
+                    },
                     outcome: Some("cut".to_owned()),
-                    outputs: vec![Output::Issue(43), Output::Issue(44)],
                     started_at: at("2026-10-14T12:00:01Z"),
                     ended_at: Some(at("2026-10-14T12:10:02Z")),
-                    cost: Some(figures()),
                 },
                 StageVisit {
-                    stage: "checks".to_owned(),
-                    round: NonZeroU32::new(2).unwrap(),
-                    wait: true,
+                    stage: "fix-checks".to_owned(),
+                    round: NonZeroU32::MIN,
+                    kind: VisitKind::Group {
+                        stages: StageVisits::new(vec![StageVisit {
+                            stage: "checks".to_owned(),
+                            round: NonZeroU32::MIN,
+                            kind: VisitKind::Wait,
+                            outcome: None,
+                            started_at: at("2026-10-14T12:20:00Z"),
+                            ended_at: None,
+                        }]),
+                    },
                     outcome: None,
-                    outputs: vec![],
                     started_at: at("2026-10-14T12:20:00Z"),
                     ended_at: None,
-                    cost: None,
                 },
             ]
         );
@@ -2479,7 +2666,9 @@ mod tests {
                     checks,
                     Position {
                         stage: "checks".to_owned(),
-                        round: round(2),
+                        frames: engine::Frames::new(vec![engine::Frame::first(
+                            &StageName::new("fix-checks").unwrap()
+                        )]),
                         standing: Standing::Waiting(wait_commit()),
                     },
                     at("2026-10-14T12:20:00Z")
@@ -2518,10 +2707,10 @@ mod tests {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        runs.come_to_wait(
+        come_to_wait(
+            &runs,
             run,
             "checks",
-            round(1),
             &wait_commit(),
             at("2026-10-14T12:01:00Z"),
         )
@@ -2544,7 +2733,7 @@ mod tests {
             }
         );
         assert_eq!(
-            failed.stages[0].ended_at,
+            failed.stages.top()[0].ended_at,
             Some(at("2026-10-14T18:01:00Z")),
             "a run that ends ends its stage"
         );
@@ -2696,34 +2885,32 @@ mod tests {
         let elsewhere = begun(&runs, Some(9), "2026-10-14T12:00:00Z").await;
         runs.hold_pull(elsewhere, Number(10)).await.unwrap();
         for run in [earlier, elsewhere] {
-            let came = runs
-                .come_to_wait(
-                    run,
-                    "checks",
-                    NonZeroU32::MIN,
-                    &wait_commit(),
-                    at("2026-10-14T12:01:00Z"),
-                )
-                .await
-                .unwrap();
+            let came = come_to_wait(
+                &runs,
+                run,
+                "checks",
+                &wait_commit(),
+                at("2026-10-14T12:01:00Z"),
+            )
+            .await
+            .unwrap();
             assert_eq!(came.cancelled, [], "no other run waits on its pull request");
         }
         let later = begun(&runs, Some(8), "2026-10-14T12:30:00Z").await;
         runs.hold_pull(later, Number(8)).await.unwrap();
 
-        let came = runs
-            .come_to_wait(
-                later,
-                "ready",
-                NonZeroU32::MIN,
-                &wait_commit(),
-                at("2026-10-14T13:00:00Z"),
-            )
-            .await
-            .unwrap();
+        let came = come_to_wait(
+            &runs,
+            later,
+            "ready",
+            &wait_commit(),
+            at("2026-10-14T13:00:00Z"),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(came.cancelled, [earlier]);
-        assert_eq!(came.visit, Visit::new(1).unwrap());
+        assert_eq!(came.arrived.visit, Visit::new(1).unwrap());
         let state = async |run| runs.get(run).await.unwrap().unwrap().state;
         assert_eq!(state(later).await, State::Waiting);
         assert_eq!(
@@ -2735,16 +2922,70 @@ mod tests {
         assert_eq!(state(elsewhere).await, State::Waiting);
     }
 
+    /// Has run `run` come into the loop `fix-checks` at `implement`, at
+    /// `at`, and end that stage there with `done`.
+    async fn done_in_a_loop(runs: &Runs, run: RunId, at: Timestamp) {
+        let in_loop = engine::Frame::first(&StageName::new("fix-checks").unwrap());
+        let arrived = runs
+            .arrive(
+                run,
+                &Moved {
+                    ends: 0,
+                    enters: vec![in_loop.clone()],
+                },
+                &engine::Position {
+                    stage: StageName::new("implement").unwrap(),
+                    frames: engine::Frames::new(vec![in_loop]),
+                },
+                at,
+            )
+            .await
+            .unwrap();
+        runs.stage_ended(run, arrived.visit, "done", &[], None, at)
+            .await
+            .unwrap();
+    }
+
+    /// The loop's visit of run `run`: its outcome and its end.
+    async fn the_loop(runs: &Runs, run: RunId) -> (Option<String>, Option<Timestamp>) {
+        let recorded = runs.get(run).await.unwrap().unwrap();
+        let (_, visit) = recorded.stages.first("fix-checks").unwrap();
+        (visit.outcome.clone(), visit.ended_at)
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_run_done_in_a_group_ends_it_with_its_last_outcome_and_one_cancelled_leaves_it_open()
+    {
+        let work_dir = tempfile::tempdir().unwrap();
+        let runs = runs_in(work_dir.path()).await;
+        let done = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
+        let cancelled = begun(&runs, Some(8), "2026-10-14T12:00:00Z").await;
+        for run in [done, cancelled] {
+            done_in_a_loop(&runs, run, at("2026-10-14T12:01:00Z")).await;
+        }
+
+        runs.done(done, at("2026-10-14T12:02:00Z")).await.unwrap();
+        runs.cancel(cancelled, at("2026-10-14T12:02:00Z"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            the_loop(&runs, done).await,
+            (Some("done".to_owned()), Some(at("2026-10-14T12:02:00Z")))
+        );
+        assert_eq!(the_loop(&runs, cancelled).await, (None, None));
+    }
+
     #[test_log::test(tokio::test)]
     async fn a_failed_run_resumed_at_a_wait_cancels_the_run_that_waited_on_its_pull_request() {
         let work_dir = tempfile::tempdir().unwrap();
         let runs = runs_in(work_dir.path()).await;
         let failed = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
         runs.hold_pull(failed, Number(8)).await.unwrap();
-        runs.come_to_wait(
+        come_to_wait(
+            &runs,
             failed,
             "checks",
-            NonZeroU32::MIN,
             &wait_commit(),
             at("2026-10-14T12:01:00Z"),
         )
@@ -2755,10 +2996,10 @@ mod tests {
             .unwrap();
         let waiting = begun(&runs, Some(8), "2026-10-14T19:00:00Z").await;
         runs.hold_pull(waiting, Number(8)).await.unwrap();
-        runs.come_to_wait(
+        come_to_wait(
+            &runs,
             waiting,
             "ready",
-            NonZeroU32::MIN,
             &wait_commit(),
             at("2026-10-14T19:01:00Z"),
         )
@@ -2796,10 +3037,10 @@ mod tests {
             runs.hold_pull(run, Number(8)).await.unwrap();
             waiting.push(run);
         }
-        runs.come_to_wait(
+        come_to_wait(
+            &runs,
             waiting[0],
             "checks",
-            NonZeroU32::MIN,
             &wait_commit(),
             at("2026-10-14T12:01:00Z"),
         )
@@ -2832,7 +3073,7 @@ mod tests {
 
         assert!(runs.cancel(done, at("2026-10-14T12:07:00Z")).await.is_err());
         assert!(
-            runs.at(cancelled, "design", round(1), at("2026-10-14T12:07:00Z"))
+            come_to(&runs, cancelled, "design", at("2026-10-14T12:07:00Z"))
                 .await
                 .is_err()
         );
@@ -2876,7 +3117,7 @@ mod tests {
         ] {
             let run = begun(&runs, Some(item), start).await;
             for stage in stages {
-                runs.at(run, stage, round(1), at(start)).await.unwrap();
+                come_to(&runs, run, stage, at(start)).await.unwrap();
             }
             ids.push(run);
         }
@@ -2934,7 +3175,7 @@ mod tests {
 #[cfg(test)]
 mod back_door {
     use super::*;
-    use crate::testing::runs::{begun, labeled};
+    use crate::testing::runs::{begun, come_to, labeled};
     use crate::testing::{at, keep_record};
 
     #[test_log::test(tokio::test)]
@@ -2947,8 +3188,7 @@ mod back_door {
                 .unwrap(),
         );
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
-        let visit = runs
-            .at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:00:01Z"))
+        let visit = come_to(&runs, run, "design", at("2026-10-14T12:00:01Z"))
             .await
             .unwrap();
         runs.stage_ended(
@@ -2961,7 +3201,7 @@ mod back_door {
         )
         .await
         .unwrap();
-        runs.at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:10:01Z"))
+        come_to(&runs, run, "design", at("2026-10-14T12:10:01Z"))
             .await
             .unwrap();
         runs.fail(run, &"it timed out after 30m", at("2026-10-14T12:40:00Z"))

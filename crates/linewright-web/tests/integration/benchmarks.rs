@@ -994,6 +994,7 @@ async fn record_run(pages: &Pages, id: u64, stage: &str, started: &str, head: Op
                     "heads": {"main": head},
                     "properties": {"resources": {"account": {"login": "factory", "id": 7}}},
                     "event": linewright_core::testing::labeled_event(),
+                    "sessions": [],
                 }),
             )
             .await;

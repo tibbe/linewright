@@ -278,7 +278,7 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
     assert_eq!(recorded.outcome(), Outcome::Done);
     let stages: Vec<(&str, Option<&str>)> = recorded
         .stages
-        .iter()
+        .leaves()
         .map(|s| (s.stage.as_str(), s.outcome.as_deref()))
         .collect();
     assert_eq!(
@@ -288,9 +288,12 @@ async fn a_labeled_issue_starts_a_run_through_two_stages_of_one_worker_to_a_pull
     let [pull] = world.store.pulls()[..] else {
         panic!("one pull request: {:?}", world.store.pulls());
     };
-    let filed: Vec<Output> = recorded.stages[0].outputs.clone();
+    let filed: Vec<Output> = recorded.stages.top()[0].outputs();
     assert_eq!(filed.len(), 2, "{filed:?}");
-    assert_eq!(recorded.stages[1].outputs, [Output::PullRequest(pull.0)]);
+    assert_eq!(
+        recorded.stages.top()[1].outputs(),
+        [Output::PullRequest(pull.0)]
+    );
     let sessions = &recorded.sessions;
     assert_eq!(
         sessions.len(),
@@ -447,7 +450,7 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     let reason = "its result was not accepted: `/outputs`: \"none\" is not of type \"array\"";
     assert_eq!(recorded.state.reason(), Some(reason));
     assert_eq!(
-        stage_dollars(&recorded.stages[0]),
+        stage_dollars(&recorded.stages.top()[0]),
         Some(0.5),
         "the stage where the run failed costs both its turns"
     );
@@ -518,7 +521,7 @@ fn session_so_far(dollars: f64) -> TurnSpend {
 /// A stage's cost in dollars, as its run's record keeps it.
 fn stage_dollars(stage: &StageVisit) -> Option<f64> {
     stage
-        .cost
+        .cost()
         .as_ref()
         .and_then(|figures| figures.0.get("opus"))
         .and_then(|spend| spend.usd)
@@ -559,7 +562,7 @@ async fn a_stage_whose_result_went_back_once_costs_both_its_turns_and_a_later_st
     assert_eq!(recorded.outcome(), Outcome::Done);
     let costs: Vec<(&str, Option<f64>)> = recorded
         .stages
-        .iter()
+        .leaves()
         .map(|stage| (stage.stage.as_str(), stage_dollars(stage)))
         .collect();
     assert_eq!(costs, [("design", Some(0.75)), ("implement", Some(1.25))]);
@@ -737,8 +740,8 @@ async fn a_serve_killed_at_any_write_of_a_results_outputs_makes_those_left_and_n
         assert_eq!(recorded.outcome(), Outcome::Done, "{at:?}");
         let stages: Vec<(&str, Option<&str>, usize)> = recorded
             .stages
-            .iter()
-            .map(|s| (s.stage.as_str(), s.outcome.as_deref(), s.outputs.len()))
+            .leaves()
+            .map(|s| (s.stage.as_str(), s.outcome.as_deref(), s.outputs().len()))
             .collect();
         assert_eq!(
             stages,
@@ -815,7 +818,7 @@ async fn a_serve_stopped_while_a_stage_works_starts_it_again_in_the_workers_sess
     assert_eq!(recorded.outcome(), Outcome::Done);
     let stages: Vec<(&str, Option<&str>)> = recorded
         .stages
-        .iter()
+        .leaves()
         .map(|s| (s.stage.as_str(), s.outcome.as_deref()))
         .collect();
     assert_eq!(

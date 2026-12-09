@@ -1,5 +1,5 @@
 //! What a run was given, as GitHub gave it then: at its start, and as each
-//! of its agent stages started.
+//! of its agent stages and groups started.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ use crate::git::CommitId;
 use crate::store::{API_VERSION, RecordedItem, RecordedProperties, Resource, Store};
 
 /// A run's input, as recorded at its start or at the start of one of its
-/// agent stages.
+/// agent stages or groups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Input {
     /// The `X-GitHub-Api-Version` the items and properties were read with.
@@ -26,14 +26,15 @@ pub struct Input {
     pub properties: RecordedProperties,
     /// What started the run, as its JSON.
     pub event: Value,
-    /// For an agent stage that went on in a session of its worker, where
-    /// that session's record stood as the stage started.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<SessionUpTo>,
+    /// For an agent stage or a group, where the record of each session of
+    /// its workers stood as it started: one for each worker that had a
+    /// session then.
+    pub sessions: Vec<SessionUpTo>,
 }
 
-/// A worker's session as it stood when a later stage of it started: the
-/// first `bytes` of the harness's transcript that its record keeps.
+/// A worker's session as it stood when a later stage or group of it
+/// started: the first `bytes` of the harness's transcript that its record
+/// keeps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionUpTo {
     pub worker: String,
@@ -86,6 +87,6 @@ pub async fn record(
         heads,
         properties,
         event,
-        session: None,
+        sessions: vec![],
     })
 }
