@@ -117,7 +117,7 @@ stages:
     can:
       add_comment: {}
       set_issue_type: {}
-      assign_to_user: {}
+      assign_to_user: { max: 5 }
       add_labels: { allowed: [needs-info, ready-for-human] }
       remove_labels: { allowed: [needs-triage, needs-info] }
     next:
