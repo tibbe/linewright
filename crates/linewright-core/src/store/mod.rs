@@ -6,6 +6,7 @@ pub mod events;
 pub mod filters;
 #[cfg(feature = "test-utils")]
 pub mod fixtures;
+mod glob;
 pub mod json;
 pub mod local;
 pub mod observed;
