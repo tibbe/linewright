@@ -1200,6 +1200,7 @@ fn an_issue_type_that_the_repository_lacks_goes_back_with_its_part() {
         ])
     );
     assert_eq!(typed("bug", &with_types(&["Bug"])), Ok(()));
+    assert_eq!(typed("ärger", &with_types(&["Ärger"])), Ok(()));
     assert_eq!(typed("", &repo()), Ok(()), "an empty type clears it");
 }
 
@@ -1257,6 +1258,11 @@ fn a_status_whose_effect_the_setting_no_longer_allows_at_the_write_is_skipped() 
             name: "Done".into(),
             category: StatusCategory::Completed,
         },
+        IssueStatus {
+            id: 3,
+            name: "Überprüfung".into(),
+            category: StatusCategory::Started,
+        },
     ];
     let status = |can: &str, given: Value, open: bool| {
         planned_where(
@@ -1281,6 +1287,10 @@ fn a_status_whose_effect_the_setting_no_longer_allows_at_the_write_is_skipped() 
     assert_eq!(
         status("set_issue_status: {}\n", json!("in progress"), true),
         set(0)
+    );
+    assert_eq!(
+        status("set_issue_status: {}\n", json!("überprüfung"), true),
+        set(2)
     );
     assert_eq!(
         status("set_issue_status: {}\n", json!("Done"), true),

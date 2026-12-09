@@ -1164,7 +1164,7 @@ pub(super) fn status_of<'a>(
     shown
         .statuses
         .iter()
-        .find(|known| known.name.trim().eq_ignore_ascii_case(status.trim()))
+        .find(|known| known.name.trim().to_lowercase() == status.trim().to_lowercase())
         .ok_or_else(|| OutputError::Refused {
             reason: format!("the repository has no issue status `{status}`"),
         })
