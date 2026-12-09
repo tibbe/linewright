@@ -1,6 +1,6 @@
 use std::fmt::{self, Write as _};
 
-use linewright_core::domain::Timestamp;
+use linewright_core::domain::{ItemKind, Number, Timestamp};
 use linewright_core::phrase::{Phrase, Segment};
 
 use super::names::Naming;
@@ -42,11 +42,21 @@ pub(crate) fn rendered(template: &impl askama::Template) -> Html {
 /// duration are `<time>` elements holding the text the commands print, and a
 /// label or a command is code.
 pub(crate) fn phrase(phrase: &Phrase, naming: &Naming) -> Html {
+    phrase_with(phrase, |number, kind| naming.item(number, kind))
+}
+
+/// `phrase` as HTML, as [`phrase`] gives it, for a phrase that names no
+/// item: an item it names anyway is its number.
+pub(crate) fn unnamed(phrase: &Phrase) -> Html {
+    phrase_with(phrase, |number, _| escape(&number.to_string()))
+}
+
+fn phrase_with(phrase: &Phrase, item: impl Fn(Number, ItemKind) -> Html) -> Html {
     let mut html = String::new();
     for segment in phrase.segments() {
         match segment {
             Segment::Text(text) => html.push_str(&escape(text).0),
-            Segment::Item { number, kind } => html.push_str(&naming.item(*number, *kind).0),
+            Segment::Item { number, kind } => html.push_str(&item(*number, *kind).0),
             Segment::Time(at) => html.push_str(&time(*at).0),
             Segment::Duration { seconds, since } => {
                 html.push_str(&duration(None, *seconds, *since).0);

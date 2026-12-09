@@ -2,6 +2,7 @@
 //! followed as they grow, for each place to lay out its own way.
 
 pub mod lines;
+pub mod said;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read as _, Seek as _, SeekFrom};
@@ -134,16 +135,6 @@ impl<T> Course<T> {
             Course::Running => Course::Running,
             Course::Ended(ended) => Course::Ended(f(ended)),
             Course::Interrupted => Course::Interrupted,
-        }
-    }
-
-    /// How it ended, or else the account of an entry that has not:
-    /// `running` or `interrupted`.
-    pub(crate) fn ended_or_account(&self) -> Result<&T, &'static str> {
-        match self {
-            Course::Ended(ended) => Ok(ended),
-            Course::Running => Err(RUNNING),
-            Course::Interrupted => Err(INTERRUPTED),
         }
     }
 
@@ -1324,7 +1315,7 @@ impl Call {
     }
 
     /// Its parts as a transcript in full shows them, each with its label.
-    pub fn parts(&self) -> Vec<(&'static str, String)> {
+    pub fn parts(&self) -> Vec<(said::Label, String)> {
         parts(&self.input, self.result.as_ref())
     }
 }
@@ -1332,17 +1323,17 @@ impl Call {
 /// A call's parts as a transcript in full shows them, each with its label:
 /// its `input`, and once it has `returned`, its result, and its content and
 /// details unless it returned none.
-pub(crate) fn parts(input: &Value, returned: Option<&CallResult>) -> Vec<(&'static str, String)> {
+pub(crate) fn parts(input: &Value, returned: Option<&CallResult>) -> Vec<(said::Label, String)> {
     let pretty = |value: &Value| serde_json::to_string_pretty(value).unwrap_or_default();
-    let mut parts = vec![("input", pretty(input))];
+    let mut parts = vec![(said::Label::Input, pretty(input))];
     if let Some(returned) = returned {
-        parts.push(("result", returned.text.clone()));
+        parts.push((said::Label::Result, returned.text.clone()));
         if let Some(content) = returned.content() {
             let content: Vec<String> = content.iter().map(Value::to_string).collect();
-            parts.push(("content", content.join("\n")));
+            parts.push((said::Label::Content, content.join("\n")));
         }
         if let Some(details) = returned.details() {
-            parts.push(("details", pretty(details)));
+            parts.push((said::Label::Details, pretty(details)));
         }
     }
     parts
@@ -2473,10 +2464,11 @@ fn one_line(text: &str, chars: usize) -> String {
 
 /// A prompt's first line, with an ellipsis when it has more.
 pub(crate) fn summary(prompt: &str) -> String {
-    let prompt = prompt.trim();
-    match prompt.split_once('\n') {
-        Some((first, _)) => format!("{} …", first.trim_end()),
-        None => prompt.to_string(),
+    let first = said::first_line(prompt);
+    if prompt.trim().contains('\n') {
+        format!("{first} …")
+    } else {
+        first.to_string()
     }
 }
 

@@ -7,14 +7,14 @@ use std::num::NonZeroUsize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::said::{self, Accounted, Head, Label, Reader, Said, Span, Written};
 use super::{
-    Account, CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt, Feed,
-    Held, INTERRUPTED, Lasted, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceStatus,
-    Numbering, Place, Prompt, ReadTo, START, Session, SessionClone, SessionRecord, Transcript,
-    Turn, Upto, Wait, WaitPlace, WaitsShown, What, shown_command, summary, whole_seconds,
+    CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt, Feed, Held,
+    INTERRUPTED, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceStatus, Numbering, Place,
+    Prompt, RUNNING, ReadTo, START, Session, SessionClone, SessionRecord, Transcript, Turn, Upto,
+    Wait, WaitPlace, WaitsShown, What, summary, whole_seconds,
 };
 use crate::domain::Timestamp;
-use crate::phrase::Phrase;
 use crate::runs::RunId;
 use crate::status::Paint;
 
@@ -191,70 +191,6 @@ pub(crate) enum ThoughtInFull {
     /// The agent's block that holds it encrypted.
     Other(Value),
 }
-
-/// How long a thought or a turn went on, where that is known, and whether
-/// what it is of was cut short.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub(crate) struct Span {
-    pub(crate) duration_seconds: Option<f64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) interrupted: bool,
-}
-
-impl Span {
-    /// How long something that has ended `lasted`, unless it runs still.
-    fn of(lasted: Lasted) -> Option<Span> {
-        let (duration_seconds, interrupted) = match lasted {
-            Lasted::Running { .. } | Lasted::Paused { .. } => return None,
-            Lasted::Took { seconds } => (seconds, false),
-            Lasted::Interrupted { seconds } => (seconds, true),
-        };
-        Some(Span {
-            duration_seconds,
-            interrupted,
-        })
-    }
-
-    /// A thought's line as text: `thought`, `interrupted` if it was cut
-    /// short, then how long it went on.
-    fn thought(self) -> String {
-        let said = cut_short(THOUGHT, self.interrupted);
-        match self.duration_seconds {
-            Some(seconds) => with_duration(&said, whole_seconds(seconds)),
-            None => said,
-        }
-    }
-
-    /// A turn's last line as text: `worked for` and how long, then
-    /// `interrupted` if its session ended first.
-    fn worked_for(self) -> String {
-        let worked = match self.duration_seconds {
-            Some(seconds) => Phrase::from(format!("{WORKED_FOR} "))
-                .duration(whole_seconds(seconds), None)
-                .to_string(),
-            None => WORKED_FOR.to_string(),
-        };
-        cut_short(&worked, self.interrupted)
-    }
-}
-
-/// `said`, then `interrupted` if what it says is of was `interrupted`.
-pub fn cut_short(said: &str, interrupted: bool) -> String {
-    if interrupted {
-        format!("{said}, {INTERRUPTED}")
-    } else {
-        said.to_string()
-    }
-}
-
-/// What a thought's line says it is.
-pub const THOUGHT: &str = "thought";
-
-/// What a turn's last line says it is.
-pub const WORKED_FOR: &str = "worked for";
-
-/// What the line of a wait for the usage limit says it is.
-pub const WAITED: &str = "waited for the usage limit";
 
 /// The `account` key of a line of an entry whose fields as JSON hold how far
 /// it ran, `course`: there only for one that was interrupted.
@@ -455,7 +391,7 @@ pub(crate) enum ToolShown {
 impl ToolShown {
     /// Its parts as a transcript in full shows them, each with its label:
     /// none at compact verbosity.
-    pub(crate) fn parts(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn parts(&self) -> Vec<(Label, String)> {
         match self {
             ToolShown::Compact { .. } => vec![],
             ToolShown::Full { input, returned } => super::parts(input, returned.as_ref()),
@@ -464,9 +400,16 @@ impl ToolShown {
 }
 
 impl ToolLine {
-    /// Whether it has returned an error.
-    pub(crate) fn failed(&self) -> bool {
-        self.error() == Some(true)
+    /// How far it ran, as its account says.
+    fn course(&self) -> Course<Accounted> {
+        match (self.error(), self.account.as_str()) {
+            (None, INTERRUPTED) => Course::Interrupted,
+            (None, RUNNING) => Course::Running,
+            (error, said) => Course::Ended(Accounted {
+                said: said.into(),
+                failed: error == Some(true),
+            }),
+        }
     }
 
     fn error(&self) -> Option<bool> {
@@ -650,16 +593,6 @@ impl TryFrom<ToolFields> for ToolLine {
             shown,
         })
     }
-}
-
-/// Whose view of a transcript its lines are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reader {
-    /// `logs`.
-    Logs,
-    /// Run, which shows each prompt as its first line, and nothing that the
-    /// agent was told besides its prompts.
-    Run,
 }
 
 /// The entries of `transcript` as Run shows them, in order, each with its
@@ -973,7 +906,7 @@ fn entry_line(
             tool_use_id: call.id.clone(),
             tool: call.tool.name().to_string(),
             argument: call.argument(session.dir.as_deref()),
-            account: composed(call.account()),
+            account: said::call_account(&call.account(), Reader::Logs).to_string(),
             shown: if full {
                 ToolShown::Full {
                     input: call.input.clone(),
@@ -1138,18 +1071,6 @@ fn under(session: &Session, at: &EntryAt) -> Under {
     under(session, &parent).sub_agent(&call.id)
 }
 
-/// What a prompt's line begins with: "STAGE: ", or "prompt: " for a prompt
-/// that no stage sent.
-fn prompt_label(stage: Option<&str>) -> String {
-    format!("{}: ", prompt_name(stage))
-}
-
-/// What a prompt is named by on its line: the stage that sent it, or
-/// "prompt" for one that no stage sent.
-pub fn prompt_name(stage: Option<&str>) -> &str {
-    stage.unwrap_or("prompt")
-}
-
 pub fn render(transcript: &Transcript, verbosity: Verbosity, colour: bool) -> String {
     lines(transcript, verbosity)
         .iter()
@@ -1164,120 +1085,109 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
     let mut shown = String::new();
     let Stamped { stamp, what } = match line {
         Line::Header(header) => {
-            let _ = match header {
-                Header::Run { run, sessions } => {
-                    let run = paint.bold(run);
-                    let none = if *sessions == 0 {
-                        " (it started no session)"
-                    } else {
-                        ""
-                    };
-                    writeln!(shown, "run: {run}{none}")
-                }
+            let heading = match header {
+                Header::Run { run, sessions } => said::run_heading(*run, *sessions == 0),
                 Header::Session {
                     session,
-                    started_at: Some(at),
-                } => {
-                    let started = Phrase::from(format!("session {session}: started ")).time(*at);
-                    writeln!(shown, "{started}")
-                }
-                Header::Session { session, .. } => writeln!(shown, "session {session}"),
+                    started_at,
+                } => said::session_heading(*session, *started_at),
             };
+            let _ = writeln!(shown, "{heading}");
             return shown;
         }
         Line::Entry(stamped) => &**stamped,
     };
     let time = stamp.elapsed_seconds.map_or(String::new(), elapsed);
     let indent = "  ".repeat(stamp.under.depth());
+    let says = |written: Written| said_text(&written.said(Reader::Logs), paint);
     let (first, rest): (String, Vec<String>) = match what {
         EntryLine::Message { text } => block("", text),
         EntryLine::Thought(ThoughtLine { span, in_full }) => (
-            paint.yellow(span.thought()),
+            paint.yellow(says(Written::Thought(*span))),
             match in_full {
                 None => vec![],
                 Some(ThoughtInFull::Text(text)) => indented("", text),
-                Some(ThoughtInFull::Other(other)) => vec![format!("  other: {other}")],
+                Some(ThoughtInFull::Other(other)) => {
+                    vec![format!("  {}{other}", Label::Other.text())]
+                }
             },
         ),
-        EntryLine::WorkedFor(span) => (span.worked_for(), vec![]),
+        EntryLine::WorkedFor(span) => (says(Written::WorkedFor(*span)), vec![]),
         EntryLine::Waited { duration_seconds } => (
-            duration_seconds.map_or(WAITED.to_string(), |seconds| {
-                with_duration(WAITED, whole_seconds(seconds))
+            says(Written::Waited {
+                seconds: duration_seconds.map(whole_seconds),
             }),
             vec![],
         ),
-        EntryLine::Context { text } => block("context: ", text),
-        EntryLine::Event { event } => (format!("event: {event}"), vec![]),
-        EntryLine::Other { other } => (format!("other: {other}"), vec![]),
+        EntryLine::Context { text } => block(Label::Context.text(), text),
+        EntryLine::Event { event } => (format!("{}{event}", Label::Event.text()), vec![]),
+        EntryLine::Other { other } => (format!("{}{other}", Label::Other.text()), vec![]),
         EntryLine::Prompt {
             stage,
             text: Some(text),
             ..
-        } => block(&prompt_label(stage.as_deref()), text),
+        } => {
+            let (first, rest) = block("", text);
+            let stage = stage.as_deref();
+            (
+                says(Written::Prompt {
+                    stage,
+                    text: &first,
+                }),
+                rest,
+            )
+        }
         EntryLine::Prompt { stage, summary, .. } => (
-            format!(
-                "{}{}",
-                prompt_label(stage.as_deref()),
-                summary.as_deref().unwrap_or_default()
-            ),
+            says(Written::Prompt {
+                stage: stage.as_deref(),
+                text: summary.as_deref().unwrap_or_default(),
+            }),
             vec![],
         ),
         EntryLine::FollowUp {
             text: Some(text), ..
-        } => block("follow-up: ", text),
-        EntryLine::FollowUp { summary, .. } => (format!("follow-up: {summary}"), vec![]),
-        EntryLine::Tool(call) => {
-            let ToolLine {
-                tool,
-                argument,
-                account,
-                ..
-            } = call;
-            let account = if call.failed() {
-                paint.red(account)
-            } else {
-                account.clone()
-            };
-            (
-                format!("{}({argument}) → {account}", paint.bold(tool)),
-                call.shown
-                    .parts()
-                    .into_iter()
-                    .flat_map(|(label, text)| indented(&format!("{label}: "), &text))
-                    .collect(),
-            )
+        } => {
+            let (first, rest) = block("", text);
+            (says(Written::FollowUp { text: &first }), rest)
         }
-        EntryLine::Clone(CloneLine { course }) => match course.ended_or_account() {
-            Err(account) => (format!("clone → {account}"), vec![]),
-            Ok(ended) => (
-                format!("clone → {}", clone_account(ended)),
-                ended.error.as_deref().map_or(vec![], |error| {
+        EntryLine::FollowUp { summary, .. } => (says(Written::FollowUp { text: summary }), vec![]),
+        EntryLine::Tool(call) => (
+            says(Written::Call {
+                tool: &call.tool,
+                argument: &call.argument,
+                account: call.course(),
+            }),
+            call.shown
+                .parts()
+                .into_iter()
+                .flat_map(|(label, text)| indented(label.text(), &text))
+                .collect(),
+        ),
+        EntryLine::Clone(CloneLine { course }) => (
+            says(Written::Clone(course.as_ref())),
+            course
+                .ended()
+                .and_then(|ended| ended.error.as_deref())
+                .map_or(vec![], |error| {
                     let red: Vec<String> = error.lines().map(|part| paint.red(part)).collect();
                     indented("", &red.join("\n"))
                 }),
-            ),
-        },
-        EntryLine::Maintenance(SessionMaintenanceLine { command, course }) => {
-            let command = shown_command(command);
-            let (account, output) = match course.ended_or_account() {
-                Err(account) => (account.to_string(), vec![]),
-                Ok(ended) => (
-                    if ended.status.failed() {
-                        paint.red(maintenance_account(ended))
-                    } else {
-                        maintenance_account(ended)
-                    },
-                    if ended.output_shown(verbosity == Verbosity::Full)
-                        && !ended.output.trim().is_empty()
-                    {
-                        indented("", &ended.output)
-                    } else {
-                        vec![]
-                    },
-                ),
-            };
-            (format!("maintenance: {command} → {account}"), output)
-        }
+        ),
+        EntryLine::Maintenance(SessionMaintenanceLine { command, course }) => (
+            says(Written::Maintenance {
+                command,
+                course: course.as_ref(),
+            }),
+            course.ended().map_or(vec![], |ended| {
+                if ended.output_shown(verbosity == Verbosity::Full)
+                    && !ended.output.trim().is_empty()
+                {
+                    indented("", &ended.output)
+                } else {
+                    vec![]
+                }
+            }),
+        ),
     };
     let _ = writeln!(shown, "{time:>5}  {indent}{first}");
     for more in rest {
@@ -1290,34 +1200,24 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
     shown
 }
 
-/// `account` as a line says it, with the duration the agent reported.
-pub(crate) fn composed(account: Account) -> String {
-    match account.reported_seconds {
-        Some(seconds) => with_duration(&account.said, seconds),
-        None => account.said,
-    }
-}
-
-/// How a maintenance command or a build ended and how long it ran, as its
-/// line says them.
-pub(crate) fn maintenance_account(ended: &MaintenanceEnded) -> String {
-    with_duration(&ended.account().said, whole_seconds(ended.duration_seconds))
-}
-
-/// How long the making of a clone took, as its line says it: its line says
-/// nothing else, its error showing under it.
-pub(crate) fn clone_account(ended: &CloneEnded) -> String {
-    with_duration("", whole_seconds(ended.duration_seconds))
-}
-
-/// `said`, then `seconds` as a duration.
-fn with_duration(said: &str, seconds: u64) -> String {
-    let said = if said.is_empty() {
-        Phrase::default()
-    } else {
-        Phrase::from(format!("{said}, "))
+/// `said` as a line of text, its tool in bold and an account that says
+/// the entry failed in red, if `paint` colours.
+fn said_text(said: &Said, paint: Paint) -> String {
+    let head = match &said.head {
+        Head::Words(words) => words.to_string(),
+        Head::Call { tool, argument } => format!("{}({argument})", paint.bold(tool)),
     };
-    said.duration(seconds, None).to_string()
+    let account = match &said.account {
+        None => return head,
+        Some(Course::Running) => RUNNING.to_string(),
+        Some(Course::Interrupted) => INTERRUPTED.to_string(),
+        Some(Course::Ended(Accounted { said, failed: true })) => paint.red(said),
+        Some(Course::Ended(Accounted {
+            said,
+            failed: false,
+        })) => said.to_string(),
+    };
+    format!("{head} → {account}")
 }
 
 fn indented(label: &str, text: &str) -> Vec<String> {
