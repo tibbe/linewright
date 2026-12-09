@@ -18,6 +18,7 @@ use crate::domain::Timestamp;
 mod benchmark_ids;
 mod benchmark_names;
 mod clean_names;
+mod group_syntax;
 mod moves;
 mod numbered_runs;
 mod operator_env_column;
@@ -134,7 +135,15 @@ static MIGRATIONS: &[Migration] = &[
     operator_env_column::REQUIRED,
     stage_tree::VISITS,
     stage_tree::TRIAL_RUNS,
+    group_syntax::RUN_FILES,
+    group_syntax::KEPT_FILES,
 ];
+
+/// The schema's version before the pipeline files that earlier releases
+/// kept were brought to the syntax of groups: the number of the changes
+/// before [`group_syntax::RUN_FILES`].
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) const BEFORE_GROUP_SYNTAX: u32 = 52;
 
 /// Deletes every mark of a pull request's head, which [`Mark`] cannot read.
 ///

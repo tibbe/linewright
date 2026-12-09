@@ -96,6 +96,45 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
         .unwrap_or_else(|e| panic!("opening the database: {e}"))
 }
 
+/// Brings the database of `work_dir` back to the schema of the release
+/// before the syntax of groups, as though each run had started from
+/// `pipeline`, a pipeline file of that release's syntax, in place of its
+/// own: `serve`'s next start brings them to the syntax of groups again.
+pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
+    let pool = back_door(work_dir).await;
+    let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, files FROM run_files")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    for (id, files) in rows {
+        let mut files: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&files).unwrap();
+        files.insert("pipeline.yaml".to_owned(), pipeline.to_owned());
+        let text = serde_json::to_string(&files).unwrap();
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()));
+        sqlx::query("UPDATE run_files SET hash = ?, files = ? WHERE id = ?")
+            .bind(hash)
+            .bind(text)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let before = crate::database::BEFORE_GROUP_SYNTAX;
+    sqlx::query("DELETE FROM releases WHERE version > ?")
+        .bind(before)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {before}"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
 /// Keeps, through `conn`, the operator's settings of a run that started
 /// with no `session-env` or `session-pass-env`, and gives their ID, which a
 /// run's row refers to. Panics where the database fails.
