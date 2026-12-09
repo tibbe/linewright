@@ -2466,16 +2466,6 @@ fn result_or_done(text: &str) -> String {
     }
 }
 
-/// A prompt's first line, with an ellipsis when it has more.
-pub(crate) fn summary(prompt: &str) -> String {
-    let first = said::first_line(prompt);
-    if prompt.trim().contains('\n') {
-        format!("{first} …")
-    } else {
-        first.to_string()
-    }
-}
-
 /// A maintenance command, as its line shows it.
 pub fn shown_command(command: &str) -> String {
     one_line(command, ARGUMENT_CHARS)

@@ -380,7 +380,7 @@ async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_bef
         [
             json!("prompt"),
             json!("implement"),
-            json!("# Your task …"),
+            json!("# Your task"),
             Value::Null
         ]
     );
@@ -389,7 +389,7 @@ async fn get_run_returns_the_run_and_its_latest_entries_and_the_earlier_ones_bef
         [
             json!("prompt"),
             json!("implement"),
-            json!("# Your task …"),
+            json!("# Your task"),
             json!("# Your task\n\nImplement the ticket below.\n")
         ]
     );

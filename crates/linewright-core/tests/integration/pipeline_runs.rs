@@ -902,7 +902,7 @@ async fn a_workers_first_session_is_in_the_runs_record_while_it_works() {
         linewright_core::transcript::Verbosity::Compact,
         false,
     );
-    assert!(shown.starts_with("run: 1\nsession 1: started "), "{shown}");
+    assert!(shown.starts_with("Run 1\nSession 1, started "), "{shown}");
     drop(held);
     world.factory.settle().await;
 }

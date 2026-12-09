@@ -208,7 +208,7 @@ async fn the_run_pages_session_settings_open_on_click_to_where_they_came_from_an
     ]
     .map(String::from)
     .to_vec();
-    let line = "worker implement, model claude-opus-5-5, effort medium".to_string();
+    let line = "Worker implement, model claude-opus-5-5, effort medium".to_string();
     assert_eq!(settings_shown(&html), (line.clone(), layers.clone(), false));
     assert_eq!(settings_shown(&verbose), (line, layers, true));
     let chevron = select(&html, "#s1 .settings > details > summary > .chevron");
@@ -243,10 +243,10 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
         transcript_shown(&html, 95, false),
         [
             "Run 1",
-            "session 1: started 2026-10-13 10:09:08 UTC | 3m 28s",
-            "implement: # Your task",
+            "Session 1, started 2026-10-13 10:09:08 UTC | 3m 28s",
+            "Implement: # Your task",
             "Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit  | 0s",
-            "thought | 1s",
+            "Thought for 1s | 1s",
             "Bash(which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1) → exit 2 | 0s",
             "Skill(linewright:tdd) → loaded | 0s",
             "Can't build images here (no Docker), and the repo has no test seam for the Dockerfile, so I'll ",
@@ -256,11 +256,11 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
             "Bash(git diff origin/main...HEAD --stat && git diff origin/main...HEAD && git log -1…) → exit 0 | 0s",
             "Both reviews came back clean. One optional fix: the README and the image label use the serial c",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh and python3 in the base image\",\"pr_body\":\"## Summary\\n\\nT",
-            "worked for | 2m 59s",
+            "Worked for 2m 59s | 2m 59s",
             "The test's own follow-up, long enough that the run page cuts it short at the width of one of it",
             "Bash(git commit -qam \"Ship gh and python3 in the base image…) → exit 0, 1 line | 0s",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh and python3 in the base image\",\"pr_body\":\"## Summary\\n\\nT",
-            "worked for | 6s",
+            "Worked for 6s | 6s",
         ]
     );
     let thought = select(&html, "#transcript .entry.thought > details");
@@ -278,12 +278,12 @@ async fn the_run_page_shows_the_agents_default_view_with_each_tool_call_folded_t
             .collect();
         assert!(
             io.first()
-                .is_some_and(|input| input.starts_with("input: {")),
+                .is_some_and(|input| input.starts_with("Input: {")),
             "{line}: {io:?}"
         );
         assert!(
             io.get(1)
-                .is_some_and(|result| result.starts_with("result: ")),
+                .is_some_and(|result| result.starts_with("Result: ")),
             "{line}: {io:?}"
         );
     }
@@ -387,30 +387,30 @@ async fn the_run_pages_verbose_switch_shows_the_agents_verbose_view_with_everyth
         cut(&transcript_shown(&verbose, usize::MAX, true), 40),
         [
             "Run 1",
-            "session 1: started 2026-10-13 10:09:08 U",
-            "implement: # Your task",
+            "Session 1, started 2026-10-13 10:09:08 U",
+            "Implement: # Your task",
             "Bash(ls; cat Dockerfile; ls deploy; cat ",
-            "thought | 1s",
+            "Thought for 1s | 1s",
             "Bash(which podman buildah nerdctl hadoli",
-            "Skill(linewright:tdd) → loaded | 0s inpu",
+            "Skill(linewright:tdd) → loaded | 0s Inpu",
             "Can't build images here (no Docker), and",
-            "Read(Dockerfile) → 16 lines | 0s input: ",
-            "Edit(Dockerfile) → edited | 0s input: { ",
+            "Read(Dockerfile) → 16 lines | 0s Input: ",
+            "Edit(Dockerfile) → edited | 0s Input: { ",
             "Agent(Standards review) → done, 2 tool u",
             "Bash(git diff origin/main...HEAD --stat ",
             "Both reviews came back clean. One option",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh an",
-            "worked for | 2m 59s",
+            "Worked for 2m 59s | 2m 59s",
             "The test's own follow-up, long enough th",
             "Bash(git commit -qam \"Ship gh and python",
             "{\"outcome\":\"done\",\"pr_title\":\"Ship gh an",
-            "worked for | 6s",
+            "Worked for 6s | 6s",
         ]
     );
     let shown = transcript_shown(&verbose, 200, true);
     assert!(
         shown[3].contains(
-            r#"→ exit 0, 19 lines | 0s input: { "command": "ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"image\\|git\\b\" README.md | head -50; cat CODING_STANDARDS.md | head -80" } result: AGENTS.md CODING_STANDARDS.md"#
+            r#"→ exit 0, 19 lines | 0s Input: { "command": "ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"image\\|git\\b\" README.md | head -50; cat CODING_STANDARDS.md | head -80" } Result: AGENTS.md CODING_STANDARDS.md"#
         ),
         "{}",
         shown[3]
@@ -755,7 +755,7 @@ async fn the_run_page_shows_a_maintenance_command_as_its_sessions_first_entry_fo
     let html = pages.page("/runs/1").await;
     let verbose = pages.page("/runs/1?verbose=").await;
 
-    let line = "maintenance: echo 'added 3 packages' → exit 0 | 0s".to_string();
+    let line = "Maintenance: echo 'added 3 packages' → exit 0 | 0s".to_string();
     assert_eq!(
         maintenances_shown(&html),
         [(line.clone(), "added 3 packages".to_string(), false)]
@@ -816,12 +816,12 @@ async fn the_page_of_a_run_whose_maintenance_command_failed_shows_it_open_under_
         heading(&html),
         [
             "Run 1",
-            "session 1: started 2026-10-14 12:00:00 UTC | 0s",
-            "session 2: started 2026-10-14 12:00:10 UTC | 0s",
+            "Session 1, started 2026-10-14 12:00:00 UTC | 0s",
+            "Session 2, started 2026-10-14 12:00:10 UTC | 0s",
         ]
     );
     let failed = (
-        "maintenance: echo 'npm ERR! missing lockfile'; exit 3 → exit 3 | 0s".to_string(),
+        "Maintenance: echo 'npm ERR! missing lockfile'; exit 3 → exit 3 | 0s".to_string(),
         "npm ERR! missing lockfile".to_string(),
         true,
     );
@@ -867,7 +867,7 @@ async fn the_run_page_shows_a_maintenance_command_running_and_patches_its_line_o
     assert_eq!(
         maintenances_shown(&read),
         [(
-            "maintenance: npm ci → running | since 2026-10-14T12:00:00Z".to_string(),
+            "Maintenance: npm ci → running | since 2026-10-14T12:00:00Z".to_string(),
             String::new(),
             false
         )]
@@ -879,7 +879,7 @@ async fn the_run_page_shows_a_maintenance_command_running_and_patches_its_line_o
     assert_eq!(
         maintenances_shown(html),
         [(
-            "maintenance: npm ci → exit 0 | 12s".to_string(),
+            "Maintenance: npm ci → exit 0 | 12s".to_string(),
             "installing".to_string(),
             false
         )]
@@ -939,7 +939,7 @@ async fn the_run_page_shows_the_clone_as_its_sessions_first_entry_before_the_mai
 
     assert_eq!(
         clones_shown(&html),
-        [("clone → done | 6s".to_string(), String::new(), false)]
+        [("Clone → done | 6s".to_string(), String::new(), false)]
     );
     let entries = select(&html, "#s1-entries > .entry");
     assert_eq!(entries[0].attr("id"), Some("s1-e1"));
@@ -952,7 +952,7 @@ async fn the_run_page_shows_the_clone_as_its_sessions_first_entry_before_the_mai
     );
     assert_eq!(
         heading(&html)[1],
-        "session 1: started 2026-10-13 10:09:02 UTC | 3m 34s"
+        "Session 1, started 2026-10-13 10:09:02 UTC | 3m 34s"
     );
 }
 
@@ -984,7 +984,7 @@ async fn the_page_of_a_run_whose_clone_could_not_be_made_shows_its_error_open() 
     assert_eq!(
         clones_shown(&html),
         [(
-            "clone → failed | 3s".to_string(),
+            "Clone → failed | 3s".to_string(),
             "fetching origin: fatal: could not read from remote".to_string(),
             true
         )]
@@ -1025,7 +1025,7 @@ async fn the_run_page_shows_the_clone_running_and_patches_its_line_once_it_is_ma
     assert_eq!(
         clones_shown(&read),
         [(
-            "clone → running | since 2026-10-14T12:00:00Z".to_string(),
+            "Clone → running | since 2026-10-14T12:00:00Z".to_string(),
             String::new(),
             false
         )]
@@ -1036,7 +1036,7 @@ async fn the_run_page_shows_the_clone_running_and_patches_its_line_once_it_is_ma
     assert_eq!((target.as_str(), swap.as_str()), ("#s1-e1", "outerHTML"));
     assert_eq!(
         clones_shown(html),
-        [("clone → done | 12s".to_string(), String::new(), false)]
+        [("Clone → done | 12s".to_string(), String::new(), false)]
     );
 }
 
@@ -1134,9 +1134,9 @@ async fn the_run_page_shows_how_long_the_agent_thought_and_worked_and_what_its_s
     assert_eq!(
         lines,
         [
-            "thought | 4s",
-            "thought, interrupted | 6s",
-            "worked for, interrupted | 10s"
+            "Thought for 4s | 4s",
+            "Thought for 6s, interrupted | 6s",
+            "Worked for 10s, interrupted | 10s"
         ]
     );
     assert_eq!(
@@ -1182,7 +1182,7 @@ async fn the_run_page_shows_no_duration_for_an_entry_interrupted_where_its_sessi
         .collect();
     assert_eq!(
         lines,
-        ["Bash(cargo test) → interrupted", "worked for, interrupted"]
+        ["Bash(cargo test) → interrupted", "Worked, interrupted"]
     );
     assert_eq!(
         entry_statuses(&html),
@@ -1299,7 +1299,7 @@ fn working_step(html: &Html) -> Option<String> {
     assert!(steps.len() <= 1, "at most one step");
     steps.first().map(|step| {
         let line = line_of(*step, usize::MAX);
-        match select_in(*step, ".text time").first() {
+        match select_in(*step, ".text time[datetime]").first() {
             Some(until) => format!("{line} @ {}", until.attr("datetime").unwrap()),
             None => line,
         }
@@ -1319,7 +1319,7 @@ async fn an_ended_sessions_heading_shows_how_long_it_ran_at_its_right_in_seconda
 
     assert_eq!(
         session_heading(&html),
-        "session 1: started 2026-10-14 12:00:00 UTC | 40s"
+        "Session 1, started 2026-10-14 12:00:00 UTC | 40s"
     );
     assert_eq!(working_step(&html), None, "the run is not followed");
     assert_in_secondary_text(&html, "#s1-heading time.duration");
@@ -1373,11 +1373,11 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
 
     assert_eq!(
         session_heading(&read),
-        "session 1: started 2026-10-14 12:00:00 UTC | since 2026-10-14T12:00:00Z"
+        "Session 1, started 2026-10-14 12:00:00 UTC | since 2026-10-14T12:00:00Z"
     );
     assert_eq!(
         working_step(&read).as_deref(),
-        Some("working | since 2026-10-14T12:00:02Z"),
+        Some("Working for 0s | since 2026-10-14T12:00:02Z"),
         "the step counts from the turn's start"
     );
     let shown = |patched: &[(String, Html)]| -> Vec<(String, Option<String>)> {
@@ -1397,7 +1397,7 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
         (
             "#s1-heading".to_string(),
             Some(format!(
-                "session 1: started 2026-10-14 12:00:00 UTC | {duration}"
+                "Session 1, started 2026-10-14 12:00:00 UTC | {duration}"
             )),
         )
     };
@@ -1408,7 +1408,7 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
         [
             heading("30s"),
             step(Some(
-                "waiting for the usage limit, until 2026-10-14 14:30:00 UTC @ 2026-10-14T14:30:00Z"
+                "Waiting for the usage limit until 2026-10-14 14:30:00 UTC @ 2026-10-14T14:30:00Z"
             ))
         ]
     );
@@ -1419,7 +1419,7 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
     );
     assert_eq!(
         shown(&resumed),
-        [step(Some("working | since 2026-10-14T12:10:30Z"))]
+        [step(Some("Working for 0s | since 2026-10-14T12:10:30Z"))]
     );
     let called_step: Vec<_> = shown(&called)
         .into_iter()
@@ -1447,11 +1447,11 @@ async fn a_session_that_waits_between_turns_with_no_reset_time_says_so_with_no_t
 
     assert_eq!(
         working_step(&html).as_deref(),
-        Some("waiting for the usage limit")
+        Some("Waiting for the usage limit")
     );
 }
 
-/// "working" is in secondary text, after a daisyUI `loading` in the
+/// "Working for DURATION" is in secondary text, after a daisyUI `loading` in the
 /// `loading-dots` style, `loading-xs`.
 #[test_log::test(tokio::test)]
 async fn the_working_step_says_working_in_secondary_text_after_small_loading_dots() {
@@ -1461,7 +1461,12 @@ async fn the_working_step_says_working_in_secondary_text_after_small_loading_dot
 
     let said = select(&html, "#s1-working .line .text > *");
     assert_eq!(said.len(), 1, "{}", html.html());
-    assert_eq!(text(said[0]), "working");
+    assert_eq!(text(said[0]), "Working for 0s");
+    assert_eq!(
+        select_in(said[0], "time[data-since]").len(),
+        1,
+        "the duration in its words runs, as the page's script ticks it"
+    );
     assert_in_secondary_text(&html, "#s1-working .line .text > *");
     let first = said[0].children().find_map(ElementRef::wrap);
     assert!(
@@ -1497,7 +1502,7 @@ async fn the_working_step_goes_once_the_run_ends() {
 
     assert_eq!(
         working_step(&read).as_deref(),
-        Some("working | since 2026-10-14T12:00:02Z"),
+        Some("Working for 0s | since 2026-10-14T12:00:02Z"),
         "the step counts from the turn's start"
     );
     let step: Vec<Option<String>> = patches(&ended.last().unwrap().1)
@@ -1550,18 +1555,18 @@ async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_w
     assert_eq!(
         lines,
         [
-            "waited for the usage limit | 10m",
-            "thought | 4s",
-            "worked for | 4s",
-            "waited for the usage limit | 10m",
+            "Waited 10m for the usage limit | 10m",
+            "Thought for 4s | 4s",
+            "Worked for 4s | 4s",
+            "Waited 10m for the usage limit | 10m",
             "",
-            "worked for, interrupted | 4s",
+            "Worked for 4s, interrupted | 4s",
         ],
         "each other time leaves out the waits"
     );
     assert_eq!(
         session_heading(&html),
-        "session 1: started 2026-10-14 12:00:00 UTC | 10s"
+        "Session 1, started 2026-10-14 12:00:00 UTC | 10s"
     );
 }
 
@@ -1596,7 +1601,7 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
         (
             "#s1-heading".to_string(),
             Some(format!(
-                "session 1: started 2026-10-14 12:00:00 UTC | {duration}"
+                "Session 1, started 2026-10-14 12:00:00 UTC | {duration}"
             )),
         )
     };
@@ -1628,14 +1633,14 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
         [
             heading("30s"),
             step(
-                "waiting for the usage limit, until 2026-10-14 14:30:00 UTC @ 2026-10-14T14:30:00Z"
+                "Waiting for the usage limit until 2026-10-14 14:30:00 UTC @ 2026-10-14T14:30:00Z"
             )
         ]
     );
     assert_eq!(
         restated,
         [step(
-            "waiting for the usage limit, until 2026-10-14 15:00:00 UTC @ 2026-10-14T15:00:00Z"
+            "Waiting for the usage limit until 2026-10-14 15:00:00 UTC @ 2026-10-14T15:00:00Z"
         )],
         "the reset time stated last"
     );
@@ -1643,7 +1648,7 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
         waited,
         [
             heading("since 2026-10-14T12:10:00Z"),
-            step("working | since 2026-10-14T12:10:02Z")
+            step("Working for 0s | since 2026-10-14T12:10:02Z")
         ],
         "the turn's time moves on by the 10m waited"
     );
@@ -1652,18 +1657,18 @@ async fn a_followed_session_that_waits_in_its_turn_says_so_until_the_reset_state
         [
             (
                 "#s1-entries beforeend".to_string(),
-                Some("waited for the usage limit | 10m".to_string())
+                Some("Waited 10m for the usage limit | 10m".to_string())
             ),
             (
                 "#s1-entries beforeend".to_string(),
-                Some("thought | 9s".to_string())
+                Some("Thought for 9s | 9s".to_string())
             ),
         ],
         "12:00:25 to 12:10:34, but for the 10m waited"
     );
     assert_eq!(
         waiting_with_no_reset,
-        [heading("40s"), step("waiting for the usage limit")]
+        [heading("40s"), step("Waiting for the usage limit")]
     );
 }
 

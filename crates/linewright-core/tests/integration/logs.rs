@@ -187,10 +187,10 @@ async fn a_run_recorded_before_sessions_kept_what_they_ran_with_shows_its_transc
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 1\n\
-         session 1: started 2026-10-14 12:00:05 UTC\n \
+        "Run 1\n\
+         Session 1, started 2026-10-14 12:00:05 UTC\n \
          0:04  Renamed it.\n \
-         0:04  worked for 4s\n"
+         0:04  Worked for 4s\n"
     );
 }
 
@@ -233,7 +233,7 @@ async fn a_session_yet_to_write_anything_counts_as_started() {
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 1\n"
+        "Run 1\n"
     );
     assert_eq!(
         transcript::json_lines(&transcript, Verbosity::Compact),
@@ -310,22 +310,22 @@ async fn every_session_but_the_one_a_run_in_flight_works_in_shows_a_call_that_ne
 
     assert_eq!(
         shown(None).await,
-        "run: 1\n\
-         session 1: started 2026-10-14 12:00:05 UTC\n \
+        "Run 1\n\
+         Session 1, started 2026-10-14 12:00:05 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
-         0:00  worked for, interrupted\n\
-         session 2: started 2026-10-14 12:00:30 UTC\n \
+         0:00  Worked, interrupted\n\
+         Session 2, started 2026-10-14 12:00:30 UTC\n \
          0:00  Bash(cargo test) → running\n"
     );
     assert_eq!(
         shown(Some("done")).await,
-        "run: 1\n\
-         session 1: started 2026-10-14 12:00:05 UTC\n \
+        "Run 1\n\
+         Session 1, started 2026-10-14 12:00:05 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
-         0:00  worked for, interrupted\n\
-         session 2: started 2026-10-14 12:00:30 UTC\n \
+         0:00  Worked, interrupted\n\
+         Session 2, started 2026-10-14 12:00:30 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
-         0:00  worked for, interrupted\n"
+         0:00  Worked, interrupted\n"
     );
 }
 
@@ -386,12 +386,12 @@ async fn a_session_that_goes_on_after_a_later_one_shows_its_running_call_as_runn
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 1\n\
-         session 1: started 2026-10-14 12:00:05 UTC\n \
+        "Run 1\n\
+         Session 1, started 2026-10-14 12:00:05 UTC\n \
          0:00  Bash(cargo test) → running\n\
-         session 2: started 2026-10-14 12:00:30 UTC\n \
+         Session 2, started 2026-10-14 12:00:30 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
-         0:00  worked for, interrupted\n"
+         0:00  Worked, interrupted\n"
     );
     let in_flight = transcript.in_flight.unwrap();
     assert_eq!(in_flight.working, Some(1));
@@ -408,13 +408,13 @@ async fn a_run_in_flight_at_a_wait_shows_each_session_whole_but_a_line_being_wri
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 1\n\
-         session 1: started 2026-10-14 12:00:05 UTC\n \
+        "Run 1\n\
+         Session 1, started 2026-10-14 12:00:05 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
-         0:00  worked for, interrupted\n\
-         session 2: started 2026-10-14 12:00:30 UTC\n \
+         0:00  Worked, interrupted\n\
+         Session 2, started 2026-10-14 12:00:30 UTC\n \
          0:00  Bash(cargo test) → interrupted\n \
-         0:00  worked for, interrupted\n"
+         0:00  Worked, interrupted\n"
     );
     assert_eq!(transcript.in_flight.unwrap().working, None);
 }
