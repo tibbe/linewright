@@ -1481,12 +1481,16 @@ struct SeedRun<'a> {
 }
 
 impl SeedRun<'_> {
-    /// Records it in `pool`'s database, its item open at its start.
+    /// Records it in `pool`'s database, its item open at its start, as a
+    /// run that started with none of the operator's `session-env` and
+    /// `session-pass-env`.
     async fn insert(&self, pool: &sqlx::SqlitePool) -> Result<()> {
+        let operator_env =
+            linewright_core::testing::keep_no_operator_settings(&mut *pool.acquire().await?).await;
         sqlx::query(
             "INSERT INTO runs (id, started_at, event, entry, item, item_at_start, branch, files,
-                    outcome, ended_at, reason, discarded)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    operator_env, outcome, ended_at, reason, discarded)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(self.id)
         .bind(self.started_at)
@@ -1496,6 +1500,7 @@ impl SeedRun<'_> {
         .bind(self.item.map(|_| "open"))
         .bind(self.branch)
         .bind(self.files)
+        .bind(operator_env)
         .bind(self.outcome)
         .bind(self.ended_at)
         .bind(self.reason)

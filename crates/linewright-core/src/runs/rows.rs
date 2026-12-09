@@ -100,10 +100,13 @@ fn at_start_of(text: &str) -> Result<AtStart> {
 pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
     let recording = || "recording a run that begins".to_owned();
     let mut tx = pool.begin_with(WRITING).await.with_context(recording)?;
+    let env = keep_operator_env(&mut tx, &begin.operator_env)
+        .await
+        .with_context(recording)?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO runs (started_at, event, entry, item, item_at_start, pull, branch, files,
-                outcome)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'working')
+                operator_env, outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'working')
             RETURNING id",
     )
     .bind(time_text(begin.at))
@@ -114,26 +117,19 @@ pub(super) async fn begin(pool: &SqlitePool, begin: &Begin) -> Result<RunId> {
     .bind(begin.pull.map(number_row).transpose()?)
     .bind(&begin.branch)
     .bind(begin.files.0)
+    .bind(env)
     .fetch_one(&mut *tx)
     .await
     .with_context(recording)?;
-    let env = keep_operator_env(&mut tx, &begin.operator_env)
-        .await
-        .with_context(recording)?;
-    sqlx::query("INSERT INTO run_operator_envs (run, env) VALUES (?, ?)")
-        .bind(id)
-        .bind(env)
-        .execute(&mut *tx)
-        .await
-        .with_context(recording)?;
     tx.commit().await.with_context(recording)?;
     RunId::of_row(id)
 }
 
-/// Keeps `env` in `tx`, once whatever how many runs start with it, and
-/// gives where.
-async fn keep_operator_env(
-    tx: &mut sqlx::SqliteConnection,
+/// Keeps `env` in `operator_envs` through `conn`, once whatever how many
+/// runs start with it, and gives its ID, which a run's row refers to; fails
+/// where the database does.
+pub(crate) async fn keep_operator_env(
+    conn: &mut sqlx::SqliteConnection,
     env: &crate::session_env::OperatorEnv,
 ) -> Result<i64> {
     let text = json(env)?;
@@ -143,43 +139,14 @@ async fn keep_operator_env(
     )
     .bind(&hash)
     .bind(&text)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     Ok(
         sqlx::query_scalar("SELECT id FROM operator_envs WHERE hash = ?")
             .bind(&hash)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *conn)
             .await?,
     )
-}
-
-pub(super) async fn give_operator_env(
-    pool: &SqlitePool,
-    env: &crate::session_env::OperatorEnv,
-) -> Result<u64> {
-    let giving = || "giving the runs of an earlier release the operator's settings".to_owned();
-    let mut tx = pool.begin_with(WRITING).await.with_context(giving)?;
-    let lacking: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM runs WHERE id NOT IN (SELECT run FROM run_operator_envs)",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .with_context(giving)?;
-    if lacking == 0 {
-        return Ok(0);
-    }
-    let env = keep_operator_env(&mut tx, env).await.with_context(giving)?;
-    let given = sqlx::query(
-        "INSERT INTO run_operator_envs (run, env)
-            SELECT id, ? FROM runs WHERE id NOT IN (SELECT run FROM run_operator_envs)",
-    )
-    .bind(env)
-    .execute(&mut *tx)
-    .await
-    .with_context(giving)?
-    .rows_affected();
-    tx.commit().await.with_context(giving)?;
-    Ok(given)
 }
 
 /// Fails unless run `run` is in flight, as the writes that move it on need.
@@ -942,20 +909,14 @@ async fn going_on(
         .transpose()
         .context("reading the result of a stage")?;
     let operator_env: String = sqlx::query_scalar(
-        "SELECT operator_envs.env FROM run_operator_envs
-            JOIN operator_envs ON operator_envs.id = run_operator_envs.env
-            WHERE run_operator_envs.run = ?",
+        "SELECT operator_envs.env FROM runs
+            JOIN operator_envs ON operator_envs.id = runs.operator_env
+            WHERE runs.id = ?",
     )
     .bind(run.id.row()?)
-    .fetch_optional(&mut **tx)
+    .fetch_one(&mut **tx)
     .await
-    .with_context(reading)?
-    .with_context(|| {
-        format!(
-            "the record keeps no operator's settings of the run {}",
-            run.id
-        )
-    })?;
+    .with_context(reading)?;
     let operator_env = serde_json::from_str(&operator_env)
         .with_context(|| format!("reading the operator's settings of the run {}", run.id))?;
     InFlight::of(

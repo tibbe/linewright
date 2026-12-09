@@ -10,7 +10,7 @@ use crate::database::{Database, UpgradeSettings};
 use crate::domain::{Number, Timestamp};
 use crate::ending::Ends;
 use crate::input::Input;
-use crate::runs::{RepoWorkDir, RunId, Runs};
+use crate::runs::{RepoWorkDir, Runs};
 use crate::status::Serving;
 use crate::store::Store;
 use crate::store::local::LocalStore;
@@ -96,15 +96,13 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
         .unwrap_or_else(|e| panic!("opening the database: {e}"))
 }
 
-/// Has the record of run `run` in the database of `work_dir` keep none of
-/// the operator's settings that it started with, as a run that an earlier
-/// release kept.
-pub async fn settings_as_kept_by_an_earlier_release(work_dir: &Path, run: RunId) {
-    sqlx::query("DELETE FROM run_operator_envs WHERE run = ?")
-        .bind(i64::try_from(run.get()).unwrap_or_else(|e| panic!("{run}: {e}")))
-        .execute(&back_door(work_dir).await)
+/// Keeps, through `conn`, the operator's settings of a run that started
+/// with no `session-env` or `session-pass-env`, and gives their ID, which a
+/// run's row refers to. Panics where the database fails.
+pub async fn keep_no_operator_settings(conn: &mut sqlx::SqliteConnection) -> i64 {
+    crate::runs::keep_operator_env(conn, &crate::session_env::OperatorEnv::default())
         .await
-        .unwrap_or_else(|e| panic!("forgetting the operator's settings of a run: {e}"));
+        .unwrap_or_else(|e| panic!("keeping the operator's settings: {e}"))
 }
 
 /// The column that keeps how a run's item, if it has one, stood at its
@@ -195,11 +193,13 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|e| panic!("keeping a run's files: {e}"));
+    let no_settings = keep_no_operator_settings(&mut tx).await;
     sqlx::query(
         "INSERT INTO runs
-            (id, started_at, event, entry, item, item_at_start, pull, branch, files, outcome,
-                discarded, ended_at, reason)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM run_files WHERE hash = ?), ?, ?, ?, ?)",
+            (id, started_at, event, entry, item, item_at_start, pull, branch, files,
+                operator_env, outcome, discarded, ended_at, reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM run_files WHERE hash = ?), ?, ?, ?, ?,
+            ?)",
     )
     .bind(id)
     .bind(started_at)
@@ -213,6 +213,7 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     .bind(record["pull"].as_i64())
     .bind(record["branch"].as_str())
     .bind(format!("kept: {files}"))
+    .bind(no_settings)
     .bind(outcome)
     .bind(record["discarded"].as_bool().unwrap_or(false))
     .bind(ended_at)
@@ -224,28 +225,6 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
     .execute(&mut *tx)
     .await
     .unwrap_or_else(|e| panic!("keeping a run's record: {e}"));
-    let no_settings = serde_json::to_string(&crate::session_env::OperatorEnv::default())
-        .unwrap_or_else(|e| panic!("writing the operator's settings: {e}"));
-    let no_settings_hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
-        no_settings.as_bytes(),
-    ));
-    sqlx::query(
-        "INSERT INTO operator_envs (hash, env) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING",
-    )
-    .bind(&no_settings_hash)
-    .bind(&no_settings)
-    .execute(&mut *tx)
-    .await
-    .unwrap_or_else(|e| panic!("keeping the operator's settings: {e}"));
-    sqlx::query(
-        "INSERT INTO run_operator_envs (run, env)
-            SELECT ?, id FROM operator_envs WHERE hash = ?",
-    )
-    .bind(id)
-    .bind(&no_settings_hash)
-    .execute(&mut *tx)
-    .await
-    .unwrap_or_else(|e| panic!("keeping the operator's settings of a run: {e}"));
     let sessions = record["sessions"]
         .as_array()
         .unwrap_or_else(|| unusable("sessions"));

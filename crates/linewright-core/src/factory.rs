@@ -366,16 +366,6 @@ impl Factory {
             "started"
         );
         let runs = Runs::new(config.database.clone());
-        let given = runs
-            .give_operator_env(&config.operator_env)
-            .await
-            .context("giving the runs of an earlier release the operator's settings")?;
-        if given > 0 {
-            info!(
-                runs = given,
-                "the runs of an earlier release are given the operator's settings as they are now"
-            );
-        }
         let usage_limit = UsageLimitWaits::default();
         let benchmark_runs = BenchmarkRunsRunner::new(
             BenchmarkRuns::new(config.database.clone()),

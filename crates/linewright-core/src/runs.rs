@@ -6,6 +6,9 @@
 pub mod files;
 mod rows;
 
+#[cfg(feature = "test-utils")]
+pub(crate) use rows::keep_operator_env;
+
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::num::NonZeroU32;
@@ -1016,15 +1019,6 @@ impl Runs {
     /// The files kept as `id`.
     pub async fn files(&self, id: FilesId) -> Result<Option<Files>> {
         rows::files(self.db.pool(), id).await
-    }
-
-    /// Gives each run that the record keeps without the operator's
-    /// settings, as an earlier release kept it, `operator_env`, the
-    /// operator's settings as the release starts: an earlier release gave a
-    /// run in flight the settings of its last start, and that start is this
-    /// one. Gives how many runs it gave them.
-    pub async fn give_operator_env(&self, operator_env: &OperatorEnv) -> Result<u64> {
-        rows::give_operator_env(self.db.pool(), operator_env).await
     }
 
     /// Records a run that begins, working, at no stage yet, and gives it its
