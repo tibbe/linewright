@@ -2731,8 +2731,16 @@ async fn a_removal_leaves_what_a_symbolic_link_above_its_paths_points_to() {
 /// they started with.
 static BEFORE_OPERATOR_ENVS: &[Migration] = MIGRATIONS.split_at(44).0;
 
+/// What an upgrade by an operator whose `session-pass-env` passes
+/// `CARGO_*`, and whose `session-env` sets `MODE` to `mode`, may use.
+fn upgrade_settings(mode: &str) -> UpgradeSettings {
+    UpgradeSettings {
+        operator_env: operator_env(&["CARGO_*"], mode),
+    }
+}
+
 #[test_log::test(tokio::test)]
-async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_the_operators_settings()
+async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_the_operators_settings_at_the_upgrade()
  {
     let work_dir = tempfile::tempdir().unwrap();
     let before = Database::open_in(
@@ -2772,20 +2780,11 @@ async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_t
     drop(before);
 
     let runs = crate::runs::Runs::new(
-        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        Database::upgrade(work_dir.path(), &upgrade_settings("then"))
             .await
             .unwrap(),
     );
-    let given = runs
-        .give_operator_env(&operator_env(&["CARGO_*"], "then"))
-        .await
-        .unwrap();
-    let again = runs
-        .give_operator_env(&operator_env(&["CARGO_*"], "later"))
-        .await
-        .unwrap();
 
-    assert_eq!((given, again), (2, 0), "each run is given them once");
     for run in kept {
         let goes_on = runs.as_it_goes_on(run).await.unwrap().unwrap();
         assert_eq!(
@@ -2800,7 +2799,7 @@ async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_t
 async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_run_begun_with_them()
 {
     let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+    let db = Database::upgrade(work_dir.path(), &upgrade_settings("now"))
         .await
         .unwrap();
     let runs = crate::runs::Runs::new(db.clone());
@@ -2831,13 +2830,6 @@ async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_r
         begun.push((run, mode));
     }
 
-    assert_eq!(
-        runs.give_operator_env(&operator_env(&["CARGO_*"], "now"))
-            .await
-            .unwrap(),
-        0,
-        "no run lacks them"
-    );
     for (run, mode) in begun {
         let goes_on = runs.as_it_goes_on(run).await.unwrap().unwrap();
         assert_eq!(
@@ -2850,39 +2842,197 @@ async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_r
         .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(kept, 2, "kept once for the runs that began with the same");
+    assert_eq!(
+        kept, 2,
+        "kept once for the runs that began with the same, and not for an upgrade that gave no run them"
+    );
+}
+
+/// The schema of the build that kept the operator's settings of a run
+/// beside its row.
+static BEFORE_OPERATOR_ENV_COLUMN: &[Migration] = MIGRATIONS.split_at(49).0;
+
+/// Runs 3 and 4 in flight as the build before kept them: run 3 with the
+/// operator's settings it started with, and run 4, which an earlier release
+/// kept, with none.
+const RUNS_BEFORE_OPERATOR_ENV_COLUMN: &str = "
+    INSERT INTO run_files (id, hash, files) VALUES (1, 'h', '{\"pipeline.yaml\":\"on: []\\n\"}');
+    INSERT INTO runs (id, started_at, event, entry, item, item_at_start, files, outcome)
+        VALUES (3, '2026-12-01T09:00:00.000Z', '{}', 1, 7, 'open', 1, 'working'),
+            (4, '2026-12-01T09:05:00.000Z', '{}', 1, 8, 'open', 1, 'working');
+    INSERT INTO operator_envs (id, hash, env)
+        VALUES (1, 'k', '{\"pass\":[\"CARGO_*\"],\"set\":{\"MODE\":\"then\"}}');
+    INSERT INTO run_operator_envs (run, env) VALUES (3, 1);";
+
+/// A work directory whose database has the runs of
+/// [`RUNS_BEFORE_OPERATOR_ENV_COLUMN`], as the build before kept them.
+async fn runs_before_operator_env_column() -> tempfile::TempDir {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_OPERATOR_ENV_COLUMN,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(RUNS_BEFORE_OPERATOR_ENV_COLUMN)
+        .execute(before.pool())
+        .await
+        .unwrap();
+    drop(before);
+    work_dir
 }
 
 #[test_log::test(tokio::test)]
-async fn a_run_in_flight_reads_the_operators_settings_as_the_release_before_kept_them() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
-        .await
-        .unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO run_files (id, hash, files) VALUES (1, 'h', '{\"pipeline.yaml\":\"on: []\\n\"}');
-        INSERT INTO runs (id, started_at, event, entry, item, item_at_start, files, outcome)
-            VALUES (3, '2026-12-01T09:00:00.000Z', '{}', 1, 7, 'open', 1, 'working');
-        INSERT INTO operator_envs (id, hash, env)
-            VALUES (1, 'k', '{\"pass\":[\"CARGO_*\"],\"set\":{\"MODE\":\"then\"}}');
-        INSERT INTO run_operator_envs (run, env) VALUES (3, 1);",
-    )
-    .execute(db.pool())
-    .await
-    .unwrap();
-    let runs = crate::runs::Runs::new(db);
+async fn a_run_in_flight_reads_the_operators_settings_as_the_build_before_kept_them() {
+    let work_dir = runs_before_operator_env_column().await;
+
+    let runs = crate::runs::Runs::new(
+        Database::upgrade(work_dir.path(), &upgrade_settings("now"))
+            .await
+            .unwrap(),
+    );
 
     let goes_on = runs
         .as_it_goes_on(RunId::new(3).unwrap())
         .await
         .unwrap()
         .unwrap();
-
     assert_eq!(goes_on.operator_env, operator_env(&["CARGO_*"], "then"));
     assert_eq!(
         serde_json::to_string(&goes_on.operator_env).unwrap(),
         r#"{"pass":["CARGO_*"],"set":{"MODE":"then"}}"#,
         "kept again as it was, so that it is kept once"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_run_kept_without_the_operators_settings_is_given_them_as_they_are_at_the_upgrade() {
+    let work_dir = runs_before_operator_env_column().await;
+
+    let db = Database::upgrade(work_dir.path(), &upgrade_settings("now"))
+        .await
+        .unwrap();
+
+    let runs = crate::runs::Runs::new(db.clone());
+    let goes_on = runs
+        .as_it_goes_on(RunId::new(4).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(goes_on.operator_env, operator_env(&["CARGO_*"], "now"));
+    let side_tables: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'run_operator_envs'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(side_tables, 0, "the settings are kept in the runs' rows");
+}
+
+#[test_log::test(tokio::test)]
+async fn an_upgrade_by_serve_gives_a_run_kept_without_the_operators_settings_those_of_its_config() {
+    let work_dir = runs_before_operator_env_column().await;
+    let config_dir = tempfile::tempdir().unwrap();
+    let file = config_dir.path().join("linewright.yaml");
+    std::fs::write(
+        &file,
+        "session-pass-env: [CARGO_*]\nsession-env: {MODE: configured}\n",
+    )
+    .unwrap();
+    let mut cli = <crate::config::Cli as clap::Parser>::try_parse_from(["lw", "serve"]).unwrap();
+    cli.settings.config = Some(file);
+    let config = crate::config::Config::resolve(
+        &cli.settings,
+        config_dir.path(),
+        &|_| None,
+        false,
+        &crate::testing::VARIABLES,
+    )
+    .unwrap();
+
+    let runs = crate::runs::Runs::new(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::of(&config))
+            .await
+            .unwrap(),
+    );
+
+    let goes_on = runs
+        .as_it_goes_on(RunId::new(4).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        goes_on.operator_env,
+        operator_env(&["CARGO_*"], "configured")
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_failing_upgrade_gives_no_run_the_operators_settings() {
+    let work_dir = runs_before_operator_env_column().await;
+    let failing: &'static [Migration] = Box::leak(
+        MIGRATIONS
+            .iter()
+            .copied()
+            .chain([Migration::Sql(
+                "INSERT INTO missing (text) VALUES ('fails')",
+            )])
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+
+    let failed = Database::open_in(
+        work_dir.path(),
+        failing,
+        Absent::Leave,
+        Upgrade::With(&upgrade_settings("now")),
+    )
+    .await;
+
+    assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
+    let db = Database::open_in(
+        work_dir.path(),
+        BEFORE_OPERATOR_ENV_COLUMN,
+        Absent::Leave,
+        Upgrade::Refuse,
+    )
+    .await
+    .unwrap();
+    let given: Vec<(i64, i64)> = sqlx::query_as("SELECT run, env FROM run_operator_envs")
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(given, [(3, 1)]);
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM operator_envs")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        kept, 1,
+        "the operator's settings at the upgrade are not kept"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn the_schema_refuses_a_run_without_the_operators_settings() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let refused = sqlx::raw_sql(
+        "INSERT INTO run_files (id, hash, files) VALUES (1, 'h', '{}');
+        INSERT INTO runs (id, started_at, event, entry, files, outcome)
+            VALUES (3, '2026-12-01T09:00:00.000Z', '{}', 1, 1, 'working');",
+    )
+    .execute(db.pool())
+    .await;
+
+    let error = refused.unwrap_err().to_string();
+    assert!(
+        error.contains("NOT NULL constraint failed: runs.operator_env"),
+        "{error}"
     );
 }
 

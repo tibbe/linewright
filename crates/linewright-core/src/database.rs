@@ -20,6 +20,7 @@ mod benchmark_names;
 mod clean_names;
 mod moves;
 mod numbered_runs;
+mod operator_env_column;
 pub(crate) mod removal;
 mod removed_records;
 
@@ -66,6 +67,14 @@ pub(crate) enum Migration {
     /// change of the work directory in the list may move what is at them or
     /// put anything there.
     Removes(fn(&mut sqlx::SqliteConnection) -> BoxFuture<'_, anyhow::Result<removal::Removal>>),
+    /// A change of the rows that reads the operator's settings, run on the
+    /// schema as the change has made it so far.
+    Settings(
+        for<'a> fn(
+            &'a mut sqlx::SqliteConnection,
+            &'a UpgradeSettings,
+        ) -> BoxFuture<'a, anyhow::Result<()>>,
+    ),
 }
 
 /// Every change of the schema, in order: the schema's version is how many of
@@ -121,6 +130,7 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(RESUMES),
     Migration::Sql(WHOLE_BENCHMARKS),
     Migration::Sql(NO_HEAD_MARKS),
+    operator_env_column::REQUIRED,
 ];
 
 /// Deletes every mark of a pull request's head, which [`Mark`] cannot read.
@@ -136,8 +146,8 @@ const RESUMES: &str = "ALTER TABLE runs ADD COLUMN resuming_since TEXT
 
 /// The operator's `session-env` and `session-pass-env` that each run
 /// started with, kept once for every run that started with the same, as
-/// JSON. A run that an earlier release kept has none here until it is given
-/// the operator's settings. The values can be secrets.
+/// JSON. A run that an earlier release kept has none here: a later change
+/// gives it the operator's settings. The values can be secrets.
 const OPERATOR_ENVS: &str = "CREATE TABLE operator_envs (
         id INTEGER PRIMARY KEY,
         hash TEXT NOT NULL UNIQUE,
@@ -1054,20 +1064,25 @@ enum Absent {
 /// [`Config`]: crate::config::Config
 #[derive(Clone, Debug)]
 pub struct UpgradeSettings {
-    _checked: (),
+    /// The operator's `session-env` and `session-pass-env`.
+    operator_env: crate::session_env::OperatorEnv,
 }
 
 impl UpgradeSettings {
     /// What `config`, which is checked, gives an upgrade.
-    pub fn of(_config: &crate::config::Config) -> UpgradeSettings {
-        UpgradeSettings { _checked: () }
+    pub fn of(config: &crate::config::Config) -> UpgradeSettings {
+        UpgradeSettings {
+            operator_env: config.operator_env.clone(),
+        }
     }
 
     /// The settings of an upgrade in a test or a fake, which has no
-    /// operator's config.
+    /// operator's config: no `session-env` or `session-pass-env`.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn for_tests() -> UpgradeSettings {
-        UpgradeSettings { _checked: () }
+        UpgradeSettings {
+            operator_env: crate::session_env::OperatorEnv::default(),
+        }
     }
 }
 
@@ -1361,7 +1376,7 @@ async fn migrate_on(
     lock: &Lock,
     version: u32,
     migrations: &'static [Migration],
-    _settings: &UpgradeSettings,
+    settings: &UpgradeSettings,
 ) -> anyhow::Result<()> {
     let mut tx = conn
         .begin_with("BEGIN IMMEDIATE")
@@ -1420,6 +1435,9 @@ async fn migrate_on(
                 }
             }
             Migration::Rows(change) => change(&mut tx).await.with_context(changing)?,
+            Migration::Settings(change) => {
+                change(&mut tx, settings).await.with_context(changing)?;
+            }
             Migration::Removes(step) => {
                 let removed = step(&mut tx).await.with_context(changing)?;
                 on_work_dir(work_dir, lock, move |work_dir| {

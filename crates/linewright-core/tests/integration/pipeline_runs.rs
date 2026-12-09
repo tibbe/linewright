@@ -1837,19 +1837,13 @@ async fn restarted_while_a_run_designs(
     world: &mut World,
     adjust: impl FnOnce(&mut linewright_core::factory::FactoryConfig),
 ) {
-    stopped_while_a_run_designs(world).await;
-    world.restart(adjust).await;
-}
-
-/// Starts a run on a new issue whose design works until `serve` stops, and
-/// stops `serve`.
-async fn stopped_while_a_run_designs(world: &mut World) {
     let held = world.harness.hold();
     held.writes("designing\n");
     ask_for_work(world);
     world.factory.cycle().await.unwrap();
     held.written("designing").await;
     world.factory.stop().await;
+    world.restart(adjust).await;
 }
 
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
@@ -1952,37 +1946,6 @@ async fn a_run_that_starts_after_the_operators_settings_change_gets_the_new_ones
             ("implement".to_owned(), given_with("new")),
         ],
         "the run in flight keeps the settings it started with; the run after the change gets the new"
-    );
-}
-
-#[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_run_in_flight_that_an_earlier_release_kept_goes_on_with_the_operators_settings_of_the_start()
- {
-    let mut world = with_the_pipeline_passing_cargo_home().await;
-    let given = GivenByTurn::default();
-    scripted_recording(&world, &given, false);
-    stopped_while_a_run_designs(&mut world).await;
-    settings_as_kept_by_an_earlier_release(&world.work_dir, run(1)).await;
-    world
-        .restart(|config| operator_settings(config, &["CARGO_*"], "new"))
-        .await;
-
-    world.poll().await;
-
-    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
-    assert_eq!(
-        recorded.outcome(),
-        Outcome::Done,
-        "{:?}",
-        recorded.state.reason()
-    );
-    assert_eq!(
-        given.lock().unwrap().clone(),
-        [
-            ("design".to_owned(), given_with("new")),
-            ("implement".to_owned(), given_with("new"))
-        ],
-        "an earlier release gave a run in flight the settings of its last start, which is this one"
     );
 }
 
