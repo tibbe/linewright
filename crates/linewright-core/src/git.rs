@@ -110,6 +110,10 @@ async fn git_output(dir: &Path, args: &[&str], env: &GitEnv, input: &[u8]) -> Re
 
 /// Clones `branch` of `url` into `dir`, with each `config` setting, such as
 /// `user.name`, written to the clone's config.
+///
+/// A `url` that is a path is cloned through git's transport, as a URL is,
+/// so a push to it while it is cloned leaves the clone whole:
+/// <https://git-scm.com/docs/git-clone#Documentation/git-clone.txt---no-local>.
 pub async fn clone(
     url: &str,
     dir: &Path,
@@ -124,7 +128,14 @@ pub async fn clone(
         .iter()
         .map(|(key, value)| format!("{key}={value}"))
         .collect();
-    let mut args = vec!["clone", "--quiet", "--no-tags", "--branch", branch];
+    let mut args = vec![
+        "clone",
+        "--quiet",
+        "--no-local",
+        "--no-tags",
+        "--branch",
+        branch,
+    ];
     for setting in &settings {
         args.extend(["--config", setting]);
     }
