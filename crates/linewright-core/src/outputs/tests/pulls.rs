@@ -728,32 +728,107 @@ fn a_cycle_through_a_review_step_shows_the_outputs_that_carry_it_through_the_ste
 }
 
 #[test_log::test]
-fn outputs_of_a_review_that_all_depend_on_each_other_give_no_more_reasons_than_outputs() {
-    let all: Vec<String> = (0..10).map(|at| format!("o{at}")).collect();
-    let mut outputs: Vec<Value> = (0..4)
-        .map(|at| {
-            json!({ "type": "create_pull_request_review_comment", "path": "src/a.rs",
-                "line": 3, "body": "One.", "output_id": format!("o{at}"), "depends-on": all })
-        })
-        .collect();
-    outputs.push(json!({ "type": "submit_pull_request_review", "body": "B.",
-        "output_id": "o4", "depends-on": all }));
-    outputs.extend((5..10).map(|at| {
-        json!({ "type": "add_comment", "body": "A.", "output_id": format!("o{at}"),
-            "depends-on": all })
-    }));
-
+fn a_review_and_its_comments_on_several_cycles_go_back_once() {
     let reasons = sent_back(
-        "create_pull_request_review_comment: { max: 4 }\nsubmit_pull_request_review: {}\n\
-         add_comment: { max: 5 }\n",
-        &json!(outputs),
+        "create_pull_request_review_comment: { max: 2 }\nsubmit_pull_request_review: {}\n\
+         add_comment: { max: 2 }\n",
+        &json!([
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "output_id": "one", "depends-on": "said" },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 4,
+              "body": "Two.", "output_id": "two", "depends-on": "also" },
+            { "type": "submit_pull_request_review", "body": "B." },
+            { "type": "add_comment", "body": "Said.", "output_id": "said", "depends-on": "two" },
+            { "type": "add_comment", "body": "Also.", "output_id": "also", "depends-on": "one" }
+        ]),
     );
 
-    assert!(reasons.len() <= 10, "{reasons:#?}");
     assert_eq!(
-        super::shown(&reasons),
-        (0..10).collect::<Vec<_>>(),
-        "{reasons:#?}"
+        reasons,
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[4]` → `outputs[0]`"
+        ]
+    );
+}
+
+#[test_log::test]
+fn a_review_comment_that_depends_on_its_review_later_in_the_list_starts_the_cycle() {
+    let reasons = sent_back(
+        REVIEWS,
+        &json!([
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "depends-on": "review" },
+            { "type": "submit_pull_request_review", "body": "B.", "output_id": "review" }
+        ]),
+    );
+
+    assert_eq!(
+        reasons,
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[0]`"
+        ]
+    );
+}
+
+#[test_log::test]
+fn a_review_comment_that_depends_only_on_another_of_its_review_is_no_cycle() {
+    let asked = super::asked(
+        "create_pull_request_review_comment: { max: 2 }\nsubmit_pull_request_review: {}\n",
+        &json!([
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "output_id": "one" },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 4,
+              "body": "Two.", "depends-on": "one" },
+            { "type": "submit_pull_request_review", "body": "B." }
+        ]),
+    );
+
+    assert_eq!(
+        asked.steps().iter().map(Step::outputs).collect::<Vec<_>>(),
+        [[0, 1, 2]]
+    );
+}
+
+#[test_log::test]
+fn a_cycle_from_a_review_to_its_comment_on_a_cycle_goes_through_the_comment_twice() {
+    let reasons = sent_back(
+        REVIEWS,
+        &json!([
+            { "type": "submit_pull_request_review", "body": "B." },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "output_id": "one", "depends-on": "said" },
+            { "type": "add_comment", "body": "Said.", "output_id": "said", "depends-on": "one" }
+        ]),
+    );
+
+    assert_eq!(
+        reasons,
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[2]` → `outputs[1]` → `outputs[0]`"
+        ]
+    );
+}
+
+#[test_log::test]
+fn a_review_comment_that_depends_on_itself_is_a_cycle_from_the_first_of_its_step() {
+    let reasons = sent_back(
+        REVIEWS,
+        &json!([
+            { "type": "submit_pull_request_review", "body": "B." },
+            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
+              "body": "One.", "output_id": "one", "depends-on": "one" }
+        ]),
+    );
+
+    assert_eq!(
+        reasons,
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[1]` → `outputs[0]`"
+        ]
     );
 }
 

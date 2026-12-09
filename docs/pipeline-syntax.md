@@ -442,9 +442,11 @@ depend on each other keep the order of the list. An output depends on the
 outputs of its `depends-on`, and on the `create_issue` of each `temporary_id`
 that it names, wherever they are in the list. It is tried only where those
 succeeded. Where outputs depend on each other in a cycle, an output that
-depends on itself included, the result goes back to the session with each
-cycle, such as `` `outputs[0]` → `outputs[2]` → `outputs[0]` ``, and no output
-is made.
+depends on itself included, no output is made, and the result goes back to the
+session with one cycle for each group of outputs that depend on each other,
+such as `` `outputs[0]` → `outputs[2]` → `outputs[0]` ``: the shortest that
+starts at the group's first output in the list, and of two as short, the one
+whose output is earlier in the list where they first differ.
 
 A `submit_pull_request_review` and the review comments of its pull request are
 one step, which takes the review's place in the list and depends on what each
@@ -452,7 +454,8 @@ of its outputs depends on. The review comments of a pull request that no review
 is for are one step too, posted as a `COMMENT` review, which takes a place
 after the end of the list. Where an output of a step fails or is skipped,
 nothing is posted, and each output of the step fails. A review comment that
-depends on its own review is a cycle.
+depends on its own review is a cycle. In a group, a step's outputs count as one,
+and its cycle can go from one of them to another.
 
 | Output | Linewright |
 | --- | --- |
