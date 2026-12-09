@@ -150,7 +150,7 @@ impl Figures {
 
     /// The sum of the two, model by model.
     #[must_use]
-    fn plus(mut self, other: &Figures) -> Figures {
+    pub(crate) fn plus(mut self, other: &Figures) -> Figures {
         for (model, &spend) in &other.0 {
             let summed = match self.0.get(model) {
                 Some(&had) => had.plus(spend),

@@ -7,7 +7,9 @@ use linewright_core::domain::Number;
 use linewright_core::environment::shown::{BuiltShown, EnvironmentShown};
 use linewright_core::holds::Memory;
 use linewright_core::repo_files::FileError;
-use linewright_core::runs::{AfterFailing, Recorded, RunId, StageVisit, State};
+use linewright_core::runs::{
+    AfterFailing, Recorded, RunId, StageVisit, StageVisits, State, VisitKind,
+};
 use linewright_core::status::{FailedPolls, Polling};
 use linewright_core::status::{
     Serving, Status, StatusSources, TrialsInFlight, View, linewright, render, status, working_runs,
@@ -422,16 +424,21 @@ fn run(id: u64, item: u64, stage: &str, state: State) -> Recorded {
         state,
     );
     run.item = Some(open_item(item));
-    run.stages = vec![StageVisit {
+    run.stages = StageVisits::new(vec![StageVisit {
         stage: stage.to_owned(),
         round: NonZeroU32::MIN,
-        wait: stage == "checks",
+        kind: if stage == "checks" {
+            VisitKind::Wait
+        } else {
+            VisitKind::Agent {
+                outputs: vec![],
+                cost: None,
+            }
+        },
         outcome: None,
-        outputs: vec![],
         started_at: run.started_at,
         ended_at: None,
-        cost: None,
-    }];
+    }]);
     run
 }
 

@@ -27,7 +27,7 @@ pub use wait::WaitRead;
 
 use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;
-use crate::pipeline::{Arrival, Outcome, Pipeline, StageName};
+use crate::pipeline::{Arrival, Outcome, StageName};
 use crate::runs::RunId;
 use crate::store::events::EventFacts;
 use crate::store::json::EventJson;
@@ -138,24 +138,6 @@ impl Position {
         Position {
             stage: arrival.stage().clone(),
             frames: Frames(arrival.enters().iter().map(Frame::first).collect()),
-        }
-    }
-
-    /// The stage `stage` of `pipeline`, in the groups around it, each in its
-    /// first round but for the innermost, in `round`: where a run is, by the
-    /// round that its record keeps with its visit to the stage.
-    pub fn recorded(stage: StageName, round: NonZeroU32, pipeline: &Pipeline) -> Position {
-        let mut frames: Vec<Frame> = pipeline
-            .groups_around(&stage)
-            .iter()
-            .map(Frame::first)
-            .collect();
-        if let Some(innermost) = frames.last_mut() {
-            innermost.round = round;
-        }
-        Position {
-            stage,
-            frames: Frames(frames),
         }
     }
 

@@ -398,7 +398,7 @@ pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
                 at: at(start)?,
             })
             .await?;
-        let visit = runs.at(id, stage, NonZeroU32::MIN, at(start)?).await?;
+        let visit = linewright_core::testing::runs::come_to(&runs, id, stage, at(start)?).await?;
         if failed {
             runs.fail(id, &"it timed out after 30m", at(end)?).await?;
             continue;
@@ -444,7 +444,7 @@ pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
             at: at("08:05")?,
         })
         .await?;
-    runs.at(id, "sketch", NonZeroU32::MIN, at("08:05")?).await?;
+    linewright_core::testing::runs::come_to(&runs, id, "sketch", at("08:05")?).await?;
     runs.fail(id, &"it timed out after 15m", at("08:20")?).await
 }
 
@@ -530,10 +530,10 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
             at: "2026-03-02T08:12:00Z".parse()?,
         })
         .await?;
-    runs.at(
+    linewright_core::testing::runs::come_to(
+        &runs,
         stacked,
         "sketch",
-        NonZeroU32::MIN,
         "2026-03-02T08:12:00Z".parse()?,
     )
     .await?;
@@ -561,7 +561,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
             at,
         })
         .await?;
-    runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
+    linewright_core::testing::runs::come_to(&runs, id, "sketch", at).await?;
     Ok(())
 }
 
@@ -627,7 +627,7 @@ pub async fn merged_closing_run(store: &LocalStore, work_dir: &Path) -> Result<(
             at: start,
         })
         .await?;
-    let visit = runs.at(sketched, "sketch", NonZeroU32::MIN, start).await?;
+    let visit = linewright_core::testing::runs::come_to(&runs, sketched, "sketch", start).await?;
     runs.stage_ended(sketched, visit, "sketch", &[], None, end)
         .await?;
     runs.done(sketched, end).await?;
@@ -671,7 +671,7 @@ async fn sketch_once_merged(
             at,
         })
         .await?;
-    runs.at(id, "sketch", NonZeroU32::MIN, at).await?;
+    linewright_core::testing::runs::come_to(runs, id, "sketch", at).await?;
     Ok((id, at))
 }
 
@@ -1254,7 +1254,7 @@ fn run_output(output: &Path, task: &SeedTask, ending: Ending, said: &str) -> Res
         "stages": [{
             "stage": "design",
             "round": 1,
-            "wait": false,
+            "kind": "agent",
             "outcome": null,
             "outputs": [],
             "started_at": "2026-03-01T16:00:05Z",
@@ -1587,8 +1587,8 @@ async fn insert_run(
     insert_session(pool, id, 0, (dir, at.worker, &harness), true).await?;
     sqlx::query(
         "INSERT INTO run_stages
-            (run, visit, stage, round, wait, outcome, started_at, ended_at, session)
-         VALUES (?, 1, ?, 1, 0, ?, ?, ?, 0)",
+            (run, visit, stage, round, kind, outcome, started_at, ended_at, session)
+         VALUES (?, 1, ?, 1, 'agent', ?, ?, ?, 0)",
     )
     .bind(id)
     .bind(at.stage)
@@ -1965,8 +1965,8 @@ pub async fn gone_on_run(work_dir: &Path) -> Result<()> {
     for (visit, (stage, outcome, started_at, ended_at, session)) in stages.into_iter().enumerate() {
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, stage, round, wait, outcome, started_at, ended_at, session)
-             VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?)",
+                (run, visit, stage, round, kind, outcome, started_at, ended_at, session)
+             VALUES (?, ?, ?, 1, 'agent', ?, ?, ?, ?)",
         )
         .bind(GONE_ON_RUN)
         .bind(i64::try_from(visit + 1)?)
@@ -2091,8 +2091,8 @@ impl SketchingRun {
         )
         .await?;
         sqlx::query(
-            "INSERT INTO run_stages (run, visit, stage, round, wait, started_at, session)
-             VALUES (?, 1, 'sketch', 1, 0, ?, 0)",
+            "INSERT INTO run_stages (run, visit, stage, round, kind, started_at, session)
+             VALUES (?, 1, 'sketch', 1, 'agent', ?, 0)",
         )
         .bind(self.id)
         .bind(self.started_at)
@@ -2383,14 +2383,18 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
         let visit: &mut i64 = visits.entry(run).or_default();
         *visit += 1;
         sqlx::query(
-            "INSERT INTO run_stages (run, visit, stage, round, wait, wait_commit, session, outcome,
+            "INSERT INTO run_stages (run, visit, stage, round, kind, wait_commit, session, outcome,
                     started_at, ended_at)
              VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
         )
         .bind(run)
         .bind(*visit)
         .bind(stage)
-        .bind(wait_commit.is_some())
+        .bind(if wait_commit.is_some() {
+            "wait"
+        } else {
+            "agent"
+        })
         .bind(wait_commit)
         .bind(session)
         .bind(outcome)

@@ -819,17 +819,14 @@ pub(super) async fn with_a_pull_request() -> Pages {
         "2026-10-01T11:50:00Z",
     )
     .await;
-    pages
-        .sources
-        .runs
-        .at(
-            run,
-            "review",
-            std::num::NonZeroU32::MIN,
-            at("2026-10-01T11:50:00Z"),
-        )
-        .await
-        .unwrap();
+    linewright_core::testing::runs::come_to(
+        &pages.sources.runs,
+        run,
+        "review",
+        at("2026-10-01T11:50:00Z"),
+    )
+    .await
+    .unwrap();
     publish_items(
         &pages,
         &[Number(1), Number(2), Number(3), Number(4), pull],

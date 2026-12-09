@@ -22,7 +22,7 @@ use crate::domain::{
     Timestamp, label,
 };
 use crate::engine::{Hold, Why};
-use crate::runs::{Output, Recorded, RunId, State};
+use crate::runs::{Output, Recorded, RunId, StageVisit, State};
 
 /// A status of an item, each a column of the board, in the board's order,
 /// left to right.
@@ -440,8 +440,8 @@ impl<'a> Known<'a> {
             run.on(number)
                 || run
                     .stages
-                    .iter()
-                    .any(|visit| visit.outputs.contains(&Output::PullRequest(number.0)))
+                    .leaves()
+                    .any(|visit| visit.outputs().contains(&Output::PullRequest(number.0)))
         }) || self.filed_by(number).is_some()
             || self.waits_on(&[number]).next().is_some()
     }
@@ -450,9 +450,9 @@ impl<'a> Known<'a> {
     fn filed_by(&self, number: Number) -> Option<&'a Recorded> {
         self.runs.iter().find(|run| {
             run.stages
-                .iter()
-                .flat_map(|visit| &visit.outputs)
-                .any(|output| *output == Output::Issue(number.0))
+                .leaves()
+                .flat_map(StageVisit::outputs)
+                .any(|output| output == Output::Issue(number.0))
         })
     }
 
@@ -659,9 +659,9 @@ pub fn work_items(runs: &[Recorded], waiting: &[Waiting]) -> BTreeSet<Number> {
         numbers.extend(run.pull);
         numbers.extend(
             run.stages
-                .iter()
-                .flat_map(|visit| &visit.outputs)
-                .map(|output| output.number()),
+                .leaves()
+                .flat_map(StageVisit::outputs)
+                .map(Output::number),
         );
     }
     numbers.extend(waiting.iter().filter_map(|waiting| waiting.item));
@@ -1004,7 +1004,11 @@ fn ended(item: &ItemSeen) -> Option<Ended> {
 
 /// The stage `run` is at, and since when as of `now`.
 fn running(run: &Recorded, now: Timestamp) -> Running {
-    let visit = run.stages.last().filter(|visit| visit.ended_at.is_none());
+    let visit = run
+        .stages
+        .last_leaf()
+        .map(|(_, visit)| visit)
+        .filter(|visit| visit.ended_at.is_none());
     let since = visit.map_or(run.started_at, |visit| visit.started_at);
     Running {
         stage: visit.map(|visit| visit.stage.clone()),

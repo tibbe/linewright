@@ -109,3 +109,46 @@ pub fn operator_env(pass: &[&str], mode: &str) -> crate::session_env::OperatorEn
             .unwrap_or_else(|e| panic!("the operator's `session-env`: {e}")),
     )
 }
+
+/// Where a run is at the stage `stage`, outside every group.
+pub fn at_top(stage: &str) -> crate::engine::Position {
+    crate::engine::Position {
+        stage: crate::pipeline::StageName::new(stage)
+            .unwrap_or_else(|| panic!("`{stage}` is no stage's name")),
+        frames: crate::engine::Frames::default(),
+    }
+}
+
+/// Records that run `run` came to the agent stage `stage`, outside every
+/// group, at `at`, and gives its visit.
+///
+/// # Errors
+///
+/// As [`Runs::arrive`].
+pub async fn come_to(
+    runs: &Runs,
+    run: RunId,
+    stage: &str,
+    at: crate::domain::Timestamp,
+) -> anyhow::Result<crate::runs::Visit> {
+    let moved = crate::engine::Moved::default();
+    Ok(runs.arrive(run, &moved, &at_top(stage), at).await?.visit)
+}
+
+/// Records that run `run` came to the wait `stage`, outside every group,
+/// about `commit`, at `at`.
+///
+/// # Errors
+///
+/// As [`Runs::come_to_wait`].
+pub async fn come_to_wait(
+    runs: &Runs,
+    run: RunId,
+    stage: &str,
+    commit: &crate::git::CommitId,
+    at: crate::domain::Timestamp,
+) -> anyhow::Result<crate::runs::CameToWait> {
+    let moved = crate::engine::Moved::default();
+    runs.come_to_wait(run, &moved, &at_top(stage), commit, at)
+        .await
+}

@@ -17,7 +17,7 @@ use crate::git::{self, CommitId};
 use crate::input::Input;
 use crate::name::Name;
 use crate::pipeline::StageName;
-use crate::runs::{Recorded, RunId, Runs, Visit};
+use crate::runs::{Recorded, RunId, Runs, Visit, VisitKind};
 use crate::store::{Properties, RecordedItem, RecordedProperties, Store, properties};
 
 mod item;
@@ -272,16 +272,16 @@ pub fn stages_gone_through(run: &Recorded) -> Vec<StageName> {
 /// the visit of its first time.
 fn agent_stages(run: &Recorded) -> Vec<(StageName, Visit)> {
     let mut stages: Vec<(StageName, Visit)> = vec![];
-    for (n, visit) in run.stages.iter().enumerate() {
-        let Some(stage) = StageName::new(&visit.stage).filter(|_| !visit.wait) else {
+    for (at, visit) in run.stages.numbered() {
+        let VisitKind::Agent { .. } = visit.kind else {
+            continue;
+        };
+        let Some(stage) = StageName::new(&visit.stage) else {
             continue;
         };
         if stages.iter().any(|(seen, _)| *seen == stage) {
             continue;
         }
-        let Some(at) = u32::try_from(n + 1).ok().and_then(Visit::new) else {
-            continue;
-        };
         stages.push((stage, at));
     }
     stages
@@ -362,7 +362,7 @@ async fn captured_input(
         }
     };
     let input = input.ok_or(CaptureError::NoInput(run))?;
-    let session = match &input.session {
+    let session = match input.sessions.first() {
         None => None,
         Some(up_to) => {
             let entry = recorded

@@ -1593,8 +1593,7 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     let now = pages.clock.now();
     let start = "2026-10-01T11:00:00Z";
     let design = linewright_core::testing::runs::begun(runs, Some(1), start).await;
-    let visit = runs
-        .at(design, "design", std::num::NonZeroU32::MIN, at(start))
+    let visit = linewright_core::testing::runs::come_to(runs, design, "design", at(start))
         .await
         .unwrap();
     runs.stage_ended(
@@ -1609,10 +1608,10 @@ async fn with_work(require_label: Option<&str>) -> Pages {
     .unwrap();
     runs.done(design, at("2026-10-01T11:10:00Z")).await.unwrap();
     let implement = linewright_core::testing::runs::begun(runs, Some(2), start).await;
-    runs.at(
+    linewright_core::testing::runs::come_to(
+        runs,
         implement,
         "implement",
-        std::num::NonZeroU32::MIN,
         at("2026-10-01T11:48:00Z"),
     )
     .await

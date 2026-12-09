@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AfterFailing, AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, StageVisit, StartedBy,
+    AfterFailing, AtStart, Outcome, Ran, Recorded, RunId, SessionEntry, StageVisits, StartedBy,
     StartedItem, State,
 };
 use crate::cost::{RunCost, SessionCost};
@@ -32,7 +32,7 @@ pub(super) struct Record {
     ended_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
-    stages: Vec<StageVisit>,
+    stages: StageVisits,
     sessions: Vec<RecordedSession>,
 }
 

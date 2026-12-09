@@ -1674,12 +1674,11 @@ impl Pipelines {
                 Some((
                     *visit,
                     engine::Kept {
-                        position: Position::recorded(
-                            StageName::new(&at.stage)
+                        position: Position {
+                            stage: StageName::new(&at.stage)
                                 .with_context(|| format!("`{}` is not a stage's name", at.stage))?,
-                            at.round,
-                            files.pipeline(),
-                        ),
+                            frames: at.frames.clone(),
+                        },
                         since: *since,
                         stood,
                     },

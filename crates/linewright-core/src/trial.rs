@@ -163,7 +163,7 @@ impl KeptStageCost {
 /// that order, then any other in the order the run came to it.
 fn stage_costs(recorded: &Recorded, order: &[String]) -> Vec<KeptStageCost> {
     let mut names: Vec<&str> = order.iter().map(String::as_str).collect();
-    for visit in &recorded.stages {
+    for visit in recorded.stages.leaves() {
         if !names.contains(&visit.stage.as_str()) {
             names.push(&visit.stage);
         }
@@ -173,12 +173,12 @@ fn stage_costs(recorded: &Recorded, order: &[String]) -> Vec<KeptStageCost> {
         .filter_map(|name| {
             let mut visits = recorded
                 .stages
-                .iter()
-                .filter(|visit| !visit.wait && visit.stage == name)
+                .leaves()
+                .filter(|visit| !visit.is_wait() && visit.stage == name)
                 .peekable();
             visits.peek()?;
             let all = visits.fold(Spend::ZERO, |all, visit| {
-                all.plus(visit.cost.as_ref().map_or(Spend::UNKNOWN, Figures::all))
+                all.plus(visit.cost().as_ref().map_or(Spend::UNKNOWN, Figures::all))
             });
             Some(KeptStageCost {
                 stage: name.to_string(),
@@ -889,7 +889,7 @@ async fn run_in(
     RunFiles::new(out.path()).write(&recorded)?;
     let stages: Vec<StageGone> = recorded
         .stages
-        .iter()
+        .leaves()
         .map(|visit| StageGone {
             stage: visit.stage.clone(),
             round: visit.round,

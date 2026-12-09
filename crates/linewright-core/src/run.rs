@@ -27,12 +27,12 @@ use crate::outputs::{
     self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, PullShown, Reads,
     Required, ReviewStep, Shown, Step,
 };
-use crate::pipeline::{AgentStage, Files, Outcome, Stage, StageName};
+use crate::pipeline::{AgentStage, Files, Outcome, Stage, StageName, WorkerName};
 use crate::prompts;
 use crate::results::{self, ParseError};
 use crate::runs::{
-    End, Journalled, Next, NumberedSession, Output, OutputKey, Ran, RunId, Runs, SessionNumber,
-    SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
+    Arrived, End, Journalled, Next, NumberedSession, Output, OutputKey, Ran, RunId, Runs,
+    SessionNumber, SessionReports, StageSession, UnexpectedEnd, Visit, WorkerSession, WriteKey,
 };
 use crate::session::{
     self, Cancellation, Ended, Failure, LogTail, RecordsSessions, SessionCtx, Sessions, Workspace,
@@ -491,8 +491,11 @@ impl Run<'_> {
         let mut step = match first {
             First::Started => self.next(Happened::Started)?,
             First::AtStage(position) => Advance::Work {
+                moved: Moved {
+                    ends: 0,
+                    enters: position.frames.as_slice().to_vec(),
+                },
                 position,
-                moved: Moved::default(),
             },
             First::Restarted => {
                 self.restart().await?;
@@ -605,9 +608,9 @@ impl Run<'_> {
                         Making::Failed(reason) => self.next(Happened::Failed(reason))?,
                     }
                 }
-                Advance::Work { position, .. } => {
+                Advance::Work { position, moved } => {
                     self.state.at = At::Working(position.clone());
-                    match self.agent_stage(&position).await? {
+                    match Box::pin(self.agent_stage(&position, &moved)).await? {
                         StageWent::Done if self.only_at(&position.stage).is_some() => {
                             Advance::Done {
                                 moved: Moved::default(),
@@ -621,7 +624,9 @@ impl Run<'_> {
                     }
                 }
                 Advance::Wait {
-                    position, deadline, ..
+                    position,
+                    deadline,
+                    moved,
                 } => {
                     let pull = self
                         .state
@@ -634,17 +639,15 @@ impl Run<'_> {
                         .pull_head(pull)
                         .await
                         .with_context(|| format!("reading the head of {pull} to wait on"))?;
-                    let came = self
-                        .shell
-                        .runs
-                        .come_to_wait(
-                            self.id(),
-                            position.stage.as_str(),
-                            position.round(),
-                            &commit,
-                            self.now(),
-                        )
-                        .await?;
+                    let came = Box::pin(self.shell.runs.come_to_wait(
+                        self.id(),
+                        &moved,
+                        &position,
+                        &commit,
+                        self.now(),
+                    ))
+                    .await?;
+                    Box::pin(self.record_groups_input(&moved, &came.arrived)).await?;
                     self.state.at = At::Waiting {
                         position,
                         deadline,
@@ -660,7 +663,7 @@ impl Run<'_> {
                             operator_env: Arc::clone(&self.operator_env),
                             event: self.event.clone(),
                             branch: self.branch.clone(),
-                            visit: came.visit,
+                            visit: came.arrived.visit,
                             taken: self.taken.clone(),
                         }),
                         cancelled: came.cancelled,
@@ -806,6 +809,44 @@ impl Run<'_> {
             .transpose()
     }
 
+    /// Records the run's input as it entered each group of `moved`, by its
+    /// visit in `arrived`, with the sessions of the group's workers.
+    async fn record_groups_input(&self, moved: &Moved, arrived: &Arrived) -> Result<()> {
+        let files = Arc::clone(&self.files);
+        for (frame, visit) in moved.enters.iter().zip(&arrived.entered) {
+            self.record_visit_input(*visit, files.pipeline().workers_in(&frame.group))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Records the run's input as its visit `visit` starts, with the
+    /// session of each of `workers` that has one now.
+    async fn record_visit_input<'w>(
+        &self,
+        visit: Visit,
+        workers: impl IntoIterator<Item = &'w WorkerName>,
+    ) -> Result<()> {
+        let mut sessions = vec![];
+        for worker in workers {
+            if let Some(numbered) = self.shell.runs.session(self.id(), worker.as_str()).await? {
+                sessions.push(numbered.session);
+            }
+        }
+        record_input(
+            self.shell,
+            &self.state,
+            self.branch.as_deref(),
+            &self.event,
+            InputAt::Visit {
+                visit,
+                sessions: &sessions,
+            },
+        )
+        .await;
+        Ok(())
+    }
+
     /// Fails the run where `error`, which stopped its drive, holds a
     /// request to GitHub that failed: a read that the run needed. Any other
     /// error, and any error once the run is stopped, is given back, leaving
@@ -838,7 +879,7 @@ impl Run<'_> {
     /// The agent stage at `position`, with the outputs of its result: its
     /// worker's session sent the stage's prompt, its result checked and sent
     /// back as the contract says, and the outputs made.
-    async fn agent_stage(&mut self, position: &Position) -> Result<StageWent> {
+    async fn agent_stage(&mut self, position: &Position, moved: &Moved) -> Result<StageWent> {
         let files = Arc::clone(&self.files);
         let stage = agent(&files, &position.stage)
             .with_context(|| format!("the pipeline has no agent stage `{}`", position.stage))?;
@@ -853,33 +894,16 @@ impl Run<'_> {
                 visit
             }
             None => {
-                let visit = self
-                    .shell
-                    .runs
-                    .at(
-                        self.id(),
-                        position.stage.as_str(),
-                        position.round(),
-                        self.now(),
-                    )
-                    .await?;
-                let session = self
-                    .shell
-                    .runs
-                    .session(self.id(), stage.worker().as_str())
-                    .await?;
-                record_input(
-                    self.shell,
-                    &self.state,
-                    self.branch.as_deref(),
-                    &self.event,
-                    InputAt::Stage {
-                        visit,
-                        session: session.as_ref().map(|numbered| &numbered.session),
-                    },
-                )
-                .await;
-                visit
+                let arrived = Box::pin(self.shell.runs.arrive(
+                    self.id(),
+                    moved,
+                    position,
+                    self.now(),
+                ))
+                .await?;
+                Box::pin(self.record_groups_input(moved, &arrived)).await?;
+                Box::pin(self.record_visit_input(arrived.visit, [stage.worker()])).await?;
+                arrived.visit
             }
         };
         let worker = stage.worker().as_str();
@@ -1908,23 +1932,21 @@ fn pull_shown(pull: &crate::store::changes::StorePull) -> PullShown {
     }
 }
 
-/// Records that the run `run` failed for `reason`, and, on its item,
-/// `item`, says why, with the end of the log that `tail` gives, and adds
 /// When a run records what it is given.
 pub(crate) enum InputAt<'a> {
     Start,
-    /// As the stage of `visit` starts, going on in the worker's `session`
-    /// where it has one.
-    Stage {
+    /// As the visit `visit` of an agent stage or a group starts, with the
+    /// `sessions` that its workers have then.
+    Visit {
         visit: Visit,
-        session: Option<&'a WorkerSession>,
+        sessions: &'a [WorkerSession],
     },
 }
 
 /// Records, where `shell`'s runs record their input, what the run `state`,
-/// on `branch` and started by `event`, is given now, `at` its start or as a
-/// stage starts: for a stage that goes on in its worker's session, with that
-/// session's record up to now. A record that fails is logged: the run goes on
+/// on `branch` and started by `event`, is given now, `at` its start or as an
+/// agent stage or a group starts: then with the record of each session of
+/// its workers up to now. A record that fails is logged: the run goes on
 /// without it.
 pub(crate) async fn record_input(
     shell: &Shell,
@@ -1948,12 +1970,15 @@ pub(crate) async fn record_input(
         let mut given = input::record(shell.sessions.store.as_ref(), &wanted, now, event).await?;
         match at {
             InputAt::Start => shell.runs.record_input(state.id, &given).await,
-            InputAt::Stage { visit, session } => {
-                given.session = session.map(|session| input::SessionUpTo {
-                    worker: session.worker.clone(),
-                    bytes: std::fs::metadata(session.record.join(crate::task::TRANSCRIPT))
-                        .map_or(0, |metadata| metadata.len()),
-                });
+            InputAt::Visit { visit, sessions } => {
+                given.sessions = sessions
+                    .iter()
+                    .map(|session| input::SessionUpTo {
+                        worker: session.worker.clone(),
+                        bytes: std::fs::metadata(session.record.join(crate::task::TRANSCRIPT))
+                            .map_or(0, |metadata| metadata.len()),
+                    })
+                    .collect();
                 shell.runs.record_stage_input(state.id, visit, &given).await
             }
         }

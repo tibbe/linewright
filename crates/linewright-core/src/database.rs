@@ -23,6 +23,7 @@ mod numbered_runs;
 mod operator_env_column;
 pub(crate) mod removal;
 mod removed_records;
+mod stage_tree;
 
 /// The database's file, in the work directory.
 const DATABASE_FILE: &str = "linewright.db";
@@ -131,6 +132,8 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(WHOLE_BENCHMARKS),
     Migration::Sql(NO_HEAD_MARKS),
     operator_env_column::REQUIRED,
+    stage_tree::VISITS,
+    stage_tree::TRIAL_RUNS,
 ];
 
 /// Deletes every mark of a pull request's head, which [`Mark`] cannot read.

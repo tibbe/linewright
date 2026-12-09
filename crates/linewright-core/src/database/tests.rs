@@ -3429,3 +3429,303 @@ async fn a_work_directory_that_remembers_heads_of_pull_requests_loads_with_its_o
         ]
     );
 }
+
+/// The schema of 0.28.0, before runs kept their stage visits as a tree.
+static OF_0_28: &[Migration] = MIGRATIONS.split_at(50).0;
+
+/// A pipeline file of 0.28.0 whose loop `fix-checks` waits for checks and
+/// has `fix-ci` fix them, then `ready` follows.
+const LOOPED_0_28: &str = "workers:\n  builder: {}\non: []\nstages:\n  implement:\n    worker: builder\n    next:\n      done:\n        then: fix-checks\n  fix-checks:\n    loop: 2\n    start: checks\n    stages:\n      checks:\n        wait: checks\n        deadline: 6h\n        next:\n          passed:\n            then: end\n          failed:\n            then: fix-ci\n      fix-ci:\n        worker: builder\n        next:\n          done:\n            then: checks\n    then: ready\n  ready:\n    worker: builder\n    next:\n      done: {}\n";
+
+/// Runs of 0.28.0 through [`LOOPED_0_28`]: run 1 done after the loop, in
+/// two rounds, `fix-ci` having filed #9 with the input it recorded as it
+/// started; run 2 waiting in the loop; run 3 failed in it; run 4 done as
+/// the loop ended; and run 5, of a pipeline file that does not read.
+fn runs_of_0_28() -> String {
+    let files = serde_json::to_string(&serde_json::json!({ "pipeline.yaml": LOOPED_0_28 }))
+        .unwrap()
+        .replace('\'', "''");
+    format!(
+        "INSERT INTO run_files (id, hash, files) VALUES (1, 'h1', '{files}'),
+            (2, 'h2', '{{\"pipeline.yaml\": \"stages: [\"}}');
+        INSERT INTO operator_envs (id, hash, env) VALUES (1, 'k', '{{\"pass\": [], \"set\": {{}}}}');
+        INSERT INTO runs (id, started_at, event, entry, item, item_at_start, pull, outcome,
+                ended_at, reason, files, operator_env)
+            VALUES (1, '2026-12-01T09:00:00Z', '{{}}', 1, 7, 'open', 10, 'done',
+                    '2026-12-01T09:50:00Z', NULL, 1, 1),
+                (2, '2026-12-01T10:00:00Z', '{{}}', 1, 8, 'open', 11, 'waiting', NULL, NULL, 1, 1),
+                (3, '2026-12-01T11:00:00Z', '{{}}', 1, 9, 'open', 12, 'failed',
+                    '2026-12-01T11:30:00Z', 'it timed out', 1, 1),
+                (4, '2026-12-01T12:00:00Z', '{{}}', 1, 13, 'open', 14, 'done',
+                    '2026-12-01T12:30:00Z', NULL, 1, 1),
+                (5, '2026-12-01T13:00:00Z', '{{}}', 1, 15, 'open', NULL, 'done',
+                    '2026-12-01T13:10:00Z', NULL, 2, 1);
+        INSERT INTO run_stages (run, visit, stage, round, wait, wait_commit, outcome, started_at,
+                ended_at)
+            VALUES (1, 1, 'implement', 1, 0, NULL, 'done', '2026-12-01T09:00:01Z',
+                    '2026-12-01T09:10:00Z'),
+                (1, 2, 'checks', 1, 1, 'c1', 'failed', '2026-12-01T09:10:00Z',
+                    '2026-12-01T09:20:00Z'),
+                (1, 3, 'fix-ci', 1, 0, NULL, 'done', '2026-12-01T09:20:00Z',
+                    '2026-12-01T09:30:00Z'),
+                (1, 4, 'checks', 2, 1, 'c2', 'passed', '2026-12-01T09:30:00Z',
+                    '2026-12-01T09:40:00Z'),
+                (1, 5, 'ready', 1, 0, NULL, 'done', '2026-12-01T09:40:00Z',
+                    '2026-12-01T09:50:00Z'),
+                (2, 1, 'implement', 1, 0, NULL, 'done', '2026-12-01T10:00:01Z',
+                    '2026-12-01T10:10:00Z'),
+                (2, 2, 'checks', 1, 1, 'c3', NULL, '2026-12-01T10:10:00Z', NULL),
+                (3, 1, 'implement', 1, 0, NULL, 'done', '2026-12-01T11:00:01Z',
+                    '2026-12-01T11:10:00Z'),
+                (3, 2, 'checks', 1, 1, 'c4', 'failed', '2026-12-01T11:10:00Z',
+                    '2026-12-01T11:20:00Z'),
+                (3, 3, 'fix-ci', 1, 0, NULL, NULL, '2026-12-01T11:20:00Z',
+                    '2026-12-01T11:30:00Z'),
+                (4, 1, 'implement', 1, 0, NULL, 'done', '2026-12-01T12:00:01Z',
+                    '2026-12-01T12:10:00Z'),
+                (4, 2, 'checks', 1, 1, 'c5', 'passed', '2026-12-01T12:10:00Z',
+                    '2026-12-01T12:30:00Z'),
+                (5, 1, 'checks', 1, 0, NULL, 'done', '2026-12-01T13:00:01Z',
+                    '2026-12-01T13:10:00Z');
+        INSERT INTO run_outputs (run, visit, seq, kind, number) VALUES (1, 3, 0, 'issue', 9);
+        INSERT INTO run_output_ends (run, visit, output, end)
+            VALUES (1, 3, 0, '{{\"end\": \"done\", \"warnings\": []}}');
+        INSERT INTO run_stage_inputs (run, visit, input)
+            VALUES (1, 3, '{{\"api_version\": \"v\", \"start\": \"2026-12-01T09:20:00Z\",
+                \"items\": [], \"heads\": {{}}, \"properties\": {{\"resources\": {{}}}},
+                \"event\": {{}}, \"session\": {{\"worker\": \"builder\", \"bytes\": 120}}}}'),
+                (1, 1, '{{\"api_version\": \"v\", \"start\": \"2026-12-01T09:00:01Z\",
+                \"items\": [], \"heads\": {{}}, \"properties\": {{\"resources\": {{}}}},
+                \"event\": {{}}}}');"
+    )
+}
+
+/// The rows of run `id` in `runs`: each visit's depth, stage, round,
+/// outcome and whether it ended.
+async fn tree_rows(
+    runs: &crate::runs::Runs,
+    id: u64,
+) -> Vec<(usize, String, u32, Option<String>, bool)> {
+    runs.get(RunId::new(id).unwrap())
+        .await
+        .unwrap()
+        .unwrap()
+        .stages
+        .rows()
+        .map(|(depth, visit)| {
+            (
+                depth,
+                visit.stage.clone(),
+                visit.round.get(),
+                visit.outcome.clone(),
+                visit.ended_at.is_some(),
+            )
+        })
+        .collect()
+}
+
+fn tree_row(
+    depth: usize,
+    stage: &str,
+    round: u32,
+    outcome: Option<&str>,
+    ended: bool,
+) -> (usize, String, u32, Option<String>, bool) {
+    (
+        depth,
+        stage.to_owned(),
+        round,
+        outcome.map(str::to_owned),
+        ended,
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_0_28_opens_with_each_loop_a_run_went_through_as_a_visit_holding_its_stages()
+{
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        OF_0_28,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(runs_of_0_28()))
+        .execute(before.pool())
+        .await
+        .unwrap();
+    drop(before);
+
+    let runs = crate::runs::Runs::new(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
+
+    assert_eq!(
+        tree_rows(&runs, 1).await,
+        [
+            tree_row(0, "implement", 1, Some("done"), true),
+            tree_row(0, "fix-checks", 1, Some("passed"), true),
+            tree_row(1, "checks", 1, Some("failed"), true),
+            tree_row(1, "fix-ci", 1, Some("done"), true),
+            tree_row(1, "checks", 2, Some("passed"), true),
+            tree_row(0, "ready", 1, Some("done"), true),
+        ],
+        "a run done after the loop"
+    );
+    assert_eq!(
+        tree_rows(&runs, 2).await,
+        [
+            tree_row(0, "implement", 1, Some("done"), true),
+            tree_row(0, "fix-checks", 1, None, false),
+            tree_row(1, "checks", 1, None, false),
+        ],
+        "a run waiting in the loop"
+    );
+    assert_eq!(
+        tree_rows(&runs, 3).await,
+        [
+            tree_row(0, "implement", 1, Some("done"), true),
+            tree_row(0, "fix-checks", 1, None, false),
+            tree_row(1, "checks", 1, Some("failed"), true),
+            tree_row(1, "fix-ci", 1, None, true),
+        ],
+        "a run that failed in the loop leaves it open"
+    );
+    assert_eq!(
+        tree_rows(&runs, 4).await,
+        [
+            tree_row(0, "implement", 1, Some("done"), true),
+            tree_row(0, "fix-checks", 1, Some("passed"), true),
+            tree_row(1, "checks", 1, Some("passed"), true),
+        ],
+        "a run done as the loop ended"
+    );
+    assert_eq!(
+        tree_rows(&runs, 5).await,
+        [tree_row(0, "checks", 1, Some("done"), true)],
+        "a run whose pipeline file does not read has no loops"
+    );
+    let first = runs.get(RunId::new(1).unwrap()).await.unwrap().unwrap();
+    let (fix_ci, visit) = first.stages.first("fix-ci").unwrap();
+    assert_eq!(visit.outputs(), [crate::runs::Output::Issue(9)]);
+    assert_eq!(
+        runs.ends(RunId::new(1).unwrap())
+            .await
+            .unwrap()
+            .keys()
+            .map(|key| key.visit)
+            .collect::<Vec<_>>(),
+        [fix_ci],
+        "the end of an output follows its visit"
+    );
+    let input = runs
+        .read_stage_input(RunId::new(1).unwrap(), fix_ci)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        input.sessions,
+        [crate::input::SessionUpTo {
+            worker: "builder".to_owned(),
+            bytes: 120,
+        }]
+    );
+    let (implement, _) = first.stages.first("implement").unwrap();
+    let at_start = runs
+        .read_stage_input(RunId::new(1).unwrap(), implement)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(at_start.sessions, []);
+    let waiting = runs
+        .as_it_goes_on(RunId::new(2).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, position, _) = waiting.at.unwrap();
+    assert_eq!(
+        position.frames.as_slice(),
+        [crate::engine::Frame::first(
+            &crate::pipeline::StageName::new("fix-checks").unwrap()
+        )],
+        "a run in flight goes on in the loop"
+    );
+}
+
+/// A trial's run of 0.28.0, through the loop of [`LOOPED_0_28`] and done
+/// once its checks passed, as its output kept it.
+const TRIAL_RUN_OF_0_28: &str = r#"{
+    "id": 1, "started_at": "2026-12-01T09:00:00Z",
+    "started_by": {"event": {}, "entry": 1}, "item": null, "pull": 10,
+    "outcome": "done", "discarded": false, "ended_at": "2026-12-01T09:30:00Z",
+    "stages": [
+        {"stage": "implement", "round": 1, "wait": false, "outcome": "done",
+            "outputs": [{"pull_request": 10}], "started_at": "2026-12-01T09:00:01Z",
+            "ended_at": "2026-12-01T09:10:00Z", "cost": null},
+        {"stage": "checks", "round": 1, "wait": true, "outcome": "passed", "outputs": [],
+            "started_at": "2026-12-01T09:10:00Z", "ended_at": "2026-12-01T09:30:00Z",
+            "cost": null}
+    ],
+    "sessions": []
+}"#;
+
+#[test_log::test(tokio::test)]
+async fn a_trials_run_of_0_28_reads_with_each_loop_it_went_through_as_a_visit_holding_its_stages() {
+    let work_dir = tempfile::tempdir().unwrap();
+    drop(
+        Database::open_in(
+            work_dir.path(),
+            OF_0_28,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
+    );
+    let benchmark_run = work_dir.path().join("benchmark-runs/1");
+    let pipeline = benchmark_run.join(".kept/pipeline");
+    std::fs::create_dir_all(&pipeline).unwrap();
+    std::fs::write(pipeline.join("pipeline.yaml"), LOOPED_0_28).unwrap();
+    let output = benchmark_run.join("1/1/1");
+    std::fs::create_dir_all(output.join("runs")).unwrap();
+    std::fs::write(output.join("runs/1.json"), TRIAL_RUN_OF_0_28).unwrap();
+
+    drop(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
+
+    let recorded = crate::runs::files::RunFiles::new(&output)
+        .read(RunId::new(1).unwrap())
+        .unwrap()
+        .unwrap();
+    let rows: Vec<(usize, &str, Option<&str>, bool)> = recorded
+        .stages
+        .rows()
+        .map(|(depth, visit)| {
+            (
+                depth,
+                visit.stage.as_str(),
+                visit.outcome.as_deref(),
+                visit.is_wait(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (0, "implement", Some("done"), false),
+            (0, "fix-checks", Some("passed"), false),
+            (1, "checks", Some("passed"), true),
+        ]
+    );
+    assert_eq!(
+        recorded.stages.top()[0].outputs(),
+        [crate::runs::Output::PullRequest(10)]
+    );
+}
