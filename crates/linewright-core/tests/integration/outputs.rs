@@ -4,7 +4,7 @@
 //! what failed and what needs it.
 
 use chrono::TimeDelta;
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::Number;
 use linewright_core::harness::Purpose;
 use linewright_core::runs::{End, Outcome, RunId, Runs};
@@ -72,11 +72,15 @@ async fn asked_for(outputs: Value) -> (World, Number) {
 }
 
 async fn run_1(world: &World) -> linewright_core::runs::Recorded {
-    Runs::new(Database::open(&world.work_dir).await.unwrap())
-        .get(RunId::new(1).unwrap())
-        .await
-        .unwrap()
-        .unwrap()
+    Runs::new(
+        Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    )
+    .get(RunId::new(1).unwrap())
+    .await
+    .unwrap()
+    .unwrap()
 }
 
 fn comments(world: &World, issue: Number) -> Vec<String> {
@@ -271,10 +275,14 @@ async fn a_status_whose_issue_was_closed_after_the_check_is_skipped_saying_why()
         "the result passes the check"
     );
     assert!(!world.issue(issue).open, "it is not opened again");
-    let ends = Runs::new(Database::open(&world.work_dir).await.unwrap())
-        .ends(RunId::new(1).unwrap())
-        .await
-        .unwrap();
+    let ends = Runs::new(
+        Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    )
+    .ends(RunId::new(1).unwrap())
+    .await
+    .unwrap();
     let whys: Vec<&End> = ends.values().collect();
     assert_eq!(
         whys,

@@ -1082,7 +1082,11 @@ pub(crate) mod tests {
     /// its email, named its name, with its role.
     async fn people_of(added: &[(&str, Option<&str>, Role)]) -> (tempfile::TempDir, People) {
         let dir = tempfile::tempdir().unwrap();
-        let people = People::new(Database::open(dir.path()).await.unwrap());
+        let people = People::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
         for (n, (email, name, role)) in added.iter().enumerate() {
             let claims = Claims {
                 subject: format!("{n}"),
@@ -1210,7 +1214,11 @@ pub(crate) mod tests {
     #[test_log::test(tokio::test)]
     async fn at_startup_each_person_whose_identity_matches_manager_is_an_enabled_manager() {
         let dir = tempfile::tempdir().unwrap();
-        let people = People::new(Database::open(dir.path()).await.unwrap());
+        let people = People::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
         let now = chrono::DateTime::UNIX_EPOCH;
         let ada = people
             .add(&claims("Ada@example.com", true), Role::Viewer, now)

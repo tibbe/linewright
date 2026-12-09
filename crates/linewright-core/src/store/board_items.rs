@@ -152,7 +152,11 @@ mod tests {
     #[test_log::test(tokio::test)]
     async fn what_the_board_read_is_read_back_after_the_database_is_opened_again() {
         let dir = tempfile::tempdir().unwrap();
-        let record = BoardRecord::new(Database::open(dir.path()).await.unwrap());
+        let record = BoardRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
         let nothing = record.load().await.unwrap();
         let first = board_items([
             (issue(1, "Report"), false),
@@ -167,7 +171,11 @@ mod tests {
         record.keep(&nothing, &first).await.unwrap();
         record.keep(&first, &second).await.unwrap();
         drop(record);
-        let reopened = BoardRecord::new(Database::open(dir.path()).await.unwrap());
+        let reopened = BoardRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
 
         assert_eq!(nothing, BoardItems::default());
         assert_eq!(reopened.load().await.unwrap(), second);
@@ -176,7 +184,9 @@ mod tests {
     #[test_log::test(tokio::test)]
     async fn an_item_whose_row_does_not_decode_is_left_out_and_read_again() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(dir.path()).await.unwrap();
+        let db = Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+            .await
+            .unwrap();
         let record = BoardRecord::new(db.clone());
         let kept = board_items([(issue(1, "Report"), false), (issue(2, "Stream it"), false)]);
         record.keep(&BoardItems::default(), &kept).await.unwrap();

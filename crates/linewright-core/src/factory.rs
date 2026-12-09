@@ -20,7 +20,7 @@ use crate::board::{self, BoardItems, Held, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
 use crate::clock::Clock;
 use crate::clones::Clones;
-use crate::database::Database;
+use crate::database::{Database, UpgradeSettings};
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
@@ -93,6 +93,9 @@ pub struct FactoryConfig {
     pub work_dir: PathBuf,
     /// The database of `work_dir`.
     pub database: Database,
+    /// What the operator's settings give an upgrade of a database that the
+    /// factory makes.
+    pub upgrade: UpgradeSettings,
     pub session_token: SessionToken,
     /// Linewright's secrets, redacted from what a session's work prints that
     /// reaches Linewright other than through the harness, such as git's

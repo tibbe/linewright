@@ -17,7 +17,7 @@ use crate::api::{self, Api, Publish, Sources};
 use crate::child;
 use crate::clock::Clock;
 use crate::config::{Config, Ui};
-use crate::database::Database;
+use crate::database::{Database, UpgradeSettings};
 use crate::ending::{Ends, Event, Signals, Step};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
 use crate::harness::{HarnessSettings, Variables};
@@ -64,7 +64,7 @@ where
     let since = clock.now();
     let work_dir = config.repo_work_dir()?;
     let claimed = api::claim(socket_dir, &work_dir.repo)?;
-    let database = Database::open(&work_dir.resolve()).await?;
+    let database = Database::upgrade(&work_dir.resolve(), &UpgradeSettings::of(config)).await?;
     let pending = Pending::default();
     let listener = match &config.webhooks {
         Some(webhooks) => Some(Listener::bind(webhooks, pending.clone(), clock.clone()).await?),
@@ -331,6 +331,7 @@ impl Starting {
             trial_linewright_env: self.trial_linewright_env,
             work_dir,
             database,
+            upgrade: UpgradeSettings::of(config),
             session_token: self.sessions.token,
             secrets: self.sessions.secrets,
             ends,

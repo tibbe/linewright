@@ -761,7 +761,7 @@ async fn run_in(
     )
     .await?;
     let store: Arc<dyn Store> = Arc::new(Journal::new(setting.store.clone(), out.path()));
-    let database = Database::open(&own.path.join("record"))
+    let database = Database::upgrade(&own.path.join("record"), &config.upgrade)
         .await
         .context("opening the record of the trial's run")?;
     let runs = Runs::new(database);

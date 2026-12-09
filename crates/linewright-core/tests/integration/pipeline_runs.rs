@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::TimeDelta;
 use linewright_core::cost::{Figures, Spend, TurnSpend, Usd};
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Login, Number};
 use linewright_core::harness::{Purpose, SessionError, SessionRef};
 use linewright_core::runs::{AfterFailing, Outcome, Output, RunId, Runs, StageVisit};
@@ -203,7 +203,11 @@ fn scripted_to_build(world: &World) {
 }
 
 async fn runs_of(world: &World) -> Runs {
-    Runs::new(Database::open(&world.work_dir).await.unwrap())
+    Runs::new(
+        Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    )
 }
 
 fn run(n: u64) -> RunId {

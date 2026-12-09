@@ -8,7 +8,7 @@ use super::cli::REPO;
 use super::clock::FakeClock;
 use super::harness::{ScriptedHarness, VARIABLES};
 use crate::api::{Publish, Served};
-use crate::database::Database;
+use crate::database::{Database, UpgradeSettings};
 use crate::domain::{CheckState, Issue, Login, MergeMethod, MergeMethods, Number, label};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
 use crate::redaction::Redaction;
@@ -157,7 +157,7 @@ pub async fn local_store(
 /// The config a world's factory starts with, over the database of
 /// `work_dir`, which it makes.
 pub async fn config(work_dir: &Path) -> FactoryConfig {
-    let database = Database::open(work_dir)
+    let database = Database::upgrade(work_dir, &UpgradeSettings::for_tests())
         .await
         .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
     config_over(work_dir, database)
@@ -189,6 +189,7 @@ fn config_over(work_dir: &Path, database: Database) -> FactoryConfig {
         trial_linewright_env: crate::run::LinewrightEnv::default(),
         work_dir: work_dir.to_path_buf(),
         database,
+        upgrade: UpgradeSettings::for_tests(),
         session_token: SessionToken::Separate("session-token".into()),
         secrets: Secrets::default(),
         ends: crate::ending::Ends::new(),
@@ -256,7 +257,8 @@ impl World {
         config.winding_up = crate::winding_up::WindingUp::new(clock.clone());
         adjust(&mut config);
         let winding_up = config.winding_up.clone();
-        config.database = Database::open(&config.work_dir).await?;
+        config.database =
+            Database::upgrade(&config.work_dir, &UpgradeSettings::for_tests()).await?;
         let work_dir = config.work_dir.clone();
         let factory = Factory::start(store.clone(), harness.clone(), clock.clone(), config).await?;
         Ok(World {
@@ -275,7 +277,9 @@ impl World {
         config.winding_up = crate::winding_up::WindingUp::new(self.clock.clone());
         adjust(&mut config);
         self.winding_up = config.winding_up.clone();
-        config.database = Database::open(&config.work_dir).await.unwrap();
+        config.database = Database::upgrade(&config.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap();
         self.work_dir.clone_from(&config.work_dir);
         *self.factory = Factory::start(
             self.store.clone(),

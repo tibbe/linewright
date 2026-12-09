@@ -1851,7 +1851,7 @@ mod tests {
 
     async fn runs_in(work_dir: &Path) -> Runs {
         Runs::new(
-            Database::open(work_dir)
+            Database::upgrade(work_dir, &crate::database::UpgradeSettings::for_tests())
                 .await
                 .unwrap_or_else(|e| panic!("opening the database: {e:#}")),
         )
@@ -2947,7 +2947,11 @@ mod back_door {
     async fn a_run_kept_through_the_back_door_reads_as_one_the_record_kept() {
         let front = tempfile::tempdir().unwrap();
         let back = tempfile::tempdir().unwrap();
-        let runs = Runs::new(Database::open(front.path()).await.unwrap());
+        let runs = Runs::new(
+            Database::upgrade(front.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
         let run = begun(&runs, Some(7), "2026-10-14T12:00:00Z").await;
         let visit = runs
             .at(run, "design", NonZeroU32::MIN, at("2026-10-14T12:00:01Z"))
@@ -2969,7 +2973,11 @@ mod back_door {
         runs.fail(run, &"it timed out after 30m", at("2026-10-14T12:40:00Z"))
             .await
             .unwrap();
-        let back_runs = Runs::new(Database::open(back.path()).await.unwrap());
+        let back_runs = Runs::new(
+            Database::upgrade(back.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
         keep_record(
             back.path(),
             &serde_json::json!({

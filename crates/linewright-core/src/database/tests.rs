@@ -32,7 +32,9 @@ fn header_versions(db: &Path) -> [u8; 2] {
 async fn opening_makes_the_database_in_wal_mode() {
     let work_dir = tempfile::tempdir().unwrap();
 
-    let _db = Database::open(work_dir.path()).await.unwrap();
+    let _db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     assert_eq!(
         header_versions(&work_dir.path().join("linewright.db")),
@@ -71,21 +73,37 @@ static FAILING_AFTER_NOTES: &[Migration] = &[
 async fn a_failing_migration_leaves_the_database_as_it_was() {
     let work_dir = tempfile::tempdir().unwrap();
     drop(
-        Database::open_in(work_dir.path(), RELEASES_ONLY, Absent::Make)
-            .await
-            .unwrap(),
+        Database::open_in(
+            work_dir.path(),
+            RELEASES_ONLY,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
     );
 
-    let failed = Database::open_in(work_dir.path(), FAILING_AFTER_NOTES, Absent::Make).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        FAILING_AFTER_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     assert!(
         matches!(failed, Err(OpenError::Failed(_))),
         "{:?}",
         failed.map(|_| ())
     );
-    let db = Database::open_in(work_dir.path(), WITH_NOTES, Absent::Make)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        WITH_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let notes: i64 = sqlx::query_scalar("SELECT count(*) FROM notes")
         .fetch_one(db.pool())
         .await
@@ -97,7 +115,13 @@ async fn a_failing_migration_leaves_the_database_as_it_was() {
 async fn a_database_that_fails_to_be_made_is_not_left_behind() {
     let work_dir = tempfile::tempdir().unwrap();
 
-    let failed = Database::open_in(work_dir.path(), FAILING_AFTER_NOTES, Absent::Make).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        FAILING_AFTER_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
     let db = Database::open_existing(work_dir.path()).await.unwrap();
@@ -107,14 +131,16 @@ async fn a_database_that_fails_to_be_made_is_not_left_behind() {
 #[test_log::test(tokio::test)]
 async fn a_database_a_newer_release_made_is_refused_naming_that_release() {
     let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
     sqlx::raw_sql("PRAGMA user_version = 99; INSERT INTO releases VALUES (99, '9.9.9')")
         .execute(db.pool())
         .await
         .unwrap();
     drop(db);
 
-    let refused = Database::open(work_dir.path()).await;
+    let refused = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests()).await;
 
     let Err(e @ OpenError::Newer { version: 99, .. }) = refused else {
         panic!("{:?}", refused.map(|_| ()));
@@ -122,6 +148,90 @@ async fn a_database_a_newer_release_made_is_refused_naming_that_release() {
     let message = e.to_string();
     assert!(message.contains("9.9.9"), "{message}");
     assert!(message.contains("restore a backup"), "{message}");
+}
+
+#[test_log::test(tokio::test)]
+async fn opening_a_database_an_earlier_release_made_changes_nothing_and_names_that_release() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let earlier = Database::open_in(
+        work_dir.path(),
+        RELEASES_ONLY,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE releases SET release = '0.1.0'")
+        .execute(earlier.pool())
+        .await
+        .unwrap();
+    earlier.pool().close().await;
+    drop(earlier);
+    let files_before = files_under(work_dir.path());
+
+    let refused = Database::open_existing(work_dir.path()).await;
+
+    let Err(e @ OpenError::Older { .. }) = refused else {
+        panic!("{:?}", refused.map(|_| ()));
+    };
+    assert_eq!(
+        e.to_string(),
+        "The database is from Linewright 0.1.0. Start `lw serve` once to upgrade it."
+    );
+    assert_eq!(files_under(work_dir.path()), files_before);
+    let db = Database::open_in(
+        work_dir.path(),
+        RELEASES_ONLY,
+        Absent::Leave,
+        Upgrade::Refuse,
+    )
+    .await
+    .unwrap();
+    let version: u32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(version, 1);
+}
+
+#[test_log::test(tokio::test)]
+async fn opening_a_database_file_with_no_schema_gives_none_and_makes_no_schema() {
+    let work_dir = tempfile::tempdir().unwrap();
+    std::fs::write(work_dir.path().join("linewright.db"), "").unwrap();
+
+    let db = Database::open_existing(work_dir.path()).await.unwrap();
+
+    assert!(db.is_none());
+    let pool = crate::testing::back_door(work_dir.path()).await;
+    let tables: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_schema")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tables, 0);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_an_earlier_release_made_opens_once_upgraded() {
+    let work_dir = tempfile::tempdir().unwrap();
+    drop(
+        Database::open_in(
+            work_dir.path(),
+            RELEASES_ONLY,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
+    );
+
+    drop(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
+
+    let db = Database::open_existing(work_dir.path()).await.unwrap();
+    assert!(db.is_some());
 }
 
 /// The variable that tells this test binary, started again, which work
@@ -173,9 +283,14 @@ async fn another_process(work_dir: &Path, reading: bool) -> Child {
 #[ignore = "another test starts it, as another process"]
 async fn another_process_holds_the_database() {
     let work_dir = std::env::var_os(HOLD_DIR).expect("started by another test, with HOLD_DIR set");
-    let db = Database::open_in(Path::new(&work_dir), WITH_NOTES, Absent::Make)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        Path::new(&work_dir),
+        WITH_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let mut tx = db.pool().begin().await.unwrap();
     if std::env::var_os(HOLD_READING).is_some() {
         let _: i64 = sqlx::query_scalar("SELECT count(*) FROM notes")
@@ -193,9 +308,14 @@ async fn another_process_holds_the_database() {
 async fn another_process_reads_while_a_handle_writes() {
     let work_dir = tempfile::tempdir().unwrap();
     let _reader = another_process(work_dir.path(), true).await;
-    let db = Database::open_in(work_dir.path(), WITH_NOTES, Absent::Make)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        WITH_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     let written = sqlx::query("INSERT INTO notes (text) VALUES ('written')")
         .execute(db.pool())
@@ -216,7 +336,13 @@ async fn a_migration_is_refused_while_another_process_has_the_database_open() {
     let work_dir = tempfile::tempdir().unwrap();
     let _other = another_process(work_dir.path(), false).await;
 
-    let refused = Database::open_in(work_dir.path(), NEWER_THAN_NOTES, Absent::Make).await;
+    let refused = Database::open_in(
+        work_dir.path(),
+        NEWER_THAN_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     let Err(e @ OpenError::OthersOpen) = refused else {
         panic!("{:?}", refused.map(|_| ()));
@@ -235,7 +361,13 @@ async fn a_process_killed_with_sigkill_leaves_no_lock() {
 
     other.kill().await.unwrap();
 
-    let db = Database::open_in(work_dir.path(), NEWER_THAN_NOTES, Absent::Make).await;
+    let db = Database::open_in(
+        work_dir.path(),
+        NEWER_THAN_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
     assert!(db.is_ok(), "{:?}", db.map(|_| ()));
 }
 
@@ -244,7 +376,13 @@ async fn a_handle_opens_a_current_schema_while_another_process_has_it_open() {
     let work_dir = tempfile::tempdir().unwrap();
     let _other = another_process(work_dir.path(), false).await;
 
-    let db = Database::open_in(work_dir.path(), WITH_NOTES, Absent::Make).await;
+    let db = Database::open_in(
+        work_dir.path(),
+        WITH_NOTES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     assert!(db.is_ok(), "{:?}", db.map(|_| ()));
 }
@@ -286,7 +424,9 @@ async fn a_new_database_keeps_none_of_the_records_linewright_0_22_0_kept_in_file
     }
     std::fs::create_dir_all(work_dir.path().join("environment/builds/3/repo")).unwrap();
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     let served = Builds::new(crate::environment::dir(work_dir.path()));
     assert_eq!(
@@ -315,9 +455,14 @@ static BEFORE_ENDS_AND_ORDER: &[Migration] = MIGRATIONS.split_at(7).0;
 async fn a_database_from_before_ends_and_order_were_kept_opens_with_ends_unknown_and_tasks_in_order()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_ENDS_AND_ORDER, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_ENDS_AND_ORDER,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO suites (name, stage) VALUES ('board', 'design'), ('rows', 'design');
          INSERT INTO cases (name, suite, run) VALUES ('lanes', 'board', '4/design-1'),
@@ -331,9 +476,14 @@ async fn a_database_from_before_ends_and_order_were_kept_opens_with_ends_unknown
     .unwrap();
     drop(before);
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     let tasks: Vec<String> =
         sqlx::query_scalar("SELECT name FROM tasks WHERE benchmark = 1 ORDER BY seq")
@@ -520,9 +670,14 @@ async fn trial_rows(db: &Database, id: i64) -> Vec<TrialRow> {
 async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_as_benchmarks_tasks_and_benchmark_runs()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_BENCHMARK_NAMES, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_BENCHMARK_NAMES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "INSERT INTO suites (name, stage) VALUES ('board', 'design'), ('rows', 'triage');
          INSERT INTO cases (name, suite, run, seq) VALUES ('lanes', 'board', '4/design-1', 1),
@@ -555,9 +710,14 @@ async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_
     drop(before);
     write_files_of_0_24_0(work_dir.path());
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
     let listed: Vec<(String, usize)> = benchmarks
@@ -685,9 +845,14 @@ async fn a_work_directory_of_0_24_0_opens_with_its_suites_cases_and_experiments_
 async fn a_move_of_the_work_directory_that_fails_leaves_the_schema_as_it_was_and_the_next_open_finishes_it()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_BENCHMARK_NAMES, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_BENCHMARK_NAMES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "INSERT INTO suites (name, stage) VALUES ('board', 'design');
          INSERT INTO cases (name, suite, run, seq) VALUES ('lanes', 'board', '4/design-1', 1);
@@ -705,7 +870,13 @@ async fn a_move_of_the_work_directory_that_fails_leaves_the_schema_as_it_was_and
     let in_the_way = work_dir.path().join("experiments/1/.kept/tasks");
     std::fs::write(&in_the_way, "").unwrap();
 
-    let failed = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     let Err(OpenError::Failed(e)) = failed else {
         panic!("{:?}", failed.map(|_| ()));
@@ -715,9 +886,14 @@ async fn a_move_of_the_work_directory_that_fails_leaves_the_schema_as_it_was_and
         message.contains(".kept/cases and ") && message.contains(".kept/tasks exist"),
         "{message}"
     );
-    let unchanged = Database::open_in(work_dir.path(), BEFORE_BENCHMARK_NAMES, Absent::Leave)
-        .await
-        .unwrap();
+    let unchanged = Database::open_in(
+        work_dir.path(),
+        BEFORE_BENCHMARK_NAMES,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let suites: Vec<String> = sqlx::query_scalar("SELECT name FROM suites")
         .fetch_all(unchanged.pool())
         .await
@@ -725,9 +901,14 @@ async fn a_move_of_the_work_directory_that_fails_leaves_the_schema_as_it_was_and
     assert_eq!(suites, ["board"]);
     drop(unchanged);
     std::fs::remove_file(work_dir.path().join("benchmark-runs/1/.kept/tasks")).unwrap();
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let benchmarks: Vec<String> = crate::benchmarks::Benchmarks::new(db)
         .list()
         .await
@@ -745,9 +926,14 @@ static BEFORE_IDS: &[Migration] = MIGRATIONS.split_at(12).0;
 /// Opens a database in `work_dir` with the schema [`BEFORE_IDS`] makes, and
 /// keeps `rows` in it.
 async fn before_ids(work_dir: &Path, rows: &'static str) {
-    let before = Database::open_in(work_dir, BEFORE_IDS, Absent::Make)
-        .await
-        .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
+    let before = Database::open_in(
+        work_dir,
+        BEFORE_IDS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
     sqlx::raw_sql(rows)
         .execute(before.pool())
         .await
@@ -859,9 +1045,14 @@ async fn a_work_directory_from_before_ids_opens_with_each_benchmark_task_copy_an
     before_ids(work_dir.path(), ROWS_BEFORE_IDS).await;
     write_own_paths(work_dir.path(), &FILES_BEFORE_IDS);
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(files_with_text(work_dir.path()), files_by_ids());
     let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
@@ -952,9 +1143,14 @@ async fn a_task_named_as_another_tasks_id_moves_to_its_own_id() {
         ],
     );
 
-    let _db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let _db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         files_with_text(work_dir.path()),
@@ -978,15 +1174,26 @@ async fn a_move_to_ids_that_fails_part_way_leaves_the_schema_as_it_was_and_the_n
     let in_the_way = work_dir.path().join("benchmark-runs/1/2");
     std::fs::write(&in_the_way, "").unwrap();
 
-    let failed = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     let Err(OpenError::Failed(e)) = failed else {
         panic!("{:?}", failed.map(|_| ()));
     };
     assert!(format!("{e:#}").contains("benchmark-runs/1/2"), "{e:#}");
-    let unchanged = Database::open_in(work_dir.path(), BEFORE_IDS, Absent::Leave)
-        .await
-        .unwrap();
+    let unchanged = Database::open_in(
+        work_dir.path(),
+        BEFORE_IDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let benchmarks: Vec<String> = sqlx::query_scalar("SELECT name FROM benchmarks")
         .fetch_all(unchanged.pool())
         .await
@@ -994,9 +1201,14 @@ async fn a_move_to_ids_that_fails_part_way_leaves_the_schema_as_it_was_and_the_n
     assert_eq!(benchmarks, ["board", "rows"]);
     drop(unchanged);
     std::fs::remove_file(&in_the_way).unwrap();
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     assert_eq!(files_with_text(work_dir.path()), files_by_ids());
     let names: Vec<String> = run_task_rows(&db, 1)
         .await
@@ -1048,7 +1260,9 @@ async fn kept_task(
 #[test_log::test(tokio::test)]
 async fn a_tasks_id_is_never_given_again_after_its_removal_nor_after_tasks_is_made_again() {
     let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
     let benchmarks = crate::benchmarks::Benchmarks::new(db);
     let board = benchmarks
         .make(
@@ -1072,9 +1286,14 @@ async fn a_tasks_id_is_never_given_again_after_its_removal_nor_after_tasks_is_ma
             .into_boxed_slice(),
     );
     let again = crate::benchmarks::Benchmarks::new(
-        Database::open_in(work_dir.path(), made_again, Absent::Leave)
-            .await
-            .unwrap(),
+        Database::open_in(
+            work_dir.path(),
+            made_again,
+            Absent::Leave,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
     );
     again.remove_task(board.id, after_removal).await.unwrap();
     let after_made_again = kept_task(&again, &board, "stacks").await;
@@ -1104,9 +1323,14 @@ async fn a_task_gets_no_id_that_names_a_directory_of_no_task() {
         ],
     );
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         files_with_text(work_dir.path()),
@@ -1135,11 +1359,16 @@ async fn moves_left_part_way_are_not_carried_on_once_the_database_gives_others()
     write_own_paths(work_dir.path(), &FILES_BEFORE_IDS);
     let in_the_way = work_dir.path().join("benchmark-runs/1/2");
     std::fs::write(&in_the_way, "").unwrap();
-    let failed = Database::open(work_dir.path()).await;
+    let failed = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests()).await;
     assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
-    let before = Database::open_in(work_dir.path(), BEFORE_IDS, Absent::Leave)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_IDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql("DELETE FROM tasks WHERE name = 'stacks'")
         .execute(before.pool())
         .await
@@ -1147,7 +1376,7 @@ async fn moves_left_part_way_are_not_carried_on_once_the_database_gives_others()
     drop(before);
     std::fs::remove_file(&in_the_way).unwrap();
 
-    let refused = Database::open(work_dir.path()).await;
+    let refused = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests()).await;
 
     let Err(OpenError::Failed(e)) = refused else {
         panic!("{:?}", refused.map(|_| ()));
@@ -1165,9 +1394,14 @@ static BEFORE_AUTOMATION_PATHS: &[Migration] = MIGRATIONS.split_at(16).0;
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_automations_were_named_by_their_paths_opens_with_each_run_kept() {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_AUTOMATION_PATHS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_AUTOMATION_PATHS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO automation_schedules (name, last_scheduled_run)
              VALUES ('weekly', '2026-11-16T06:00:00Z');
@@ -1181,9 +1415,14 @@ async fn a_database_from_before_automations_were_named_by_their_paths_opens_with
     .unwrap();
     drop(before);
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM runs ORDER BY id")
         .fetch_all(db.pool())
@@ -1197,9 +1436,14 @@ static BEFORE_WORKFLOW_RUN_TRIGGERS: &[Migration] = MIGRATIONS.split_at(17).0;
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessions_and_inputs() {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_WORKFLOW_RUN_TRIGGERS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_WORKFLOW_RUN_TRIGGERS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO runs (id, kind, automation, n, started_by, started_at, ended_at, ending)
              VALUES (1, 'automation', 'weekly.md', 3, 'hand', '2026-11-16T09:00:00Z',
@@ -1214,9 +1458,14 @@ async fn a_database_from_before_workflow_run_triggers_opens_with_its_runs_sessio
     .unwrap();
     drop(before);
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     let read: Vec<(i64, Option<i64>, i64)> = sqlx::query_as(
         "SELECT id, item, (SELECT count(*) FROM sessions WHERE run = runs.id) FROM runs
@@ -1243,9 +1492,14 @@ static BEFORE_CLEAN_NAMES: &[Migration] = MIGRATIONS.split_at(18).0;
 async fn a_database_from_before_names_were_clean_opens_with_each_name_clean_or_named_by_its_kind_and_id()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_CLEAN_NAMES, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_CLEAN_NAMES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "INSERT INTO benchmarks (id, name, stage) VALUES (1, 'board', 'design'),
             (2, ' board ', 'design'), (3, 'two' || char(10) || 'lines', 'triage'),
@@ -1267,9 +1521,14 @@ async fn a_database_from_before_names_were_clean_opens_with_each_name_clean_or_n
     .unwrap();
     drop(before);
 
-    let db = Database::open_in(work_dir.path(), &KEEPING_RECORDS, Absent::Leave)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        &KEEPING_RECORDS,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
     let mut listed: Vec<(String, String)> = benchmarks
@@ -1348,9 +1607,14 @@ static BEFORE_SIGN_IN_PURPOSES: &[Migration] = MIGRATIONS.split_at(21).0;
 async fn a_sign_in_begun_before_sign_ins_had_purposes_is_for_its_screen_or_the_request_of_its_consent()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_SIGN_IN_PURPOSES, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_SIGN_IN_PURPOSES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let begun = [
         ("screen", "/runs"),
         ("consent", "/oauth/authorize?waiting=handle"),
@@ -1371,7 +1635,9 @@ async fn a_sign_in_begun_before_sign_ins_had_purposes_is_for_its_screen_or_the_r
     }
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     let sign_ins = SignIns::new(db);
     let mut taken = Vec::new();
@@ -1406,9 +1672,14 @@ static BEFORE_USED_REFRESH_TOKENS: &[Migration] = MIGRATIONS.split_at(22).0;
 async fn a_database_from_before_refresh_tokens_were_current_or_used_opens_with_each_earlier_one_used()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_USED_REFRESH_TOKENS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_USED_REFRESH_TOKENS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "INSERT INTO people (id, provider, subject, shown_as, role, state, signed_in_at)
             VALUES (1, 'google', 's', 'vera@example.com', 'viewer', 'enabled',
@@ -1441,7 +1712,9 @@ async fn a_database_from_before_refresh_tokens_were_current_or_used_opens_with_e
     }
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     let server = Server::new(PublicUrl::parse("https://lw.example.com").unwrap());
     let now = parse_time("2026-11-21T12:00:00Z").unwrap();
@@ -1481,9 +1754,14 @@ static BEFORE_ALLOWED_REQUESTS: &[Migration] = MIGRATIONS.split_at(24).0;
 #[test_log::test(tokio::test)]
 async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_ALLOWED_REQUESTS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_ALLOWED_REQUESTS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     for statement in [
         "INSERT INTO people (id, provider, subject, shown_as, role, state, signed_in_at)
             VALUES (1, 'google', '1', 'a@example.com', 'viewer', 'enabled', '2026-11-23T09:59:00Z')",
@@ -1506,7 +1784,9 @@ async fn a_request_signed_in_for_before_consent_came_first_is_asked_again() {
     .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     let requests = AuthorizationRequests::new(db);
     let now = "2026-11-23T10:00:00Z".parse().unwrap();
@@ -1643,9 +1923,14 @@ const FILES_OF_0_27_KEPT: [&str; 4] = [
 /// [`FILES_OF_0_27_REMOVED`] and [`FILES_OF_0_27_KEPT`].
 async fn work_dir_of_0_27() -> tempfile::TempDir {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), SCHEMA_OF_0_27, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        SCHEMA_OF_0_27,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(ROWS_OF_0_27)
         .execute(before.pool())
         .await
@@ -1740,7 +2025,9 @@ async fn a_database_of_0_27_opens_with_none_of_its_runs_benchmarks_or_bookkeepin
     let work_dir = work_dir_of_0_27().await;
     let (log, _guard) = crate::testing::Log::capture();
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     assert_only_kept_of_0_27(work_dir.path(), &db).await;
     let warnings = log.lines("WARN");
@@ -1771,13 +2058,20 @@ async fn a_database_of_0_27_opens_with_none_of_its_runs_benchmarks_or_bookkeepin
 async fn a_database_of_0_27_with_nothing_to_remove_logs_nothing() {
     let work_dir = tempfile::tempdir().unwrap();
     drop(
-        Database::open_in(work_dir.path(), SCHEMA_OF_0_27, Absent::Make)
-            .await
-            .unwrap(),
+        Database::open_in(
+            work_dir.path(),
+            SCHEMA_OF_0_27,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
     );
     let (log, _guard) = crate::testing::Log::capture();
 
-    let _db = Database::open(work_dir.path()).await.unwrap();
+    let _db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     assert_eq!(log.lines("WARN"), Vec::<String>::new());
     assert_eq!(files_under(work_dir.path()), Vec::<String>::new());
@@ -1798,12 +2092,23 @@ async fn an_upgrade_from_0_27_that_fails_before_its_commit_removes_nothing_and_t
     let work_dir = work_dir_of_0_27().await;
     let (log, _guard) = crate::testing::Log::capture();
 
-    let failed = Database::open_in(work_dir.path(), &FAILING_AFTER_ALL, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        &FAILING_AFTER_ALL,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
-    let unchanged = Database::open_in(work_dir.path(), SCHEMA_OF_0_27, Absent::Leave)
-        .await
-        .unwrap();
+    let unchanged = Database::open_in(
+        work_dir.path(),
+        SCHEMA_OF_0_27,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
         .fetch_one(unchanged.pool())
         .await
@@ -1819,7 +2124,9 @@ async fn an_upgrade_from_0_27_that_fails_before_its_commit_removes_nothing_and_t
     assert_eq!(left, files);
     assert_eq!(log.lines("WARN"), Vec::<String>::new());
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     assert_only_kept_of_0_27(work_dir.path(), &db).await;
     let warnings = log.lines("WARN");
@@ -1836,7 +2143,7 @@ async fn an_upgrade_from_0_27_that_stops_after_its_commit_is_finished_by_the_nex
     lock_entries(&unremovable, true);
     let (log, _guard) = crate::testing::Log::capture();
 
-    let failed = Database::open(work_dir.path()).await;
+    let failed = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests()).await;
 
     assert!(
         matches!(failed, Err(OpenError::Unremoved { .. })),
@@ -1849,7 +2156,9 @@ async fn an_upgrade_from_0_27_that_stops_after_its_commit_is_finished_by_the_nex
     }
     lock_entries(&unremovable, false);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     assert_only_kept_of_0_27(work_dir.path(), &db).await;
     let warnings = log.lines("WARN");
@@ -1914,6 +2223,7 @@ async fn a_database_of_the_build_before_opens_with_none_of_its_runs_or_benchmark
         work_dir.path(),
         BEFORE_UNRELEASED_RECORDS_REMOVED,
         Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
     )
     .await
     .unwrap();
@@ -1935,7 +2245,9 @@ async fn a_database_of_the_build_before_opens_with_none_of_its_runs_or_benchmark
     );
     let (log, _guard) = crate::testing::Log::capture();
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     assert_removed_and_kept(&db, &["people", "environments"]).await;
     assert_eq!(
@@ -1967,6 +2279,7 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
         work_dir.path(),
         BEFORE_ONE_WAITING_RUN_PER_PULL,
         Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
     )
     .await
     .unwrap();
@@ -1990,6 +2303,7 @@ async fn a_database_with_two_runs_waiting_on_one_pull_request_opens_with_the_las
         work_dir.path(),
         BEFORE_UNRELEASED_RECORDS_REMOVED,
         Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
     )
     .await
     .unwrap();
@@ -2019,9 +2333,14 @@ static BEFORE_BENCHMARK_TARGETS: &[Migration] = MIGRATIONS.split_at(31).0;
 async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_the_whole_pipeline()
 {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_BENCHMARK_TARGETS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_BENCHMARK_TARGETS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "INSERT INTO benchmarks (id, name, stage) VALUES (1, 'designs', 'design');
          UPDATE ids SET last = 1 WHERE of = 'benchmarks'",
@@ -2035,6 +2354,7 @@ async fn an_earlier_benchmark_keeps_its_stage_as_its_target_beside_new_ones_of_t
         work_dir.path(),
         BEFORE_UNRELEASED_RECORDS_REMOVED,
         Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
     )
     .await
     .unwrap();
@@ -2120,9 +2440,14 @@ static FAILING_AFTER_PAGES_GONE: &[Migration] = &[
 /// and of the notes, which no page owns.
 async fn with_pages() -> tempfile::TempDir {
     let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open_in(work_dir.path(), WITH_PAGES, Absent::Make)
-        .await
-        .unwrap();
+    let db = Database::open_in(
+        work_dir.path(),
+        WITH_PAGES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "INSERT INTO pages (id, item, ended) VALUES (1, 7, 'waited'), (2, 9, 'failed'),
              (3, NULL, 'failed'), (4, 8, 'done')",
@@ -2167,9 +2492,14 @@ async fn a_migration_that_removes_records_removes_their_files_and_logs_them() {
     let work_dir = with_pages().await;
     let (log, _guard) = crate::testing::Log::capture();
 
-    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
-        .await
-        .unwrap();
+    let _db = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
     let warnings = log.lines("WARN");
@@ -2184,12 +2514,23 @@ async fn a_removal_rolled_back_removes_no_file_and_is_made_again_by_the_next_cha
     let work_dir = with_pages().await;
     let (log, _guard) = crate::testing::Log::capture();
 
-    let failed = Database::open_in(work_dir.path(), FAILING_AFTER_PAGES_GONE, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        FAILING_AFTER_PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
     assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
     drop(
-        Database::open_in(work_dir.path(), WITH_PAGES, Absent::Leave)
-            .await
-            .unwrap(),
+        Database::open_in(
+            work_dir.path(),
+            WITH_PAGES,
+            Absent::Leave,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
     );
 
     assert_eq!(
@@ -2205,9 +2546,14 @@ async fn a_removal_rolled_back_removes_no_file_and_is_made_again_by_the_next_cha
         ]
     );
     assert_eq!(log.lines("WARN"), Vec::<String>::new());
-    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
-        .await
-        .unwrap();
+    let _db = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
     let warnings = log.lines("WARN");
     assert!(
@@ -2239,7 +2585,13 @@ async fn a_committed_removal_not_carried_out_is_carried_out_by_the_next_open() {
     lock_entries(&unremovable, true);
     let (log, _guard) = crate::testing::Log::capture();
 
-    let failed = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     let Err(OpenError::Unremoved { path, .. }) = failed else {
         panic!("{:?}", failed.map(|_| ()));
@@ -2247,9 +2599,14 @@ async fn a_committed_removal_not_carried_out_is_carried_out_by_the_next_open() {
     assert_eq!(path, work_dir.path().join("pages/1"));
     assert_eq!(log.lines("WARN"), Vec::<String>::new());
     lock_entries(&unremovable, false);
-    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
-        .await
-        .unwrap();
+    let _db = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
     let warnings = log.lines("WARN");
     assert!(
@@ -2266,13 +2623,25 @@ async fn a_committed_removal_not_carried_out_refuses_an_open_that_shares_the_loc
     let work_dir = with_pages().await;
     let unremovable = work_dir.path().join("pages");
     lock_entries(&unremovable, true);
-    let failed = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
     assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
     lock_entries(&unremovable, false);
     let other = Lock::open(work_dir.path().join(LOCK_FILE)).unwrap();
     other.shared().await.unwrap();
 
-    let refused = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave).await;
+    let refused = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
 
     assert!(
         matches!(refused, Err(OpenError::RemovalPending { .. })),
@@ -2285,11 +2654,22 @@ async fn a_committed_removal_not_carried_out_refuses_an_open_that_shares_the_loc
 #[test_log::test(tokio::test)]
 async fn a_removal_rolled_back_is_not_carried_out_once_the_change_removes_nothing() {
     let work_dir = with_pages().await;
-    let failed = Database::open_in(work_dir.path(), FAILING_AFTER_PAGES_GONE, Absent::Leave).await;
+    let failed = Database::open_in(
+        work_dir.path(),
+        FAILING_AFTER_PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await;
     assert!(failed.is_err(), "{:?}", failed.map(|_| ()));
-    let before = Database::open_in(work_dir.path(), WITH_PAGES, Absent::Leave)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        WITH_PAGES,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql("DELETE FROM pages")
         .execute(before.pool())
         .await
@@ -2297,9 +2677,14 @@ async fn a_removal_rolled_back_is_not_carried_out_once_the_change_removes_nothin
     drop(before);
     let (log, _guard) = crate::testing::Log::capture();
 
-    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
-        .await
-        .unwrap();
+    let _db = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         files_under(work_dir.path()),
@@ -2330,9 +2715,14 @@ async fn a_removal_leaves_what_a_symbolic_link_above_its_paths_points_to() {
     )
     .unwrap();
 
-    let _db = Database::open_in(work_dir.path(), PAGES_GONE, Absent::Leave)
-        .await
-        .unwrap();
+    let _db = Database::open_in(
+        work_dir.path(),
+        PAGES_GONE,
+        Absent::Leave,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(files_under(elsewhere.path()).len(), 5);
 }
@@ -2345,9 +2735,14 @@ static BEFORE_OPERATOR_ENVS: &[Migration] = MIGRATIONS.split_at(44).0;
 async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_the_operators_settings()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_OPERATOR_ENVS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_OPERATOR_ENVS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     let files: i64 = sqlx::query_scalar(
         "INSERT INTO run_files (hash, files) VALUES ('h', '{\"pipeline.yaml\":\"on: []\\n\"}')
             RETURNING id",
@@ -2376,7 +2771,11 @@ async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_t
     }
     drop(before);
 
-    let runs = crate::runs::Runs::new(Database::open(work_dir.path()).await.unwrap());
+    let runs = crate::runs::Runs::new(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
     let given = runs
         .give_operator_env(&operator_env(&["CARGO_*"], "then"))
         .await
@@ -2401,7 +2800,9 @@ async fn a_database_of_the_previous_release_opens_with_its_runs_kept_and_given_t
 async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_run_begun_with_them()
 {
     let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
     let runs = crate::runs::Runs::new(db.clone());
     let files = runs
         .keep_files(&std::collections::BTreeMap::from([(
@@ -2455,7 +2856,9 @@ async fn a_run_begun_keeps_the_operators_settings_it_began_with_once_for_every_r
 #[test_log::test(tokio::test)]
 async fn a_run_in_flight_reads_the_operators_settings_as_the_release_before_kept_them() {
     let work_dir = tempfile::tempdir().unwrap();
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
     sqlx::raw_sql(
         "INSERT INTO run_files (id, hash, files) VALUES (1, 'h', '{\"pipeline.yaml\":\"on: []\\n\"}');
         INSERT INTO runs (id, started_at, event, entry, item, item_at_start, files, outcome)
@@ -2512,16 +2915,23 @@ const RUNS_BEFORE_WHOLE: &str = "
 #[test_log::test(tokio::test)]
 async fn a_database_whose_runs_are_whole_opens_with_each_of_them_and_gives_no_run_id_again() {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_WHOLE_RUNS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_WHOLE_RUNS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(RUNS_BEFORE_WHOLE)
         .execute(before.pool())
         .await
         .unwrap();
     drop(before);
 
-    let db = Database::open(work_dir.path()).await.unwrap();
+    let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
 
     let runs = crate::runs::Runs::new(db.clone());
     let done = runs.get(RunId::new(4).unwrap()).await.unwrap().unwrap();
@@ -2560,9 +2970,14 @@ async fn a_run_that_lacks_what_this_release_keeps_of_it_fails_the_upgrade_and_is
         ("its session's cost", "UPDATE sessions SET cost = NULL"),
     ] {
         let work_dir = tempfile::tempdir().unwrap();
-        let before = Database::open_in(work_dir.path(), BEFORE_WHOLE_RUNS, Absent::Make)
-            .await
-            .unwrap();
+        let before = Database::open_in(
+            work_dir.path(),
+            BEFORE_WHOLE_RUNS,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap();
         sqlx::raw_sql(RUNS_BEFORE_WHOLE)
             .execute(before.pool())
             .await
@@ -2573,16 +2988,21 @@ async fn a_run_that_lacks_what_this_release_keeps_of_it_fails_the_upgrade_and_is
             .unwrap();
         drop(before);
 
-        let failed = Database::open(work_dir.path()).await;
+        let failed = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests()).await;
 
         assert!(
             matches!(failed, Err(OpenError::Failed(_))),
             "a run lacking {lacking}: {:?}",
             failed.map(|_| ())
         );
-        let left = Database::open_in(work_dir.path(), BEFORE_WHOLE_RUNS, Absent::Leave)
-            .await
-            .unwrap();
+        let left = Database::open_in(
+            work_dir.path(),
+            BEFORE_WHOLE_RUNS,
+            Absent::Leave,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap();
         let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs")
             .fetch_one(left.pool())
             .await
@@ -2598,9 +3018,14 @@ static BEFORE_RESUMES: &[Migration] = MIGRATIONS.split_at(46).0;
 async fn a_database_from_before_resumes_were_kept_opens_with_its_failed_runs_kept_or_discarded_as_before()
  {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_RESUMES, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_RESUMES,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql("INSERT INTO run_files (id, hash, files) VALUES (1, 'h1', '{}');")
         .execute(before.pool())
         .await
@@ -2622,7 +3047,11 @@ async fn a_database_from_before_resumes_were_kept_opens_with_its_failed_runs_kep
     }
     drop(before);
 
-    let runs = crate::runs::Runs::new(Database::open(work_dir.path()).await.unwrap());
+    let runs = crate::runs::Runs::new(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
 
     let mut then = Vec::new();
     for run in failed {
@@ -2668,9 +3097,14 @@ const BENCHMARKS_BEFORE_WHOLE: &str = "
 /// A database at [`BEFORE_WHOLE_BENCHMARKS`] in `work_dir`, keeping
 /// [`BENCHMARKS_BEFORE_WHOLE`] changed by `change`.
 async fn benchmarks_before_whole(work_dir: &Path, change: &str) {
-    let before = Database::open_in(work_dir, BEFORE_WHOLE_BENCHMARKS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir,
+        BEFORE_WHOLE_BENCHMARKS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(BENCHMARKS_BEFORE_WHOLE)
         .execute(before.pool())
         .await
@@ -2718,7 +3152,9 @@ async fn a_database_from_before_benchmarks_were_whole_opens_with_each_task_bench
         let work_dir = tempfile::tempdir().unwrap();
         benchmarks_before_whole(work_dir.path(), stages).await;
 
-        let db = Database::open(work_dir.path()).await.unwrap();
+        let db = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap();
 
         let benchmarks = crate::benchmarks::Benchmarks::new(db.clone());
         let shown = benchmarks
@@ -2770,16 +3206,21 @@ async fn a_benchmark_record_that_lacks_what_this_release_keeps_fails_the_upgrade
         let work_dir = tempfile::tempdir().unwrap();
         benchmarks_before_whole(work_dir.path(), change).await;
 
-        let failed = Database::open(work_dir.path()).await;
+        let failed = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests()).await;
 
         assert!(
             matches!(failed, Err(OpenError::Failed(_))),
             "lacking {lacking}: {:?}",
             failed.map(|_| ())
         );
-        let left = Database::open_in(work_dir.path(), BEFORE_WHOLE_BENCHMARKS, Absent::Leave)
-            .await
-            .unwrap();
+        let left = Database::open_in(
+            work_dir.path(),
+            BEFORE_WHOLE_BENCHMARKS,
+            Absent::Leave,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap();
         let trials: i64 = sqlx::query_scalar("SELECT count(*) FROM trials")
             .fetch_one(left.pool())
             .await
@@ -2795,9 +3236,14 @@ static BEFORE_NO_HEAD_MARKS: &[Migration] = MIGRATIONS.split_at(48).0;
 #[test_log::test(tokio::test)]
 async fn a_work_directory_that_remembers_heads_of_pull_requests_loads_with_its_other_marks() {
     let work_dir = tempfile::tempdir().unwrap();
-    let before = Database::open_in(work_dir.path(), BEFORE_NO_HEAD_MARKS, Absent::Make)
-        .await
-        .unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        BEFORE_NO_HEAD_MARKS,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         r#"INSERT INTO observed (id, first_sight, cursor)
             VALUES (1, '2026-12-01T09:00:00.000Z', '2026-12-02T09:00:00.000Z');
@@ -2813,11 +3259,14 @@ async fn a_work_directory_that_remembers_heads_of_pull_requests_loads_with_its_o
     .unwrap();
     drop(before);
 
-    let observed =
-        crate::store::observed::ObservedRecord::new(Database::open(work_dir.path()).await.unwrap())
-            .load()
+    let observed = crate::store::observed::ObservedRecord::new(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
             .await
-            .unwrap();
+            .unwrap(),
+    )
+    .load()
+    .await
+    .unwrap();
 
     assert_eq!(
         observed.marks.keys().cloned().collect::<Vec<_>>(),

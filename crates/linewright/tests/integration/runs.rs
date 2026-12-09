@@ -177,6 +177,41 @@ async fn lw_runs_on_a_database_a_newer_release_made_exits_1_naming_that_release(
 }
 
 #[test_log::test(tokio::test)]
+async fn a_command_on_a_database_an_earlier_release_made_exits_1_naming_that_release() {
+    let (base, work_dir) = work_dir_holding(&[]);
+    drop(runs_in(&work_dir.resolve()).await);
+    let pool = back_door(&work_dir.resolve()).await;
+    let current: u32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let earlier = current - 1;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {earlier}; INSERT INTO releases VALUES ({earlier}, '0.1.0')"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("export");
+    let export = export.to_str().unwrap();
+
+    for args in [&["runs"][..], &["benchmarks"], &["export", "1", export]] {
+        let output = lw_in(base.path(), args).await;
+
+        assert_eq!(output.code, Some(1), "{args:?}: {}", output.stderr);
+        assert!(
+            output.stderr.contains(
+                "lw: The database is from Linewright 0.1.0. Start `lw serve` once to upgrade it."
+            ),
+            "{args:?}: {}",
+            output.stderr
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
 async fn a_command_refuses_a_run_id_that_is_not_a_number() {
     let (_world, work_dir) = world_in_work_dir().await;
     let out = tempfile::tempdir().unwrap();
