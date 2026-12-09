@@ -40,7 +40,7 @@ Otherwise, call the Skill tool with `to-tickets` and cut the work into tickets t
 
 Post your design on the issue with `add_comment`: the implementer of each ticket reads it there.
 
-A merged pull request is no issue to build, so answer `cut` for it always. Where its work fits one session and doesn't change the code's structure, file one issue, with those labels and with the design in its body. Otherwise, file first an issue that holds the design, with no label, and make each ticket its sub-issue with a `link_sub_issue`: `parent_issue_number` is that issue's `temporary_id`, and `sub_issue_number` the ticket's. Either way, title the issue that holds the design "Spec change: TITLE", where TITLE is the pull request's title, and open its body with a link to the pull request.
+A merged pull request is no issue to build, so answer `cut` for it where it needs code. Where the spec change needs none, such as a change of wording or a statement of what the code already does, answer `nothing-to-build`. Where its work fits one session and doesn't change the code's structure, file one issue, with those labels and with the design in its body. Otherwise, file first an issue that holds the design, with no label, and make each ticket its sub-issue with a `link_sub_issue`: `parent_issue_number` is that issue's `temporary_id`, and `sub_issue_number` the ticket's. Either way, title the issue that holds the design "Spec change: TITLE", where TITLE is the pull request's title, and open its body with a link to the pull request.
 
 ### 4. Output
 
