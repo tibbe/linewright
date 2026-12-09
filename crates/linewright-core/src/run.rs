@@ -18,7 +18,7 @@ use crate::attachments;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
 use crate::domain::{Item, Number, label};
 use crate::engine::{
-    Advance, After, At, FailReason, Happened, OutputFailed, Position, RunState, advance,
+    Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState, advance,
 };
 use crate::git::CommitId;
 use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
@@ -27,7 +27,7 @@ use crate::outputs::{
     self, Asked, Can, ItemShown, Made, Needs, OutputError, OutputName, Planned, PullShown, Reads,
     Required, ReviewStep, Shown, Step,
 };
-use crate::pipeline::{AgentStage, Files, Inner, Outcome, Stage, StageName};
+use crate::pipeline::{AgentStage, Files, Outcome, Stage, StageName};
 use crate::prompts;
 use crate::results::{self, ParseError};
 use crate::runs::{
@@ -490,7 +490,10 @@ impl Run<'_> {
     async fn go(&mut self, first: First) -> Result<Driven> {
         let mut step = match first {
             First::Started => self.next(Happened::Started)?,
-            First::AtStage(position) => Advance::Work(position),
+            First::AtStage(position) => Advance::Work {
+                position,
+                moved: Moved::default(),
+            },
             First::Restarted => {
                 self.restart().await?;
                 self.next(Happened::Restarted)?
@@ -504,7 +507,7 @@ impl Run<'_> {
                 }
                 let step = self.next(Happened::Resumed)?;
                 self.state.failed = false;
-                self.full_timeout = matches!(step, Advance::Work(_));
+                self.full_timeout = matches!(step, Advance::Work { .. });
                 step
             }
             First::WaitEnded { outcome, visit } => {
@@ -514,11 +517,12 @@ impl Run<'_> {
         };
         loop {
             let stop = match (&step, self.stops.now()) {
-                (Advance::Make { .. } | Advance::Work(_) | Advance::Wait { .. }, stop)
-                | (Advance::Done, stop @ Some(Stop::Cancel)) => stop,
-                (Advance::Done | Advance::Fail(_) | Advance::Cancelled | Advance::Discard, _) => {
-                    None
-                }
+                (Advance::Make { .. } | Advance::Work { .. } | Advance::Wait { .. }, stop)
+                | (Advance::Done { .. }, stop @ Some(Stop::Cancel)) => stop,
+                (
+                    Advance::Done { .. } | Advance::Fail(_) | Advance::Cancelled | Advance::Discard,
+                    _,
+                ) => None,
             };
             if let Some(stop) = stop {
                 return self.stopped(stop).await;
@@ -601,10 +605,14 @@ impl Run<'_> {
                         Making::Failed(reason) => self.next(Happened::Failed(reason))?,
                     }
                 }
-                Advance::Work(position) => {
+                Advance::Work { position, .. } => {
                     self.state.at = At::Working(position.clone());
                     match self.agent_stage(&position).await? {
-                        StageWent::Done if self.only_at(&position.stage).is_some() => Advance::Done,
+                        StageWent::Done if self.only_at(&position.stage).is_some() => {
+                            Advance::Done {
+                                moved: Moved::default(),
+                            }
+                        }
                         StageWent::Done => self.next(Happened::OutputsMade)?,
                         StageWent::Failed(reason, tail) => {
                             return self.fail(&reason, tail.as_ref()).await;
@@ -612,7 +620,9 @@ impl Run<'_> {
                         StageWent::Stopped => return self.stopped_now().await,
                     }
                 }
-                Advance::Wait { position, deadline } => {
+                Advance::Wait {
+                    position, deadline, ..
+                } => {
                     let pull = self
                         .state
                         .pull
@@ -630,7 +640,7 @@ impl Run<'_> {
                         .come_to_wait(
                             self.id(),
                             position.stage.as_str(),
-                            position.round,
+                            position.round(),
                             &commit,
                             self.now(),
                         )
@@ -656,7 +666,7 @@ impl Run<'_> {
                         cancelled: came.cancelled,
                     });
                 }
-                Advance::Done => {
+                Advance::Done { .. } => {
                     self.shell.runs.done(self.id(), self.now()).await?;
                     self.clone = None;
                     info!(run = %self.id(), "the run is done");
@@ -684,9 +694,9 @@ impl Run<'_> {
             Stop::Cancel => match self.next(Happened::Stopped)? {
                 Advance::Cancelled => self.cancelled().await,
                 other @ (Advance::Make { .. }
-                | Advance::Work(_)
+                | Advance::Work { .. }
                 | Advance::Wait { .. }
-                | Advance::Done
+                | Advance::Done { .. }
                 | Advance::Fail(_)
                 | Advance::Discard) => Err(anyhow!("a stopped run is cancelled, not {other:?}")),
             },
@@ -849,7 +859,7 @@ impl Run<'_> {
                     .at(
                         self.id(),
                         position.stage.as_str(),
-                        position.round,
+                        position.round(),
                         self.now(),
                     )
                     .await?;
@@ -2035,20 +2045,12 @@ fn texts(reasons: &NonEmpty<Reason>) -> NonEmpty<String> {
     reasons.map(ToString::to_string)
 }
 
-/// The agent stage `name` of the pipeline of `files`, loops' own included.
+/// The agent stage `name` of the pipeline of `files`, at any depth.
 fn agent<'a>(files: &'a Files, name: &StageName) -> Option<&'a AgentStage> {
-    files
-        .pipeline()
-        .stages()
-        .iter()
-        .find_map(|(top, stage)| match stage {
-            Stage::Agent(agent) if top == name => Some(agent),
-            Stage::Loop(stage) => match stage.stages().get(name) {
-                Some(Inner::Agent(agent)) => Some(agent),
-                Some(Inner::Wait(_)) | None => None,
-            },
-            Stage::Agent(_) | Stage::Wait(_) => None,
-        })
+    match files.pipeline().stage(name) {
+        Some(Stage::Agent(agent)) => Some(agent),
+        Some(Stage::Wait(_) | Stage::Group(_)) | None => None,
+    }
 }
 
 /// The name of the branch that Linewright makes for the issue `number`

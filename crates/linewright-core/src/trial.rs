@@ -23,12 +23,12 @@ use crate::clock::{Clock, Instant, RunningFrom};
 use crate::clones::Clones;
 use crate::cost::{Figures, RunCost, Spend, Usd};
 use crate::database::Database;
-use crate::engine::{After, At, Position, RunState};
+use crate::engine::{After, At, Position, Root, RunState};
 use crate::environment::trials::{self, BuildLog};
 use crate::environment::{self, Source};
 use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harness};
-use crate::pipeline::{Files, FilesRead, Pipeline, Problem, StageName, Trigger};
+use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, OnlyStage, Shell, Stop, Stopping};
 use crate::runs::files::RunFiles;
@@ -605,17 +605,16 @@ fn starting(task: &Task, pipeline: &Pipeline) -> Result<Starting, Refused> {
     let entry = entry_of(task, pipeline, &event);
     match task.target() {
         Target::Stage(stage) => {
-            if !pipeline
-                .agent_stages()
-                .iter()
-                .any(|(name, _)| *name == stage)
-            {
+            let Some(Stage::Agent(_)) = pipeline.stage(stage) else {
                 return Err(Refused::NoStage(stage.clone()));
-            }
+            };
+            let arrival = pipeline
+                .entering(stage)
+                .ok_or_else(|| Refused::NoStage(stage.clone()))?;
             Ok(Starting {
                 entry: entry.unwrap_or(NonZeroU32::MIN),
                 event,
-                stage: Some(Position::first(stage.clone())),
+                stage: Some(Position::arriving(arrival)),
             })
         }
         Target::Pipeline => match entry {
@@ -845,6 +844,7 @@ async fn run_in(
         entry: start.entry,
         item,
         pull,
+        root: Root::Pipeline,
         at,
         failed: false,
     };

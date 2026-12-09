@@ -125,6 +125,7 @@ fn in_flight(n: u64, on: u32, item: Option<u64>, pull: Option<u64>, waiting: boo
         entry: entry(on),
         item: item.map(Number),
         pull: pull.map(Number),
+        root: Root::Pipeline,
         at,
         failed: false,
     }

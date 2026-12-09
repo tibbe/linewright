@@ -15,6 +15,7 @@ fn waiting_at(stage: &str) -> RunState {
         entry: entry(1),
         item: Some(Number(8)),
         pull: Some(Number(8)),
+        root: Root::Pipeline,
         at: At::Waiting {
             position: position(stage, 1),
             deadline: at(18, 0),

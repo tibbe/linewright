@@ -5,6 +5,7 @@
 mod files;
 mod names;
 mod paths;
+mod routes;
 mod schema;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,24 @@ pub fn check_pipeline(text: Option<&str>) -> Result<Pipeline, Vec<Problem>> {
         .expect("a draft without problems makes a pipeline"))
 }
 
+/// `text`, a pipeline file whose loops may hold loops, as its pipeline.
+///
+/// # Panics
+///
+/// Where the file has any other problem.
+#[cfg(test)]
+pub(crate) fn check_nested(text: &str) -> Pipeline {
+    let (draft, problems) = walk_file(Some(text));
+    let problems: Vec<String> = problems
+        .into_iter()
+        .filter(|problem| !problem.ends_with("a loop holds no loop"))
+        .collect();
+    assert!(problems.is_empty(), "{problems:#?}");
+    draft
+        .and_then(walk::Draft::finish)
+        .expect("a draft without problems makes a pipeline")
+}
+
 /// `text`, the pipeline file, `None` where there is none, as its draft,
 /// `None` where it does not parse, with each problem that it shows once.
 fn walk_file(text: Option<&str>) -> (Option<walk::Draft>, Vec<String>) {
@@ -86,12 +105,14 @@ fn walk_file(text: Option<&str>) -> (Option<walk::Draft>, Vec<String>) {
 }
 
 /// A repository's pipeline: its workers, what starts its runs and its
-/// stages, as a checked file gives them.
+/// stages, as a checked file gives them, with where each outcome of each
+/// stage leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pipeline {
     workers: Workers,
     on: Vec<Entry>,
     stages: Stages<Stage>,
+    routes: routes::Resolved,
 }
 
 impl Pipeline {
@@ -104,28 +125,151 @@ impl Pipeline {
         &self.on
     }
 
-    /// The stages outside a loop, in the file's order.
+    /// The stages outside every group, in the file's order.
     pub fn stages(&self) -> &Stages<Stage> {
         &self.stages
     }
 
-    /// Every agent stage, those of loops among them, in the file's order.
+    /// The stage `name`, at any depth.
+    pub fn stage(&self, name: &StageName) -> Option<&Stage> {
+        let mut found = None;
+        each_stage(&self.stages, &mut |given, stage| {
+            if found.is_none() && given == name {
+                found = Some(stage);
+            }
+        });
+        found
+    }
+
+    /// The groups that the stage `name` is in, outermost first: none for a
+    /// stage outside every group, or a name that is no stage.
+    pub fn groups_around(&self, name: &StageName) -> &[StageName] {
+        self.routes.around(name)
+    }
+
+    /// Where the outcome `outcome` of the agent stage or wait `name` leads;
+    /// `None` where it is no outcome of such a stage.
+    pub fn follow(&self, name: &StageName, outcome: &Outcome) -> Option<&Transition> {
+        self.routes.follow(name, outcome)
+    }
+
+    /// Where a run that comes to the stage `name` from outside every group
+    /// around it arrives: each of those groups entered and, for a group,
+    /// each group down to an agent stage or wait through their `start`;
+    /// `None` where it is no stage.
+    pub fn entering(&self, name: &StageName) -> Option<&Arrival> {
+        self.routes.entering(name)
+    }
+
+    /// Every agent stage, at any depth, in the file's order.
     pub fn agent_stages(&self) -> Vec<(&StageName, &AgentStage)> {
         let mut agents = Vec::new();
-        for (name, stage) in self.stages.iter() {
-            match stage {
-                Stage::Agent(agent) => agents.push((name, agent)),
-                Stage::Wait(_) => {}
-                Stage::Loop(stage) => {
-                    for (inner_name, inner) in stage.stages.iter() {
-                        if let Inner::Agent(agent) = inner {
-                            agents.push((inner_name, agent));
-                        }
-                    }
-                }
+        each_stage(&self.stages, &mut |name, stage| {
+            if let Stage::Agent(agent) = stage {
+                agents.push((name, agent));
+            }
+        });
+        agents
+    }
+
+    /// Every stage that a benchmark can target, at any depth, in the file's
+    /// order: the agent stages and the groups.
+    pub fn targets(&self) -> Vec<(&StageName, TargetKind)> {
+        let mut targets = Vec::new();
+        each_stage(&self.stages, &mut |name, stage| match stage {
+            Stage::Agent(_) => targets.push((name, TargetKind::Agent)),
+            Stage::Group(_) => targets.push((name, TargetKind::Group)),
+            Stage::Wait(_) => {}
+        });
+        targets
+    }
+
+    /// The workers of the agent stages that the stage `name` is or holds, at
+    /// any depth, each once, in the file's order: none for a wait, or a
+    /// name that is no stage.
+    pub fn workers_in(&self, name: &StageName) -> Vec<&WorkerName> {
+        let mut stages: Vec<&Stage> = Vec::new();
+        match self.stage(name) {
+            Some(Stage::Group(group)) => each_stage(group.stages(), &mut |_, stage| {
+                stages.push(stage);
+            }),
+            Some(stage) => stages.push(stage),
+            None => {}
+        }
+        let mut workers: Vec<&WorkerName> = Vec::new();
+        for stage in stages {
+            if let Stage::Agent(agent) = stage
+                && !workers.contains(&agent.worker())
+            {
+                workers.push(agent.worker());
             }
         }
-        agents
+        workers
+    }
+}
+
+/// Calls `f` on each stage of `stages`, groups' own included, in the file's
+/// order, a group before its own.
+fn each_stage<'a>(stages: &'a Stages<Stage>, f: &mut impl FnMut(&'a StageName, &'a Stage)) {
+    for (name, stage) in stages.iter() {
+        f(name, stage);
+        if let Stage::Group(group) = stage {
+            each_stage(group.stages(), f);
+        }
+    }
+}
+
+/// The kind of stage that a benchmark targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetKind {
+    Agent,
+    Group,
+}
+
+/// Where an outcome of an agent stage or a wait leads: the groups that it
+/// ends, then where the run arrives, or the end of the run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transition {
+    ends: Vec<StageName>,
+    to: Option<Arrival>,
+}
+
+impl Transition {
+    /// The groups that it ends, innermost first: each ends with the outcome
+    /// followed.
+    pub fn ends(&self) -> &[StageName] {
+        &self.ends
+    }
+
+    /// Where the run arrives; `None` where the run ends.
+    pub fn to(&self) -> Option<&Arrival> {
+        self.to.as_ref()
+    }
+}
+
+/// Where a run arrives: the next round of a loop that it may start, the
+/// groups that it enters, and the agent stage or wait that it comes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    new_round_of: Option<StageName>,
+    enters: Vec<StageName>,
+    stage: StageName,
+}
+
+impl Arrival {
+    /// The loop whose next round it starts, by coming back to its `start`.
+    pub fn new_round_of(&self) -> Option<&StageName> {
+        self.new_round_of.as_ref()
+    }
+
+    /// The groups that it enters, outermost first.
+    pub fn enters(&self) -> &[StageName] {
+        &self.enters
+    }
+
+    /// The agent stage or wait that it comes to.
+    pub fn stage(&self) -> &StageName {
+        &self.stage
     }
 }
 
@@ -172,19 +316,12 @@ impl<S> Stages<S> {
     }
 }
 
-/// A stage outside a loop.
+/// A stage: an agent stage, a wait, or a group of stages of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
     Agent(AgentStage),
     Wait(WaitStage),
-    Loop(LoopStage),
-}
-
-/// A stage of a loop: a loop holds no loop.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Inner {
-    Agent(AgentStage),
-    Wait(WaitStage),
+    Group(GroupStage),
 }
 
 /// A stage at which a worker's session works.
@@ -297,33 +434,38 @@ impl fmt::Display for WaitFor {
     }
 }
 
-/// A loop: its own stages, done one round after another.
+/// A group: its own stages, which it starts at `start` and which end it
+/// with an outcome; a loop where it has `rounds`, done one round after
+/// another.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoopStage {
-    rounds: NonZeroU32,
+pub struct GroupStage {
     start: StageName,
-    stages: Stages<Inner>,
-    then: Then,
+    stages: Stages<Stage>,
+    rounds: Option<NonZeroU32>,
+    next: Next,
 }
 
-impl LoopStage {
-    /// The most rounds that it does.
-    pub fn rounds(&self) -> NonZeroU32 {
-        self.rounds
-    }
-
-    /// The stage that each round starts with, one of its own.
+impl GroupStage {
+    /// The stage that it starts with, and each round of a loop, one of its
+    /// own.
     pub fn start(&self) -> &StageName {
         &self.start
     }
 
-    pub fn stages(&self) -> &Stages<Inner> {
+    pub fn stages(&self) -> &Stages<Stage> {
         &self.stages
     }
 
-    /// What follows the loop, as a stage outside it.
-    pub fn then(&self) -> &Then {
-        &self.then
+    /// The most rounds that it does where it is a loop; `None` for a group
+    /// that is done once.
+    pub fn rounds(&self) -> Option<NonZeroU32> {
+        self.rounds
+    }
+
+    /// What follows each outcome that its stages end it with: its keys are
+    /// those outcomes.
+    pub fn next(&self) -> &Next {
+        &self.next
     }
 }
 
@@ -364,7 +506,8 @@ impl Next {
     }
 }
 
-/// What follows: a stage, or the end of the run, or of the loop.
+/// What follows: a stage, or the end of the run, or of the group that the
+/// stage is in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Then {
     Stage(StageName),

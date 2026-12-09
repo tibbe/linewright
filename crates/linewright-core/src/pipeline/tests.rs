@@ -214,19 +214,218 @@ fn the_specs_examples_check_with_no_problem() {
     assert_eq!(checks.deadline(), Duration::from_hours(6));
     assert_eq!(checks.next().get("passed").unwrap(), &Then::End);
 
-    let Some(Stage::Loop(fix)) = pipeline
+    let Some(Stage::Group(fix)) = pipeline
         .stages()
         .get(&StageName::new("fix-checks").unwrap())
     else {
-        panic!("fix-checks is a loop");
+        panic!("fix-checks is a group");
     };
-    assert_eq!(fix.rounds(), NonZeroU32::new(2).unwrap());
+    assert_eq!(fix.rounds(), NonZeroU32::new(2));
     assert_eq!(fix.start().as_str(), "fix-ci");
-    assert_eq!(fix.then(), &Then::End);
+    let next: Vec<(&str, &Then)> = fix
+        .next()
+        .iter()
+        .map(|(outcome, then)| (outcome.as_str(), then))
+        .collect();
+    assert_eq!(
+        next,
+        [("passed", &Then::End)],
+        "the loop's `then` follows each outcome that ends it"
+    );
     assert!(matches!(
         fix.stages().get(&StageName::new("checks-again").unwrap()),
-        Some(Inner::Wait(_))
+        Some(Stage::Wait(_))
     ));
+}
+
+fn name(text: &str) -> StageName {
+    StageName::new(text).unwrap()
+}
+
+fn names(texts: &[&str]) -> Vec<StageName> {
+    texts.iter().map(|text| name(text)).collect()
+}
+
+#[test_log::test]
+fn each_outcome_leads_through_the_groups_that_it_ends_and_enters_to_a_stage_or_the_end() {
+    let pipeline = check(SPEC_EXAMPLES).unwrap();
+    let follow = |stage: &str, outcome: &str| {
+        pipeline
+            .follow(&name(stage), &Outcome::new(outcome))
+            .map(|transition| {
+                (
+                    transition.ends().to_vec(),
+                    transition.to().map(|to| {
+                        (
+                            to.new_round_of().cloned(),
+                            to.enters().to_vec(),
+                            to.stage().clone(),
+                        )
+                    }),
+                )
+            })
+    };
+
+    assert_eq!(
+        follow("design", "designed"),
+        Some((vec![], Some((None, vec![], name("implement")))))
+    );
+    assert_eq!(
+        follow("checks", "failed"),
+        Some((vec![], Some((None, names(&["fix-checks"]), name("fix-ci"))))),
+        "a group is entered at its `start`"
+    );
+    assert_eq!(
+        follow("fix-ci", "done"),
+        Some((vec![], Some((None, vec![], name("checks-again")))))
+    );
+    assert_eq!(
+        follow("checks-again", "failed"),
+        Some((
+            vec![],
+            Some((Some(name("fix-checks")), vec![], name("fix-ci")))
+        )),
+        "back to a loop's `start` is its next round"
+    );
+    assert_eq!(
+        follow("checks-again", "passed"),
+        Some((names(&["fix-checks"]), None)),
+        "the end of a loop whose `then` is `end` is the run's"
+    );
+    assert_eq!(follow("checks", "passed"), Some((vec![], None)));
+    assert_eq!(follow("design", "built"), None, "no outcome of the stage");
+    assert_eq!(
+        follow("fix-checks", "passed"),
+        None,
+        "a group is followed by its stages"
+    );
+    assert_eq!(follow("nowhere", "done"), None);
+}
+
+#[test_log::test]
+fn a_stage_is_entered_from_outside_through_each_group_around_it_and_a_group_at_its_start() {
+    let pipeline = check(SPEC_EXAMPLES).unwrap();
+    let entering = |stage: &str| {
+        pipeline.entering(&name(stage)).map(|to| {
+            (
+                to.new_round_of().cloned(),
+                to.enters().to_vec(),
+                to.stage().clone(),
+            )
+        })
+    };
+
+    assert_eq!(entering("design"), Some((None, vec![], name("design"))));
+    assert_eq!(
+        entering("fix-checks"),
+        Some((None, names(&["fix-checks"]), name("fix-ci")))
+    );
+    assert_eq!(
+        entering("checks-again"),
+        Some((None, names(&["fix-checks"]), name("checks-again")))
+    );
+    assert_eq!(entering("nowhere"), None);
+}
+
+#[test_log::test]
+fn the_stages_of_a_pipeline_are_found_at_any_depth_with_the_groups_around_them() {
+    let pipeline = check(SPEC_EXAMPLES).unwrap();
+
+    assert_eq!(
+        pipeline.groups_around(&name("checks-again")),
+        names(&["fix-checks"])
+    );
+    assert_eq!(pipeline.groups_around(&name("design")), []);
+    assert_eq!(pipeline.groups_around(&name("fix-checks")), []);
+    assert!(matches!(
+        pipeline.stage(&name("fix-ci")),
+        Some(Stage::Agent(_))
+    ));
+    assert!(matches!(
+        pipeline.stage(&name("fix-checks")),
+        Some(Stage::Group(_))
+    ));
+    assert!(pipeline.stage(&name("nowhere")).is_none());
+
+    let agents: Vec<&str> = pipeline
+        .agent_stages()
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        agents,
+        ["design", "implement", "fix-ci", "missing-regression-tests"]
+    );
+    let targets: Vec<(&str, TargetKind)> = pipeline
+        .targets()
+        .into_iter()
+        .map(|(name, kind)| (name.as_str(), kind))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("design", TargetKind::Agent),
+            ("implement", TargetKind::Agent),
+            ("fix-checks", TargetKind::Group),
+            ("fix-ci", TargetKind::Agent),
+            ("missing-regression-tests", TargetKind::Agent),
+        ]
+    );
+}
+
+#[test_log::test]
+fn the_workers_in_a_stage_are_those_of_its_agent_stages_each_once() {
+    let pipeline = check(
+        r"
+workers:
+  w: {}
+  v: {}
+stages:
+  l:
+    loop: 2
+    start: a
+    stages:
+      a:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          done:
+            then: b
+      b:
+        worker: v
+        prompt: p.md
+        result: r.json
+        next:
+          done:
+            then: c
+      c:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          done: {}
+  d:
+    wait: checks
+    deadline: 1h
+    next:
+      passed: {}
+      failed: {}
+",
+    )
+    .unwrap();
+    let workers = |stage: &str| -> Vec<String> {
+        pipeline
+            .workers_in(&name(stage))
+            .into_iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+
+    assert_eq!(workers("l"), ["w", "v"]);
+    assert_eq!(workers("b"), ["v"]);
+    assert!(workers("d").is_empty(), "a wait has no worker");
+    assert_eq!(workers("nowhere"), Vec::<String>::new());
 }
 
 const EVERY_KIND: &str = r#"
@@ -1695,6 +1894,71 @@ fn the_paths_of_an_entry_go_through_loops_and_out_of_them() {
              run that `workflow_run_completed` starts has no branch",
             "the stage `after` can ask for `add_comment`, and entry 1 of `on` leads there: a run \
              that `workflow_run_completed` starts has no item",
+        ],
+    );
+}
+
+#[test_log::test]
+fn the_paths_of_an_entry_go_on_after_a_loop_that_no_outcome_ends() {
+    let text = r"
+workers:
+  w: {}
+stages:
+  l:
+    loop: 2
+    start: x
+    stages:
+      x:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          again:
+            then: x
+    then: after
+  after:
+    wait: checks
+    deadline: 1h
+    next:
+      passed: {}
+      failed: {}
+on:
+  - event: workflow_run_completed
+    then: l
+";
+    assert_problems(
+        text,
+        &[
+            "the stage `after` waits for `checks`, and entry 1 of `on` leads there: a run that \
+           `workflow_run_completed` starts has no pull request",
+        ],
+    );
+}
+
+#[test_log::test]
+fn an_entry_that_names_a_stage_of_a_loop_has_no_path_of_its_own() {
+    let text = r"
+workers: {}
+stages:
+  l:
+    loop: 2
+    start: x
+    stages:
+      x:
+        wait: checks
+        deadline: 1h
+        next:
+          passed: {}
+          failed: {}
+on:
+  - event: workflow_run_completed
+    then: x
+";
+    assert_problems(
+        text,
+        &[
+            "entry 1 of `on` leads to `x`, which is a stage of the loop `l`: a stage outside a \
+           loop names the loop",
         ],
     );
 }

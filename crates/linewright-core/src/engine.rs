@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub use advance::{
-    Advance, Happened, Kept, Mismatch, Stood, Waited, advance, at_restart, waited, waits_for,
+    Advance, Happened, Kept, Mismatch, Moved, Stood, Waited, advance, at_restart, waited, waits_for,
 };
 pub use dispatch::{
     Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey,
@@ -27,7 +27,7 @@ pub use wait::WaitRead;
 
 use crate::domain::{Number, Timestamp};
 use crate::git::CommitId;
-use crate::pipeline::{Outcome, StageName};
+use crate::pipeline::{Arrival, Outcome, Pipeline, StageName};
 use crate::runs::RunId;
 use crate::store::events::EventFacts;
 use crate::store::json::EventJson;
@@ -56,6 +56,8 @@ pub struct RunState {
     pub entry: NonZeroU32,
     pub item: Option<Number>,
     pub pull: Option<Number>,
+    /// What it runs: the whole pipeline, or one group of it.
+    pub root: Root,
     /// Where it is, or, for a failed run, where it failed.
     pub at: At,
     pub failed: bool,
@@ -114,18 +116,108 @@ pub enum After {
     },
 }
 
-/// A stage, and the round of its loop: 1 outside a loop.
+/// What a run runs: the whole pipeline, or one group of it, whose end ends
+/// the run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Root {
+    Pipeline,
+    Group(StageName),
+}
+
+/// An agent stage or a wait, in a round of each group around it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     pub stage: StageName,
-    pub round: NonZeroU32,
+    pub frames: Frames,
 }
 
 impl Position {
-    /// `stage` in the first round.
-    pub fn first(stage: StageName) -> Position {
+    /// Where a run comes to by `arrival` from outside every group: each
+    /// group that it enters in its first round.
+    pub fn arriving(arrival: &Arrival) -> Position {
+        Position {
+            stage: arrival.stage().clone(),
+            frames: Frames(arrival.enters().iter().map(Frame::first).collect()),
+        }
+    }
+
+    /// The stage `stage` of `pipeline`, in the groups around it, each in its
+    /// first round but for the innermost, in `round`: where a run is, by the
+    /// round that its record keeps with its visit to the stage.
+    pub fn recorded(stage: StageName, round: NonZeroU32, pipeline: &Pipeline) -> Position {
+        let mut frames: Vec<Frame> = pipeline
+            .groups_around(&stage)
+            .iter()
+            .map(Frame::first)
+            .collect();
+        if let Some(innermost) = frames.last_mut() {
+            innermost.round = round;
+        }
         Position {
             stage,
+            frames: Frames(frames),
+        }
+    }
+
+    /// The round of the innermost group around the stage; the first outside
+    /// every group.
+    pub fn round(&self) -> NonZeroU32 {
+        self.frames
+            .0
+            .last()
+            .map_or(NonZeroU32::MIN, |frame| frame.round)
+    }
+}
+
+/// The groups around a stage, outermost first, each in a round.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Frames(Vec<Frame>);
+
+impl Frames {
+    pub fn new(frames: Vec<Frame>) -> Frames {
+        Frames(frames)
+    }
+
+    pub fn as_slice(&self) -> &[Frame] {
+        &self.0
+    }
+
+    /// The same groups, each in its first round.
+    #[must_use]
+    pub fn first_rounds(&self) -> Frames {
+        Frames(
+            self.0
+                .iter()
+                .map(|frame| Frame::first(&frame.group))
+                .collect(),
+        )
+    }
+
+    /// Whether these are the frames of the groups `groups`, outermost
+    /// first.
+    fn are_of(&self, groups: &[StageName]) -> bool {
+        self.0.len() == groups.len()
+            && self
+                .0
+                .iter()
+                .zip(groups)
+                .all(|(frame, group)| frame.group == *group)
+    }
+}
+
+/// A group that a run is in, and its round: always the first for a group
+/// that is no loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub group: StageName,
+    pub round: NonZeroU32,
+}
+
+impl Frame {
+    /// The group `group` in its first round.
+    pub fn first(group: &StageName) -> Frame {
+        Frame {
+            group: group.clone(),
             round: NonZeroU32::MIN,
         }
     }

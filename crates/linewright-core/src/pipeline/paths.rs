@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::routes::{Routes, Stuck};
 use super::walk::{Draft, EntryDraft, KindDraft, Scope, StageDraft};
-use super::{StageName, Then};
+use super::{Arrival, Then};
 use crate::outputs::Needs;
 use crate::store::filters::{EventName, ItemOf};
 
@@ -23,8 +24,9 @@ pub(super) fn check(draft: &Draft) -> Vec<String> {
         }
     }
     cycles(&draft.stages, &index, &mut problems);
+    let routes = Routes::new(&draft.stages);
     for entry in &draft.on {
-        starts(entry, &draft.stages, &mut problems);
+        starts(entry, &routes, &mut problems);
     }
     problems
 }
@@ -285,12 +287,11 @@ fn lack(event: EventName, need: Needs) -> Option<String> {
     }
 }
 
-fn starts(entry: &EntryDraft, stages: &[StageDraft], problems: &mut Vec<String>) {
+fn starts(entry: &EntryDraft, routes: &Routes<'_>, problems: &mut Vec<String>) {
     let (Some(event), Some(then)) = (entry.event, &entry.then) else {
         return;
     };
-    let mut reached = Vec::new();
-    reach(&Then::Stage(then.clone()), stages, &mut reached);
+    let reached = reach(routes, then.as_str());
     let number = entry.number;
     for stage in &reached {
         if let KindDraft::Wait {
@@ -319,36 +320,77 @@ fn starts(entry: &EntryDraft, stages: &[StageDraft], problems: &mut Vec<String>)
     }
 }
 
-/// Adds to `reached` each stage that a path of `then` from `from` reaches
-/// among `stages`, those of one scope, with the stages of each loop among
-/// them from its `start`, in the order reached. A loop leads on to its
-/// `then`.
-fn reach<'a>(from: &Then, stages: &'a [StageDraft], reached: &mut Vec<&'a StageDraft>) {
-    let mut queue = VecDeque::new();
-    if let Then::Stage(to) = from {
-        queue.push_back(to.as_str());
+/// Each agent stage and wait that a run reaches from the stage `from`, one
+/// outside every group, by the routes of a run, in the order reached. A
+/// group that it comes to leads on to each stage that follows the group,
+/// as does a group that it cannot enter for want of a `start` among its
+/// stages.
+fn reach<'a>(routes: &Routes<'a>, from: &str) -> Vec<&'a StageDraft> {
+    let mut walk = Reach {
+        routes,
+        queue: VecDeque::new(),
+        left: BTreeSet::new(),
+    };
+    if routes.at_top(from) {
+        walk.arrive(routes.entering(from));
     }
     let mut seen = BTreeSet::new();
-    while let Some(name) = queue.pop_front() {
-        if !seen.insert(name) {
+    let mut reached = Vec::new();
+    while let Some(stage) = walk.queue.pop_front() {
+        if !seen.insert(stage.text.as_str()) {
             continue;
         }
-        let Some(stage) = stages.iter().find(|stage| stage.text == name) else {
-            continue;
-        };
         reached.push(stage);
-        if let KindDraft::Loop {
-            start: Some(start),
-            stages: inner,
-            ..
-        } = &stage.kind
-            && let Some(start) = StageName::new(start)
-        {
-            reach(&Then::Stage(start), inner, reached);
+        for (outcome, _) in stage.kind.next() {
+            match routes.follow(&stage.text, outcome) {
+                Some(Ok(transition)) => {
+                    if let Some(to) = transition.to() {
+                        walk.arrive(Ok(to.clone()));
+                    }
+                }
+                Some(Err(stuck)) => walk.arrive(Err(stuck)),
+                None => {}
+            }
         }
-        for then in stage.kind.thens() {
+    }
+    reached
+}
+
+/// The stages that a reach has yet to go on from.
+struct Reach<'r, 'a> {
+    routes: &'r Routes<'a>,
+    queue: VecDeque<&'a StageDraft>,
+    /// The groups whose following stages it has gone on to, by name.
+    left: BTreeSet<&'a str>,
+}
+
+impl<'a> Reach<'_, 'a> {
+    fn arrive(&mut self, arrived: Result<Arrival, Stuck<'a>>) {
+        match arrived {
+            Ok(arrival) => {
+                if let Some(stage) = self.routes.stage(arrival.stage().as_str()) {
+                    self.queue.push_back(stage);
+                }
+                for group in arrival.enters() {
+                    if let Some(group) = self.routes.stage(group.as_str()) {
+                        self.leave(group);
+                    }
+                }
+            }
+            Err(Stuck::Group(group)) => self.leave(group),
+            Err(Stuck::Lost) => {}
+        }
+    }
+
+    /// Goes on to each stage that follows `group`.
+    fn leave(&mut self, group: &'a StageDraft) {
+        if !self.left.insert(group.text.as_str()) {
+            return;
+        }
+        for then in group.kind.thens() {
             if let Then::Stage(to) = then {
-                queue.push_back(to.as_str());
+                let after = self.routes.arrive_after(group, to);
+                self.arrive(after);
             }
         }
     }

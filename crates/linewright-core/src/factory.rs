@@ -24,8 +24,8 @@ use crate::database::{Database, UpgradeSettings};
 use crate::domain::{IssueRead, Item, ItemKind, Login, Number, Timestamp, label};
 use crate::ending::Ends;
 use crate::engine::{
-    self, After, At, Dispatching, HeldBack, HeldRead, Hold, LastTimes, Position, Ready, RunState,
-    Start, WaitRead, Waited,
+    self, After, At, Dispatching, HeldBack, HeldRead, Hold, LastTimes, Position, Ready, Root,
+    RunState, Start, WaitRead, Waited,
 };
 use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
@@ -1426,6 +1426,7 @@ impl Pipelines {
             entry: start.entry,
             item: start.item,
             pull: start.pull,
+            root: Root::Pipeline,
             at: At::Acting(After::Entry),
             failed: false,
         };
@@ -1673,11 +1674,12 @@ impl Pipelines {
                 Some((
                     *visit,
                     engine::Kept {
-                        position: Position {
-                            stage: StageName::new(&at.stage)
+                        position: Position::recorded(
+                            StageName::new(&at.stage)
                                 .with_context(|| format!("`{}` is not a stage's name", at.stage))?,
-                            round: at.round,
-                        },
+                            at.round,
+                            files.pipeline(),
+                        ),
                         since: *since,
                         stood,
                     },
@@ -1694,6 +1696,7 @@ impl Pipelines {
                     entry: started_by.entry,
                     item: recorded.item.map(|item| item.number),
                     pull: recorded.pull,
+                    root: Root::Pipeline,
                     at,
                     failed: false,
                 },

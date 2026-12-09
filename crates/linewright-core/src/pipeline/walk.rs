@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use super::names::{END, shape};
 use super::{
-    AgentStage, Entry, FilePath, Inner, LoopStage, Next, Outcome, Overlap, Pipeline, Schedule,
-    Stage, StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName, WorkerSettings,
-    Workers,
+    AgentStage, Entry, FilePath, GroupStage, Next, Outcome, Overlap, Pipeline, Schedule, Stage,
+    StageName, Stages, Then, Trigger, WaitFor, WaitStage, WorkerName, WorkerSettings, Workers,
+    routes,
 };
 use crate::config;
 use crate::domain::{Login, Number};
@@ -130,6 +130,23 @@ impl KindDraft {
             KindDraft::Loop { then, .. } => vec![then],
         }
     }
+
+    /// A group's own stages; none for an agent stage or a wait.
+    pub(super) fn stages(&self) -> Option<&[StageDraft]> {
+        match self {
+            KindDraft::Loop { stages, .. } => Some(stages),
+            KindDraft::Agent { .. } | KindDraft::Wait { .. } => None,
+        }
+    }
+
+    /// What follows a group that its stages end, whatever the outcome: a
+    /// loop's `then`; none for an agent stage or a wait.
+    pub(super) fn group_next(&self) -> Option<&Then> {
+        match self {
+            KindDraft::Loop { then, .. } => Some(then),
+            KindDraft::Agent { .. } | KindDraft::Wait { .. } => None,
+        }
+    }
 }
 
 impl Draft {
@@ -151,45 +168,25 @@ impl Draft {
                 })
             })
             .collect::<Option<_>>()?;
-        let stages = self
-            .stages
-            .into_iter()
-            .map(|stage| Some((stage.name?, finish_stage(stage.kind)?)))
-            .collect::<Option<_>>()?;
+        let routes = routes::Resolved::new(&self.stages)?;
         Some(Pipeline {
             workers: Workers(workers),
             on,
-            stages: Stages(stages),
+            stages: finish_stages(self.stages)?,
+            routes,
         })
     }
 }
 
-fn finish_stage(kind: KindDraft) -> Option<Stage> {
-    Some(match kind {
-        KindDraft::Loop {
-            rounds,
-            start,
-            stages,
-            then,
-        } => Stage::Loop(LoopStage {
-            rounds: rounds?,
-            start: StageName::new(&start?)?,
-            stages: Stages(
-                stages
-                    .into_iter()
-                    .map(|stage| Some((stage.name?, finish_inner(stage.kind)?)))
-                    .collect::<Option<_>>()?,
-            ),
-            then,
-        }),
-        kind @ (KindDraft::Agent { .. } | KindDraft::Wait { .. }) => match finish_inner(kind)? {
-            Inner::Agent(stage) => Stage::Agent(stage),
-            Inner::Wait(stage) => Stage::Wait(stage),
-        },
-    })
+fn finish_stages(stages: Vec<StageDraft>) -> Option<Stages<Stage>> {
+    stages
+        .into_iter()
+        .map(|stage| Some((stage.name?, finish_stage(stage.kind)?)))
+        .collect::<Option<_>>()
+        .map(Stages)
 }
 
-fn finish_inner(kind: KindDraft) -> Option<Inner> {
+fn finish_stage(kind: KindDraft) -> Option<Stage> {
     Some(match kind {
         KindDraft::Agent {
             worker,
@@ -197,7 +194,7 @@ fn finish_inner(kind: KindDraft) -> Option<Inner> {
             result,
             can,
             next,
-        } => Inner::Agent(AgentStage {
+        } => Stage::Agent(AgentStage {
             worker: WorkerName::new(&worker?.text)?,
             prompt: prompt?,
             result: result?,
@@ -208,13 +205,49 @@ fn finish_inner(kind: KindDraft) -> Option<Inner> {
             wait,
             deadline,
             next,
-        } => Inner::Wait(WaitStage {
+        } => Stage::Wait(WaitStage {
             wait: wait?,
             deadline: deadline?,
             next: finish_next(next?),
         }),
-        KindDraft::Loop { .. } => return None,
+        KindDraft::Loop {
+            rounds,
+            start,
+            stages,
+            then,
+        } => {
+            let stages = finish_stages(stages)?;
+            let next = ending(&stages)
+                .into_iter()
+                .map(|outcome| (outcome, then.clone()))
+                .collect();
+            Stage::Group(GroupStage {
+                start: StageName::new(&start?)?,
+                stages,
+                rounds: Some(rounds?),
+                next: Next(next),
+            })
+        }
     })
+}
+
+/// The outcomes with which `stages` end the group that they are in, each
+/// once, in the file's order.
+fn ending(stages: &Stages<Stage>) -> Vec<Outcome> {
+    let mut outcomes: Vec<Outcome> = Vec::new();
+    for (_, stage) in stages.iter() {
+        let next = match stage {
+            Stage::Agent(stage) => stage.next(),
+            Stage::Wait(stage) => stage.next(),
+            Stage::Group(stage) => stage.next(),
+        };
+        for (outcome, then) in next.iter() {
+            if *then == Then::End && !outcomes.contains(outcome) {
+                outcomes.push(outcome.clone());
+            }
+        }
+    }
+    outcomes
 }
 
 fn finish_next(next: NextDraft) -> Next {
