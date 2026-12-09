@@ -339,15 +339,15 @@ A screen without the shell, in a [card](#card) in the middle of the page.
 A run's transcripts ([Transcripts](runs.md#transcripts)), each transcript
 under the heading of the transcript's session.
 
-- **A session's heading** is in `font-semibold`. Each session's heading but
-  the first session's has `mt-4` above the heading. The heading holds the
-  session's number and when the session started, such as "session 1: started
-  5 minutes ago". Then, at the heading's right, the heading holds how long the
-  session has worked. Linewright may not know when the session ended, such as
-  when a restart interrupted the session's run. Then the time goes up to the
-  session's last entry.
+- **A session's heading** is in `font-semibold`. Each session's heading but the
+  first session's has `mt-4` above the heading. The heading says "Session N,
+  started TIME", where N is the session's number and TIME is when the session
+  started, such as "5 minutes ago". Then, at the heading's right, the heading
+  holds how long the session has worked. Linewright may not know when the
+  session ended, such as when a restart interrupted the session's run. Then the
+  time goes up to the session's last entry.
 - **A session's settings** are one line under the session's heading, in
-  `text-sm`, in `secondary-text`: "worker WORKER, model MODEL, effort EFFORT",
+  `text-sm`, in `secondary-text`: "Worker WORKER, model MODEL, effort EFFORT",
   with the session's own worker, model and effort. The line opens on click to
   a block, as an entry does. The block holds a line for each session setting
   ([Session settings](operation.md#session-settings)), then a line for
@@ -378,9 +378,10 @@ under the heading of the transcript's session.
   `border-s-2` in `base-content/10`, as a daisyUI `divider` is. The count of
   the sub-agent's entries is a daisyUI `badge`, `badge-sm`, with no colour or
   style class.
-- **Thinking** is in `secondary-text`.
-- **"working"** is in `secondary-text`, after a daisyUI `loading` in the
-  `loading-dots` style, `loading-xs`.
+- **A "thought" entry**: the entry's line and the thinking that the entry
+  opens to are in `secondary-text`.
+- **"Working for DURATION"** is in `secondary-text`, after a daisyUI `loading`
+  in the `loading-dots` style, `loading-xs`.
 
 How the transcript works:
 
@@ -388,22 +389,20 @@ How the transcript works:
   agent's prompts. A verbose transcript is in full
   ([Transcripts](runs.md#transcripts)), and the verbose transcript shows a
   session's settings open too.
-- **Prompts.** The prompt of each stage and each follow-up are entries. A
-  stage's prompt shows as "STAGE: LINE", where STAGE is the stage's name and
-  LINE is the prompt's first line. A prompt that no stage sent, such as a
-  scorer's prompt, shows as "prompt: LINE". A follow-up shows as the
-  follow-up's first line.
+- **Prompts.** Each stage's prompt and each follow-up is an entry.
 - **Durations.** Each entry that runs shows how long the entry ran, and the
   time goes up while the entry runs. If the entry's session ends first, the
   time stops when the session ends ([Transcripts](runs.md#transcripts)). The
-  entry's account does not repeat the time.
+  entry's account does not repeat the time. A line that has a time in the
+  line's text also shows the time at the line's right edge. An example is
+  "Thought for 4s".
 - **Working.** A followed session's turn can go on while no entry runs. Then
-  the session's last line says "working" and how long the turn has gone on.
-  The time goes up as the turn goes on. Between turns, there is no such line.
-  While the session waits for the usage limit, in a turn or between turns, the
-  line is instead "waiting for the usage limit, until TIME", where TIME is the
-  reset time, such as 14:30. With no reset time, the line is "waiting for the
-  usage limit".
+  the session's last line says "Working for DURATION", where DURATION is how
+  long the turn has gone on. The time goes up as the turn goes on. Between
+  turns, there is no such line. While the session waits for the usage limit,
+  in a turn or between turns, the line is instead "Waiting for the usage limit
+  until TIME". TIME is the reset time, such as 14:30. With no reset time, the
+  line is "Waiting for the usage limit".
 - **Folding.** An entry opens on click to what the entry's line leaves out. For
   a tool call, that is the call's full input and result, and the work of the
   call's sub-agent. For the clone, it is the clone's error. For the
@@ -412,6 +411,32 @@ How the transcript works:
   the thinking. A "thought" entry with no thinking text does not open. An entry
   that failed starts open. A sub-agent's work starts folded to the line of the
   call that started the sub-agent, with the count of the sub-agent's entries.
+
+Linewright writes the line of each of these entries:
+
+| Entry | Line |
+| --- | --- |
+| a "thought" entry | "Thought for DURATION" |
+| a "thought" entry that was cut short | "Thought for DURATION, interrupted", or "Thought, interrupted" with no time |
+| a "worked for" entry | "Worked for DURATION" |
+| a "worked for" entry whose session ended first | "Worked for DURATION, interrupted", or "Worked, interrupted" with no time |
+| a wait for the usage limit | "Waited DURATION for the usage limit" |
+| the clone | "Clone → done", or "Clone → failed" |
+| the maintenance command | "Maintenance: COMMAND → STATUS" |
+| a stage's prompt | "STAGE: LINE" |
+| a prompt that no stage sent, such as a scorer's prompt | "Prompt: LINE" |
+| a follow-up | "LINE" |
+| a tool call | "TOOL(ARGUMENT) → ACCOUNT" |
+
+- **The parts of a line.** DURATION is how long the entry took, such as "4s".
+  STAGE is the stage's name, with a capital first letter, such as "Implement".
+  LINE is the first line of the prompt or the follow-up. COMMAND is the
+  maintenance command, as one line ([Transcripts](runs.md#transcripts)).
+  STATUS is how the command ended: "exit CODE", "signal SIGNAL", "timed out"
+  or "cancelled". TOOL, ARGUMENT and ACCOUNT are the call's tool, argument and
+  account ([Transcripts](runs.md#transcripts)).
+- **A call in full.** Each part of a call in full is after a label: "Input: ",
+  "Result: ", "Content: " or "Details: ".
 
 ## Inline code
 

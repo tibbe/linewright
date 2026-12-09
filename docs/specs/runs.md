@@ -608,30 +608,71 @@ stated.
   transcript shows as the agent itself shows a transcript. Each turn after the
   first starts with the prompt or the follow-up that started the turn.
 - **Entries.** The agent's messages show in full. Each tool call shows on one
-  line. The line holds the tool, the main argument of the call and a short
-  account of the call's result. Examples of an account are the lines that the
-  call read and the exit status. For a sub-agent, the account is the count of
-  the sub-agent's tool calls and how long the sub-agent ran. The work of a
+  line. The line has the tool, the call's argument and the call's account. The
+  line gives the tool's name as the agent gives the name. The work of a
   sub-agent shows indented under the call that started the sub-agent.
+- **A call's argument.** The argument is the input of the call that the table
+  below lists. For any other tool, the argument is the first input that is text.
+  A call with no such input has an empty argument. Where the argument is a path
+  in the session's clone, the argument leaves out the clone's path.
+
+  | Tool | Argument |
+  | --- | --- |
+  | Bash | `command` |
+  | Read, Write, Edit, MultiEdit | `file_path` |
+  | NotebookEdit | `notebook_path` |
+  | Grep, Glob | `pattern` |
+  | Agent, Task | `description` |
+  | Skill | `skill` |
+  | WebFetch | `url` |
+  | WebSearch, ToolSearch | `query` |
+
+- **One line.** A call's argument, a command, and an account that quotes a
+  result each show as one line: the first line of the text, cut at 80
+  characters. Where that line leaves out some of the text, the line ends with
+  "…".
+- **A call's account.** The account of a call that returned with no error is the
+  first row of the table below that fits. N is a count, and "line", "use" and
+  "tool use" take "s" for any N but 1.
+
+  | Call | Account |
+  | --- | --- |
+  | a Bash command that the agent interrupted | "interrupted" |
+  | a Bash command that went on in the background | "moved to the background" |
+  | any other Bash command | "exit 0, N lines", or "exit 0, no output" |
+  | Read | "N lines", the lines that the call read |
+  | Write | "wrote N lines" |
+  | Edit, MultiEdit, NotebookEdit | "edited" |
+  | Skill | "loaded" |
+  | an Agent or Task call whose sub-agent finished | "done, N tool uses", with how many tool calls the sub-agent made |
+  | an Agent or Task call whose sub-agent went on in the background | "started in the background" |
+  | any other call | the result, as one line, or "done" for an empty result |
+
+- **A failed call.** The account of a call that returned an error is "exit
+  CODE" for a Bash command that exited with CODE. For any other call, the
+  account is "failed: ", then the error, as one line.
+- **The background.** Once a call that went on in the background ends, the
+  account is "END in the background". END is how the call ended, as the agent
+  reports it, such as "completed".
 - **Thinking.** Where the agent thought before the agent's next step, a
   "thought" entry shows how long the agent thought. The time starts at the last
   thing that happened before the thinking. Examples are the prompt and a tool
   call that returned. For the first thought of a sub-agent, an example is the
   call that started the sub-agent. The time ends when the thinking ends.
-- **A turn's length.** Each turn ends with an entry that says "worked for" and
-  how long the turn took, from the turn's prompt to the turn's last entry.
+- **A turn's length.** Each turn ends with a "worked for" entry that shows how
+  long the turn took, from the turn's prompt to the turn's last entry.
 - **Cut short.** A turn can end before a "thought" entry of the turn ends. For
   example, the session ends, or the harness ends the turn for the usage limit.
-  The "thought" entry then shows `interrupted` and how long the entry went on
-  until the turn ended. A "worked for" entry whose session ends first shows the
-  same. Where Linewright does not know when the turn or the session ended, the
-  entry shows no time.
-- **Waits for the usage limit.** Each wait for the usage limit that has ended
-  is an entry: "waited for the usage limit", with how long the wait lasted
-  ([Usage limit](#usage-limit)). The entry comes before the entry of the step
-  that waited, such as a "thought" entry. After a turn that the harness ended,
-  the entry comes before the follow-up. Each other time that says how long a
-  session, a turn or an entry took leaves out the session's waits for the
+  The "thought" entry then shows how long the entry lasted until the turn
+  ended, and `interrupted`. A "worked for" entry whose session ends first shows
+  the same. Where Linewright does not know when the turn or the session ended,
+  the entry shows no time.
+- **Waits for the usage limit.** Each wait for the usage limit that has ended is
+  an entry that shows how long the wait lasted ([Usage limit](#usage-limit)).
+  The entry comes before the entry of the step that waited, such as a
+  "thought" entry. After a turn that the harness ended, the entry comes before
+  the follow-up. Each other time that says how
+  long a session, a turn or an entry took leaves out the session's waits for the
   usage limit. A time that says when something happened includes those waits.
 - **The clone.** When Linewright makes a clone for a stage
   ([Where a run works](#where-a-run-works)), the clone is an entry in the
@@ -714,7 +755,8 @@ started a session.
   that the entries align. The time says when the entry happened.
 - **`--verbose`.** `--verbose` shows the transcripts in full.
 - **`--follow`.** `--follow` shows the transcripts so far, then follows the
-  transcripts. `logs --follow` ends when the run ends.
+  transcripts. `logs --follow` ends when the run ends. While a turn goes on
+  and no entry runs, `logs --follow` shows no line for the turn.
 - **Following in JSON.** `logs --json --follow` gives an entry that runs as two
   objects, at the times that [Followed](#transcripts) says. The first object
   comes when the entry starts, and holds what the entry holds then. The second
@@ -730,16 +772,48 @@ started a session.
   command's output. The object holds the output even where the transcript as
   text wouldn't show the output.
 - **The lines of `logs`.** `logs` starts the transcripts of each run with the
-  line "run: ID". For a run that started no session, the line is "run: ID (it
-  started no session)". `logs` starts each session with the line "session N:
-  started TIME", where N counts the sessions of the run from 1. The entry of a
-  prompt begins with "STAGE: ", then the first line of the prompt. The entry of
-  a follow-up begins with "follow-up: ", then the first line of the follow-up.
-  The entry of a prompt that no stage sent, such as a scorer's prompt, begins
-  with "prompt: ".
+  line "Run ID". For a run that started no session, the line is "Run ID (it
+  started no session)". `logs` starts each session with the line "Session N,
+  started TIME", where N counts the sessions of the run from 1. The line of
+  each entry that Linewright writes is in the table below.
 - **The first prompt.** The first prompt of a session shows in `logs` only with
   `--verbose`. Each later prompt always shows.
 - **No session.** For a run that started no session, `logs` says so.
+
+| Entry | Line |
+| --- | --- |
+| a "thought" entry | "Thought for DURATION" |
+| a "thought" entry that was cut short | "Thought for DURATION, interrupted", or "Thought, interrupted" with no time |
+| a "worked for" entry | "Worked for DURATION" |
+| a "worked for" entry whose session ended first | "Worked for DURATION, interrupted", or "Worked, interrupted" with no time |
+| a wait for the usage limit | "Waited DURATION for the usage limit" |
+| the clone | "Clone → DURATION" |
+| the maintenance command | "Maintenance: COMMAND → STATUS, DURATION" |
+| a stage's prompt | "STAGE: LINE" |
+| a prompt that no stage sent, such as a scorer's prompt | "Prompt: LINE" |
+| a follow-up | "Follow-up: LINE" |
+| a tool call | "TOOL(ARGUMENT) → ACCOUNT" |
+| a tool call whose sub-agent finished | "TOOL(ARGUMENT) → ACCOUNT, DURATION" |
+| what the agent was told other than a prompt, with `--verbose` | "Context: TEXT" |
+| an event of the agent's that no other entry shows, with `--verbose` | "Event: JSON" |
+| a part of the agent's output that Linewright does not know, with `--verbose` | "Other: JSON" |
+
+- **The parts of a line.** DURATION is how long the entry took, such as "4s".
+  STAGE is the stage's name, with a capital first letter, such as "Implement".
+  LINE is the first line of the prompt or the follow-up. COMMAND is the
+  maintenance command, as one line ([Transcripts](#transcripts)). STATUS is how
+  the command ended: "exit CODE", "signal SIGNAL", "timed out" or "cancelled".
+  TOOL, ARGUMENT and ACCOUNT are the call's tool, argument and account
+  ([Transcripts](#transcripts)). TEXT is the text that the agent was told, and
+  JSON is the event or the part as the agent gives it.
+- **Under a line.** What shows under an entry's line is indented. The clone's
+  error and the maintenance command's output show under the entry's line. On
+  a terminal, the clone's error is red. With
+  `--verbose`, each part of a call in full is under the call's line, after a
+  label: "Input: ", "Result: ", "Content: " or "Details: ". With `--verbose`,
+  the thinking of a "thought" entry is under the entry's line. Linewright may
+  not know the form of the thinking. Then the line under the entry's line is
+  "Other: JSON".
 
 ## `lw resume` and `lw discard`
 
