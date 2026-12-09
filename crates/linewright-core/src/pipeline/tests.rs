@@ -1046,6 +1046,36 @@ fn merge_pull_request_without_allowed_base_branches_is_a_problem() {
 }
 
 #[test_log::test]
+fn a_branch_glob_that_is_no_glob_is_a_problem_saying_why() {
+    for (settings, setting, pattern, why) in [
+        (
+            "allowed-base-branches: [main, \"release/**x\"]",
+            "allowed-base-branches",
+            "release/**x",
+            "`**` is a whole segment, as in `release/**`",
+        ),
+        (
+            "allowed-base-branches: [main], allowed-branches: [\"fix/[a\"]",
+            "allowed-branches",
+            "fix/[a",
+            "a `[` is never closed by a `]`",
+        ),
+    ] {
+        let found = problems(&asking(&format!(
+            "      merge_pull_request: {{ {settings} }}\n"
+        )));
+        assert_eq!(
+            found,
+            [format!(
+                "the stage `a` gives `merge_pull_request`'s `{setting}` the value `{pattern}`, \
+                 which is not a glob: {why}"
+            )],
+            "{pattern}"
+        );
+    }
+}
+
+#[test_log::test]
 fn the_settings_of_can_are_read_with_each_left_out_at_its_default() {
     let pipeline = check(&asking(
         "      add_comment: {}\n      add_labels: { max: 3, target: \"*\", create-if-missing: true }\n      \

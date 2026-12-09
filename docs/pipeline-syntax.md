@@ -957,13 +957,21 @@ takes `max`.
 | `reviewers` | accounts asked for a review of the new pull request | none |
 | `auto-close-issue` | whether the description ends with "Fixes #N", where the run's item is the issue #N | `true` |
 | `if-no-changes` | what happens where the run's branch has nothing to push: `warn` makes no write, and the output is done; `error` fails the output; `ignore` is as `warn`, with no warning in the run's record | `warn` |
-| `allowed-base-branches` | globs of the branches that a pull request may merge into; `merge_pull_request` needs it | none |
-| `allowed-branches` | globs of the branches that a pull request may merge from | any |
+| `allowed-base-branches` | globs of branches (see below) that a pull request may merge into; `merge_pull_request` needs it | none |
+| `allowed-branches` | globs of branches (see below) that a pull request may merge from | any |
 | `required-checks` | names of checks that must have succeeded on the pull request's head, beside those that the branch's rules require | none |
 | `required-approvers` | logins of which one must have approved the pull request's head | none |
 | `allowed-reviewers`, `allowed-team-reviewers` | the accounts and the teams that the agent may ask for a review | any |
 | `side` | the side of the diff where the agent gives none: `LEFT` or `RIGHT` | `RIGHT` |
 | `allowed-events` | the `event`s that the agent may give: `COMMENT`, `APPROVE`, `REQUEST_CHANGES` | all |
+
+- **A glob of branches,** for `allowed-base-branches` and `allowed-branches`. It
+  is a [glob of paths](#filter-keys), with the name of the branch as the path.
+  For example, `release/*` matches `release/1.x` and does not match
+  `release/1.x/fixes`; `release/**` matches both. A leading `/`, a trailing `/`
+  and a leading `!` are characters like any other, so `!main` matches only the
+  branch `!main`. A value that is no glob, or that has `**` beside another
+  character in a segment, is refused.
 
 A skipped output has not failed.
 
