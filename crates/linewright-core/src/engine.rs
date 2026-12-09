@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub use advance::{
-    Advance, Happened, Kept, Mismatch, Moved, Stood, Waited, advance, at_restart, waited, waits_for,
+    Advance, Happened, Kept, Mismatch, Moved, Stood, Waited, advance, at_restart, come_to, waited,
+    waits_for,
 };
 pub use dispatch::{
     Dispatched, Dispatching, HeldBack, Hold, Holder, ItemObserved, LastTimes, Ready, ScheduleKey,

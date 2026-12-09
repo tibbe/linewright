@@ -127,7 +127,9 @@ work.
 
 - **A task** is a past run, saved to try changes on. It holds the items, the
   event that started the run, the repository as it was, and criteria for a good
-  result. A benchmark holds tasks of one stage, or of the whole pipeline.
+  result. A benchmark holds tasks of one agent stage, of one group, or of the
+  whole pipeline. A trial of a group enters it where the run did, and ends
+  when the group ends.
 - **A trial** runs a task again, apart from GitHub: no check runs, and nobody
   reviews.
 - **A scorer** is an agent in its own session. It scores what a trial made

@@ -21,6 +21,7 @@ use crate::benchmarks::{
 };
 use crate::domain::Timestamp;
 use crate::phrase::Status;
+use crate::pipeline::{FilesRead, PIPELINE_FILE, Stage, StageName, check_pipeline};
 use crate::results::Leak;
 use crate::task::Target;
 use crate::trial::{self, scorer};
@@ -49,6 +50,10 @@ pub struct BenchmarkRunScreen {
     /// Every trial, in the order they start.
     pub trials: Vec<TrialScreen>,
     pub results: Results,
+    /// Whether its target is a group in the pipeline of at least one of
+    /// its configurations.
+    #[serde(skip)]
+    pub targets_a_group: bool,
 }
 
 impl BenchmarkRunScreen {
@@ -165,7 +170,9 @@ pub async fn get_benchmark_run(
             )
         })
         .collect();
+    let targets_a_group = targets_a_group(sources, &record, &target);
     Ok(Some(BenchmarkRunScreen {
+        targets_a_group,
         id,
         benchmark,
         target,
@@ -179,6 +186,55 @@ pub async fn get_benchmark_run(
         trials,
         results,
     }))
+}
+
+/// Whether `target`, the target of the benchmark run `record`, is a group in
+/// the pipeline of at least one of its configurations: the repository's
+/// files as the benchmark run kept them, with the configuration's in their
+/// place but for `as-is`. Files that cannot be read are logged, and hold no
+/// group.
+fn targets_a_group(sources: &Sources, record: &BenchmarkRunRecord, target: &Target) -> bool {
+    let Target::Stage(stage) = target else {
+        return false;
+    };
+    let runs = super::benchmarks::benchmark_runs(sources);
+    let kept = match runs.pipeline(record.id) {
+        Ok(kept) => kept.unwrap_or_else(|| FilesRead::new([])),
+        Err(e) => {
+            warn!(benchmark_run = %record.id, error = format!("{e:#}"), "reading the repository's files of a benchmark run failed");
+            return false;
+        }
+    };
+    let pipelines: Vec<FilesRead> = (0..record.configurations.len())
+        .filter_map(|place| {
+            let id = ConfigurationId::of_place(place);
+            if id == ConfigurationId::AS_IS {
+                return Some(kept.clone());
+            }
+            let dir = runs.configuration_dir(record.id, id);
+            match trial::Configuration::read(&dir) {
+                Ok(configuration) => Some(configuration.over(&kept)),
+                Err(e) => {
+                    warn!(benchmark_run = %record.id, error = %e, "reading a configuration of a benchmark run failed");
+                    None
+                }
+            }
+        })
+        .collect();
+    is_group_in_any(stage, &pipelines)
+}
+
+/// Whether `stage` is a group in the pipeline that any of `pipelines`, each
+/// Linewright's files, holds; a pipeline file that does not check holds
+/// none.
+fn is_group_in_any(stage: &StageName, pipelines: &[FilesRead]) -> bool {
+    pipelines.iter().any(|files| {
+        let text = files
+            .get(PIPELINE_FILE)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        text.and_then(|text| check_pipeline(Some(&text)).ok())
+            .is_some_and(|pipeline| matches!(pipeline.stage(stage), Some(Stage::Group(_))))
+    })
 }
 
 /// `trial`, kept as `state`, of a benchmark run kept as `benchmark_run`,

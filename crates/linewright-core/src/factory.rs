@@ -433,8 +433,7 @@ impl Factory {
             required_label: config.require_label.clone(),
             sessions_dir: config.work_dir.join(crate::runs::SESSIONS),
             records_input: true,
-            configuration: None,
-            only: None,
+            trial: None,
         };
         let schedules = runs.schedules().await?;
         let pipeline = Pipelines {

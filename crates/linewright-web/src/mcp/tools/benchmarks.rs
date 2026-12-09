@@ -163,8 +163,8 @@ impl Tool for AddTask {
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp) struct CreateBenchmark {
     name: String,
-    /// The agent stage of the pipeline that its tasks are of: the whole
-    /// pipeline without it.
+    /// The agent stage or group of the pipeline that its tasks are of: the
+    /// whole pipeline without it.
     stage: Option<StageName>,
 }
 

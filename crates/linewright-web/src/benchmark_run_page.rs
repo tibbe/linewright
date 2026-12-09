@@ -495,7 +495,8 @@ impl BenchmarkRunView {
             chart: [Axis::Cost, Axis::Time].map(|axis| plot(axis, &ranked)),
             rows: rows(permit, benchmark_run, &ranked[configurations_page.range()]),
             grid: grid(benchmark_run, &ranked, grid_page.range()),
-            cost_by_stage: (benchmark_run.target == Target::Pipeline)
+            cost_by_stage: (benchmark_run.target == Target::Pipeline
+                || benchmark_run.targets_a_group)
                 .then(|| cost_by_stage(&benchmark_run.results, &ranked)),
         }
     }
@@ -743,9 +744,9 @@ impl StageCostColumn {
     }
 }
 
-/// The cost by stage of `results`: a row for each stage that a trial went
-/// through, a cell for each of the `ranked` configurations, as Mean cost
-/// shows its mean.
+/// The cost by stage of `results`: a row for each stage of the target that a
+/// trial went through, a cell for each of the `ranked` configurations, as
+/// Mean cost shows its mean.
 fn cost_by_stage(results: &Results, ranked: &[(usize, &ConfigurationResults)]) -> CostByStage {
     CostByStage {
         configurations: ranked

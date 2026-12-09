@@ -758,7 +758,7 @@ async fn a_new_benchmark_of_a_stage_the_pipeline_lacks_is_refused_above_the_butt
     assert_eq!(status, 422);
     assert_eq!(
         placed(&answer),
-        above_buttons("The pipeline has no agent stage named implement.")
+        above_buttons("The pipeline has no agent stage or group named implement.")
     );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }

@@ -55,8 +55,8 @@ pub(super) fn benchmark_runs(sources: &Sources) -> BenchmarkRuns {
 }
 
 /// The benchmarks that can take a run that went through the agent stages
-/// `stages`: those of the whole pipeline, and those of one of the stages,
-/// by name.
+/// and groups `stages`: those of the whole pipeline, and those of one of
+/// the stages, by name.
 pub async fn benchmarks_taking(
     _: &Permit<Read>,
     sources: &Sources,
@@ -71,9 +71,9 @@ pub async fn benchmarks_taking(
         .collect())
 }
 
-/// The agent stages of the pipeline that `serve` last could use, in the
-/// order of the pipeline file: none before its first poll, or while it
-/// never could use the repository's files.
+/// The agent stages and groups of the pipeline that `serve` last could use,
+/// at any depth, in the order of the pipeline file: none before its first
+/// poll, or while it never could use the repository's files.
 pub fn pipeline_stages(_: &Permit<Read>, sources: &Sources) -> Vec<StageName> {
     stages_served(sources)
 }
@@ -88,7 +88,7 @@ pub(super) fn stages_served(sources: &Sources) -> Vec<StageName> {
         .map(|files| {
             files
                 .pipeline()
-                .agent_stages()
+                .targets()
                 .into_iter()
                 .map(|(name, _)| name.clone())
                 .collect()
@@ -102,9 +102,9 @@ pub enum CreateError {
     /// A benchmark of a stage, before `serve`'s first poll.
     #[error("Linewright can't make a benchmark of a stage before its first poll.")]
     NotPolled,
-    /// A benchmark of a stage that is no agent stage of the pipeline that
-    /// `serve` last could use.
-    #[error("The pipeline has no agent stage named {0}.")]
+    /// A benchmark of a stage that is no agent stage or group of the
+    /// pipeline that `serve` last could use.
+    #[error("The pipeline has no agent stage or group named {0}.")]
     NoSuchStage(StageName),
     #[error(transparent)]
     Make(#[from] MakeError),
@@ -181,8 +181,8 @@ pub fn trial_output_dir(
 /// # Errors
 ///
 /// When the name is taken; for a target that is a stage, before `serve`'s
-/// first poll and when the stage is no agent stage of the pipeline that
-/// `serve` last could use; and when the benchmark cannot be written.
+/// first poll and when the stage is no agent stage or group of the pipeline
+/// that `serve` last could use; and when the benchmark cannot be written.
 pub async fn create_benchmark(
     permit: &Permit<Act, impl Holder>,
     sources: &Sources,

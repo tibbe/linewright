@@ -351,6 +351,118 @@ async fn new_opens_the_new_benchmark_dialog_outside_the_benchmarks_with_name_and
     assert_eq!(buttons[1].attr("type"), Some("submit"));
 }
 
+/// [`PIPELINE_FILES`] with `implement` in the group `build`, whose inner
+/// group `polish` holds `review` and the wait `checks`.
+const GROUPED_PIPELINE: &str = "workers:
+  agent: {}
+on:
+  - event: issue_labeled
+    filter:
+      labels: [ready-for-agent]
+    then: triage
+stages:
+  triage:
+    worker: agent
+    prompt: prompts/triage.md
+    result: results/triage.schema.json
+    next:
+      triaged:
+        then: build
+  build:
+    start: implement
+    stages:
+      implement:
+        worker: agent
+        prompt: prompts/implement.md
+        result: results/implement.schema.json
+        next:
+          done:
+            then: polish
+      polish:
+        start: review
+        stages:
+          review:
+            worker: agent
+            prompt: prompts/implement.md
+            result: results/implement.schema.json
+            next:
+              done:
+                then: checks
+          checks:
+            wait: checks
+            deadline: 1h
+            next:
+              passed: {}
+              failed: {}
+        next:
+          passed: {}
+          failed: {}
+    next:
+      passed: {}
+      failed: {}
+";
+
+#[test_log::test(tokio::test)]
+async fn new_benchmark_offers_the_agent_stages_and_groups_in_the_order_of_the_pipeline_file() {
+    let files: Vec<(&str, &str)> = PIPELINE_FILES
+        .iter()
+        .map(|&(path, text)| match path {
+            "pipeline.yaml" => (path, GROUPED_PIPELINE),
+            _ => (path, text),
+        })
+        .collect();
+    let pages = Pages::of(view())
+        .await
+        .holding("Ship gh")
+        .with_pipeline_files(&files)
+        .await;
+
+    let html = pages.page("/benchmarks").await;
+
+    let targets: Vec<&str> = select(&html, "form[hx-post] select[name=target] option")
+        .into_iter()
+        .filter_map(|option| option.attr("value"))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "Whole pipeline",
+            "triage",
+            "build",
+            "implement",
+            "polish",
+            "review"
+        ]
+    );
+    let (status, headers, made) = post_answer(
+        &pages,
+        "/benchmarks",
+        &[SAME_ORIGIN],
+        &[("name", "polishing"), ("target", "polish")],
+    )
+    .await;
+    assert_eq!(status, 200, "{}", made.html());
+    assert_eq!(
+        headers.get("hx-trigger").unwrap(),
+        "made",
+        "a group is a target"
+    );
+    let (_, _, refused) = post_answer(
+        &pages,
+        "/benchmarks",
+        &[SAME_ORIGIN],
+        &[("name", "checking"), ("target", "checks")],
+    )
+    .await;
+    assert!(
+        refused
+            .html()
+            .contains("The pipeline has no agent stage or group named checks."),
+        "a wait is no target: {}",
+        refused.html()
+    );
+}
+
 #[test_log::test(tokio::test)]
 async fn making_a_benchmark_answers_the_form_as_it_starts_closing_the_dialog_and_the_stream_then_sends_it()
  {
@@ -396,7 +508,7 @@ async fn making_a_benchmark_answers_the_form_as_it_starts_closing_the_dialog_and
 #[test_log::test(tokio::test)]
 async fn a_refused_benchmark_answers_the_form_as_sent_with_each_reason_in_its_place() {
     const NOT_A_NAME: &str = "\"end\" is not a stage's name";
-    const NO_SUCH_STAGE: &str = "The pipeline has no agent stage named design.";
+    const NO_SUCH_STAGE: &str = "The pipeline has no agent stage or group named design.";
     let pages = with_benchmarks().await;
     let cases = [
         ("", "triage", "triage", vec![("name", "Required.")]),

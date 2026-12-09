@@ -33,8 +33,8 @@ pub struct Results {
     /// The cost of all its trials and its scorers, in US dollars, and how
     /// many of its trials that have ended have none.
     pub cost: Total,
-    /// Each agent stage that a trial of it went through, in the order of
-    /// the pipeline file.
+    /// Each stage of the target that a trial of it went through, in the
+    /// order in which the configurations' pipeline files first list each.
     pub stages: Vec<String>,
 }
 
@@ -48,8 +48,8 @@ pub struct ConfigurationResults {
     pub pass_rate: Option<f64>,
     #[serde(flatten)]
     pub figures: Figures,
-    /// Each agent stage that its trials went through, in the order of
-    /// [`Results::stages`].
+    /// Each stage of the target that its trials went through, in the order
+    /// of [`Results::stages`].
     pub cost_by_stage: Vec<StageCost>,
     /// For each task, in the benchmark run's order.
     pub tasks: Vec<TaskResults>,
@@ -62,8 +62,8 @@ impl ConfigurationResults {
     }
 }
 
-/// What an agent stage cost in a configuration's trials that went through
-/// it.
+/// What a stage of the target cost in a configuration's trials that went
+/// through it.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct StageCost {
     pub stage: String,

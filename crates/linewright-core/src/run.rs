@@ -18,7 +18,8 @@ use crate::attachments;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
 use crate::domain::{Item, Number, label};
 use crate::engine::{
-    Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState, advance,
+    self, Advance, After, At, FailReason, Happened, Moved, OutputFailed, Position, RunState,
+    advance,
 };
 use crate::git::CommitId;
 use crate::harness::{NextTurn, Purpose, Reported, Reporter, SessionRef};
@@ -66,20 +67,34 @@ pub(crate) struct Shell {
     /// Whether each run records what it is given, at its start and as each
     /// of its agent stages starts.
     pub records_input: bool,
-    /// In a trial, the settings of its configuration, over the workers'.
-    pub configuration: Option<Partial>,
-    /// The one stage that each run does, after whose result's outputs it
-    /// is done, if it does one.
-    pub only: Option<OnlyStage>,
+    /// In a trial, what its run does beside what a run of `serve` does.
+    pub trial: Option<Trialled>,
 }
 
-/// The one stage that a trial's run does.
-#[derive(Clone, Debug)]
-pub(crate) struct OnlyStage {
-    pub stage: StageName,
-    /// The copy of the transcript of the session that the stage goes on in,
+/// What a trial's run does beside what a run of `serve` does.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Trialled {
+    /// The one agent stage that it does, after whose result's outputs it is
+    /// done, where it does one.
+    pub only: Option<StageName>,
+    /// The copy of the transcript of each session that a worker goes on in,
+    /// by the worker, where the task holds one.
+    pub sessions: BTreeMap<WorkerName, PathBuf>,
+    /// The settings of its configuration, over the workers'.
+    pub configuration: Option<Partial>,
+}
+
+impl Trialled {
+    /// Whether `stage` is the one agent stage that the run does.
+    fn only_at(&self, stage: &StageName) -> bool {
+        self.only.as_ref() == Some(stage)
+    }
+
+    /// The copy of the transcript of the session that `worker` goes on in,
     /// where the task holds one.
-    pub session: Option<PathBuf>,
+    fn copy_of(&self, worker: &WorkerName) -> Option<&PathBuf> {
+        self.sessions.get(worker)
+    }
 }
 
 /// Linewright's environment, which a session is given the part of that
@@ -118,8 +133,8 @@ pub(crate) struct Begun {
 pub(crate) enum Whence {
     /// At its start.
     Start,
-    /// At the agent stage at this position, which it starts with, its
-    /// entry left out: a trial's run of one stage.
+    /// At the agent stage or the wait at this position, which it comes to
+    /// from outside every group, its entry left out.
     AtStage(Position),
     /// Where a restart left it in flight, as the record kept it.
     Restart(Restored),
@@ -490,13 +505,10 @@ impl Run<'_> {
     async fn go(&mut self, first: First) -> Result<Driven> {
         let mut step = match first {
             First::Started => self.next(Happened::Started)?,
-            First::AtStage(position) => Advance::Work {
-                moved: Moved {
-                    ends: 0,
-                    enters: position.frames.as_slice().to_vec(),
-                },
-                position,
-            },
+            First::AtStage(position) => {
+                engine::come_to(&self.state, self.files.pipeline(), position, self.now())
+                    .map_err(|mismatch| anyhow!(mismatch))?
+            }
             First::Restarted => {
                 self.restart().await?;
                 self.next(Happened::Restarted)?
@@ -611,11 +623,9 @@ impl Run<'_> {
                 Advance::Work { position, moved } => {
                     self.state.at = At::Working(position.clone());
                     match Box::pin(self.agent_stage(&position, &moved)).await? {
-                        StageWent::Done if self.only_at(&position.stage).is_some() => {
-                            Advance::Done {
-                                moved: Moved::default(),
-                            }
-                        }
+                        StageWent::Done if self.only_at(&position.stage) => Advance::Done {
+                            moved: Moved::default(),
+                        },
                         StageWent::Done => self.next(Happened::OutputsMade)?,
                         StageWent::Failed(reason, tail) => {
                             return self.fail(&reason, tail.as_ref()).await;
@@ -919,15 +929,16 @@ impl Run<'_> {
                 worker_settings,
                 files.settings(),
                 &self.operator_env,
-                self.shell.configuration.as_ref(),
+                self.shell
+                    .trial
+                    .as_ref()
+                    .and_then(|trial| trial.configuration.as_ref()),
             )
             .map_err(|problem| anyhow!(problem))?;
         let given = self.shell.linewright_env.given(&resolved.session_env);
         let settings = resolved.settings(given);
         let had = self.shell.runs.session(self.id(), worker).await?;
-        let copied = self
-            .only_at(&position.stage)
-            .is_some_and(|only| only.session.is_some());
+        let copied = self.copy_of(stage.worker()).is_some();
         let before = match (&had, copied) {
             (Some(had), _) => SessionBefore::GoesOn(&had.session.cost),
             (None, true) => SessionBefore::Copy,
@@ -1134,9 +1145,7 @@ impl Run<'_> {
                 contract.schema(),
             )
         });
-        let forked = self
-            .only_at(&position.stage)
-            .and_then(|only| only.session.clone());
+        let forked = self.copy_of(stage.worker()).cloned();
         let mut next = match (&earlier, forked) {
             (Some(_), _) => NextTurn::Prompt {
                 session: SessionRef::Id(session_id.clone()),
@@ -1237,9 +1246,21 @@ impl Run<'_> {
         conversed
     }
 
-    /// The one stage that a trial's run does, where it is `stage`.
-    fn only_at(&self, stage: &StageName) -> Option<&OnlyStage> {
-        self.shell.only.as_ref().filter(|only| only.stage == *stage)
+    /// Whether `stage` is the one agent stage that a trial's run does.
+    fn only_at(&self, stage: &StageName) -> bool {
+        self.shell
+            .trial
+            .as_ref()
+            .is_some_and(|trial| trial.only_at(stage))
+    }
+
+    /// In a trial, the copy of the transcript of the session that `worker`
+    /// goes on in, where the task holds one.
+    fn copy_of(&self, worker: &WorkerName) -> Option<&PathBuf> {
+        self.shell
+            .trial
+            .as_ref()
+            .and_then(|trial| trial.copy_of(worker))
     }
 
     /// What the run holds, as the store shows it now.

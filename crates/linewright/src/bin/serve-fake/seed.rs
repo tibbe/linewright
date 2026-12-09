@@ -84,6 +84,19 @@ stages:
       create_issue: { max: 5 }
     next:
       split: {}
+  resketch:
+    start: sketch-again
+    stages:
+      sketch-again:
+        worker: sketcher
+        prompt: prompts/sketch.md
+        result: results/sketch.schema.json
+        can:
+          add_comment: {}
+        next:
+          sketched: {}
+    next:
+      sketched: {}
 ";
 
 const SKETCH_PROMPT: &str = "Sketch how to build the issue.\n\n{{facts}}\n\n{{item}}\n";
@@ -2200,6 +2213,9 @@ pub async fn working_run(work_dir: &Path) -> Result<()> {
 /// after it left the loop, one that failed in it, and one working in it.
 const LOOPED_RUNS: [i64; 3] = [WORKING_RUN + 1, WORKING_RUN + 2, WORKING_RUN + 3];
 
+/// The visit of each of [`LOOPED_RUNS`] to the loop `fix-checks`.
+const LOOP_VISIT: i64 = 2;
+
 /// A run the seed records with its visits.
 struct LoopedRun<'a> {
     id: i64,
@@ -2255,7 +2271,9 @@ impl SeedVisit<'_> {
 /// its second round for `review` and was done at 06:50, the second failed
 /// at `fix-ci` at 07:45, and the third works at `fix-ci` since 08:58. A
 /// schedule started each, from [`held_files`], so a start leaves the one
-/// in flight as it is.
+/// in flight as it is. The first recorded the input of the seed's first
+/// run that recorded one, with its own event and no items, at its start and
+/// as it entered the loop, so that it can be captured.
 ///
 /// # Errors
 ///
@@ -2286,7 +2304,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     ended_at: Some("2026-03-02T06:10:00Z"),
                 },
                 SeedVisit {
-                    visit: 2,
+                    visit: LOOP_VISIT,
                     parent: None,
                     stage: "fix-checks",
                     round: 1,
@@ -2297,7 +2315,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 3,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 1,
                     kind: "wait",
@@ -2307,7 +2325,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 4,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "fix-ci",
                     round: 1,
                     kind: "agent",
@@ -2317,7 +2335,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 5,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 2,
                     kind: "wait",
@@ -2355,7 +2373,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     ended_at: Some("2026-03-02T07:10:00Z"),
                 },
                 SeedVisit {
-                    visit: 2,
+                    visit: LOOP_VISIT,
                     parent: None,
                     stage: "fix-checks",
                     round: 1,
@@ -2366,7 +2384,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 3,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 1,
                     kind: "wait",
@@ -2376,7 +2394,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 4,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "fix-ci",
                     round: 1,
                     kind: "agent",
@@ -2404,7 +2422,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                     ended_at: Some("2026-03-02T08:55:00Z"),
                 },
                 SeedVisit {
-                    visit: 2,
+                    visit: LOOP_VISIT,
                     parent: None,
                     stage: "fix-checks",
                     round: 1,
@@ -2415,7 +2433,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 3,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "checks",
                     round: 1,
                     kind: "wait",
@@ -2425,7 +2443,7 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
                 },
                 SeedVisit {
                     visit: 4,
-                    parent: Some(2),
+                    parent: Some(LOOP_VISIT),
                     stage: "fix-ci",
                     round: 1,
                     kind: "agent",
@@ -2455,6 +2473,27 @@ pub async fn looped_runs(work_dir: &Path) -> Result<()> {
         for visit in &run.visits {
             visit.insert(&pool, run.id).await?;
         }
+    }
+    let input: Option<String> =
+        sqlx::query_scalar("SELECT input FROM run_inputs ORDER BY run LIMIT 1")
+            .fetch_optional(&pool)
+            .await?;
+    if let Some(input) = input {
+        let mut input: Value = serde_json::from_str(&input)?;
+        input["event"] = scheduled("2026-03-02T06:00:00Z");
+        input["items"] = json!([]);
+        let input = serde_json::to_string(&input)?;
+        sqlx::query("INSERT INTO run_inputs (run, input) VALUES (?, ?)")
+            .bind(left)
+            .bind(&input)
+            .execute(&pool)
+            .await?;
+        sqlx::query("INSERT INTO run_stage_inputs (run, visit, input) VALUES (?, ?, ?)")
+            .bind(left)
+            .bind(LOOP_VISIT)
+            .bind(&input)
+            .execute(&pool)
+            .await?;
     }
     pool.close().await;
     Ok(())

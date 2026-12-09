@@ -10,6 +10,7 @@ pub(crate) use configuration::{keep_files, kept_files};
 pub use gh_gate::{Gate, GhConfigDir, Upstream};
 pub use journal::Journal;
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -30,11 +31,11 @@ use crate::factory::FactoryConfig;
 use crate::harness::{GhReach, Harness};
 use crate::pipeline::{Files, FilesRead, Pipeline, Problem, Stage, StageName, Trigger};
 use crate::repo_files::{self, RepoLayer};
-use crate::run::{self, Driven, OnlyStage, Shell, Stop, Stopping};
+use crate::run::{self, Driven, Shell, Stop, Stopping, Trialled};
 use crate::runs::files::RunFiles;
 use crate::runs::{
-    AtStart, Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StartedBy,
-    StartedItem,
+    AtStart, Begin, Ending, Outcome, Recorded, RunId, Runs, SESSIONS as RUN_SESSIONS, StageVisits,
+    StartedBy, StartedItem,
 };
 
 use crate::domain::Number;
@@ -108,9 +109,11 @@ struct Parts {
     cost_written: bool,
     /// What the trial spent, once it ended.
     spent: Option<Spent>,
-    /// The agent stages of the trial's pipeline, in the file's order, once
-    /// it is known.
-    agent_stages: Vec<String>,
+    /// The agent stages and groups of the trial's pipeline, at any depth,
+    /// in the file's order, once they are known.
+    stages: Vec<StageName>,
+    /// Those of them that are the stages of the trial's target.
+    target_stages: Vec<StageName>,
 }
 
 /// What a trial spent: its time, and what its run and each of its stages
@@ -120,13 +123,13 @@ pub struct Spent {
     pub time: std::time::Duration,
     /// `None` when its run has no cost, or did not begin.
     pub money: Option<Usd>,
-    /// Each agent stage that its run went through, in its pipeline file's
-    /// order.
+    /// Each stage of its target that its run went through, in its pipeline
+    /// file's order.
     pub stages: Vec<StageSpent>,
 }
 
-/// What an agent stage of a trial's run cost, its rounds and its times
-/// through it together.
+/// What a stage of a trial's run cost, its rounds and its times through it
+/// together: for a group, those of every agent stage under it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StageSpent {
     pub stage: String,
@@ -140,10 +143,13 @@ struct TrialCost {
     seconds: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<RunCost>,
+    /// Each agent stage and group that the run went through, at any depth.
     stages: Vec<KeptStageCost>,
+    /// The stages of the trial's target, by name.
+    target_stages: Vec<StageName>,
 }
 
-/// What an agent stage of a trial's run cost, as its output keeps it.
+/// What a stage of a trial's run cost, as its output keeps it.
 #[derive(Serialize, Deserialize)]
 struct KeptStageCost {
     stage: String,
@@ -159,22 +165,41 @@ impl KeptStageCost {
     }
 }
 
-/// What each agent stage of `recorded` cost, those in `order` first, in
-/// that order, then any other in the order the run came to it.
-fn stage_costs(recorded: &Recorded, order: &[String]) -> Vec<KeptStageCost> {
-    let mut names: Vec<&str> = order.iter().map(String::as_str).collect();
-    for visit in recorded.stages.leaves() {
-        if !names.contains(&visit.stage.as_str()) {
-            names.push(&visit.stage);
-        }
-    }
-    names
-        .into_iter()
+/// The cost by stage of a trial of `target` whose run went through
+/// `visits` on `pipeline`: what each stage of the target that the run went
+/// through cost, in the file's order, a group as one stage at the cost of
+/// every agent stage under it.
+pub fn cost_by_stage(
+    visits: &StageVisits,
+    pipeline: &Pipeline,
+    target: &Target,
+) -> Vec<StageSpent> {
+    stage_costs(visits, &target_stages(pipeline, target))
+        .iter()
+        .map(KeptStageCost::spent)
+        .collect()
+}
+
+/// Those of `kept`, each stage's cost, that are of `target_stages`, in
+/// their order.
+fn of_target(kept: &[KeptStageCost], target_stages: &[StageName]) -> Vec<StageSpent> {
+    target_stages
+        .iter()
+        .filter_map(|name| kept.iter().find(|cost| cost.stage == name.as_str()))
+        .map(KeptStageCost::spent)
+        .collect()
+}
+
+/// What each of `stages` that a run's `visits` went through cost, in their
+/// order: a group at the cost of every agent stage under it.
+fn stage_costs(visits: &StageVisits, stages: &[StageName]) -> Vec<KeptStageCost> {
+    stages
+        .iter()
         .filter_map(|name| {
-            let mut visits = recorded
-                .stages
-                .leaves()
-                .filter(|visit| !visit.is_wait() && visit.stage == name)
+            let mut visits = visits
+                .rows()
+                .map(|(_, visit)| visit)
+                .filter(|visit| !visit.is_wait() && visit.stage == name.as_str())
                 .peekable();
             visits.peek()?;
             let all = visits.fold(Spend::ZERO, |all, visit| {
@@ -188,6 +213,24 @@ fn stage_costs(recorded: &Recorded, order: &[String]) -> Vec<KeptStageCost> {
         .collect()
 }
 
+/// The stages of `target` in `pipeline`, in the file's order: the agent
+/// stages and groups of its `stages` for the whole pipeline, those of the
+/// group's own `stages` for a group, and none for an agent stage.
+fn target_stages(pipeline: &Pipeline, target: &Target) -> Vec<StageName> {
+    let stages = match target {
+        Target::Pipeline => pipeline.stages(),
+        Target::Stage(name) => match pipeline.stage(name) {
+            Some(Stage::Group(group)) => group.stages(),
+            Some(Stage::Agent(_) | Stage::Wait(_)) | None => return vec![],
+        },
+    };
+    stages
+        .iter()
+        .filter(|(_, stage)| !matches!(stage, Stage::Wait(_)))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// What a trial spent, as its output in `dir` kept it once the trial ended;
 /// `None`, which it logs, when that does not read, such as after a hard kill.
 pub fn kept_spent(dir: &Path) -> Option<Spent> {
@@ -197,6 +240,7 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
         seconds: f64,
         run: Option<KeptRunCost>,
         stages: Vec<KeptStageCost>,
+        target_stages: Vec<StageName>,
     }
     /// The part of [`RunCost`] that [`Spent`] holds.
     #[derive(Deserialize)]
@@ -211,7 +255,7 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
             Ok(Spent {
                 time: std::time::Duration::try_from_secs_f64(kept.seconds)?,
                 money: kept.run.and_then(|run| run.all).and_then(|all| all.usd),
-                stages: kept.stages.iter().map(KeptStageCost::spent).collect(),
+                stages: of_target(&kept.stages, &kept.target_stages),
             })
         });
     match kept {
@@ -304,7 +348,7 @@ impl Output {
                 });
         let run = recorded.as_ref().map(Recorded::cost);
         let stages = recorded.as_ref().map_or_else(Vec::new, |recorded| {
-            stage_costs(recorded, &written.agent_stages)
+            stage_costs(&recorded.stages, &written.stages)
         });
         written.spent = Some(Spent {
             time,
@@ -312,12 +356,13 @@ impl Output {
                 .as_ref()
                 .and_then(|run| run.spend.as_ref())
                 .and_then(|spend| spend.all.usd),
-            stages: stages.iter().map(KeptStageCost::spent).collect(),
+            stages: of_target(&stages, &written.target_stages),
         });
         let text = serde_json::to_string_pretty(&TrialCost {
             seconds,
             run,
             stages,
+            target_stages: written.target_stages.clone(),
         })
         .map_err(anyhow::Error::from)
         .and_then(|text| self.write(COST, &format!("{text}\n")));
@@ -333,14 +378,17 @@ impl Output {
         self.lock_written().run = Some(run);
     }
 
-    /// Notes that the trial runs on `pipeline`, whose agent stages, in the
-    /// file's order, order what the output keeps of each stage's cost.
-    fn runs_on(&self, pipeline: &Pipeline) {
-        self.lock_written().agent_stages = pipeline
-            .agent_stages()
+    /// Notes that the trial of `target` runs on `pipeline`, whose agent
+    /// stages and groups, in the file's order, order what the output keeps
+    /// of each stage's cost.
+    fn runs_on(&self, pipeline: &Pipeline, target: &Target) {
+        let mut written = self.lock_written();
+        written.stages = pipeline
+            .targets()
             .into_iter()
-            .map(|(name, _)| name.to_string())
+            .map(|(name, _)| name.clone())
             .collect();
+        written.target_stages = target_stages(pipeline, target);
     }
 
     /// What the trial spent, once [`Output::finished`] says it ended.
@@ -461,9 +509,14 @@ pub enum Refused {
     /// The task lacks a part, or holds one that cannot be read.
     #[error(transparent)]
     Task(#[from] TaskRefusal),
-    /// The task is of a stage that the trial's pipeline does not have.
-    #[error("the pipeline has no agent stage named `{0}`")]
+    /// The task is of a stage that is no agent stage or group of the trial's
+    /// pipeline.
+    #[error("the pipeline has no agent stage or group named `{0}`")]
     NoStage(StageName),
+    /// The task is of a group of the trial's pipeline that holds no stage
+    /// named as the task's entry, at any depth.
+    #[error("the pipeline's group `{group}` has no stage named `{entry}`")]
+    NoEntryInGroup { group: StageName, entry: StageName },
     /// The task is of the whole pipeline, and its event, by this name, fits
     /// no entry of the trial's pipeline's `on`.
     #[error("its event, `{0}`, fits no entry of the pipeline's `on`")]
@@ -552,7 +605,7 @@ async fn run_unfinished(
         crate::pipeline::check(&read, Some(&config.operator_env)).map_err(Refused::Pipeline)?,
     );
     let start = starting(task, files.pipeline())?;
-    out.runs_on(files.pipeline());
+    out.runs_on(files.pipeline(), task.target());
     let (work_dir, winding_up) = (config.work_dir.clone(), config.winding_up.clone());
     in_own_dir(&work_dir, winding_up, "trial", async |own| {
         let trial = Trial {
@@ -581,20 +634,58 @@ fn outcome_of(ending: Ending) -> Outcome {
 }
 
 /// Where a trial's run starts: the entry of `on` that it counts as started
-/// by, and, for a trial of a stage, that stage.
+/// by, and what it runs from where.
 struct Starting {
     entry: NonZeroU32,
     event: EventJson,
-    stage: Option<Position>,
+    start: Start,
+}
+
+/// What a trial's run runs, and from where.
+enum Start {
+    /// The whole pipeline, from the entry of `on`.
+    Pipeline,
+    /// The one agent stage at this position.
+    Agent(Position),
+    /// The group `root`, from the agent stage or wait at `at` inside it.
+    Group { root: StageName, at: Position },
+}
+
+impl Start {
+    /// What the run runs: the whole pipeline but for a trial of a group.
+    fn root(&self) -> Root {
+        match self {
+            Start::Pipeline | Start::Agent(_) => Root::Pipeline,
+            Start::Group { root, .. } => Root::Group(root.clone()),
+        }
+    }
+
+    /// The agent stage or wait that the run comes to first, for a trial of
+    /// a stage.
+    fn position(&self) -> Option<&Position> {
+        match self {
+            Start::Pipeline => None,
+            Start::Agent(position) | Start::Group { at: position, .. } => Some(position),
+        }
+    }
+
+    /// The one agent stage that the run does, for a trial of one.
+    fn only(&self) -> Option<StageName> {
+        match self {
+            Start::Agent(position) => Some(position.stage.clone()),
+            Start::Pipeline | Start::Group { .. } => None,
+        }
+    }
 }
 
 /// Where a trial of `task` on `pipeline` starts.
 ///
 /// # Errors
 ///
-/// When the task's event does not read, its stage is no agent stage of
-/// `pipeline`, or, for a task of the whole pipeline, its event fits no
-/// entry of `pipeline`'s `on`.
+/// When the task's event does not read, its stage is no agent stage or
+/// group of `pipeline`, the group holds no stage named as its entry, or,
+/// for a task of the whole pipeline, its event fits no entry of
+/// `pipeline`'s `on`.
 fn starting(task: &Task, pipeline: &Pipeline) -> Result<Starting, Refused> {
     let event: EventJson = serde_json::from_value(task.event().clone()).map_err(|e| {
         Refused::Task(TaskRefusal::Unreadable {
@@ -605,23 +696,48 @@ fn starting(task: &Task, pipeline: &Pipeline) -> Result<Starting, Refused> {
     let entry = entry_of(task, pipeline, &event);
     match task.target() {
         Target::Stage(stage) => {
-            let Some(Stage::Agent(_)) = pipeline.stage(stage) else {
-                return Err(Refused::NoStage(stage.clone()));
+            let arriving = |at: &StageName| {
+                pipeline
+                    .entering(at)
+                    .map(Position::arriving)
+                    .ok_or_else(|| Refused::NoStage(stage.clone()))
             };
-            let arrival = pipeline
-                .entering(stage)
-                .ok_or_else(|| Refused::NoStage(stage.clone()))?;
+            let start = match pipeline.stage(stage) {
+                Some(Stage::Agent(_)) => Start::Agent(arriving(stage)?),
+                Some(Stage::Group(_)) => {
+                    let at = match task.entry() {
+                        Some(at)
+                            if pipeline.stage(at).is_some()
+                                && pipeline.groups_around(at).contains(stage) =>
+                        {
+                            at
+                        }
+                        Some(at) => {
+                            return Err(Refused::NoEntryInGroup {
+                                group: stage.clone(),
+                                entry: at.clone(),
+                            });
+                        }
+                        None => stage,
+                    };
+                    Start::Group {
+                        root: stage.clone(),
+                        at: arriving(at)?,
+                    }
+                }
+                Some(Stage::Wait(_)) | None => return Err(Refused::NoStage(stage.clone())),
+            };
             Ok(Starting {
                 entry: entry.unwrap_or(NonZeroU32::MIN),
                 event,
-                stage: Some(Position::arriving(arrival)),
+                start,
             })
         }
         Target::Pipeline => match entry {
             Some(entry) => Ok(Starting {
                 entry,
                 event,
-                stage: None,
+                start: Start::Pipeline,
             }),
             None => Err(Refused::NoEntry(EventName::of(&event).name())),
         },
@@ -764,20 +880,13 @@ async fn run_in(
         .await
         .context("opening the record of the trial's run")?;
     let runs = Runs::new(database);
-    let only = match &start.stage {
-        Some(position) => Some(OnlyStage {
-            stage: position.stage.clone(),
-            session: match task.session() {
-                Some(transcript) => {
-                    let copy = own.path.join("session.jsonl");
-                    std::fs::copy(transcript, &copy).context("copying the task's session")?;
-                    Some(copy)
-                }
-                None => None,
-            },
-        }),
-        None => None,
-    };
+    let mut sessions = BTreeMap::new();
+    for (worker, transcript) in task.sessions() {
+        let copy = own.path.join(format!("session-{worker}.jsonl"));
+        std::fs::copy(transcript, &copy)
+            .with_context(|| format!("copying the task's session of {worker}"))?;
+        sessions.insert(worker.clone(), copy);
+    }
     let shell = Arc::new(Shell {
         sessions: setting.sessions(
             task,
@@ -795,8 +904,11 @@ async fn run_in(
         required_label: config.require_label.clone(),
         sessions_dir: out.path().join(RUN_SESSIONS),
         records_input: false,
-        configuration: configuration.map(|c| c.settings().clone()),
-        only,
+        trial: Some(Trialled {
+            only: start.start.only(),
+            sessions,
+            configuration: configuration.map(|c| c.settings().clone()),
+        }),
     });
     let kept: crate::runs::Files = files
         .read()
@@ -832,10 +944,10 @@ async fn run_in(
         .await?;
     out.began(id);
     info!(run = %id, task = %task.run(), target = %task.target(), "running a trial");
-    let (at, whence) = match start.stage {
+    let (at, whence) = match start.start.position() {
         Some(position) => (
             At::Working(position.clone()),
-            run::Whence::AtStage(position),
+            run::Whence::AtStage(position.clone()),
         ),
         None => (At::Acting(After::Entry), run::Whence::Start),
     };
@@ -844,7 +956,7 @@ async fn run_in(
         entry: start.entry,
         item,
         pull,
-        root: Root::Pipeline,
+        root: start.start.root(),
         at,
         failed: false,
     };
@@ -1102,5 +1214,162 @@ impl Setting {
             result_retries: config.result_retries,
             usage_limit: usage_limit.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::pipeline::check_pipeline;
+    use crate::runs::{StageVisit, VisitKind};
+
+    /// A pipeline whose group `build` holds `write` and the inner group
+    /// `polish`, of `tidy` and the wait `checks`.
+    const NESTED: &str = "\
+workers:
+  builder: {}
+on:
+  - event: issue_labeled
+    then: plan
+stages:
+  plan:
+    worker: builder
+    prompt: prompts/plan.md
+    result: results/done.schema.json
+    next:
+      done:
+        then: build
+  build:
+    start: write
+    stages:
+      write:
+        worker: builder
+        prompt: prompts/write.md
+        result: results/done.schema.json
+        next:
+          done:
+            then: polish
+      polish:
+        start: tidy
+        stages:
+          tidy:
+            worker: builder
+            prompt: prompts/tidy.md
+            result: results/done.schema.json
+            next:
+              done:
+                then: checks
+          checks:
+            wait: checks
+            deadline: 1h
+            next:
+              passed: {}
+              failed: {}
+        next:
+          passed: {}
+          failed: {}
+    next:
+      passed: {}
+      failed: {}
+";
+
+    fn stage(name: &str) -> StageName {
+        name.parse().unwrap()
+    }
+
+    fn visit(name: &str, kind: VisitKind) -> StageVisit {
+        let at = "2026-10-14T12:00:00Z".parse().unwrap();
+        StageVisit {
+            stage: name.to_owned(),
+            round: NonZeroU32::MIN,
+            kind,
+            outcome: None,
+            started_at: at,
+            ended_at: Some(at),
+        }
+    }
+
+    fn costing(usd: f64) -> VisitKind {
+        VisitKind::Agent {
+            outputs: vec![],
+            cost: Some(Figures(BTreeMap::from([(
+                "opus".to_owned(),
+                Spend {
+                    tokens: None,
+                    usd: Usd::new(usd),
+                },
+            )]))),
+        }
+    }
+
+    fn group(visits: Vec<StageVisit>) -> VisitKind {
+        VisitKind::Group {
+            stages: StageVisits::new(visits),
+        }
+    }
+
+    /// A run through `plan`, then `build`, whose inner group `polish` it
+    /// went through twice.
+    fn through_build() -> StageVisits {
+        StageVisits::new(vec![
+            visit("plan", costing(1.0)),
+            visit(
+                "build",
+                group(vec![
+                    visit("write", costing(0.5)),
+                    visit(
+                        "polish",
+                        group(vec![
+                            visit("tidy", costing(0.25)),
+                            visit("checks", VisitKind::Wait),
+                        ]),
+                    ),
+                    visit("polish", group(vec![visit("tidy", costing(0.125))])),
+                ]),
+            ),
+        ])
+    }
+
+    fn costs(spent: &[StageSpent]) -> Vec<(&str, Option<Usd>)> {
+        spent
+            .iter()
+            .map(|cost| (cost.stage.as_str(), cost.money))
+            .collect()
+    }
+
+    #[test_log::test]
+    fn the_cost_by_stage_of_a_group_lists_its_own_stages_with_an_inner_group_as_one() {
+        let pipeline = check_pipeline(Some(NESTED)).unwrap();
+
+        let spent = cost_by_stage(&through_build(), &pipeline, &Target::Stage(stage("build")));
+
+        assert_eq!(
+            costs(&spent),
+            [("write", Usd::new(0.5)), ("polish", Usd::new(0.375))],
+            "a wait is no stage of the target"
+        );
+    }
+
+    #[test_log::test]
+    fn the_cost_by_stage_of_the_whole_pipeline_lists_its_stages_with_a_group_as_one() {
+        let pipeline = check_pipeline(Some(NESTED)).unwrap();
+
+        let spent = cost_by_stage(&through_build(), &pipeline, &Target::Pipeline);
+
+        assert_eq!(
+            costs(&spent),
+            [("plan", Usd::new(1.0)), ("build", Usd::new(0.875))]
+        );
+    }
+
+    #[test_log::test]
+    fn a_trial_of_an_agent_stage_has_no_cost_by_stage() {
+        let pipeline = check_pipeline(Some(NESTED)).unwrap();
+
+        let spent = cost_by_stage(&through_build(), &pipeline, &Target::Stage(stage("write")));
+
+        assert_eq!(costs(&spent), []);
     }
 }

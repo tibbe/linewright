@@ -310,7 +310,7 @@ pub enum BenchmarkCommand {
     Add {
         /// Kept clean, and refused when it is no name.
         name: Name,
-        /// An agent stage of the pipeline, by its name.
+        /// An agent stage or a group of the pipeline, by its name.
         #[arg(long)]
         stage: Option<StageName>,
         /// Print the answer as JSON.

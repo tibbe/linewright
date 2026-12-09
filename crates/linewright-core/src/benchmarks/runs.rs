@@ -367,8 +367,8 @@ pub struct TrialFigures {
     /// `None` when its run has no cost.
     pub money: Option<Usd>,
     pub time: Duration,
-    /// What each agent stage that its run went through cost, in its
-    /// pipeline file's order.
+    /// What each stage of the target that its run went through cost, in
+    /// its pipeline file's order.
     pub stages: Vec<StageSpent>,
 }
 
@@ -2149,7 +2149,8 @@ mod tests {
         std::fs::write(
             output.join("cost.json"),
             r#"{"seconds": 12.5, "run": {"seconds": 10, "models": {}, "all": {"usd": 0.25}},
-                "stages": [{"stage": "design", "all": {"usd": 0.25}}]}"#,
+                "stages": [{"stage": "design", "all": {"usd": 0.25}}],
+                "target_stages": ["design"]}"#,
         )
         .unwrap();
         benchmark_runs.cancel(id, later()).await.unwrap();

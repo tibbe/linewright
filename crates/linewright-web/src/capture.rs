@@ -32,8 +32,8 @@ pub(super) struct Offer {
     run: RunId,
     /// The benchmarks that can take the run, by name.
     benchmarks: Vec<Benchmark>,
-    /// The agent stages the run went through, in the order it first came to
-    /// each.
+    /// The agent stages and groups the run went through, in the order it
+    /// first came to each.
     stages: Vec<StageName>,
 }
 
@@ -74,8 +74,8 @@ impl Offer {
 }
 
 /// What the capture of `run` offers: the benchmarks that can take it, by
-/// name, and the agent stages it went through; none for a run that does not
-/// exist, or when they do not read, which is logged.
+/// name, and the agent stages and groups it went through; none for a run
+/// that does not exist, or when they do not read, which is logged.
 async fn offer_of_run(
     permit: &Permit<Read>,
     sources: &Sources,
@@ -202,8 +202,8 @@ pub(super) struct CaptureForm {
     /// The benchmarks it offers, by name, then a new one.
     benchmarks: Vec<Benchmark>,
     /// The targets it offers a new benchmark, as they show: "Whole
-    /// pipeline", then the agent stages the run went through, in the order
-    /// it first came to each.
+    /// pipeline", then the agent stages and groups the run went through, in
+    /// the order it first came to each.
     targets: Vec<String>,
 }
 

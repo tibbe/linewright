@@ -51,6 +51,7 @@ mod test_attribute_check;
 mod transcript;
 mod trial;
 mod trial_environments;
+mod trial_of_a_group;
 mod trial_state;
 mod usage_limit_waits;
 mod webhook;

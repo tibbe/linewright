@@ -16,8 +16,8 @@ use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
 use crate::input::Input;
 use crate::name::Name;
-use crate::pipeline::StageName;
-use crate::runs::{Recorded, RunId, Runs, Visit, VisitKind};
+use crate::pipeline::{StageName, WorkerName};
+use crate::runs::{Recorded, RunId, Runs, StageVisit, Visit, VisitKind};
 use crate::store::{Properties, RecordedItem, RecordedProperties, Store, properties};
 
 mod item;
@@ -71,7 +71,8 @@ pub enum TaskPart {
     Start,
     Items,
     Event,
-    Session,
+    Entry,
+    Sessions,
     Repository,
     Properties,
     Criteria,
@@ -86,7 +87,8 @@ impl fmt::Display for TaskPart {
             TaskPart::Start => "start",
             TaskPart::Items => "items",
             TaskPart::Event => "event",
-            TaskPart::Session => "session",
+            TaskPart::Entry => "entry",
+            TaskPart::Sessions => "sessions",
             TaskPart::Repository => "repository",
             TaskPart::Properties => "properties",
             TaskPart::Criteria => "criteria",
@@ -95,8 +97,8 @@ impl fmt::Display for TaskPart {
     }
 }
 
-/// What a benchmark measures, and what its tasks are of: an agent stage of
-/// the pipeline, by its name, or the whole pipeline. The whole pipeline
+/// What a benchmark measures, and what its tasks are of: an agent stage or
+/// a group of the pipeline, by its name, or the whole pipeline. The whole pipeline
 /// comes first, then the stages by their names.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
@@ -116,8 +118,8 @@ impl Target {
         }
     }
 
-    /// Whether a run that went through the agent stages `stages` can be
-    /// captured as a task of it.
+    /// Whether a run that went through the agent stages and groups `stages`
+    /// can be captured as a task of it.
     pub fn takes(&self, stages: &[StageName]) -> bool {
         match self {
             Target::Pipeline => true,
@@ -247,44 +249,59 @@ impl CaptureError {
 struct TaskFile<'a> {
     target: &'a Target,
     #[serde(skip_serializing_if = "Option::is_none")]
+    entry: Option<&'a StageName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<Number>,
     start: Timestamp,
     run: &'a RunId,
     api_version: &'a str,
 }
 
-/// The directory, in a task's directory, of the session it holds.
-pub const SESSION_DIR: &str = "session";
+/// The directory, in a task's directory, of the sessions it holds: one
+/// directory of each, named as its worker.
+pub const SESSIONS_DIR: &str = "sessions";
 
 /// The file, in a task's session, of the harness's transcript.
 pub const TRANSCRIPT: &str = "transcript.jsonl";
 
-/// The agent stages that `run` went through, in the order it first came to
-/// each.
+/// The agent stages and groups that `run` went through, at any depth, in
+/// the order it first came to each.
 pub fn stages_gone_through(run: &Recorded) -> Vec<StageName> {
-    agent_stages(run)
+    first_visits(run)
         .into_iter()
-        .map(|(stage, _)| stage)
+        .map(|(stage, _, _)| stage)
         .collect()
 }
 
-/// The agent stages of `run`, in the order it first came to each, each with
-/// the visit of its first time.
-fn agent_stages(run: &Recorded) -> Vec<(StageName, Visit)> {
-    let mut stages: Vec<(StageName, Visit)> = vec![];
+/// The agent stages and groups of `run`, at any depth, in the order it
+/// first came to each, each with its first visit.
+fn first_visits(run: &Recorded) -> Vec<(StageName, Visit, &StageVisit)> {
+    let mut stages: Vec<(StageName, Visit, &StageVisit)> = vec![];
     for (at, visit) in run.stages.numbered() {
-        let VisitKind::Agent { .. } = visit.kind else {
+        if visit.is_wait() {
             continue;
-        };
+        }
         let Some(stage) = StageName::new(&visit.stage) else {
             continue;
         };
-        if stages.iter().any(|(seen, _)| *seen == stage) {
+        if stages.iter().any(|(seen, _, _)| *seen == stage) {
             continue;
         }
-        stages.push((stage, at));
+        stages.push((stage, at, visit));
     }
     stages
+}
+
+/// The stage at which a run entered the group whose visit is `group`: that
+/// of the first visit to an agent stage or a wait inside it, at any depth.
+fn entry_of(group: &StageVisit) -> Option<StageName> {
+    let VisitKind::Group { stages } = &group.kind else {
+        return None;
+    };
+    stages
+        .leaves()
+        .next()
+        .and_then(|leaf| StageName::new(&leaf.stage))
 }
 
 /// A run that can be captured: it recorded its input at its start, and so
@@ -293,8 +310,8 @@ fn agent_stages(run: &Recorded) -> Vec<(StageName, Visit)> {
 #[derive(Debug)]
 pub struct CapturableRun {
     run: RunId,
-    /// The agent stages it went through, in the order it first came to
-    /// each.
+    /// The agent stages and groups it went through, in the order it first
+    /// came to each.
     stages: Vec<StageName>,
 }
 
@@ -303,8 +320,8 @@ impl CapturableRun {
         &self.run
     }
 
-    /// The agent stages it went through, in the order it first came to
-    /// each.
+    /// The agent stages and groups it went through, in the order it first
+    /// came to each.
     pub fn stages(&self) -> &[StageName] {
         &self.stages
     }
@@ -328,13 +345,15 @@ pub async fn capturable_run(runs: &Runs, run: &RunId) -> Result<CapturableRun, C
 }
 
 /// What a run gives a task of a target: its item, what it recorded as it
-/// started or as the stage first started, and the record of the stage's
-/// worker's session up to the stage, by where it is and how much of it.
+/// started or as it first came to the stage, the stage at which it entered
+/// a group, and the record of each session of the stage's workers up to
+/// then, by its worker, where it is and how much of it.
 #[derive(Debug)]
 struct CapturedInput {
     item: Option<Number>,
     input: Input,
-    session: Option<(PathBuf, u64)>,
+    entry: Option<StageName>,
+    sessions: Vec<(WorkerName, PathBuf, u64)>,
 }
 
 /// What `run`, of those `runs` keeps, gives a task of `target`, that
@@ -346,38 +365,38 @@ async fn captured_input(
     benchmark: &Name,
 ) -> Result<CapturedInput, CaptureError> {
     let recorded = runs.get(run).await?.ok_or(CaptureError::NoSuchRun(run))?;
-    let input = match target {
-        Target::Pipeline => runs.read_input(run).await?,
+    let (input, entry) = match target {
+        Target::Pipeline => (runs.read_input(run).await?, None),
         Target::Stage(stage) => {
-            let visit = agent_stages(&recorded)
+            let (visit, entry) = first_visits(&recorded)
                 .into_iter()
-                .find(|(of, _)| of == stage)
-                .map(|(_, visit)| visit)
+                .find(|(of, _, _)| of == stage)
+                .map(|(_, at, visit)| (at, entry_of(visit)))
                 .ok_or_else(|| CaptureError::OtherStage {
                     run,
                     stage: stage.clone(),
                     benchmark: benchmark.clone(),
                 })?;
-            runs.read_stage_input(run, visit).await?
+            (runs.read_stage_input(run, visit).await?, entry)
         }
     };
     let input = input.ok_or(CaptureError::NoInput(run))?;
-    let session = match input.sessions.first() {
-        None => None,
-        Some(up_to) => {
-            let entry = recorded
-                .sessions
-                .iter()
-                .rev()
-                .find(|session| session.worker == up_to.worker)
-                .ok_or(CaptureError::LacksSession(run))?;
-            Some((entry.dir.join(TRANSCRIPT), up_to.bytes))
-        }
-    };
+    let mut sessions = vec![];
+    for up_to in &input.sessions {
+        let worker = WorkerName::new(&up_to.worker).ok_or(CaptureError::LacksSession(run))?;
+        let session = recorded
+            .sessions
+            .iter()
+            .rev()
+            .find(|session| session.worker == up_to.worker)
+            .ok_or(CaptureError::LacksSession(run))?;
+        sessions.push((worker, session.dir.join(TRANSCRIPT), up_to.bytes));
+    }
     Ok(CapturedInput {
         item: recorded.item_number(),
         input,
-        session,
+        entry,
+        sessions,
     })
 }
 
@@ -499,7 +518,8 @@ pub async fn capture(
             CapturedInput {
                 item,
                 input,
-                session,
+                entry,
+                sessions,
             },
         name,
         benchmark,
@@ -516,6 +536,7 @@ pub async fn capture(
     };
     let task = TaskFile {
         target: benchmark.target(),
+        entry: entry.as_ref(),
         item,
         start: input.start,
         run: &run,
@@ -526,7 +547,7 @@ pub async fn capture(
     write(EVENT_FILE, &json(&input.event)?)?;
     write(PROPERTIES_FILE, &json(&input.properties)?)?;
     write(CRITERIA_FILE, criteria.as_str().as_bytes())?;
-    if let Some((transcript, bytes)) = session {
+    for (worker, transcript, bytes) in sessions {
         let kept = match std::fs::read(&transcript) {
             Ok(read) => up_to(read, bytes),
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -541,8 +562,8 @@ pub async fn capture(
                     .into());
             }
         };
-        let dir = building.path().join(SESSION_DIR);
-        std::fs::create_dir(&dir).context("making the task's session")?;
+        let dir = building.path().join(SESSIONS_DIR).join(worker.as_str());
+        std::fs::create_dir_all(&dir).context("making the task's session")?;
         std::fs::write(dir.join(TRANSCRIPT), kept).context("writing the task's session")?;
     }
     store
@@ -595,12 +616,13 @@ impl TaskRefusal {
 #[derive(Clone, Debug)]
 pub struct Task {
     target: Target,
+    entry: Option<StageName>,
     item: Option<Number>,
     start: Timestamp,
     run: RunId,
     items: Vec<TaskItem>,
     event: Value,
-    session: Option<PathBuf>,
+    sessions: Vec<(WorkerName, PathBuf)>,
     properties: Properties,
     heads: BTreeMap<String, CommitId>,
     repository: PathBuf,
@@ -633,32 +655,17 @@ impl Task {
             return Err(TaskRefusal::LacksItem(item));
         }
         let event: Value = read_json(dir, EVENT_FILE, TaskPart::Event)?;
-        let session = dir.join(SESSION_DIR).join(TRANSCRIPT);
-        let session = match std::fs::metadata(&session) {
-            Ok(metadata) if metadata.is_file() => Some(session),
-            Ok(_) => {
-                return Err(unreadable(
-                    TaskPart::Session,
-                    format!("{SESSION_DIR}/{TRANSCRIPT} is not a file"),
-                ));
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(e) => {
-                return Err(unreadable(
-                    TaskPart::Session,
-                    format!("{SESSION_DIR}/{TRANSCRIPT}: {e}"),
-                ));
-            }
-        };
+        let sessions = read_sessions(dir)?;
         let criteria = read_criteria(dir)?;
         Ok(Task {
             target: file.target,
+            entry: file.entry,
             item: file.item,
             start: file.start,
             run: file.run,
             items,
             event,
-            session,
+            sessions,
             properties,
             heads,
             repository,
@@ -668,6 +675,12 @@ impl Task {
 
     pub fn target(&self) -> &Target {
         &self.target
+    }
+
+    /// For a task captured from a group, the stage at which the run entered
+    /// the group.
+    pub fn entry(&self) -> Option<&StageName> {
+        self.entry.as_ref()
     }
 
     /// The item of the task's run, `None` for a run without one.
@@ -694,10 +707,11 @@ impl Task {
         &self.event
     }
 
-    /// The harness's transcript of the session that the task's stage went
-    /// on in, up to the stage, if it went on in one.
-    pub fn session(&self) -> Option<&Path> {
-        self.session.as_deref()
+    /// The harness's transcript of each session of the stage's workers that
+    /// the run had at the start, up to the start, by its worker, in the
+    /// order of the workers' names.
+    pub fn sessions(&self) -> &[(WorkerName, PathBuf)] {
+        &self.sessions
     }
 
     pub fn properties(&self) -> &Properties {
@@ -871,6 +885,7 @@ fn unreadable(part: TaskPart, error: String) -> TaskRefusal {
 /// What `task.json` gives.
 struct TaskFileRead {
     target: Target,
+    entry: Option<StageName>,
     item: Option<Number>,
     start: Timestamp,
     run: RunId,
@@ -881,13 +896,66 @@ fn read_task_file(dir: &Path) -> Result<TaskFileRead, TaskRefusal> {
     let file: serde_json::Map<String, Value> = read_json(dir, TASK_FILE, TaskPart::Target)?;
     Ok(TaskFileRead {
         target: task_field(&file, TaskPart::Target, "target")?,
-        item: match file.get("item") {
-            None | Some(Value::Null) => None,
-            Some(_) => Some(task_field(&file, TaskPart::Item, "item")?),
-        },
+        entry: optional_task_field(&file, TaskPart::Entry, "entry")?,
+        item: optional_task_field(&file, TaskPart::Item, "item")?,
         start: task_field(&file, TaskPart::Start, "start")?,
         run: task_field(&file, TaskPart::Run, "run")?,
     })
+}
+
+/// The sessions of the task in `dir`: each directory of
+/// [`SESSIONS_DIR`], named as its worker, holding its [`TRANSCRIPT`], in
+/// the order of the workers' names; none where there is no such directory.
+/// An entry whose name starts with `.`, such as a file that the system's
+/// file browser left, is no session.
+fn read_sessions(dir: &Path) -> Result<Vec<(WorkerName, PathBuf)>, TaskRefusal> {
+    let unreadable_sessions = |why: String| unreadable(TaskPart::Sessions, why);
+    let entries = match std::fs::read_dir(dir.join(SESSIONS_DIR)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(unreadable_sessions(format!("{SESSIONS_DIR}: {e}"))),
+    };
+    let mut sessions = vec![];
+    for entry in entries {
+        let entry = entry.map_err(|e| unreadable_sessions(format!("{SESSIONS_DIR}: {e}")))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        let worker = WorkerName::new(&name).ok_or_else(|| {
+            unreadable_sessions(format!("{SESSIONS_DIR}/{name} is named as no worker"))
+        })?;
+        let transcript = entry.path().join(TRANSCRIPT);
+        match std::fs::metadata(&transcript) {
+            Ok(metadata) if metadata.is_file() => sessions.push((worker, transcript)),
+            Ok(_) => {
+                return Err(unreadable_sessions(format!(
+                    "{SESSIONS_DIR}/{name}/{TRANSCRIPT} is not a file"
+                )));
+            }
+            Err(e) => {
+                return Err(unreadable_sessions(format!(
+                    "{SESSIONS_DIR}/{name}/{TRANSCRIPT}: {e}"
+                )));
+            }
+        }
+    }
+    sessions.sort();
+    Ok(sessions)
+}
+
+/// The field `name` of `task.json`, which holds `part`, where it has one
+/// that is not null.
+fn optional_task_field<T: DeserializeOwned>(
+    file: &serde_json::Map<String, Value>,
+    part: TaskPart,
+    name: &str,
+) -> Result<Option<T>, TaskRefusal> {
+    match file.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => task_field(file, part, name).map(Some),
+    }
 }
 
 /// The field `name` of `task.json`, which holds `part`.
