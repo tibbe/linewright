@@ -9,10 +9,14 @@ Run one of the maintainer's automations, the one below: do what its instructions
 
 File an issue for each cause of this CI failure on `main`.
 
-1. File nothing for a cause when an issue about the same test or error is
+1. File nothing for a job that failed or was cancelled before it ran a step
+   that the workflow file names, such as a job that never got a runner or
+   whose "Set up job" failed. No commit can fix it.
+
+2. File nothing for a cause when an issue about the same test or error is
    open, whatever cause it names.
 
-2. Otherwise file one `ready-for-agent` issue per cause, titled "Fix CI on
+3. Otherwise file one `ready-for-agent` issue per cause, titled "Fix CI on
    main: WHAT FAILED", quoting the failure. Say in it:
    - Which commit since the last CI run on `main` that passed caused it. When
      none can have, say that the test is flaky, and ask to fix what makes it
