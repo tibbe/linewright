@@ -4,6 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
+use super::name_glob::{NameGlob, pattern_after};
 use super::names::{OutputName, SettingName};
 use super::settings::{Can, Settings, Target};
 use crate::store::schemas::{self, OUTPUTS};
@@ -125,15 +126,15 @@ fn shape(settings: &Settings) -> Value {
         }
         OutputName::SetIssueType => {
             if settings.has(SettingName::Allowed) {
-                let mut allowed = settings.texts(SettingName::Allowed).to_vec();
-                allowed.push(String::new());
-                properties["issue_type"]["pattern"] = json!(pattern(&allowed));
+                let mut allowed = settings.name_globs(SettingName::Allowed).to_vec();
+                allowed.push(NameGlob::new(""));
+                properties["issue_type"]["pattern"] = json!(pattern_after("", &allowed));
             }
         }
         OutputName::SetIssueStatus => {
             if settings.has(SettingName::Allowed) {
                 properties["status"]["pattern"] =
-                    json!(pattern(settings.texts(SettingName::Allowed)));
+                    json!(pattern_after("", settings.name_globs(SettingName::Allowed)));
             }
         }
         OutputName::SubmitPullRequestReview => {
@@ -246,76 +247,17 @@ const LOGIN_PREFIX: &str = "@?";
 /// Limits a schema of a name, which may follow a text that `prefix`
 /// matches, to those that `allowed` matches and `blocked` does not.
 fn globs(schema: &mut Map<String, Value>, settings: &Settings, prefix: &str) {
-    let allowed = settings.texts(SettingName::Allowed);
+    let allowed = settings.name_globs(SettingName::Allowed);
     if settings.has(SettingName::Allowed) {
         schema.insert("pattern".into(), json!(pattern_after(prefix, allowed)));
     }
-    let blocked = settings.texts(SettingName::Blocked);
+    let blocked = settings.name_globs(SettingName::Blocked);
     if !blocked.is_empty() {
         schema.insert(
             "not".into(),
             json!({ "pattern": pattern_after(prefix, blocked) }),
         );
     }
-}
-
-/// An ECMA-262 pattern that matches a whole text where one of `globs`
-/// does: `*` stands for any run of characters, and `?` for one.
-pub(crate) fn pattern(globs: &[String]) -> String {
-    pattern_after("", globs)
-}
-
-/// Whether `glob` matches the whole of `text`, as [`pattern`] matches it.
-pub(crate) fn glob_fits(glob: &str, text: &str) -> bool {
-    let glob: Vec<char> = glob.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    let (mut g, mut t) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while t < text.len() {
-        match glob.get(g) {
-            Some('*') => {
-                star = Some((g, t));
-                g += 1;
-            }
-            Some(&c) if c == '?' || c == text[t] => {
-                g += 1;
-                t += 1;
-            }
-            Some(_) | None => match star {
-                Some((at, from)) => {
-                    g = at + 1;
-                    t = from + 1;
-                    star = Some((at, from + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    glob[g..].iter().all(|c| *c == '*')
-}
-
-/// As [`pattern`], for a text that may start with what the ECMA-262
-/// pattern `prefix` matches.
-fn pattern_after(prefix: &str, globs: &[String]) -> String {
-    let alternatives: Vec<String> = globs
-        .iter()
-        .map(|glob| {
-            let mut regex = String::new();
-            for c in glob.chars() {
-                match c {
-                    '*' => regex.push_str(".*"),
-                    '?' => regex.push('.'),
-                    c if "\\^$.|+()[]{}/".contains(c) => {
-                        regex.push('\\');
-                        regex.push(c);
-                    }
-                    c => regex.push(c),
-                }
-            }
-            regex
-        })
-        .collect();
-    format!("^{prefix}(?:{})$", alternatives.join("|"))
 }
 
 /// Makes each `$ref` local to the store's outputs schema name it by its

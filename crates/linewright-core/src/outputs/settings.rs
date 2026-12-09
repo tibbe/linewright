@@ -3,10 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use super::name_glob::NameGlob;
 use super::names::{Kind, OutputName, SettingName};
 use crate::domain::Number;
 use crate::prompts::listed;
 use crate::settings_file::{Mapping, Value};
+use crate::store::branch_glob::BranchGlob;
 
 /// The outputs that a stage's agent may ask for, in the file's order, each
 /// once, with its settings.
@@ -43,6 +45,8 @@ enum Given {
     Flag(bool),
     Text(String),
     Texts(Vec<String>),
+    NameGlobs(Vec<NameGlob>),
+    BranchGlobs(Vec<BranchGlob>),
 }
 
 /// Which item an output writes to.
@@ -117,6 +121,23 @@ impl Settings {
         }
     }
 
+    /// The list of globs of names `setting`, empty where it is left out.
+    pub fn name_globs(&self, setting: SettingName) -> &[NameGlob] {
+        match self.given.get(&setting) {
+            Some(Given::NameGlobs(globs)) => globs,
+            _ => &[],
+        }
+    }
+
+    /// The list of globs of branches `setting`, empty where it is left
+    /// out.
+    pub fn branch_globs(&self, setting: SettingName) -> &[BranchGlob] {
+        match self.given.get(&setting) {
+            Some(Given::BranchGlobs(globs)) => globs,
+            _ => &[],
+        }
+    }
+
     /// Whether the list `setting` is given, even empty.
     pub fn has(&self, setting: SettingName) -> bool {
         self.given.contains_key(&setting)
@@ -160,7 +181,9 @@ pub fn can(stage: &str, value: Value) -> (Can, Vec<String>) {
             }
         };
         if output == OutputName::MergePullRequest
-            && settings.texts(SettingName::AllowedBaseBranches).is_empty()
+            && settings
+                .branch_globs(SettingName::AllowedBaseBranches)
+                .is_empty()
         {
             problems.push(format!(
                 "the stage `{stage}` can ask for `merge_pull_request` without \
@@ -214,7 +237,7 @@ fn values(kind: Kind) -> String {
         Kind::Choice(choices) => format!("it is {}", or_listed(choices)),
         Kind::Choices(choices) => format!("it is a list of {}", listed(choices)),
         Kind::Text => "it is a text".to_string(),
-        Kind::Texts => "it is a list of texts".to_string(),
+        Kind::Texts | Kind::NameGlobs | Kind::BranchGlobs => "it is a list of texts".to_string(),
     }
 }
 
@@ -271,6 +294,11 @@ fn read(kind: Kind, value: Value) -> Result<Given, String> {
             }
         }
         (Kind::Texts, Value::List(entries)) => texts(entries).map(Given::Texts),
+        (Kind::NameGlobs, Value::List(entries)) => texts(entries)
+            .map(|texts| Given::NameGlobs(texts.iter().map(|text| NameGlob::new(text)).collect())),
+        (Kind::BranchGlobs, Value::List(entries)) => texts(entries).map(|texts| {
+            Given::BranchGlobs(texts.iter().map(|text| BranchGlob::new(text)).collect())
+        }),
         (_, value) => Err(shown(&value)),
     }
 }
