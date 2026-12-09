@@ -298,6 +298,39 @@ impl World {
         self.restart(|_| {}).await;
     }
 
+    /// Stops `serve`, has `change` change its work directory while no
+    /// Linewright process has it open, as an operator's upgrade does, and
+    /// starts `serve` again on it.
+    pub async fn restart_changed(mut self, change: impl AsyncFnOnce(&Path)) -> World {
+        self.factory.stop().await;
+        let World {
+            store,
+            harness,
+            clock,
+            factory: stopped,
+            dir,
+            work_dir,
+            ..
+        } = self;
+        drop(stopped);
+        change(&work_dir).await;
+        let mut config = config(&work_dir).await;
+        config.winding_up = crate::winding_up::WindingUp::new(clock.clone());
+        let winding_up = config.winding_up.clone();
+        let factory = Factory::start(store.clone(), harness.clone(), clock.clone(), config)
+            .await
+            .unwrap();
+        World {
+            store,
+            harness,
+            clock,
+            factory: Box::new(factory),
+            winding_up,
+            dir,
+            work_dir,
+        }
+    }
+
     /// One poll, and every build it started run to its end.
     pub async fn poll(&mut self) {
         self.factory.cycle().await.unwrap();

@@ -464,6 +464,40 @@ async fn a_restart_at_a_wait_in_a_loop_goes_on_in_the_same_round_of_the_same_vis
     assert_eq!(tree_of(&world, 1).await, two_rounds_passed());
 }
 
+/// A run in flight in a loop of a release before the syntax of groups, as
+/// the database of that release kept its pipeline file, with the loop's
+/// `then`, is taken up after the upgrade and goes on to its end.
+#[test_log::test(tokio::test)]
+async fn a_run_in_a_loop_of_a_pipeline_file_kept_with_a_loops_then_goes_on_after_the_upgrade() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    world.clock.advance(TimeDelta::minutes(1));
+    fail_checks(&world, pull).await;
+    world.poll().await;
+    let earlier = PIPELINE.replace(
+        "    next:\n      passed: {}\n  rework:",
+        "    then: end\n  rework:",
+    );
+    assert_ne!(earlier, PIPELINE);
+
+    let mut world = world
+        .restart_changed(async |work_dir| kept_in_earlier_syntax(work_dir, &earlier).await)
+        .await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
+        .await
+        .unwrap();
+    world.poll().await;
+
+    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
+    assert_eq!(tree_of(&world, 1).await, two_rounds_passed());
+}
+
 #[test_log::test(tokio::test)]
 async fn a_run_records_its_input_as_it_enters_a_loop_with_the_sessions_of_the_loops_workers() {
     let mut world = with(PIPELINE, &[], 4).await;

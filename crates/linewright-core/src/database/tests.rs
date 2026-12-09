@@ -3729,3 +3729,286 @@ async fn a_trials_run_of_0_28_reads_with_each_loop_it_went_through_as_a_visit_ho
         [crate::runs::Output::PullRequest(10)]
     );
 }
+
+/// [`LOOPED_0_28`] as the upgrade brings it to the syntax of groups.
+const LOOPED_IN_GROUPS: &str = "workers:\n  builder: {}\non: []\nstages:\n  implement:\n    worker: builder\n    next:\n      done:\n        then: fix-checks\n  fix-checks:\n    loop: 2\n    start: checks\n    stages:\n      checks:\n        wait: checks\n        deadline: 6h\n        next:\n          passed:\n            then: end\n          failed:\n            then: fix-ci\n      fix-ci:\n        worker: builder\n        next:\n          done:\n            then: checks\n    next:\n      passed:\n        then: ready\n  ready:\n    worker: builder\n    next:\n      done: {}\n";
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_0_28_opens_with_the_pipeline_file_of_each_run_in_the_syntax_of_groups() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        OF_0_28,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(runs_of_0_28()))
+        .execute(before.pool())
+        .await
+        .unwrap();
+    let in_groups = serde_json::to_string(&json!({ "pipeline.yaml": LOOPED_IN_GROUPS })).unwrap();
+    let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(in_groups.as_bytes()));
+    sqlx::query("INSERT INTO run_files (id, hash, files) VALUES (3, ?, ?)")
+        .bind(&hash)
+        .bind(&in_groups)
+        .execute(before.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO runs (id, started_at, event, entry, item, item_at_start, outcome, ended_at,
+                files, operator_env)
+            VALUES (6, '2026-12-01T14:00:00Z', '{}', 1, 16, 'open', 'done',
+                '2026-12-01T14:10:00Z', 3, 1)",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+
+    let runs = crate::runs::Runs::new(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
+
+    let pipeline_of = async |id: u64| {
+        let run = runs
+            .as_it_goes_on(RunId::new(id).unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let files = runs.files(run.files).await.unwrap().unwrap();
+        (run.files, files["pipeline.yaml"].clone())
+    };
+    let (waiting_files, waiting_pipeline) = pipeline_of(2).await;
+    assert_eq!(waiting_pipeline, LOOPED_IN_GROUPS);
+    let (later_files, _) = pipeline_of(6).await;
+    assert_eq!(
+        waiting_files, later_files,
+        "files that the rewrite makes those of another row are that row's"
+    );
+    assert_eq!(
+        pipeline_of(5).await.1,
+        "stages: [",
+        "a file that does not read"
+    );
+    let waiting = runs
+        .as_it_goes_on(RunId::new(2).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, position, _) = waiting.at.unwrap();
+    assert_eq!(position.stage.as_str(), "checks");
+}
+
+#[test_log::test(tokio::test)]
+async fn a_database_of_0_28_opens_with_each_pipeline_file_its_benchmark_runs_kept_in_the_syntax_of_groups()
+ {
+    let work_dir = tempfile::tempdir().unwrap();
+    drop(
+        Database::open_in(
+            work_dir.path(),
+            OF_0_28,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
+    );
+    let benchmark_run = work_dir.path().join("benchmark-runs/1");
+    let dirs = [
+        benchmark_run.join(".kept/pipeline"),
+        benchmark_run.join(".kept/configurations/2"),
+        benchmark_run.join("2/3/1/configuration"),
+    ];
+    for dir in &dirs {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("pipeline.yaml"), LOOPED_0_28).unwrap();
+    }
+    std::fs::write(dirs[0].join("prompt.md"), "Build it.\n").unwrap();
+
+    drop(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
+
+    for dir in &dirs {
+        assert_eq!(
+            std::fs::read_to_string(dir.join("pipeline.yaml")).unwrap(),
+            LOOPED_IN_GROUPS,
+            "{}",
+            dir.display()
+        );
+        assert!(!dir.join(".pipeline.yaml").exists());
+    }
+    assert_eq!(
+        std::fs::read_to_string(dirs[0].join("prompt.md")).unwrap(),
+        "Build it.\n"
+    );
+}
+
+/// Each of `files`, kept as the pipeline file of a configuration of a
+/// benchmark run of 0.28.0, as the upgrade leaves it.
+async fn kept_pipelines_after_upgrade(files: &[&[u8]]) -> Vec<Vec<u8>> {
+    let work_dir = tempfile::tempdir().unwrap();
+    drop(
+        Database::open_in(
+            work_dir.path(),
+            OF_0_28,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap(),
+    );
+    let dir = |i: usize| {
+        work_dir
+            .path()
+            .join(format!("benchmark-runs/1/.kept/configurations/{}", i + 1))
+    };
+    for (i, file) in files.iter().enumerate() {
+        std::fs::create_dir_all(dir(i)).unwrap();
+        std::fs::write(dir(i).join("pipeline.yaml"), file).unwrap();
+    }
+
+    drop(
+        Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
+
+    (0..files.len())
+        .map(|i| std::fs::read(dir(i).join("pipeline.yaml")).unwrap())
+        .collect()
+}
+
+/// A pipeline file of 0.28.0, with comments and blank lines: the loop
+/// `fix-checks` with a `then`, and the loop `merge`, which ends the run,
+/// with none.
+const COMMENTED_0_28: &str = "\
+workers:
+  w: {}
+stages:
+  checks:
+    wait: checks
+    deadline: 6h
+    next:
+      passed: {}
+      failed:
+        then: fix-checks
+
+  # Fix the checks, twice at most.
+  fix-checks:
+    loop: 2
+    start: fix-ci
+    then: ready # what follows
+    stages:
+      fix-ci:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          done:
+            then: checks-again
+          gave-up:
+            then: end
+      checks-again:
+        wait: checks
+        deadline: 6h
+        next:
+          passed: {}
+          failed:
+            then: fix-ci
+
+  ready:
+    worker: w
+    prompt: p.md
+    result: r.json
+    next:
+      done:
+        then: merge
+  merge:
+    loop: 5
+    start: land
+    stages:
+      land:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          merged: {}
+";
+
+#[test_log::test(tokio::test)]
+async fn a_loops_then_becomes_an_entry_of_next_for_each_outcome_that_ends_it_and_the_rest_stays() {
+    let [rewritten, crlf] = &kept_pipelines_after_upgrade(&[
+        COMMENTED_0_28.as_bytes(),
+        COMMENTED_0_28.replace('\n', "\r\n").as_bytes(),
+    ])
+    .await[..] else {
+        panic!("two files");
+    };
+
+    let expected = COMMENTED_0_28.replace(
+        "    then: ready # what follows\n",
+        "    next:\n      gave-up:\n        then: ready\n      passed:\n        then: ready\n",
+    ) + "    next:\n      merged: {}\n";
+    assert_eq!(String::from_utf8_lossy(rewritten), expected);
+    assert_eq!(
+        String::from_utf8_lossy(crlf),
+        expected.replace('\n', "\r\n"),
+        "the lines it writes end as the file's do"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_kept_pipeline_file_that_needs_no_change_or_cannot_be_read_stays_as_it_is() {
+    let groups = LOOPED_IN_GROUPS.as_bytes();
+    let unread = b"stages: [".as_slice();
+    let not_text = b"stages:\n  \xff: {}\n".as_slice();
+
+    assert_eq!(
+        kept_pipelines_after_upgrade(&[groups, unread, not_text]).await,
+        [groups, unread, not_text]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_loop_in_a_form_that_the_edit_cannot_find_is_written_again_from_what_was_read() {
+    let flow = b"stages: {l: {loop: 2, start: x, stages: {x: {wait: checks, deadline: 1h, \
+                 next: {passed: {}, failed: {then: x}}}}, then: after}, after: {wait: \
+                 checks, deadline: 1h, next: {passed: {}, failed: {}}}}\n";
+
+    let [rewritten] = &kept_pipelines_after_upgrade(&[flow]).await[..] else {
+        panic!("one file");
+    };
+
+    let pipeline =
+        crate::pipeline::check_pipeline(Some(std::str::from_utf8(rewritten).unwrap())).unwrap();
+    let names: Vec<&str> = pipeline
+        .stages()
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(names, ["l", "after"], "the stages keep their order");
+    let Some(crate::pipeline::Stage::Group(l)) =
+        pipeline.stage(&crate::pipeline::StageName::new("l").unwrap())
+    else {
+        panic!("`l` is a group");
+    };
+    let next: Vec<(&str, &crate::pipeline::Then)> = l
+        .next()
+        .iter()
+        .map(|(outcome, then)| (outcome.as_str(), then))
+        .collect();
+    assert_eq!(
+        next,
+        [(
+            "passed",
+            &crate::pipeline::Then::Stage(crate::pipeline::StageName::new("after").unwrap())
+        )]
+    );
+}

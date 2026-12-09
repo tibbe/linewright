@@ -69,7 +69,7 @@ const BY_VISIT: [&str; 4] = [
 ];
 
 /// The file of the pipeline among a run's files.
-const PIPELINE_FILE: &str = "pipeline.yaml";
+pub(super) const PIPELINE_FILE: &str = "pipeline.yaml";
 
 fn visits(conn: &mut SqliteConnection) -> BoxFuture<'_, anyhow::Result<()>> {
     Box::pin(async move {
@@ -304,7 +304,7 @@ fn loops_of(text: &str) -> BTreeMap<String, String> {
 }
 
 /// The directory of the benchmark runs under the work directory.
-const BENCHMARK_RUNS: &str = "benchmark-runs";
+pub(super) const BENCHMARK_RUNS: &str = "benchmark-runs";
 
 /// Brings the record of each trial's run, in its output, to the tree: each
 /// visit with its kind, and a visit of each loop that it went through, by
@@ -316,21 +316,17 @@ fn trial_runs(work_dir: &Path) -> anyhow::Result<()> {
             .join(".kept")
             .join("pipeline")
             .join(PIPELINE_FILE);
-        for configuration in subdirs(&benchmark_run)? {
-            for task in subdirs(&configuration)? {
-                for output in subdirs(&task)? {
-                    let pipeline = [
-                        output.join("configuration").join(PIPELINE_FILE),
-                        kept.clone(),
-                    ]
-                    .into_iter()
-                    .find_map(|path| std::fs::read_to_string(path).ok());
-                    let loops = pipeline.as_deref().map(loops_of).unwrap_or_default();
-                    for record in records_in(&output.join("runs"))? {
-                        trial_run(&record, &loops)
-                            .with_context(|| format!("bringing {} to a tree", record.display()))?;
-                    }
-                }
+        for output in trial_outputs(&benchmark_run)? {
+            let pipeline = [
+                output.join("configuration").join(PIPELINE_FILE),
+                kept.clone(),
+            ]
+            .into_iter()
+            .find_map(|path| std::fs::read_to_string(path).ok());
+            let loops = pipeline.as_deref().map(loops_of).unwrap_or_default();
+            for record in records_in(&output.join("runs"))? {
+                trial_run(&record, &loops)
+                    .with_context(|| format!("bringing {} to a tree", record.display()))?;
             }
         }
     }
@@ -411,9 +407,21 @@ fn with_kind(visit: Value) -> anyhow::Result<Value> {
     Ok(Value::Object(visit))
 }
 
+/// The output of each trial of the benchmark run whose directory is
+/// `benchmark_run`: a directory of each task of each configuration.
+pub(super) fn trial_outputs(benchmark_run: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut outputs = vec![];
+    for configuration in subdirs(benchmark_run)? {
+        for task in subdirs(&configuration)? {
+            outputs.extend(subdirs(&task)?);
+        }
+    }
+    Ok(outputs)
+}
+
 /// The directories in `dir` whose names start with no `.`, none where
 /// there is no `dir`.
-fn subdirs(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(super) fn subdirs(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     entries(dir, |path, is_dir| {
         is_dir
             && !path
