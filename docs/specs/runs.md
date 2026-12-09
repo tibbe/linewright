@@ -69,6 +69,12 @@ pipeline says. The run ends when no stage follows.
 - **Working and waiting.** A run that has not ended is in flight. A run in
   flight is waiting while the run is at a wait, such as a wait for checks
   ([Waits](pipeline.md#waits)). At all other times, a run in flight is working.
+- **The run's stage.** For a run in flight, the run's stage is the stage that
+  the run is at. For a run that ended, the run's stage is the last stage that
+  the run was at. Where that stage is inside one or more groups, the run's
+  stage is the outermost group that contains it ([Groups](pipeline.md#groups)).
+  For example, a run at `fix-ci`, inside the loop `fix-checks` and the group
+  `implement`, has the stage `implement`.
 
 ## One run at a time
 
@@ -368,10 +374,14 @@ of the costs of the run's sessions.
 - **Money.** The cost of the tokens is the estimate in US dollars that the
   harness gives. The operator can pay a different amount, for example under a
   subscription.
-- **Stages.** The cost of a stage is the cost of the turns that worked on the
-  stage, in the stage's session. These turns are the turn that the stage's
-  prompt started, and each turn that a result sent back started
-  ([Contract](#contract)).
+- **Stages.** The cost of an agent stage is the cost of the turns that worked
+  on the stage, in the stage's session. These turns are the turn that the
+  stage's prompt started, and each turn that a result sent back started
+  ([Contract](#contract)). A wait runs no session and has no cost.
+- **Groups.** The cost of a group is the sum of the costs of the agent stages
+  inside the group, at any depth, that the run went through
+  ([Groups](pipeline.md#groups)). Where the run went through no agent stage in
+  the group, the group's time, tokens and money are zero.
 - **Follow-ups and sub-agents.** The cost of a session includes the follow-ups
   and the sub-agents of the session. Linewright counts each request to the
   model one time.
@@ -715,16 +725,15 @@ duration and the outcome.
 - **A line.** Each run is one line, "ID: OUTCOME — WHERE, started TIME, ran
   DURATION", such as "1234: done — #12 implement, started 2026-10-14 12:00:00
   UTC, ran 12m". WHERE is the run's item, as "#N", or "no item", then a space
-  and the run's stage. For a run that has no stage, WHERE is the item alone. On
-  a terminal, the OUTCOME of a failed run is red, and the OUTCOME of a working
-  run is bold.
-- **Stage.** For a run in flight, the stage is the stage that the run is at.
-  For a run that ended, the stage is the last stage that the run was at.
+  and the run's stage ([A run](#a-run)). For a run that has no stage, WHERE is
+  the item alone. On a terminal, the OUTCOME of a failed run is red, and the
+  OUTCOME of a working run is bold.
 - **One item.** `runs N` lists the runs that held #N. For each run, `runs N`
   adds the worker, the model and the effort of each session of the run. Each
   session is a line under the run: " WORKER: model MODEL, effort EFFORT".
-  `--json` also gives the stages that each run went through, with the outcome
-  of each stage, and where each setting came from ([Kept](#ending)).
+  `--json` also lists the stages that each run went through, with the outcome
+  of each stage, and where each setting came from ([Kept](#ending)). The stages
+  of a group that the run went through appear under that group.
 - **Narrowing.** `--stage`, `--since` and `--limit` narrow the list.
   `--stage` keeps the runs that went through that stage. `--since` keeps the
   runs that started at or after a time, or a duration ago. The help of
@@ -897,7 +906,7 @@ record of each session
 | Outcome  | the run's outcome, as a [status badge](components.md#status-badge)                             |
 | Run      | the run ID                                                                                     |
 | Item     | the run's item, as an [item name](components.md#item-name); empty for a run without an item    |
-| Stage    | the run's stage ([`lw runs`](#lw-runs))                                                        |
+| Stage    | the run's stage ([A run](#a-run))                                                              |
 | Started  | when the run started                                                                           |
 | Duration | the run's duration                                                                             |
 
@@ -920,31 +929,53 @@ record of each session
   [notice](components.md#notice) that shows as failed:
   - Text: "Run failed: REASON", where REASON is the reason
     ([Ending](#ending)).
-- **The stages.** A [table](components.md#table):
-  - Name: "Stages", which the screen does not show.
-  - Columns: those of the table below. Duration aligns right, and the other
-    columns align left.
-  - Rows: one row for each time that the run came to an agent stage or a
-    wait, in order. A stage that a loop repeated has a row for each round.
+- **The stages.** A [card](components.md#card) with `pt-4` and the accessible
+  name "Stages":
+  - When the run has reached no stage, the card contains a paragraph with
+    `px-4 pb-4` reading "No stages".
+  - Otherwise, the card contains a daisyUI `table`, in a wrapper with
+    `overflow-x-auto`:
+    - Columns: those of the table below. Duration aligns right, and the other
+      columns align left. The cells of Stage are the rows' headers, each a `th`
+      in bold.
+    - Rows: one row for each time that the run came to an agent stage or a
+      wait, or entered a group, in order. A stage that a loop repeated has a
+      row for each round. The rows for the stages inside a group follow that
+      group's row, and a row inside one or more groups shows only while every
+      enclosing group's row is open. In a row, only a button or a link acts on
+      a click.
 
-  | Column   | Holds                                                                    |
+  | Column   | Content                                                                  |
   | -------- | ------------------------------------------------------------------------ |
-  | Stage    | the stage's name                                                         |
+  | Stage    | an inline row (`flex items-center`) with one `w-6` `shrink-0` spacer for each enclosing group, followed by the chevron slot and the stage's name `gap-1` apart (`flex items-center gap-1`) |
   | Outcome  | the stage's outcome, by the outcome's name in the pipeline               |
-  | Outputs  | each issue and pull request that the outputs of the stage's result made, each an [item name](components.md#item-name), one under another, `gap-1` apart, in the order in which the outputs made the issues and pull requests; empty where the outputs made none |
-  | Started  | when the run came to the stage                                           |
+  | Outputs  | each issue and pull request that the outputs of the stage's result created, each an [item name](components.md#item-name), one under another, `gap-1` apart, in the order in which the outputs created them; empty when the outputs created none. For a group, Outputs lists those created by the stages inside the group during that visit, at any depth |
+  | Started  | when the run came to the stage or, for a group, entered the group        |
   | Duration | how long the run was at the stage, or has been so far                    |
 
+  - **A group's row.** On a group's row, the chevron slot contains a daisyUI
+    `btn`, `btn-ghost` `btn-xs` `btn-square`, that opens and closes the row.
+    The button's icon is `chevron-right` while the row is closed, and
+    `chevron-down` while the row is open. Its accessible name is "Show the
+    stages of NAME" while closed and "Hide the stages of NAME" while open,
+    where NAME is the group's name. On any other row, the chevron slot is an
+    empty `size-6` box. A group's row starts open when the run is at a stage in
+    that visit to the group, or failed or was cancelled in that visit, and
+    starts closed otherwise. As the run continues, each group's row follows
+    this rule until the reader opens or closes that row.
   - **The stage that the run is at.** The Outcome of this stage is a
     [status text](components.md#status-text): "working" for an agent stage,
     and "waiting" for a wait. "working" shows as in flight, and "waiting" shows
-    as paused.
+    as paused. Each enclosing group's row for that active visit shows the same
+    Outcome.
   - **Where the run failed.** The Outcome of the last stage that a failed
     run was at is a [status text](components.md#status-text), "failed",
-    which shows as failed.
+    which shows as failed. Each enclosing group's row in which the run failed
+    shows the same Outcome.
   - **Where the run was cancelled.** The Outcome of the last stage that a
     cancelled run was at is a [status text](components.md#status-text),
-    "cancelled", which shows as cancelled.
+    "cancelled", which shows as cancelled. Each enclosing group's row in which
+    the run was cancelled shows the same Outcome.
 - **Resume.** A failed run that a person can resume
   ([A failed run](#a-failed-run)) has "Resume", a
   [button](components.md#button), the first of the screen's buttons
@@ -984,9 +1015,9 @@ record of each session
 
   | Field          | Holds                                                                                                   |
   | -------------- | ------------------------------------------------------------------------------------------------------- |
-  | Benchmark      | a choice of the benchmarks that can take the run ([Capturing](benchmarks.md#capturing)): the benchmarks of the whole pipeline, and the benchmarks of a stage that the run went through; then "New benchmark" |
+  | Benchmark      | a choice of the benchmarks that can take the run ([Capturing](benchmarks.md#capturing)): the benchmarks of the whole pipeline, and the benchmarks of an agent stage or a group that the run went through; then "New benchmark" |
   | Benchmark name | the name of the new benchmark, shown while "New benchmark" is the choice                                |
-  | Target         | the target of the new benchmark, shown while "New benchmark" is the choice: a `select` of "Whole pipeline", then the agent stages that the run went through, in the order in which the run first came to each stage. The `select` starts on "Whole pipeline" |
+  | Target         | the target of the new benchmark, shown while "New benchmark" is the choice: a `select` of "Whole pipeline", then the agent stages and the groups that the run went through, in the order in which the run first came to each agent stage and first entered each group. The `select` starts on "Whole pipeline" |
   | Name           | the task's name ([Names and IDs](benchmarks.md#names-and-ids))                                          |
   | Criteria       | the criteria                                                                                            |
 

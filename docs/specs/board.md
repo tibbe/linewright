@@ -75,8 +75,8 @@ table that fits the item.
     and what ends the wait, such as "the usage limit, until 14:30 UTC", "the
     drain, until `serve` restarts" or "the environment, until it is built"
     ([Holds](runs.md#holds));
-  - the runs of #N that are in flight, each run with the stage that the run is
-    at;
+  - the runs of #N that are in flight, each run with the run's stage
+    ([A run](runs.md#a-run));
   - a failed run on #N that can be resumed
     ([A failed run](runs.md#a-failed-run));
   - the latest three past runs of #N, as `runs N` lists those runs.
@@ -255,7 +255,7 @@ number alone.
 | | "paused until" what ends the hold ([Holds](runs.md#holds)), such as "paused until the environment is built" | the item's run would start, but for a hold | paused or queued |
 | | "queued" | the item's run would start, but the working runs are at `max-runs` | paused or queued |
 | | nothing but the time | otherwise | |
-| Working | the stage that the item's working run is at and for how long, such as "implement · 12m" | always | in flight |
+| Working | the stage of the item's working run ([A run](runs.md#a-run)) and for how long the run has been at that stage, such as "implement · 12m" | always | in flight |
 | In review | the item's pull request, where the card is not the pull request itself, then what stops the pull request merging, the first row of the table below that holds | always; a pull request that someone else opened is "#42 by alice" | the card status of what stops the pull request merging |
 | Done | "closed in #42", the pull request whose merge made the issue done | an issue that a merged pull request made done | |
 | | "closed as completed", "closed as not planned" or "closed as a duplicate", GitHub's reason; "closed" where the reason is not known | an issue that closed otherwise | |
