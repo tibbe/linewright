@@ -364,7 +364,9 @@ fn agent_stages(stages: &[StageDraft]) -> Vec<AgentDraft<'_>> {
                 next: next.as_ref(),
             }),
             KindDraft::Wait { .. } => {}
-            KindDraft::Loop { stages: inner, .. } => agents.extend(agent_stages(inner)),
+            KindDraft::Group { .. } => {
+                agents.extend(agent_stages(stage.kind.stages().unwrap_or_default()));
+            }
         }
     }
     agents
@@ -382,7 +384,7 @@ fn next_problems(stage: &str, path: &str, outcomes: &[&str], next: &NextDraft) -
             ));
         }
     }
-    for (given, _) in next {
+    for (given, _) in next.iter() {
         if !outcomes.contains(&given.as_str()) {
             problems.push(format!(
                 "the stage `{stage}`'s `next` has an entry for `{given}`, which is not an \

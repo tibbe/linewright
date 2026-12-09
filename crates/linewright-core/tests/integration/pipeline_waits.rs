@@ -68,7 +68,8 @@ stages:
         next:
           done:
             then: checks
-    then: end
+    next:
+      passed: {}
   rework:
     worker: builder
     prompt: prompts/rework.md
