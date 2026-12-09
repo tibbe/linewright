@@ -24,8 +24,8 @@ use linewright_core::domain::Timestamp;
 use linewright_core::factory::NotDone;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
-use linewright_core::runs::{self, Output, Ran, RunId};
-use linewright_core::transcript::lines::{self, THOUGHT, WAITED, WORKED_FOR, cut_short};
+use linewright_core::runs::{Output, Ran, RunId};
+use linewright_core::transcript::said::{self, Accounted, Head, Said, Span, Written};
 use linewright_core::transcript::{
     self, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted, Layout,
     Maintenance, MaintenanceEnded, Numbering, Place, Prompt, RUNNING, Session, SessionRecord,
@@ -161,8 +161,9 @@ enum Kind<'a> {
     Tool(&'a Call),
     /// The end of its `n`th turn.
     WorkedFor(usize),
-    /// A wait for the usage limit that has ended.
-    Waited,
+    /// Its session's `k`th wait for the usage limit, from 0, which has
+    /// ended.
+    Waited(usize),
 }
 
 impl RunView {
@@ -273,15 +274,15 @@ impl SessionView {
     /// right.
     fn heading_html(&self, model: &Session) -> String {
         let n = self.number;
-        let Some(started_at) = self.started_at else {
+        let heading = html::unnamed(&said::session_heading(n, self.started_at));
+        if self.started_at.is_none() {
             return format!(
-                r#"<h2 class="mt-4 mb-1 in-[.session:first-child]:mt-0 font-semibold" id="s{n}-heading"><span class="text">session {n}</span></h2>"#
+                r#"<h2 class="mt-4 mb-1 in-[.session:first-child]:mt-0 font-semibold" id="s{n}-heading"><span class="text">{heading}</span></h2>"#
             );
-        };
+        }
         let lasted = duration_html(model.lasted_so_far().map(Lasted::from));
         format!(
-            r#"<h2 class="mt-4 mb-1 in-[.session:first-child]:mt-0 flex items-baseline font-semibold" id="s{n}-heading"><span class="text grow">session {n}: started {}</span>{lasted}</h2>"#,
-            html::time(started_at),
+            r#"<h2 class="mt-4 mb-1 in-[.session:first-child]:mt-0 flex items-baseline font-semibold" id="s{n}-heading"><span class="text grow">{heading}</span>{lasted}</h2>"#
         )
     }
 
@@ -446,7 +447,7 @@ impl SessionView {
                 | Kind::Message(_)
                 | Kind::Thought(_)
                 | Kind::WorkedFor(_)
-                | Kind::Waited => None,
+                | Kind::Waited(_) => None,
             })
             .collect()
     }
@@ -535,17 +536,15 @@ impl SessionView {
 /// shows no time.
 fn working_html(n: usize, model: &Session) -> String {
     let step = model.working().map(|working| {
+        let said = html::unnamed(&said::working(working));
         let (text, lasted) = match working {
-            Working::Waiting { until } => (
-                match until {
-                    Some(until) => {
-                        format!("waiting for the usage limit, until {}", html::time(until))
-                    }
-                    None => "waiting for the usage limit".to_string(),
-                },
-                None,
+            Working::Waiting { .. } => (said.to_string(), None),
+            Working::Working(lasted) => (
+                format!(
+                    r#"<span class="text-base-content/60"><span class="loading loading-dots loading-xs mr-1 align-middle"></span>{said}</span>"#
+                ),
+                Some(lasted.into()),
             ),
-            Working::Working(lasted) => (WORKING.to_string(), Some(lasted.into())),
         };
         let row = entry_row(&Row {
             id: Some(&format!("s{n}-step")),
@@ -576,10 +575,9 @@ fn settings_html(worker: Option<&str>, ran: Option<&Ran>, verbose: bool) -> Stri
     let Some(ran) = ran else {
         return String::new();
     };
-    let worker = worker.map_or(String::new(), |worker| format!("worker {worker}, "));
     let said = format!(
         r#"<span class="ran text-base-content/60">{}</span>"#,
-        html::escape(&format!("{worker}{}", runs::describe_ran(ran)))
+        html::unnamed(&said::settings(worker, ran))
     );
     let fold = {
         let settings: String = ran
@@ -677,9 +675,6 @@ fn line_html(row: &Row) -> String {
 /// The class of a block an entry opens to.
 const OPENS_TO: &str = "max-h-[30rem] overflow-auto rounded-box bg-base-200 px-3 py-2 whitespace-pre-wrap wrap-anywhere";
 
-/// The text of the working step while a turn goes on.
-const WORKING: &str = r#"<span class="text-base-content/60"><span class="loading loading-dots loading-xs mr-1 align-middle"></span>working</span>"#;
-
 /// The class of a duration at the right of its line.
 const DURATION: &str =
     "duration pl-4 text-right whitespace-nowrap text-base-content/60 font-normal";
@@ -706,7 +701,7 @@ fn duration_html(lasted: Option<Lasted>) -> String {
     html::duration(Some(DURATION), seconds, since).to_string()
 }
 
-/// A command's text on its line, such as a maintenance command's, labeled
+/// A command's text on its line, such as a build's, labeled
 /// `label`, with `account`, as markup, after its arrow.
 pub(super) fn command_text(label: &str, command: &str, account: &str) -> String {
     format!(
@@ -715,7 +710,7 @@ pub(super) fn command_text(label: &str, command: &str, account: &str) -> String 
     )
 }
 
-/// A command's row, such as a maintenance command's, labeled `label`, as
+/// A command's row, such as a build's, labeled `label`, as
 /// far as it ran by `course`, and how long it `lasted`. It opens to its
 /// output, open from the start when it failed, and with `verbose`.
 pub(super) fn command_row(
@@ -726,35 +721,49 @@ pub(super) fn command_row(
     lasted: Option<Lasted>,
     verbose: bool,
 ) -> String {
-    let fold = course.ended().and_then(|ended| {
-        let output = output_html(&ended.output);
-        (!output.is_empty()).then(|| Fold {
-            open: ended.output_shown(verbose),
-            body: output,
-        })
-    });
-    let account = account_html(course.map(|ended| Said {
-        said: ended.account().said,
+    let account = account_html(course.map(|ended| Accounted {
+        said: ended.account().said.into(),
         failed: ended.status.failed(),
     }));
     entry_row(&Row {
         id,
         text: command_text(label, command, &account),
         lasted,
-        fold,
+        fold: output_fold(course, verbose),
     })
 }
 
-/// How an entry that runs went, as its line says after its arrow.
-struct Said {
-    said: String,
-    failed: bool,
+/// What a command's row opens to: its output, once it has ended with any,
+/// open from the start when it failed, and with `verbose`.
+fn output_fold(course: Course<&MaintenanceEnded>, verbose: bool) -> Option<Fold> {
+    course.ended().and_then(|ended| {
+        let output = output_html(&ended.output);
+        (!output.is_empty()).then(|| Fold {
+            open: ended.output_shown(verbose),
+            body: output,
+        })
+    })
+}
+
+/// `said` as markup: a call's tool in bold, and its account after an
+/// arrow, as [`account_html`] gives it.
+fn said_html(said: &Said) -> String {
+    let head = match &said.head {
+        Head::Words(words) => html::unnamed(words).to_string(),
+        Head::Call { tool, argument } => {
+            format!("<b>{}</b>({})", html::escape(tool), html::escape(argument))
+        }
+    };
+    match &said.account {
+        None => head,
+        Some(account) => format!("{head} → {}", account_html(account.clone())),
+    }
 }
 
 /// The account of an entry that runs as far as `course` says, as markup:
 /// `running` and `interrupted` as their status's icon and word, and how it
 /// ended when it failed as its status's badge.
-fn account_html(course: Course<Said>) -> String {
+fn account_html(course: Course<Accounted>) -> String {
     match course {
         Course::Running => render(&EntryStatus {
             status: Status::InFlight,
@@ -764,11 +773,13 @@ fn account_html(course: Course<Said>) -> String {
             status: Status::Cancelled,
             word: INTERRUPTED,
         }),
-        Course::Ended(Said { said, failed: true }) => status_html(Status::Failed, &said),
-        Course::Ended(Said {
+        Course::Ended(Accounted { said, failed: true }) => {
+            status_html(Status::Failed, &said.to_string())
+        }
+        Course::Ended(Accounted {
             said,
             failed: false,
-        }) => html::escape(&said).to_string(),
+        }) => html::unnamed(&said).to_string(),
     }
 }
 
@@ -820,7 +831,7 @@ impl Drawn<'_> {
                 }
             },
             Of::WorkedFor(turn) => Kind::WorkedFor(*turn),
-            Of::Wait(_) => Kind::Waited,
+            Of::Wait(k) => Kind::Waited(*k),
         };
         Some(kind)
     }
@@ -886,20 +897,24 @@ impl Drawn<'_> {
                 fold,
             })
         };
+        let says = |written: Written| said_html(&written.said(said::Reader::Run));
         let (kind, body) = match self.kind(i)? {
             Kind::Tool(call) => ("tool", self.call_html(i, call)),
-            Kind::Clone(course) => ("clone", row(clone_text(course), clone_fold(course))),
-            Kind::Maintenance(maintenance) => (
-                "maintenance",
-                command_row(
-                    Some(&id),
-                    "maintenance",
-                    &maintenance.command,
-                    maintenance.course.as_ref(),
-                    self.lasted(i),
-                    self.verbose,
-                ),
+            Kind::Clone(course) => (
+                "clone",
+                row(says(Written::Clone(course)), clone_fold(course)),
             ),
+            Kind::Maintenance(maintenance) => {
+                let course = maintenance.course.as_ref();
+                let written = Written::Maintenance {
+                    command: &maintenance.command,
+                    course,
+                };
+                (
+                    "maintenance",
+                    row(says(written), output_fold(course, self.verbose)),
+                )
+            }
             Kind::Message(text) => (
                 "message",
                 row(html::escape(text.trim_end()).to_string(), None),
@@ -913,40 +928,59 @@ impl Drawn<'_> {
                         html::escape(text)
                     ),
                 });
+                let span = self.span(i, thought.cut_short());
                 (
                     "thought text-base-content/60",
-                    row(cut_short(THOUGHT, thought.cut_short()), fold),
+                    row(says(Written::Thought(span)), fold),
                 )
             }
             Kind::WorkedFor(turn) => {
-                let interrupted = self.model.turns[turn].end == Course::Interrupted;
-                ("worked-for", row(cut_short(WORKED_FOR, interrupted), None))
+                let span = self.span(i, self.model.turns[turn].end == Course::Interrupted);
+                ("worked-for", row(says(Written::WorkedFor(span)), None))
             }
-            Kind::Waited => ("waited", row(WAITED.to_string(), None)),
-            Kind::Prompt { stage, text } => (
-                "stage-prompt",
-                self.prompt_row(&id, Some(lines::prompt_name(stage)), text),
-            ),
-            Kind::FollowUp(text) => (
-                "follow-up",
-                self.prompt_row(&id, None, text.unwrap_or_default()),
-            ),
+            Kind::Waited(k) => {
+                let seconds = self.model.waits[k].seconds().map(whole_seconds);
+                ("waited", row(says(Written::Waited { seconds }), None))
+            }
+            Kind::Prompt { stage, text } => {
+                let first = said::first_line(text);
+                (
+                    "stage-prompt",
+                    self.prompt_row(&id, &says(Written::Prompt { stage, text: first }), text),
+                )
+            }
+            Kind::FollowUp(text) => {
+                let text = text.unwrap_or_default();
+                let first = said::first_line(text);
+                (
+                    "follow-up",
+                    self.prompt_row(&id, &says(Written::FollowUp { text: first }), text),
+                )
+            }
         };
         Some(format!(
             r#"<li class="entry {kind} py-px" id="{id}">{body}</li>"#
         ))
     }
 
-    /// A prompt or a follow-up, labeled `label` where it has one: its first
-    /// line, opening to its full `text` where that holds more, and open
-    /// with `verbose`.
-    fn prompt_row(&self, id: &str, label: Option<&str>, text: &str) -> String {
+    /// How long the entry `i` went on, where it has ended and that is
+    /// known, and whether it was `interrupted`.
+    fn span(&self, i: usize, interrupted: bool) -> Span {
+        Span {
+            duration_seconds: self
+                .lasted(i)
+                .and_then(Span::of)
+                .and_then(|span| span.duration_seconds),
+            interrupted,
+        }
+    }
+
+    /// A prompt or a follow-up whose line says `said`, as markup, opening
+    /// to its full `text` where that holds more than its first line, and
+    /// open with `verbose`.
+    fn prompt_row(&self, id: &str, said: &str, text: &str) -> String {
         let text = text.trim();
-        let (first, more) = match text.split_once('\n') {
-            Some((first, _)) => (first.trim_end(), true),
-            None => (text, false),
-        };
-        let fold = more.then(|| Fold {
+        let fold = text.contains('\n').then(|| Fold {
             open: self.verbose,
             body: format!(
                 r#"<div class="prompt my-1 {OPENS_TO}">{}</div>"#,
@@ -955,10 +989,7 @@ impl Drawn<'_> {
         });
         entry_row(&Row {
             id: Some(id),
-            text: match label {
-                Some(label) => format!("{}: {}", html::escape(label), html::escape(first)),
-                None => html::escape(first).to_string(),
-            },
+            text: said.to_string(),
             lasted: None,
             fold,
         })
@@ -1000,20 +1031,23 @@ impl Drawn<'_> {
     /// account, leaving out how long it ran, with the count of its
     /// sub-agent's entries.
     fn call_text(&self, i: usize, call: &Call) -> String {
-        let course = match (call.end, &call.result) {
+        let account = match (call.end, &call.result) {
             (Course::Interrupted, _) => Course::Interrupted,
             (_, None) => Course::Running,
-            (_, Some(_)) => Course::Ended(Said {
-                said: call.account().said,
+            (_, Some(_)) => Course::Ended(Accounted {
+                said: said::call_account(&call.account(), said::Reader::Run),
                 failed: call.failed(),
             }),
         };
-        let account = account_html(course);
+        let written = Written::Call {
+            tool: call.tool.name(),
+            argument: &call.argument(self.model.dir.as_deref()),
+            account,
+        };
         format!(
-            "<b>{tool}</b>({argument}) → {account}{count}",
-            tool = html::escape(call.tool.name()),
-            argument = html::escape(&call.argument(self.model.dir.as_deref())),
-            count = self.count_html(i),
+            "{}{}",
+            said_html(&written.said(said::Reader::Run)),
+            self.count_html(i)
         )
     }
 
@@ -1040,18 +1074,6 @@ impl Drawn<'_> {
     }
 }
 
-/// The clone's text on its line: how far it ran, then `done` or `failed`.
-fn clone_text(course: Course<&CloneEnded>) -> String {
-    let account = account_html(course.map(|ended| {
-        let failed = ended.error.is_some();
-        Said {
-            said: if failed { "failed" } else { "done" }.to_string(),
-            failed,
-        }
-    }));
-    format!("clone → {account}")
-}
-
 /// What the clone opens to: its error, once it has ended with one, open
 /// from the start.
 fn clone_fold(course: Course<&CloneEnded>) -> Option<Fold> {
@@ -1068,7 +1090,8 @@ fn io_html(id: &str, call: &Call) -> String {
     for (label, text) in call.parts() {
         let _ = writeln!(
             io,
-            r#"<div>{label}: <pre class="mt-0.5 mb-1.5 {OPENS_TO}">{}</pre></div>"#,
+            r#"<div>{}<pre class="mt-0.5 mb-1.5 {OPENS_TO}">{}</pre></div>"#,
+            label.text(),
             html::escape(text.trim_end())
         );
     }

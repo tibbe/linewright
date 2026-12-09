@@ -14,7 +14,7 @@ use crate::database::Database;
 use crate::domain::Timestamp;
 use crate::phrase::Phrase;
 use crate::status::{Fact, Paint};
-use crate::transcript::lines::maintenance_account;
+use crate::transcript::said::maintenance_account;
 use crate::transcript::{self, Course, Lasted, MaintenanceEnded};
 
 /// The environment as `status` shows it.
