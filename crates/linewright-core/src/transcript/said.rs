@@ -5,12 +5,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Account, CloneEnded, Course, INTERRUPTED, Lasted, MaintenanceEnded, Working, shown_command,
-    whole_seconds,
+    Account, CloneEnded, Course, INTERRUPTED, Lasted, MaintenanceEnded, SessionLasted, Working,
+    shown_command, whole_seconds,
 };
 use crate::domain::Timestamp;
 use crate::phrase::Phrase;
-use crate::runs::{self, Ran, RunId};
+use crate::runs::{Ran, RunId};
 
 /// Whose view of a transcript its lines are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,8 +18,8 @@ pub enum Reader {
     /// `logs`.
     Logs,
     /// Run, which shows each prompt as its first line, nothing that the
-    /// agent was told besides its prompts, and the duration of a line that
-    /// runs at its right edge rather than in its words.
+    /// agent was told besides its prompts, and the duration of an entry that
+    /// runs at its line's right edge rather than in its account.
     Run,
 }
 
@@ -61,15 +61,15 @@ impl Written<'_> {
     /// What its line says to `reader`.
     pub fn said(&self, reader: Reader) -> Said {
         match self {
-            Written::Thought(span) => Said::words(thought(*span, reader)),
-            Written::WorkedFor(span) => Said::words(worked_for(*span, reader)),
-            Written::Waited { seconds } => Said::words(waited(*seconds, reader)),
+            Written::Thought(span) => Said::words(lasted("Thought", *span)),
+            Written::WorkedFor(span) => Said::words(lasted("Worked", *span)),
+            Written::Waited { seconds } => Said::words(waited(*seconds)),
             Written::Clone(course) => Said {
-                head: Head::Words("clone".into()),
+                head: Head::Words("Clone".into()),
                 account: Some(course.map(|ended| clone_accounted(ended, reader))),
             },
             Written::Maintenance { command, course } => Said {
-                head: Head::Words(format!("maintenance: {}", shown_command(command)).into()),
+                head: Head::Words(format!("Maintenance: {}", shown_command(command)).into()),
                 account: Some(course.map(|ended| Accounted {
                     said: match reader {
                         Reader::Logs => maintenance_said(ended),
@@ -79,11 +79,11 @@ impl Written<'_> {
                 })),
             },
             Written::Prompt { stage, text } => {
-                let name = stage.unwrap_or("prompt");
+                let name = stage.map_or("Prompt".into(), capitalized);
                 Said::words(format!("{name}: {text}").into())
             }
             Written::FollowUp { text } => Said::words(match reader {
-                Reader::Logs => format!("follow-up: {text}").into(),
+                Reader::Logs => format!("Follow-up: {text}").into(),
                 Reader::Run => (*text).into(),
             }),
             Written::Call {
@@ -165,7 +165,7 @@ pub struct Accounted {
 /// What `logs` starts a run's transcript with: the run, and whether it
 /// started no session.
 pub fn run_heading(run: RunId, started_no_session: bool) -> Phrase {
-    let heading = Phrase::from(format!("run: {run}"));
+    let heading = Phrase::from(format!("Run {run}"));
     if started_no_session {
         heading.text(" (it started no session)")
     } else {
@@ -177,28 +177,37 @@ pub fn run_heading(run: RunId, started_no_session: bool) -> Phrase {
 /// started, where that is known.
 pub fn session_heading(session: usize, started_at: Option<Timestamp>) -> Phrase {
     match started_at {
-        Some(at) => Phrase::from(format!("session {session}: started ")).time(at),
-        None => Phrase::from(format!("session {session}")),
+        Some(at) => Phrase::from(format!("Session {session}, started ")).time(at),
+        None => Phrase::from(format!("Session {session}")),
     }
 }
 
 /// Run's line of what a session ran with: its `worker`, which a scorer has
 /// none of, then the model and effort it `ran` with.
 pub fn settings(worker: Option<&str>, ran: &Ran) -> Phrase {
-    let worker = worker.map_or(String::new(), |worker| format!("worker {worker}, "));
-    Phrase::from(format!("{worker}{}", runs::describe_ran(ran)))
+    let (model, effort) = (ran.model_ran(), ran.effort.name());
+    Phrase::from(match worker {
+        Some(worker) => format!("Worker {worker}, model {model}, effort {effort}"),
+        None => format!("Model {model}, effort {effort}"),
+    })
 }
 
 /// Run's last step of a session that goes on, as `working` says it does:
-/// working, or waiting for the usage limit until the reset time stated last,
-/// if any.
+/// working, for as long as the turn has gone on, a duration that runs while
+/// the session does; or waiting for the usage limit until the reset time
+/// stated last, if any.
 pub fn working(working: Working) -> Phrase {
     match working {
         Working::Waiting { until: Some(until) } => {
-            Phrase::from("waiting for the usage limit, until ").time(until)
+            Phrase::from("Waiting for the usage limit until ").time(until)
         }
-        Working::Waiting { until: None } => "waiting for the usage limit".into(),
-        Working::Working(_) => "working".into(),
+        Working::Waiting { until: None } => "Waiting for the usage limit".into(),
+        Working::Working(SessionLasted::Going { since }) => {
+            Phrase::from("Working for ").duration(0, Some(since))
+        }
+        Working::Working(SessionLasted::Held { seconds }) => {
+            Phrase::from("Working for ").duration(whole_seconds(seconds), None)
+        }
     }
 }
 
@@ -251,41 +260,40 @@ impl Label {
     /// As a line gives it, before what it labels.
     pub fn text(self) -> &'static str {
         match self {
-            Label::Input => "input: ",
-            Label::Result => "result: ",
-            Label::Content => "content: ",
-            Label::Details => "details: ",
-            Label::Context => "context: ",
-            Label::Event => "event: ",
-            Label::Other => "other: ",
+            Label::Input => "Input: ",
+            Label::Result => "Result: ",
+            Label::Content => "Content: ",
+            Label::Details => "Details: ",
+            Label::Context => "Context: ",
+            Label::Event => "Event: ",
+            Label::Other => "Other: ",
         }
     }
 }
 
-fn thought(span: Span, reader: Reader) -> Phrase {
-    timed(
-        &cut_short("thought", span.interrupted),
-        span.duration_seconds.map(whole_seconds),
-        reader,
-    )
-}
-
-fn worked_for(span: Span, reader: Reader) -> Phrase {
-    let worked = match (reader, span.duration_seconds) {
-        (Reader::Logs, Some(seconds)) => {
-            Phrase::from("worked for ").duration(whole_seconds(seconds), None)
+/// `what` went on "for" as long as `span` says, where that is known, then
+/// whether it was cut short.
+fn lasted(what: &str, span: Span) -> Phrase {
+    let said = match span.duration_seconds {
+        Some(seconds) => {
+            Phrase::from(format!("{what} for ")).duration(whole_seconds(seconds), None)
         }
-        _ => "worked for".into(),
+        None => what.into(),
     };
     if span.interrupted {
-        worked.text(format!(", {INTERRUPTED}"))
+        said.text(format!(", {INTERRUPTED}"))
     } else {
-        worked
+        said
     }
 }
 
-fn waited(seconds: Option<u64>, reader: Reader) -> Phrase {
-    timed("waited for the usage limit", seconds, reader)
+fn waited(seconds: Option<u64>) -> Phrase {
+    match seconds {
+        Some(seconds) => Phrase::from("Waited ")
+            .duration(seconds, None)
+            .text(" for the usage limit"),
+        None => "Waited for the usage limit".into(),
+    }
 }
 
 /// `said`, then to `logs` how many `seconds` what it says of took, where
@@ -297,12 +305,12 @@ fn timed(said: &str, seconds: Option<u64>, reader: Reader) -> Phrase {
     }
 }
 
-fn cut_short(said: &str, interrupted: bool) -> String {
-    if interrupted {
-        format!("{said}, {INTERRUPTED}")
-    } else {
-        said.to_string()
-    }
+/// `text` with a capital first letter.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// How the making of a clone ended, as its line says it to `reader`: `logs`
@@ -329,6 +337,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::phrase::Segment;
     use crate::runs::Layers;
     use crate::transcript::{MaintenanceStatus, SessionLasted};
     use crate::work_settings::Effort;
@@ -381,18 +390,18 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_thought_says_how_long_it_went_on_to_logs_alone() {
+    fn a_thought_says_how_long_it_went_on() {
         let cases = [
-            (span(Some(4.7), false), ["thought, 4s", "thought"]),
+            (span(Some(4.7), false), ["Thought for 4s", "Thought for 4s"]),
             (
                 span(Some(4.0), true),
-                ["thought, interrupted, 4s", "thought, interrupted"],
+                ["Thought for 4s, interrupted", "Thought for 4s, interrupted"],
             ),
             (
                 span(None, true),
-                ["thought, interrupted", "thought, interrupted"],
+                ["Thought, interrupted", "Thought, interrupted"],
             ),
-            (span(None, false), ["thought", "thought"]),
+            (span(None, false), ["Thought", "Thought"]),
         ];
 
         for (span, expected) in cases {
@@ -401,18 +410,21 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_turn_says_it_worked_and_for_how_long_to_logs_alone() {
+    fn a_turn_says_it_worked_and_for_how_long() {
         let cases = [
-            (span(Some(125.0), false), ["worked for 2m 5s", "worked for"]),
+            (
+                span(Some(125.0), false),
+                ["Worked for 2m 5s", "Worked for 2m 5s"],
+            ),
             (
                 span(Some(3.0), true),
-                ["worked for 3s, interrupted", "worked for, interrupted"],
+                ["Worked for 3s, interrupted", "Worked for 3s, interrupted"],
             ),
             (
                 span(None, true),
-                ["worked for, interrupted", "worked for, interrupted"],
+                ["Worked, interrupted", "Worked, interrupted"],
             ),
-            (span(None, false), ["worked for", "worked for"]),
+            (span(None, false), ["Worked", "Worked"]),
         ];
 
         for (span, expected) in cases {
@@ -421,17 +433,17 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_wait_says_how_long_it_lasted_to_logs_alone() {
+    fn a_wait_says_how_long_it_lasted() {
         assert_eq!(
             texts(&Written::Waited { seconds: Some(90) }),
             [
-                "waited for the usage limit, 1m 30s",
-                "waited for the usage limit"
+                "Waited 1m 30s for the usage limit",
+                "Waited 1m 30s for the usage limit"
             ]
         );
         assert_eq!(
             texts(&Written::Waited { seconds: None }),
-            ["waited for the usage limit", "waited for the usage limit"]
+            ["Waited for the usage limit", "Waited for the usage limit"]
         );
     }
 
@@ -448,7 +460,7 @@ mod tests {
 
         let clone = Written::Clone;
 
-        assert_eq!(texts(&clone(Course::Running)), ["clone", "clone"]);
+        assert_eq!(texts(&clone(Course::Running)), ["Clone", "Clone"]);
         assert_eq!(
             accounts(&clone(Course::Ended(&made))),
             [Some("6s".into()), Some("done".into())]
@@ -490,7 +502,7 @@ mod tests {
 
         assert_eq!(
             texts(&maintenance(Course::Running)),
-            ["maintenance: npm ci…", "maintenance: npm ci…"]
+            ["Maintenance: npm ci…", "Maintenance: npm ci…"]
         );
         assert_eq!(
             accounts(&maintenance(Course::Ended(&ended))),
@@ -520,15 +532,15 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_prompt_is_named_by_its_stage_or_else_as_a_prompt() {
+    fn a_prompt_is_named_by_its_stage_with_a_capital_or_else_as_a_prompt() {
         assert_eq!(
             texts(&Written::Prompt {
                 stage: Some("implement"),
                 text: "Implement the ticket",
             }),
             [
-                "implement: Implement the ticket",
-                "implement: Implement the ticket"
+                "Implement: Implement the ticket",
+                "Implement: Implement the ticket"
             ]
         );
         assert_eq!(
@@ -536,7 +548,7 @@ mod tests {
                 stage: None,
                 text: "Score the run",
             }),
-            ["prompt: Score the run", "prompt: Score the run"]
+            ["Prompt: Score the run", "Prompt: Score the run"]
         );
     }
 
@@ -546,7 +558,7 @@ mod tests {
             texts(&Written::FollowUp {
                 text: "Fix the build",
             }),
-            ["follow-up: Fix the build", "Fix the build"]
+            ["Follow-up: Fix the build", "Fix the build"]
         );
     }
 
@@ -615,10 +627,10 @@ mod tests {
     fn the_run_heading_says_when_the_run_started_no_session() {
         let run = RunId::new(105).unwrap();
 
-        assert_eq!(run_heading(run, false).to_string(), "run: 105");
+        assert_eq!(run_heading(run, false).to_string(), "Run 105");
         assert_eq!(
             run_heading(run, true).to_string(),
-            "run: 105 (it started no session)"
+            "Run 105 (it started no session)"
         );
     }
 
@@ -626,9 +638,9 @@ mod tests {
     fn a_session_heading_says_when_it_started_where_that_is_known() {
         assert_eq!(
             session_heading(2, Some(at("2026-10-13T10:08:50Z"))).to_string(),
-            "session 2: started 2026-10-13 10:08:50 UTC"
+            "Session 2, started 2026-10-13 10:08:50 UTC"
         );
-        assert_eq!(session_heading(2, None).to_string(), "session 2");
+        assert_eq!(session_heading(2, None).to_string(), "Session 2");
     }
 
     #[test_log::test]
@@ -645,11 +657,11 @@ mod tests {
 
         assert_eq!(
             settings(Some("w1"), &ran).to_string(),
-            "worker w1, model claude-opus-4-1, effort high"
+            "Worker w1, model claude-opus-4-1, effort high"
         );
         assert_eq!(
             settings(None, &ran).to_string(),
-            "model claude-opus-4-1, effort high"
+            "Model claude-opus-4-1, effort high"
         );
     }
 
@@ -657,18 +669,30 @@ mod tests {
     fn the_working_step_says_whether_the_session_works_or_waits() {
         assert_eq!(
             working(Working::Working(SessionLasted::Held { seconds: 5.0 })).to_string(),
-            "working"
+            "Working for 5s"
+        );
+        let since = at("2026-10-13T14:00:00Z");
+        assert_eq!(
+            working(Working::Working(SessionLasted::Going { since })).segments(),
+            [
+                Segment::Text("Working for ".into()),
+                Segment::Duration {
+                    seconds: 0,
+                    since: Some(since)
+                },
+            ],
+            "the duration runs from the turn's start"
         );
         assert_eq!(
             working(Working::Waiting {
                 until: Some(at("2026-10-13T15:00:00Z"))
             })
             .to_string(),
-            "waiting for the usage limit, until 2026-10-13 15:00:00 UTC"
+            "Waiting for the usage limit until 2026-10-13 15:00:00 UTC"
         );
         assert_eq!(
             working(Working::Waiting { until: None }).to_string(),
-            "waiting for the usage limit"
+            "Waiting for the usage limit"
         );
     }
 
@@ -682,7 +706,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn each_label_ends_in_a_colon_and_a_space() {
+    fn each_label_starts_with_a_capital_and_ends_in_a_colon_and_a_space() {
         let labels = [
             Label::Input,
             Label::Result,
@@ -696,13 +720,13 @@ mod tests {
         assert_eq!(
             labels.map(Label::text),
             [
-                "input: ",
-                "result: ",
-                "content: ",
-                "details: ",
-                "context: ",
-                "event: ",
-                "other: ",
+                "Input: ",
+                "Result: ",
+                "Content: ",
+                "Details: ",
+                "Context: ",
+                "Event: ",
+                "Other: ",
             ]
         );
     }

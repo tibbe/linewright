@@ -12,7 +12,7 @@ use super::{
     CallResult, Change, Changed, Clock, CloneEnded, Course, End, Entry, EntryAt, Feed, Held,
     INTERRUPTED, Layout, Live, Maintenance, MaintenanceEnded, MaintenanceStatus, Numbering, Place,
     Prompt, RUNNING, ReadTo, START, Session, SessionClone, SessionRecord, Transcript, Turn, Upto,
-    Wait, WaitPlace, WaitsShown, What, summary, whole_seconds,
+    Wait, WaitPlace, WaitsShown, What, whole_seconds,
 };
 use crate::domain::Timestamp;
 use crate::runs::RunId;
@@ -846,11 +846,14 @@ fn prompt_line(
             text: Some(text),
         } => Some(EntryLine::Prompt {
             stage: stage.clone(),
-            summary: (!(first && reader == Reader::Logs)).then(|| summary(text)),
+            summary: (!(first && reader == Reader::Logs))
+                .then(|| said::first_line(text).to_string()),
             text: full.then(|| text.clone()),
         }),
         Prompt::FollowUp(prompt) => Some(EntryLine::FollowUp {
-            summary: prompt.as_deref().map_or(String::new(), summary),
+            summary: prompt
+                .as_deref()
+                .map_or(String::new(), |text| said::first_line(text).to_string()),
             text: prompt.clone().filter(|_| full),
         }),
     }
@@ -1127,14 +1130,13 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
             text: Some(text),
             ..
         } => {
-            let (first, rest) = block("", text);
             let stage = stage.as_deref();
             (
                 says(Written::Prompt {
                     stage,
-                    text: &first,
+                    text: said::first_line(text),
                 }),
-                rest,
+                after_first_line(text),
             )
         }
         EntryLine::Prompt { stage, summary, .. } => (
@@ -1146,10 +1148,12 @@ pub fn render_line(line: &Line, verbosity: Verbosity, colour: bool) -> String {
         ),
         EntryLine::FollowUp {
             text: Some(text), ..
-        } => {
-            let (first, rest) = block("", text);
-            (says(Written::FollowUp { text: &first }), rest)
-        }
+        } => (
+            says(Written::FollowUp {
+                text: said::first_line(text),
+            }),
+            after_first_line(text),
+        ),
         EntryLine::FollowUp { summary, .. } => (says(Written::FollowUp { text: summary }), vec![]),
         EntryLine::Tool(call) => (
             says(Written::Call {
@@ -1226,6 +1230,11 @@ fn indented(label: &str, text: &str) -> Vec<String> {
         .chain(rest)
         .map(|line| format!("  {line}"))
         .collect()
+}
+
+/// The lines of a prompt after its first line, which its line shows.
+fn after_first_line(text: &str) -> Vec<String> {
+    block("", text.trim_start()).1
 }
 
 fn block(label: &str, text: &str) -> (String, Vec<String>) {

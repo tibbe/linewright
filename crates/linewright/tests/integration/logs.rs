@@ -47,9 +47,9 @@ async fn logs_shows_the_items_latest_run_compact() {
 
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     let lines: Vec<&str> = output.stdout.lines().collect();
-    assert_eq!(lines[0], "run: 1", "{}", output.stdout);
-    assert_eq!(lines[1], "session 1: started 2026-10-13 10:09:06 UTC");
-    assert_eq!(lines[2], " 0:00  clone → 0s");
+    assert_eq!(lines[0], "Run 1", "{}", output.stdout);
+    assert_eq!(lines[1], "Session 1, started 2026-10-13 10:09:06 UTC");
+    assert_eq!(lines[2], " 0:00  Clone → 0s");
 }
 
 #[test_log::test(tokio::test)]

@@ -82,10 +82,10 @@ fn compact_shows_messages_in_full_and_each_tool_call_on_one_line() {
 
     assert_eq!(
         shown,
-        r###"run: 105
-session 1: started 2026-10-13 10:09:08 UTC
+        r###"Run 105
+Session 1, started 2026-10-13 10:09:08 UTC
  0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i "im…) → exit 0, 19 lines
- 0:04  thought, 1s
+ 0:04  Thought for 1s
  0:14  Bash(which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1) → exit 2
  0:15  Skill(linewright:tdd) → loaded
  0:18  Can't build images here (no Docker), and the repo has no test seam for the Dockerfile, so I'll make the Dockerfile and README changes and check them by hand.
@@ -95,11 +95,11 @@ session 1: started 2026-10-13 10:09:08 UTC
  2:02    Bash(git diff origin/main...HEAD --stat && git diff origin/main...HEAD && git log -1…) → exit 0, 7 lines
  2:45  Both reviews came back clean. One optional fix: the README and the image label use the serial comma differently. Making them match.
  2:59  {"outcome":"done","pr_title":"Ship gh and python3 in the base image","pr_body":"## Summary\n\nThe base image's `runtime` stage now installs `gh` from GitHub's apt repository and `python3` from Debian. `gh`'s keyring is checked against a pin
- 2:59  worked for 2m 59s
- 3:22  follow-up: Your answer did not parse as the result. …
+ 2:59  Worked for 2m 59s
+ 3:22  Follow-up: Your answer did not parse as the result.
  3:25  Bash(git commit -qam "Ship gh and python3 in the base image…) → exit 0, 1 line
  3:28  {"outcome":"done","pr_title":"Ship gh and python3 in the base image","pr_body":"## Summary\n\nThe base image's `runtime` stage now installs `gh` from GitHub's apt repository and `python3` from Debian. `gh`'s keyring is checked against a pin
- 3:28  worked for 6s
+ 3:28  Worked for 6s
 "###
     );
 }
@@ -109,47 +109,47 @@ fn verbose_adds_the_first_prompt_the_thinking_each_tools_input_and_result_and_th
     let shown = transcript::render(&of(&[recorded()]), Verbosity::Full, false);
 
     for part in [
-        "session 1: started 2026-10-13 10:09:08 UTC\n \
-         0:00  implement: /linewright:implement\n\
+        "Session 1, started 2026-10-13 10:09:08 UTC\n \
+         0:00  Implement: /linewright:implement\n\
          \n       \
          # Your task\n\
          \n       \
          Ship gh.\n \
-         0:00  event: {",
-        " 0:04  thought, 1s\n         \
+         0:00  Event: {",
+        " 0:04  Thought for 1s\n         \
          The listing has a Dockerfile.\n         \
          I'll check what the image ships.\n",
         " 0:14  Bash(which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1) → exit 2\n         \
-         input: {\n           \
+         Input: {\n           \
          \"command\": \"which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1\"\n         \
          }\n         \
-         result: Exit code 2\n         \
+         Result: Exit code 2\n         \
          ls: cannot access '/var/run/docker.sock': No such file or directory\n         \
-         details: \"Error: Exit code 2\\nls: cannot access '/var/run/docker.sock': No such file or directory\"\n \
+         Details: \"Error: Exit code 2\\nls: cannot access '/var/run/docker.sock': No such file or directory\"\n \
          0:15  Skill(",
-        " 0:15  context: Base directory for this skill: /srv/linewright/clones/issue-105-WTrFF0/plugin/skills/tdd\n",
-        " 2:00    context: Review a diff in /srv/linewright/clones/issue-105-WTrFF0/repo against its coding standards.",
-        " 3:22  follow-up: Your answer did not parse as the result.\n\
+        " 0:15  Context: Base directory for this skill: /srv/linewright/clones/issue-105-WTrFF0/plugin/skills/tdd\n",
+        " 2:00    Context: Review a diff in /srv/linewright/clones/issue-105-WTrFF0/repo against its coding standards.",
+        " 3:22  Follow-up: Your answer did not parse as the result.\n\
          \n       \
          Send it again.\n \
-         3:22  event: {",
+         3:22  Event: {",
     ] {
         assert!(shown.contains(part), "{part}\nnot in\n{shown}");
     }
     let events = |kind: &str| {
         shown
             .lines()
-            .filter(|line| line.contains("  event: {") && line.contains(kind))
+            .filter(|line| line.contains("  Event: {") && line.contains(kind))
             .count()
     };
     assert_eq!(events(r#""subtype":"init""#), 2);
     assert_eq!(events(r#""type":"result""#), 2);
     assert_eq!(events(r#""subtype":"task_notification""#), 1);
     assert!(
-        shown.contains(" 0:27  Read(Dockerfile) → 16 lines\n         input: {\n"),
+        shown.contains(" 0:27  Read(Dockerfile) → 16 lines\n         Input: {\n"),
         "{shown}"
     );
-    assert!(shown.contains("         details: {\n"), "{shown}");
+    assert!(shown.contains("         Details: {\n"), "{shown}");
 }
 
 #[test_log::test]
@@ -205,7 +205,7 @@ fn json_prints_one_object_per_entry_and_line() {
     );
     assert_eq!(
         compact[12]["summary"],
-        "Your answer did not parse as the result. …"
+        "Your answer did not parse as the result."
     );
     assert_eq!(compact[12].get("text"), None);
     let follow_up = full
@@ -272,32 +272,32 @@ fn verbose_shows_content_of_kinds_it_has_no_line_of_its_own_for() {
 
     assert_eq!(
         full,
-        r#"run: 105
-session 1: started 2026-10-13 10:00:00 UTC
- 0:01  other: {"data":"x","type":"mystery"}
+        r#"Run 105
+Session 1, started 2026-10-13 10:00:00 UTC
+ 0:01  Other: {"data":"x","type":"mystery"}
  0:02  Read(a.png) → 0 lines
-         input: {
+         Input: {
            "file_path": "a.png"
          }
-         result: 
-         content: {"source":"png","type":"image"}
+         Result: 
+         Content: {"source":"png","type":"image"}
  0:02  Read(b.txt) → 2 lines
-         input: {
+         Input: {
            "file_path": "b.txt"
          }
-         result: one
+         Result: one
          two
- 0:03  other: {"tool_use_result":{"note":"shared"}}
- 0:03  worked for, interrupted
+ 0:03  Other: {"tool_use_result":{"note":"shared"}}
+ 0:03  Worked, interrupted
 "#
     );
     assert_eq!(
         compact,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Read(a.png) → 0 lines\n \
          0:02  Read(b.txt) → 2 lines\n \
-         0:02  worked for, interrupted\n"
+         0:02  Worked, interrupted\n"
     );
 }
 
@@ -351,20 +351,20 @@ fn a_relayed_user_message_marked_synthetic_reads_as_any_other() {
                 Verbosity::Compact,
                 false
             ),
-            "run: 105\n\
-             session 1: started 2026-10-13 10:00:00 UTC\n \
+            "Run 105\n\
+             Session 1, started 2026-10-13 10:00:00 UTC\n \
              0:01  Reading the issue.\n \
              0:03  Done.\n \
-             0:03  worked for, interrupted\n"
+             0:03  Worked, interrupted\n"
         );
         assert_eq!(
             transcript::render(&of(&[record]), Verbosity::Full, false),
-            "run: 105\n\
-             session 1: started 2026-10-13 10:00:00 UTC\n \
+            "Run 105\n\
+             Session 1, started 2026-10-13 10:00:00 UTC\n \
              0:01  Reading the issue.\n \
-             0:02  context: Also check the README.\n \
+             0:02  Context: Also check the README.\n \
              0:03  Done.\n \
-             0:03  worked for, interrupted\n"
+             0:03  Worked, interrupted\n"
         );
     }
 }
@@ -515,7 +515,7 @@ fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_an
     assert_eq!(
         at_each_line[..4],
         [
-            "run: 105\nsession 1: started 2026-10-13 10:09:08 UTC\n",
+            "Run 105\nSession 1, started 2026-10-13 10:09:08 UTC\n",
             "",
             " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → running\n",
             " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit 0, 19 lines\n",
@@ -523,11 +523,11 @@ fn following_shows_each_entry_once_it_is_written_and_each_tool_call_when_made_an
     );
     assert_eq!(
         text(&shown),
-        r###"run: 105
-session 1: started 2026-10-13 10:09:08 UTC
+        r###"Run 105
+Session 1, started 2026-10-13 10:09:08 UTC
  0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i "im…) → running
  0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i "im…) → exit 0, 19 lines
- 0:04  thought, 1s
+ 0:04  Thought for 1s
  0:14  Bash(which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1) → running
  0:14  Bash(which podman buildah nerdctl hadolint; ls /var/run/docker.sock 2>&1) → exit 2
  0:15  Skill(linewright:tdd) → running
@@ -543,12 +543,12 @@ session 1: started 2026-10-13 10:09:08 UTC
  2:16  Agent(Standards review) → done, 2 tool uses, 16s
  2:45  Both reviews came back clean. One optional fix: the README and the image label use the serial comma differently. Making them match.
  2:59  {"outcome":"done","pr_title":"Ship gh and python3 in the base image","pr_body":"## Summary\n\nThe base image's `runtime` stage now installs `gh` from GitHub's apt repository and `python3` from Debian. `gh`'s keyring is checked against a pin
- 2:59  worked for 2m 59s
- 3:22  follow-up: Your answer did not parse as the result. …
+ 2:59  Worked for 2m 59s
+ 3:22  Follow-up: Your answer did not parse as the result.
  3:25  Bash(git commit -qam "Ship gh and python3 in the base image…) → running
  3:25  Bash(git commit -qam "Ship gh and python3 in the base image…) → exit 0, 1 line
  3:28  {"outcome":"done","pr_title":"Ship gh and python3 in the base image","pr_body":"## Summary\n\nThe base image's `runtime` stage now installs `gh` from GitHub's apt repository and `python3` from Debian. `gh`'s keyring is checked against a pin
- 3:28  worked for 6s
+ 3:28  Worked for 6s
 "###
     );
 }
@@ -575,7 +575,7 @@ fn following_shows_the_same_lines_whatever_pieces_the_output_is_written_in() {
     assert_eq!(read_by_line, at_once);
     assert_eq!(read_by_chars, at_once);
     assert!(
-        text(&at_once).contains(" 0:04  thought, 1s\n         The listing has a Dockerfile.\n")
+        text(&at_once).contains(" 0:04  Thought for 1s\n         The listing has a Dockerfile.\n")
     );
     for transcript::FollowedLine { line, .. } in &at_once {
         let json = transcript::wire_line(line);
@@ -620,7 +620,7 @@ fn following_a_run_that_ends_shows_each_of_its_sessions_as_logs_does() {
 
     let headers = |text: &str| -> Vec<String> {
         text.lines()
-            .filter(|line| line.starts_with("run:") || line.starts_with("session "))
+            .filter(|line| line.starts_with("Run ") || line.starts_with("Session "))
             .map(str::to_string)
             .collect()
     };
@@ -629,10 +629,10 @@ fn following_a_run_that_ends_shows_each_of_its_sessions_as_logs_does() {
     assert_eq!(
         headers(&text(&shown)),
         [
-            "run: 105",
-            "session 1",
-            "session 2: started 2026-10-13 10:09:08 UTC",
-            "session 3",
+            "Run 105",
+            "Session 1",
+            "Session 2, started 2026-10-13 10:09:08 UTC",
+            "Session 3",
         ]
     );
     assert_eq!(headers(&text(&shown)), headers(&logs));
@@ -670,22 +670,19 @@ fn following_shows_a_tool_call_as_running_as_soon_as_it_is_made() {
 
     assert_eq!(
         one,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → running\n"
     );
     assert_eq!(
         two,
         " 0:02  Bash(cargo test) → interrupted\n \
-         0:02  worked for, interrupted\n\
-         session 2: started 2026-10-13 11:00:00 UTC\n \
+         0:02  Worked, interrupted\n\
+         Session 2, started 2026-10-13 11:00:00 UTC\n \
          0:05  Starting over.\n"
     );
     assert_eq!(text(&nothing.update(&[])), "");
-    assert_eq!(
-        text(&nothing.end(&[])),
-        "run: 106 (it started no session)\n"
-    );
+    assert_eq!(text(&nothing.end(&[])), "Run 106 (it started no session)\n");
 }
 
 #[test_log::test]
@@ -726,12 +723,12 @@ fn following_shows_a_tool_call_again_once_it_ends_in_the_background() {
 
     assert_eq!(
         shown,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → running\n \
          0:04  Bash(cargo test) → moved to the background\n \
          0:04  Bash(cargo test) → completed in the background\n \
-         0:04  worked for, interrupted\n"
+         0:04  Worked, interrupted\n"
     );
     assert_eq!(ids, [json!("t1"), json!("t1"), json!("t1")]);
 }
@@ -885,7 +882,7 @@ fn an_entry_that_says_no_time_shows_the_time_of_the_one_the_agent_wrote_before_i
 
     let started = |text: &str| {
         text.lines()
-            .find(|line| line.contains("event: {\"description\":\"Standards review\""))
+            .find(|line| line.contains("Event: {\"description\":\"Standards review\""))
             .map(|line| line[..5].to_string())
     };
     assert_eq!(started(&shown).as_deref(), Some(" 2:00"));
@@ -959,17 +956,17 @@ fn a_maintenance_command_is_its_sessions_first_entry_at_its_start_with_its_outpu
     assert_eq!(
         compact[..3],
         [
-            "run: 105",
-            "session 1: started 2026-10-13 10:08:56 UTC",
-            " 0:00  maintenance: npm ci → exit 0, 12s",
+            "Run 105",
+            "Session 1, started 2026-10-13 10:08:56 UTC",
+            " 0:00  Maintenance: npm ci → exit 0, 12s",
         ]
     );
     assert!(compact[3].starts_with(" 0:15  Bash(ls;"), "{compact:#?}");
     assert_eq!(
         compact[compact.len() - 3..],
         [
-            "session 2: started 2026-10-13 10:20:00 UTC",
-            " 0:00  maintenance: npm ci → exit 1, 3s",
+            "Session 2, started 2026-10-13 10:20:00 UTC",
+            " 0:00  Maintenance: npm ci → exit 1, 3s",
             "         npm ERR! missing lockfile",
         ]
     );
@@ -977,12 +974,12 @@ fn a_maintenance_command_is_its_sessions_first_entry_at_its_start_with_its_outpu
     assert_eq!(
         full[2..5],
         [
-            " 0:00  maintenance: npm ci → exit 0, 12s",
+            " 0:00  Maintenance: npm ci → exit 0, 12s",
             "         added 3 packages",
             "         in 12s",
         ]
     );
-    assert!(full[5].starts_with(" 0:12  implement: "), "{full:#?}");
+    assert!(full[5].starts_with(" 0:12  Implement: "), "{full:#?}");
 }
 
 #[test_log::test]
@@ -1000,15 +997,15 @@ fn a_maintenance_command_shows_how_it_ended_and_its_output_unless_it_succeeded_o
 
     assert_eq!(
         shown(MaintenanceStatus::Signalled(9)),
-        " 0:00  maintenance: make deps → signal 9, 1m 1s\n         fetching"
+        " 0:00  Maintenance: make deps → signal 9, 1m 1s\n         fetching"
     );
     assert_eq!(
         shown(MaintenanceStatus::TimedOut),
-        " 0:00  maintenance: make deps → timed out, 1m 1s\n         fetching"
+        " 0:00  Maintenance: make deps → timed out, 1m 1s\n         fetching"
     );
     assert_eq!(
         shown(MaintenanceStatus::Cancelled),
-        " 0:00  maintenance: make deps → cancelled, 1m 1s"
+        " 0:00  Maintenance: make deps → cancelled, 1m 1s"
     );
 }
 
@@ -1021,9 +1018,9 @@ fn a_maintenance_command_shows_running_until_it_ends() {
 
     assert_eq!(
         shown,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
-         0:00  maintenance: npm ci → running\n"
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:00  Maintenance: npm ci → running\n"
     );
 }
 
@@ -1109,7 +1106,7 @@ fn json_gives_a_maintenance_command_with_its_account_and_output_null_until_it_ha
             Verbosity::Compact,
             false
         ),
-        " 0:00  maintenance: sleep 9 → timed out, 1s\n"
+        " 0:00  Maintenance: sleep 9 → timed out, 1s\n"
     );
 }
 
@@ -1200,14 +1197,14 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
     ]
     .concat();
 
-    assert_eq!(text(&before), "run: 105\n");
+    assert_eq!(text(&before), "Run 105\n");
     assert_eq!(
         text(&once_started),
-        "session 1: started 2026-10-13 10:08:56 UTC\n 0:00  maintenance: npm ci → running\n"
+        "Session 1, started 2026-10-13 10:08:56 UTC\n 0:00  Maintenance: npm ci → running\n"
     );
     assert_eq!(
         text(&all[3..4]),
-        " 0:12  maintenance: npm ci → exit 0, 12s\n"
+        " 0:12  Maintenance: npm ci → exit 0, 12s\n"
     );
     assert!(
         text(&all[4..5]).starts_with(" 0:15  Bash(ls;"),
@@ -1216,9 +1213,9 @@ fn following_shows_a_maintenance_command_as_it_starts_and_again_at_its_end_with_
     );
     assert_eq!(
         text(&rest[rest.len() - 3..]),
-        "session 2: started 2026-10-13 10:20:00 UTC\n \
-         0:00  maintenance: npm ci → running\n \
-         0:03  maintenance: npm ci → exit 1, 3s\n         \
+        "Session 2, started 2026-10-13 10:20:00 UTC\n \
+         0:00  Maintenance: npm ci → running\n \
+         0:03  Maintenance: npm ci → exit 1, 3s\n         \
          npm ERR! missing lockfile\n"
     );
     let at_once = follow(Upto::default()).end(&[succeeded.clone(), failed.clone()]);
@@ -1268,7 +1265,7 @@ fn a_maintenance_commands_output_is_read_once_its_end_is_even_when_a_read_stops_
     assert_eq!(record.maintenance_output.as_deref(), Some("npm ERR!\n"));
     assert!(
         transcript::render(&of(&[record]), Verbosity::Compact, false)
-            .ends_with(" 0:00  maintenance: npm ci → exit 1, 3s\n         npm ERR!\n")
+            .ends_with(" 0:00  Maintenance: npm ci → exit 1, 3s\n         npm ERR!\n")
     );
 }
 
@@ -1314,11 +1311,11 @@ fn a_sub_agent_that_ran_for_hours_shows_how_long_as_a_duration_and_each_line_its
 
     assert_eq!(
         shown,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Agent(Review) → done, 3 tool uses, 3h 2m\n\
          3:02:15  The review came back clean.\n\
-         3:02:15  worked for, interrupted\n"
+         3:02:15  Worked, interrupted\n"
     );
 }
 
@@ -1363,7 +1360,7 @@ fn a_run_that_started_no_session_says_so() {
 
     assert_eq!(
         transcript::render(&transcript, Verbosity::Compact, false),
-        "run: 2 (it started no session)\n"
+        "Run 2 (it started no session)\n"
     );
     assert_eq!(
         transcript::json_lines(&transcript, Verbosity::Compact),
@@ -1384,9 +1381,9 @@ fn following_a_session_yet_to_write_anything_shows_the_runs_header_once() {
     assert_eq!(
         [before, still, written],
         [
-            "run: 105\n".to_string(),
+            "Run 105\n".to_string(),
             String::new(),
-            "session 1: started 2026-10-13 10:09:08 UTC\n \
+            "Session 1, started 2026-10-13 10:09:08 UTC\n \
              0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → running\n"
                 .to_string(),
         ]
@@ -1440,17 +1437,17 @@ fn the_clone_is_its_sessions_first_entry_at_its_start_with_how_long_it_took_and_
     assert_eq!(
         shown[..4],
         [
-            "run: 105",
-            "session 1: started 2026-10-13 10:08:50 UTC",
-            " 0:00  clone → 6s",
-            " 0:06  maintenance: npm ci → exit 0, 12s",
+            "Run 105",
+            "Session 1, started 2026-10-13 10:08:50 UTC",
+            " 0:00  Clone → 6s",
+            " 0:06  Maintenance: npm ci → exit 0, 12s",
         ]
     );
     assert_eq!(
         shown[shown.len() - 3..],
         [
-            "session 2: started 2026-10-13 10:20:00 UTC",
-            " 0:00  clone → 3s",
+            "Session 2, started 2026-10-13 10:20:00 UTC",
+            " 0:00  Clone → 3s",
             "         fetching origin: fatal: could not read from remote",
         ]
     );
@@ -1473,9 +1470,9 @@ fn the_clone_shows_running_until_it_is_made() {
 
     assert_eq!(
         shown,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
-         0:00  clone → running\n"
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:00  Clone → running\n"
     );
 }
 
@@ -1527,7 +1524,7 @@ fn json_gives_the_clone_with_how_long_it_took_and_its_error_null_until_it_is_mad
     let line = serde_json::from_value::<transcript::Line>(made[made.len() - 1].clone()).unwrap();
     assert_eq!(
         transcript::render_line(&line, Verbosity::Compact, false),
-        " 0:00  clone → 3s\n         fetching origin: fatal: could not read from remote\n"
+        " 0:00  Clone → 3s\n         fetching origin: fatal: could not read from remote\n"
     );
     let error_alone = with_keys(
         clone(json!(null), json!("cancelled"), 1, "2026-10-13T10:00:00Z"),
@@ -1548,9 +1545,9 @@ fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
 
     assert_eq!(
         text(&once_started),
-        "run: 105\n\
-         session 1: started 2026-10-13 10:08:50 UTC\n \
-         0:00  clone → running\n"
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:08:50 UTC\n \
+         0:00  Clone → running\n"
     );
     let objects = json(&[once_started, rest.clone()].concat());
     let clones: Vec<&serde_json::Value> = objects
@@ -1563,13 +1560,13 @@ fn following_gives_the_clone_as_it_starts_and_again_once_it_ends() {
     assert_eq!(clones[1]["elapsed_seconds"], json!(6));
     assert_eq!(
         text(&rest[..2]),
-        " 0:06  clone → 6s\n 0:06  maintenance: npm ci → running\n"
+        " 0:06  Clone → 6s\n 0:06  Maintenance: npm ci → running\n"
     );
     assert_eq!(
         text(&rest[rest.len() - 3..]),
-        "session 2: started 2026-10-13 10:20:00 UTC\n \
-         0:00  clone → running\n \
-         0:03  clone → 3s\n         \
+        "Session 2, started 2026-10-13 10:20:00 UTC\n \
+         0:00  Clone → running\n \
+         0:03  Clone → 3s\n         \
          fetching origin: fatal: could not read from remote\n"
     );
 }
@@ -1604,15 +1601,15 @@ fn a_tool_call_its_session_ends_first_shows_interrupted_where_it_showed_running(
     let unknown = calling(&[]);
 
     for (record, turns_end) in [
-        (known, " 0:09  worked for 9s, interrupted\n"),
-        (unknown, " 0:02  worked for, interrupted\n"),
+        (known, " 0:09  Worked for 9s, interrupted\n"),
+        (unknown, " 0:02  Worked, interrupted\n"),
     ] {
         let shown = transcript::render(&of(&[record]), Verbosity::Compact, false);
 
         assert_eq!(
             shown,
-            "run: 105\n\
-             session 1: started 2026-10-13 10:00:00 UTC\n \
+            "Run 105\n\
+             Session 1, started 2026-10-13 10:00:00 UTC\n \
              0:02  Bash(cargo test) → interrupted\n"
                 .to_string()
                 + turns_end
@@ -1802,15 +1799,15 @@ fn a_wait_after_a_turn_the_harness_ended_comes_before_its_follow_up() {
             Verbosity::Compact,
             false
         ),
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
-         0:04  worked for 3s\n \
-         0:05  waited for the usage limit, 1h 59m\n\
-         2:00:01  follow-up: The usage limit has reset.\n\
+         0:04  Worked for 3s\n \
+         0:05  Waited 1h 59m for the usage limit\n\
+         2:00:01  Follow-up: The usage limit has reset.\n\
          2:00:06  Done.\n\
-         2:00:07  worked for 5s\n\
-         2:00:30  waited for the usage limit, 30s\n"
+         2:00:07  Worked for 5s\n\
+         2:00:30  Waited 30s for the usage limit\n"
     );
     assert!(
         json_objects(&transcript::json_lines(&of(&[waited]), Verbosity::Full))
@@ -2023,19 +2020,19 @@ fn following_shows_each_entry_still_running_again_as_interrupted_once_its_sessio
 
     assert_eq!(
         ended_itself,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
-         0:00  clone → running\n \
-         0:02  clone → 2s\n \
-         0:02  maintenance: npm ci → running\n \
-         0:30  maintenance: npm ci → interrupted\n"
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:00  Clone → running\n \
+         0:02  Clone → 2s\n \
+         0:02  Maintenance: npm ci → running\n \
+         0:30  Maintenance: npm ci → interrupted\n"
     );
     assert_eq!(
         so_far,
-        "session 2: started 2026-10-13 11:00:00 UTC\n \
-         0:00  clone → running\n"
+        "Session 2, started 2026-10-13 11:00:00 UTC\n \
+         0:00  Clone → running\n"
     );
-    assert_eq!(run_ended, " 0:00  clone → interrupted\n");
+    assert_eq!(run_ended, " 0:00  Clone → interrupted\n");
 }
 
 fn turn_ended(at: &str) -> serde_json::Value {
@@ -2109,15 +2106,15 @@ fn a_thought_lasts_from_the_last_thing_before_it_in_its_agents_work_and_a_turn_e
 
     assert_eq!(
         shown,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
-         0:04  thought, 4s\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         0:04  Thought for 4s\n \
          0:05  Agent(Review) → Clean.\n \
-         0:25    thought, 20s\n \
+         0:25    Thought for 20s\n \
          0:07  Bash(cargo test) → exit 0, 1 line\n \
-         0:33  thought, 3s\n \
+         0:33  Thought for 3s\n \
          0:34  Done.\n \
-         0:35  worked for 34s\n"
+         0:35  Worked for 34s\n"
     );
 }
 
@@ -2141,11 +2138,11 @@ fn in_full_a_thought_shows_its_text_and_json_gives_only_the_thinking_the_agent_g
     };
 
     assert!(
-        full.contains(" 0:04  thought, 4s\n 0:05  Agent(Review)"),
+        full.contains(" 0:04  Thought for 4s\n 0:05  Agent(Review)"),
         "{full}"
     );
     assert!(
-        full.contains(" 0:33  thought, 3s\n         Both are done.\n"),
+        full.contains(" 0:33  Thought for 3s\n         Both are done.\n"),
         "{full}"
     );
     let tool = |at: &str| (json!("tool"), json!(at), json!(null));
@@ -2231,15 +2228,15 @@ fn a_thought_its_turn_ends_first_is_interrupted_up_to_that_end_where_it_is_known
     );
     assert_eq!(
         shown(&refused),
-        " 0:10  thought, interrupted, 7s\n 0:10  worked for 10s"
+        " 0:10  Thought for 7s, interrupted\n 0:10  Worked for 10s"
     );
     assert_eq!(
         shown(&session_ended_first),
-        " 0:20  thought, interrupted, 17s\n 0:20  worked for 20s, interrupted"
+        " 0:20  Thought for 17s, interrupted\n 0:20  Worked for 20s, interrupted"
     );
     assert_eq!(
         shown(&end_not_known),
-        " 0:03  thought, interrupted\n 0:03  worked for, interrupted"
+        " 0:03  Thought, interrupted\n 0:03  Worked, interrupted"
     );
 }
 
@@ -2344,12 +2341,12 @@ fn following_shows_a_thought_once_it_ends_and_a_turns_length_once_it_ends() {
     assert_eq!(
         at_each_line[..3],
         [
-            "run: 105\nsession 1: started 2026-10-13 10:00:00 UTC\n",
+            "Run 105\nSession 1, started 2026-10-13 10:00:00 UTC\n",
             "",
-            " 0:04  thought, 4s\n",
+            " 0:04  Thought for 4s\n",
         ]
     );
-    assert_eq!(at_each_line.last().unwrap(), " 0:35  worked for 34s\n");
+    assert_eq!(at_each_line.last().unwrap(), " 0:35  Worked for 34s\n");
 }
 
 #[test_log::test]
@@ -2372,13 +2369,13 @@ fn a_redacted_thought_shows_as_one_and_in_full_gives_the_agents_block() {
     let full_json = json_objects(&transcript::json_lines(&transcript, Verbosity::Full));
 
     assert!(
-        shown(Verbosity::Compact).ends_with(" 0:03  thought, 3s\n 0:04  worked for 3s\n"),
+        shown(Verbosity::Compact).ends_with(" 0:03  Thought for 3s\n 0:04  Worked for 3s\n"),
         "{}",
         shown(Verbosity::Compact)
     );
     assert!(
         shown(Verbosity::Full).contains(
-            " 0:03  thought, 3s\n         other: {\"data\":\"x\",\"type\":\"redacted_thinking\"}\n"
+            " 0:03  Thought for 3s\n         Other: {\"data\":\"x\",\"type\":\"redacted_thinking\"}\n"
         ),
         "{}",
         shown(Verbosity::Full)
@@ -2484,13 +2481,13 @@ fn a_wait_inside_a_thought_comes_before_it_with_the_reset_time_stated_last_and_i
     );
     assert_eq!(
         transcript::render(&of(&[restated]), Verbosity::Compact, false),
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
-         0:04  waited for the usage limit, 1h\n\
-         1:00:10  thought, 7s\n\
+         0:04  Waited 1h for the usage limit\n\
+         1:00:10  Thought for 7s\n\
          1:00:11  Done.\n\
-         1:00:12  worked for 11s\n"
+         1:00:12  Worked for 11s\n"
     );
 }
 
@@ -2536,12 +2533,12 @@ fn a_call_a_wait_falls_inside_runs_but_for_the_wait_and_holds_still_while_it_goe
     );
     assert_eq!(
         transcript::render(&of(&[calling(&returned_after)]), Verbosity::Compact, false),
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Bash(cargo test) → exit 0, 1 line\n \
-         0:03  waited for the usage limit, 10m\n\
-         10:08  thought, 3s\n\
-         10:09  worked for 8s\n"
+         0:03  Waited 10m for the usage limit\n\
+         10:08  Thought for 3s\n\
+         10:09  Worked for 8s\n"
     );
 }
 
@@ -2587,12 +2584,12 @@ fn a_wait_in_a_sub_agents_work_comes_before_its_step_under_the_call_that_started
     );
     assert_eq!(
         transcript::render(&of(&[record]), Verbosity::Compact, false),
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
          0:02  Agent(Review) → Clean.\n \
-         0:04    waited for the usage limit, 30m\n\
-         30:06    thought, 4s\n\
-         30:11  worked for 10s\n"
+         0:04    Waited 30m for the usage limit\n\
+         30:06    Thought for 4s\n\
+         30:11  Worked for 10s\n"
     );
 }
 
@@ -2696,6 +2693,26 @@ fn two_stages() -> tempfile::TempDir {
 }
 
 #[test_log::test]
+fn a_prompts_line_is_its_first_line_whatever_whitespace_comes_before_it_verbose_or_not() {
+    let dir = two_stages();
+    std::fs::write(
+        dir.path().join("followup-2.md"),
+        "\n  # Implement the design  \n\nIt is #12.\n",
+    )
+    .unwrap();
+    let record = SessionRecord::read(dir.path()).unwrap();
+
+    for verbosity in [Verbosity::Compact, Verbosity::Full] {
+        let shown = transcript::render(&of(std::slice::from_ref(&record)), verbosity, false);
+
+        assert!(
+            shown.contains(" 4:00  Implement: # Implement the design\n"),
+            "{verbosity:?}: {shown}"
+        );
+    }
+}
+
+#[test_log::test]
 fn logs_begins_a_stages_prompt_with_the_stage_and_a_follow_up_with_follow_up_and_shows_the_first_only_verbose()
  {
     let dir = two_stages();
@@ -2710,26 +2727,26 @@ fn logs_begins_a_stages_prompt_with_the_stage_and_a_follow_up_with_follow_up_and
 
     assert_eq!(
         compact,
-        "run: 105\n\
-         session 1: started 2026-10-13 10:00:00 UTC\n \
-         1:00  worked for\n \
-         2:00  follow-up: Your final message could not be used: no outcome …\n \
-         3:00  worked for\n \
-         4:00  implement: # Implement the design …\n \
-         5:00  worked for\n"
+        "Run 105\n\
+         Session 1, started 2026-10-13 10:00:00 UTC\n \
+         1:00  Worked\n \
+         2:00  Follow-up: Your final message could not be used: no outcome\n \
+         3:00  Worked\n \
+         4:00  Implement: # Implement the design\n \
+         5:00  Worked\n"
     );
     assert!(
         full.starts_with(
-            "run: 105\n\
-             session 1: started 2026-10-13 10:00:00 UTC\n \
-             0:00  design: # Design the issue\n\
+            "Run 105\n\
+             Session 1, started 2026-10-13 10:00:00 UTC\n \
+             0:00  Design: # Design the issue\n\
              \n       \
              It is #12.\n"
         ),
         "{full}"
     );
     assert!(
-        full.contains(" 4:00  implement: # Implement the design\n\n       It is #12.\n"),
+        full.contains(" 4:00  Implement: # Implement the design\n\n       It is #12.\n"),
         "{full}"
     );
 }
@@ -2743,7 +2760,7 @@ fn a_prompt_that_no_stage_sent_begins_with_prompt() {
     let full = transcript::render(&of(&[record]), Verbosity::Full, false);
 
     assert!(
-        full.contains(" 0:00  prompt: # Design the issue\n"),
+        full.contains(" 0:00  Prompt: # Design the issue\n"),
         "{full}"
     );
 }
@@ -2807,7 +2824,7 @@ fn following_a_session_that_goes_on_after_a_later_one_shows_its_call_running_and
 
     assert_eq!(
         text(&half),
-        " 0:55  follow-up: \n",
+        " 0:55  Follow-up: \n",
         "the call's line, being written, waits"
     );
     assert_eq!(text(&whole), " 0:55  Bash(cargo test) → running\n");
@@ -2841,7 +2858,7 @@ fn following_on_from_where_a_transcript_was_shown_gives_what_a_session_that_goes
     assert_eq!(text(&before), "");
     assert_eq!(
         text(&after),
-        " 0:55  follow-up: \n 0:55  Bash(cargo test) → running\n"
+        " 0:55  Follow-up: \n 0:55  Bash(cargo test) → running\n"
     );
     let given = after.last().unwrap().given.to_string();
     assert_eq!(given, "1.5.1,2.2");
@@ -2858,7 +2875,7 @@ fn where_an_earlier_release_followed_a_transcript_to_takes_each_session_before_i
 
     assert_eq!(
         text(&shown),
-        " 0:00  Bash(cargo test) → interrupted\n 0:00  worked for, interrupted\n",
+        " 0:00  Bash(cargo test) → interrupted\n 0:00  Worked, interrupted\n",
         "nothing of the first session, and of the second, what came after the first \
          thing made at its second line"
     );
