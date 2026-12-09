@@ -157,7 +157,6 @@ stages:
   fix-checks:
     loop: 2
     start: fix-ci
-    then: ready
     stages:
       fix-ci:
         worker: implement
@@ -184,6 +183,13 @@ stages:
             then: end
           failed:
             then: fix-ci
+    next:
+      blocked:
+        then: ready
+      gave-up:
+        then: ready
+      passed:
+        then: ready
 
   ready:
     worker: land
@@ -234,6 +240,9 @@ stages:
             then: merge-allowed
           failed:
             then: land
+    next:
+      merged: {}
+      needs-a-person: {}
 
   rework:
     worker: implement

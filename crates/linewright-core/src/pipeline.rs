@@ -64,24 +64,6 @@ pub fn check_pipeline(text: Option<&str>) -> Result<Pipeline, Vec<Problem>> {
         .expect("a draft without problems makes a pipeline"))
 }
 
-/// `text`, a pipeline file whose loops may hold loops, as its pipeline.
-///
-/// # Panics
-///
-/// Where the file has any other problem.
-#[cfg(test)]
-pub(crate) fn check_nested(text: &str) -> Pipeline {
-    let (draft, problems) = walk_file(Some(text));
-    let problems: Vec<String> = problems
-        .into_iter()
-        .filter(|problem| !problem.ends_with("a loop holds no loop"))
-        .collect();
-    assert!(problems.is_empty(), "{problems:#?}");
-    draft
-        .and_then(walk::Draft::finish)
-        .expect("a draft without problems makes a pipeline")
-}
-
 /// `text`, the pipeline file, `None` where there is none, as its draft,
 /// `None` where it does not parse, with each problem that it shows once.
 fn walk_file(text: Option<&str>) -> (Option<walk::Draft>, Vec<String>) {

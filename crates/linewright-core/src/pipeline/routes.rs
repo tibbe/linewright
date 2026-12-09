@@ -30,6 +30,9 @@ impl Resolved {
             resolved
                 .entering
                 .insert(name.clone(), routes.entering(name.as_str()).ok()?);
+            if placed.stage.kind.is_group() {
+                continue;
+            }
             for (outcome, _) in placed.stage.kind.next() {
                 let transition = routes.follow(name.as_str(), outcome)?.ok()?;
                 resolved
@@ -106,13 +109,6 @@ impl<'a> Routes<'a> {
         self.by_name.get(name).map(|placed| placed.stage)
     }
 
-    /// Whether the stage `name` is outside every group.
-    pub(super) fn at_top(&self, name: &str) -> bool {
-        self.by_name
-            .get(name)
-            .is_some_and(|placed| placed.around.is_empty())
-    }
-
     /// Where a run that comes to the stage `name` from outside every group
     /// around it arrives.
     pub(super) fn entering(&self, name: &str) -> Result<Arrival, Stuck<'a>> {
@@ -121,14 +117,18 @@ impl<'a> Routes<'a> {
         descend(placed.stage, enters, None)
     }
 
-    /// Where the outcome `outcome` of the stage `name` leads: `None` where
-    /// the stage has no such outcome, or a group that it ends has none.
+    /// Where the outcome `outcome` of the agent stage or wait `name` leads:
+    /// `None` where it is no such stage, the stage has no such outcome, or
+    /// a group that it ends has none.
     pub(super) fn follow(
         &self,
         name: &str,
         outcome: &Outcome,
     ) -> Option<Result<Transition, Stuck<'a>>> {
         let placed = self.by_name.get(name)?;
+        if placed.stage.kind.is_group() {
+            return None;
+        }
         let mut then = placed
             .stage
             .kind
@@ -151,7 +151,10 @@ impl<'a> Routes<'a> {
                             return Some(Err(Stuck::Lost));
                         };
                         ends.push(ended);
-                        then = group.kind.group_next()?;
+                        then = group
+                            .kind
+                            .next()
+                            .find_map(|(given, to)| (given == outcome).then_some(to))?;
                     }
                 },
             }
@@ -176,10 +179,12 @@ impl<'a> Routes<'a> {
             None => (self.top, None),
             Some(group) => {
                 let again = match &group.kind {
-                    KindDraft::Loop {
-                        start: Some(start), ..
+                    KindDraft::Group {
+                        rounds: Some(_),
+                        start: Some(start),
+                        ..
                     } if start == to.as_str() => group.name.clone(),
-                    KindDraft::Agent { .. } | KindDraft::Wait { .. } | KindDraft::Loop { .. } => {
+                    KindDraft::Agent { .. } | KindDraft::Wait { .. } | KindDraft::Group { .. } => {
                         None
                     }
                 };
@@ -214,7 +219,8 @@ fn descend(
             enters,
             stage: name,
         }),
-        KindDraft::Loop { start, stages, .. } => {
+        KindDraft::Group { start, .. } => {
+            let stages = stage.kind.stages().unwrap_or_default();
             enters.push(name);
             let start = start
                 .as_ref()

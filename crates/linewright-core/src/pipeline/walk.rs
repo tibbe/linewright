@@ -61,7 +61,19 @@ fn entry_place(number: usize) -> String {
 }
 
 /// The stage that follows each outcome, in the file's order.
-pub(super) type NextDraft = Vec<(Outcome, Then)>;
+pub(super) struct NextDraft {
+    entries: Vec<(Outcome, Then)>,
+    /// Whether each entry reads, without a problem of its own: an entry
+    /// that does not is taken to end the run, or the group, so the
+    /// outcomes that end a group are known only where it is.
+    whole: bool,
+}
+
+impl NextDraft {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&Outcome, &Then)> {
+        self.entries.iter().map(|(outcome, then)| (outcome, then))
+    }
+}
 
 /// A stage's `worker`, as the file gives it.
 pub(super) struct WorkerRef {
@@ -89,14 +101,20 @@ pub(super) enum KindDraft {
         deadline: Option<Duration>,
         next: Option<NextDraft>,
     },
-    Loop {
-        rounds: Option<NonZeroU32>,
+    Group {
+        /// Its `loop`, which makes it a loop.
+        rounds: Option<RoundsDraft>,
         /// The `start`, where it has the shape of a name.
         start: Option<String>,
-        stages: Vec<StageDraft>,
-        then: Then,
+        /// Its own stages, `None` where it has no mapping of them.
+        stages: Option<Vec<StageDraft>>,
+        next: Option<NextDraft>,
     },
 }
+
+/// A loop's `loop`: its rounds, `None` where they are no whole number, 1
+/// or more.
+pub(super) struct RoundsDraft(Option<NonZeroU32>);
 
 impl KindDraft {
     fn agent() -> KindDraft {
@@ -109,44 +127,68 @@ impl KindDraft {
         }
     }
 
-    /// What follows each outcome, of an agent stage or a wait; none for a
-    /// loop.
+    /// What follows each outcome of the stage.
     pub(super) fn next(&self) -> impl Iterator<Item = (&Outcome, &Then)> {
         let next = match self {
-            KindDraft::Agent { next, .. } | KindDraft::Wait { next, .. } => next.as_deref(),
-            KindDraft::Loop { .. } => None,
+            KindDraft::Agent { next, .. }
+            | KindDraft::Wait { next, .. }
+            | KindDraft::Group { next, .. } => next.as_ref(),
         };
-        next.unwrap_or_default()
-            .iter()
-            .map(|(outcome, then)| (outcome, then))
+        next.into_iter().flat_map(NextDraft::iter)
     }
 
-    /// Each `then` of the stage: of each outcome, or the loop's own.
+    /// The outcomes that the stage has, where each is known: those of
+    /// its `next`, without a problem in it.
+    fn known_next(&self) -> Option<&NextDraft> {
+        let next = match self {
+            KindDraft::Agent { next, .. }
+            | KindDraft::Wait { next, .. }
+            | KindDraft::Group { next, .. } => next.as_ref(),
+        };
+        next.filter(|next| next.whole)
+    }
+
+    /// Each `then` of the stage's outcomes.
     pub(super) fn thens(&self) -> Vec<&Then> {
-        match self {
-            KindDraft::Agent { .. } | KindDraft::Wait { .. } => {
-                self.next().map(|(_, then)| then).collect()
-            }
-            KindDraft::Loop { then, .. } => vec![then],
-        }
+        self.next().map(|(_, then)| then).collect()
     }
 
-    /// A group's own stages; none for an agent stage or a wait.
+    /// A group's own stages; none for an agent stage or a wait, and empty
+    /// for a group without them.
     pub(super) fn stages(&self) -> Option<&[StageDraft]> {
         match self {
-            KindDraft::Loop { stages, .. } => Some(stages),
+            KindDraft::Group { stages, .. } => Some(stages.as_deref().unwrap_or_default()),
             KindDraft::Agent { .. } | KindDraft::Wait { .. } => None,
         }
     }
 
-    /// What follows a group that its stages end, whatever the outcome: a
-    /// loop's `then`; none for an agent stage or a wait.
-    pub(super) fn group_next(&self) -> Option<&Then> {
-        match self {
-            KindDraft::Loop { then, .. } => Some(then),
-            KindDraft::Agent { .. } | KindDraft::Wait { .. } => None,
+    pub(super) fn is_group(&self) -> bool {
+        matches!(self, KindDraft::Group { .. })
+    }
+
+    pub(super) fn is_loop(&self) -> bool {
+        matches!(
+            self,
+            KindDraft::Group {
+                rounds: Some(_),
+                ..
+            }
+        )
+    }
+}
+
+/// The outcomes with which `stages`, those of one group, end it, each once,
+/// in the file's order.
+pub(super) fn ending(stages: &[StageDraft]) -> Vec<&Outcome> {
+    let mut outcomes: Vec<&Outcome> = Vec::new();
+    for stage in stages {
+        for (outcome, then) in stage.kind.next() {
+            if *then == Then::End && !outcomes.contains(&outcome) {
+                outcomes.push(outcome);
+            }
         }
     }
+    outcomes
 }
 
 impl Draft {
@@ -210,48 +252,25 @@ fn finish_stage(kind: KindDraft) -> Option<Stage> {
             deadline: deadline?,
             next: finish_next(next?),
         }),
-        KindDraft::Loop {
+        KindDraft::Group {
             rounds,
             start,
             stages,
-            then,
-        } => {
-            let stages = finish_stages(stages)?;
-            let next = ending(&stages)
-                .into_iter()
-                .map(|outcome| (outcome, then.clone()))
-                .collect();
-            Stage::Group(GroupStage {
-                start: StageName::new(&start?)?,
-                stages,
-                rounds: Some(rounds?),
-                next: Next(next),
-            })
-        }
+            next,
+        } => Stage::Group(GroupStage {
+            start: StageName::new(&start?)?,
+            stages: finish_stages(stages?)?,
+            rounds: match rounds {
+                Some(RoundsDraft(rounds)) => Some(rounds?),
+                None => None,
+            },
+            next: finish_next(next?),
+        }),
     })
 }
 
-/// The outcomes with which `stages` end the group that they are in, each
-/// once, in the file's order.
-fn ending(stages: &Stages<Stage>) -> Vec<Outcome> {
-    let mut outcomes: Vec<Outcome> = Vec::new();
-    for (_, stage) in stages.iter() {
-        let next = match stage {
-            Stage::Agent(stage) => stage.next(),
-            Stage::Wait(stage) => stage.next(),
-            Stage::Group(stage) => stage.next(),
-        };
-        for (outcome, then) in next.iter() {
-            if *then == Then::End && !outcomes.contains(outcome) {
-                outcomes.push(outcome.clone());
-            }
-        }
-    }
-    outcomes
-}
-
 fn finish_next(next: NextDraft) -> Next {
-    Next(next)
+    Next(next.entries)
 }
 
 /// The problems of the walk, each a text.
@@ -290,7 +309,7 @@ pub(super) fn walk(text: &str) -> (Option<Draft>, Problems) {
             },
             "stages" => match value {
                 Value::Mapping(stages) => {
-                    draft.stages = walk_stages(stages, None, &mut problems);
+                    draft.stages = walk_stages(stages, &mut problems);
                 }
                 Value::Scalar(_) | Value::List(_) => problems.push(not_a_mapping("`stages`")),
             },
@@ -421,16 +440,13 @@ fn worker_settings(place: &str, given: Mapping, problems: &mut Problems) -> Work
     settings
 }
 
-/// Where a stage is: outside a loop, or in the loop of this name.
-pub(super) type Scope<'a> = Option<&'a str>;
-
 const AGENT_KEYS: [&str; 5] = ["worker", "prompt", "result", "can", "next"];
 const AGENT_REQUIRED_KEYS: [&str; 4] = ["worker", "prompt", "result", "next"];
 const WAIT_KEYS: [&str; 3] = ["wait", "deadline", "next"];
-const LOOP_KEYS: [&str; 4] = ["loop", "start", "stages", "then"];
-const LOOP_REQUIRED_KEYS: [&str; 3] = ["loop", "start", "stages"];
+const GROUP_KEYS: [&str; 4] = ["start", "stages", "loop", "next"];
+const GROUP_REQUIRED_KEYS: [&str; 3] = ["start", "stages", "next"];
 
-fn walk_stages(stages: Mapping, scope: Scope<'_>, problems: &mut Problems) -> Vec<StageDraft> {
+fn walk_stages(stages: Mapping, problems: &mut Problems) -> Vec<StageDraft> {
     stages
         .into_iter()
         .map(|(text, value)| {
@@ -440,7 +456,7 @@ fn walk_stages(stages: Mapping, scope: Scope<'_>, problems: &mut Problems) -> Ve
             }
             let place = format!("the stage `{text}`");
             let kind = match value {
-                Value::Mapping(keys) => walk_stage(&text, &place, keys, scope, problems),
+                Value::Mapping(keys) => walk_stage(&text, &place, keys, problems),
                 Value::Scalar(_) | Value::List(_) => {
                     problems.push(not_a_mapping(&place));
                     KindDraft::agent()
@@ -455,7 +471,7 @@ fn walk_stages(stages: Mapping, scope: Scope<'_>, problems: &mut Problems) -> Ve
 enum Kind {
     Agent,
     Wait,
-    Loop,
+    Group,
 }
 
 /// The kind of a stage with `keys`: that of its first key that only one
@@ -465,19 +481,13 @@ fn kind_of(keys: &Mapping) -> Kind {
         .find_map(|key| match key {
             "worker" | "prompt" | "result" => Some(Kind::Agent),
             "wait" | "deadline" => Some(Kind::Wait),
-            "loop" | "start" | "stages" => Some(Kind::Loop),
+            "loop" | "start" | "stages" => Some(Kind::Group),
             _ => None,
         })
         .unwrap_or(Kind::Agent)
 }
 
-fn walk_stage(
-    name: &str,
-    place: &str,
-    keys: Mapping,
-    scope: Scope<'_>,
-    problems: &mut Problems,
-) -> KindDraft {
+fn walk_stage(name: &str, place: &str, keys: Mapping, problems: &mut Problems) -> KindDraft {
     let kind = kind_of(&keys);
     let (takes, words): (&[&str], &str) = match kind {
         Kind::Agent => (
@@ -488,27 +498,20 @@ fn walk_stage(
             &WAIT_KEYS,
             "a wait's keys are `wait`, `deadline` and `next`",
         ),
-        Kind::Loop => (
-            &LOOP_KEYS,
-            "a loop's keys are `loop`, `start`, `stages` and `then`",
+        Kind::Group => (
+            &GROUP_KEYS,
+            "a group's keys are `start`, `stages`, `loop` and `next`",
         ),
     };
     let required: &[&str] = match kind {
         Kind::Agent => &AGENT_REQUIRED_KEYS,
         Kind::Wait => &WAIT_KEYS,
-        Kind::Loop => &LOOP_REQUIRED_KEYS,
+        Kind::Group => &GROUP_REQUIRED_KEYS,
     };
     for key in required {
         if keys.get(key).is_none() {
             problems.push(format!("{place} has no `{key}`"));
         }
-    }
-    if kind == Kind::Loop
-        && let Some(outer) = scope
-    {
-        problems.push(format!(
-            "{place} is a loop in the loop `{outer}`: a loop holds no loop"
-        ));
     }
     let mut draft = match kind {
         Kind::Agent => KindDraft::agent(),
@@ -517,11 +520,11 @@ fn walk_stage(
             deadline: None,
             next: None,
         },
-        Kind::Loop => KindDraft::Loop {
+        Kind::Group => KindDraft::Group {
             rounds: None,
             start: None,
-            stages: Vec::new(),
-            then: Then::End,
+            stages: None,
+            next: None,
         },
     };
 
@@ -574,57 +577,112 @@ fn walk_stage(
             (KindDraft::Wait { next, .. }, "next") => {
                 *next = walk_next(name, value, problems);
             }
-            (KindDraft::Loop { rounds, .. }, "loop") => {
-                if let Some(text) = one(value, &of, problems) {
-                    *rounds = text.parse().ok();
-                    if rounds.is_none() {
-                        problems.push(format!(
-                            "{of} is `{text}`, not a whole number of rounds, 1 or more"
-                        ));
-                    }
+            (KindDraft::Group { rounds, .. }, "loop") => {
+                let text = one(value, &of, problems);
+                let read = text.as_deref().and_then(|text| text.parse().ok());
+                if let (Some(text), None) = (&text, read) {
+                    problems.push(format!(
+                        "{of} is `{text}`, not a whole number of rounds, 1 or more"
+                    ));
                 }
+                *rounds = Some(RoundsDraft(read));
             }
-            (KindDraft::Loop { start, .. }, "start") => {
+            (KindDraft::Group { start, .. }, "start") => {
                 *start = one(value, &of, problems).filter(|text| {
-                    has_shape(text, &format!("the loop `{name}`'s `start`"), problems)
+                    has_shape(text, &format!("the group `{name}`'s `start`"), problems)
                 });
             }
-            (KindDraft::Loop { stages, .. }, "stages") => match value {
-                Value::Mapping(inner) => *stages = walk_stages(inner, Some(name), problems),
+            (KindDraft::Group { stages, .. }, "stages") => match value {
+                Value::Mapping(inner) => *stages = Some(walk_stages(inner, problems)),
                 Value::Scalar(_) | Value::List(_) => problems.push(not_a_mapping(&of)),
             },
-            (KindDraft::Loop { then, .. }, "then") => {
-                *then = walk_then(place, value, problems);
+            (KindDraft::Group { next, .. }, "next") => {
+                *next = walk_next(name, value, problems);
             }
-            (KindDraft::Agent { .. } | KindDraft::Wait { .. } | KindDraft::Loop { .. }, _) => {
+            (KindDraft::Agent { .. } | KindDraft::Wait { .. } | KindDraft::Group { .. }, _) => {
                 unreachable!("each key that a kind takes is walked")
             }
         }
     }
-    if let KindDraft::Wait {
-        wait: Some(wait),
-        next: Some(next),
+    if let KindDraft::Group {
+        stages: Some(stages),
         ..
     } = &draft
+        && outcomes_known(stages)
+        && ending(stages).is_empty()
     {
-        let has = format!("a wait for `{wait}` has");
-        for outcome in wait.outcomes() {
-            if !next.iter().any(|(given, _)| given.as_str() == outcome) {
+        problems.push(format!("the group `{name}` has no outcome that ends it"));
+    }
+    if let Some(allowed) = Allowed::of(&draft) {
+        let result = &allowed.result;
+        for outcome in &allowed.outcomes {
+            if !allowed
+                .next
+                .iter()
+                .any(|(given, _)| given.as_str() == *outcome)
+            {
                 problems.push(format!(
-                    "{place}'s `next` has no entry for the outcome `{outcome}`, which {has}"
+                    "{place}'s `next` has no entry for the outcome `{outcome}`, which {result}"
                 ));
             }
         }
-        for (outcome, _) in next {
-            if !wait.outcomes().contains(&outcome.as_str()) {
+        for (outcome, _) in allowed.next.iter() {
+            if !allowed.outcomes.contains(&outcome.as_str()) {
                 problems.push(format!(
                     "{place}'s `next` has an entry for `{outcome}`, which is not an outcome \
-                     that {has}"
+                     that {result}"
                 ));
             }
         }
     }
     draft
+}
+
+/// The `next` of a wait or a group, with the outcomes that the stage ends
+/// with, which its `next` has an entry for each of and no other.
+struct Allowed<'a> {
+    next: &'a NextDraft,
+    outcomes: Vec<&'a str>,
+    /// What gives the outcomes, as a problem says it: "a wait for `checks`
+    /// has" or "ends the group".
+    result: String,
+}
+
+impl Allowed<'_> {
+    /// Those of `draft`; `None` for an agent stage, whose result schema
+    /// gives its outcomes, and where what gives them has problems of its
+    /// own.
+    fn of(draft: &KindDraft) -> Option<Allowed<'_>> {
+        match draft {
+            KindDraft::Agent { .. } => None,
+            KindDraft::Wait {
+                wait: Some(wait),
+                next: Some(next),
+                ..
+            } => Some(Allowed {
+                next,
+                outcomes: wait.outcomes().to_vec(),
+                result: format!("a wait for `{wait}` has"),
+            }),
+            KindDraft::Wait { .. } => None,
+            KindDraft::Group {
+                stages: Some(stages),
+                next: Some(next),
+                ..
+            } => outcomes_known(stages).then(|| Allowed {
+                next,
+                outcomes: ending(stages).into_iter().map(Outcome::as_str).collect(),
+                result: "ends the group".to_owned(),
+            }),
+            KindDraft::Group { .. } => None,
+        }
+    }
+}
+
+/// Whether each of `stages` has its `next`, without a problem in it, so
+/// that the outcomes with which they end their group are known.
+fn outcomes_known(stages: &[StageDraft]) -> bool {
+    stages.iter().all(|stage| stage.kind.known_next().is_some())
 }
 
 /// The `next` of the stage `stage`, `None` where it is not a mapping.
@@ -633,10 +691,13 @@ fn walk_next(stage: &str, value: Value, problems: &mut Problems) -> Option<NextD
         problems.push(not_a_mapping(&format!("the stage `{stage}`'s `next`")));
         return None;
     };
-    let mut next = Vec::new();
+    let mut next = NextDraft {
+        entries: Vec::new(),
+        whole: true,
+    };
     for (outcome, given) in outcomes {
         let place = format!("the stage `{stage}`'s outcome `{outcome}`");
-        let mut then = Then::End;
+        let mut then = Some(Then::End);
         match given {
             Value::Mapping(keys) => {
                 for (key, entry) in keys {
@@ -648,27 +709,32 @@ fn walk_next(stage: &str, value: Value, problems: &mut Problems) -> Option<NextD
                     }
                 }
             }
-            Value::Scalar(_) | Value::List(_) => problems.push(not_a_mapping(&place)),
+            Value::Scalar(_) | Value::List(_) => {
+                problems.push(not_a_mapping(&place));
+                then = None;
+            }
         }
-        next.push((Outcome(outcome), then));
+        next.whole &= then.is_some();
+        next.entries
+            .push((Outcome(outcome), then.unwrap_or(Then::End)));
     }
     Some(next)
 }
 
-/// The `then` of `place`, the end where it has a problem.
-fn walk_then(place: &str, value: Value, problems: &mut Problems) -> Then {
+/// The `then` of `place`, `None` where it has a problem.
+fn walk_then(place: &str, value: Value, problems: &mut Problems) -> Option<Then> {
     let of = format!("{place}'s `then`");
-    let Some(text) = one(value, &of, problems) else {
-        return Then::End;
-    };
+    let text = one(value, &of, problems)?;
     if text == END {
-        return Then::End;
+        return Some(Then::End);
     }
     match shape(&text) {
-        Ok(()) => Then::Stage(StageName::new(&text).expect("a name of a stage's shape but `end`")),
+        Ok(()) => Some(Then::Stage(
+            StageName::new(&text).expect("a name of a stage's shape but `end`"),
+        )),
         Err(fault) => {
             problems.push(fault.problem(&of, &text));
-            Then::End
+            None
         }
     }
 }
@@ -761,7 +827,7 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
             }
         }
     }
-    match then_given.map(|value| walk_then(&place, value, problems)) {
+    match then_given.map(|value| walk_then(&place, value, problems).unwrap_or(Then::End)) {
         Some(Then::Stage(stage)) => entry.then = Some(stage),
         Some(Then::End) => problems.push(format!("{place} leads to `{END}`, which is not a stage")),
         None => problems.push(format!("{place} has no `then`")),

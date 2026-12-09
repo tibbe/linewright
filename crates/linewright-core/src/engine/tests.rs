@@ -92,7 +92,9 @@ stages:
         next:
           done:
             then: ci
-    then: ready
+    next:
+      passed:
+        then: ready
   ready:
     wait: merge-allowed
     deadline: 90m

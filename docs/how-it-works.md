@@ -16,8 +16,9 @@ pipeline, `.linewright/pipeline.yaml` on the default branch. The pipeline says:
 - **The stages** that a run goes through, under `stages`. An agent stage is an
   agent working on a prompt. It ends with a result, such as `done` or
   `gave-up`. A wait pauses the run until the checks of its pull request finish,
-  or until GitHub allows its merge. A loop repeats its own stages, up to a
-  number of rounds.
+  or until GitHub allows its merge. A group holds stages of its own and ends
+  with one outcome, as a stage does, so that one piece of work reads as one
+  stage. A loop is a group that repeats its stages, up to a number of rounds.
 - **What an agent may ask Linewright to write,** under an agent stage's `can`:
   outputs such as a comment or a pull request, each with limits, such as how
   many or which labels.

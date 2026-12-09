@@ -1,12 +1,13 @@
 //! The problems of a pipeline that no one place shows: names that more than
 //! one stage has, workers and the stages that name them, where each `then`
-//! leads, paths back to a stage outside a loop, and the outputs and waits
-//! that the event of an entry of `on` rules out where its paths lead.
+//! leads, paths back to a stage in a list of stages other than a loop's,
+//! and the outputs and waits that the event of an entry of `on` rules out
+//! where its paths lead.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::routes::{Routes, Stuck};
-use super::walk::{Draft, EntryDraft, KindDraft, Scope, StageDraft};
+use super::walk::{Draft, EntryDraft, KindDraft, StageDraft};
 use super::{Arrival, Then};
 use crate::outputs::Needs;
 use crate::store::filters::{EventName, ItemOf};
@@ -20,15 +21,34 @@ pub(super) fn check(draft: &Draft) -> Vec<String> {
     thens(&draft.stages, None, &index, &mut problems);
     for entry in &draft.on {
         if let Some(to) = &entry.then {
-            lead(&entry.place(), to.as_str(), None, &index, &mut problems);
+            lead(
+                &entry.place(),
+                to.as_str(),
+                ThenIn::Entry,
+                &index,
+                &mut problems,
+            );
         }
     }
-    cycles(&draft.stages, &index, &mut problems);
+    cycles(&draft.stages, &mut problems);
     let routes = Routes::new(&draft.stages);
     for entry in &draft.on {
         starts(entry, &routes, &mut problems);
     }
     problems
+}
+
+/// Where a stage is: outside every group, or directly in the group of this
+/// name.
+type Scope<'a> = Option<&'a str>;
+
+/// Where a `then` is.
+#[derive(Clone, Copy)]
+enum ThenIn<'a> {
+    /// In a stage of `scope`.
+    Stage(Scope<'a>),
+    /// In an entry of `on`, which may name a stage at any depth.
+    Entry,
 }
 
 /// The scopes of the stages of each name, in the file's order.
@@ -53,7 +73,7 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Calls `f` on each stage, loops' own included, with its scope, in the
+/// Calls `f` on each stage, groups' own included, with its scope, in the
 /// file's order.
 fn each<'a>(
     stages: &'a [StageDraft],
@@ -62,7 +82,7 @@ fn each<'a>(
 ) {
     for stage in stages {
         f(stage, scope);
-        if let KindDraft::Loop { stages: inner, .. } = &stage.kind {
+        if let Some(inner) = stage.kind.stages() {
             each(inner, Some(&stage.text), f);
         }
     }
@@ -103,62 +123,61 @@ fn workers(draft: &Draft, problems: &mut Vec<String>) {
 
 fn thens(stages: &[StageDraft], scope: Scope<'_>, index: &Index<'_>, problems: &mut Vec<String>) {
     for stage in stages {
-        match &stage.kind {
-            KindDraft::Agent { .. } | KindDraft::Wait { .. } => {
-                for (outcome, then) in stage.kind.next() {
-                    if let Then::Stage(to) = then {
-                        let from = format!("the stage `{}`'s outcome `{outcome}`", stage.text);
-                        lead(&from, to.as_str(), scope, index, problems);
-                    }
-                }
+        if let KindDraft::Group {
+            start: Some(start),
+            stages: Some(inner),
+            ..
+        } = &stage.kind
+            && !inner.iter().any(|own| &own.text == start)
+        {
+            problems.push(format!(
+                "the group `{}` starts with `{start}`, which is not a stage of the group",
+                stage.text
+            ));
+        }
+        for (outcome, then) in stage.kind.next() {
+            if let Then::Stage(to) = then {
+                let from = format!("the stage `{}`'s outcome `{outcome}`", stage.text);
+                lead(&from, to.as_str(), ThenIn::Stage(scope), index, problems);
             }
-            KindDraft::Loop {
-                start,
-                stages: inner,
-                then,
-                ..
-            } => {
-                if let Some(start) = start
-                    && !inner.iter().any(|own| &own.text == start)
-                {
-                    problems.push(format!(
-                        "the loop `{}` starts with `{start}`, which is not a stage of the loop",
-                        stage.text
-                    ));
-                }
-                if let Then::Stage(to) = then {
-                    let from = format!("the loop `{}`", stage.text);
-                    lead(&from, to.as_str(), scope, index, problems);
-                }
-                thens(inner, Some(&stage.text), index, problems);
-            }
+        }
+        if let Some(inner) = stage.kind.stages() {
+            thens(inner, Some(&stage.text), index, problems);
         }
     }
 }
 
-/// Adds the problem, if any, of `from`, in `scope`, leading to the stage
-/// `to`.
-fn lead(from: &str, to: &str, scope: Scope<'_>, index: &Index<'_>, problems: &mut Vec<String>) {
+/// Adds the problem, if any, of `from`, a `then` in `at`, leading to the
+/// stage `to`.
+fn lead(from: &str, to: &str, at: ThenIn<'_>, index: &Index<'_>, problems: &mut Vec<String>) {
+    let Some(first) = index.scopes(to).first() else {
+        problems.push(format!("{from} leads to `{to}`, which is not a stage"));
+        return;
+    };
+    let ThenIn::Stage(scope) = at else {
+        return;
+    };
     if index.has(to, scope) {
         return;
     }
-    problems.push(match (scope, index.scopes(to).first()) {
+    problems.push(match (scope, first) {
         (Some(within), _) => format!(
-            "{from} leads to `{to}`, which is not a stage of the loop `{within}`: a stage of a \
-             loop names a stage of the same loop, or `end`"
+            "{from} leads to `{to}`, which is not a stage of the group `{within}`: a stage of a \
+             group names a stage of the same group, or `end`"
         ),
-        (None, Some(Some(within))) => format!(
-            "{from} leads to `{to}`, which is a stage of the loop `{within}`: a stage outside \
-             a loop names the loop"
+        (None, Some(within)) => format!(
+            "{from} leads to `{to}`, which is a stage of the group `{within}`: a stage outside \
+             a group names the group"
         ),
-        (None, Some(None) | None) => format!("{from} leads to `{to}`, which is not a stage"),
+        (None, None) => return,
     });
 }
 
-/// A problem for each path back to a stage outside a loop: the shortest
-/// from each stage that is on one, but for a path through the same stages
-/// as one already given.
-fn cycles(stages: &[StageDraft], index: &Index<'_>, problems: &mut Vec<String>) {
+/// A problem for each path back to a stage in `stages`, and in the stages
+/// of each group in them, but for those of a loop: the shortest from each
+/// stage that is on one, but for a path through the same stages as one
+/// already given.
+fn cycles(stages: &[StageDraft], problems: &mut Vec<String>) {
     let by_name: BTreeMap<&str, &StageDraft> = stages
         .iter()
         .rev()
@@ -167,7 +186,7 @@ fn cycles(stages: &[StageDraft], index: &Index<'_>, problems: &mut Vec<String>) 
     let mut given: Vec<BTreeSet<&str>> = Vec::new();
     for stage in stages {
         let name = stage.text.as_str();
-        let Some(path) = path_back(name, &by_name, index) else {
+        let Some(path) = path_back(name, &by_name) else {
             continue;
         };
         let through: BTreeSet<&str> = path.iter().copied().collect();
@@ -180,14 +199,33 @@ fn cycles(stages: &[StageDraft], index: &Index<'_>, problems: &mut Vec<String>) 
             listed(&path)
         ));
     }
+    for stage in stages {
+        if let Some(inner) = stage.kind.stages() {
+            cycles_in(stage, inner, problems);
+        }
+    }
 }
 
-/// The shortest path of `then` from the stage `name`, outside a loop, back
-/// to it: its stages but for the first, the last being `name`.
+/// [`cycles`] of the group `group`, whose own stages are `stages`: those
+/// of the groups in them, but for a loop's.
+fn cycles_in(group: &StageDraft, stages: &[StageDraft], problems: &mut Vec<String>) {
+    if group.kind.is_loop() {
+        for own in stages {
+            if let Some(deeper) = own.kind.stages() {
+                cycles_in(own, deeper, problems);
+            }
+        }
+    } else {
+        cycles(stages, problems);
+    }
+}
+
+/// The shortest path of `then` from the stage `name`, among the stages of
+/// one list, `by_name`, back to it: its stages but for the first, the last
+/// being `name`.
 fn path_back<'a>(
     name: &'a str,
     by_name: &BTreeMap<&'a str, &'a StageDraft>,
-    index: &Index<'_>,
 ) -> Option<Vec<&'a str>> {
     let mut came_from: BTreeMap<&str, &str> = BTreeMap::new();
     let mut queue = VecDeque::from([name]);
@@ -198,7 +236,7 @@ fn path_back<'a>(
             .thens()
             .into_iter()
             .filter_map(|then| match then {
-                Then::Stage(to) if index.has(to.as_str(), None) => Some(to.as_str()),
+                Then::Stage(to) if by_name.contains_key(to.as_str()) => Some(to.as_str()),
                 Then::Stage(_) | Then::End => None,
             });
         for to in successors {
@@ -212,7 +250,7 @@ fn path_back<'a>(
                 path.reverse();
                 return Some(path);
             }
-            if by_name.contains_key(to) && !came_from.contains_key(to) {
+            if !came_from.contains_key(to) {
                 came_from.insert(to, at);
                 queue.push_back(to);
             }
@@ -320,8 +358,8 @@ fn starts(entry: &EntryDraft, routes: &Routes<'_>, problems: &mut Vec<String>) {
     }
 }
 
-/// Each agent stage and wait that a run reaches from the stage `from`, one
-/// outside every group, by the routes of a run, in the order reached. A
+/// Each agent stage and wait that a run reaches from the stage `from`, at
+/// any depth, by the routes of a run, in the order reached. A
 /// group that it comes to leads on to each stage that follows the group,
 /// as does a group that it cannot enter for want of a `start` among its
 /// stages.
@@ -331,9 +369,7 @@ fn reach<'a>(routes: &Routes<'a>, from: &str) -> Vec<&'a StageDraft> {
         queue: VecDeque::new(),
         left: BTreeSet::new(),
     };
-    if routes.at_top(from) {
-        walk.arrive(routes.entering(from));
-    }
+    walk.arrive(routes.entering(from));
     let mut seen = BTreeSet::new();
     let mut reached = Vec::new();
     while let Some(stage) = walk.queue.pop_front() {
@@ -370,11 +406,6 @@ impl<'a> Reach<'_, 'a> {
             Ok(arrival) => {
                 if let Some(stage) = self.routes.stage(arrival.stage().as_str()) {
                     self.queue.push_back(stage);
-                }
-                for group in arrival.enters() {
-                    if let Some(group) = self.routes.stage(group.as_str()) {
-                        self.leave(group);
-                    }
                 }
             }
             Err(Stuck::Group(group)) => self.leave(group),

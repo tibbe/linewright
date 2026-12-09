@@ -119,6 +119,8 @@ stages:
             then: end
           failed:
             then: fix-ci
+    next:
+      passed: {}
   missing-regression-tests:
     worker: scout
     prompt: prompts/missing-regression-tests.md
@@ -230,7 +232,7 @@ fn the_specs_examples_check_with_no_problem() {
     assert_eq!(
         next,
         [("passed", &Then::End)],
-        "the loop's `then` follows each outcome that ends it"
+        "the loop's `next` has an entry for each outcome that ends it"
     );
     assert!(matches!(
         fix.stages().get(&StageName::new("checks-again").unwrap()),
@@ -405,6 +407,8 @@ stages:
         result: r.json
         next:
           done: {}
+    next:
+      done: {}
   d:
     wait: checks
     deadline: 1h
@@ -616,7 +620,10 @@ stages:
             then: end
           failed:
             then: fix-ci
-    then: merge
+    next:
+      passed:
+        then: merge
+      gave-up: {}
   merge:
     wait: merge-allowed
     deadline: 7d
@@ -777,9 +784,10 @@ fn a_name_that_is_not_lowercase_letters_and_digits_in_groups_is_a_problem() {
     assert_problems(
         &with_stages(
             "  l:\n    loop: 2\n    start: Fix\n    stages:\n      fix:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n",
+             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+             passed: {}\n      failed: {}\n",
         ),
-        &[&format!("the loop `l`'s `start` `Fix` {groups}")],
+        &[&format!("the group `l`'s `start` `Fix` {groups}")],
     );
     assert_problems(
         &with_stages(
@@ -895,7 +903,11 @@ fn a_place_without_a_key_that_it_needs_is_a_problem() {
     );
     assert_problems(
         &with_stages("  l:\n    loop: 2\n    stages: {}\n"),
-        &["the stage `l` has no `start`"],
+        &[
+            "the stage `l` has no `start`",
+            "the stage `l` has no `next`",
+            "the group `l` has no outcome that ends it",
+        ],
     );
 }
 
@@ -925,11 +937,12 @@ fn a_place_with_a_key_that_it_does_not_take_is_a_problem() {
     );
     assert_problems(
         &with_stages(
-            "  l:\n    loop: 1\n    start: x\n    next: {}\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n",
+            "  l:\n    loop: 1\n    start: x\n    then: a\n    stages:\n      x:\n        wait: checks\n        \
+             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+             passed: {}\n      failed: {}\n",
         ),
         &[
-            "the stage `l` has the key `next`: a loop's keys are `loop`, `start`, `stages` and `then`",
+            "the stage `l` has the key `then`: a group's keys are `start`, `stages`, `loop` and `next`",
         ],
     );
     assert_problems(
@@ -958,7 +971,8 @@ fn two_stages_of_one_name_are_a_problem() {
     assert_problems(
         &with_stages(
             "  l:\n    loop: 1\n    start: a\n    stages:\n      a:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n",
+             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+             passed: {}\n      failed: {}\n",
         ),
         &["two stages are named `a`"],
     );
@@ -1345,13 +1359,21 @@ fn a_deadline_that_is_no_duration_is_a_problem() {
         ),
         &["the stage `c`'s `deadline` is `soon`, not a duration such as `6h`"],
     );
+    assert_problems(
+        &with_stages(
+            "  g:\n    start: c\n    stages:\n      c:\n        wait: checks\n        deadline: soon\n        \
+             next:\n          passed: {}\n          failed: {}\n    next:\n      passed: {}\n      failed: {}\n",
+        ),
+        &["the stage `c`'s `deadline` is `soon`, not a duration such as `6h`"],
+    );
 }
 
 /// The loop `l`, of `rounds` rounds, its own stage `x` a wait.
 fn a_loop(rounds: &str) -> String {
     with_stages(&format!(
         "  l:\n    loop: {rounds}\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-         deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n"
+         deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
+         passed: {{}}\n      failed: {{}}\n"
     ))
 }
 
@@ -1369,26 +1391,194 @@ fn a_loop_that_is_no_whole_number_of_rounds_is_a_problem() {
     assert!(check(&a_loop("1")).is_ok());
 }
 
+/// A group in a group in a loop. Each round of `outer` builds, then
+/// verifies: a review that approves ends `verify` and `outer`, and one
+/// that asks for changes has `fix-up` fix them and wait for the checks.
+/// Checks that pass end `fix-up` and `verify` with `passed`, which starts
+/// the next round of `outer`; checks that fail end all three groups and
+/// the run.
+const NESTED: &str = r"
+workers:
+  w: {}
+on:
+  - event: issue_labeled
+    then: outer
+  - event: issue_commented
+    then: fix
+stages:
+  outer:
+    loop: 2
+    start: build
+    stages:
+      build:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          done:
+            then: verify
+      verify:
+        start: review
+        stages:
+          review:
+            worker: w
+            prompt: p.md
+            result: r.json
+            next:
+              approved: {}
+              changes:
+                then: fix-up
+          fix-up:
+            start: fix
+            stages:
+              fix:
+                worker: w
+                prompt: p.md
+                result: r.json
+                next:
+                  done:
+                    then: ci
+              ci:
+                wait: checks
+                deadline: 6h
+                next:
+                  passed: {}
+                  failed: {}
+            next:
+              passed: {}
+              failed: {}
+        next:
+          approved: {}
+          passed:
+            then: build
+          failed: {}
+    next:
+      approved:
+        then: after
+      failed: {}
+  after:
+    worker: w
+    prompt: p.md
+    result: r.json
+    next:
+      done: {}
+";
+
 #[test_log::test]
-fn a_loop_in_a_loop_is_a_problem() {
+fn a_group_in_a_group_in_a_loop_ends_each_group_with_the_outcome_that_its_next_maps() {
+    let pipeline = check(NESTED).unwrap();
+    let follow = |stage: &str, outcome: &str| {
+        let transition = pipeline
+            .follow(&name(stage), &Outcome::new(outcome))
+            .unwrap();
+        (
+            transition.ends().to_vec(),
+            transition.to().map(|to| {
+                (
+                    to.new_round_of().cloned(),
+                    to.enters().to_vec(),
+                    to.stage().clone(),
+                )
+            }),
+        )
+    };
+
+    assert_eq!(
+        follow("review", "changes"),
+        (vec![], Some((None, names(&["fix-up"]), name("fix"))))
+    );
+    assert_eq!(
+        follow("ci", "passed"),
+        (
+            names(&["fix-up", "verify"]),
+            Some((Some(name("outer")), vec![], name("build")))
+        ),
+        "`passed` ends `fix-up`, then `verify`, whose `next` starts `outer` again"
+    );
+    assert_eq!(
+        follow("ci", "failed"),
+        (names(&["fix-up", "verify", "outer"]), None)
+    );
+    assert_eq!(
+        follow("review", "approved"),
+        (
+            names(&["verify", "outer"]),
+            Some((None, vec![], name("after")))
+        )
+    );
+    let entering = pipeline.entering(&name("fix")).unwrap();
+    assert_eq!(entering.enters(), names(&["outer", "verify", "fix-up"]));
+    assert_eq!(entering.stage(), &name("fix"));
+    assert_eq!(
+        pipeline.groups_around(&name("ci")),
+        names(&["outer", "verify", "fix-up"])
+    );
+    let Some(Stage::Group(verify)) = pipeline.stage(&name("verify")) else {
+        panic!("`verify` is a group");
+    };
+    assert_eq!(verify.rounds(), None);
+    let outcomes: Vec<&str> = verify.next().iter().map(|(o, _)| o.as_str()).collect();
+    assert_eq!(outcomes, ["approved", "passed", "failed"]);
+}
+
+#[test_log::test]
+fn a_loops_then_is_a_problem_as_a_group_has_next() {
     assert_problems(
         &with_stages(
-            "  l:\n    loop: 2\n    start: m\n    stages:\n      m:\n        loop: 2\n        start: x\n        \
-             stages:\n          x:\n            wait: checks\n            deadline: 1h\n            next:\n              \
-             passed: {}\n              failed: {}\n",
+            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
+             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    then: a\n",
         ),
-        &["the stage `m` is a loop in the loop `l`: a loop holds no loop"],
+        &[
+            "the stage `l` has no `next`",
+            "the stage `l` has the key `then`: a group's keys are `start`, `stages`, `loop` and \
+             `next`",
+        ],
     );
 }
 
 #[test_log::test]
-fn a_start_that_is_no_stage_of_the_loop_is_a_problem() {
+fn a_start_that_is_no_stage_of_the_group_is_a_problem() {
     assert_problems(
         &with_stages(
             "  l:\n    loop: 2\n    start: a\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n",
+             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    next:\n      \
+             passed: {}\n      failed: {}\n",
         ),
-        &["the loop `l` starts with `a`, which is not a stage of the loop"],
+        &["the group `l` starts with `a`, which is not a stage of the group"],
+    );
+}
+
+#[test_log::test]
+fn a_group_that_no_outcome_ends_is_a_problem() {
+    assert_problems(
+        &with_stages(
+            "  g:\n    start: x\n    stages:\n      x:\n        worker: w\n        prompt: p.md\n        \
+             result: r.json\n        next:\n          again:\n            then: y\n      y:\n        \
+             worker: w\n        prompt: p.md\n        result: r.json\n        next:\n          \
+             again:\n            then: x\n    next: {}\n",
+        ),
+        &[
+            "the group `g` has no outcome that ends it",
+            "a path leads from the stage `x` back to it, by `y` and `x`: only a loop repeats \
+             stages",
+        ],
+    );
+}
+
+#[test_log::test]
+fn a_groups_next_has_an_entry_for_each_outcome_that_ends_it_and_no_other() {
+    assert_problems(
+        &with_stages(
+            "  g:\n    start: x\n    stages:\n      x:\n        wait: checks\n        deadline: 1h\n        \
+             next:\n          passed: {}\n          failed:\n            then: y\n      y:\n        \
+             worker: w\n        prompt: p.md\n        result: r.json\n        next:\n          \
+             gave-up: {}\n    next:\n      passed: {}\n      failed: {}\n",
+        ),
+        &[
+            "the stage `g`'s `next` has no entry for the outcome `gave-up`, which ends the group",
+            "the stage `g`'s `next` has an entry for `failed`, which is not an outcome that ends \
+             the group",
+        ],
     );
 }
 
@@ -1412,42 +1602,62 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         with_stages(&format!(
             "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
              deadline: 1h\n        next:\n          passed:\n            then: {then}\n          \
-             failed: {{}}\n    then: a\n"
+             failed: {{}}\n    next:\n      failed:\n        then: a\n"
         ))
     };
     assert_problems(
         &in_loop("a"),
         &[
-            "the stage `x`'s outcome `passed` leads to `a`, which is not a stage of the loop `l`: \
-           a stage of a loop names a stage of the same loop, or `end`",
+            "the stage `x`'s outcome `passed` leads to `a`, which is not a stage of the group \
+             `l`: a stage of a group names a stage of the same group, or `end`",
         ],
     );
     assert_problems(
         &in_loop("xx"),
+        &["the stage `x`'s outcome `passed` leads to `xx`, which is not a stage"],
+    );
+    let in_group = |then: &str| {
+        with_stages(&format!(
+            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
+             deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
+             passed: {{}}\n      failed: {{}}\n  b:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
+             next:\n      done:\n        then: {then}\n"
+        ))
+    };
+    assert_problems(
+        &in_group("x"),
         &[
-            "the stage `x`'s outcome `passed` leads to `xx`, which is not a stage of the loop `l`: \
-           a stage of a loop names a stage of the same loop, or `end`",
+            "the stage `b`'s outcome `done` leads to `x`, which is a stage of the group `l`: a \
+             stage outside a group names the group",
         ],
     );
-    assert_problems(
-        &format!(
-            "{}  b:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      done:\n        then: x\n",
-            in_loop("end")
-        ),
-        &[
-            "the stage `b`'s outcome `done` leads to `x`, which is a stage of the loop `l`: a \
-           stage outside a loop names the loop",
-        ],
+    assert!(check(&in_group("l")).is_ok());
+    let to_inner = NESTED.replace(
+        "                then: fix-up\n",
+        "                then: fix\n",
     );
     assert_problems(
-        &format!(
-            "{}  l2:\n    loop: 1\n    start: y\n    stages:\n      y:\n        wait: checks\n        deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    then: x\n",
-            in_loop("end")
-        ),
+        &to_inner,
         &[
-            "the loop `l2` leads to `x`, which is a stage of the loop `l`: a stage outside a loop \
-           names the loop",
+            "the stage `review`'s outcome `changes` leads to `fix`, which is not a stage of the \
+             group `verify`: a stage of a group names a stage of the same group, or `end`",
         ],
+    );
+    let from_outside = NESTED.replace(
+        "    next:\n      approved:\n        then: after\n",
+        "    next:\n      approved:\n        then: ci\n",
+    );
+    assert_problems(
+        &from_outside,
+        &[
+            "the stage `outer`'s outcome `approved` leads to `ci`, which is a stage of the group \
+             `fix-up`: a stage outside a group names the group",
+        ],
+    );
+    assert_eq!(
+        problems(&NESTED.replace("    then: fix\n", "    then: ci\n")),
+        Vec::<String>::new(),
+        "an entry of `on` names a stage at any depth"
     );
 }
 
@@ -1477,10 +1687,37 @@ fn a_path_back_to_a_stage_outside_a_loop_is_a_problem() {
     assert_problems(
         &with_stages(&format!(
             "{}  l:\n    loop: 1\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    then: b\n",
+             deadline: 1h\n        next:\n          passed: {{}}\n          failed: {{}}\n    next:\n      \
+             passed:\n        then: b\n      failed: {{}}\n",
             stage("b", "l")
         )),
         &["a path leads from the stage `b` back to it, by `l` and `b`: only a loop repeats stages"],
+    );
+    let through_fix = NESTED.replace(
+        "                  failed: {}\n            next:\n",
+        "                  failed:\n                    then: fix\n            next:\n",
+    );
+    assert_problems(
+        &through_fix,
+        &[
+            "the stage `fix-up`'s `next` has an entry for `failed`, which is not an outcome that \
+             ends the group",
+            "a path leads from the stage `fix` back to it, by `ci` and `fix`: only a loop repeats \
+             stages",
+        ],
+    );
+    let through_review = NESTED.replace(
+        "              approved: {}\n              changes:\n",
+        "              approved:\n                then: review\n              changes:\n",
+    );
+    assert_problems(
+        &through_review,
+        &[
+            "the stage `verify`'s `next` has an entry for `approved`, which is not an outcome \
+             that ends the group",
+            "a path leads from the stage `review` back to it, by `review`: only a loop repeats \
+             stages",
+        ],
     );
 }
 
@@ -1884,9 +2121,9 @@ fn a_wait_for_a_pull_request_that_the_event_rules_out_is_a_problem() {
 fn the_paths_of_an_entry_go_through_loops_and_out_of_them() {
     let text = "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        \
          worker: w\n        prompt: p.md\n        result: r.json\n        can:\n          \
-         create_pull_request: {}\n        next:\n          done: {}\n    then: after\n  after:\n    \
-         worker: w\n    prompt: p.md\n    result: r.json\n    can:\n      add_comment: {}\n    next:\n      \
-         done: {}\non:\n  - event: workflow_run_completed\n    then: l\n";
+         create_pull_request: {}\n        next:\n          done: {}\n    next:\n      done:\n        \
+         then: after\n  after:\n    worker: w\n    prompt: p.md\n    result: r.json\n    can:\n      \
+         add_comment: {}\n    next:\n      done: {}\non:\n  - event: workflow_run_completed\n    then: l\n";
     assert_problems(
         text,
         &[
@@ -1899,32 +2136,48 @@ fn the_paths_of_an_entry_go_through_loops_and_out_of_them() {
 }
 
 #[test_log::test]
-fn the_paths_of_an_entry_go_on_after_a_loop_that_no_outcome_ends() {
+fn the_paths_of_an_entry_at_a_stage_in_a_group_leave_it_by_its_next_for_the_same_outcome() {
     let text = r"
 workers:
   w: {}
 stages:
   l:
-    loop: 2
-    start: x
+    start: y
     stages:
+      y:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          failed: {}
+          done:
+            then: x
       x:
         worker: w
         prompt: p.md
         result: r.json
         next:
-          again:
-            then: x
-    then: after
+          done: {}
+    next:
+      failed:
+        then: elsewhere
+      done:
+        then: after
   after:
     wait: checks
     deadline: 1h
     next:
       passed: {}
       failed: {}
+  elsewhere:
+    wait: merge-allowed
+    deadline: 1h
+    next:
+      allowed: {}
+      behind: {}
 on:
   - event: workflow_run_completed
-    then: l
+    then: x
 ";
     assert_problems(
         text,
@@ -1936,7 +2189,7 @@ on:
 }
 
 #[test_log::test]
-fn an_entry_that_names_a_stage_of_a_loop_has_no_path_of_its_own() {
+fn an_entry_that_names_a_stage_of_a_group_starts_its_run_in_the_group() {
     let text = r"
 workers: {}
 stages:
@@ -1950,6 +2203,9 @@ stages:
         next:
           passed: {}
           failed: {}
+    next:
+      passed: {}
+      failed: {}
 on:
   - event: workflow_run_completed
     then: x
@@ -1957,8 +2213,8 @@ on:
     assert_problems(
         text,
         &[
-            "entry 1 of `on` leads to `x`, which is a stage of the loop `l`: a stage outside a \
-           loop names the loop",
+            "the stage `x` waits for `checks`, and entry 1 of `on` leads there: a run that \
+           `workflow_run_completed` starts has no pull request",
         ],
     );
 }
@@ -2056,13 +2312,17 @@ fn a_worker_named_in_a_misshapen_reference_is_not_said_to_be_named_by_no_stage()
 }
 
 #[test_log::test]
-fn a_loop_with_problems_of_its_own_still_leads_an_entry_on_to_its_then() {
+fn a_group_without_a_start_still_leads_an_entry_on_to_its_next() {
     assert_problems(
-        "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    stages: {}\n    then: after\n  after:\n    \
-         worker: w\n    prompt: p.md\n    result: r.json\n    can:\n      add_comment: {}\n    next:\n      \
-         done: {}\non:\n  - event: cron_fired\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: l\n",
+        "workers:\n  w: {}\nstages:\n  l:\n    loop: 2\n    stages: {}\n    next:\n      done:\n        \
+         then: after\n  after:\n    worker: w\n    prompt: p.md\n    result: r.json\n    can:\n      \
+         add_comment: {}\n    next:\n      done: {}\non:\n  - event: cron_fired\n    schedule:\n      \
+         cron: \"0 6 * * 1\"\n    then: l\n",
         &[
             "the stage `l` has no `start`",
+            "the group `l` has no outcome that ends it",
+            "the stage `l`'s `next` has an entry for `done`, which is not an outcome that ends \
+             the group",
             "the stage `after` can ask for `add_comment`, and entry 1 of `on` leads there: a run \
              that `cron_fired` starts has no item",
         ],
@@ -2098,8 +2358,28 @@ fn a_stage_of_a_loop_that_shares_its_name_with_one_outside_leads_to_the_one_of_i
     assert_problems(
         &with_stages(
             "  l:\n    loop: 2\n    start: a\n    stages:\n      a:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed:\n            then: a\n          failed: {}\n",
+             deadline: 1h\n        next:\n          passed:\n            then: a\n          failed: {}\n    \
+             next:\n      failed: {}\n",
         ),
         &["two stages are named `a`"],
+    );
+}
+
+#[test_log::test]
+fn a_group_whose_outcomes_its_stages_problems_hide_has_no_problem_of_its_outcomes() {
+    assert_problems(
+        &with_stages(
+            "  g:\n    start: x\n    stages:\n      x:\n        wait: checks\n        deadline: 1h\n        \
+             next:\n          passed:\n            then: Bad\n          failed: {}\n    next:\n      \
+             failed: {}\n",
+        ),
+        &[
+            "the stage `x`'s outcome `passed`'s `then` `Bad` is not lowercase letters and digits \
+             in groups joined by a single `-`",
+        ],
+    );
+    assert_problems(
+        &with_stages("  g:\n    start: x\n    next:\n      done: {}\n"),
+        &["the stage `g` has no `stages`"],
     );
 }

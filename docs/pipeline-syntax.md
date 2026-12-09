@@ -59,7 +59,7 @@ stages:
   problem as `FILE: PROBLEM` and exits with status 1, or prints nothing and
   exits with status 0.
 - **Names.** A worker's or a stage's name is lowercase letters and digits, in
-  one or more groups joined by a single `-`, such as `fix-ci`, of at most 32
+  one or more parts joined by a single `-`, such as `fix-ci`, of at most 32
   characters. `end` is no stage's or worker's name.
 - **Durations** are as in [Settings](settings.md#durations-and-times).
 
@@ -158,21 +158,24 @@ works.
 
 ### `on[*].then`
 
-Required. The name of the stage that the run starts at.
+Required. The name of the stage that the run starts at: any stage, in a group
+or not. A run that starts at a stage in groups is in each of them from that
+stage on, in the first round of each loop among them.
 
 ## `stages`
 
 A mapping of each stage's name to the stage. A stage's name is unique in the
-pipeline, the stages of loops included. A stage is one of three kinds, told
+pipeline, the stages of groups included. A stage is one of three kinds, told
 apart by its keys:
 
 | Kind | Keys |
 | --- | --- |
 | an agent stage | `worker`, `prompt`, `result`, `can`, `next` |
 | a wait | `wait`, `deadline`, `next` |
-| a loop | `loop`, `start`, `stages`, `then` |
+| a group | `start`, `stages`, `loop`, `next` |
 
-Outside a loop, no path of `then` leads from a stage back to it.
+In each list of stages but a loop's own, no path of `then` leads from a stage
+back to it.
 
 ### `stages.<stage_id>.worker`
 
@@ -211,14 +214,14 @@ leads to (no item), and so is `create_pull_request` in a stage that
 
 ### `stages.<stage_id>.next`
 
-Required, for an agent stage and a wait. A mapping with an entry for each of
-the stage's outcomes, and no other.
+Required. A mapping with an entry for each of the stage's outcomes, and no
+other. A group's outcomes are the outcomes with which its own stages end it.
 
 ### `stages.<stage_id>.next.<outcome>.then`
 
 The name of the stage that follows the outcome, after Linewright has made the
-outputs of the result. `end`, or no `then`, ends the run, or, in a loop, ends
-the loop.
+outputs of the result. `end`, or no `then`, ends the run, or, in a group,
+ends the group.
 
 ```yaml
 next:
@@ -237,54 +240,89 @@ Required, for a wait. What the run waits for: `checks` or `merge-allowed`
 Required, for a wait. How long the wait lasts at most, as a duration. When it
 passes, the run fails.
 
-### `stages.<stage_id>.loop`
-
-Required, for a loop. How many rounds the loop does at most: a whole number, 1
-or more. A round starts each time the loop's `start` stage is reached. The run
-fails if the loop would start more rounds than `loop`.
-
 ### `stages.<stage_id>.start`
 
-Required, for a loop. The name of the loop's stage that each round starts
-with.
+Required, for a group. The name of the group's own stage that a run starts
+with when it comes to the group. Where that stage is a group too, the run
+starts at that group's `start`, and so on.
 
 ### `stages.<stage_id>.stages`
 
-Required, for a loop. A mapping of the loop's own stages, as `stages` holds
-them: agent stages and waits, and no loop. A `then` of a stage in the loop
-names a stage of the same loop, or `end`, which ends the loop. A stage outside
-the loop names the loop, not a stage in it.
+Required, for a group. A mapping of the group's own stages, as `stages` holds
+them, of any kind: a group can hold groups. A `then` of a stage in the group
+names a stage of the same group, or `end`, which ends the group. A stage
+outside the group names the group, not a stage in it.
 
-### `stages.<stage_id>.then`
+A group ends with the outcome of the stage that ended it, and its `next` says
+what follows that outcome. An outcome that ends the group with no `then` in
+the group's `next` ends the group around it too, with the same outcome, or the
+run. A group has at least one outcome that ends it.
 
-For a loop. The name of the stage that follows the loop. `end`, or no `then`,
-ends the run.
+### `stages.<stage_id>.loop`
+
+For a group, which makes it a loop. How many rounds the loop does at most: a
+whole number, 1 or more. The first round starts as the run comes to the loop,
+at its `start` or, for a run that starts in it, at another of its stages. Each
+time the run comes back to the loop's `start`, the next round starts. The run
+fails if the loop would start more rounds than `loop`. A run that comes to
+the loop again counts its rounds from 1.
 
 ```yaml
-fix-checks:
-  loop: 2
-  start: fix-ci
+implement:
+  start: write
   stages:
-    fix-ci:
-      worker: fix-ci
-      prompt: prompts/fix-ci.md
-      result: results/fix-ci.schema.json
-      can:
-        push_to_pull_request_branch: {}
+    write:
+      worker: implement
+      prompt: prompts/implement.md
+      result: results/implement.schema.json
       next:
         done:
-          then: checks-again
+          then: checks
         gave-up: {}
-    checks-again:
+    checks:
       wait: checks
       deadline: 6h
       next:
-        passed:
-          then: end
+        passed: {}
         failed:
-          then: fix-ci
-  then: ready
+          then: fix-checks
+    fix-checks:
+      loop: 2
+      start: fix-ci
+      stages:
+        fix-ci:
+          worker: fix-ci
+          prompt: prompts/fix-ci.md
+          result: results/fix-ci.schema.json
+          can:
+            push_to_pull_request_branch: {}
+          next:
+            done:
+              then: checks-again
+            gave-up: {}
+        checks-again:
+          wait: checks
+          deadline: 6h
+          next:
+            passed: {}
+            failed:
+              then: fix-ci
+      next:
+        passed: {}
+        gave-up: {}
+  next:
+    passed:
+      then: ready
+    gave-up: {}
 ```
+
+Here `fix-checks` ends with `passed` or `gave-up`, and so does `implement`,
+whose `next` leads to `ready` once the checks pass.
+
+Earlier releases gave a loop one `then` for every outcome that ends it. A
+pipeline file with a loop's `then` has a problem: give the loop a `next` with
+an entry for each of those outcomes instead. `serve` brings the pipeline files
+that it kept for runs and benchmark runs to this syntax as it upgrades.
 
 ## Prompts
 

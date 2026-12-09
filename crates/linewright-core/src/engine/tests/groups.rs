@@ -1,5 +1,5 @@
 use super::*;
-use crate::pipeline::check_nested;
+use crate::pipeline::check_pipeline;
 
 /// A loop in a loop: each round of `outer` builds, then fixes the checks
 /// in up to two rounds of `checks`, then is reviewed, which asks for
@@ -42,7 +42,9 @@ stages:
             next:
               done:
                 then: ci
-        then: review
+        next:
+          passed:
+            then: review
       review:
         worker: w
         prompt: p.md
@@ -52,11 +54,12 @@ stages:
             then: end
           changes:
             then: build
-    then: end
+    next:
+      approved: {}
 ";
 
 fn nested() -> Pipeline {
-    check_nested(NESTED)
+    check_pipeline(Some(NESTED)).unwrap()
 }
 
 fn frame(group: &str, n: u32) -> Frame {
@@ -299,5 +302,203 @@ fn a_position_in_groups_other_than_those_around_its_stage_is_a_mismatch() {
             &nested(),
         )
         .unwrap_err(),
+    );
+}
+
+/// A group in a group in a loop: each round of `outer` builds, then
+/// verifies. A review that approves ends `verify` and `outer` and goes on
+/// to `after`; one that asks for changes has `fix-up` fix them and wait for
+/// the checks. Checks that pass end `fix-up` and `verify` with `passed`,
+/// which starts the next round of `outer`; checks that fail end all three
+/// and the run. The second entry starts its runs at `fix`.
+const DEEP: &str = r"
+workers:
+  w: {}
+on:
+  - event: issue_labeled
+    then: outer
+  - event: issue_commented
+    then: fix
+stages:
+  outer:
+    loop: 2
+    start: build
+    stages:
+      build:
+        worker: w
+        prompt: p.md
+        result: r.json
+        next:
+          done:
+            then: verify
+      verify:
+        start: review
+        stages:
+          review:
+            worker: w
+            prompt: p.md
+            result: r.json
+            next:
+              approved: {}
+              changes:
+                then: fix-up
+          fix-up:
+            start: fix
+            stages:
+              fix:
+                worker: w
+                prompt: p.md
+                result: r.json
+                next:
+                  done:
+                    then: ci
+              ci:
+                wait: checks
+                deadline: 6h
+                next:
+                  passed: {}
+                  failed: {}
+            next:
+              passed: {}
+              failed: {}
+        next:
+          approved: {}
+          passed:
+            then: build
+          failed: {}
+    next:
+      approved:
+        then: after
+      failed: {}
+  after:
+    worker: w
+    prompt: p.md
+    result: r.json
+    next:
+      done: {}
+";
+
+fn deep() -> Pipeline {
+    check_pipeline(Some(DEEP)).unwrap()
+}
+
+/// What follows `acting` in a run of [`DEEP`] that its entry
+/// `entry_number` started.
+fn deep_after(entry_number: u32, acting: After) -> Advance {
+    let state = RunState {
+        entry: entry(entry_number),
+        ..run(At::Acting(acting), Root::Pipeline)
+    };
+    advance(&state, &deep(), Happened::OutputsMade, at(12, 0)).unwrap()
+}
+
+fn ended(position: Position, outcome_name: &str) -> After {
+    After::Outcome {
+        position,
+        outcome: outcome(outcome_name),
+    }
+}
+
+#[test_log::test]
+fn a_run_from_its_start_ends_each_group_in_a_group_in_a_loop_with_the_outcome_its_next_maps() {
+    assert_eq!(
+        deep_after(1, After::Entry),
+        Advance::Work {
+            position: at_stage("build", &[("outer", 1)]),
+            moved: Moved {
+                ends: 0,
+                enters: vec![frame("outer", 1)],
+            },
+        }
+    );
+    assert_eq!(
+        deep_after(1, ended(at_stage("build", &[("outer", 1)]), "done")),
+        Advance::Work {
+            position: at_stage("review", &[("outer", 1), ("verify", 1)]),
+            moved: Moved {
+                ends: 0,
+                enters: vec![frame("verify", 1)],
+            },
+        }
+    );
+    assert_eq!(
+        deep_after(
+            1,
+            ended(
+                at_stage("review", &[("outer", 1), ("verify", 1)]),
+                "changes"
+            )
+        ),
+        Advance::Work {
+            position: at_stage("fix", &[("outer", 1), ("verify", 1), ("fix-up", 1)]),
+            moved: Moved {
+                ends: 0,
+                enters: vec![frame("fix-up", 1)],
+            },
+        }
+    );
+    assert_eq!(
+        deep_after(
+            1,
+            ended(
+                at_stage("ci", &[("outer", 1), ("verify", 1), ("fix-up", 1)]),
+                "passed"
+            )
+        ),
+        Advance::Work {
+            position: at_stage("build", &[("outer", 2)]),
+            moved: Moved {
+                ends: 2,
+                enters: vec![],
+            },
+        },
+        "`passed` ends `fix-up` and `verify`, whose `next` starts the next round of `outer`"
+    );
+    assert_eq!(
+        deep_after(
+            1,
+            ended(
+                at_stage("review", &[("outer", 2), ("verify", 1)]),
+                "approved"
+            )
+        ),
+        Advance::Work {
+            position: at_stage("after", &[]),
+            moved: Moved {
+                ends: 2,
+                enters: vec![],
+            },
+        },
+        "`approved` ends `verify` and `outer`, whose `next` leads to `after`"
+    );
+}
+
+#[test_log::test]
+fn a_run_from_an_entry_at_an_inner_stage_is_in_each_group_around_it_and_ends_them() {
+    assert_eq!(
+        deep_after(2, After::Entry),
+        Advance::Work {
+            position: at_stage("fix", &[("outer", 1), ("verify", 1), ("fix-up", 1)]),
+            moved: Moved {
+                ends: 0,
+                enters: vec![frame("outer", 1), frame("verify", 1), frame("fix-up", 1)],
+            },
+        }
+    );
+    assert_eq!(
+        deep_after(
+            2,
+            ended(
+                at_stage("ci", &[("outer", 1), ("verify", 1), ("fix-up", 1)]),
+                "failed"
+            )
+        ),
+        Advance::Done {
+            moved: Moved {
+                ends: 3,
+                enters: vec![],
+            },
+        },
+        "`failed` ends `fix-up`, `verify` and `outer`, and so the run"
     );
 }
