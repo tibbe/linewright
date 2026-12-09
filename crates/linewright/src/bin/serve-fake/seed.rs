@@ -41,6 +41,10 @@ const MAINTAINER: &str = "maintainer";
 const REPORTER: &str = "reporter";
 const DESIGNER: &str = "designer";
 
+/// The commit of the default branch that the seed's runs without an item
+/// and its waits for checks are about.
+const SEED_COMMIT: &str = "5ff00348cb5a392276a772be09ca518186fc4e3e";
+
 /// How long the fake agent takes over each step of a session.
 const BRISK_MILLIS: u64 = 1000;
 
@@ -2192,6 +2196,270 @@ pub async fn working_run(work_dir: &Path) -> Result<()> {
     .await
 }
 
+/// The runs through the loop `fix-checks`, after [`WORKING_RUN`]: one done
+/// after it left the loop, one that failed in it, and one working in it.
+const LOOPED_RUNS: [i64; 3] = [WORKING_RUN + 1, WORKING_RUN + 2, WORKING_RUN + 3];
+
+/// A run the seed records with its visits.
+struct LoopedRun<'a> {
+    id: i64,
+    started_at: &'a str,
+    outcome: &'a str,
+    ended_at: Option<&'a str>,
+    reason: Option<&'a str>,
+    visits: Vec<SeedVisit<'a>>,
+}
+
+/// A visit of a run the seed records, as the database keeps it.
+struct SeedVisit<'a> {
+    visit: i64,
+    /// The visit of the group it is in.
+    parent: Option<i64>,
+    stage: &'a str,
+    round: i64,
+    /// `agent`, `wait` or `group`.
+    kind: &'a str,
+    outcome: Option<&'a str>,
+    started_at: &'a str,
+    ended_at: Option<&'a str>,
+}
+
+impl SeedVisit<'_> {
+    /// Records it in `pool`'s database as a visit of run `run`, a wait's
+    /// about [`SEED_COMMIT`].
+    async fn insert(&self, pool: &sqlx::SqlitePool, run: i64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO run_stages
+                (run, visit, parent, stage, round, kind, wait_commit, outcome, started_at, ended_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(run)
+        .bind(self.visit)
+        .bind(self.parent)
+        .bind(self.stage)
+        .bind(self.round)
+        .bind(self.kind)
+        .bind((self.kind == "wait").then_some(SEED_COMMIT))
+        .bind(self.outcome)
+        .bind(self.started_at)
+        .bind(self.ended_at)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// Records in the database of `work_dir` the runs [`LOOPED_RUNS`], with no
+/// item, each through `implement` into the loop `fix-checks`, around the
+/// wait `checks` and the agent stage `fix-ci`: the first left the loop in
+/// its second round for `review` and was done at 06:50, the second failed
+/// at `fix-ci` at 07:45, and the third works at `fix-ci` since 08:58. A
+/// schedule started each, from [`held_files`], so a start leaves the one
+/// in flight as it is.
+///
+/// # Errors
+///
+/// When the database cannot be written.
+pub async fn looped_runs(work_dir: &Path) -> Result<()> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let files = keep_seed_files(&pool, "held", &held_files()).await?;
+    let [left, failed, working] = LOOPED_RUNS;
+    let runs = [
+        LoopedRun {
+            id: left,
+            started_at: "2026-03-02T06:00:00Z",
+            outcome: "done",
+            ended_at: Some("2026-03-02T06:50:00Z"),
+            reason: None,
+            visits: vec![
+                SeedVisit {
+                    visit: 1,
+                    parent: None,
+                    stage: "implement",
+                    round: 1,
+                    kind: "agent",
+                    outcome: Some("done"),
+                    started_at: "2026-03-02T06:00:00Z",
+                    ended_at: Some("2026-03-02T06:10:00Z"),
+                },
+                SeedVisit {
+                    visit: 2,
+                    parent: None,
+                    stage: "fix-checks",
+                    round: 1,
+                    kind: "group",
+                    outcome: Some("passed"),
+                    started_at: "2026-03-02T06:10:00Z",
+                    ended_at: Some("2026-03-02T06:40:00Z"),
+                },
+                SeedVisit {
+                    visit: 3,
+                    parent: Some(2),
+                    stage: "checks",
+                    round: 1,
+                    kind: "wait",
+                    outcome: Some("failed"),
+                    started_at: "2026-03-02T06:10:00Z",
+                    ended_at: Some("2026-03-02T06:15:00Z"),
+                },
+                SeedVisit {
+                    visit: 4,
+                    parent: Some(2),
+                    stage: "fix-ci",
+                    round: 1,
+                    kind: "agent",
+                    outcome: Some("fixed"),
+                    started_at: "2026-03-02T06:15:00Z",
+                    ended_at: Some("2026-03-02T06:30:00Z"),
+                },
+                SeedVisit {
+                    visit: 5,
+                    parent: Some(2),
+                    stage: "checks",
+                    round: 2,
+                    kind: "wait",
+                    outcome: Some("passed"),
+                    started_at: "2026-03-02T06:30:00Z",
+                    ended_at: Some("2026-03-02T06:40:00Z"),
+                },
+                SeedVisit {
+                    visit: 6,
+                    parent: None,
+                    stage: "review",
+                    round: 1,
+                    kind: "agent",
+                    outcome: Some("approved"),
+                    started_at: "2026-03-02T06:40:00Z",
+                    ended_at: Some("2026-03-02T06:50:00Z"),
+                },
+            ],
+        },
+        LoopedRun {
+            id: failed,
+            started_at: "2026-03-02T07:00:00Z",
+            outcome: "failed",
+            ended_at: Some("2026-03-02T07:45:00Z"),
+            reason: Some("it timed out after 30m"),
+            visits: vec![
+                SeedVisit {
+                    visit: 1,
+                    parent: None,
+                    stage: "implement",
+                    round: 1,
+                    kind: "agent",
+                    outcome: Some("done"),
+                    started_at: "2026-03-02T07:00:00Z",
+                    ended_at: Some("2026-03-02T07:10:00Z"),
+                },
+                SeedVisit {
+                    visit: 2,
+                    parent: None,
+                    stage: "fix-checks",
+                    round: 1,
+                    kind: "group",
+                    outcome: None,
+                    started_at: "2026-03-02T07:10:00Z",
+                    ended_at: None,
+                },
+                SeedVisit {
+                    visit: 3,
+                    parent: Some(2),
+                    stage: "checks",
+                    round: 1,
+                    kind: "wait",
+                    outcome: Some("failed"),
+                    started_at: "2026-03-02T07:10:00Z",
+                    ended_at: Some("2026-03-02T07:15:00Z"),
+                },
+                SeedVisit {
+                    visit: 4,
+                    parent: Some(2),
+                    stage: "fix-ci",
+                    round: 1,
+                    kind: "agent",
+                    outcome: None,
+                    started_at: "2026-03-02T07:15:00Z",
+                    ended_at: Some("2026-03-02T07:45:00Z"),
+                },
+            ],
+        },
+        LoopedRun {
+            id: working,
+            started_at: "2026-03-02T08:50:00Z",
+            outcome: "working",
+            ended_at: None,
+            reason: None,
+            visits: vec![
+                SeedVisit {
+                    visit: 1,
+                    parent: None,
+                    stage: "implement",
+                    round: 1,
+                    kind: "agent",
+                    outcome: Some("done"),
+                    started_at: "2026-03-02T08:50:00Z",
+                    ended_at: Some("2026-03-02T08:55:00Z"),
+                },
+                SeedVisit {
+                    visit: 2,
+                    parent: None,
+                    stage: "fix-checks",
+                    round: 1,
+                    kind: "group",
+                    outcome: None,
+                    started_at: "2026-03-02T08:55:00Z",
+                    ended_at: None,
+                },
+                SeedVisit {
+                    visit: 3,
+                    parent: Some(2),
+                    stage: "checks",
+                    round: 1,
+                    kind: "wait",
+                    outcome: Some("failed"),
+                    started_at: "2026-03-02T08:55:00Z",
+                    ended_at: Some("2026-03-02T08:58:00Z"),
+                },
+                SeedVisit {
+                    visit: 4,
+                    parent: Some(2),
+                    stage: "fix-ci",
+                    round: 1,
+                    kind: "agent",
+                    outcome: None,
+                    started_at: "2026-03-02T08:58:00Z",
+                    ended_at: None,
+                },
+            ],
+        },
+    ];
+    for run in runs {
+        SeedRun {
+            id: run.id,
+            started_at: run.started_at,
+            event: scheduled(run.started_at),
+            item: None,
+            entry: 2,
+            files,
+            branch: None,
+            outcome: run.outcome,
+            ended_at: run.ended_at,
+            reason: run.reason,
+            discarded: false,
+        }
+        .insert(&pool)
+        .await?;
+        for visit in &run.visits {
+            visit.insert(&pool, run.id).await?;
+        }
+    }
+    pool.close().await;
+    Ok(())
+}
+
 /// The runs of the seed's pipeline that walked its stages before the clock
 /// starts: one that failed at `split` once its result went back, on the
 /// tracking issue #4, one that waits for checks on #8, and one cancelled at
@@ -2340,7 +2608,7 @@ pub async fn walked_runs(work_dir: &Path) -> Result<()> {
     ] {
         insert_session(&pool, run, seq, session, true).await?;
     }
-    let commit = "5ff00348cb5a392276a772be09ca518186fc4e3e";
+    let commit = SEED_COMMIT;
     let stages = [
         (
             failed,
@@ -2451,7 +2719,7 @@ pub async fn itemless_runs(work_dir: &Path) -> Result<()> {
         .filename(work_dir.join("linewright.db"))
         .foreign_keys(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
-    let commit = "5ff00348cb5a392276a772be09ca518186fc4e3e";
+    let commit = SEED_COMMIT;
     let events = [
         (
             json!({"event": "push", "branch": DEFAULT_BRANCH, "commit": commit, "actor": MAINTAINER}),
@@ -2491,7 +2759,7 @@ pub async fn itemless_runs(work_dir: &Path) -> Result<()> {
                 "workflow": "CI",
                 "attempt": 1,
                 "conclusion": "failure",
-                "commit": "5ff00348cb5a392276a772be09ca518186fc4e3e",
+                "commit": SEED_COMMIT,
                 "url": "https://github.com/acme/widgets/actions/runs/7/attempts/1",
                 "branch": DEFAULT_BRANCH,
                 "actor": MAINTAINER,

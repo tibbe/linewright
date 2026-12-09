@@ -24,7 +24,7 @@ use linewright_core::domain::Timestamp;
 use linewright_core::factory::NotDone;
 use linewright_core::logs::{KeptRuns, LogsError, RunRecords, Which};
 use linewright_core::phrase::Status;
-use linewright_core::runs::{Output, Ran, RunId};
+use linewright_core::runs::{Output, Ran, RunId, Visit};
 use linewright_core::transcript::said::{self, Accounted, Head, Said, Span, Written};
 use linewright_core::transcript::{
     self, Call, Change, Changed, CloneEnded, Course, EntryAt, Feed, INTERRUPTED, Lasted, Layout,
@@ -1359,12 +1359,37 @@ struct OutlineRegion {
 
 /// A row of Stages.
 struct StageRow {
+    /// Its id, by its visit.
+    id: String,
+    /// The row of the group it is in; `None` outside every group.
+    under: Option<Under>,
+    /// How many groups it is in.
+    depth: usize,
+    /// For a group's row, its button.
+    group: Option<GroupButton>,
     stage: String,
     outcome: StageCell,
     /// Each an item name.
     outputs: Vec<Html>,
     started: Html,
     duration: Html,
+}
+
+/// The row of the group a row of Stages is in.
+struct Under {
+    /// That row's id.
+    id: String,
+    /// Whether the row starts hidden: that row, or one it is in, starts
+    /// closed.
+    hidden: bool,
+}
+
+/// The button of a group's row, which opens and closes it.
+struct GroupButton {
+    /// Whether the row starts open.
+    open: bool,
+    /// The ids of the rows of its own stages.
+    controls: Vec<String>,
 }
 
 /// A stage's Outcome cell.
@@ -1380,26 +1405,54 @@ impl OutlineRegion {
         let repo = &sources.work_dir.repo;
         OutlineRegion {
             failed: outline.heading.reason.clone(),
-            stages: TableRows::of(
-                outline
-                    .stages
-                    .iter()
-                    .map(|stage| StageRow::of(repo, stage))
-                    .collect(),
-                "stages",
-            ),
+            stages: TableRows::of(StageRow::all(repo, &outline.stages, None, 0), "stages"),
         }
     }
 }
 
 impl StageRow {
-    fn of(repo: &str, stage: &StageScreen) -> StageRow {
+    /// The rows of `stages`, which are under `under`, each group's followed
+    /// by those of its own stages.
+    fn all(
+        repo: &str,
+        stages: &[StageScreen],
+        under: Option<&Under>,
+        depth: usize,
+    ) -> Vec<StageRow> {
+        let mut rows = vec![];
+        for stage in stages {
+            let row = StageRow::of(repo, stage, under, depth);
+            let own = stage.stages.as_deref().map(|own| {
+                let under = Under {
+                    hidden: under.is_some_and(|under| under.hidden) || !stage.starts_open(),
+                    id: row.id.clone(),
+                };
+                StageRow::all(repo, own, Some(&under), depth + 1)
+            });
+            rows.push(row);
+            rows.extend(own.into_iter().flatten());
+        }
+        rows
+    }
+
+    /// `stage`'s row, under `under`, in `depth` groups.
+    fn of(repo: &str, stage: &StageScreen, under: Option<&Under>, depth: usize) -> StageRow {
         let outcome = match &stage.outcome {
             StageOutcome::Named(name) => StageCell::Named(name.clone().unwrap_or_default()),
             StageOutcome::Run(outcome) => StageCell::Status(outcome.status(), outcome.name()),
         };
         let since = stage.current().then_some(stage.started_at);
         StageRow {
+            id: stage_row_id(stage.visit),
+            under: under.map(|under| Under {
+                id: under.id.clone(),
+                hidden: under.hidden,
+            }),
+            depth,
+            group: stage.stages.as_ref().map(|own| GroupButton {
+                open: stage.starts_open(),
+                controls: own.iter().map(|own| stage_row_id(own.visit)).collect(),
+            }),
             stage: stage.stage.clone(),
             outcome,
             outputs: stage
@@ -1415,6 +1468,11 @@ impl StageRow {
             ),
         }
     }
+}
+
+/// The id of the row of Stages of `visit`.
+fn stage_row_id(visit: Visit) -> String {
+    format!("stage-{}", visit.get())
 }
 
 /// The id of the region of a transcript's page that No such thing stands

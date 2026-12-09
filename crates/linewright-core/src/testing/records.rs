@@ -239,18 +239,26 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         })],
         _ => vec![],
     };
-    for (visit, stage) in stages.iter().enumerate() {
+    let mut visits = vec![];
+    flatten_visits(&stages, None, &mut visits);
+    for (visit, (stage, parent)) in visits.into_iter().enumerate() {
         let wait = stage["wait"].as_bool().unwrap_or(false);
+        let visit_kind = match (stage["stages"].is_array(), wait) {
+            (true, _) => "group",
+            (false, true) => "wait",
+            (false, false) => "agent",
+        };
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, stage, round, kind, wait_commit, outcome, started_at, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run, visit, parent, stage, round, kind, wait_commit, outcome, started_at, ended_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(i64::try_from(visit + 1).unwrap())
+        .bind(parent.map(|parent| i64::try_from(parent).unwrap()))
         .bind(stage["stage"].as_str().unwrap_or_else(|| unusable("stage")))
         .bind(stage["round"].as_i64().unwrap_or(1))
-        .bind(if wait { "wait" } else { "agent" })
+        .bind(visit_kind)
         .bind(wait.then(|| stage["wait_commit"].as_str().unwrap_or(WAIT_COMMIT)))
         .bind(stage["outcome"].as_str())
         .bind(stage["started_at"].as_str().unwrap_or(started_at))
@@ -857,5 +865,20 @@ pub async fn sources_before_polling(work_dir: RepoWorkDir) -> Sources {
         benchmark_runs: BenchmarkRunsLink::default(),
         failed_runs: crate::api::FailedRunsLink::default(),
         exiting: WindingUp::new(clock).exiting(),
+    }
+}
+
+/// Pushes onto `visits` each of `stages`, with the visit of the group it is
+/// in, from 1, each group followed by its own `stages`.
+fn flatten_visits(
+    stages: &[serde_json::Value],
+    parent: Option<usize>,
+    visits: &mut Vec<(serde_json::Value, Option<usize>)>,
+) {
+    for stage in stages {
+        visits.push((stage.clone(), parent));
+        if let Some(under) = stage["stages"].as_array() {
+            flatten_visits(under, Some(visits.len()), visits);
+        }
     }
 }

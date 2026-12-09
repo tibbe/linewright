@@ -15,8 +15,17 @@
 <thead><tr><th class="text-left">Stage</th><th class="text-left">Outcome</th><th class="text-left">Outputs</th><th class="text-left">Started</th><th class="text-right">Duration</th></tr></thead>
 <tbody>
 {%- for stage in rows %}
-<tr>
-<th class="text-left">{{ stage.stage }}</th>
+<tr id="{{ stage.id }}"{% if let Some(under) = stage.under %} data-fold-of="{{ under.id }}"{% if under.hidden %} hidden{% endif %}{% endif %}>
+<th class="text-left"{% if stage.group.is_some() %} aria-labelledby="{{ stage.id }}-name"{% endif %}><div class="flex items-center">
+{%- for _ in 0..stage.depth %}<span class="spacer w-6 shrink-0"></span>{% endfor -%}
+<div class="flex items-center gap-1">
+{%- match stage.group -%}
+{%- when Some(group) -%}
+<button class="group btn btn-ghost btn-xs btn-square" type="button" aria-expanded="{{ group.open }}" aria-controls="{{ group.controls|join(" ") }}">{% call ui::icon(crate::icons::Icon::ChevronRight, crate::icons::IconSize::Button, "group-aria-expanded:hidden") %}{% endcall %}{% call ui::icon(crate::icons::Icon::ChevronDown, crate::icons::IconSize::Button, "hidden group-aria-expanded:block") %}{% endcall %}<span class="sr-only group-aria-expanded:hidden">Show the stages of {{ stage.stage }}</span><span class="sr-only hidden group-aria-expanded:block">Hide the stages of {{ stage.stage }}</span></button>
+{%- when None -%}
+<span class="chevron-slot size-6"></span>
+{%- endmatch -%}
+<span id="{{ stage.id }}-name" class="stage-name">{{ stage.stage }}</span></div></div></th>
 <td class="text-left">
 {%- match stage.outcome -%}
 {%- when StageCell::Named(name) -%}{{ name }}

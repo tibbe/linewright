@@ -30,8 +30,10 @@
 
   /**
    * Whether `attrName` of `element` is as the reader left it, opened or
-   * closed: a fold's or a confirmation's `open`, a fold row's button's
-   * `aria-expanded` or the `hidden` of a row under a fold row.
+   * closed: a fold's or a confirmation's `open`, the `aria-expanded` of the
+   * button of a fold row the reader opened or closed, or the `hidden` of a
+   * row under a fold row. A fold row the reader has not opened or closed
+   * opens and closes as the update says.
    */
   function leftByReader(element, attrName) {
     switch (element.tagName) {
@@ -39,7 +41,11 @@
       case "DIALOG":
         return attrName === "open";
       case "BUTTON":
-        return attrName === "aria-expanded" && element.hasAttribute("aria-controls");
+        return (
+          attrName === "aria-expanded" &&
+          element.hasAttribute("aria-controls") &&
+          folds.has(element.closest?.("tr[id]")?.id)
+        );
       case "TR":
         return attrName === "hidden" && element.hasAttribute("data-fold-of");
       default:
@@ -339,7 +345,7 @@
   const foldButtonSelector = "button[aria-expanded][aria-controls]";
 
   /** The button in the first cell of fold row `row` that opens it, if any. */
-  const foldButton = (row) => row?.querySelector?.(`:scope > :first-child > ${foldButtonSelector}`);
+  const foldButton = (row) => row?.querySelector?.(`:scope > :first-child ${foldButtonSelector}`);
 
   /** Whether fold row `id` shows the rows under it: it is open and shows itself. */
   function showsUnder(id) {

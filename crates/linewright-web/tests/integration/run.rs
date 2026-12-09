@@ -1771,7 +1771,9 @@ fn stages_shown(html: &Html) -> Vec<Vec<String>> {
                 .into_iter()
                 .map(|cell| {
                     let items = select_in(cell, ".output");
-                    if items.is_empty() {
+                    if let Some(&name) = select_in(cell, ".stage-name").first() {
+                        text(name)
+                    } else if items.is_empty() {
                         text(cell)
                     } else {
                         items.into_iter().map(text).collect::<Vec<_>>().join("; ")
@@ -1962,6 +1964,220 @@ async fn the_run_pages_stream_sends_its_stages_and_why_it_failed() {
     );
     let (_, heading) = first.iter().find(|(id, _)| id == "heading").unwrap();
     assert_eq!(heading_badge(heading).0, "failed");
+}
+
+/// Run 1 on #1, `Ship gh`: designed, then through the loop `fix-checks`:
+/// its checks failed, `fix-ci` made #7, then, where `outcome` is `done`,
+/// its checks passed and the run left the loop for `review`, done at
+/// 12:30; otherwise the run is at `fix-ci`, standing as `outcome`, ended at
+/// 12:30 where it ended.
+async fn through_a_loop(outcome: &str) -> Pages {
+    let pages = Pages::of(view()).await.holding("Ship gh");
+    let ended = !matches!(outcome, "working" | "waiting");
+    let checks_failed = json!({
+        "stage": "checks", "wait": true, "outcome": "failed",
+        "started_at": "2026-10-14T12:05:00Z", "ended_at": "2026-10-14T12:10:00Z",
+    });
+    let (fix_checks, then) = if outcome == "done" {
+        (
+            json!({
+                "stage": "fix-checks", "outcome": "passed",
+                "started_at": "2026-10-14T12:05:00Z", "ended_at": "2026-10-14T12:20:00Z",
+                "stages": [
+                    checks_failed,
+                    {
+                        "stage": "fix-ci", "outcome": "fixed",
+                        "started_at": "2026-10-14T12:10:00Z", "ended_at": "2026-10-14T12:15:00Z",
+                        "outputs": [{"pull_request": 7}],
+                    },
+                    {
+                        "stage": "checks", "wait": true, "round": 2, "outcome": "passed",
+                        "started_at": "2026-10-14T12:15:00Z", "ended_at": "2026-10-14T12:20:00Z",
+                    },
+                ],
+            }),
+            vec![json!({
+                "stage": "review", "outcome": "approved",
+                "started_at": "2026-10-14T12:20:00Z", "ended_at": "2026-10-14T12:30:00Z",
+            })],
+        )
+    } else {
+        (
+            json!({
+                "stage": "fix-checks",
+                "started_at": "2026-10-14T12:05:00Z",
+                "stages": [
+                    checks_failed,
+                    {
+                        "stage": "fix-ci",
+                        "started_at": "2026-10-14T12:10:00Z",
+                        "outputs": [{"pull_request": 7}],
+                    },
+                ],
+            }),
+            vec![],
+        )
+    };
+    let mut stages = vec![
+        json!({
+            "stage": "design", "outcome": "designed",
+            "started_at": "2026-10-14T12:00:00Z", "ended_at": "2026-10-14T12:05:00Z",
+        }),
+        fix_checks,
+    ];
+    stages.extend(then);
+    pages
+        .record(&json!({
+            "item": 1,
+            "id": 1,
+            "started_at": "2026-10-14T12:00:00Z",
+            "ended_at": ended.then_some("2026-10-14T12:30:00Z"),
+            "outcome": outcome,
+            "reason": (outcome == "failed").then_some("the harness stopped without a result"),
+            "started_by": {
+                "event": { "event": "issue_labeled", "label": "ready-for-agent", "actor": "alice" },
+                "entry": 1,
+            },
+            "files": { "pipeline.yaml": "workers: {}\non: []\nstages: {}\n" },
+            "stages": stages,
+            "sessions": [],
+        }))
+        .await;
+    pages
+}
+
+/// Each row of the Stages table: its id, the row it is under, whether it
+/// is hidden, and the number of spacers before its stage's name.
+fn stage_rows(html: &Html) -> Vec<(String, Option<String>, bool, usize)> {
+    select(html, "#stages tbody tr")
+        .into_iter()
+        .map(|row| {
+            (
+                row.attr("id").unwrap_or_default().to_string(),
+                row.attr("data-fold-of").map(str::to_owned),
+                row.attr("hidden").is_some(),
+                select_in(row, "th .spacer.w-6.shrink-0").len(),
+            )
+        })
+        .collect()
+}
+
+/// The group's button on the row `id`: whether it is expanded, what it
+/// controls, and its accessible name while closed and while open.
+fn group_button(html: &Html, id: &str) -> (String, String, Vec<String>) {
+    let buttons = select(html, &format!("#{id} th button"));
+    assert_eq!(buttons.len(), 1, "one button on {id}");
+    let button = buttons[0];
+    assert!(
+        has_classes(button, &["btn", "btn-ghost", "btn-xs", "btn-square"]),
+        "{id}"
+    );
+    (
+        button.attr("aria-expanded").unwrap_or_default().to_string(),
+        button.attr("aria-controls").unwrap_or_default().to_string(),
+        select_in(button, ".sr-only")
+            .into_iter()
+            .map(text)
+            .collect(),
+    )
+}
+
+#[test_log::test(tokio::test)]
+async fn a_loop_the_run_left_has_a_row_that_starts_closed_over_its_rounds() {
+    let pages = through_a_loop("done").await;
+
+    let html = pages.page("/runs/1").await;
+
+    assert_eq!(
+        stages_shown(&html),
+        [
+            ["design", "designed", "", "2026-10-14 12:00:00 UTC", "5m"],
+            [
+                "fix-checks",
+                "passed",
+                "#7",
+                "2026-10-14 12:05:00 UTC",
+                "15m"
+            ],
+            ["checks", "failed", "", "2026-10-14 12:05:00 UTC", "5m"],
+            ["fix-ci", "fixed", "#7", "2026-10-14 12:10:00 UTC", "5m"],
+            ["checks", "passed", "", "2026-10-14 12:15:00 UTC", "5m"],
+            ["review", "approved", "", "2026-10-14 12:20:00 UTC", "10m"],
+        ]
+    );
+    let row = |id: &str, of: Option<&str>, hidden: bool, depth: usize| {
+        (id.to_string(), of.map(str::to_owned), hidden, depth)
+    };
+    assert_eq!(
+        stage_rows(&html),
+        [
+            row("stage-1", None, false, 0),
+            row("stage-2", None, false, 0),
+            row("stage-3", Some("stage-2"), true, 1),
+            row("stage-4", Some("stage-2"), true, 1),
+            row("stage-5", Some("stage-2"), true, 1),
+            row("stage-6", None, false, 0),
+        ]
+    );
+    assert_eq!(
+        group_button(&html, "stage-2"),
+        (
+            "false".into(),
+            "stage-3 stage-4 stage-5".into(),
+            vec![
+                "Show the stages of fix-checks".into(),
+                "Hide the stages of fix-checks".into()
+            ]
+        )
+    );
+    let named_by: Vec<&str> = select(&html, "#stage-2 th")
+        .into_iter()
+        .filter_map(|th| th.attr("aria-labelledby"))
+        .collect();
+    assert_eq!(
+        named_by,
+        ["stage-2-name"],
+        "the row's header reads its name alone"
+    );
+    assert_eq!(text(select(&html, "#stage-2-name")[0]), "fix-checks");
+    assert_eq!(
+        select(&html, "#stage-1 th button").len(),
+        0,
+        "a stage that is no group has no button"
+    );
+    assert_eq!(
+        select(&html, "#stage-1 th .chevron-slot.size-6").len(),
+        1,
+        "but an empty box in its place"
+    );
+}
+
+/// A loop's row that starts open shows the run's status as a status text,
+/// and its rounds, and while the run is in flight, its duration goes on.
+#[test_log::test(tokio::test)]
+async fn a_loop_the_run_is_in_or_failed_in_shows_the_runs_status_on_its_open_row() {
+    for (outcome, ticks) in [("failed", false), ("working", true)] {
+        let pages = through_a_loop(outcome).await;
+
+        let html = pages.page("/runs/1").await;
+
+        let status = select(&html, "#stage-2 td:nth-child(2) .status-text");
+        assert_eq!(
+            status.len(),
+            1,
+            "{outcome} is a status text on the loop's row"
+        );
+        assert_eq!(text(status[0]), outcome);
+        assert_eq!(group_button(&html, "stage-2").0, "true", "{outcome}");
+        assert!(
+            stage_rows(&html).iter().all(|(_, _, hidden, _)| !hidden),
+            "the loop's rounds show while {outcome}"
+        );
+        let since = select(&html, "#stage-2 time.duration[data-since]")
+            .first()
+            .and_then(|time| time.attr("data-since"));
+        assert_eq!(since, ticks.then_some("2026-10-14T12:05:00Z"), "{outcome}");
+    }
 }
 
 /// The labels of the screen's buttons, in order.

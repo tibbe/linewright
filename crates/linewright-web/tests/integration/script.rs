@@ -70,7 +70,7 @@ fn settled(sources: &[&str]) -> String {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_update_neither_opens_nor_closes_a_fold_a_fold_row_or_a_confirmation_and_morphs_every_other_attribute()
+async fn an_update_neither_opens_nor_closes_a_fold_or_a_confirmation_nor_shows_a_folded_row_and_morphs_every_other_attribute()
  {
     let script = served_script().await;
 
@@ -112,7 +112,7 @@ const morphed = (tagName, attributes, attrName, newValue) => {
             "DIALOG open=: false",
             "DIALOG open=null: false",
             "SECTION open=null: true",
-            "BUTTON[aria-controls] aria-expanded=false: false",
+            "BUTTON[aria-controls] aria-expanded=false: true",
             "BUTTON[aria-controls] class=fold: true",
             "BUTTON aria-expanded=false: true",
             "TR[data-fold-of] hidden=: false",
@@ -1417,6 +1417,41 @@ steps.join("\n")
             "cheap true, cheap-task-a true, cheap-task-a-trial-1 false",
         ]
     );
+}
+
+/// An update leaves a fold row the reader opened or closed as the reader
+/// left it, and opens or closes one the reader has not as it says.
+#[test_log::test(tokio::test)]
+async fn an_update_opens_or_closes_a_fold_row_the_reader_has_not_as_it_says() {
+    let page = r#"
+var rows = {};
+function row(id) {
+  const tr = Object.assign(element("TR", { id }), { id });
+  const button = element("BUTTON", { "aria-expanded": "false", "aria-controls": `${id}-rows` });
+  button.hasAttribute = (name) => name in button.attributes;
+  button.closest = (selector) =>
+    selector === "tr[id]" ? tr : selector.startsWith("button[aria-expanded]") ? button : null;
+  tr.querySelector = (selector) => (selector.includes("button") ? button : null);
+  tr.button = button;
+  rows[id] = tr;
+}
+row("stage-2"); row("stage-6");
+const byId = document.getElementById;
+document.getElementById = (id) => rows[id] || byId(id);
+const morphed = (id) =>
+  Object.values(extensions)
+    .map((extension) => extension.htmx_before_morph_attr)
+    .filter(Boolean)
+    .every((hook) => hook(rows[id].button, { attrName: "aria-expanded", newValue: "true" }) !== false);
+"#;
+    let asked = r#"
+fire("click", event(rows["stage-2"].button));
+["stage-2", "stage-6"].map((id) => `${id}: ${morphed(id)}`).join("\n")
+"#;
+
+    let morphed = with_filters(page, asked).await;
+
+    assert_eq!(morphed, ["stage-2: false", "stage-6: true"]);
 }
 
 /// "Benchmark name" is enabled while "New benchmark" is chosen alone, so that
