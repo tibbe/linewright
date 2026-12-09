@@ -243,17 +243,6 @@ fn sent_back_with(count: usize, edges: &[(usize, usize)]) -> Vec<String> {
     sent_back(&comments_can(count), &comments_depending(count, edges))
 }
 
-/// The places of the outputs that each reason of `reasons`, each that of
-/// a cycle, shows, in increasing order.
-fn shown(reasons: &[String]) -> Vec<usize> {
-    let shown: BTreeSet<usize> = reasons
-        .iter()
-        .flat_map(|reason| reason.split("`outputs[").skip(1))
-        .map(|rest| rest[..rest.find(']').unwrap()].parse().unwrap())
-        .collect();
-    shown.into_iter().collect()
-}
-
 #[test_log::test]
 fn outputs_that_depend_on_each_other_in_a_cycle_go_back_with_its_path() {
     assert_eq!(
@@ -286,14 +275,14 @@ fn outputs_that_depend_on_each_other_in_a_cycle_go_back_with_its_path() {
 }
 
 #[test_log::test]
-fn each_cycle_goes_back_and_the_first_in_the_list_starts_it() {
+fn each_group_goes_back_once_in_the_order_of_their_first_outputs() {
     assert_eq!(
-        sent_back_with(6, &[(0, 1), (1, 2), (2, 0), (2, 5), (5, 2)]),
+        sent_back_with(6, &[(5, 3), (3, 5), (0, 1), (1, 2), (2, 0)]),
         [
             "its outputs depend on each other in a cycle, so none of them can be made first: \
              `outputs[0]` → `outputs[1]` → `outputs[2]` → `outputs[0]`",
             "its outputs depend on each other in a cycle, so none of them can be made first: \
-             `outputs[2]` → `outputs[5]` → `outputs[2]`",
+             `outputs[3]` → `outputs[5]` → `outputs[3]`",
         ]
     );
     assert_eq!(
@@ -301,43 +290,118 @@ fn each_cycle_goes_back_and_the_first_in_the_list_starts_it() {
         [
             "its outputs depend on each other in a cycle, so none of them can be made first: \
              `outputs[1]` → `outputs[4]` → `outputs[3]` → `outputs[1]`"
-        ]
+        ],
+        "the first output of the group in the list starts its cycle"
     );
 }
 
 #[test_log::test]
-fn each_output_on_a_cycle_is_on_a_cycle_that_goes_back() {
+fn a_group_goes_back_with_its_shortest_cycle_through_its_first_output() {
     assert_eq!(
-        sent_back_with(3, &[(0, 1), (0, 2), (1, 0), (2, 1)]),
+        sent_back_with(3, &[(0, 1), (0, 2), (1, 0), (2, 1), (1, 2), (2, 2)]),
         [
             "its outputs depend on each other in a cycle, so none of them can be made first: \
-             `outputs[0]` → `outputs[1]` → `outputs[0]`",
-            "its outputs depend on each other in a cycle, so none of them can be made first: \
-             `outputs[0]` → `outputs[2]` → `outputs[1]` → `outputs[0]`",
+             `outputs[0]` → `outputs[1]` → `outputs[0]`"
         ]
     );
-    let needs: [&[usize]; 8] = [
-        &[0, 3, 5],
-        &[1, 5],
-        &[0, 2, 4, 5, 6],
-        &[0, 6],
-        &[1, 6, 7],
-        &[1, 2, 4, 5],
-        &[0, 6],
-        &[3, 4],
-    ];
-    let edges: Vec<(usize, usize)> = needs
-        .iter()
-        .enumerate()
-        .flat_map(|(from, to)| to.iter().map(move |&to| (from, to)))
-        .collect();
-    let reasons = sent_back_with(8, &edges);
-    assert_eq!(shown(&reasons), (0..8).collect::<Vec<_>>(), "{reasons:#?}");
-    assert!(reasons.len() <= 8, "{reasons:#?}");
 }
 
 #[test_log::test]
-fn outputs_that_all_depend_on_each_other_go_back_bounded_and_the_same_each_time() {
+fn of_two_cycles_as_short_the_one_earlier_in_the_list_where_they_first_differ_goes_back() {
+    assert_eq!(
+        sent_back_with(5, &[(0, 2), (0, 1), (2, 3), (1, 4), (3, 0), (4, 0)]),
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[4]` → `outputs[0]`"
+        ]
+    );
+}
+
+/// By trying each path in turn, the shortest closed path from the first of
+/// each group of the `count` outputs that `edges` joins back to it, the
+/// earliest in the list where two are as short, as a reason shows it.
+fn tried_cycles(count: usize, edges: &[(usize, usize)]) -> Vec<String> {
+    let mut reaches = vec![vec![false; count]; count];
+    for &(from, to) in edges {
+        reaches[from][to] = true;
+    }
+    for via in 0..count {
+        for from in 0..count {
+            for to in 0..count {
+                reaches[from][to] |= reaches[from][via] && reaches[via][to];
+            }
+        }
+    }
+    let mut needs = vec![BTreeSet::new(); count];
+    for &(from, to) in edges {
+        needs[from].insert(to);
+    }
+    (0..count)
+        .filter(|&first| {
+            reaches[first][first] && (0..first).all(|before| !(reaches[first][before] && reaches[before][first]))
+        })
+        .map(|first| {
+            let mut path = vec![first];
+            assert!(
+                (1..=count).any(|length| {
+                    path.truncate(1);
+                    closes_in(&mut path, length, &needs)
+                }),
+                "an output that reaches itself is on a cycle"
+            );
+            let places: Vec<String> = path
+                .iter()
+                .chain([&first])
+                .map(|at| format!("`outputs[{at}]`"))
+                .collect();
+            format!(
+                "its outputs depend on each other in a cycle, so none of them can be made first: {}",
+                places.join(" → ")
+            )
+        })
+        .collect()
+}
+
+/// Whether `path` goes on, through outputs that it does not hold, to
+/// `length` outputs whose last needs its first, taking the earliest
+/// such outputs into `path`.
+fn closes_in(path: &mut Vec<usize>, length: usize, needs: &[BTreeSet<usize>]) -> bool {
+    let last = path[path.len() - 1];
+    if path.len() == length {
+        return needs[last].contains(&path[0]);
+    }
+    for &next in &needs[last] {
+        if !path.contains(&next) {
+            path.push(next);
+            if closes_in(path, length, needs) {
+                return true;
+            }
+            path.pop();
+        }
+    }
+    false
+}
+
+proptest::proptest! {
+    #[test_log::test]
+    fn each_group_goes_back_with_the_cycle_that_trying_each_path_finds(
+        edges in proptest::collection::vec((0..7usize, 0..7usize), 0..16),
+    ) {
+        let reasons = match check(
+            &json!({ "outcome": "done", "outputs": comments_depending(7, &edges) }),
+            &can_of(&comments_can(7)),
+            &repo(),
+            &RunFacts::default(),
+        ) {
+            Ok(_) => vec![],
+            Err(reasons) => reasons.iter().map(Reason::to_string).collect(),
+        };
+        proptest::prop_assert_eq!(reasons, tried_cycles(7, &edges));
+    }
+}
+
+#[test_log::test]
+fn outputs_that_all_depend_on_each_other_go_back_with_one_shortest_cycle_within_bounds() {
     let count = 300;
     let edges: Vec<(usize, usize)> = (0..count)
         .flat_map(|from| {
@@ -348,10 +412,15 @@ fn outputs_that_all_depend_on_each_other_go_back_bounded_and_the_same_each_time(
         .collect();
 
     let bound = u64::try_from(count * (count + edges.len())).expect("the bound fits");
-    let first = super::order::within_steps(bound, || sent_back_with(count, &edges));
+    let reasons = super::cycles::within_steps(bound, || sent_back_with(count, &edges));
 
-    assert!(!first.is_empty() && first.len() <= count, "{}", first.len());
-    assert_eq!(sent_back_with(count, &edges), first);
+    assert_eq!(
+        reasons,
+        [
+            "its outputs depend on each other in a cycle, so none of them can be made first: \
+             `outputs[0]` → `outputs[1]` → `outputs[0]`"
+        ]
+    );
 }
 
 proptest::proptest! {

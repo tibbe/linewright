@@ -7,6 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use super::cycles::Cycle;
 use super::names::OutputName;
 use super::plan::{Made, OutputError, item_of};
 use super::settings::{Can, Target};
@@ -1290,63 +1291,19 @@ pub fn check(
 ///
 /// # Errors
 ///
-/// Where outputs depend on each other in a cycle, the cycles, by the
-/// places of their outputs, as [`through_outputs`] and [`within_review`]
-/// give them: each showing an output that none before it shows, in the
-/// order of their first outputs.
+/// Where outputs depend on each other, the cycle of each group of them, as
+/// [`super::cycles::acyclic`] gives them.
 fn ordered_steps(
     needs: &[Vec<(usize, OutputError)>],
     reviews: &[Option<(ReviewOf, InReview)>],
-) -> Result<Ordered, NonEmpty<Vec<usize>>> {
+) -> Result<Ordered, NonEmpty<Cycle>> {
     let (steps, places) = steps_of(reviews);
-    let mut step_of = vec![0; needs.len()];
-    for (at, step) in steps.iter().enumerate() {
-        for index in step.outputs() {
-            step_of[index] = at;
-        }
-    }
-    let mut edges: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
-    for (index, needed) in needs.iter().enumerate() {
-        for &(need, _) in needed {
-            let (from, to) = (step_of[index], step_of[need]);
-            if from != to || (index == need && matches!(steps[from], Step::One(_))) {
-                let pair = edges.entry((from, to)).or_insert((index, need));
-                *pair = (*pair).min((index, need));
-            }
-        }
-    }
-    let mut step_needs: Vec<Vec<usize>> = vec![vec![]; steps.len()];
-    for &(from, to) in edges.keys() {
-        step_needs[from].push(to);
-    }
-    let ordered = super::order::order(&step_needs, &places);
-    let mut cycles: Vec<Vec<usize>> = match &ordered {
-        Ok(_) => vec![],
-        Err(cycles) => cycles
-            .iter()
-            .map(|cycle| through_outputs(cycle, &edges))
-            .collect(),
-    };
-    let mut shown: BTreeSet<usize> = cycles.iter().flatten().copied().collect();
-    for step in &steps {
-        if let Step::Review(review) = step {
-            for cycle in within_review(review, needs) {
-                if cycle.iter().any(|index| !shown.contains(index)) {
-                    shown.extend(&cycle);
-                    cycles.push(cycle);
-                }
-            }
-        }
-    }
-    let ordered = match ordered {
-        Ok(ordered) if cycles.is_empty() => ordered,
-        Ok(_) | Err(_) => {
-            cycles.sort_by_key(|cycle| cycle[0]);
-            return Err(
-                NonEmpty::from_vec(cycles).expect("steps that cannot be ordered are on a cycle")
-            );
-        }
-    };
+    let output_needs: Vec<Vec<usize>> = needs
+        .iter()
+        .map(|needed| needed.iter().map(|&(need, _)| need).collect())
+        .collect();
+    let acyclic = super::cycles::acyclic(&output_needs, &steps)?;
+    let ordered = super::order::order(&acyclic, &places);
     let mut place_in_order = vec![0; steps.len()];
     for (at, &step) in ordered.iter().enumerate() {
         place_in_order[step] = at;
@@ -1357,9 +1314,10 @@ fn ordered_steps(
             .into_iter()
             .filter_map(|step| unordered[step].take())
             .collect(),
-        step_of: step_of
-            .into_iter()
-            .map(|step| place_in_order[step])
+        step_of: acyclic
+            .step_of()
+            .iter()
+            .map(|&step| place_in_order[step])
             .collect(),
     })
 }
@@ -1401,65 +1359,6 @@ fn needs_of(requested: &[Requested]) -> Vec<Vec<(usize, OutputError)>> {
             });
             depends_on.chain(names).collect()
         })
-        .collect()
-}
-
-/// The closed path of outputs that `cycle`, a closed path of steps in
-/// which each step needs the next, comes to, where `edges` gives for each
-/// pair of steps the first pair of outputs in the list of which the first
-/// needs the second: of each step, the output that the step before needs,
-/// then, where it is another, the output that needs the step after; started
-/// and ended at the output that is first in the list.
-fn through_outputs(
-    cycle: &[usize],
-    edges: &BTreeMap<(usize, usize), (usize, usize)>,
-) -> Vec<usize> {
-    let pairs: Vec<(usize, usize)> = cycle
-        .windows(2)
-        .map(|edge| edges[&(edge[0], edge[1])])
-        .collect();
-    let mut outputs = Vec::new();
-    for (at, &(needing, _)) in pairs.iter().enumerate() {
-        let (_, needed) = pairs[(at + pairs.len() - 1) % pairs.len()];
-        if needed != needing {
-            outputs.push(needed);
-        }
-        outputs.push(needing);
-    }
-    let first = (0..outputs.len())
-        .min_by_key(|&at| outputs[at])
-        .unwrap_or(0);
-    outputs.rotate_left(first);
-    outputs.extend(outputs.first().copied());
-    outputs
-}
-
-/// The cycles inside the step of `review`, by the places of their outputs,
-/// where `needs` says what each output needs: the review needs each of its
-/// comments, since it posts them, so a comment that needs the review is in
-/// one, as an output that needs itself is.
-fn within_review(review: &ReviewStep, needs: &[Vec<(usize, OutputError)>]) -> Vec<Vec<usize>> {
-    let outputs = review.outputs();
-    let local = |index: usize| outputs.binary_search(&index).ok();
-    let local_needs: Vec<Vec<usize>> = outputs
-        .iter()
-        .map(|&index| {
-            let mut needed: Vec<usize> = needs[index]
-                .iter()
-                .filter_map(|&(need, _)| local(need))
-                .collect();
-            if review.review == Some(index) {
-                needed.extend(review.comments.iter().filter_map(|&comment| local(comment)));
-            }
-            needed.sort_unstable();
-            needed.dedup();
-            needed
-        })
-        .collect();
-    let places: Vec<usize> = (0..outputs.len()).collect();
-    super::order::cycles(&local_needs, &places)
-        .into_iter()
-        .map(|cycle| cycle.into_iter().map(|at| outputs[at]).collect())
         .collect()
 }
 

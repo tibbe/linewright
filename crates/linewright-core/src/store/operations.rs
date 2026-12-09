@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::attachments::{self, Refusal};
 use crate::domain::{Item, Login, MergeMethod, MergeMethods, Number, Timestamp, UpdateMethod};
 use crate::git::CommitId;
-use crate::outputs::{IssueField, ItemRef, TemporaryId};
+use crate::outputs::{Cycle, IssueField, ItemRef, TemporaryId};
 use crate::secrets::{Held, Secrets};
 use crate::store::json::IssueState;
 use crate::store::{Categories, FoundSecrets, HideReason, IssueStatus, MilestoneChange, NewReview};
@@ -416,11 +416,10 @@ pub enum Reason {
     UnknownDependency {
         id: String,
     },
-    /// Outputs that depend on each other in a cycle: their places in the
-    /// list, the first one last again, each output depending on the next
-    /// or in one step with it.
+    /// A group of outputs that depend on each other, by the cycle that
+    /// shows it.
     DependencyCycle {
-        cycle: Vec<usize>,
+        cycle: Cycle,
     },
     /// What the outputs' types cannot hold, though the schema allows it,
     /// in the words of the reader.

@@ -4,6 +4,7 @@
 //! result asks for, checked, and the writes that make each.
 
 mod asked;
+mod cycles;
 mod name_glob;
 mod names;
 mod order;
@@ -23,6 +24,7 @@ pub use asked::{
     SetIssueField, SetIssueStatus, SetIssueType, StateReason, Step, SubmitReview, TemporaryId,
     UnassignFromUser, UpdateIssue, UpdatePullRequest, check,
 };
+pub use cycles::Cycle;
 pub use name_glob::NameGlob;
 pub use names::{Needs, OutputName, SettingName};
 pub use plan::{
