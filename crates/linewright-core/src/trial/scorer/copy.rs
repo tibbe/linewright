@@ -63,6 +63,14 @@ impl TrialCopy {
         Ok(TrialCopy { root: into })
     }
 
+    /// A copy said to be at `root`, which need not exist.
+    #[cfg(test)]
+    pub(crate) fn at(root: &Path) -> TrialCopy {
+        TrialCopy {
+            root: root.to_path_buf(),
+        }
+    }
+
     /// Where the copy's outcome is: an absolute path.
     pub fn outcome(&self) -> PathBuf {
         self.root.join(OUTCOME)
