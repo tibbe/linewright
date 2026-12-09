@@ -60,7 +60,7 @@ impl RepoFacts {
         match &self.categories {
             Categories::IssueTypes(types) => types
                 .iter()
-                .find(|known| known.eq_ignore_ascii_case(name))
+                .find(|known| known.to_lowercase() == name.to_lowercase())
                 .map(String::as_str),
             Categories::Labels => None,
         }
