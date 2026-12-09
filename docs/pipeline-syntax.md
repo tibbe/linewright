@@ -937,7 +937,7 @@ takes `max`.
 | `parent-required-labels`, `parent-title-prefix`, `sub-required-labels`, `sub-title-prefix` | as `required-labels` and `required-title-prefix`, for the parent and for the sub-issue | none |
 | `required-author` | the login of the account that must have opened the pull request; Linewright skips an output on a pull request that another account opened | none |
 | `allows-comment-ids` | the IDs of the comments whose text the agent may replace, with `comment_id`, where `target` is `"*"` | none |
-| `allowed`, `blocked` | globs of the names that the agent may give, and of those that it may not; `blocked` wins | any name |
+| `allowed`, `blocked` | globs of names (see below) that the agent may give, and of those that it may not; `blocked` wins | any name |
 | `max-labels` | how many labels one `add_labels` may give | 10 |
 | `create-if-missing` | whether a label that the repository lacks is created | `false` |
 | `title-prefix` | a text put before the title | none |
@@ -965,6 +965,13 @@ takes `max`.
 | `side` | the side of the diff where the agent gives none: `LEFT` or `RIGHT` | `RIGHT` |
 | `allowed-events` | the `event`s that the agent may give: `COMMENT`, `APPROVE`, `REQUEST_CHANGES` | all |
 
+- **A glob of names,** for `allowed` and `blocked`: labels, logins, issue types
+  and statuses. A glob matches the whole name, whatever the case of the name.
+  `*` matches any run of characters, the empty run and `/` included. Every other
+  character matches itself, `?` and `[` among them. For example, `area/*`
+  matches `area/ui` and `Area/UI/forms`, `*[bot]` matches `dependabot[bot]`,
+  and `a?c` does not match `abc`. The result schema holds the globs as the
+  `pattern` of the names, so the agent sees them.
 - **A glob of branches,** for `allowed-base-branches` and `allowed-branches`. It
   is a [glob of paths](#filter-keys), with the name of the branch as the path.
   For example, `release/*` matches `release/1.x` and does not match

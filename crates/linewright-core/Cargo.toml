@@ -45,6 +45,7 @@ percent-encoding = { workspace = true }
 pulldown-cmark = { workspace = true }
 rayon = { workspace = true }
 reflink-copy = { workspace = true }
+regex-syntax = { workspace = true }
 reqwest = { workspace = true }
 rustix = { workspace = true }
 schemars = { workspace = true }

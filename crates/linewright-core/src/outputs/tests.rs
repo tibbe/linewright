@@ -1536,10 +1536,19 @@ fn a_field_is_named_by_its_name_or_its_id_and_held_to_the_allowed_fields() {
 fn the_schema_limits_types_statuses_and_fields_to_those_allowed() {
     let shape = |can: &str| schema(&can_of(can))["items"]["oneOf"][0].clone();
 
-    let types = shape("set_issue_type: { allowed: [Bug] }\n");
     let fields = shape("set_issue_field: { allowed-fields: [Priority] }\n");
+    let type_fits = |issue_type: &str| {
+        refused_at(
+            "set_issue_type: { allowed: [Bug] }\n",
+            &json!([{ "type": "set_issue_type", "issue_type": issue_type }]),
+        )
+        .is_empty()
+    };
 
-    assert_eq!(types["properties"]["issue_type"]["pattern"], "^(?:Bug|)$");
+    assert!(type_fits("Bug"));
+    assert!(type_fits("bug"));
+    assert!(type_fits(""));
+    assert!(!type_fits("Task"));
     assert_eq!(
         fields["properties"]["field_name"]["enum"],
         json!(["Priority"])
@@ -1555,15 +1564,69 @@ fn the_schema_limits_types_statuses_and_fields_to_those_allowed() {
 
 #[test_log::test]
 fn a_login_that_an_assignment_gives_with_an_at_is_held_to_allowed_and_blocked() {
-    let assignees = |can: &str| {
-        schema(&can_of(can))["items"]["oneOf"][0]["properties"]["assignees"]["items"].clone()
+    let fits = |can: &str, login: &str| {
+        refused_at(
+            can,
+            &json!([{ "type": "assign_to_user", "issue_number": 7, "assignees": [login] }]),
+        )
+        .is_empty()
+    };
+    let blocked = "assign_to_user: { blocked: [\"ali*\"] }\n";
+    let allowed = "assign_to_user: { allowed: [bob] }\n";
+
+    assert!(!fits(blocked, "alice"));
+    assert!(!fits(blocked, "@Alice"));
+    assert!(fits(blocked, "bob"));
+    assert!(fits(allowed, "bob"));
+    assert!(fits(allowed, "@BOB"));
+    assert!(!fits(allowed, "bobby"));
+    assert!(!fits(allowed, "@@bob"));
+}
+
+#[test_log::test]
+fn a_glob_of_names_matches_the_whole_name_whatever_its_case_and_only_star_is_special() {
+    let fits = |glob: &str, label: &str| {
+        refused_at(
+            &format!("add_labels: {{ allowed: [{}] }}\n", json!(glob)),
+            &json!([{ "type": "add_labels", "labels": [label] }]),
+        )
+        .is_empty()
     };
 
-    let blocked = assignees("assign_to_user: { blocked: [\"ali*\"] }\n");
-    let allowed = assignees("assign_to_user: { allowed: [bob] }\n");
+    for (glob, label) in [
+        ("area/*", "area/ui"),
+        ("area/*", "Area/UI/forms"),
+        ("area/*", "area/"),
+        ("*[bot]", "dependabot[bot]"),
+        ("a?c", "a?c"),
+        ("ÄRGER*", "ärger-x"),
+        ("ΣΊΣΥΦΟΣ", "σίσυφος"),
+        ("a.b+(c)", "A.B+(C)"),
+        ("$^\\|{}", "$^\\|{}"),
+        ("\u{10400}", "\u{10428}"),
+    ] {
+        assert!(fits(glob, label), "`{glob}` should match `{label}`");
+    }
+    for (glob, label) in [
+        ("area/*", "area"),
+        ("area/*", "x/area/ui"),
+        ("*[bot]", "dependabotb"),
+        ("a?c", "abc"),
+        ("a[b]c", "abc"),
+        ("a.b", "axb"),
+        ("bug", "bugs"),
+    ] {
+        assert!(!fits(glob, label), "`{glob}` should not match `{label}`");
+    }
+}
 
-    assert_eq!(blocked["not"]["pattern"], "^@?(?:ali.*)$");
-    assert_eq!(allowed["pattern"], "^@?(?:bob)$");
+#[test_log::test]
+fn a_letter_with_case_variants_beyond_the_basic_plane_is_an_alternative_not_a_class() {
+    let labels = schema(&can_of("add_labels: { allowed: [\"\u{10400}\"] }\n"))["items"]["oneOf"][0]
+        ["properties"]["labels"]["items"]
+        .clone();
+
+    assert_eq!(labels["pattern"], "^(?:(?:\u{10400}|\u{10428}))$");
 }
 
 #[test_log::test]

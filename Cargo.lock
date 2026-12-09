@@ -2236,6 +2236,7 @@ dependencies = [
  "pulldown-cmark",
  "rayon",
  "reflink-copy",
+ "regex-syntax",
  "remove_dir_all",
  "reqwest",
  "rstest",
