@@ -1197,7 +1197,7 @@ pub(super) async fn schedules(pool: &SqlitePool) -> Result<BTreeMap<String, Time
 }
 
 pub(super) async fn stages(pool: &SqlitePool) -> Result<Vec<String>> {
-    sqlx::query_scalar("SELECT DISTINCT stage FROM run_stages WHERE kind <> 'group' ORDER BY stage")
+    sqlx::query_scalar("SELECT DISTINCT stage FROM run_stages ORDER BY stage")
         .fetch_all(pool)
         .await
         .context("reading the stages that runs went through")
@@ -1221,7 +1221,7 @@ fn narrow(query: &mut QueryBuilder<Sqlite>, wanted: &Query) -> Result<()> {
     if let Some(stage) = &wanted.stage {
         query.push(
             " AND EXISTS (SELECT 1 FROM run_stages
-                WHERE run_stages.run = runs.id AND kind <> 'group' AND stage = ",
+                WHERE run_stages.run = runs.id AND stage = ",
         );
         query.push_bind(stage.clone());
         query.push(")");

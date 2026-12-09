@@ -152,3 +152,37 @@ pub async fn come_to_wait(
     runs.come_to_wait(run, &moved, &at_top(stage), commit, at)
         .await
 }
+
+/// The group named `group`.
+fn group_name(group: &str) -> crate::pipeline::StageName {
+    crate::pipeline::StageName::new(group).unwrap_or_else(|| panic!("`{group}` is no group's name"))
+}
+
+/// Where a run is at the stage `stage`, inside `groups`, outermost first,
+/// each with its round.
+pub fn in_groups(stage: &str, groups: &[(&str, u32)]) -> crate::engine::Position {
+    crate::engine::Position {
+        frames: crate::engine::Frames::new(
+            groups
+                .iter()
+                .map(|(group, round)| crate::engine::Frame {
+                    group: group_name(group),
+                    round: NonZeroU32::new(*round).unwrap_or_else(|| panic!("{round} is no round")),
+                })
+                .collect(),
+        ),
+        ..at_top(stage)
+    }
+}
+
+/// A move that ends the `ends` innermost groups the run is in, then enters
+/// `enters`, outermost first, each in its first round.
+pub fn moving(ends: usize, enters: &[&str]) -> crate::engine::Moved {
+    crate::engine::Moved {
+        ends,
+        enters: enters
+            .iter()
+            .map(|group| crate::engine::Frame::first(&group_name(group)))
+            .collect(),
+    }
+}

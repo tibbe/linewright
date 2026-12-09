@@ -1138,6 +1138,65 @@ fn a_card_with_a_waiting_and_a_working_run_shows_the_stage_of_the_working_one() 
     );
 }
 
+/// A run at a stage inside groups shows the outermost group, for as long as
+/// the run has been in it.
+#[test_log::test]
+fn a_working_card_shows_the_outermost_group_of_the_runs_stage_since_the_run_entered_it() {
+    let in_loop = StageVisit {
+        kind: VisitKind::Group {
+            stages: StageVisits::new(vec![
+                visit(
+                    "checks",
+                    "2026-10-01T11:35:00Z",
+                    Some("2026-10-01T11:40:00Z"),
+                    vec![],
+                ),
+                visit("fix-ci", "2026-10-01T11:40:00Z", None, vec![]),
+            ]),
+        },
+        ..visit("fix-checks", "2026-10-01T11:35:00Z", None, vec![])
+    };
+    let in_implement = StageVisit {
+        kind: VisitKind::Group {
+            stages: StageVisits::new(vec![
+                visit(
+                    "build",
+                    "2026-10-01T11:30:00Z",
+                    Some("2026-10-01T11:35:00Z"),
+                    vec![],
+                ),
+                in_loop,
+            ]),
+        },
+        ..visit("implement", "2026-10-01T11:30:00Z", None, vec![])
+    };
+    let scene = Scene::of(
+        vec![ItemSeen::Issue(issue(1))],
+        vec![Recorded {
+            stages: StageVisits::new(vec![
+                visit(
+                    "design",
+                    "2026-10-01T11:00:00Z",
+                    Some("2026-10-01T11:30:00Z"),
+                    vec![],
+                ),
+                in_implement,
+            ]),
+            ..run(1, 1, State::Working { session: None })
+        }],
+        vec![],
+    );
+
+    assert_eq!(
+        scene.card(1),
+        Some((
+            Column::Working,
+            Some("implement · 30m".into()),
+            Some(CardStatus::InFlight)
+        ))
+    );
+}
+
 /// Issue #43, which the merge of pull request #50 at [`MERGED_AT`] closed,
 /// #50 with `undone_closes`, and `runs`.
 fn closed_in_50(undone_closes: UndoneCloses, runs: Vec<Recorded>) -> Scene {

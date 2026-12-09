@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use linewright_core::cost::SessionCost;
 use linewright_core::domain::Number;
+use linewright_core::engine::{Moved, Position};
 use linewright_core::git::CommitId;
 use linewright_core::layer::Layer;
 use linewright_core::runs::{
@@ -395,4 +396,202 @@ async fn runs_whose_records_cannot_be_read_are_none_to_an_answer_that_does_witho
 
     assert!(runs.read().await.is_err());
     assert_eq!(runs.read_or_none().await, []);
+}
+
+/// Runs through the loop `fix-checks`, around the wait `checks` and the
+/// agent stage `fix-ci`, written into the record through its interface:
+///
+/// 1. on #20, through `implement`, the loop's two rounds and `review`,
+///    done at 09:05;
+/// 2. on #21, through `implement`, then failed at `fix-ci` in the loop's
+///    first round at 11:30.
+async fn loops(runs: &Runs) {
+    let commit = CommitId::from("31859654f564891332c6299a483b8e11c0be1484");
+    let passed = begun(runs, Some(20), "2026-10-14T09:00:00Z").await;
+    through(runs, passed, &["implement"], "2026-10-14T09:00:00Z").await;
+    let implement = Visit::new(1).unwrap();
+    runs.stage_ended(
+        passed,
+        implement,
+        "done",
+        &[],
+        None,
+        at("2026-10-14T09:01:00Z"),
+    )
+    .await
+    .unwrap();
+    let steps: [(Moved, Position, &str, &str); 4] = [
+        (
+            moving(0, &["fix-checks"]),
+            in_groups("checks", &[("fix-checks", 1)]),
+            "09:01",
+            "failed",
+        ),
+        (
+            moving(0, &[]),
+            in_groups("fix-ci", &[("fix-checks", 1)]),
+            "09:02",
+            "fixed",
+        ),
+        (
+            moving(0, &[]),
+            in_groups("checks", &[("fix-checks", 2)]),
+            "09:03",
+            "passed",
+        ),
+        (moving(1, &[]), at_top("review"), "09:04", "approved"),
+    ];
+    for (moved, to, start, outcome) in steps {
+        let start = at(&format!("2026-10-14T{start}:00Z"));
+        let visit = if to.stage.as_str() == "checks" {
+            runs.come_to_wait(passed, &moved, &to, &commit, start)
+                .await
+                .unwrap()
+                .arrived
+                .visit
+        } else {
+            runs.arrive(passed, &moved, &to, start).await.unwrap().visit
+        };
+        runs.stage_ended(
+            passed,
+            visit,
+            outcome,
+            &[],
+            None,
+            start + chrono::TimeDelta::minutes(1),
+        )
+        .await
+        .unwrap();
+    }
+    runs.done(passed, at("2026-10-14T09:05:00Z")).await.unwrap();
+
+    let failed = begun(runs, Some(21), "2026-10-14T11:00:00Z").await;
+    through(runs, failed, &["implement"], "2026-10-14T11:00:00Z").await;
+    runs.stage_ended(
+        failed,
+        implement,
+        "done",
+        &[],
+        None,
+        at("2026-10-14T11:01:00Z"),
+    )
+    .await
+    .unwrap();
+    runs.arrive(
+        failed,
+        &moving(0, &["fix-checks"]),
+        &in_groups("fix-ci", &[("fix-checks", 1)]),
+        at("2026-10-14T11:01:00Z"),
+    )
+    .await
+    .unwrap();
+    runs.fail(
+        failed,
+        &"it timed out after 30m",
+        at("2026-10-14T11:30:00Z"),
+    )
+    .await
+    .unwrap();
+}
+
+/// The record of a work directory of its own, holding [`loops`].
+async fn looped() -> (tempfile::TempDir, Runs) {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = runs_in(dir.path()).await;
+    loops(&runs).await;
+    (dir, runs)
+}
+
+#[test_log::test(tokio::test)]
+async fn a_runs_stage_is_the_outermost_group_around_the_last_stage_it_was_at() {
+    let (_dir, runs) = looped().await;
+
+    assert_eq!(
+        lines(&runs, &Query::default()).await,
+        "2: failed — #21 fix-checks, started 2026-10-14 11:00:00 UTC, ran 30m\n\
+         1: done — #20 review, started 2026-10-14 09:00:00 UTC, ran 5m\n"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn stage_keeps_the_runs_that_went_through_a_group() {
+    let (_dir, runs) = looped().await;
+    let query = Query {
+        stage: Some("fix-checks".to_owned()),
+        ..Query::default()
+    };
+
+    let ids: Vec<u64> = listed(&runs, &query)
+        .await
+        .runs
+        .iter()
+        .map(|run| run.id.get())
+        .collect();
+
+    assert_eq!(ids, [2, 1]);
+}
+
+#[test_log::test(tokio::test)]
+async fn the_stages_runs_went_through_are_their_groups_too() {
+    let (_dir, runs) = looped().await;
+
+    assert_eq!(
+        runs.stages().await.unwrap(),
+        ["checks", "fix-checks", "fix-ci", "implement", "review"]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn as_json_the_stages_of_a_group_are_under_it() {
+    let (_dir, runs) = looped().await;
+
+    let listing = listed(&runs, &Query::default()).await;
+
+    let json = serde_json::to_value(&listing).unwrap();
+    let shape = |stages: &serde_json::Value| -> Vec<serde_json::Value> {
+        stages
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stage| {
+                json!([
+                    stage["stage"],
+                    stage["round"],
+                    stage["kind"],
+                    stage["outcome"],
+                    stage["stages"]
+                        .as_array()
+                        .map(|under| under.iter().map(|s| s["stage"].clone()).collect::<Vec<_>>())
+                ])
+            })
+            .collect()
+    };
+    let passed = &json["runs"][1];
+    assert_eq!(
+        shape(&passed["stages"]),
+        [
+            json!(["implement", 1, "agent", "done", null]),
+            json!([
+                "fix-checks",
+                1,
+                "group",
+                "passed",
+                ["checks", "fix-ci", "checks"]
+            ]),
+            json!(["review", 1, "agent", "approved", null]),
+        ]
+    );
+    assert_eq!(
+        shape(&passed["stages"][1]["stages"]),
+        [
+            json!(["checks", 1, "wait", "failed", null]),
+            json!(["fix-ci", 1, "agent", "fixed", null]),
+            json!(["checks", 2, "wait", "passed", null]),
+        ]
+    );
+    assert_eq!(
+        serde_json::from_value::<Listing>(json).unwrap(),
+        listing,
+        "it reads back"
+    );
 }
