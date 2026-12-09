@@ -269,6 +269,17 @@ Each output takes `max`. The table gives the other settings.
   thread can be a thread of any pull request of the repository. A `thread_id`
   that is no such thread goes back to the session
   ([Contract](runs.md#contract)).
+- **A glob of names.** This rule is for `allowed` and `blocked`. A glob
+  matches the whole name, whatever the case of the name. In a glob, `*`
+  matches any run of characters, the empty run and `/` included. Every other
+  character matches itself. For example, `area/*` matches `area/ui` and
+  `Area/UI/forms`, and `*[bot]` matches `dependabot[bot]`.
+- **A glob of branches.** This rule is for `allowed-base-branches` and
+  `allowed-branches`. A glob of branches is a glob of paths
+  ([Events](#events)), with the name of the branch as the path. For example,
+  `release/*` matches `release/1.x` and does not match `release/1.x/fixes`.
+  `release/**` matches both branches. In a glob of branches, a leading `/`, a
+  trailing `/` and a leading `!` are characters like any other.
 - **`max` of `assign_to_user` and `add_reviewer`.** An account or a team that
   the result names twice for the same issue or pull request counts once.
 - **`comment_id` of `add_comment`.** With `comment_id`, the output puts `body`
@@ -311,6 +322,11 @@ An output is done when the output has succeeded, failed or been skipped.
   back to the session ([Contract](runs.md#contract)). An output that depends on
   itself is a cycle. A comment that depends on the review that posts the
   comment is also a cycle.
+- **A group.** Two outputs are in one group when each of the two depends on
+  the other, directly or through other outputs. An output that depends on
+  itself, and is in a group with no other output, is a group of one. An output
+  on no cycle is in no group. For a group, a review and the review's comments
+  count as their step. The result goes back with one reason for each group.
 - **Each output whole.** Linewright writes an output whole, or not at all,
   but for the links of a new issue. Where Linewright files the issue and
   cannot then mark the issue as blocked, the issue stays. The run's record

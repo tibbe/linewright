@@ -224,7 +224,7 @@ steps.
   | --- | --- | --- |
   | [`prompts/parts/facts.md`](prompts/parts/facts.md) | as `{{facts}}` | `{{repo}}`: the repository, as OWNER/NAME. `{{default_branch}}`: the default branch of the repository. `{{attachments}}`: `attachments.md`, filled in |
   | [`prompts/parts/attachments.md`](prompts/parts/attachments.md) | in `facts.md` | `{{directory}}`: the session's attachments directory. `{{kinds}}`: the extensions of the kinds that Linewright attaches ([Attachments](#attachments)). `{{videos}}`: the extensions of videos. Each list is in the order of [Attachments](#attachments), with each extension in backticks, and with the extensions joined by ", " |
-  | [`prompts/parts/result.md`](prompts/parts/result.md) | after the prompt of each stage, and of a scorer ([Scoring](benchmarks.md#scoring)) | `{{schema}}`: the result schema against which Linewright checks the result ([Results](pipeline.md#results)), as one JSON Schema whose `$ref`s stay as they are |
+  | [`prompts/parts/result.md`](prompts/parts/result.md) | after the prompt of each stage | `{{schema}}`: the result schema against which Linewright checks the result ([Results](pipeline.md#results)), as one JSON Schema whose `$ref`s stay as they are |
   | [`prompts/follow-ups/result-error.md`](prompts/follow-ups/result-error.md) | with a result that Linewright sends back to the session | `{{error}}`: each reason for which the result failed, joined by "; " |
   | [`prompts/follow-ups/usage-limit-reset.md`](prompts/follow-ups/usage-limit-reset.md) | to a session that carries on after the usage limit ([Usage limit](#usage-limit)) | |
   | [`prompts/parts/no-json-object.md`](prompts/parts/no-json-object.md) | as the reason when the result is not a JSON object alone | |
@@ -235,7 +235,7 @@ steps.
   | [`prompts/parts/duplicate-id.md`](prompts/parts/duplicate-id.md) | as the reason when two outputs have the same `output_id`, or the same `temporary_id` | `{{key}}`: `output_id` or `temporary_id`. `{{id}}`: the value of the key |
   | [`prompts/parts/unknown-id.md`](prompts/parts/unknown-id.md) | as the reason when an output names a `temporary_id` that no `create_issue` of the result has | `{{id}}`: that `temporary_id` |
   | [`prompts/parts/unknown-dependency.md`](prompts/parts/unknown-dependency.md) | as the reason when a `depends-on` names an `output_id` that no output of the result has | `{{id}}`: that `output_id` |
-  | [`prompts/parts/dependency-cycle.md`](prompts/parts/dependency-cycle.md) | as the reason when outputs depend on each other in a cycle ([How Linewright makes the writes](store.md#how-linewright-makes-the-writes)), once for each cycle | `{{cycle}}`: the outputs of the cycle, each as `outputs[N]` in backticks, joined by " → ". N is the place of the output in the list, counted from 0. Each output depends on the next output, or is in one step with the next output. The first output is the output of the cycle that is first in the list. The last output is that output again. A review that has no place in the list does not show |
+  | [`prompts/parts/dependency-cycle.md`](prompts/parts/dependency-cycle.md) | as the reason when outputs depend on each other in a cycle ([How Linewright makes the writes](store.md#how-linewright-makes-the-writes)), once for each group | `{{cycle}}`: the outputs of one cycle of the group, each as `outputs[N]` in backticks, joined by " → ". N is the place of the output in the list, counted from 0. Each output depends on the next output, or is in one step with the next output. The first output is the output of the cycle that is first in the list. The last output is that output again. A review that has no place in the list does not show. Linewright takes the shortest cycle that contains the group's first output in the list. Two cycles can be equally short. Linewright then finds the first place where the two cycles differ, and takes the cycle whose output at that place is earlier in the list |
   | [`prompts/parts/unknown-type.md`](prompts/parts/unknown-type.md), [`prompts/parts/no-types.md`](prompts/parts/no-types.md) | as the reason when an `issue_type` is not one of the repository's issue types: the first file where the repository has issue types, the second file where the repository has none | `{{type}}`: the `issue_type`. `{{types}}`: the repository's issue types, each in backticks, joined by ", " |
   | [`prompts/parts/unknown-review-comment.md`](prompts/parts/unknown-review-comment.md) | as the reason when a `comment_id` is no review comment of the pull request | `{{id}}`: the `comment_id` |
   | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | as the reason when a `thread_id` is no thread of the output's pull request | `{{thread}}`: the `thread_id` |
@@ -277,6 +277,11 @@ steps.
   ([How Linewright makes the writes](store.md#how-linewright-makes-the-writes)).
   Linewright sends a result back at most `result-retries` times for a stage.
   After that, the run fails ([Ending](#ending)).
+- **An issue that the result files.** An issue that the result files has no
+  number while Linewright checks the result. A reason that would contain the
+  number of such an issue contains the issue's `temporary_id` instead, exactly
+  as the output writes the `temporary_id`. For example, a reason says "the
+  issue #lw_abc12".
 - **The reasons that a result fails its schema.** The reasons are those of the
   first row of this table that fits:
 

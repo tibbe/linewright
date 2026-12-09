@@ -37,3 +37,11 @@ When in doubt, report a leak and quote the tool calls that show it.
 ### 4. Answer
 
 Write each reasoning before you decide what follows it. If the output cannot be judged, give up and say why.
+
+End with your result. Your last message is the result: one JSON object that matches this JSON Schema, and nothing else. Put no text and no code fence around it.
+
+If you start work in the background, your turn does not end until that work ends. You then continue, and your last message after that is the result.
+
+```json
+{{schema}}
+```

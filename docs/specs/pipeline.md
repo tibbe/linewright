@@ -400,6 +400,8 @@ on [Server](operation.md#server).
   | a name in `can` that is no output | "the stage `NAME` can ask for `OUTPUT`, which is not an output" |
   | a setting that the output does not take | "the stage `NAME` gives `OUTPUT` the setting `SETTING`, which it does not take: its settings are LIST" |
   | a setting with a value that the setting does not take | "the stage `NAME` gives `OUTPUT`'s `SETTING` the value `VALUE`: VALUES" |
+  | an `allowed-base-branches` or `allowed-branches` value that is no glob | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: ERROR" |
+  | an `allowed-base-branches` or `allowed-branches` value with `**` beside another character in a segment | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: `**` is a whole segment, as in `release/**`" |
   | a wait for something other than `checks` or `merge-allowed` | "the stage `NAME` waits for `X`: a run can wait for `checks` or `merge-allowed`" |
   | a `deadline` that is no duration | "the stage `NAME`'s `deadline` is `X`, not a duration such as `6h`" |
   | a `loop` that is no whole number, 1 or more | "the stage `NAME`'s `loop` is `X`, not a whole number of rounds, 1 or more" |

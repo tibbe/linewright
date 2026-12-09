@@ -84,18 +84,28 @@ path, is a file.
 
 ### Upgrades
 
-The first time that a release opens a database, the release brings what an
-earlier release stored to the release's own form. That covers the database and
-the files of the work directory. The release keeps each record that the
-release can make whole in that form, and removes each record that the release
-cannot.
+The first time that `serve` of a release opens a database, `serve` brings what
+an earlier release stored to the release's own form, before `serve` does any
+other work. That covers the database and the files of the work directory. The
+release keeps each record that the release can make whole in that form, and
+removes each record that the release cannot.
 
+- **Only `serve`.** Any other command that opens a database of an earlier
+  release changes nothing. The command exits with the error "The database is
+  from Linewright VERSION. Start `lw serve` once to upgrade it." VERSION is
+  the release that last changed the database.
 - **One transaction.** The release changes the database to the release's
   schema in one transaction.
 - **Whole.** A record is whole when the record holds everything that the
   release's form of the record needs. Where a record lacks something that the
-  release can make wholly from what was stored and what the store shows, the
-  release makes that thing.
+  release can make wholly from what was stored, what the store shows and the
+  operator's settings, the release makes that thing.
+- **The operator's settings.** `serve` changes the database only after
+  `serve` has checked the operator's settings
+  ([Configuration](operation.md#configuration)). A record can need the value
+  that a setting had at an earlier time, such as at the start of a run. Where
+  the record lacks that value, the release uses the setting's value at the
+  upgrade.
 - **No field for an earlier release.** The release's schema makes no field
   nullable, and the release's form makes no part of a record optional, only
   so that a record of an earlier release can lack the field or the part.
