@@ -368,6 +368,7 @@ turned out. The scorer is an agent in a session of the scorer's own.
   | `{{target}}`   | the target of the task: "the stage NAME", where NAME is the stage's name, or "the whole pipeline"     |
   | `{{criteria}}` | the criteria of the task                                                                              |
   | `{{trial}}`    | [`prompts/parts/trial-output.md`](prompts/parts/trial-output.md), where `{{outcome}}`, `{{sessions}}` and `{{writes}}` are the paths of the outcome, the sessions' records and the writes in the scorer's copy |
+  | `{{schema}}`   | Linewright's own [`prompts/scorer.schema.json`](prompts/scorer.schema.json), as one JSON Schema |
 
 - **The result.** The session of the scorer ends with a result that matches
   Linewright's own [`prompts/scorer.schema.json`](prompts/scorer.schema.json).
