@@ -12,7 +12,7 @@ use crate::api::Sources;
 use crate::domain::{Number, Timestamp};
 use crate::logs::{self, Followed};
 
-use crate::runs::{Outcome, Output, Ran, Recorded, RunId, StageVisit};
+use crate::runs::{Outcome, Output, Ran, Recorded, RunId, StageVisit, Visit, VisitKind};
 use crate::transcript::lines::{self, Stamped, Verbosity};
 use crate::transcript::{Session, Working};
 
@@ -93,21 +93,28 @@ impl RunOutline {
     }
 }
 
-/// A time that a run came to an agent stage or a wait, as Run's Stages show
-/// it.
+/// A time that a run came to an agent stage or a wait, or entered a group,
+/// as Run's Stages show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageScreen {
     pub stage: String,
+    /// Its place among the run's visits, each group's before those of its
+    /// own stages, from 1.
+    pub visit: Visit,
     /// From 1; 1 outside a loop.
     pub round: NonZeroU32,
     pub outcome: StageOutcome,
     /// The issues and pull requests that the actions of its outcome made, in
-    /// the order in which they were made.
+    /// the order in which they were made; for a group, those of the stages
+    /// in it.
     pub outputs: Vec<Output>,
     /// When the run came to it.
     pub started_at: Timestamp,
     /// How long the run was at it, or has been so far.
     pub duration_seconds: i64,
+    /// For a group, the times the run came to its own stages, in order;
+    /// `None` for an agent stage or a wait.
+    pub stages: Option<Vec<StageScreen>>,
 }
 
 /// A stage's outcome as Stages shows it: by its name in the pipeline, or,
@@ -130,22 +137,73 @@ impl StageScreen {
 }
 
 impl StageScreen {
-    /// Each stage of `recorded` as Stages shows it as of `now`.
+    /// Each stage of `recorded` outside every group as Stages shows it as of
+    /// `now`, each group's with those of its own.
     pub fn all_of(recorded: &Recorded, now: Timestamp) -> Vec<StageScreen> {
-        let leaves: Vec<&StageVisit> = recorded.stages.leaves().collect();
-        let last = leaves.len().checked_sub(1);
-        leaves
-            .into_iter()
-            .enumerate()
-            .map(|(i, visit)| StageScreen::of(recorded, visit, Some(i) == last, now))
-            .collect()
+        let mut numbers = recorded.stages.numbered().map(|(visit, _)| visit);
+        StageScreen::of_visits(recorded, recorded.stages.top(), true, &mut numbers, now)
     }
 
-    /// `visit` of `recorded`, the last that the run came to where `last`.
-    fn of(recorded: &Recorded, visit: &StageVisit, last: bool, now: Timestamp) -> StageScreen {
+    /// `visits` of `recorded` as Stages shows them as of `now`, numbered in
+    /// turn by `numbers`; the last of them is where the run is, or where it
+    /// ended, where `holds_run`.
+    fn of_visits(
+        recorded: &Recorded,
+        visits: &[StageVisit],
+        holds_run: bool,
+        numbers: &mut impl Iterator<Item = Visit>,
+        now: Timestamp,
+    ) -> Vec<StageScreen> {
+        let mut screens = Vec::with_capacity(visits.len());
+        for (i, visit) in visits.iter().enumerate() {
+            let Some(number) = numbers.next() else {
+                break;
+            };
+            let run_here = holds_run && i + 1 == visits.len();
+            let (outcome, stages) = match &visit.kind {
+                VisitKind::Group { stages } => (
+                    StageScreen::group_outcome(recorded, visit, run_here),
+                    Some(StageScreen::of_visits(
+                        recorded,
+                        stages.top(),
+                        run_here,
+                        numbers,
+                        now,
+                    )),
+                ),
+                VisitKind::Agent { .. } | VisitKind::Wait => {
+                    (StageScreen::outcome_of(recorded, visit, run_here), None)
+                }
+            };
+            let at_it = run_here && recorded.outcome().in_flight() && visit.outcome.is_none();
+            let ended_at = if at_it {
+                now
+            } else {
+                visit
+                    .ended_at
+                    .or_else(|| run_here.then(|| recorded.state.ended_at()).flatten())
+                    .unwrap_or(now)
+            };
+            screens.push(StageScreen {
+                stage: visit.stage.clone(),
+                visit: number,
+                round: visit.round,
+                outcome,
+                outputs: visit.outputs(),
+                started_at: visit.started_at,
+                duration_seconds: (ended_at - visit.started_at).num_seconds(),
+                stages,
+            });
+        }
+        screens
+    }
+
+    /// The outcome Stages shows for `visit` of an agent stage or a wait of
+    /// `recorded`, the last that the run came to where `last`.
+    fn outcome_of(recorded: &Recorded, visit: &StageVisit, last: bool) -> StageOutcome {
         let run = recorded.outcome();
         let named = || StageOutcome::Named(visit.outcome.clone());
-        let outcome = match run {
+        match run {
             _ if !last || visit.outcome.is_some() => named(),
             Outcome::Working | Outcome::Waiting if visit.is_wait() => {
                 StageOutcome::Run(Outcome::Waiting)
@@ -153,24 +211,26 @@ impl StageScreen {
             Outcome::Working | Outcome::Waiting => StageOutcome::Run(Outcome::Working),
             Outcome::Failed | Outcome::Cancelled => StageOutcome::Run(run),
             Outcome::Done => named(),
-        };
-        let at_it = last && run.in_flight() && visit.outcome.is_none();
-        let ended_at = if at_it {
-            now
-        } else {
-            visit
-                .ended_at
-                .or_else(|| last.then(|| recorded.state.ended_at()).flatten())
-                .unwrap_or(now)
-        };
-        StageScreen {
-            stage: visit.stage.clone(),
-            round: visit.round,
-            outcome,
-            outputs: visit.outputs(),
-            started_at: visit.started_at,
-            duration_seconds: (ended_at - visit.started_at).num_seconds(),
         }
+    }
+
+    /// The outcome Stages shows for `visit` of a group of `recorded`, which
+    /// holds where the run is, or where it ended, where `run_here`: the
+    /// run's own while the run is in that visit, or failed or was cancelled
+    /// in it.
+    fn group_outcome(recorded: &Recorded, visit: &StageVisit, run_here: bool) -> StageOutcome {
+        match recorded.outcome() {
+            run if run_here && visit.outcome.is_none() && run != Outcome::Done => {
+                StageOutcome::Run(run)
+            }
+            _ => StageOutcome::Named(visit.outcome.clone()),
+        }
+    }
+
+    /// Whether its row starts open: it is a group's, and the run is in that
+    /// visit to the group, or failed or was cancelled in it.
+    pub fn starts_open(&self) -> bool {
+        self.stages.is_some() && matches!(self.outcome, StageOutcome::Run(_))
     }
 }
 
@@ -524,6 +584,162 @@ mod tests {
             [
                 designed(),
                 (StageOutcome::Named(Some("done".into())), 180, false)
+            ]
+        );
+    }
+
+    /// A visit of the loop `fix-checks` from 12:05, ended at `end` with
+    /// `outcome` where it ended, holding `stages`.
+    fn fix_checks(end: Option<&str>, outcome: Option<&str>, stages: Vec<StageVisit>) -> StageVisit {
+        StageVisit {
+            kind: VisitKind::Group {
+                stages: StageVisits::new(stages),
+            },
+            ..visit("fix-checks", false, ("2026-10-14T12:05:00Z", end), outcome)
+        }
+    }
+
+    /// The loop's first round's `checks`, failed from 12:05 to 12:07.
+    fn checks_failed() -> StageVisit {
+        visit(
+            "checks",
+            true,
+            ("2026-10-14T12:05:00Z", Some("2026-10-14T12:07:00Z")),
+            Some("failed"),
+        )
+    }
+
+    /// Each row of Stages, a line each: its stage, indented by the groups
+    /// it is in, its visit, outcome and duration, and for a group's row,
+    /// whether it starts open.
+    fn rows(run: &Recorded) -> Vec<String> {
+        fn push(screens: &[StageScreen], depth: usize, rows: &mut Vec<String>) {
+            for screen in screens {
+                let open = match screen.stages {
+                    Some(_) if screen.starts_open() => " open",
+                    Some(_) => " closed",
+                    None => "",
+                };
+                rows.push(format!(
+                    "{}{} #{}: {:?} {}s{open}",
+                    "  ".repeat(depth),
+                    screen.stage,
+                    screen.visit.get(),
+                    screen.outcome,
+                    screen.duration_seconds,
+                ));
+                push(
+                    screen.stages.as_deref().unwrap_or_default(),
+                    depth + 1,
+                    rows,
+                );
+            }
+        }
+        let mut rows = vec![];
+        push(
+            &StageScreen::all_of(run, at("2026-10-14T12:15:00Z")),
+            0,
+            &mut rows,
+        );
+        rows
+    }
+
+    #[test_log::test]
+    fn a_group_the_run_is_in_shows_its_stage_working_and_starts_open() {
+        let at_fix_ci = visit("fix-ci", false, ("2026-10-14T12:07:00Z", None), None);
+        let in_loop = fix_checks(None, None, vec![checks_failed(), at_fix_ci]);
+        let recorded = run(State::Working { session: None }, in_loop);
+
+        assert_eq!(
+            rows(&recorded),
+            [
+                r#"design #1: Named(Some("designed")) 300s"#,
+                "fix-checks #2: Run(Working) 600s open",
+                r#"  checks #3: Named(Some("failed")) 120s"#,
+                "  fix-ci #4: Run(Working) 480s",
+            ]
+        );
+        let screens = StageScreen::all_of(&recorded, at("2026-10-14T12:15:00Z"));
+        assert!(screens[1].current(), "a group the run is in goes on");
+    }
+
+    #[test_log::test]
+    fn a_group_shows_the_runs_status_and_starts_open_while_the_run_acts_on_its_last_stage() {
+        let fixed = visit(
+            "fix-ci",
+            false,
+            ("2026-10-14T12:07:00Z", Some("2026-10-14T12:10:00Z")),
+            Some("fixed"),
+        );
+        let in_loop = fix_checks(None, None, vec![checks_failed(), fixed]);
+
+        assert_eq!(
+            rows(&run(State::Working { session: None }, in_loop))[1],
+            "fix-checks #2: Run(Working) 600s open"
+        );
+    }
+
+    #[test_log::test]
+    fn a_group_the_run_failed_or_was_cancelled_in_shows_that_and_starts_open() {
+        let ended = at("2026-10-14T12:10:00Z");
+        let failed = State::Failed {
+            at: ended,
+            reason: "it failed".into(),
+            then: AfterFailing::Kept,
+        };
+        let in_loop = || {
+            fix_checks(
+                None,
+                None,
+                vec![
+                    checks_failed(),
+                    visit("fix-ci", false, ("2026-10-14T12:07:00Z", None), None),
+                ],
+            )
+        };
+
+        for (state, outcome) in [
+            (failed, "Failed"),
+            (State::Cancelled { at: ended }, "Cancelled"),
+        ] {
+            let shown = rows(&run(state, in_loop()));
+
+            assert_eq!(
+                shown[1],
+                format!("fix-checks #2: Run({outcome}) 300s open"),
+                "{outcome}"
+            );
+            assert_eq!(shown[3], format!("  fix-ci #4: Run({outcome}) 180s"));
+        }
+    }
+
+    #[test_log::test]
+    fn a_group_the_run_left_shows_its_outcome_and_starts_closed() {
+        let passed = visit(
+            "checks",
+            true,
+            ("2026-10-14T12:07:00Z", Some("2026-10-14T12:09:00Z")),
+            Some("passed"),
+        );
+        let left = fix_checks(
+            Some("2026-10-14T12:09:00Z"),
+            Some("passed"),
+            vec![checks_failed(), passed],
+        );
+        let mut recorded = run(State::Working { session: None }, left);
+        let mut top = recorded.stages.top().to_vec();
+        top.push(visit("review", false, ("2026-10-14T12:09:00Z", None), None));
+        recorded.stages = StageVisits::new(top);
+
+        let shown = rows(&recorded);
+
+        assert_eq!(
+            shown[1..],
+            [
+                r#"fix-checks #2: Named(Some("passed")) 240s closed"#,
+                r#"  checks #3: Named(Some("failed")) 120s"#,
+                r#"  checks #4: Named(Some("passed")) 120s"#,
+                "review #5: Run(Working) 360s",
             ]
         );
     }
