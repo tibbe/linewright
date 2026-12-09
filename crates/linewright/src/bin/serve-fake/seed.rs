@@ -1715,7 +1715,8 @@ const WAITED_RUN: u32 = 4;
 /// session thinks, waiting for the usage limit from 19:00:05 to 19:40:05
 /// with the reset time stated again at 19:30:05, then reads a file. The
 /// harness then ends its turn for the usage limit, and the session waits
-/// from 19:40:20 to 20:00:00, then resumes with a follow-up and answers.
+/// from 19:40:20 to 20:00:00, then resumes with a follow-up, starts a
+/// sub-agent that searches the docs, and answers.
 ///
 /// # Errors
 ///
@@ -1765,6 +1766,29 @@ pub async fn waited_run(work_dir: &Path) -> Result<()> {
         ),
         usage_limit_waited(at("2026-03-01T20:00:00Z")?),
         turn_marker(at("2026-03-01T20:00:00Z")?, StartedBy::FollowUp),
+        event(
+            "2026-03-01T20:00:01Z",
+            called(
+                "a1",
+                "Agent",
+                &json!({"description": "Look for other tickets", "prompt": "Find the tickets that touch the heading."}),
+            ),
+        ),
+        event(
+            "2026-03-01T20:00:02Z",
+            of_sub_agent(
+                "a1",
+                called("g1", "Grep", &json!({"pattern": "heading", "path": "docs"})),
+            ),
+        ),
+        event(
+            "2026-03-01T20:00:03Z",
+            of_sub_agent("a1", returned("g1", "docs/specs/components.md")),
+        ),
+        event(
+            "2026-03-01T20:00:05Z",
+            finished_sub_agent(returned("a1", "No other ticket touches it."), 4000, 1),
+        ),
         event("2026-03-01T20:00:06Z", said("One ticket covers it.")),
         turn_ended_marker(at("2026-03-01T20:00:07Z")?),
         session_ended(at("2026-03-01T20:00:08Z")?),
@@ -1966,7 +1990,7 @@ const FIRST_SESSION_RUN: i64 = GONE_ON_RUN + 1;
 ///
 /// When the database or the session's record cannot be written.
 pub async fn first_session_run(work_dir: &Path) -> Result<()> {
-    use linewright_core::transcript::{BRIEF, StartedBy, clone_ended, clone_started, turn_marker};
+    use linewright_core::transcript::{StartedBy, clone_ended, clone_started, turn_marker};
     let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
     let event = |timestamp: &str, mut event: Value| {
         event["timestamp"] = json!(timestamp);
@@ -1986,26 +2010,13 @@ pub async fn first_session_run(work_dir: &Path) -> Result<()> {
             called("f1", "Bash", &json!({"command": "cargo test"})),
         ),
     ];
-    write_files(
-        work_dir,
-        [
-            (
-                format!("{dir}/output.jsonl"),
-                working.map(|line| line + "\n").concat(),
-            ),
-            (
-                format!("{dir}/{BRIEF}"),
-                "Sketch how to build the change.\n".to_string(),
-            ),
-        ],
-    )?;
     SketchingRun {
         id: FIRST_SESSION_RUN,
         started_at: "2026-03-02T08:00:00Z",
         dir,
         harness: "5a1e7c4e-0000-4000-8000-000000000005",
     }
-    .record(work_dir)
+    .write(work_dir, &working)
     .await
 }
 
@@ -2022,6 +2033,27 @@ struct SketchingRun {
 }
 
 impl SketchingRun {
+    /// Writes its session's record, the output `lines` under its brief to
+    /// sketch the change, then records it in the database of `work_dir`.
+    async fn write(&self, work_dir: &Path, lines: &[String]) -> Result<()> {
+        use linewright_core::transcript::BRIEF;
+        let dir = self.dir;
+        write_files(
+            work_dir,
+            [
+                (
+                    format!("{dir}/output.jsonl"),
+                    lines.iter().map(|line| format!("{line}\n")).collect(),
+                ),
+                (
+                    format!("{dir}/{BRIEF}"),
+                    "Sketch how to build the change.\n".to_string(),
+                ),
+            ],
+        )?;
+        self.record(work_dir).await
+    }
+
     /// Records it in the database of `work_dir`, with its brief's stage.
     async fn record(&self, work_dir: &Path) -> Result<()> {
         use linewright_core::transcript::{BRIEF, record_prompt_stage};
@@ -2081,7 +2113,7 @@ const WAITING_RUN: i64 = FIRST_SESSION_RUN + 1;
 /// When the database or the session's record cannot be written.
 pub async fn waiting_run(work_dir: &Path) -> Result<()> {
     use linewright_core::transcript::{
-        BRIEF, StartedBy, turn_ended_marker, turn_marker, usage_limit_waiting,
+        StartedBy, turn_ended_marker, turn_marker, usage_limit_waiting,
     };
     let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
     let event = |timestamp: &str, mut event: Value| {
@@ -2102,26 +2134,56 @@ pub async fn waiting_run(work_dir: &Path) -> Result<()> {
             Some(at("2026-03-02T10:00:00Z")?),
         ),
     ];
-    write_files(
-        work_dir,
-        [
-            (
-                format!("{dir}/output.jsonl"),
-                lines.map(|line| line + "\n").concat(),
-            ),
-            (
-                format!("{dir}/{BRIEF}"),
-                "Sketch how to build the change.\n".to_string(),
-            ),
-        ],
-    )?;
     SketchingRun {
         id: WAITING_RUN,
         started_at: "2026-03-02T08:30:00Z",
         dir,
         harness: "5a1e7c4e-0000-4000-8000-000000000007",
     }
-    .record(work_dir)
+    .write(work_dir, &lines)
+    .await
+}
+
+/// The working run whose session's turn goes on with no entry running:
+/// after [`WAITING_RUN`].
+const WORKING_RUN: i64 = WAITING_RUN + 1;
+
+/// Records in the database of `work_dir` the run [`WORKING_RUN`], with no
+/// item, working at `sketch` in its first session, whose turn goes on after
+/// a call that returned, so that Run ends the session with its working step.
+/// A schedule started it, from [`held_files`], so a start leaves it in
+/// flight as it is.
+///
+/// # Errors
+///
+/// When the database or the session's record cannot be written.
+pub async fn working_run(work_dir: &Path) -> Result<()> {
+    use linewright_core::transcript::{StartedBy, turn_marker};
+    let at = |at: &str| -> Result<Timestamp> { Ok(at.parse()?) };
+    let event = |timestamp: &str, mut event: Value| {
+        event["timestamp"] = json!(timestamp);
+        event.to_string()
+    };
+    let dir = "sessions/working/20260302T084000Z-sketch";
+    let lines = [
+        turn_marker(at("2026-03-02T08:40:00Z")?, StartedBy::Brief),
+        event(
+            "2026-03-02T08:40:04Z",
+            said("I'll read how the board draws a card."),
+        ),
+        event(
+            "2026-03-02T08:40:05Z",
+            called("r1", "Read", &json!({"file_path": "src/board.rs"})),
+        ),
+        event("2026-03-02T08:40:06Z", returned("r1", "fn card\nfn lane")),
+    ];
+    SketchingRun {
+        id: WORKING_RUN,
+        started_at: "2026-03-02T08:40:00Z",
+        dir,
+        harness: "5a1e7c4e-0000-4000-8000-000000000008",
+    }
+    .write(work_dir, &lines)
     .await
 }
 
@@ -2641,6 +2703,23 @@ fn returned(id: &str, output: &str) -> Value {
         "type": "user",
         "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": output}]},
     })
+}
+
+/// `event` as one of the work of the sub-agent that the call `call` started.
+fn of_sub_agent(call: &str, mut event: Value) -> Value {
+    event["parent_tool_use_id"] = json!(call);
+    event
+}
+
+/// `returned`, the result of a call whose sub-agent finished after
+/// `millis` and `uses` tool calls.
+fn finished_sub_agent(mut returned: Value, millis: u64, uses: u64) -> Value {
+    returned["tool_use_result"] = json!({
+        "status": "completed",
+        "totalDurationMs": millis,
+        "totalToolUseCount": uses,
+    });
+    returned
 }
 
 /// The person the `manager` setting names.
