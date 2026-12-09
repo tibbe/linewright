@@ -1002,12 +1002,13 @@ fn ended(item: &ItemSeen) -> Option<Ended> {
     }
 }
 
-/// The stage `run` is at, and since when as of `now`.
+/// The run's stage that `run` is at, and since when as of `now`: where it
+/// is inside groups, the outermost of them, since the run entered it.
 fn running(run: &Recorded, now: Timestamp) -> Running {
     let visit = run
         .stages
-        .last_leaf()
-        .map(|(_, visit)| visit)
+        .top()
+        .last()
         .filter(|visit| visit.ended_at.is_none());
     let since = visit.map_or(run.started_at, |visit| visit.started_at);
     Running {

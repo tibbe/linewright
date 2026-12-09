@@ -47,7 +47,8 @@ pub struct RunHeading {
     pub item: Option<Number>,
     /// Its pull request.
     pub pull: Option<Number>,
-    /// The stage it is at, or that it was last at.
+    /// The run's stage: the stage it is at, or that it was last at, or
+    /// where that is inside groups, the outermost of them.
     pub stage: Option<String>,
     /// What started it, for a run without an item: the event's name, such
     /// as `cron_fired` or `workflow_run_completed`.

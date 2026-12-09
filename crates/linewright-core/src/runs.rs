@@ -1659,12 +1659,10 @@ impl Recorded {
         self.item_number() == Some(item) || self.pull == Some(item)
     }
 
-    /// The agent stage or wait it is at, or for a run that ended, the last
-    /// it was at.
+    /// The run's stage: the stage it is at, or for a run that ended, the
+    /// last it was at; where that is inside groups, the outermost of them.
     pub fn stage(&self) -> Option<&str> {
-        self.stages
-            .last_leaf()
-            .map(|(_, visit)| visit.stage.as_str())
+        self.stages.top().last().map(|visit| visit.stage.as_str())
     }
 
     /// What it holds, or held: its item and its pull request.
@@ -1717,7 +1715,7 @@ impl Recorded {
             stage,
             started_at: self.started_at,
             duration_seconds,
-            stages: self.stages.leaves().map(StageListed::of).collect(),
+            stages: StageListed::all(self.stages.top()),
             sessions: sessions.then(|| {
                 self.sessions
                     .into_iter()
@@ -1760,7 +1758,8 @@ pub struct Run {
     pub reason: Option<String>,
     pub item: Option<Number>,
     pub pull: Option<Number>,
-    /// The stage it is at, or that it was last at.
+    /// The run's stage: the stage it is at, or that it was last at, or
+    /// where that is inside groups, the outermost of them.
     pub stage: Option<String>,
     pub started_at: Timestamp,
     /// From its start to its end, waits included, or so far.
@@ -1787,20 +1786,48 @@ pub struct SessionListed {
 pub struct StageListed {
     pub stage: String,
     pub round: NonZeroU32,
-    pub wait: bool,
+    #[serde(flatten)]
+    pub kind: ListedKind,
     pub outcome: Option<String>,
+    /// What the outputs of its result made, or for a group, those of every
+    /// agent stage under it, in order.
     pub outputs: Vec<Output>,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
 }
 
+/// What kind of stage a listed stage is, with what a list of runs gives of
+/// a group's own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ListedKind {
+    Agent,
+    Wait,
+    Group {
+        /// The stages under it that the run came to, in order.
+        stages: Vec<StageListed>,
+    },
+}
+
 impl StageListed {
-    /// `visit`, of an agent stage or a wait, as a list of runs gives it.
+    /// `visits`, each a group's with those under it, as a list of runs
+    /// gives them.
+    fn all(visits: &[StageVisit]) -> Vec<StageListed> {
+        visits.iter().map(StageListed::of).collect()
+    }
+
+    /// `visit` as a list of runs gives it.
     fn of(visit: &StageVisit) -> StageListed {
         StageListed {
             stage: visit.stage.clone(),
             round: visit.round,
-            wait: visit.is_wait(),
+            kind: match &visit.kind {
+                VisitKind::Agent { .. } => ListedKind::Agent,
+                VisitKind::Wait => ListedKind::Wait,
+                VisitKind::Group { stages } => ListedKind::Group {
+                    stages: StageListed::all(stages.top()),
+                },
+            },
             outcome: visit.outcome.clone(),
             outputs: visit.outputs(),
             started_at: visit.started_at,
