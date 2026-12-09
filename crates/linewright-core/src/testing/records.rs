@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{FakeClock, REPO, copy_dir, write_files};
 use crate::api::{BenchmarkRunsLink, EnvironmentLink, Sources};
 use crate::clock::Clock;
-use crate::database::Database;
+use crate::database::{Database, UpgradeSettings};
 use crate::domain::{Number, Timestamp};
 use crate::ending::Ends;
 use crate::input::Input;
@@ -43,7 +43,7 @@ pub async fn work_dir_keeping(
         .collect();
     let dir = work_dir.resolve();
     drop(
-        Database::open(&dir)
+        Database::upgrade(&dir, &UpgradeSettings::for_tests())
             .await
             .unwrap_or_else(|e| panic!("opening the database: {e:#}")),
     );
@@ -78,7 +78,7 @@ pub fn item_run_record(
 
 /// The runs of the database of `work_dir`, made if there is none.
 pub async fn runs_in(work_dir: &Path) -> Runs {
-    let db = Database::open(work_dir)
+    let db = Database::upgrade(work_dir, &UpgradeSettings::for_tests())
         .await
         .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
     Runs::new(db)

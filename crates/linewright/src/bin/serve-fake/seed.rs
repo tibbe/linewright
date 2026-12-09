@@ -16,7 +16,7 @@ use linewright_core::benchmarks::{
     TrialRef,
 };
 use linewright_core::cost::Usd;
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{
     CheckState, Login, MergeMethods, Number, Openness, Required, Timestamp, label,
 };
@@ -343,7 +343,7 @@ const IN_REVIEW_PULL: Number = Number(9);
 /// When the database or the store cannot be written.
 pub async fn board_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
     use linewright_core::runs::{AtStart, Begin, Output, StartedBy, StartedItem};
-    let runs = Runs::new(Database::open(work_dir).await?);
+    let runs = Runs::new(Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?);
     let on_phone = linewright_core::runs::Query {
         item: Some(PHONE),
         ..linewright_core::runs::Query::default()
@@ -424,7 +424,7 @@ pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
         "Each column's heading should say how many cards it holds.",
         &[],
     );
-    let runs = Runs::new(Database::open(work_dir).await?);
+    let runs = Runs::new(Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?);
     let files = runs.keep_files(&seed_files()).await?;
     let at = |time: &str| -> Result<Timestamp> { Ok(format!("2026-03-02T{time}:00Z").parse()?) };
     let id = runs
@@ -457,7 +457,7 @@ pub async fn failed_run(store: &LocalStore, work_dir: &Path) -> Result<()> {
 ///
 /// When the store or the database cannot be written.
 pub async fn merged_runs(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    let runs = Runs::new(Database::open(work_dir).await?);
+    let runs = Runs::new(Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?);
     let files = runs.keep_files(&seed_files()).await?;
     let held = runs.keep_files(&held_files()).await?;
     for (title, path, failed) in [
@@ -505,7 +505,7 @@ pub async fn phone_lane(store: &LocalStore, work_dir: &Path) -> Result<()> {
         "Fit the board to a phone",
         &format!("Closes {PHONE}"),
     );
-    let runs = Runs::new(Database::open(work_dir).await?);
+    let runs = Runs::new(Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?);
     let files = runs
         .keep_files(&BTreeMap::from([(
             ".linewright/pipeline.yaml".to_string(),
@@ -598,7 +598,7 @@ pub async fn merged_closing_run(store: &LocalStore, work_dir: &Path) -> Result<(
         "Say which runs count for an issue",
         &format!("Closes {issue}"),
     );
-    let runs = Runs::new(Database::open(work_dir).await?);
+    let runs = Runs::new(Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?);
     let files = runs
         .keep_files(&BTreeMap::from([(
             ".linewright/pipeline.yaml".to_string(),
@@ -736,7 +736,7 @@ const EMPTY_BENCHMARK: &str = "triage-basics";
 ///
 /// When the database, the store or a capture fails.
 pub async fn benchmarks(store: &LocalStore, work_dir: &Path) -> Result<()> {
-    let db = Database::open(work_dir).await?;
+    let db = Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?;
     let runs = Runs::new(db.clone());
     let benchmarks = Benchmarks::new(db);
     let first = run_of(&BOARD_TASKS[0])?;
@@ -2616,7 +2616,8 @@ pub async fn seen_before(work_dir: &Path) -> Result<()> {
         }),
         ..Observed::default()
     };
-    let record = ObservedRecord::new(Database::open(work_dir).await?);
+    let record =
+        ObservedRecord::new(Database::upgrade(work_dir, &UpgradeSettings::for_tests()).await?);
     let kept = record.load().await?;
     if kept.sight.is_some() {
         return Ok(());

@@ -216,7 +216,11 @@ mod tests {
     #[test_log::test(tokio::test)]
     async fn what_was_seen_is_read_back_after_the_database_is_opened_again() {
         let dir = tempfile::tempdir().unwrap();
-        let record = ObservedRecord::new(Database::open(dir.path()).await.unwrap());
+        let record = ObservedRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
         let nothing = record.load().await.unwrap();
         let first = Observed {
             sight: Some(Sight {
@@ -285,7 +289,11 @@ mod tests {
         record.keep(&nothing, &first).await.unwrap();
         record.keep(&first, &second).await.unwrap();
         drop(record);
-        let reopened = ObservedRecord::new(Database::open(dir.path()).await.unwrap());
+        let reopened = ObservedRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        );
 
         assert_eq!(nothing, Observed::default());
         assert_eq!(reopened.load().await.unwrap(), second);

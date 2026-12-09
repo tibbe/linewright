@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use chrono::TimeDelta;
 use linewright_core::clock::Clock as _;
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::Timestamp;
 use linewright_core::environment::trials::{self, BuildFailed, InUse, Unprepared};
 use linewright_core::environment::{self, Builder, Environment, SetupRead};
@@ -75,7 +75,7 @@ struct Trials<'a> {
 impl Trials<'_> {
     /// The environments of trials in the work directory `work_dir`.
     async fn new<'a>(world: &'a World, work_dir: &Path) -> Trials<'a> {
-        let database = Database::open(work_dir)
+        let database = Database::upgrade(work_dir, &UpgradeSettings::for_tests())
             .await
             .unwrap_or_else(|e| panic!("opening the database failed: {e:#}"));
         Trials {
@@ -327,7 +327,9 @@ async fn a_trial_leaves_the_environment_of_serve_as_it_is() {
     let work_dir = tempfile::tempdir().unwrap();
     let start = world.clock.now();
     let serving = environment::dir(work_dir.path());
-    let database = Database::open(work_dir.path()).await.unwrap();
+    let database = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
     let mut served = Environment::open(serving.clone(), builder(&world, &database, "hi"))
         .await
         .unwrap();

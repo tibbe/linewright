@@ -3,7 +3,7 @@
 //! the pull request lacks sent back.
 
 use chrono::TimeDelta;
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{Login, Number, ReviewState};
 use linewright_core::runs::{Outcome, RunId, Runs};
 use linewright_core::store::Store as _;
@@ -323,11 +323,15 @@ async fn linewrights_reviews(world: &World, pull: Number) -> (Vec<String>, Vec<S
 }
 
 async fn run_1(world: &World) -> linewright_core::runs::Recorded {
-    Runs::new(Database::open(&world.work_dir).await.unwrap())
-        .get(RunId::new(1).unwrap())
-        .await
-        .unwrap()
-        .unwrap()
+    Runs::new(
+        Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    )
+    .get(RunId::new(1).unwrap())
+    .await
+    .unwrap()
+    .unwrap()
 }
 
 #[test_log::test(tokio::test)]

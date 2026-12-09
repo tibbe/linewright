@@ -1722,7 +1722,7 @@ mod tests {
     /// `board`, 1, of the tasks `columns`, 1, and `lanes`, 2, and a benchmark
     /// run launched on it with one repetition under `as-is` alone.
     async fn launched(work_dir: &Path) -> (BenchmarkRuns, BenchmarkRunId) {
-        let db = Database::open(work_dir)
+        let db = Database::upgrade(work_dir, &crate::database::UpgradeSettings::for_tests())
             .await
             .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
         sqlx::query("INSERT INTO benchmarks (id, name, stage) VALUES (1, 'board', 'design')")
@@ -1943,7 +1943,14 @@ mod tests {
         )
         .await;
         drop(benchmark_runs);
-        let restarted = BenchmarkRuns::new(Database::open(work_dir.path()).await.unwrap());
+        let restarted = BenchmarkRuns::new(
+            Database::upgrade(
+                work_dir.path(),
+                &crate::database::UpgradeSettings::for_tests(),
+            )
+            .await
+            .unwrap(),
+        );
 
         assert_eq!(
             state_of(&restarted, trial(id, 0)).await.1,
@@ -1971,7 +1978,14 @@ mod tests {
         )
         .await;
         drop(benchmark_runs);
-        let restarted = BenchmarkRuns::new(Database::open(work_dir.path()).await.unwrap());
+        let restarted = BenchmarkRuns::new(
+            Database::upgrade(
+                work_dir.path(),
+                &crate::database::UpgradeSettings::for_tests(),
+            )
+            .await
+            .unwrap(),
+        );
 
         let (_, state) = state_of(&restarted, trial(id, 0)).await;
         assert_eq!(

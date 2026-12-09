@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use linewright_core::clock::Clock as _;
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::environment::{
     BuildEnded, Builder, Environment, RebuildTaken, SetupRead, Tallied,
 };
@@ -26,7 +26,7 @@ async fn environment_of(world: &World, dir: &Path) -> Environment {
         given: Arc::default(),
         default_branch: "main".into(),
         winding_up: linewright_core::winding_up::WindingUp::new(world.clock.clone()),
-        database: Database::open(dir)
+        database: Database::upgrade(dir, &UpgradeSettings::for_tests())
             .await
             .unwrap_or_else(|e| panic!("opening the database failed: {e:#}")),
     };

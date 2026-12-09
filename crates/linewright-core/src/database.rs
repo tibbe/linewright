@@ -1016,6 +1016,8 @@ pub enum OpenError {
         "another Linewright process has the database open, and this release must change its schema: stop the other Linewright processes and start again"
     )]
     OthersOpen,
+    #[error("The database is from Linewright {release}. Start `lw serve` once to upgrade it.")]
+    Older { release: String },
     #[error(
         "the database's schema (version {version}) was made by Linewright {release}, a newer release: to run this release, restore a backup of the work directory from before {release}"
     )]
@@ -1045,11 +1047,51 @@ enum Absent {
     Leave,
 }
 
+/// What the operator's settings give an upgrade of the database. Only a
+/// checked [`Config`] makes it, so that only a caller holding one can change
+/// the schema.
+///
+/// [`Config`]: crate::config::Config
+#[derive(Clone, Debug)]
+pub struct UpgradeSettings {
+    _checked: (),
+}
+
+impl UpgradeSettings {
+    /// What `config`, which is checked, gives an upgrade.
+    pub fn of(_config: &crate::config::Config) -> UpgradeSettings {
+        UpgradeSettings { _checked: () }
+    }
+
+    /// The settings of an upgrade in a test or a fake, which has no
+    /// operator's config.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn for_tests() -> UpgradeSettings {
+        UpgradeSettings { _checked: () }
+    }
+}
+
+/// Whether opening brings an earlier release's database to this release's
+/// schema, or refuses it.
+#[derive(Clone, Copy)]
+enum Upgrade<'a> {
+    With(&'a UpgradeSettings),
+    Refuse,
+}
+
 /// How a handle holds the lock while it opens the database.
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
     Alone,
     Shared,
+}
+
+/// How opening left a database's schema.
+enum Settled {
+    /// At this release's.
+    Open,
+    /// With none, which opening refused to make.
+    Unmade,
 }
 
 /// Where a database's schema stands against this release's. A newer one is
@@ -1062,9 +1104,12 @@ enum Standing {
 impl Database {
     /// Opens the work directory's database, making it, and the work
     /// directory, when there is none, and brings its schema to this
-    /// release's. It warns first when the work directory is on a network
-    /// filesystem.
-    pub async fn open(work_dir: &Path) -> Result<Database, OpenError> {
+    /// release's with `settings`. It warns first when the work directory is
+    /// on a network filesystem.
+    pub async fn upgrade(
+        work_dir: &Path,
+        settings: &UpgradeSettings,
+    ) -> Result<Database, OpenError> {
         std::fs::create_dir_all(work_dir)
             .with_context(|| format!("creating {}", work_dir.display()))?;
         if let Some(filesystem) = network_filesystem(work_dir) {
@@ -1074,18 +1119,18 @@ impl Database {
                 "the work directory is on a network filesystem: keep it on a local filesystem"
             );
         }
-        Self::open_in(work_dir, MIGRATIONS, Absent::Make).await
+        Self::open_in(work_dir, MIGRATIONS, Absent::Make, Upgrade::With(settings)).await
     }
 
-    /// Opens the work directory's database as [`Database::open`] does, or
-    /// gives `None`, making nothing, when there is none.
+    /// Opens the work directory's database, or gives `None`, making
+    /// nothing, when there is none or its file has no schema yet. It
+    /// refuses a database of an earlier release with [`OpenError::Older`],
+    /// changing nothing.
     pub async fn open_existing(work_dir: &Path) -> Result<Option<Database>, OpenError> {
         if !exists(&work_dir.join(DATABASE_FILE))? {
             return Ok(None);
         }
-        Self::open_in(work_dir, MIGRATIONS, Absent::Leave)
-            .await
-            .map(Some)
+        Self::opened(work_dir, MIGRATIONS, Absent::Leave, Upgrade::Refuse).await
     }
 
     pub(crate) fn pool(&self) -> &SqlitePool {
@@ -1097,14 +1142,30 @@ impl Database {
         &self.work_dir
     }
 
-    /// Opens the database in `work_dir` with the schema `migrations` make,
-    /// changing the schema only while no other handle has the database
-    /// open. A database it made and could not open is removed.
+    /// Opens the database in `work_dir` as [`Database::opened`] does, and
+    /// refuses a file with no schema.
     async fn open_in(
         work_dir: &Path,
         migrations: &'static [Migration],
         absent: Absent,
+        upgrade: Upgrade<'_>,
     ) -> Result<Database, OpenError> {
+        Self::opened(work_dir, migrations, absent, upgrade)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("the database has no schema").into())
+    }
+
+    /// Opens the database in `work_dir` with the schema `migrations` make,
+    /// changing the schema, as `upgrade` allows, only while no other handle
+    /// has the database open: `None` where `upgrade` refuses to make the
+    /// schema of a file that has none. A database it made and could not
+    /// open is removed.
+    async fn opened(
+        work_dir: &Path,
+        migrations: &'static [Migration],
+        absent: Absent,
+        upgrade: Upgrade<'_>,
+    ) -> Result<Option<Database>, OpenError> {
         let lock = Lock::open(work_dir.join(LOCK_FILE))?;
         let held = if lock.try_exclusive()? {
             Held::Alone
@@ -1115,15 +1176,19 @@ impl Database {
         let path = work_dir.join(DATABASE_FILE);
         let made = !exists(&path)?;
         let pool = connect(&path, absent).await?;
-        match settle(&pool, work_dir, &lock, held, migrations).await {
-            Ok(()) => Ok(Database {
+        match settle(&pool, work_dir, &lock, held, migrations, upgrade).await {
+            Ok(Settled::Open) => Ok(Some(Database {
                 pool,
                 work_dir: work_dir.into(),
                 _lock: lock,
-            }),
+            })),
+            Ok(Settled::Unmade) => {
+                pool.close().await;
+                Ok(None)
+            }
             Err(e) => {
+                pool.close().await;
                 if made {
-                    pool.close().await;
                     remove_made(&path);
                 }
                 Err(e)
@@ -1180,10 +1245,12 @@ impl Lock {
     }
 }
 
-/// Brings the schema to `migrations`', and leaves the lock shared. A handle
-/// holding the lock shared changes the schema only once it converts the
-/// lock to exclusive. Converting a lock can let another handle take it in
-/// between, so the schema is read again once the lock is shared.
+/// Brings the schema to `migrations`', as `upgrade` allows, and leaves the
+/// lock shared. A schema behind it that `upgrade` refuses is left as it is,
+/// and so is the work directory. A handle holding the lock shared changes
+/// the schema only once it converts the lock to exclusive. Converting a
+/// lock can let another handle take it in between, so the schema is read
+/// again once the lock is shared.
 /// <https://man7.org/linux/man-pages/man2/flock.2.html>
 async fn settle(
     pool: &SqlitePool,
@@ -1191,23 +1258,34 @@ async fn settle(
     lock: &Lock,
     held: Held,
     migrations: &'static [Migration],
-) -> Result<(), OpenError> {
+    upgrade: Upgrade<'_>,
+) -> Result<Settled, OpenError> {
     let target = schema_version(migrations);
-    match standing(pool, migrations).await? {
-        Standing::Current if held == Held::Shared => return none_pending(work_dir, target),
-        Standing::Current => carry_out_removals(work_dir, lock, target).await?,
-        Standing::Behind(_) if held == Held::Shared && !lock.try_exclusive()? => {
+    match (standing(pool, migrations).await?, upgrade) {
+        (Standing::Current, _) if held == Held::Shared => {
+            return none_pending(work_dir, target).map(|()| Settled::Open);
+        }
+        (Standing::Current, _) => carry_out_removals(work_dir, lock, target).await?,
+        (Standing::Behind(0), Upgrade::Refuse) => return Ok(Settled::Unmade),
+        (Standing::Behind(version), Upgrade::Refuse) => {
+            return Err(OpenError::Older {
+                release: release_of(pool, version).await?,
+            });
+        }
+        (Standing::Behind(_), Upgrade::With(_))
+            if held == Held::Shared && !lock.try_exclusive()? =>
+        {
             return Err(OpenError::OthersOpen);
         }
-        Standing::Behind(version) => {
+        (Standing::Behind(version), Upgrade::With(settings)) => {
             carry_out_removals(work_dir, lock, version).await?;
-            migrate(pool, work_dir, lock, version, migrations).await?;
+            migrate(pool, work_dir, lock, version, migrations, settings).await?;
             carry_out_removals(work_dir, lock, target).await?;
         }
     }
     lock.shared().await?;
     match standing(pool, migrations).await? {
-        Standing::Current => none_pending(work_dir, target),
+        Standing::Current => none_pending(work_dir, target).map(|()| Settled::Open),
         Standing::Behind(_) => Err(OpenError::OthersOpen),
     }
 }
@@ -1254,6 +1332,7 @@ async fn migrate(
     lock: &Lock,
     version: u32,
     migrations: &'static [Migration],
+    settings: &UpgradeSettings,
 ) -> anyhow::Result<()> {
     moves::clear(work_dir, version);
     removal::discard_rolled_back(work_dir, version)?;
@@ -1266,7 +1345,7 @@ async fn migrate(
         .execute(&mut conn)
         .await
         .context("setting up the connection of the database's schema change")?;
-    let migrated = migrate_on(&mut conn, work_dir, lock, version, migrations).await;
+    let migrated = migrate_on(&mut conn, work_dir, lock, version, migrations, settings).await;
     if let Err(e) = conn.close().await {
         tracing::warn!(error = %e, "closing the connection of the database's schema change failed");
     }
@@ -1282,6 +1361,7 @@ async fn migrate_on(
     lock: &Lock,
     version: u32,
     migrations: &'static [Migration],
+    _settings: &UpgradeSettings,
 ) -> anyhow::Result<()> {
     let mut tx = conn
         .begin_with("BEGIN IMMEDIATE")
@@ -1429,17 +1509,21 @@ async fn standing(pool: &SqlitePool, migrations: &[Migration]) -> Result<Standin
     match version.cmp(&schema_version(migrations)) {
         Ordering::Less => Ok(Standing::Behind(version)),
         Ordering::Equal => Ok(Standing::Current),
-        Ordering::Greater => {
-            let release = sqlx::query_scalar("SELECT release FROM releases WHERE version = ?")
-                .bind(version)
-                .fetch_one(pool)
-                .await
-                .with_context(|| {
-                    format!("reading the release that made schema version {version}")
-                })?;
-            Err(OpenError::Newer { version, release })
-        }
+        Ordering::Greater => Err(OpenError::Newer {
+            version,
+            release: release_of(pool, version).await?,
+        }),
     }
+}
+
+/// The release that made schema version `version`, which `releases`
+/// records.
+async fn release_of(pool: &SqlitePool, version: u32) -> anyhow::Result<String> {
+    sqlx::query_scalar("SELECT release FROM releases WHERE version = ?")
+        .bind(version)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("reading the release that made schema version {version}"))
 }
 
 async fn connect(path: &Path, absent: Absent) -> anyhow::Result<SqlitePool> {

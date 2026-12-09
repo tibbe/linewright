@@ -331,7 +331,9 @@ mod tests {
     #[test_log::test(tokio::test)]
     async fn signing_out_or_disabling_ends_only_a_sign_in_that_still_signs_someone_in() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(dir.path()).await.unwrap();
+        let db = Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+            .await
+            .unwrap();
         let start = chrono::DateTime::UNIX_EPOCH;
         let claims = Claims {
             subject: "1".into(),

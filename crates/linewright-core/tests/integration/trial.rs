@@ -10,7 +10,7 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use linewright_core::benchmarks::Benchmarks;
 use linewright_core::cost::{Figures, Spend, TurnSpend, Usd};
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::harness::{Purpose, SessionRef, SessionSpec};
 use linewright_core::name::Name;
 use linewright_core::pipeline::FilesRead;
@@ -213,7 +213,11 @@ async fn worked() -> World {
 /// Captures run 1 of `world` as the task `export` of a new benchmark
 /// `name` of `target`, and gives the task's directory.
 async fn captured(world: &World, name: &str, target: Target) -> PathBuf {
-    let runs = Runs::new(Database::open(&world.work_dir).await.unwrap());
+    let runs = Runs::new(
+        Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    );
     let benchmarks = Benchmarks::new(runs.database().clone());
     let task_name: Name = "export".parse().unwrap();
     let choice = BenchmarkChoice::New {

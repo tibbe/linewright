@@ -114,9 +114,12 @@ Linewright warns at startup when it finds one.
   While `serve` runs, copy the database with SQLite's online backup, such as
   `sqlite3 linewright.db ".backup COPY"`, then the rest of the directory.
 - **Upgrade:** back up the work directory, run `lw drain`, and start the new
-  release once the earlier `serve` has exited. Each release updates the database
-  to its own schema when it first opens it, but not while another `lw` has it
-  open. It removes each record that it can't make whole in its own form, with
+  release once the earlier `serve` has exited. The new release's `serve`
+  updates the database to its own schema when it first opens it, but not while
+  another `lw` has it open. Until then, the release's other commands, such as
+  `lw runs` and `lw export`, refuse the database and change nothing: "The
+  database is from Linewright VERSION. Start `lw serve` once to upgrade it."
+  `serve` removes each record that it can't make whole in its own form, with
   that record's files, and logs, as it starts, how many of each kind it removed
   and the item of each removed run that waited or had failed. From 0.27, that
   is every run, benchmark, task, benchmark run and trial, and the bookkeeping of

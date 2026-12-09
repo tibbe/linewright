@@ -246,7 +246,7 @@ mod tests {
 
     /// The runs of a database made in `work_dir`.
     async fn runs_in(work_dir: &Path) -> Runs {
-        let db = Database::open(work_dir)
+        let db = Database::upgrade(work_dir, &crate::database::UpgradeSettings::for_tests())
             .await
             .unwrap_or_else(|e| panic!("opening the database: {e:#}"));
         Runs::new(db)

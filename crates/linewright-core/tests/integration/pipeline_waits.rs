@@ -9,7 +9,7 @@ use std::process::Command;
 
 use chrono::TimeDelta;
 use linewright_core::clock::Clock;
-use linewright_core::database::Database;
+use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{
     CheckState, IssueCloseReason, Login, Mergeability, Number, Required, Requirement, ReviewState,
 };
@@ -177,7 +177,11 @@ fn ask_for_work(world: &World, title: &str) -> Number {
 }
 
 async fn runs_of(world: &World) -> Runs {
-    Runs::new(Database::open(&world.work_dir).await.unwrap())
+    Runs::new(
+        Database::upgrade(&world.work_dir, &UpgradeSettings::for_tests())
+            .await
+            .unwrap(),
+    )
 }
 
 fn run(n: u64) -> RunId {
