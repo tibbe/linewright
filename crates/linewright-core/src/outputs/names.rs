@@ -352,6 +352,8 @@ pub(crate) enum Kind {
     Choices(&'static [&'static str]),
     Text,
     Texts,
+    NameGlobs,
+    BranchGlobs,
 }
 
 impl SettingName {
@@ -493,19 +495,17 @@ impl SettingName {
             | SettingName::ParentRequiredLabels
             | SettingName::SubRequiredLabels
             | SettingName::AllowsCommentIds
-            | SettingName::Allowed
-            | SettingName::Blocked
             | SettingName::Labels
             | SettingName::Assignees
             | SettingName::AllowedLabels
             | SettingName::AllowedFields
             | SettingName::Reviewers
-            | SettingName::AllowedBaseBranches
-            | SettingName::AllowedBranches
             | SettingName::RequiredChecks
             | SettingName::RequiredApprovers
             | SettingName::AllowedReviewers
             | SettingName::AllowedTeamReviewers => Kind::Texts,
+            SettingName::Allowed | SettingName::Blocked => Kind::NameGlobs,
+            SettingName::AllowedBaseBranches | SettingName::AllowedBranches => Kind::BranchGlobs,
         }
     }
 }

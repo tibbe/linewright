@@ -11,9 +11,9 @@ use super::asked::{
     UnassignFromUser, UpdatePullRequest, with_numbers,
 };
 use super::names::{Needs, OutputName, SettingName};
-use super::schema::glob_fits;
 use super::settings::{Settings, Target};
 use crate::domain::{Check, CheckState, Item, Login, MergeMethod, Number, UpdateMethod};
+use crate::store::branch_glob::BranchGlob;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
 use crate::store::operations::{
@@ -344,14 +344,20 @@ impl PullShown {
         if self.threads.iter().any(|thread| !thread.resolved) {
             return Some(format!("{number} has a review thread that is not resolved"));
         }
-        if !globs_fit(settings.texts(SettingName::AllowedBaseBranches), &self.base) {
+        if !globs_fit(
+            settings.branch_globs(SettingName::AllowedBaseBranches),
+            &self.base,
+        ) {
             return Some(format!(
                 "`allowed-base-branches` does not allow the base branch `{}` of {number}",
                 self.base
             ));
         }
         if settings.has(SettingName::AllowedBranches)
-            && !globs_fit(settings.texts(SettingName::AllowedBranches), &self.head)
+            && !globs_fit(
+                settings.branch_globs(SettingName::AllowedBranches),
+                &self.head,
+            )
         {
             return Some(format!(
                 "`allowed-branches` does not allow the branch `{}` of {number}",
@@ -1164,10 +1170,9 @@ pub(super) fn status_of<'a>(
         })
 }
 
-/// Whether one of `globs` matches the whole of `name`, as the schema of
-/// the output matches it.
-fn globs_fit(globs: &[String], name: &str) -> bool {
-    globs.iter().any(|glob| glob_fits(glob, name))
+/// Whether one of `globs` matches the whole of `branch`.
+fn globs_fit(globs: &[BranchGlob], branch: &str) -> bool {
+    globs.iter().any(|glob| glob.matches(branch))
 }
 
 /// The item that `output` writes to, by its `target`.
