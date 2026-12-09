@@ -1323,6 +1323,38 @@ fn a_sub_agent_that_ran_for_hours_shows_how_long_as_a_duration_and_each_line_its
 }
 
 #[test_log::test]
+fn an_agent_call_that_returns_nothing_of_a_sub_agent_that_neither_finished_nor_went_on_is_done() {
+    let message = |kind: &str, at: &str, content: serde_json::Value| json!({"type": kind, "timestamp": at, "message": {"content": content}});
+    let record = SessionRecord {
+        output: output_of(&[
+            json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
+            message(
+                "assistant",
+                "2026-10-13T10:00:02Z",
+                json!([
+                    {"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Review"}},
+                    {"type": "tool_use", "id": "t1", "name": "Task", "input": {"description": "Test"}},
+                ]),
+            ),
+            message(
+                "user",
+                "2026-10-13T10:00:05Z",
+                json!([
+                    {"type": "tool_result", "tool_use_id": "a1", "content": ""},
+                    {"type": "tool_result", "tool_use_id": "t1", "content": " \n"},
+                ]),
+            ),
+        ]),
+        ..SessionRecord::default()
+    };
+
+    let shown = transcript::render(&of(&[record]), Verbosity::Compact, false);
+
+    assert!(shown.contains("Agent(Review) → done\n"), "{shown}");
+    assert!(shown.contains("Task(Test) → done\n"), "{shown}");
+}
+
+#[test_log::test]
 fn a_run_that_started_no_session_says_so() {
     let transcript = Transcript {
         run: item_run(2),

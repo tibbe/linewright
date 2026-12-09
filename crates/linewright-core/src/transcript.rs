@@ -1292,20 +1292,14 @@ impl Call {
                     format!("done, {uses} tool {uses_word}")
                 }
                 Some("async_launched") => in_background("started in the background"),
-                _ => one_line(&result.text, ARGUMENT_CHARS),
+                _ => result_or_done(&result.text),
             },
             Tool::Grep
             | Tool::Glob
             | Tool::WebFetch
             | Tool::WebSearch
             | Tool::ToolSearch
-            | Tool::Other(_) => {
-                if result.text.trim().is_empty() {
-                    "done".into()
-                } else {
-                    one_line(&result.text, ARGUMENT_CHARS)
-                }
-            }
+            | Tool::Other(_) => result_or_done(&result.text),
         }
     }
 
@@ -2459,6 +2453,16 @@ fn one_line(text: &str, chars: usize) -> String {
         format!("{}…", cut.trim_end())
     } else {
         cut
+    }
+}
+
+/// A call's account that is its result `text`, as one line, or "done" for
+/// an empty one.
+fn result_or_done(text: &str) -> String {
+    if text.trim().is_empty() {
+        "done".into()
+    } else {
+        one_line(text, ARGUMENT_CHARS)
     }
 }
 
