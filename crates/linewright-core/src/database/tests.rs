@@ -3283,17 +3283,13 @@ fn scored_before_whole(stages: Vec<crate::trial::StageSpent>) -> TrialState {
     })
 }
 
+/// A trial of a benchmark of an agent stage keeps no cost by stage once
+/// upgraded, as it has no stages of its target.
 #[test_log::test(tokio::test)]
 async fn a_database_from_before_benchmarks_were_whole_opens_with_each_task_benchmark_run_and_trial()
 {
     for (stages, kept) in [
-        (
-            "",
-            vec![crate::trial::StageSpent {
-                stage: "implement".into(),
-                money: crate::cost::Usd::new(0.5),
-            }],
-        ),
+        ("", vec![]),
         (
             "UPDATE trials SET stages = NULL WHERE benchmark_run = 1",
             vec![],
@@ -4096,4 +4092,126 @@ async fn a_tasks_session_of_0_28_is_kept_by_its_worker_and_a_task_whose_worker_i
         .await
         .unwrap();
     assert_eq!(removed, [(2, "gadgets".to_owned())]);
+}
+
+/// A trial's run of 0.28.0 through `implement`, a failed check, `fix-ci`
+/// and a check that passed, as its output kept it: the last three in the
+/// loop `fix-checks` of [`LOOPED_0_28`].
+const TRIAL_RUN_THROUGH_THE_LOOP_OF_0_28: &str = r#"{
+    "id": 1, "started_at": "2026-12-01T09:00:00Z",
+    "started_by": {"event": {}, "entry": 1}, "item": null, "pull": 10,
+    "outcome": "done", "discarded": false, "ended_at": "2026-12-01T09:40:00Z",
+    "stages": [
+        {"stage": "implement", "round": 1, "wait": false, "outcome": "done", "outputs": [],
+            "started_at": "2026-12-01T09:00:01Z", "ended_at": "2026-12-01T09:10:00Z",
+            "cost": null},
+        {"stage": "checks", "round": 1, "wait": true, "outcome": "failed", "outputs": [],
+            "started_at": "2026-12-01T09:10:00Z", "ended_at": "2026-12-01T09:20:00Z",
+            "cost": null},
+        {"stage": "fix-ci", "round": 1, "wait": false, "outcome": "done", "outputs": [],
+            "started_at": "2026-12-01T09:20:00Z", "ended_at": "2026-12-01T09:30:00Z",
+            "cost": null},
+        {"stage": "checks", "round": 2, "wait": true, "outcome": "passed", "outputs": [],
+            "started_at": "2026-12-01T09:30:00Z", "ended_at": "2026-12-01T09:40:00Z",
+            "cost": null}
+    ],
+    "sessions": []
+}"#;
+
+#[test_log::test(tokio::test)]
+async fn a_trials_cost_by_stage_of_0_28_is_kept_over_the_stages_of_its_target() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        OF_0_28,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO benchmarks (id, name, stage) VALUES (1, 'flows', NULL),
+            (2, 'implements', 'implement');
+        INSERT INTO tasks (id, benchmark, name, run, seq) VALUES (1, 1, 'red', 4, 1),
+            (2, 2, 'gadgets', 4, 1);
+        INSERT INTO benchmark_runs (id, benchmark, launched_at, repetitions, state, ended_at)
+            VALUES (1, 1, '2026-12-02T09:00:00Z', 1, 'ended', '2026-12-02T10:00:00Z'),
+                (2, 2, '2026-12-02T09:00:00Z', 1, 'ended', '2026-12-02T10:00:00Z');
+        INSERT INTO benchmark_run_tasks (benchmark_run, seq, task) VALUES (1, 0, 1), (2, 0, 2);
+        INSERT INTO benchmark_run_configurations (benchmark_run, seq, name)
+            VALUES (1, 0, 'as-is'), (2, 0, 'as-is');
+        INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state,
+                outcome, money, seconds, stages)
+            VALUES (1, 1, 0, 0, 'ran', 'done', 0.75, 60.0,
+                '[{\"stage\": \"implement\", \"money\": 0.5},
+                  {\"stage\": \"fix-ci\", \"money\": 0.25}]'),
+                (2, 1, 0, 0, 'ran', 'done', 0.5, 60.0,
+                '[{\"stage\": \"implement\", \"money\": 0.5}]');",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+    let benchmark_run = work_dir.path().join("benchmark-runs/1");
+    let pipeline = benchmark_run.join(".kept/pipeline");
+    std::fs::create_dir_all(&pipeline).unwrap();
+    std::fs::write(pipeline.join("pipeline.yaml"), LOOPED_0_28).unwrap();
+    let output = benchmark_run.join("1/1/1");
+    std::fs::create_dir_all(output.join("runs")).unwrap();
+    std::fs::write(
+        output.join("runs/1.json"),
+        TRIAL_RUN_THROUGH_THE_LOOP_OF_0_28,
+    )
+    .unwrap();
+    std::fs::write(
+        output.join("cost.json"),
+        json!({
+            "seconds": 60.0,
+            "stages": [
+                {"stage": "implement", "all": {"usd": 0.5, "tokens": {
+                    "input": 1, "output": 2, "cache_write": 3, "cache_read": 4}}},
+                {"stage": "fix-ci", "all": {"usd": 0.25}},
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let upgraded = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let stages: Vec<String> =
+        sqlx::query_scalar("SELECT stages FROM trials ORDER BY benchmark_run")
+            .fetch_all(upgraded.pool())
+            .await
+            .unwrap();
+    let stages: Vec<serde_json::Value> = stages
+        .iter()
+        .map(|stages| serde_json::from_str(stages).unwrap())
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            json!([
+                {"stage": "implement", "money": 0.5},
+                {"stage": "fix-checks", "money": 0.25},
+            ]),
+            json!([]),
+        ],
+        "a loop as one stage, and an agent stage's target has no stages"
+    );
+    let cost: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(output.join("cost.json")).unwrap()).unwrap();
+    assert_eq!(
+        cost["stages"],
+        json!([
+            {"stage": "implement", "all": {"usd": 0.5, "tokens": {
+                "input": 1, "output": 2, "cache_write": 3, "cache_read": 4}}},
+            {"stage": "fix-checks", "all": {"usd": 0.25}},
+            {"stage": "fix-ci", "all": {"usd": 0.25}},
+        ]),
+        "each stage of the run, a loop before the first of its stages"
+    );
+    assert_eq!(cost["target_stages"], json!(["implement", "fix-checks"]));
 }
