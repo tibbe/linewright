@@ -2049,6 +2049,67 @@ mod tests {
         )]))
     }
 
+    /// A visit to `stage` from 12:00 to 12:01, of `kind`.
+    fn visit_of(stage: &str, kind: VisitKind) -> StageVisit {
+        StageVisit {
+            stage: stage.to_owned(),
+            round: NonZeroU32::MIN,
+            kind,
+            outcome: Some("done".to_owned()),
+            started_at: at("2026-10-14T12:00:00Z"),
+            ended_at: Some(at("2026-10-14T12:01:00Z")),
+        }
+    }
+
+    fn agent_costing(figures: Figures) -> VisitKind {
+        VisitKind::Agent {
+            outputs: vec![],
+            cost: Some(figures),
+        }
+    }
+
+    fn group_of(visits: Vec<StageVisit>) -> VisitKind {
+        VisitKind::Group {
+            stages: StageVisits::new(visits),
+        }
+    }
+
+    #[test_log::test]
+    fn a_groups_cost_sums_its_agent_stages_at_any_depth() {
+        let inner = visit_of(
+            "fix-checks",
+            group_of(vec![
+                visit_of("checks", VisitKind::Wait),
+                visit_of("fix-ci", agent_costing(figures())),
+            ]),
+        );
+        let outer = visit_of(
+            "implement",
+            group_of(vec![visit_of("build", agent_costing(figures())), inner]),
+        );
+
+        let twice = Spend {
+            tokens: Some(Tokens {
+                input: 2,
+                output: 4,
+                cache_write: 6,
+                cache_read: 8,
+            }),
+            usd: Usd::new(0.5),
+        };
+        assert_eq!(outer.cost().map(|cost| cost.all()), Some(twice));
+    }
+
+    #[test_log::test]
+    fn a_group_with_no_agent_stage_costs_nothing() {
+        let waits = visit_of(
+            "checking",
+            group_of(vec![visit_of("checks", VisitKind::Wait)]),
+        );
+
+        assert_eq!(waits.cost().map(|cost| cost.all()), Some(Spend::ZERO));
+    }
+
     #[test_log::test]
     fn a_run_id_is_a_number_from_1_and_nothing_else() {
         assert_eq!("1234".parse::<RunId>().map(RunId::get), Ok(1234));
