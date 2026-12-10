@@ -1490,8 +1490,15 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
     use tokio::io::AsyncBufReadExt as _;
     let marks = testing::Marks::new();
     let go = testing::Turnstile::new(marks.path("go"));
-    let world = setting_up_with(&format!("echo started; {}; echo done", go.shell_wait())).await;
+    let mut waiting = testing::Bell::new(marks.path("waiting"));
+    let world = setting_up_with(&format!(
+        "echo started; {}; {}; echo done",
+        waiting.shell_ring(),
+        go.shell_wait()
+    ))
+    .await;
     let answering = Answering::start(world).await;
+    waiting.rung().await;
     let answer = answering.environment().await;
     assert!(
         !answer["environment"]["building_since"].is_null(),
@@ -1530,7 +1537,7 @@ async fn environment_follow_prints_a_build_in_progress_as_it_comes_and_ends_when
     let status = following.wait().await.unwrap();
 
     assert_eq!(status.code(), Some(0));
-    let command = "setup: echo started; dd if=";
+    let command = "setup: echo started; echo > ";
     assert!(
         printed[before_its_end - 2].starts_with("build 1: started ")
             && printed[before_its_end - 1].starts_with(command),
