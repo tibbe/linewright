@@ -138,7 +138,7 @@ stages:
       remove_labels: { allowed: [ready-for-agent] }
     next:
       designed:
-        then: implement
+        then: build
       cut: {}
       nothing-to-build: {}
       blocked: {}
@@ -159,67 +159,106 @@ stages:
       blocked: {}
       gave-up: {}
 
-  implement:
-    worker: implement
-    prompt: prompts/implement.md
-    result: results/implement.schema.json
-    can:
-      create_pull_request: { draft: true, if-no-changes: error }
-      create_issue: { max: 10 }
-      add_comment: {}
-      add_labels: { allowed: [ready-for-human] }
-      remove_labels: { allowed: [ready-for-agent] }
-    next:
-      done:
-        then: checks
-      blocked: {}
-      gave-up: {}
-
-  checks:
-    wait: checks
-    deadline: 6h
-    next:
-      passed:
-        then: ready
-      failed:
-        then: fix-checks
-
-  fix-checks:
-    loop: 2
-    start: fix-ci
+  build:
+    start: implement
     stages:
-      fix-ci:
+      implement:
         worker: implement
-        prompt: prompts/fix-ci.md
+        prompt: prompts/implement.md
+        result: results/implement.schema.json
+        can:
+          create_pull_request: { draft: true, if-no-changes: error }
+          create_issue: { max: 10 }
+          add_comment: {}
+          add_labels: { allowed: [ready-for-human] }
+          remove_labels: { allowed: [ready-for-agent] }
+        next:
+          done:
+            then: checks
+          blocked: {}
+          gave-up: {}
+
+      rework:
+        worker: implement
+        prompt: prompts/rework.md
+        result: results/pull-request.schema.json
+        can:
+          push_to_pull_request_branch: {}
+          reply_to_pull_request_review_comment: { max: 50 }
+          resolve_pull_request_review_thread: { max: 50 }
+          update_pull_request: {}
+          add_reviewer: {}
+          add_comment: {}
+          create_issue: { max: 10 }
+          add_labels: { allowed: [ready-for-human] }
+        next:
+          done:
+            then: checks
+          blocked: {}
+          gave-up: {}
+
+      update:
+        worker: implement
+        prompt: prompts/update.md
         result: results/pull-request.schema.json
         can:
           push_to_pull_request_branch: {}
           update_pull_request: {}
-          create_issue: { max: 10 }
           add_comment: {}
+          create_issue: { max: 10 }
           add_labels: { allowed: [ready-for-human] }
         next:
           done:
-            then: checks-again
-          blocked:
-            then: end
-          gave-up:
-            then: end
-      checks-again:
+            then: checks
+          blocked: {}
+          gave-up: {}
+
+      checks:
         wait: checks
         deadline: 6h
         next:
-          passed:
-            then: end
+          passed: {}
           failed:
-            then: fix-ci
+            then: fix-checks
+
+      fix-checks:
+        loop: 2
+        start: fix-ci
+        stages:
+          fix-ci:
+            worker: implement
+            prompt: prompts/fix-ci.md
+            result: results/pull-request.schema.json
+            can:
+              push_to_pull_request_branch: {}
+              update_pull_request: {}
+              create_issue: { max: 10 }
+              add_comment: {}
+              add_labels: { allowed: [ready-for-human] }
+            next:
+              done:
+                then: checks-again
+              blocked:
+                then: end
+              gave-up:
+                then: end
+          checks-again:
+            wait: checks
+            deadline: 6h
+            next:
+              passed:
+                then: end
+              failed:
+                then: fix-ci
+        next:
+          passed: {}
+          blocked: {}
+          gave-up: {}
     next:
-      blocked:
-        then: ready
-      gave-up:
-        then: ready
       passed:
         then: ready
+      blocked: {}
+      gave-up: {}
 
   ready:
     worker: land
@@ -273,41 +312,6 @@ stages:
     next:
       merged: {}
       needs-a-person: {}
-
-  rework:
-    worker: implement
-    prompt: prompts/rework.md
-    result: results/pull-request.schema.json
-    can:
-      push_to_pull_request_branch: {}
-      reply_to_pull_request_review_comment: { max: 50 }
-      resolve_pull_request_review_thread: { max: 50 }
-      update_pull_request: {}
-      add_reviewer: {}
-      add_comment: {}
-      create_issue: { max: 10 }
-      add_labels: { allowed: [ready-for-human] }
-    next:
-      done:
-        then: checks
-      blocked: {}
-      gave-up: {}
-
-  update:
-    worker: implement
-    prompt: prompts/update.md
-    result: results/pull-request.schema.json
-    can:
-      push_to_pull_request_branch: {}
-      update_pull_request: {}
-      add_comment: {}
-      create_issue: { max: 10 }
-      add_labels: { allowed: [ready-for-human] }
-    next:
-      done:
-        then: checks
-      blocked: {}
-      gave-up: {}
 
   close-parents:
     worker: close-parents
