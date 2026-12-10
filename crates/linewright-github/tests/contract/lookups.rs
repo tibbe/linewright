@@ -2,10 +2,10 @@
 //! a restart left in doubt, and the store bringing a pull request's branch up
 //! to date.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{Number, Timestamp, UpdateMethod};
 use linewright_core::store::changes::ItemRead;
-use linewright_core::store::{NewIssue, PushMode};
+use linewright_core::store::{BranchUpdate, NewIssue, PushMode};
 
 use crate::check::{contracts, equal};
 use crate::merges::{file, move_on};
@@ -20,7 +20,7 @@ contracts![
     a_branch_behind_the_default_branch_is_brought_up_to_date_by_rebase,
     a_branch_behind_the_default_branch_is_brought_up_to_date_by_merge,
     a_branch_up_to_date_is_left_as_it_is,
-    a_pull_requests_head_is_the_commit_last_pushed_to_its_branch_as_soon_as_the_push_returns,
+    a_pull_requests_head_is_eventually_the_commit_last_pushed_to_its_branch,
 ];
 
 /// Pushes a branch named for `what`, adding a file of its own, and opens a
@@ -268,7 +268,14 @@ async fn updated(sandbox: &Sandbox, what: &str, method: UpdateMethod) -> Result<
         .clone();
 
     let updated = sandbox
-        .eventually(async || sandbox.store().update_branch(pr, method).await)
+        .eventually(
+            async || match sandbox.store().update_branch(pr, method).await? {
+                BranchUpdate::Updated(head) => Ok(head),
+                current @ BranchUpdate::Current(_) => {
+                    bail!("the branch behind was left: {current:?}")
+                }
+            },
+        )
         .await?;
 
     let head = sandbox
@@ -328,11 +335,15 @@ async fn a_branch_up_to_date_is_left_as_it_is(sandbox: Sandbox) -> Result<()> {
     let _merging = sandbox.merging().await;
     let Opened { branch, pr } = opened(&sandbox, "update-none").await?;
 
-    let head = sandbox
+    let update = sandbox
         .store()
         .update_branch(pr, UpdateMethod::Rebase)
         .await?;
-    equal("the head it gave", head.as_str(), branch.head.as_str())?;
+    equal(
+        "what it did",
+        &update,
+        &BranchUpdate::Current(branch.head.as_str().into()),
+    )?;
 
     sandbox
         .throughout(async || {
@@ -345,7 +356,7 @@ async fn a_branch_up_to_date_is_left_as_it_is(sandbox: Sandbox) -> Result<()> {
         .await
 }
 
-async fn a_pull_requests_head_is_the_commit_last_pushed_to_its_branch_as_soon_as_the_push_returns(
+async fn a_pull_requests_head_is_eventually_the_commit_last_pushed_to_its_branch(
     sandbox: Sandbox,
 ) -> Result<()> {
     let Opened { branch, pr } = opened(&sandbox, "pull-head").await?;
@@ -369,9 +380,13 @@ async fn a_pull_requests_head_is_the_commit_last_pushed_to_its_branch_as_soon_as
         .push(&clone, &branch.name, PushMode::Lease { expected })
         .await?;
 
-    equal(
-        "the head straight after the push",
-        sandbox.store().pull_head(pr).await?.as_str(),
-        pushed.as_str(),
-    )
+    sandbox
+        .eventually(async || {
+            equal(
+                "the head after the push",
+                sandbox.store().pull_head(pr).await?.as_str(),
+                pushed.as_str(),
+            )
+        })
+        .await
 }

@@ -12,7 +12,8 @@ use crate::git::{self, CommitId};
 use crate::store::changes::ItemRead;
 use crate::store::json::IssueState;
 use crate::store::{
-    AttachError, IssueChange, NewIssue, NewPull, NewReview, PushError, PushMode, Store,
+    AttachError, BranchUpdate, IssueChange, NewIssue, NewPull, NewReview, PushError, PushMode,
+    Store,
 };
 
 /// Does `write` through `store`, at most once: where the store is already as
@@ -151,6 +152,8 @@ pub async fn execute(
                 other @ (Written::Done
                 | Written::Filed { .. }
                 | Written::Opened { .. }
+                | Written::Moved { .. }
+                | Written::Took { .. }
                 | Written::Unchanged { .. }) => Ok(other),
             }
         }
@@ -165,14 +168,22 @@ pub async fn execute(
             Ok(Written::Done)
         }
         Write::UpdateBranch { pull, method } => {
-            let head = retried(store.update_branch(*pull, *method).await)?;
+            let update = retried(store.update_branch(*pull, *method).await)?;
             if run.pull != Some(*pull) {
                 return Ok(Written::Done);
             }
-            match &run.clone {
-                Some(clone) => taken_up(store, clone, head).await,
-                None => Ok(Written::Pushed { head }),
-            }
+            let followed = match (&run.clone, &update) {
+                (Some(clone), BranchUpdate::Updated(head) | BranchUpdate::Current(head)) => {
+                    taken_up(store, clone, head).await?
+                }
+                (None, _) => true,
+            };
+            Ok(match (update, followed) {
+                (BranchUpdate::Updated(head), true) => Written::Pushed { head },
+                (BranchUpdate::Updated(head), false) => Written::Moved { head },
+                (BranchUpdate::Current(head), true) => Written::Took { head },
+                (BranchUpdate::Current(_), false) => Written::Done,
+            })
         }
         Write::Ready { pull } => {
             ready(store, *pull).await?;
@@ -680,20 +691,20 @@ async fn push(
     }
 }
 
-/// Brings the run's `clone` up to `head`, the head of its branch that the
-/// store made: what the run goes on from where the clone fast-forwards to
-/// it. A clone that holds commits of its own stays as it is, and the run
-/// goes on from what it last took.
-async fn taken_up(store: &dyn Store, clone: &Path, head: CommitId) -> Result<Written, WriteError> {
+/// Brings the run's `clone` up to `head`, the head of its branch in the
+/// store, and says whether it did: the run goes on from `head` where the
+/// clone fast-forwards to it. A clone that holds commits of its own stays
+/// as it is, and the run goes on from what it last took.
+async fn taken_up(store: &dyn Store, clone: &Path, head: &CommitId) -> Result<bool, WriteError> {
     retried(store.fetch(clone).await)?;
     match git::git(clone, &["merge", "--ff-only", "--quiet", head.as_str()]).await {
-        Ok(_) => Ok(Written::Pushed { head }),
+        Ok(_) => Ok(true),
         Err(error) => {
             tracing::warn!(
                 error = format!("{error:#}"),
                 "the run's clone does not fast-forward to its updated branch"
             );
-            Ok(Written::Done)
+            Ok(false)
         }
     }
 }

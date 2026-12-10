@@ -53,5 +53,6 @@ mod trial_environments;
 mod trial_of_a_group;
 mod trial_state;
 mod usage_limit_waits;
+mod wait_commits;
 mod webhook;
 mod winding_up;

@@ -351,12 +351,14 @@ pub(crate) async fn drive(shell: Arc<Shell>, begun: Begun, stops: Stops) -> Drov
         clone: None,
         clone_kept,
         taken,
+        moved_to: None,
         filed: Vec::new(),
         stops,
         journal: std::collections::BTreeMap::new(),
         kept_stage: stage,
         full_timeout: false,
         resumed: false,
+        journal_stale: false,
     };
     let driven = match run.go(first).await {
         Err(error) => run.failed_on_github(error).await,
@@ -402,6 +404,9 @@ struct Run<'a> {
     /// The head of the run's branch in the store when the run last pushed it
     /// or took it.
     taken: Option<CommitId>,
+    /// The head that the run's own writes last moved its branch to since
+    /// its current agent stage began, which its next wait tracks.
+    moved_to: Option<CommitId>,
     /// The issues filed by the outputs of the result being made.
     filed: Vec<Number>,
     stops: Stops,
@@ -416,6 +421,9 @@ struct Run<'a> {
     /// Whether a person resumed the run, so that the outputs that failed,
     /// and those that need them, are made again.
     resumed: bool,
+    /// Whether a person resumed the run in this drive, so that the writes
+    /// its journal says it made moved nothing now.
+    journal_stale: bool,
 }
 
 /// How an agent stage, with the outputs of its result, went.
@@ -517,6 +525,7 @@ impl Run<'_> {
                 info!(run = %self.id(), at = ?self.state.at, "the run goes on where it failed");
                 self.take_up_again().await?;
                 self.resumed = true;
+                self.journal_stale = true;
                 if !matches!(self.state.at, At::Acting(After::Outcome { .. })) {
                     self.kept_stage = None;
                 }
@@ -622,6 +631,7 @@ impl Run<'_> {
                 }
                 Advance::Work { position, moved } => {
                     self.state.at = At::Working(position.clone());
+                    self.moved_to = None;
                     match Box::pin(self.agent_stage(&position, &moved)).await? {
                         StageWent::Done if self.only_at(&position.stage) => Advance::Done {
                             moved: Moved::default(),
@@ -642,13 +652,16 @@ impl Run<'_> {
                         .state
                         .pull
                         .context("a run comes to a wait only with a pull request")?;
-                    let commit = self
-                        .shell
-                        .sessions
-                        .store
-                        .pull_head(pull)
-                        .await
-                        .with_context(|| format!("reading the head of {pull} to wait on"))?;
+                    let commit = match self.moved_to.take() {
+                        Some(head) => head,
+                        None => self
+                            .shell
+                            .sessions
+                            .store
+                            .pull_head(pull)
+                            .await
+                            .with_context(|| format!("reading the head of {pull} to wait on"))?,
+                    };
                     let came = Box::pin(self.shell.runs.come_to_wait(
                         self.id(),
                         &moved,
@@ -1864,8 +1877,13 @@ impl Run<'_> {
                 written: Some((written, _)),
                 ..
             }) => {
-                return Ok(Ok(serde_json::from_value(written)
-                    .context("reading what a write made, as the journal keeps it")?));
+                let written: Written = serde_json::from_value(written)
+                    .context("reading what a write made, as the journal keeps it")?;
+                return Ok(Ok(if self.journal_stale {
+                    written.long_since()
+                } else {
+                    written
+                }));
             }
             Some(Journalled {
                 intent, begun_at, ..
@@ -1911,7 +1929,8 @@ impl Run<'_> {
     }
 
     /// Takes in what a write made: the run's pull request, which it then
-    /// holds, or its branch's head.
+    /// holds, the head it moved the run's branch to, or the head the run
+    /// goes on from.
     async fn wrote(&mut self, written: &Written) -> Result<Option<Output>> {
         Ok(match written {
             Written::Done => None,
@@ -1924,7 +1943,16 @@ impl Run<'_> {
                 }
                 Some(Output::PullRequest(pull.0))
             }
-            Written::Pushed { head } | Written::Unchanged { head } => {
+            Written::Pushed { head } => {
+                self.moved_to = Some(head.clone());
+                self.took(head.clone()).await?;
+                None
+            }
+            Written::Moved { head } => {
+                self.moved_to = Some(head.clone());
+                None
+            }
+            Written::Took { head } | Written::Unchanged { head } => {
                 self.took(head.clone()).await?;
                 None
             }

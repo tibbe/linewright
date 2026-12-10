@@ -363,11 +363,36 @@ pub enum Written {
     },
     /// The run's pull request is #`pull`.
     Opened { pull: Number },
-    /// The store's branch is at `head`, which the run goes on from.
+    /// The write moved the run's branch in the store to `head`, which the
+    /// run goes on from.
     Pushed { head: CommitId },
+    /// The write moved the run's branch in the store to `head`, which the
+    /// run's clone did not follow, as it holds commits of its own.
+    Moved { head: CommitId },
+    /// The write moved nothing: the run's branch in the store reads as
+    /// `head`, which the run goes on from.
+    Took { head: CommitId },
     /// There was nothing to push: the store's branch, where there is one,
     /// is at `head`.
     Unchanged { head: CommitId },
+}
+
+impl Written {
+    /// What it made, taken in long after it was made: a move of the run's
+    /// branch then is not one now, as someone may have moved the branch
+    /// since.
+    #[must_use]
+    pub fn long_since(self) -> Written {
+        match self {
+            Written::Pushed { head } => Written::Took { head },
+            Written::Moved { .. } => Written::Done,
+            other @ (Written::Done
+            | Written::Filed { .. }
+            | Written::Opened { .. }
+            | Written::Took { .. }
+            | Written::Unchanged { .. }) => other,
+        }
+    }
 }
 
 /// Why a write was not made.

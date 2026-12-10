@@ -833,7 +833,7 @@ async fn the_pull_requests_body_is_put_in_place_of_its_description() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_clone_goes_on_from_its_branch_brought_up_to_date_unless_it_holds_commits_of_its_own()
+async fn the_runs_clone_goes_on_from_its_branch_brought_up_to_date_unless_it_holds_commits_of_its_own_and_either_way_the_branch_moved()
  {
     for own_commit in [false, true] {
         let repo = Repository::new().await;
@@ -875,7 +875,12 @@ async fn the_runs_clone_goes_on_from_its_branch_brought_up_to_date_unless_it_hol
         let updated = repo.store.heads(&[BRANCH.into()]).await.unwrap()[BRANCH].clone();
         let head = git::head(&clone).await.unwrap();
         if own_commit {
-            assert_eq!(written, Written::Done);
+            assert_eq!(
+                written,
+                Written::Moved {
+                    head: updated.clone()
+                }
+            );
             assert_eq!(head, before, "the clone keeps its own commit");
         } else {
             assert_eq!(
@@ -890,7 +895,7 @@ async fn the_runs_clone_goes_on_from_its_branch_brought_up_to_date_unless_it_hol
 }
 
 #[test_log::test(tokio::test)]
-async fn the_store_brings_the_branch_up_to_date_and_one_up_to_date_is_already_so() {
+async fn the_store_brings_the_branch_up_to_date_and_one_up_to_date_is_already_so_moving_nothing() {
     for method in [UpdateMethod::Rebase, UpdateMethod::Merge] {
         let repo = Repository::new().await;
         let pull = repo.draft(BRANCH).await;
@@ -922,7 +927,13 @@ async fn the_store_brings_the_branch_up_to_date_and_one_up_to_date_is_already_so
                 head: updated.clone()
             }
         );
-        assert_eq!(again, written);
+        assert_eq!(
+            again,
+            Written::Took {
+                head: updated.clone()
+            },
+            "the branch up to date is taken as it is, unmoved"
+        );
 
         assert_eq!(
             repo.store.heads(&[BRANCH.into()]).await.unwrap()[BRANCH],
