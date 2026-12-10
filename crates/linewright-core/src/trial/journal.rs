@@ -16,7 +16,7 @@ use crate::domain::{
 use crate::git::CommitId;
 use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
 use crate::store::{
-    AnyItem, AttachError, Blob, HideReason, Identity, IssueChange, IssueDetails,
+    AnyItem, AttachError, Blob, BranchUpdate, HideReason, Identity, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
     PeoplesPullRead, PostedReview, PushError, PushMode, RecordedItem, RecordedProperties,
     RepoSettings, Store, ThreadShown,
@@ -680,7 +680,7 @@ impl Store for Journal {
         .await
     }
 
-    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<CommitId> {
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<BranchUpdate> {
         self.kept(
             Entry::new("update-branch", json!({"pr": pr, "method": method})),
             self.inner.update_branch(pr, method),

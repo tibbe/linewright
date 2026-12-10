@@ -103,6 +103,16 @@ impl RepoSettings {
     }
 }
 
+/// What [`Store::update_branch`] did to a pull request's branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BranchUpdate {
+    /// It moved the branch to this head, which the store's reads show.
+    Updated(CommitId),
+    /// It wrote nothing, as the branch already held the base, at this head
+    /// as read.
+    Current(CommitId),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PushMode {
     Replace,
@@ -750,9 +760,9 @@ pub trait Store: Send + Sync {
     /// holds ([`Snapshot::keeps_closed`](crate::domain::Snapshot::keeps_closed)).
     async fn issue(&self, number: Number) -> Result<IssueRead>;
     async fn pull(&self, number: Number) -> Result<Pull>;
-    /// The head of the pull request #`number` now, which a push to its
-    /// branch has moved as soon as the push has returned, unlike the
-    /// [`Pull::head_sha`] that [`Store::pull`] gives, which can lag it.
+    /// The head of the pull request #`number` as the store shows it now,
+    /// which can lag a push to its branch that has returned, as can the
+    /// [`Pull::head_sha`] that [`Store::pull`] gives.
     async fn pull_head(&self, number: Number) -> Result<CommitId>;
     /// What the store shows of the checks on the head of the pull request
     /// #`number` now: the checks, those that its base branch requires and
@@ -923,12 +933,14 @@ pub trait Store: Send + Sync {
     async fn reply_in_thread(&self, pr: Number, thread: &str, body: &str) -> Result<()>;
     /// Has the store bring the pull request's branch up to date with the
     /// default branch by `method`, as Linewright: rebased onto it, or with it
-    /// merged in, and returns the branch's head once the store has made the
-    /// update and its reads of the pull request show it: a store that makes
-    /// it in the background waits for it, and fails where it does not land in
-    /// time. Does nothing where the branch already holds the default branch's
-    /// head. Fails where the branch does not update without a conflict.
-    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<CommitId>;
+    /// merged in, and says what it did: [`BranchUpdate::Updated`] with the
+    /// branch's head once the store has made the update and its reads of the
+    /// pull request show it (a store that makes it in the background waits
+    /// for it, and fails where it does not land in time), or
+    /// [`BranchUpdate::Current`] with the head as read, writing nothing,
+    /// where the branch already holds the default branch's head. Fails where
+    /// the branch does not update without a conflict.
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<BranchUpdate>;
     /// The open pull request from `branch` of the repository, whoever opened
     /// it: `None` where there is none.
     async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>>;

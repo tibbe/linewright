@@ -10,10 +10,11 @@ use base64::Engine;
 use futures_util::future::try_join_all;
 use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
 use linewright_core::store::{
-    API_VERSION, AnyItem, AttachError, Blob, FailedBy, HideReason, IssueChange, IssueDetails,
-    IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange, NewIssue, NewPull,
-    NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
-    RecordedProperties, RequestFailed, Resource, Store, ThreadShown, holds, hour_of, properties,
+    API_VERSION, AnyItem, AttachError, Blob, BranchUpdate, FailedBy, HideReason, IssueChange,
+    IssueDetails, IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange,
+    NewIssue, NewPull, NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode,
+    RecordedItem, RecordedProperties, RequestFailed, Resource, Store, ThreadShown, holds, hour_of,
+    properties,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -4905,7 +4906,7 @@ impl Store for GitHub {
     }
 
     /// <https://docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch>
-    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<git::CommitId> {
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<BranchUpdate> {
         let pull = self.pull_branches(pr).await?;
         let compared: Compared = self
             .rest(
@@ -4919,7 +4920,7 @@ impl Store for GitHub {
             )
             .await?;
         if compared.holds_the_base() {
-            return Ok(pull.head_ref_oid);
+            return Ok(BranchUpdate::Current(pull.head_ref_oid));
         }
         let method = match method {
             UpdateMethod::Rebase => "REBASE",
@@ -4949,7 +4950,7 @@ impl Store for GitHub {
         })
         .await?;
         tracing::debug!(pr = pr.0, branch = pull.head_ref_name, %head, "branch updated");
-        Ok(head)
+        Ok(BranchUpdate::Updated(head))
     }
 
     /// <https://docs.github.com/en/graphql/reference/objects#pullrequest>
@@ -7620,12 +7621,12 @@ mod update_tests {
     async fn a_branch_behind_gives_the_head_once_github_moves_it() {
         let (github, sent, clock) = serving(include_str!("fixtures/compare-behind.json"), 2).await;
 
-        let head = github
+        let update = github
             .update_branch(Number(1845), UpdateMethod::Rebase)
             .await
             .unwrap();
 
-        assert_eq!(head, git::CommitId::from(AFTER));
+        assert_eq!(update, BranchUpdate::Updated(git::CommitId::from(AFTER)));
         let sent = sent.lock().unwrap();
         assert_eq!(
             sent.updates,
@@ -7675,12 +7676,12 @@ mod update_tests {
     async fn a_branch_up_to_date_gives_its_head_sending_no_update() {
         let (github, sent, _) = serving(include_str!("fixtures/compare-ahead.json"), 0).await;
 
-        let head = github
+        let update = github
             .update_branch(Number(1845), UpdateMethod::Rebase)
             .await
             .unwrap();
 
-        assert_eq!(head, git::CommitId::from(BEFORE));
+        assert_eq!(update, BranchUpdate::Current(git::CommitId::from(BEFORE)));
         assert_eq!(sent.lock().unwrap().updates, Vec::<Value>::new());
     }
 

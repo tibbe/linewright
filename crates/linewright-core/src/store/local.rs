@@ -18,7 +18,7 @@ use super::json::{
     self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, StatusState, ThreadJson,
 };
 use super::{
-    AnyItem, AttachError, Blob, Categories, HideReason, IssueChange, IssueDetails,
+    AnyItem, AttachError, Blob, BranchUpdate, Categories, HideReason, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange, NewIssue, NewPull,
     NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
     RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, ThreadShown, holds,
@@ -88,6 +88,9 @@ struct State {
     /// Fails the reads of a pull request and of its head alone
     /// ([`Store::pull`], [`Store::pull_head`], [`Store::head_checks`]).
     pulls_unreadable: Option<String>,
+    /// The head that [`Store::pull_head`] shows of each pull request whose
+    /// read lags its branch.
+    lagging_heads: BTreeMap<Number, git::CommitId>,
     /// The items that [`Store::any_item`] read, in the order of the reads.
     any_items_read: Vec<Number>,
     /// The reads of [`Store::any_item`] in flight.
@@ -505,6 +508,7 @@ impl LocalStore {
                 items_unreadable: None,
                 any_items_unreadable: None,
                 pulls_unreadable: None,
+                lagging_heads: BTreeMap::new(),
                 any_items_read: vec![],
                 any_items_in_flight: 0,
                 most_any_items_in_flight: 0,
@@ -1310,6 +1314,12 @@ impl LocalStore {
         self.state().pulls_unreadable = Some(reason.into());
     }
 
+    /// Has [`Store::pull_head`] show `head` as the head of `pr` from now
+    /// on, whatever its branch holds.
+    pub fn lag_pull_head(&self, pr: Number, head: &str) {
+        self.state().lagging_heads.insert(pr, head.into());
+    }
+
     /// The items read whatever their kind ([`Store::any_item`]), in the
     /// order of the reads.
     pub fn any_items_read(&self) -> Vec<Number> {
@@ -1350,6 +1360,12 @@ impl LocalStore {
         state.items_unreadable = None;
         state.any_items_unreadable = None;
         state.pulls_unreadable = None;
+    }
+
+    /// The head of the branch of the pull request #`number`.
+    async fn branch_head(&self, number: Number) -> Result<git::CommitId> {
+        let head_ref = self.state().pull(number)?.head_ref.clone();
+        Ok(git::CommitId::from(self.rev(&head_ref).await?.as_str()))
     }
 
     fn pull_readable(&self) -> Result<()> {
@@ -3244,12 +3260,15 @@ impl Store for LocalStore {
 
     async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
         self.pull_readable()?;
-        let head_ref = self.state().pull(number)?.head_ref.clone();
-        Ok(git::CommitId::from(self.rev(&head_ref).await?.as_str()))
+        if let Some(head) = self.state().lagging_heads.get(&number) {
+            return Ok(head.clone());
+        }
+        self.branch_head(number).await
     }
 
     async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
-        let head = self.pull_head(number).await?;
+        self.pull_readable()?;
+        let head = self.branch_head(number).await?;
         let state = self.state();
         let record = state.pull(number)?;
         let checks = record
@@ -4137,7 +4156,7 @@ impl Store for LocalStore {
             .with_context(|| format!("no thread {thread} on {pr}"))
     }
 
-    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<git::CommitId> {
+    async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<BranchUpdate> {
         let (head_ref, base_ref, linewright) = {
             let state = self.state();
             let record = state.pull(pr)?;
@@ -4154,7 +4173,7 @@ impl Store for LocalStore {
             .await
             .is_ok()
         {
-            return Ok(git::CommitId::from(head.as_str()));
+            return Ok(BranchUpdate::Current(git::CommitId::from(head.as_str())));
         }
         let updated = match method {
             UpdateMethod::Rebase => {
@@ -4175,7 +4194,7 @@ impl Store for LocalStore {
         history::move_ref(&repo, &head_ref, &updated, &head).await?;
         self.record_push(&head_ref, &linewright, Some(head), &updated)
             .await;
-        Ok(git::CommitId::from(updated.as_str()))
+        Ok(BranchUpdate::Updated(git::CommitId::from(updated.as_str())))
     }
 
     async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>> {
