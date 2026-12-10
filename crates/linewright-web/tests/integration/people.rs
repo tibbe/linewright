@@ -57,7 +57,14 @@ async fn people_lists_everyone_in_the_order_of_their_names() {
 
     assert_eq!(
         hrefs(select(&html, "nav[aria-label=Linewright] > ul.menu a")),
-        ["/", "/runs", "/benchmarks", "/server", "/people"]
+        [
+            "/",
+            "/dashboard",
+            "/runs",
+            "/benchmarks",
+            "/server",
+            "/people"
+        ]
     );
     assert_eq!(text(select(&html, "title")[0]), "People · Linewright");
     assert_eq!(

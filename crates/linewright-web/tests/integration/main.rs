@@ -7,6 +7,7 @@ mod benchmark_runs;
 mod benchmarks;
 mod board;
 mod capture;
+mod dashboard;
 mod environment;
 mod frame;
 mod item;
