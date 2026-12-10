@@ -99,8 +99,9 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
 /// Brings the database of `work_dir` back to the schema of the release
 /// before the syntax of groups, as though each run had started from
 /// `pipeline`, a pipeline file of that release's syntax, in place of its
-/// own, and with no `trial_sessions`, which a later release made: `serve`'s
-/// next start brings them to the syntax of groups again.
+/// own, and with no `trial_sessions` or `run_stages_by_start`, which a later
+/// release made: `serve`'s next start brings them to the syntax of groups
+/// again.
 pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
     let pool = back_door(work_dir).await;
     let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, files FROM run_files")
@@ -123,6 +124,10 @@ pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
     }
     let before = crate::database::BEFORE_GROUP_SYNTAX;
     sqlx::query("DROP TABLE trial_sessions")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DROP INDEX run_stages_by_start")
         .execute(&pool)
         .await
         .unwrap();

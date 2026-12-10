@@ -23,6 +23,7 @@ mod clones;
 pub mod config;
 pub mod contain;
 pub mod cost;
+pub mod dashboard;
 pub mod database;
 pub mod domain;
 pub mod drain;

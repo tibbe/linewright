@@ -155,6 +155,7 @@ static MIGRATIONS: &[Migration] = &[
     trial_stage_costs::BY_TARGET,
     Migration::Sql(trial_sessions::TRIAL_SESSIONS_TABLE),
     trial_sessions::FROM_OUTPUTS,
+    Migration::Sql(STAGE_STARTS),
 ];
 
 /// The schema's version before the pipeline files that earlier releases
@@ -162,6 +163,10 @@ static MIGRATIONS: &[Migration] = &[
 /// before [`group_syntax::RUN_FILES`].
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) const BEFORE_GROUP_SYNTAX: u32 = 52;
+
+/// The stage visits by when they started, so that reading those of a window
+/// takes the window's rows rather than every visit kept.
+const STAGE_STARTS: &str = "CREATE INDEX run_stages_by_start ON run_stages (started_at);";
 
 /// Deletes every mark of a pull request's head, which [`Mark`] cannot read.
 ///
