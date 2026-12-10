@@ -31,7 +31,7 @@ use linewright_core::session_env::OperatorEnv;
 use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
 use linewright_core::trial::scorer::Unscored;
-use linewright_core::trial::{Configuration, StageSpent};
+use linewright_core::trial::{Configuration, SessionSpent, StageSpent};
 use serde_json::{Value, json};
 
 pub const REPO: &str = "acme/widgets";
@@ -885,6 +885,10 @@ async fn flow_benchmark_run(benchmark_runs: &BenchmarkRuns, flow: BenchmarkId) -
                 money,
                 time: Duration::from_secs(120),
                 stages,
+                sessions: vec![SessionSpent {
+                    started_at: launched_at,
+                    money,
+                }],
             }),
             TrialChange::ScorerStarts,
             TrialChange::Scored(ScoreFigures {
@@ -894,7 +898,10 @@ async fn flow_benchmark_run(benchmark_runs: &BenchmarkRuns, flow: BenchmarkId) -
                     Verdict::Fail
                 },
                 leak: false,
-                scorer_money: Some(usd(0.03)?),
+                scorer: SessionSpent {
+                    started_at: at,
+                    money: Some(usd(0.03)?),
+                },
             }),
         ] {
             benchmark_runs.step(&trial, change, at).await?;
@@ -1074,6 +1081,10 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
                     money: Some(usd(money)?),
                     time: Duration::from_secs(seconds),
                     stages: vec![],
+                    sessions: vec![SessionSpent {
+                        started_at: at,
+                        money: Some(usd(money)?),
+                    }],
                 }),
                 at,
             )
@@ -1087,12 +1098,18 @@ async fn benchmark_run(benchmark_runs: &BenchmarkRuns, board: BenchmarkId) -> Re
                 TrialChange::Scored(ScoreFigures {
                     correctness: verdict,
                     leak,
-                    scorer_money: Some(usd(0.03)?),
+                    scorer: SessionSpent {
+                        started_at: at,
+                        money: Some(usd(0.03)?),
+                    },
                 })
             }
             SeedTrial::ScorerMadeNone { why, .. } => TrialChange::ScorerMakesNone {
                 why: why.why(),
-                scorer_money: Some(usd(0.02)?),
+                scorer: Some(SessionSpent {
+                    started_at: at,
+                    money: Some(usd(0.02)?),
+                }),
             },
         };
         benchmark_runs
@@ -1157,6 +1174,10 @@ async fn cancelled_benchmark_run(benchmark_runs: &BenchmarkRuns, board: Benchmar
                 money: Some(usd(0.31)?),
                 time: Duration::from_secs(52),
                 stages: vec![],
+                sessions: vec![SessionSpent {
+                    started_at: at,
+                    money: Some(usd(0.31)?),
+                }],
             }),
             at,
         )
@@ -1177,6 +1198,10 @@ async fn cancelled_benchmark_run(benchmark_runs: &BenchmarkRuns, board: Benchmar
                     money: Some(usd(0.12)?),
                     time: Duration::from_secs(41),
                     stages: vec![],
+                    sessions: vec![SessionSpent {
+                        started_at: at,
+                        money: Some(usd(0.12)?),
+                    }],
                 }),
             },
             at,

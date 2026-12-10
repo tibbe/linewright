@@ -1557,3 +1557,25 @@ pub(super) async fn forget_write(pool: &SqlitePool, key: &WriteKey) -> Result<()
         .with_context(|| format!("forgetting a write of the run {}", key.run))?;
     Ok(())
 }
+
+/// When each session of run `id` started, in the order of their numbers:
+/// the earliest start of the stage visits that worked in it, `None` for one
+/// that none did. The times are compared as [`time_text`] writes them,
+/// which orders them as the times are.
+pub(super) async fn session_starts(pool: &SqlitePool, id: RunId) -> Result<Vec<Option<Timestamp>>> {
+    let rows: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT MIN(run_stages.started_at) FROM sessions
+            LEFT JOIN run_stages ON run_stages.run = sessions.run
+                AND run_stages.session = sessions.seq
+            WHERE sessions.run = ?
+            GROUP BY sessions.seq
+            ORDER BY sessions.seq",
+    )
+    .bind(id.row()?)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("reading when the sessions of the run {id} started"))?;
+    rows.iter()
+        .map(|started_at| started_at.as_deref().map(parse_time).transpose())
+        .collect()
+}

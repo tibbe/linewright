@@ -26,6 +26,7 @@ pub(crate) mod removal;
 mod removed_records;
 mod stage_tree;
 mod task_sessions;
+mod trial_sessions;
 mod trial_stage_costs;
 
 /// The database's file, in the work directory.
@@ -152,6 +153,8 @@ static MIGRATIONS: &[Migration] = &[
     group_syntax::KEPT_FILES,
     task_sessions::SESSIONS_BY_WORKER,
     trial_stage_costs::BY_TARGET,
+    Migration::Sql(trial_sessions::TRIAL_SESSIONS_TABLE),
+    trial_sessions::FROM_OUTPUTS,
 ];
 
 /// The schema's version before the pipeline files that earlier releases

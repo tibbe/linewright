@@ -262,7 +262,7 @@ impl From<&TrialState> for TrialAnswer {
                 run: run.into(),
                 correctness: score.correctness,
                 leak: score.leak,
-                scorer_cost: score.scorer_money,
+                scorer_cost: score.scorer.money,
             },
             TrialState::Ended(TrialEnd::Unscored(no_score)) => TrialAnswer::Unscored {
                 run: no_score.run().map(Into::into),
@@ -275,11 +275,9 @@ impl From<&TrialState> for TrialAnswer {
                         seconds: time.as_secs_f64(),
                     },
                     NoScore::Outcome(_) => WhyUnscored::Outcome,
-                    NoScore::Scorer {
-                        why, scorer_money, ..
-                    } => WhyUnscored::Scorer {
+                    NoScore::Scorer { why, scorer, .. } => WhyUnscored::Scorer {
                         reason: why.clone(),
-                        scorer_cost: *scorer_money,
+                        scorer_cost: scorer.and_then(|scorer| scorer.money),
                     },
                 },
             },
@@ -462,7 +460,7 @@ fn trial_line(benchmark_run: BenchmarkRunState, state: &TrialState) -> String {
         );
     }
     if let TrialState::Ended(TrialEnd::Scored { score, .. }) = state {
-        let _ = write!(line, ", scorer's cost {}", cost(score.scorer_money));
+        let _ = write!(line, ", scorer's cost {}", cost(score.scorer.money));
     }
     line
 }
@@ -560,6 +558,7 @@ pub(super) fn render_summary(summary: &BenchmarkRunSummary) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::testing::scores::scorer_session;
     use std::collections::BTreeMap;
     use std::num::NonZeroUsize;
     use std::time::Duration;
@@ -596,6 +595,7 @@ mod tests {
             money: money.map(|money| Usd::new(money).unwrap()),
             time: Duration::from_secs(seconds),
             stages: vec![],
+            sessions: vec![],
         }
     }
 
@@ -711,7 +711,7 @@ mod tests {
                     score: ScoreFigures {
                         correctness: Verdict::Pass,
                         leak: false,
-                        scorer_money: Usd::new(0.05),
+                        scorer: scorer_session(Usd::new(0.05)),
                     },
                 }),
             ),
@@ -730,7 +730,7 @@ mod tests {
                     score: ScoreFigures {
                         correctness: Verdict::Fail,
                         leak: true,
-                        scorer_money: None,
+                        scorer: scorer_session(None),
                     },
                 }),
             ),
@@ -739,7 +739,7 @@ mod tests {
                 TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
                     run: trial(Ending::Done, Some(0.2), 20),
                     why: "it gave up".into(),
-                    scorer_money: Usd::new(0.01),
+                    scorer: Some(scorer_session(Usd::new(0.01))),
                 })),
             ),
             (

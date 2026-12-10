@@ -20,15 +20,17 @@ use linewright_core::task::{self, BenchmarkChoice, Criteria, Target, Task};
 use linewright_core::testing::scores::*;
 use linewright_core::testing::trial_runs::under_unread;
 use linewright_core::testing::*;
-use linewright_core::trial::{self, Configuration, ConfigurationRefusal};
+use linewright_core::trial::{self, Configuration, ConfigurationRefusal, SessionSpent};
 use serde_json::{Value, json};
 
 use crate::scorer::scoring;
 
-/// A trial's output, and how its run ended or why it did not run.
+/// A trial's output, how its run ended or why it did not run, and what
+/// it spent.
 pub(crate) struct RanTrial {
     pub(crate) out: PathBuf,
     pub(crate) ended: Result<Ending, trial::Unrun>,
+    pub(crate) spent: Option<trial::Spent>,
 }
 
 /// Runs the task in `dir` as the benchmark runner does, on `pipeline`, with
@@ -60,7 +62,11 @@ pub(crate) async fn ran_trial_with(
     )
     .await;
     winding_up.wait().await;
-    RanTrial { out, ended }
+    RanTrial {
+        out,
+        ended,
+        spent: output.spent(),
+    }
 }
 
 impl RanTrial {
@@ -401,6 +407,20 @@ async fn a_trial_of_the_whole_pipeline_goes_through_two_stages_to_a_wait_and_is_
         "each agent stage's cost, in the pipeline file's order: {cost}"
     );
     assert_eq!(cost["run"]["all"]["usd"], json!(0.5), "{cost}");
+    let record: Value = serde_json::from_str(&ran.read("runs/1.json")).unwrap();
+    assert_eq!(record["stages"][0]["stage"], json!("design"));
+    assert_eq!(
+        ran.spent.as_ref().map(|spent| spent.sessions.clone()),
+        Some(vec![SessionSpent {
+            started_at: record["stages"][0]["started_at"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            money: Usd::new(0.5),
+        }]),
+        "the worker's one session, started with the first stage that worked in it"
+    );
     let writes = std::fs::read_dir(ran.out.join("writes"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

@@ -158,7 +158,7 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
             }
             TrialState::Ended(TrialEnd::Scored { run, score }) => {
                 tally.trial(run);
-                scorers.add(score.scorer_money.map(f64::from));
+                scorers.add(score.scorer.money.map(f64::from));
                 if score.leak {
                     tally.leaks += 1;
                 } else {
@@ -178,12 +178,10 @@ pub fn results(record: &BenchmarkRunRecord) -> Results {
                 tally.trial(run);
                 tally.unscored += 1;
             }
-            TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
-                run, scorer_money, ..
-            })) => {
+            TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer { run, scorer, .. })) => {
                 tally.trial(run);
                 tally.unscored += 1;
-                scorers.add(scorer_money.map(f64::from));
+                scorers.add(scorer.and_then(|scorer| scorer.money).map(f64::from));
             }
         }
     }
@@ -424,6 +422,7 @@ fn count(n: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use crate::testing::scores::scorer_session;
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -494,6 +493,7 @@ mod tests {
             money: money.map(|money| Usd::new(money).unwrap()),
             time: Duration::from_secs(seconds),
             stages: vec![],
+            sessions: vec![],
         }
     }
 
@@ -508,7 +508,7 @@ mod tests {
             score: ScoreFigures {
                 correctness,
                 leak,
-                scorer_money: scorer_money.map(|money| Usd::new(money).unwrap()),
+                scorer: scorer_session(scorer_money.map(|money| Usd::new(money).unwrap())),
             },
         })
     }
@@ -782,7 +782,7 @@ mod tests {
                     unscored(NoScore::Scorer {
                         run: trial(Some(0.1), 10),
                         why: "it gave up".into(),
-                        scorer_money: None,
+                        scorer: None,
                     }),
                 ),
                 (
@@ -887,6 +887,7 @@ mod tests {
                 money: money.and_then(Usd::new),
                 time: Duration::from_secs(40),
                 stages: vec![],
+                sessions: vec![],
             })))
         };
         let record = benchmark_run(
@@ -939,7 +940,7 @@ mod tests {
                     unscored(NoScore::Scorer {
                         run: trial(Some(1.0), 10),
                         why: "it gave up".into(),
-                        scorer_money: Usd::new(0.02),
+                        scorer: Some(scorer_session(Usd::new(0.02))),
                     }),
                 ),
                 (

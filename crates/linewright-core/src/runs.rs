@@ -1570,6 +1570,13 @@ impl Runs {
         rows::get(self.db.pool(), self.work_dir(), id).await
     }
 
+    /// When each session of run `id` started, in the order the run started
+    /// them, as [`Recorded::sessions`] lists them: the earliest start of
+    /// the stage visits that worked in it, `None` for one that none did.
+    pub async fn session_starts(&self, id: RunId) -> Result<Vec<Option<Timestamp>>> {
+        rows::session_starts(self.db.pool(), id).await
+    }
+
     /// As [`Runs::read`], with a failure to read logged and taken as no
     /// runs.
     pub async fn read_or_none(&self) -> Vec<Recorded> {

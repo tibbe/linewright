@@ -336,6 +336,14 @@ pub struct SessionCost {
     pub spend: Option<Figures>,
 }
 
+impl SessionCost {
+    /// What it cost in money: `None` when the harness gave no figures for
+    /// it, or no money for one of its models.
+    pub fn usd(&self) -> Option<Usd> {
+        RunCost::of([self]).spend.and_then(|spend| spend.all.usd)
+    }
+}
+
 /// A run's sums of tokens and money.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RunSpend {

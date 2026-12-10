@@ -8,6 +8,7 @@ use linewright_core::benchmarks::{
 use linewright_core::cost::Usd;
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName, Unended};
+use linewright_core::testing::scores::scorer_session;
 use rstest::rstest;
 
 /// The figures of a run that ended `ending`.
@@ -17,6 +18,7 @@ fn run(ending: Ending) -> TrialFigures {
         money: Usd::new(0.25),
         time: Duration::from_millis(12_500),
         stages: vec![],
+        sessions: vec![],
     }
 }
 
@@ -24,7 +26,7 @@ fn score() -> ScoreFigures {
     ScoreFigures {
         correctness: Verdict::Pass,
         leak: true,
-        scorer_money: Usd::new(0.05),
+        scorer: scorer_session(Usd::new(0.05)),
     }
 }
 
@@ -57,7 +59,7 @@ fn build_fails() -> TrialChange {
 fn scorer_makes_none() -> TrialChange {
     TrialChange::ScorerMakesNone {
         why: "The scorer gave up: The output is empty.".into(),
-        scorer_money: Usd::new(0.5),
+        scorer: Some(scorer_session(Usd::new(0.5))),
     }
 }
 
@@ -99,7 +101,7 @@ fn scorer_makes_none() -> TrialChange {
     unscored(NoScore::Scorer {
         run: run(Ending::Done),
         why: "The scorer gave up: The output is empty.".into(),
-        scorer_money: Usd::new(0.5),
+        scorer: Some(scorer_session(Usd::new(0.5))),
     })
 )]
 #[case::a_pending_trial_cancelled_is_cancelled_before_its_run(
@@ -130,6 +132,7 @@ fn scorer_makes_none() -> TrialChange {
         money: None,
         time: Duration::ZERO,
         stages: vec![],
+        sessions: vec![],
     }))
 )]
 #[case::a_trial_awaiting_its_scorer_cancelled_keeps_its_run(

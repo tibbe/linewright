@@ -13,6 +13,7 @@ use linewright_core::holds::{BenchmarkRunHold, InForce, Memory};
 use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, OutcomeName};
 use linewright_core::task::Target;
+use linewright_core::testing::scores::scorer_session;
 use linewright_core::testing::{at, draining_since, limited_until};
 
 fn id(n: u32) -> BenchmarkRunId {
@@ -44,6 +45,7 @@ fn done() -> TrialFigures {
         money: None,
         time: Duration::from_secs(60),
         stages: vec![],
+        sessions: vec![],
     }
 }
 
@@ -53,7 +55,7 @@ fn scored() -> TrialState {
         score: ScoreFigures {
             correctness: Verdict::Pass,
             leak: false,
-            scorer_money: None,
+            scorer: scorer_session(None),
         },
     })
 }
