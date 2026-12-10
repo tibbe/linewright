@@ -714,6 +714,8 @@ async fn the_configurations_table_shows_each_configurations_figures() {
             ""
         ]
     );
+    let toggles = select(&html, "#configurations thead th")[0];
+    assert!(has_classes(toggles, &["w-0", "pr-0"]), "{}", toggles.html());
     assert_eq!(
         fold_rows(&html, None),
         [
