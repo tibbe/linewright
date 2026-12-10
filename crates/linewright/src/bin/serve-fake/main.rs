@@ -129,6 +129,9 @@ async fn serve() -> Result<()> {
     if std::env::var_os(RESUMED).is_some() {
         seed::failed_run(&store, &config.work_dir.join(seed::REPO)).await?;
     }
+    if std::env::var_os(COSTS).is_some() {
+        seed::costed_runs(&config.work_dir.join(seed::REPO)).await?;
+    }
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
     }
@@ -223,6 +226,10 @@ const WAITS: &str = "SERVE_FAKE_WAITS";
 /// the tracking issue that heads a lane and a reporter's issue that `serve`
 /// holds no copy of, and one with more sub-issues than a table's page shows.
 const RELATED: &str = "SERVE_FAKE_RELATED";
+
+/// The variable that, set, has the seed hold runs of nine stages, with what
+/// each visit cost, over the 89 days before its clock starts.
+const COSTS: &str = "SERVE_FAKE_COSTS";
 
 /// The variable that, set, has `max-runs` be 0 and the seed hold a failed
 /// run for a person to resume.

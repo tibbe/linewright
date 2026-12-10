@@ -2889,6 +2889,108 @@ pub async fn earlier_runs(work_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The ID before the first of [`costed_runs`]' runs, after every other run
+/// the seed records.
+const COSTED_RUNS_FROM: i64 = 1000;
+
+/// The stages of [`costed_runs`]' runs, each with what a visit of it costs
+/// on a day of steady spend, more than seven, so that Dashboard shows Other.
+const COSTED_STAGES: [(&str, f64); 9] = [
+    ("implement", 4.2),
+    ("design", 2.6),
+    ("review", 1.9),
+    ("triage", 0.8),
+    ("sketch", 0.6),
+    ("split", 0.4),
+    ("fix", 0.3),
+    ("docs", 0.2),
+    ("plan", 0.1),
+];
+
+/// How many days before the seed's clock starts [`costed_runs`] records
+/// runs on: all but today's of Dashboard's longest window.
+const COSTED_DAYS: u64 = 89;
+
+/// How many of the last of [`COSTED_DAYS`] `implement` spends three times
+/// as much on.
+const SURGE_DAYS: u64 = 7;
+
+/// The day, from the first of [`COSTED_DAYS`], whose `review` visit ended
+/// without a cost.
+const UNCOSTED_REVIEW_DAY: u64 = 41;
+
+/// Records in the database of `work_dir` a run for each visit of a stage of
+/// [`COSTED_STAGES`] on each of the [`COSTED_DAYS`] days before the seed's
+/// clock starts, each stage skipping one day in three, with what each
+/// visit cost: `implement` three times as much in the last [`SURGE_DAYS`],
+/// and `review` nothing recorded on [`UNCOSTED_REVIEW_DAY`].
+///
+/// # Errors
+///
+/// When the database cannot be written.
+pub async fn costed_runs(work_dir: &Path) -> Result<()> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(work_dir.join("linewright.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let files = keep_seed_files(&pool, "seed", &seed_files()).await?;
+    let first = started_at().date_naive() - chrono::Days::new(COSTED_DAYS);
+    let mut id = COSTED_RUNS_FROM;
+    for day in 0..COSTED_DAYS {
+        let date = first + chrono::Days::new(day);
+        for (n, (stage, dollars)) in (0_u64..).zip(COSTED_STAGES) {
+            if (day + n) % 3 == 0 {
+                continue;
+            }
+            id += 1;
+            let started = format!("{date}T{:02}:00:00Z", 8 + n);
+            let ended = format!("{date}T{:02}:30:00Z", 8 + n);
+            let surge = if stage == "implement" && day >= COSTED_DAYS - SURGE_DAYS {
+                3.0
+            } else {
+                1.0
+            };
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "the wobble is a small whole number"
+            )]
+            let wobble = 1.0 + ((day * 7 + n * 5) % 11) as f64 / 10.0;
+            let uncosted = stage == "review" && day == UNCOSTED_REVIEW_DAY;
+            let cost = (!uncosted)
+                .then(|| json!({ "opus": { "usd": dollars * wobble * surge } }).to_string());
+            SeedRun {
+                id,
+                started_at: &started,
+                event: labeled(),
+                item: Some(i64::try_from(TASKS_ISSUE.0)?),
+                entry: 1,
+                files,
+                branch: None,
+                outcome: "done",
+                ended_at: Some(&ended),
+                reason: None,
+                discarded: false,
+            }
+            .insert(&pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO run_stages
+                    (run, visit, stage, round, kind, outcome, started_at, ended_at, cost)
+                 VALUES (?, 1, ?, 1, 'agent', 'done', ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(stage)
+            .bind(&started)
+            .bind(&ended)
+            .bind(cost)
+            .execute(&pool)
+            .await?;
+        }
+    }
+    pool.close().await;
+    Ok(())
+}
+
 /// The fake agent's steps: those of each stage of the seed's pipeline, by
 /// its worker's `FAKE_CLAUDE_STAGE`, and a scorer's in every other
 /// session.
