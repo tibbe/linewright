@@ -396,6 +396,7 @@ async fn every_page_starts_an_empty_slot_for_what_was_made_under_its_heading_tha
         assert_eq!(made.len(), 1, "{path}");
         assert_eq!(made[0].inner_html(), "", "{path}");
         assert!(has_classes(made[0], &["empty:hidden"]), "{path}");
+        assert_eq!(made[0].attr("role"), Some("status"), "{path}");
         let before = made[0]
             .prev_siblings()
             .find_map(ElementRef::wrap)
