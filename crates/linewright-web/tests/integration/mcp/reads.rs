@@ -35,6 +35,93 @@ async fn get_board_narrows_the_board_to_a_person() {
     assert_eq!(narrowed["people"], json!(["bob"]));
 }
 
+/// A run whose `implement` cost $1.50 on the fake clock's day, 2026-10-01,
+/// and $1.00 on 2026-09-20, before the last 7 days.
+async fn with_costs(pages: &Pages) {
+    pages
+        .record(&json!({
+            "id": 1, "item": 1, "started_at": "2026-09-20T09:00:00Z",
+            "ended_at": "2026-10-01T10:00:00Z", "sessions": [],
+            "stages": [
+                {"stage": "implement", "outcome": "done", "cost": {"opus": {"usd": 1.0}},
+                    "started_at": "2026-09-20T09:00:00Z", "ended_at": "2026-09-20T10:00:00Z"},
+                {"stage": "implement", "outcome": "done", "cost": {"opus": {"usd": 1.5}},
+                    "started_at": "2026-10-01T09:00:00Z", "ended_at": "2026-10-01T10:00:00Z"},
+            ],
+        }))
+        .await;
+}
+
+/// Without a window, the last 7 days, a bucket for each.
+#[test_log::test(tokio::test)]
+async fn get_dashboard_returns_the_cost_by_stage_of_the_last_7_days() {
+    let pages = Pages::of(a_ticket()).await;
+    with_costs(&pages).await;
+    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    let dashboard = mcp.shown("get_dashboard", json!({})).await;
+
+    let days = [
+        "2026-09-25",
+        "2026-09-26",
+        "2026-09-27",
+        "2026-09-28",
+        "2026-09-29",
+        "2026-09-30",
+        "2026-10-01",
+    ];
+    assert_eq!(
+        dashboard,
+        json!({
+            "cost_by_stage": {
+                "window": "7d",
+                "total": 1.5,
+                "without_cost": 0,
+                "buckets": days.map(|day| json!({ "first": day, "last": day })),
+                "series": [
+                    { "name": "implement", "costs": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5] },
+                ],
+            },
+        })
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn get_dashboard_returns_the_window_it_is_given() {
+    let pages = Pages::of(a_ticket()).await;
+    with_costs(&pages).await;
+    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    let dashboard = mcp.shown("get_dashboard", json!({ "window": "90d" })).await;
+
+    let figures = &dashboard["cost_by_stage"];
+    assert_eq!(figures["window"], "90d");
+    assert_eq!(figures["total"], 2.5);
+    assert_eq!(
+        figures["buckets"][0],
+        json!({ "first": "2026-07-04", "last": "2026-07-05" })
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn get_dashboard_refuses_a_window_it_does_not_have() {
+    let pages = Pages::of(a_ticket()).await;
+    let token = token_of(&pages, Role::Viewer, "Vera Viewer").await;
+    let mcp = Mcp::new(&pages, &token);
+
+    for window in [json!("14d"), json!("7D"), json!(""), json!(7)] {
+        let refused = mcp.call("get_dashboard", json!({ "window": window })).await;
+
+        assert_eq!(
+            refusal(&refused),
+            "The argument window is not valid.",
+            "{window}"
+        );
+    }
+}
+
 /// Its heading, its facts and its runs.
 #[test_log::test(tokio::test)]
 async fn get_item_returns_the_item_its_screen_shows() {

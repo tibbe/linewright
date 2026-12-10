@@ -213,6 +213,7 @@ macro_rules! registry {
 
 registry!(
     work::GetBoard,
+    work::GetDashboard,
     work::GetItem,
     work::ListRuns,
     work::GetRun,

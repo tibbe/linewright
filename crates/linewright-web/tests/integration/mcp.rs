@@ -300,8 +300,9 @@ async fn a_request_is_taken_without_an_origin_or_from_the_public_urls_alone() {
 }
 
 /// The tools a viewer is listed.
-const VIEWERS: [&str; 13] = [
+const VIEWERS: [&str; 14] = [
     "get_board",
+    "get_dashboard",
     "get_item",
     "list_runs",
     "get_run",
@@ -398,6 +399,9 @@ async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
     );
     assert_eq!(arguments(&tool("end_authorization")), ["authorization_id"]);
     assert_eq!(arguments(&tool("get_board")), ["person"]);
+    let dashboard = tool("get_dashboard");
+    assert_eq!(dashboard["title"], "See the dashboard");
+    assert_eq!(arguments(&dashboard), ["window"]);
     assert_eq!(arguments(&tool("get_item")), ["number"]);
     assert_eq!(
         arguments(&tool("list_runs")),

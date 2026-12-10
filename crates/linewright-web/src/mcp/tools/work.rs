@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Permit, Read};
 use linewright_core::actions::{
-    self, Action, BoardScreen, EntryScreen, ItemScreen, Missing, RunHeading, ServerScreen,
-    SessionScreen,
+    self, Action, BoardScreen, DashboardScreen, EntryScreen, ItemScreen, Missing, RunHeading,
+    ServerScreen, SessionScreen,
 };
 use linewright_core::api::Unexplained;
 use linewright_core::config;
+use linewright_core::dashboard::Window;
 use linewright_core::domain::{Number, Timestamp};
 use linewright_core::runs::{self, Run, RunId};
 use linewright_core::transcript::lines::Verbosity;
@@ -40,6 +41,31 @@ impl Tool for GetBoard {
     ) -> Result<BoardScreen, String> {
         let person = self.person.as_deref().and_then(actions::chosen_person);
         Ok(actions::get_board(permit, context.sources, person.as_ref()).await)
+    }
+}
+
+/// See the dashboard.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(in crate::mcp) struct GetDashboard {
+    /// The window of UTC days ending today: the last 7 (`7d`, the
+    /// default), 30 (`30d`) or 90 (`90d`).
+    window: Option<Window>,
+}
+
+impl Tool for GetDashboard {
+    const ACTION: Action = Action::GetDashboard;
+    type Level = Read;
+    type Output = DashboardScreen;
+
+    async fn run(
+        self,
+        permit: &Permit<Read>,
+        context: &Context<'_>,
+    ) -> Result<DashboardScreen, String> {
+        actions::get_dashboard(permit, context.sources, self.window.unwrap_or_default())
+            .await
+            .map_err(|e| format!("{e:#}"))
     }
 }
 
