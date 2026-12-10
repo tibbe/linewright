@@ -18,7 +18,9 @@ use linewright_core::actions::{
     TrialTranscript,
 };
 use linewright_core::api::Sources;
-use linewright_core::benchmarks::results::{ConfigurationResults, Figures, Passes, Results};
+use linewright_core::benchmarks::results::{
+    ConfigurationResults, Figures, Passes, Results, TaskResults,
+};
 use linewright_core::benchmarks::{
     BenchmarkOfRun, BenchmarkRunId, BenchmarkRunRecord, CancelRefusal, RunTask, Shown, TrialAnswer,
     TrialName, dollars, duration, percent, without,
@@ -493,7 +495,7 @@ impl BenchmarkRunView {
             ),
             chart: [Axis::Cost, Axis::Time].map(|axis| plot(axis, &ranked)),
             rows: rows(permit, benchmark_run, &ranked[configurations_page.range()]),
-            grid: grid(benchmark_run, &ranked, grid_page.range()),
+            grid: grid(&benchmark_run.tasks, &ranked, grid_page.range()),
             cost_by_stage: (benchmark_run.target == Target::Pipeline
                 || benchmark_run.targets_a_group)
                 .then(|| cost_by_stage(&benchmark_run.results, &ranked)),
@@ -682,10 +684,10 @@ impl GridColumn {
     }
 }
 
-/// The grid of `benchmark_run`: a row for each of its tasks in `tasks`, by
-/// index, a cell for each of the `ranked` configurations.
+/// The grid of a benchmark run's tasks `run_tasks`: a row for each of them in
+/// `tasks`, by index, a cell for each of the `ranked` configurations.
 fn grid(
-    benchmark_run: &BenchmarkRunScreen,
+    run_tasks: &[RunTask],
     ranked: &[(usize, &ConfigurationResults)],
     tasks: Range<usize>,
 ) -> Grid {
@@ -694,35 +696,38 @@ fn grid(
             .iter()
             .map(|(_, configuration)| configuration.name.clone())
             .collect(),
-        rows: benchmark_run.tasks[tasks.clone()]
+        rows: run_tasks[tasks.clone()]
             .iter()
             .zip(tasks)
             .map(|(task, k)| GridRow {
                 task: task.name.clone(),
                 cells: ranked
                     .iter()
-                    .map(|(_, configuration)| {
-                        configuration
-                            .tasks
-                            .get(k)
-                            .map_or_else(String::new, |of_task| {
-                                let Figures {
-                                    leaks, unscored, ..
-                                } = of_task.figures;
-                                let mut cell = passes_of(of_task.passes);
-                                if leaks > 0 {
-                                    let _ = write!(cell, ", {}", counted(leaks, "leak", "leaks"));
-                                }
-                                if unscored > 0 {
-                                    let _ = write!(cell, ", {unscored} unscored");
-                                }
-                                cell
-                            })
-                    })
+                    .map(|(_, configuration)| grid_cell(configuration.tasks.get(k)))
                     .collect(),
             })
             .collect(),
     }
+}
+
+/// The grid's cell of a configuration's figures `task_results` for a task:
+/// its passes, then its leaks and its trials without a score, if it has any,
+/// or absent when the configuration has no entry for the task.
+fn grid_cell(task_results: Option<&TaskResults>) -> String {
+    let Some(task_results) = task_results else {
+        return ABSENT.into();
+    };
+    let Figures {
+        leaks, unscored, ..
+    } = task_results.figures;
+    let mut cell = passes_of(task_results.passes);
+    if leaks > 0 {
+        let _ = write!(cell, ", {}", counted(leaks, "leak", "leaks"));
+    }
+    if unscored > 0 {
+        let _ = write!(cell, ", {unscored} unscored");
+    }
+    cell
 }
 
 /// A column of the cost by stage, the first naming each row.
@@ -1513,6 +1518,23 @@ mod tests {
             .iter()
             .map(|tick| tick.label.clone())
             .collect()
+    }
+
+    /// A configuration with no entry for a task reads as absent under it.
+    #[test_log::test]
+    fn a_configuration_without_an_entry_for_a_task_reads_as_absent_under_it() {
+        let tasks = vec![RunTask {
+            id: "1".parse().unwrap(),
+            name: "columns".parse().unwrap(),
+        }];
+        let configurations = [configuration("terse", 1.0)];
+        let ranked: Vec<(usize, &ConfigurationResults)> =
+            configurations.iter().enumerate().collect();
+
+        let drawn = grid(&tasks, &ranked, 0..1);
+
+        let cells: Vec<&[String]> = drawn.rows.iter().map(|row| row.cells.as_slice()).collect();
+        assert_eq!(cells, [["–"]]);
     }
 
     /// The horizontal axis runs from 0 to 110% of the largest mean, with ticks
