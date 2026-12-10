@@ -70,7 +70,7 @@ fn settled(sources: &[&str]) -> String {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_update_neither_opens_nor_closes_a_fold_or_a_confirmation_nor_shows_a_folded_row_and_morphs_every_other_attribute()
+async fn an_update_keeps_the_folds_confirmations_folded_rows_and_chart_as_the_reader_left_them_and_morphs_every_other_attribute()
  {
     let script = served_script().await;
 
@@ -97,6 +97,10 @@ const morphed = (tagName, attributes, attrName, newValue) => {
   ["TR", ["data-fold-of"], "hidden", ""],
   ["TR", ["data-fold-of"], "hidden", null],
   ["TR", [], "hidden", ""],
+  ["g", ["data-bucket"], "data-shown", null],
+  ["g", ["data-bucket"], "tabindex", "-1"],
+  ["g", [], "tabindex", "-1"],
+  ["g", ["data-band"], "data-dimmed", null],
 ].map(([tag, attributes, attr, value]) =>
   `${tag}${attributes.map((name) => `[${name}]`).join("")} ${attr}=${value}: ${morphed(tag, attributes, attr, value)}`)
  .join("\n")
@@ -118,6 +122,10 @@ const morphed = (tagName, attributes, attrName, newValue) => {
             "TR[data-fold-of] hidden=: false",
             "TR[data-fold-of] hidden=null: false",
             "TR hidden=: true",
+            "g[data-bucket] data-shown=null: false",
+            "g[data-bucket] tabindex=-1: false",
+            "g tabindex=-1: true",
+            "g[data-band] data-dimmed=null: false",
         ]
     );
 }
@@ -219,9 +227,9 @@ function node(attributes, ...children) {
       return false;
     },
     closest(selector) {
-      const [, name, value] = selector.match(/^\[([\w-]+)="(.*)"\]$/);
+      const [, name, value] = selector.match(/^\[([\w-]+)(?:="(.*)")?\]$/);
       for (let at = this; at && at.getAttribute; at = at.parentElement) {
-        if (at.getAttribute(name) === value) return at;
+        if (value === undefined ? at.hasAttribute(name) : at.getAttribute(name) === value) return at;
       }
       return null;
     },
@@ -1084,7 +1092,7 @@ async fn a_page_link_applies_to_the_address_and_the_stream_and_a_filter_then_dro
     let applied = applied_after_each(&[
         r#"
 var link = element("A", { href: "/runs?stage=triage&page=2", "data-stream": "/events/runs?stage=triage&page=2" });
-link.closest = (selector) => (selector === "nav.pages a[data-stream]" ? link : null);
+link.closest = (selector) => (selector === "a[data-stream]" ? link : null);
 const click = event(link, { button: 0 });
 fire("click", click);
 steps.push(click.prevented);"#,
@@ -1175,7 +1183,7 @@ async fn a_page_link_carries_its_pages_into_the_tab_links() {
         TABS,
         r#"
 var link = element("A", { href: "/benchmarks/board/runs?runs-page=3&tasks-page=2", "data-stream": "/events/benchmarks/board?runs-page=3&tasks-page=2" });
-link.closest = (selector) => (selector === "nav.pages a[data-stream]" ? link : null);
+link.closest = (selector) => (selector === "a[data-stream]" ? link : null);
 fire("click", event(link, { button: 0 }));
 steps.push(tabs());"#,
         r#"
@@ -2091,4 +2099,238 @@ seen.join("\n")
 "#;
 
     assert_eq!(with_filters(page, asked).await, ["0 true", "1 true"]);
+}
+
+#[test_log::test(tokio::test)]
+async fn a_dashboard_window_applies_in_place_to_the_address_and_the_stream() {
+    let applied = applied_after_each(&[r#"
+var link = element("A", { href: "/dashboard?window=30d", "data-stream": "/events/dashboard?window=30d" });
+link.closest = (selector) => (selector === "a[data-stream]" ? link : null);
+const click = event(link, { button: 0 });
+fire("click", click);
+steps.push(click.prevented);"#])
+    .await;
+
+    assert_eq!(
+        applied,
+        [
+            "true".to_string(),
+            format!(
+                "/dashboard?window=30d | {}",
+                restarted("/events/dashboard?window=30d")
+            ),
+        ]
+    );
+}
+
+/// Stand-ins for a Cost by stage chart of three buckets, `bucket(n)` each,
+/// the last the one the keyboard enters at, with a rect and a crosshair in
+/// each, and three series, `series(n)` their legend items and `band(n)` their
+/// bands, for the steps of `asked`: `chart()` says which bucket shows, `-`
+/// for none, which can be tabbed to, and which bands are dimmed.
+const CHART: &str = r#"
+var listeners = {};
+function listen(type, listener) { (listeners[type] = listeners[type] || []).push(listener); }
+document.addEventListener = listen;
+document.body = { addEventListener: listen, getAttribute() { return null; } };
+window.addEventListener = (type, listener) => listen(`window ${type}`, listener);
+function fire(type, event) {
+  const fired = Object.assign({ type, prevented: false, preventDefault() { this.prevented = true; } }, event);
+  for (const listener of listeners[type] || []) listener(fired);
+  return fired;
+}
+var elements = [];
+var focused = null;
+Object.defineProperty(document, "activeElement", { get: () => focused });
+function node(attributes, parentElement = null) {
+  const element = {
+    attributes,
+    parentElement,
+    hasAttribute(name) { return name in this.attributes; },
+    getAttribute(name) { return name in this.attributes ? this.attributes[name] : null; },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    removeAttribute(name) { delete this.attributes[name]; },
+    toggleAttribute(name, on) { if (on) this.attributes[name] = ""; else delete this.attributes[name]; },
+    closest(selector) {
+      const [, name] = selector.match(/^\[([\w-]+)\]$/) || [];
+      for (let at = this; at; at = at.parentElement) if (name && name in at.attributes) return at;
+      return null;
+    },
+    matches() { return false; },
+    querySelectorAll() { return []; },
+    focus() {
+      const from = focused;
+      focused = this;
+      if (from) fire("focusout", { target: from, relatedTarget: this });
+      fire("focusin", { target: this, relatedTarget: from });
+    },
+  };
+  elements.push(element);
+  return element;
+}
+document.querySelectorAll = (selector) => {
+  const [, name] = selector.match(/^\[([\w-]+)\]$/) || [];
+  return name ? elements.filter((element) => name in element.attributes) : [];
+};
+var buckets = ["0", "1", "2"].map((id) => node({ "data-bucket": id, tabindex: id === "2" ? "0" : "-1" }));
+var rects = buckets.map((bucket) => node({}, bucket));
+var crosshairs = buckets.map((bucket) => node({}, bucket));
+var items = ["0", "1", "2"].map((id) => node({ "data-series": id, tabindex: "0" }));
+var dots = items.map((item) => node({}, item));
+var bands = ["0", "1", "2"].map((id) => node({ "data-band": id }));
+var outside = node({});
+function bucket(n) { return rects[n]; }
+function series(n) { return items[n]; }
+function point(from, to) {
+  if (from) fire("pointerout", { target: from, relatedTarget: to });
+  if (to) fire("pointerover", { target: to, relatedTarget: from });
+}
+function key(key, target = focused) { return fire("keydown", { key, target }).prevented; }
+/** An update that morphs the chart back as the server drew it. */
+function morph() {
+  for (const bucket of buckets) {
+    bucket.removeAttribute("data-shown");
+    bucket.setAttribute("tabindex", bucket === buckets[2] ? "0" : "-1");
+  }
+  for (const band of bands) band.removeAttribute("data-dimmed");
+  fire("htmx:sse:after:message", { detail: { message: { id: "" } } });
+}
+function chart() {
+  const ids = (list, name) => list.filter((element) => element.hasAttribute(name)).map((element) => element.attributes[name === "data-dimmed" ? "data-band" : "data-bucket"]);
+  const shown = ids(buckets, "data-shown").join(",") || "-";
+  const tabbable = buckets.filter((bucket) => bucket.getAttribute("tabindex") === "0").map((bucket) => bucket.getAttribute("data-bucket")).join(",");
+  const dimmed = ids(bands, "data-dimmed").join(",") || "-";
+  return `shown ${shown}, tab ${tabbable}, dimmed ${dimmed}`;
+}
+"#;
+
+/// What the chart is after each of `steps`, a JavaScript statement each.
+async fn chart_after_each(steps: &[&str]) -> Vec<String> {
+    let script = served_script().await;
+    let asked = steps
+        .iter()
+        .map(|step| format!("{step}\nsteps.push(chart());\n"))
+        .collect::<String>();
+    evaluated(&[
+        BROWSER,
+        CHART,
+        &script,
+        &format!("const steps = [];\n{asked}steps.join(\"\\n\")"),
+    ])
+    .lines()
+    .map(str::to_string)
+    .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn pointing_at_a_bucket_shows_its_crosshair_and_popover_until_the_pointer_leaves_the_plot() {
+    let steps = [
+        ("", "shown -, tab 2, dimmed -"),
+        ("point(outside, bucket(1));", "shown 1, tab 2, dimmed -"),
+        (
+            "point(bucket(1), crosshairs[1]);",
+            "shown 1, tab 2, dimmed -",
+        ),
+        (
+            "point(crosshairs[1], bucket(0));",
+            "shown 0, tab 2, dimmed -",
+        ),
+        ("morph();", "shown 0, tab 2, dimmed -"),
+        ("point(bucket(0), outside);", "shown -, tab 2, dimmed -"),
+        ("morph();", "shown -, tab 2, dimmed -"),
+        (
+            "point(outside, bucket(1)); buckets[1].focus(); point(bucket(1), null);",
+            "shown 1, tab 1, dimmed -",
+        ),
+        ("outside.focus();", "shown -, tab 1, dimmed -"),
+    ];
+
+    let charts = chart_after_each(&steps.map(|(step, _)| step)).await;
+
+    assert_eq!(charts, steps.map(|(_, chart)| chart));
+}
+
+#[test_log::test(tokio::test)]
+async fn the_keyboard_enters_the_plot_at_one_bucket_and_moves_along_it_with_the_arrows() {
+    let steps = [
+        ("buckets[2].focus();", "shown 2, tab 2, dimmed -"),
+        (
+            r#"steps.push(key("ArrowLeft"));"#,
+            "true\nshown 1, tab 1, dimmed -",
+        ),
+        ("morph();", "shown 1, tab 1, dimmed -"),
+        (r#"key("Home");"#, "shown 0, tab 0, dimmed -"),
+        (r#"key("ArrowLeft");"#, "shown 0, tab 0, dimmed -"),
+        (r#"key("End");"#, "shown 2, tab 2, dimmed -"),
+        (r#"key("ArrowRight");"#, "shown 2, tab 2, dimmed -"),
+        (
+            r#"key("ArrowLeft"); outside.focus();"#,
+            "shown -, tab 1, dimmed -",
+        ),
+        (
+            r#"steps.push(key("ArrowLeft"));"#,
+            "false\nshown -, tab 1, dimmed -",
+        ),
+    ];
+
+    let charts = chart_after_each(&steps.map(|(step, _)| step)).await;
+
+    assert_eq!(
+        charts,
+        steps
+            .iter()
+            .flat_map(|(_, chart)| chart.lines())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn escape_hides_the_popover_until_the_pointer_leaves_the_plot_or_focus_moves() {
+    let steps = [
+        ("point(outside, bucket(1));", "shown 1, tab 2, dimmed -"),
+        (r#"key("Escape", rects[1]);"#, "shown -, tab 2, dimmed -"),
+        (
+            "point(bucket(1), crosshairs[1]);",
+            "shown -, tab 2, dimmed -",
+        ),
+        (
+            "point(crosshairs[1], bucket(1));",
+            "shown -, tab 2, dimmed -",
+        ),
+        ("point(bucket(1), bucket(2));", "shown 2, tab 2, dimmed -"),
+        (r#"key("Escape", rects[2]);"#, "shown -, tab 2, dimmed -"),
+        (
+            "point(bucket(2), outside); point(outside, bucket(2));",
+            "shown 2, tab 2, dimmed -",
+        ),
+        (
+            "point(bucket(2), outside); buckets[0].focus();",
+            "shown 0, tab 0, dimmed -",
+        ),
+        (r#"key("Escape");"#, "shown -, tab 0, dimmed -"),
+        (r#"key("ArrowRight");"#, "shown 1, tab 1, dimmed -"),
+    ];
+
+    let charts = chart_after_each(&steps.map(|(step, _)| step)).await;
+
+    assert_eq!(charts, steps.map(|(_, chart)| chart));
+}
+
+#[test_log::test(tokio::test)]
+async fn pointing_at_or_focusing_a_legend_item_dims_the_other_bands_until_it_leaves_or_escape() {
+    let steps = [
+        ("point(outside, series(1));", "shown -, tab 2, dimmed 0,2"),
+        ("point(series(1), dots[1]);", "shown -, tab 2, dimmed 0,2"),
+        ("morph();", "shown -, tab 2, dimmed 0,2"),
+        ("point(dots[1], series(0));", "shown -, tab 2, dimmed 1,2"),
+        ("point(series(0), outside);", "shown -, tab 2, dimmed -"),
+        ("items[2].focus();", "shown -, tab 2, dimmed 0,1"),
+        (r#"key("Escape");"#, "shown -, tab 2, dimmed -"),
+        ("items[1].focus();", "shown -, tab 2, dimmed 0,2"),
+        ("outside.focus();", "shown -, tab 2, dimmed -"),
+    ];
+
+    let charts = chart_after_each(&steps.map(|(step, _)| step)).await;
+
+    assert_eq!(charts, steps.map(|(_, chart)| chart));
 }

@@ -33,6 +33,7 @@ use linewright_core::usage_limit::UsageLimitHeld;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Area {
     Board,
+    Dashboard,
     Runs,
     Benchmarks,
     Server,
@@ -40,8 +41,9 @@ pub(super) enum Area {
 }
 
 impl Area {
-    pub(super) const ALL: [Area; 5] = [
+    pub(super) const ALL: [Area; 6] = [
         Area::Board,
+        Area::Dashboard,
         Area::Runs,
         Area::Benchmarks,
         Area::Server,
@@ -52,6 +54,7 @@ impl Area {
     pub(super) fn name(self) -> &'static str {
         match self {
             Area::Board => "Board",
+            Area::Dashboard => "Dashboard",
             Area::Runs => "Runs",
             Area::Benchmarks => "Benchmarks",
             Area::Server => "Server",
@@ -63,6 +66,7 @@ impl Area {
     pub(super) fn listing(self) -> &'static str {
         match self {
             Area::Board => "All items",
+            Area::Dashboard => "Overview",
             Area::Runs => "All runs",
             Area::Benchmarks => "All benchmarks",
             Area::Server => "Status",
@@ -74,6 +78,7 @@ impl Area {
     pub(super) fn icon(self) -> Icon {
         match self {
             Area::Board => Icon::ViewColumns,
+            Area::Dashboard => Icon::Home,
             Area::Runs => Icon::CommandLine,
             Area::Benchmarks => Icon::Beaker,
             Area::Server => Icon::Server,
@@ -85,6 +90,7 @@ impl Area {
     pub(super) fn href(self) -> &'static str {
         match self {
             Area::Board => "/",
+            Area::Dashboard => "/dashboard",
             Area::Runs => "/runs",
             Area::Benchmarks => "/benchmarks",
             Area::Server => "/server",
@@ -640,6 +646,12 @@ mod tests {
                 ("Board", "/"),
                 "All items",
                 "Board · Linewright",
+            ),
+            (
+                Area::Dashboard,
+                ("Dashboard", "/dashboard"),
+                "Overview",
+                "Dashboard · Linewright",
             ),
             (
                 Area::People,

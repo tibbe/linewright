@@ -1,0 +1,90 @@
+{%- import "macros.html" as ui -%}
+<section id="cost-by-stage" class="{% call ui::card_look() %}{% endcall %} gap-4" data-cost-chart>
+<div class="card-body flex flex-col gap-2 pb-0 lg:flex-row lg:items-center">
+<div class="grow">
+{{ crate::components::CardTitle::text(crate::components::HeadingLevel::H2, Some(crate::icons::CardIcon::Cost), "Cost by stage") }}
+{%- match card.shown %}
+{%- when Ok(shown) %}
+<p class="cost-total text-xl font-semibold tabular-nums">{{ shown.total }}</p>
+{%- if let Some(count) = shown.without_cost %}
+<p class="without-cost text-base-content/60 text-sm">{{ count }} without a cost</p>
+{%- endif %}
+{%- when Err(error) %}
+{%- call ui::unreadable(error) %}{% endcall %}
+{%- endmatch %}
+</div>
+<nav class="join" aria-label="Window">
+{%- for (window, active) in card.windows() %}
+<a class="join-item btn btn-sm{% if active %} btn-active{% endif %}" href="/dashboard?window={{ window.value() }}" data-stream="/events/dashboard?window={{ window.value() }}" aria-label="{{ window.label() }}"{% if active %} aria-current="true"{% endif %}>{{ window.value() }}</a>
+{%- endfor %}
+</nav>
+</div>
+{%- if let Ok(shown) = card.shown %}
+{%- if let crate::cost_chart::CostChart::Drawn(drawn) = shown.chart %}
+<ul class="legend flex flex-wrap gap-x-4 gap-y-2 px-6 text-sm" aria-label="Series">
+{%- for entry in drawn.legend %}
+<li class="flex cursor-default items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-base-content" tabindex="0" data-series="{{ entry.name }}"><span class="status {{ entry.color.background() }}" aria-hidden="true"></span>{{ entry.name }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<div class="px-6 pb-6">
+<div class="relative aspect-[480/200] w-full">
+{%- match shown.chart %}
+{%- when crate::cost_chart::CostChart::Drawn(drawn) %}
+<div class="absolute top-2 right-2 bottom-6 left-12">
+<svg class="absolute inset-0 size-full overflow-visible" role="img" aria-label="{{ shown.plot_name }}">
+<g class="text-base-content/10 stroke-current" shape-rendering="crispEdges" aria-hidden="true">
+{%- for tick in drawn.grid %}
+<line x1="0%" y1="{{ "{:.2}%"|format(tick.y) }}" x2="100%" y2="{{ "{:.2}%"|format(tick.y) }}"/>
+{%- endfor %}
+</g>
+<svg class="overflow-visible" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+{%- for band in drawn.bands %}
+<g class="{{ band.color.text() }} transition-opacity data-dimmed:opacity-25" data-band="{{ band.name }}">
+<path class="fill-current opacity-20" d="{{ band.area }}"/>
+<path class="stroke-current stroke-2" fill="none" vector-effect="non-scaling-stroke" stroke-linejoin="round" d="{{ band.edge }}"/>
+</g>
+{%- endfor %}
+</svg>
+<line class="text-base-content/60 stroke-current" x1="0%" y1="100%" x2="100%" y2="100%" shape-rendering="crispEdges" aria-hidden="true"/>
+<g class="dollar-ticks text-base-content/60 fill-current text-xs tabular-nums" aria-hidden="true">
+{%- for tick in drawn.grid %}
+<text x="0%" y="{{ "{:.2}%"|format(tick.y) }}" dx="-6" dy="4" text-anchor="end">{{ tick.label }}</text>
+{%- endfor %}
+</g>
+<g class="date-ticks text-base-content/60 fill-current text-xs tabular-nums" aria-hidden="true">
+{%- for tick in drawn.dates %}
+<text class="{{ tick.shown.class() }}" x="{{ "{:.2}%"|format(tick.x) }}" y="100%" dy="16" text-anchor="middle">{{ tick.label }}</text>
+{%- endfor %}
+</g>
+</svg>
+<svg class="absolute inset-0 size-full overflow-visible" role="list" aria-label="{{ card.window.label() }} by bucket">
+{%- for bucket in drawn.buckets %}
+<g class="group outline-none" role="listitem" tabindex="{% if loop.last %}0{% else %}-1{% endif %}" data-bucket="{{ bucket.index }}" aria-labelledby="cost-bucket-{{ bucket.index }}">
+<rect x="{{ "{:.2}%"|format(bucket.left) }}" y="0" width="{{ "{:.2}%"|format(bucket.width) }}" height="100%" class="fill-transparent group-focus-visible:fill-base-content/5"/>
+<line class="hidden text-base-content/30 stroke-current group-data-shown:inline" x1="{{ "{:.2}%"|format(bucket.x) }}" y1="0%" x2="{{ "{:.2}%"|format(bucket.x) }}" y2="100%" shape-rendering="crispEdges"/>
+<svg class="pointer-events-none overflow-visible" x="{{ "{:.2}%"|format(bucket.x) }}" y="0" width="1" height="1"><foreignObject class="overflow-visible" x="{{ bucket.side.box_x() }}" y="0" width="{{ crate::cost_chart::POPOVER_WIDTH }}" height="{{ crate::cost_chart::POPOVER_HEIGHT }}">
+<div class="flex {{ bucket.side.justify() }}">
+<div id="cost-bucket-{{ bucket.index }}" class="popover hidden w-max max-w-full grid-cols-1 gap-2 rounded-box bg-base-100 p-3 text-xs shadow-md group-data-shown:grid">
+<div class="flex justify-between gap-4"><span>{{ bucket.popover.date }}</span><span class="font-semibold tabular-nums">{{ bucket.popover.total }}</span></div>
+{%- if !bucket.popover.rows.is_empty() %}
+<div class="grid gap-1">
+{%- for row in bucket.popover.rows %}
+<div class="flex items-center gap-2"><span class="status {{ row.color.background() }}" aria-hidden="true"></span><span class="grow">{{ row.name }}</span><span class="tabular-nums">{{ row.cost }}</span><span class="text-base-content/60 tabular-nums">{{ row.share }}</span></div>
+{%- endfor %}
+</div>
+{%- endif %}
+</div>
+</div>
+</foreignObject></svg>
+</g>
+{%- endfor %}
+</svg>
+</div>
+{%- when crate::cost_chart::CostChart::Empty %}
+<p class="no-cost text-base-content/60 absolute inset-0 grid place-items-center">No cost data</p>
+{%- endmatch %}
+</div>
+</div>
+{%- endif %}
+</section>

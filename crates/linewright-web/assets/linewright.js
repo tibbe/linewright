@@ -17,7 +17,11 @@
  * that run chosen through updates, enables a capture's new benchmark's name
  * while it is chosen, adds and removes New benchmark run's configurations,
  * opens the boxes of the files of the brief they give and counts their trials,
- * collapses and expands the navigation, and shows the page's tooltip.
+ * collapses and expands the navigation, shows the page's tooltip, and on the
+ * Cost by stage chart shows the crosshair and popover of the bucket the reader
+ * points at or focuses, moves focus along the buckets with the arrow keys, and
+ * dims every band but that of the legend item the reader points at or
+ * focuses, each until Escape and through updates.
  */
 (() => {
   "use strict";
@@ -29,13 +33,16 @@
   });
 
   /**
-   * Whether `attrName` of `element` is as the reader left it, opened or
-   * closed: a fold's or a confirmation's `open`, the `aria-expanded` of the
+   * Whether `attrName` of `element` is as the reader left it: the Cost by
+   * stage chart's bucket shown, bands dimmed and bucket the keyboard enters
+   * at, or opened or closed: a fold's or a confirmation's `open`, the `aria-expanded` of the
    * button of a fold row the reader opened or closed, or the `hidden` of a
    * row under a fold row. A fold row the reader has not opened or closed
    * opens and closes as the update says.
    */
   function leftByReader(element, attrName) {
+    if (attrName === "data-shown" || attrName === "data-dimmed") return true;
+    if (attrName === "tabindex" && element.hasAttribute("data-bucket")) return true;
     switch (element.tagName) {
       case "DETAILS":
       case "DIALOG":
@@ -429,6 +436,7 @@
     keepRun();
     tick();
     refreshTip();
+    drawChart();
     if (!latest || !entries) return;
     if (stuck) toBottom();
     else latest.hidden = false;
@@ -542,7 +550,7 @@
   }
 
   document.addEventListener("click", (event) => {
-    const link = event.target?.closest?.("nav.pages a[data-stream]");
+    const link = event.target?.closest?.("a[data-stream]");
     if (!link || event.button !== 0) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -1066,6 +1074,124 @@
   });
   document.addEventListener("scroll", place, true);
   window.addEventListener("resize", refreshTip);
+
+  /**
+   * The Cost by stage chart, by the `data-bucket` of each bucket and the
+   * `data-series` and `data-band` of each series's legend item and band: the
+   * bucket whose crosshair and popover show, the bucket Escape hid until the
+   * pointer leaves the plot or focus moves, the bucket the keyboard enters the
+   * plot at, and the series whose band stands out as the others dim. Each is
+   * an ID or null.
+   */
+  let shownBucket = null;
+  let dismissedBucket = null;
+  let tabStopBucket = null;
+  let highlighted = null;
+  /** How many buckets the chart had when last drawn; a new window has others. */
+  let bucketCount = 0;
+
+  const bucketOf = (node) => node?.closest?.("[data-bucket]") ?? null;
+  const seriesOf = (node) => node?.closest?.("[data-series]") ?? null;
+  const bucketId = (bucket) => bucket.getAttribute("data-bucket");
+  const seriesId = (item) => item.getAttribute("data-series");
+  const chartBuckets = () => [...document.querySelectorAll("[data-bucket]")];
+
+  /**
+   * Draws the chart as the reader left it, over what an update morphed back
+   * as the server drew it. A bucket or series an update took away is no
+   * longer shown, and the keyboard then enters at the server's bucket.
+   */
+  function drawChart() {
+    const buckets = chartBuckets();
+    const ids = buckets.map(bucketId);
+    if (buckets.length !== bucketCount) {
+      if (bucketCount !== 0) {
+        shownBucket = null;
+        tabStopBucket = null;
+      }
+      bucketCount = buckets.length;
+    }
+    if (!ids.includes(shownBucket)) shownBucket = null;
+    if (!ids.includes(tabStopBucket)) tabStopBucket = null;
+    if (![...document.querySelectorAll("[data-series]")].some((item) => seriesId(item) === highlighted)) {
+      highlighted = null;
+    }
+    const tabStop = tabStopBucket ?? ids[ids.length - 1];
+    for (const bucket of buckets) {
+      bucket.toggleAttribute("data-shown", bucketId(bucket) === shownBucket);
+      bucket.setAttribute("tabindex", bucketId(bucket) === tabStop ? "0" : "-1");
+    }
+    for (const band of document.querySelectorAll("[data-band]")) {
+      band.toggleAttribute("data-dimmed", highlighted !== null && band.getAttribute("data-band") !== highlighted);
+    }
+  }
+
+  /** Shows what the pointer or focus came to: a bucket, or a series's legend item. */
+  function enter(event) {
+    const bucket = bucketOf(event.target);
+    if (bucket && bucketId(bucket) !== dismissedBucket) {
+      dismissedBucket = null;
+      shownBucket = bucketId(bucket);
+    }
+    const item = seriesOf(event.target);
+    if (item) highlighted = seriesId(item);
+    if (bucket || item) drawChart();
+  }
+
+  /**
+   * Hides what the pointer or focus left: the plot, or a series's legend
+   * item. A pointer that leaves the plot while a bucket has focus, as a tap
+   * leaves it, shows that bucket's.
+   */
+  function leave(event) {
+    const leftPlot = bucketOf(event.target) && !bucketOf(event.relatedTarget);
+    if (leftPlot) {
+      const focused = event.type === "pointerout" ? bucketOf(document.activeElement) : null;
+      dismissedBucket = null;
+      shownBucket = focused && bucketId(focused);
+    }
+    const item = seriesOf(event.target);
+    const leftItem = item && seriesOf(event.relatedTarget) !== item;
+    if (leftItem) highlighted = null;
+    if (leftPlot || leftItem) drawChart();
+  }
+
+  document.addEventListener("pointerover", enter);
+  document.addEventListener("pointerout", leave);
+  document.addEventListener("focusin", (event) => {
+    const bucket = bucketOf(event.target);
+    if (bucket) {
+      tabStopBucket = bucketId(bucket);
+      dismissedBucket = null;
+    }
+    enter(event);
+  });
+  document.addEventListener("focusout", leave);
+
+  /** The bucket each key moves focus to from the bucket at `at` of `count`. */
+  const moves = {
+    ArrowLeft: (at) => Math.max(0, at - 1),
+    ArrowRight: (at, count) => Math.min(count - 1, at + 1),
+    Home: () => 0,
+    End: (at, count) => count - 1,
+  };
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (shownBucket === null && highlighted === null) return;
+      if (shownBucket !== null) dismissedBucket = shownBucket;
+      shownBucket = null;
+      highlighted = null;
+      drawChart();
+      return;
+    }
+    const bucket = bucketOf(event.target);
+    if (!bucket || !Object.hasOwn(moves, event.key)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const buckets = chartBuckets();
+    buckets[moves[event.key](buckets.indexOf(bucket), buckets.length)].focus();
+  });
 
   tick();
   setInterval(tick, 1000);

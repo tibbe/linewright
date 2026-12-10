@@ -38,6 +38,7 @@ macro_rules! icons {
 
 icons! {
     ViewColumns: "view-columns", "icons/heroicons/view-columns.svg";
+    Home: "home", "icons/heroicons/home.svg";
     CommandLine: "command-line", "icons/heroicons/command-line.svg";
     Beaker: "beaker", "icons/heroicons/beaker.svg";
     Server: "server", "icons/heroicons/server.svg";

@@ -14,6 +14,8 @@ mod card_page;
 mod cards;
 mod components;
 mod confirmation;
+mod cost_chart;
+mod dashboard_page;
 mod editing;
 mod facts;
 pub(crate) mod html;
@@ -80,6 +82,8 @@ pub fn router(sources: Sources, ui: &Ui, stopping: CancellationToken) -> Router 
         .route("/events/", get(board_page::board_events))
         .route("/items/{number}", get(item_page::item_page))
         .route("/events/items/{number}", get(item_page::item_events))
+        .route("/dashboard", get(dashboard_page::dashboard_page))
+        .route("/events/dashboard", get(dashboard_page::dashboard_events))
         .route("/runs", get(runs_page::runs_page))
         .route("/events/runs", get(runs_page::runs_events))
         .route(
