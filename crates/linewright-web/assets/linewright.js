@@ -723,7 +723,7 @@
    * Adds a configuration at the end of `form` from the page's template,
    * numbered past every configuration it holds, its settings and what they
    * started with as the form opened, offering the files of the brief the
-   * form starts from.
+   * form starts from where the page draws a choice of them.
    */
   function addConfiguration(form) {
     const template = document.getElementById("configuration-template");
@@ -743,11 +743,13 @@
       }
     }
     const choice = fieldset.querySelector("select.brief-file");
-    const unchosen = choice.options[0];
-    choice.replaceChildren(
-      unchosen,
-      ...Object.keys(startingTexts(form)).map((path) => new Option(path, path)),
-    );
+    if (choice) {
+      const unchosen = choice.options[0];
+      choice.replaceChildren(
+        unchosen,
+        ...Object.keys(startingTexts(form)).map((path) => new Option(path, path)),
+      );
+    }
     form.querySelector(".configurations").append(fieldset);
     fieldset.querySelector("input")?.focus();
     countTrials(form);

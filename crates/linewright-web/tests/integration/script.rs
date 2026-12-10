@@ -1958,6 +1958,50 @@ held[0].fields.map((field) => `${field.name}=${field.value}`).join(" ")
     );
 }
 
+/// Where the repository has no usable pipeline files, the page draws a
+/// configuration without "Files", and "Add a configuration" still appends
+/// one and counts it.
+#[test_log::test(tokio::test)]
+async fn add_a_configuration_appends_one_without_files_where_the_repository_has_none() {
+    let script = served_script().await;
+    let page = r#"
+var held = [];
+var configurations = { append(fieldset) { held.push(fieldset); } };
+var count = { textContent: "" };
+var launch = Object.assign(element("FORM", {}), {
+  elements: { repetitions: { value: "1" } },
+  querySelectorAll: (selector) => (selector.startsWith("fieldset.configuration") ? held : []),
+  querySelector: (selector) =>
+    selector === ".trial-count" ? count : selector === ".configurations" ? configurations : null,
+});
+function drawn() {
+  const name = Object.assign(element("INPUT", {}), { name: "c__N__.name", value: "", focus() {} });
+  const fieldset = Object.assign(element("FIELDSET", {}), { dataset: {} });
+  fieldset.querySelectorAll = () => [name];
+  fieldset.querySelector = (selector) => (selector === "input" ? name : null);
+  return fieldset;
+}
+var template = { content: { firstElementChild: { cloneNode: drawn } } };
+var adding = element("BUTTON", {});
+adding.classList = { contains: (name) => name === "add-configuration" };
+adding.closest = (selector) =>
+  selector === "button" ? adding : selector === "form.launch" ? launch : null;
+const byId = document.getElementById;
+document.getElementById = (id) => (id === "configuration-template" ? template : byId(id));
+"#;
+    let asked = r#"
+fire("click", event(adding));
+`${held.map((fieldset) => fieldset.dataset.n).join(" ")}: ${count.textContent}`
+"#;
+
+    let added = evaluated(&[BROWSER, FILTERS, page, &script, asked]);
+
+    assert_eq!(
+        added,
+        "1: 1 configuration × 0 tasks × 1 repetition: 0 trials"
+    );
+}
+
 /// The foot button collapses the sidebar to the rail and expands it again at
 /// once, naming what it does next, and posts each choice to the URL it holds
 /// for the server to remember, once the one before is answered, without writing
