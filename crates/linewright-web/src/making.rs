@@ -305,7 +305,7 @@ fn made_said(said: &Html) -> String {
 /// `said` of what was made or removed, as a daisyUI success alert.
 pub(super) fn success(said: &Html) -> Html {
     html::built(format!(
-        r#"<div class="alert alert-success" role="status"><span>{said}</span></div>"#
+        r#"<div class="alert alert-success"><span>{said}</span></div>"#
     ))
 }
 

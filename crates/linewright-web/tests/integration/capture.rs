@@ -348,7 +348,7 @@ async fn made(pages: &Pages, into: Chosen<'_>) -> (u16, bool, Html, Vec<(String,
     let closes = headers.get("hx-trigger").is_some_and(|made| made == "made");
     let messages = select(
         &answer,
-        r#"#made[hx-swap-oob="innerHTML"] > .alert.alert-success[role=status]"#,
+        r#"#made[hx-swap-oob="innerHTML"] > .alert.alert-success"#,
     )
     .into_iter()
     .map(|alert| {
