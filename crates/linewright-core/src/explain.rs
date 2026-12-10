@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::board::{self, Column, ItemSeen, Related, StatusFact};
+use crate::board::{self, Column, ItemSeen, Placed, Related, StatusFact};
 use crate::domain::{Number, Timestamp};
 use crate::phrase::Phrase;
 use crate::repo_files::FileError;
@@ -228,19 +228,19 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
             .filter(|_| no_required_label),
     };
     let standing = match &facts.status {
-        StatusFact::Card { column, card } => Standing::Status {
+        StatusFact::Card(Placed { column, card }) => Standing::Status {
             status: *column,
-            card_line: board::card_line(card).map(|line| line.to_string()),
+            card_line: board::status_detail(card).map(|detail| detail.to_string()),
         },
         StatusFact::LaneHead {
-            column: Some(column),
+            own: Some(Placed { column, .. }),
             ..
         } => Standing::Status {
             status: *column,
             card_line: None,
         },
         StatusFact::LaneHead {
-            column: None,
+            own: None,
             no_required_label,
             ..
         }

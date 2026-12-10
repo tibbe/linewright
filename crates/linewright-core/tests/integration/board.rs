@@ -7,7 +7,8 @@ use std::num::NonZeroU32;
 use linewright_core::actions::{Named, StatusStat, StatusValue, WaitRow, Waited};
 use linewright_core::board::{
     self, Board, BoardItems, CardStatus, Column, Held, IssueClosed, IssueSeen, ItemFacts, ItemSeen,
-    LaneHead, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work, card_line,
+    LaneHead, Placed, PullSeen, Related, StatusFact, SubIssueSeen, WaitFor, Waiting, Work,
+    status_detail,
 };
 use linewright_core::domain::{
     Check, CheckState, IssueCloseReason, Login, Mergeability, Number, OpenChange, PullState,
@@ -161,7 +162,7 @@ impl Scene {
         let (column, card) = board.card(Number(n))?;
         Some((
             column,
-            card_line(card).map(|line| line.to_string()),
+            status_detail(card).map(|line| line.to_string()),
             card.status(),
         ))
     }
@@ -832,9 +833,9 @@ fn a_closed_item_is_done_but_while_a_run_works_on_it(
         "the title and the status API count it only in Needs a person"
     );
     match scene.facts(1).status {
-        StatusFact::Card {
+        StatusFact::Card(Placed {
             column: on_screen, ..
-        } => assert_eq!(on_screen, column),
+        }) => assert_eq!(on_screen, column),
         status @ (StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) => {
             panic!("{status:?}")
         }
@@ -847,8 +848,8 @@ fn a_closed_item_is_done_but_while_a_run_works_on_it(
 fn an_item_in_done_shows_as_done_or_cancelled_by_how_it_ended() {
     let ended = |scene: Scene| {
         let board = scene.board();
-        match board.card(Number(1)).unwrap().1.line {
-            Some(board::CardLine::Ended { ended, .. }) => ended.done(),
+        match board.card(Number(1)).unwrap().1.detail {
+            Some(board::StatusDetail::Ended { ended, .. }) => ended.done(),
             ref line => panic!("{line:?}"),
         }
     };
@@ -1275,10 +1276,10 @@ fn a_run_that_started_on_a_merged_pull_request_is_its_alone() {
     assert!(
         matches!(
             status,
-            StatusFact::Card {
+            StatusFact::Card(Placed {
                 column: Column::Done,
                 ..
-            }
+            })
         ),
         "{status:?}"
     );
@@ -1716,10 +1717,10 @@ fn the_status_fact_has_its_forms() {
     let scene = a_parent_with_sub_issues();
 
     match scene.facts(2).status {
-        StatusFact::Card { column, card } => {
+        StatusFact::Card(Placed { column, card }) => {
             assert_eq!(column, Column::NeedsAPerson);
             assert_eq!(
-                card_line(&card).map(|line| line.to_string()),
+                status_detail(&card).map(|line| line.to_string()),
                 Some("run failed · 2026-10-01 11:00:00 UTC".into())
             );
         }
@@ -1727,14 +1728,24 @@ fn the_status_fact_has_its_forms() {
             panic!("{status:?}")
         }
     }
-    assert_eq!(
-        scene.facts(1).status,
+    match scene.facts(1).status {
         StatusFact::LaneHead {
-            column: Some(Column::Working),
+            own: Some(Placed { column, card }),
             no_required_label: false,
             finished: None,
+        } => {
+            assert_eq!(column, Column::Working);
+            assert_eq!(
+                status_detail(&card).map(|line| line.to_string()),
+                Some("2h".into())
+            );
         }
-    );
+        status @ (StatusFact::Card(_)
+        | StatusFact::LaneHead { .. }
+        | StatusFact::LeftAlone { .. }) => {
+            panic!("{status:?}")
+        }
+    }
 }
 
 /// An issue that heads a lane counts, in its status, the runs of the pull
@@ -1757,13 +1768,20 @@ fn an_issue_that_heads_a_lane_counts_a_working_run_on_a_pull_request_that_closes
     let scene = Scene::of(items, runs, scene.waiting);
 
     assert!(scene.board().lane_headed_by(Number(1)).is_some());
-    assert_eq!(
-        scene.facts(1).status,
-        StatusFact::LaneHead {
-            column: Some(Column::Working),
-            no_required_label: false,
-            finished: None,
-        }
+    let status = scene.facts(1).status;
+    assert!(
+        matches!(
+            status,
+            StatusFact::LaneHead {
+                own: Some(Placed {
+                    column: Column::Working,
+                    ..
+                }),
+                no_required_label: false,
+                finished: None,
+            }
+        ),
+        "{status:?}"
     );
 }
 
@@ -1775,10 +1793,10 @@ fn a_pull_request_on_its_issues_card_has_its_own_card_on_the_item_screen() {
 
     assert!(scene.board().card(Number(42)).is_none());
     match scene.facts(42).status {
-        StatusFact::Card { column, card } => {
+        StatusFact::Card(Placed { column, card }) => {
             assert_eq!(column, Column::InReview);
             assert_eq!(
-                card_line(&card).map(|line| line.to_string()),
+                status_detail(&card).map(|line| line.to_string()),
                 Some("checks failed".into())
             );
         }
@@ -1951,7 +1969,7 @@ impl Shown {
     /// What an item's own facts show of `status`.
     fn own(status: &StatusFact) -> Shown {
         match status {
-            StatusFact::Card { card, .. } => Shown::Card(card.status()),
+            StatusFact::Card(Placed { card, .. }) => Shown::Card(card.status()),
             StatusFact::LaneHead { finished, .. } => Shown::LaneHead(*finished),
             StatusFact::LeftAlone { no_required_label } => Shown::LeftAlone {
                 no_required_label: *no_required_label,
@@ -2246,13 +2264,13 @@ fn what_ends_a_hold_is_the_column_ends_when_of_the_holds() {
 /// The Status stat of each form of status: its value, and its description.
 #[rstest]
 #[case::a_card(
-    StatusFact::Card { column: Column::NeedsAPerson, card: run_failed_card() },
+    StatusFact::Card(Placed { column: Column::NeedsAPerson, card: run_failed_card() }),
     StatusValue::Status { status: Column::NeedsAPerson, card_status: Some(CardStatus::Failed) },
     Some("run failed · 2026-10-01 11:00:00 UTC")
 )]
 #[case::a_lane_head_finished_without_the_label(
     StatusFact::LaneHead {
-        column: Some(Column::Done),
+        own: Some(Placed { column: Column::Done, card: run_failed_card() }),
         no_required_label: true,
         finished: Some(at("2026-09-29T12:00:00Z")),
     },
@@ -2261,7 +2279,7 @@ fn what_ends_a_hold_is_the_column_ends_when_of_the_holds() {
 )]
 #[case::a_lane_head_finished(
     StatusFact::LaneHead {
-        column: Some(Column::Done),
+        own: Some(Placed { column: Column::Done, card: run_failed_card() }),
         no_required_label: false,
         finished: Some(at("2026-09-29T12:00:00Z")),
     },
@@ -2269,7 +2287,7 @@ fn what_ends_a_hold_is_the_column_ends_when_of_the_holds() {
     Some("finished 2026-09-29 12:00:00 UTC")
 )]
 #[case::a_lane_head_without_a_status(
-    StatusFact::LaneHead { column: None, no_required_label: false, finished: None },
+    StatusFact::LaneHead { own: None, no_required_label: false, finished: None },
     StatusValue::LeftAlone,
     None
 )]
@@ -2302,7 +2320,7 @@ fn the_status_stat_shows_the_status_and_describes_it(
 fn run_failed_card() -> board::Card {
     let scene = a_parent_with_sub_issues();
     match scene.facts(2).status {
-        StatusFact::Card { card, .. } => card,
+        StatusFact::Card(Placed { card, .. }) => card,
         status @ (StatusFact::LaneHead { .. } | StatusFact::LeftAlone { .. }) => {
             panic!("{status:?}")
         }

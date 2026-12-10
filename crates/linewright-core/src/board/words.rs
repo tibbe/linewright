@@ -1,30 +1,30 @@
-//! The board's words: a card's line, an item's status and what it waits
-//! for, as the screens and the tools show them.
+//! The board's words: an item's status, its status detail and what it
+//! waits for, as the screens and the tools show them.
 
 use crate::domain::IssueCloseReason;
 use crate::engine::Hold;
 use crate::phrase::Phrase;
 
-use super::{Card, CardLine, Ended, Held, Running, StatusFact, Stop, WaitFor};
+use super::{Card, Ended, Held, Placed, Running, StatusDetail, StatusFact, Stop, WaitFor};
 
-/// The line under `card`'s title, ending with when it entered its column
-/// where it says so; `None` for the title alone.
-pub fn card_line(card: &Card) -> Option<Phrase> {
-    let line = card.line.as_ref().and_then(worded);
+/// `card`'s status detail, the line under its title, ending with when it
+/// entered its column where it says so; `None` for the title alone.
+pub fn status_detail(card: &Card) -> Option<Phrase> {
+    let detail = card.detail.as_ref().and_then(worded);
     let entered = card.entered.map(|at| Phrase::default().time(at));
-    match (line, entered) {
-        (Some(line), Some(entered)) => Some(line.text(" · ").then(entered)),
-        (line, entered) => line.or(entered),
+    match (detail, entered) {
+        (Some(detail), Some(entered)) => Some(detail.text(" · ").then(entered)),
+        (detail, entered) => detail.or(entered),
     }
 }
 
-/// The description of an item's Status on its Item: its card's line; or, for
+/// The description of an item's Status on its Item: its status detail; or, for
 /// an item without a card, "no required label" where it lacks the label, and
 /// "finished" and when for an issue whose lane finished, " · " between them;
 /// `None` for nothing.
 pub fn status_description(fact: &StatusFact) -> Option<Phrase> {
     let (no_required_label, finished) = match fact {
-        StatusFact::Card { card, .. } => return card_line(card),
+        StatusFact::Card(Placed { card, .. }) => return status_detail(card),
         StatusFact::LaneHead {
             no_required_label,
             finished,
@@ -95,19 +95,19 @@ pub fn ends(hold: Hold) -> Phrase {
     }
 }
 
-/// `line` in the board's words; `None` for nothing but the time.
-fn worded(line: &CardLine) -> Option<Phrase> {
-    Some(match line {
-        CardLine::RunFailed => "run failed".into(),
-        CardLine::AssignedTo(people) => Phrase::from("assigned to ").then(Phrase::list(
+/// `detail` in the board's words; `None` for nothing but the time.
+fn worded(detail: &StatusDetail) -> Option<Phrase> {
+    Some(match detail {
+        StatusDetail::RunFailed => "run failed".into(),
+        StatusDetail::AssignedTo(people) => Phrase::from("assigned to ").then(Phrase::list(
             people.iter().map(|person| Phrase::from(person.to_string())),
             "and",
         )),
-        CardLine::WaitsForAPerson => return None,
-        CardLine::BlockedBy(issue) => Phrase::from("blocked by ").issue(*issue),
-        CardLine::Held(held) => held_worded(*held),
-        CardLine::Running(running) => running_worded(running),
-        CardLine::Review {
+        StatusDetail::WaitsForAPerson => return None,
+        StatusDetail::BlockedBy(issue) => Phrase::from("blocked by ").issue(*issue),
+        StatusDetail::Held(held) => held_worded(*held),
+        StatusDetail::Running(running) => running_worded(running),
+        StatusDetail::Review {
             pull_request,
             author,
             stops,
@@ -122,8 +122,8 @@ fn worded(line: &CardLine) -> Option<Phrase> {
                 None => phrase,
             }
         }
-        CardLine::MergeStop(stop) => stop_worded(stop),
-        CardLine::Ended { ended, at } => ended_words(*ended).text(" · ").time(*at),
+        StatusDetail::MergeStop(stop) => stop_worded(stop),
+        StatusDetail::Ended { ended, at } => ended_words(*ended).text(" · ").time(*at),
     })
 }
 
