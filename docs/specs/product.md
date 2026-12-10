@@ -100,6 +100,7 @@ flowchart LR
 | [Store](store.md) | Linewright reads repository items and events from GitHub and writes agent results back through a fixed set of outputs. |
 | [Webhooks](webhooks.md) | GitHub webhooks notify Linewright of repository changes as they happen. |
 | [Board](board.md) | The board and `lw explain` show where each item stands and what it is waiting for. |
+| [Dashboard](dashboard.md) | The dashboard shows agent costs by stage over time across all sessions. |
 | [Runs](runs.md) | Linewright tracks each run from start to finish, enforces concurrency limits and holds, and records transcripts, costs and outcomes. |
 | [Sessions](sessions.md) | Linewright prepares an isolated clone and environment for each agent session and restricts its credentials and tools. |
 | [Operation](operation.md) | Operators configure, start, monitor and drain Linewright from the command line. |
