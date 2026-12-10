@@ -1,12 +1,7 @@
 {%- import "macros.html" as ui -%}
-{#- The link to `area`'s screen, named in a tooltip on the rail. -#}
+{#- The link to `area`'s screen, named in a tip to its right on the rail. -#}
 {%- macro nav_link(area) -%}
-<li class="lg:rail:tooltip lg:rail:tooltip-right">{% call rail_tip(area.name()) %}{% endcall %}<a href="{{ area.href() }}">{% call ui::icon(area.icon(), crate::icons::IconSize::Menu) %}{% endcall %}<span class="lg:rail:sr-only">{{ area.name() }}</span></a></li>
-{%- endmacro -%}
-{#- `name` in the tooltip of the element it is first in, which only the rail
-    shows. -#}
-{%- macro rail_tip(name) -%}
-<span class="tooltip-content hidden lg:rail:block" aria-hidden="true">{{ name }}</span>
+<li><a href="{{ area.href() }}" data-tip="{{ area.name() }}" data-tip-rail data-tip-side="right">{% call ui::icon(area.icon(), crate::icons::IconSize::Menu) %}{% endcall %}<span class="lg:rail:sr-only">{{ area.name() }}</span></a></li>
 {%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
@@ -58,24 +53,23 @@
 <div class="drawer-side lg:rail:overflow-visible">
 <label for="navigation" class="drawer-overlay" aria-label="Close the navigation"></label>
 <nav class="flex min-h-full w-64 flex-col gap-2 bg-base-200 px-2 pt-10 lg:rail:w-14 lg:rail:px-0" aria-label="Linewright">
-<div class="lg:rail:tooltip lg:rail:tooltip-right">{% call rail_tip(frame.repo) %}{% endcall %}<a class="repo link link-hover mx-5 flex items-center gap-2 font-semibold" href="https://github.com/{{ frame.repo }}" aria-label="{{ frame.repo }}" data-tip="{{ frame.repo }}" data-tip-cut><div class="avatar"><div class="{{ crate::icons::IconSize::Menu.class() }} rounded-full"><img src="https://github.com/{{ frame.repo.owner() }}.png?size=64" width="32" height="32" alt=""></div></div><span class="lg:rail:hidden">{{ frame.repo }}</span></a></div>
+<a class="repo link link-hover mx-5 flex items-center gap-2 font-semibold" href="https://github.com/{{ frame.repo }}" aria-label="{{ frame.repo }}" data-tip="{{ frame.repo }}" data-tip-cut data-tip-rail data-tip-side="right"><div class="avatar"><div class="{{ crate::icons::IconSize::Menu.class() }} rounded-full"><img src="https://github.com/{{ frame.repo.owner() }}.png?size=64" width="32" height="32" alt=""></div></div><span class="lg:rail:hidden">{{ frame.repo }}</span></a>
 <ul class="menu w-full">
 {%- for area in crate::shell::Area::ALL %}
 {%- call nav_link(area) %}{% endcall %}
 {%- endfor %}
 </ul>
 <div class="account dropdown dropdown-top mt-auto mb-4 lg:mb-0">
-<div class="lg:rail:tooltip lg:rail:tooltip-right">{% call rail_tip(frame.account.name) %}{% endcall %}<div class="btn btn-ghost btn-sm h-auto justify-start gap-2 px-3 py-1 text-start font-normal" tabindex="0" role="button" aria-label="{{ frame.account.name }}, {{ frame.account.role }}">
-{%- call ui::avatar(frame.account.avatar, frame.account.letter) %}{% endcall %}<span class="flex min-w-0 flex-col lg:rail:hidden"><span class="account-name truncate font-semibold">{{ frame.account.name }}</span><span class="account-role text-xs text-base-content/60">{{ frame.account.role }}</span></span></div></div>
+<div class="btn btn-ghost btn-sm h-auto justify-start gap-2 px-3 py-1 text-start font-normal" tabindex="0" role="button" aria-label="{{ frame.account.name }}, {{ frame.account.role }}" data-tip="{{ frame.account.name }}" data-tip-cut data-tip-rail data-tip-side="right">
+{%- call ui::avatar(frame.account.avatar, frame.account.letter) %}{% endcall %}<span class="flex min-w-0 flex-col lg:rail:hidden"><span class="account-name truncate font-semibold">{{ frame.account.name }}</span><span class="account-role text-xs text-base-content/60">{{ frame.account.role }}</span></span></div>
 <ul class="dropdown-content menu z-10 w-52 rounded-box bg-base-100 p-2 shadow-sm" tabindex="0">
 <li><a href="{{ crate::authorizations_page::PATH }}">{% call ui::icon(crate::icons::Icon::Key, crate::icons::IconSize::Menu) %}{% endcall %}Authorizations</a></li>
 <li><button type="submit" form="sign-out">{{ crate::buttons::Verb::SignOut.labelled_in(crate::icons::IconSize::Menu) }}</button></li>
 </ul>
 <form id="sign-out" method="post" action="{{ crate::sign_in::SIGN_OUT_PATH }}" hidden></form>
 </div>
-<div class="tooltip tooltip-right mt-2 mb-4 ms-3 hidden self-start lg:block">
-<span id="navigation-toggle-name" class="tooltip-content">{{ page.navigation.toggle_name() }}</span>
-<button type="button" class="btn btn-ghost btn-circle btn-sm" data-navigation-toggle="{{ crate::shell::Navigation::PATH }}" aria-labelledby="navigation-toggle-name">{% call ui::icon(crate::icons::Icon::ChevronDoubleRight, crate::icons::IconSize::Button, "-scale-x-100 lg:rail:scale-x-100") %}{% endcall %}</button>
+<div class="mt-2 mb-4 ms-3 hidden self-start lg:block">
+<button type="button" class="btn btn-ghost btn-circle btn-sm" data-navigation-toggle="{{ crate::shell::Navigation::PATH }}" aria-label="{{ page.navigation.toggle_name() }}" data-tip="{{ page.navigation.toggle_name() }}" data-tip-side="right">{% call ui::icon(crate::icons::Icon::ChevronDoubleRight, crate::icons::IconSize::Button, "-scale-x-100 lg:rail:scale-x-100") %}{% endcall %}</button>
 </div>
 </nav>
 </div>
