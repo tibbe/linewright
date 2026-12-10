@@ -14,7 +14,6 @@ use crate::benchmarks::{BenchmarkRunState, TrialEnd, TrialState};
 use crate::domain::Number;
 use crate::environment::kept::Builds;
 use crate::host::PublicUrl;
-use crate::name::Name;
 use crate::runs::{OutcomeName, RunId};
 use crate::testing::runs::operator_env;
 use serde_json::json;
@@ -1580,17 +1579,14 @@ async fn a_database_from_before_names_were_clean_opens_with_each_name_clean_or_n
             Some(name.into())
         );
     }
-    let record = crate::benchmarks::BenchmarkRuns::new(db)
-        .show("1".parse().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
+    let configurations: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM benchmark_run_configurations WHERE benchmark_run = 1 ORDER BY seq",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
     assert_eq!(
-        record
-            .configurations
-            .iter()
-            .map(Name::as_str)
-            .collect::<Vec<_>>(),
+        configurations,
         [
             "as-is",
             "Configuration 2",
@@ -3244,9 +3240,33 @@ const BENCHMARKS_BEFORE_WHOLE: &str = "
     INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state)
         VALUES (2, 1, 0, 0, 'pending');";
 
+/// The record of a trial's run that went through no stage, as its output
+/// keeps it.
+const TRIAL_RUN_THROUGH_NO_STAGE: &str = r#"{
+    "id": 1, "started_at": "2026-12-02T09:00:00Z",
+    "started_by": {"event": {}, "entry": 1}, "item": null, "pull": null,
+    "outcome": "done", "discarded": false, "ended_at": "2026-12-02T09:01:00Z",
+    "stages": [], "sessions": []
+}"#;
+
+/// Keeps [`TRIAL_RUN_THROUGH_NO_STAGE`] as the record of the run of the
+/// trial whose output is `output`.
+fn keep_trial_run_through_no_stage(output: &Path) {
+    std::fs::create_dir_all(output.join("runs")).unwrap();
+    std::fs::write(output.join("runs/1.json"), TRIAL_RUN_THROUGH_NO_STAGE).unwrap();
+}
+
 /// A database at [`BEFORE_WHOLE_BENCHMARKS`] in `work_dir`, keeping
-/// [`BENCHMARKS_BEFORE_WHOLE`] changed by `change`.
+/// [`BENCHMARKS_BEFORE_WHOLE`] changed by `change`, the output of its scored
+/// trial holding its run and its score.
 async fn benchmarks_before_whole(work_dir: &Path, change: &str) {
+    let output = work_dir.join("benchmark-runs/1/1/1/1");
+    keep_trial_run_through_no_stage(&output);
+    std::fs::write(
+        output.join("score.json"),
+        json!({"session": {"record": "scorer/20261202T095000Z-scorer"}}).to_string(),
+    )
+    .unwrap();
     let before = Database::open_in(
         work_dir,
         BEFORE_WHOLE_BENCHMARKS,
@@ -3274,11 +3294,15 @@ fn scored_before_whole(stages: Vec<crate::trial::StageSpent>) -> TrialState {
             money: crate::cost::Usd::new(0.5),
             time: std::time::Duration::from_secs(60),
             stages,
+            sessions: vec![],
         },
         score: crate::benchmarks::ScoreFigures {
             correctness: crate::results::Verdict::Pass,
             leak: false,
-            scorer_money: None,
+            scorer: crate::trial::SessionSpent {
+                started_at: "2026-12-02T09:50:00Z".parse().unwrap(),
+                money: None,
+            },
         },
     })
 }
@@ -4163,6 +4187,7 @@ async fn a_trials_cost_by_stage_of_0_28_is_kept_over_the_stages_of_its_target() 
         TRIAL_RUN_THROUGH_THE_LOOP_OF_0_28,
     )
     .unwrap();
+    keep_trial_run_through_no_stage(&work_dir.path().join("benchmark-runs/2/1/2/1"));
     std::fs::write(
         output.join("cost.json"),
         json!({
@@ -4214,4 +4239,162 @@ async fn a_trials_cost_by_stage_of_0_28_is_kept_over_the_stages_of_its_target() 
         "each stage of the run, a loop before the first of its stages"
     );
     assert_eq!(cost["target_stages"], json!(["implement", "fix-checks"]));
+}
+
+/// A trial's run of 0.28.0 through `design` and `implement`, each in a
+/// session of its own, as its output kept it: the first session cost
+/// $0.25, and the harness gave no figures for the second.
+const TRIAL_RUN_IN_TWO_SESSIONS_OF_0_28: &str = r#"{
+    "id": 1, "started_at": "2026-12-01T09:00:00Z",
+    "started_by": {"event": {}, "entry": 1}, "item": null, "pull": 10,
+    "outcome": "done", "discarded": false, "ended_at": "2026-12-01T09:30:00Z",
+    "stages": [
+        {"stage": "design", "round": 1, "wait": false, "outcome": "designed", "outputs": [],
+            "started_at": "2026-12-01T09:00:01.250Z", "ended_at": "2026-12-01T09:10:00Z",
+            "cost": null},
+        {"stage": "implement", "round": 1, "wait": false, "outcome": "done", "outputs": [],
+            "started_at": "2026-12-01T09:10:00Z", "ended_at": "2026-12-01T09:30:00Z",
+            "cost": null}
+    ],
+    "sessions": [
+        {"dir": "sessions/stage-design/20261201T090001Z-stage-design", "worker": "designer",
+            "model": "opus", "effort": "medium", "layers": {"settings": {}, "briefs": {}},
+            "cost": {"seconds": 590, "models": {"opus": {"usd": 0.25}}}},
+        {"dir": "sessions/stage-implement/20261201T091002Z-stage-implement",
+            "worker": "builder", "model": "opus", "effort": "medium",
+            "layers": {"settings": {}, "briefs": {}}, "cost": {"seconds": 1190}}
+    ]
+}"#;
+
+/// The trials of 0.28 get the sessions their outputs kept: those of their
+/// runs, and their scorers' where their scores name their records. A trial
+/// whose output kept no run, which cost nothing known, has none. One cannot
+/// be made whole, and is removed with its output, where its scorer cost
+/// money and made no score, so its record is gone; where it is scored and
+/// its output keeps no score; and where its run cost money and its output
+/// keeps no record of it. A session goes with its trial.
+#[test_log::test(tokio::test)]
+async fn a_trials_sessions_of_0_28_are_kept_from_its_output() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let before = Database::open_in(
+        work_dir.path(),
+        OF_0_28,
+        Absent::Make,
+        Upgrade::With(&UpgradeSettings::for_tests()),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO benchmarks (id, name, stage) VALUES (1, 'flows', NULL);
+        INSERT INTO tasks (id, benchmark, name, run, seq) VALUES (1, 1, 'red', 4, 1);
+        INSERT INTO benchmark_runs (id, benchmark, launched_at, repetitions, state, ended_at)
+            VALUES (1, 1, '2026-12-01T08:00:00Z', 5, 'ended', '2026-12-01T12:00:00Z');
+        INSERT INTO benchmark_run_tasks (benchmark_run, seq, task) VALUES (1, 0, 1);
+        INSERT INTO benchmark_run_configurations (benchmark_run, seq, name)
+            VALUES (1, 0, 'as-is');
+        INSERT INTO trials (benchmark_run, repetition, task_seq, configuration_seq, state,
+                outcome, money, seconds, correctness, leak, scorer_money, unscored, reason,
+                stages)
+            VALUES (1, 1, 0, 0, 'scored', 'done', 0.25, 1800.0, 'pass', 0, 0.05, NULL, NULL,
+                    '[]'),
+                (1, 2, 0, 0, 'unscored', 'done', 0.25, 1800.0, NULL, NULL, 0.02, 'scorer',
+                    'it gave up', '[]'),
+                (1, 3, 0, 0, 'unscored', 'failed', NULL, 30.0, NULL, NULL, NULL, 'outcome',
+                    NULL, '[]'),
+                (1, 4, 0, 0, 'scored', 'done', 0.25, 1800.0, 'fail', 0, 0.05, NULL, NULL,
+                    '[]'),
+                (1, 5, 0, 0, 'unscored', 'failed', 0.25, 1800.0, NULL, NULL, NULL, 'outcome',
+                    NULL, '[]');",
+    )
+    .execute(before.pool())
+    .await
+    .unwrap();
+    drop(before);
+    let outputs = work_dir.path().join("benchmark-runs/1/1/1");
+    for repetition in ["1", "2", "4"] {
+        let runs = outputs.join(repetition).join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        std::fs::write(runs.join("1.json"), TRIAL_RUN_IN_TWO_SESSIONS_OF_0_28).unwrap();
+    }
+    std::fs::write(
+        outputs.join("1/score.json"),
+        json!({"session": {"record": "scorer/20261201T094500Z-scorer"}}).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(outputs.join("3")).unwrap();
+    std::fs::create_dir_all(outputs.join("5")).unwrap();
+
+    let upgraded = Database::upgrade(work_dir.path(), &UpgradeSettings::for_tests())
+        .await
+        .unwrap();
+
+    let record = crate::benchmarks::BenchmarkRuns::new(upgraded.clone())
+        .show("1".parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let session = |started_at: &str, money: Option<f64>| crate::trial::SessionSpent {
+        started_at: started_at.parse().unwrap(),
+        money: money.map(|money| crate::cost::Usd::new(money).unwrap()),
+    };
+    let kept: Vec<(u32, TrialState)> = record
+        .trials
+        .iter()
+        .map(|(key, state)| (key.repetition.get(), state.clone()))
+        .collect();
+    let run = |outcome, money: Option<f64>, seconds, sessions| crate::benchmarks::TrialFigures {
+        outcome: OutcomeName::Ended(outcome),
+        money: money.map(|money| crate::cost::Usd::new(money).unwrap()),
+        time: std::time::Duration::from_secs(seconds),
+        stages: vec![],
+        sessions,
+    };
+    assert_eq!(
+        kept,
+        [
+            (
+                1,
+                TrialState::Ended(TrialEnd::Scored {
+                    run: run(
+                        crate::runs::Ending::Done,
+                        Some(0.25),
+                        1800,
+                        vec![
+                            session("2026-12-01T09:00:01.250Z", Some(0.25)),
+                            session("2026-12-01T09:10:00Z", None),
+                        ]
+                    ),
+                    score: crate::benchmarks::ScoreFigures {
+                        correctness: crate::results::Verdict::Pass,
+                        leak: false,
+                        scorer: session("2026-12-01T09:45:00Z", Some(0.05)),
+                    },
+                })
+            ),
+            (
+                3,
+                TrialState::Ended(TrialEnd::Unscored(crate::benchmarks::NoScore::Outcome(
+                    run(crate::runs::Ending::Failed, None, 30, vec![])
+                )))
+            ),
+        ]
+    );
+    assert!(outputs.join("1").exists());
+    for removed in ["2", "4", "5"] {
+        assert!(
+            !outputs.join(removed).exists(),
+            "the removed trial's output: {removed}"
+        );
+    }
+    assert!(outputs.join("3").exists());
+
+    sqlx::query("DELETE FROM trials WHERE repetition = 1")
+        .execute(upgraded.pool())
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trial_sessions")
+        .fetch_one(upgraded.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "a trial's sessions go with it");
 }

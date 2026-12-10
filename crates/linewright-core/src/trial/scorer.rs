@@ -10,11 +10,11 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, warn};
 
 use super::{
-    COMMITS, OUTCOME, OwnDir, Setting, TASK, Under, Unrun, WRITES, in_own_dir, write_build,
-    write_whole_new,
+    COMMITS, OUTCOME, OwnDir, SessionSpent, Setting, TASK, Under, Unrun, WRITES, in_own_dir,
+    write_build, write_whole_new,
 };
 use crate::benchmarks::ScoreFigures;
-use crate::cost::{RunCost, SessionCost, Usd};
+use crate::cost::SessionCost;
 use crate::domain::Timestamp;
 use crate::factory::FactoryConfig;
 use crate::git;
@@ -216,6 +216,9 @@ pub struct ScorerRecord {
     dir: PathBuf,
     /// Relative to the output.
     relative: PathBuf,
+    /// When it was made, to the second, as its name gives it: its session
+    /// starts then.
+    started_at: Timestamp,
     session: Arc<Mutex<Option<SessionReports>>>,
     kept: bool,
 }
@@ -235,6 +238,7 @@ impl ScorerRecord {
             .context("the scorer's record is in the output")?
             .to_path_buf();
         Ok(ScorerRecord {
+            started_at: session::record_made(&dir).unwrap_or(now),
             dir,
             relative,
             session: Arc::default(),
@@ -248,7 +252,10 @@ impl ScorerRecord {
 
     /// What the scorer's session spends, readable once the record is gone.
     pub fn spent(&self) -> ScorerSpent {
-        ScorerSpent(self.session.clone())
+        ScorerSpent {
+            started_at: self.started_at,
+            session: self.session.clone(),
+        }
     }
 
     /// Empties the record for the session's retry.
@@ -269,22 +276,22 @@ impl Drop for ScorerRecord {
 
 /// What a scorer's session spent, as its record reports it.
 #[derive(Clone, Debug)]
-pub struct ScorerSpent(Arc<Mutex<Option<SessionReports>>>);
-
-impl ScorerSpent {
-    /// What the session cost so far: `None` before it opened, when it gave
-    /// no figures, or once its score took them.
-    pub fn money(&self) -> Option<Usd> {
-        lock_set_whole(&self.0)
-            .as_ref()
-            .and_then(|session| money(&session.cost()))
-    }
+pub struct ScorerSpent {
+    started_at: Timestamp,
+    session: Arc<Mutex<Option<SessionReports>>>,
 }
 
-/// What a session that cost `cost` cost in money, `None` when it gave no
-/// figures.
-fn money(cost: &SessionCost) -> Option<Usd> {
-    RunCost::of([cost]).spend.and_then(|spend| spend.all.usd)
+impl ScorerSpent {
+    /// The session, starting when its record was made, with what it cost
+    /// so far: `None` before it opened, or once its score took it.
+    pub fn session(&self) -> Option<SessionSpent> {
+        lock_set_whole(&self.session)
+            .as_ref()
+            .map(|session| SessionSpent {
+                started_at: self.started_at,
+                money: session.cost().usd(),
+            })
+    }
 }
 
 /// What a benchmark run's results need of the score the output in `dir`
@@ -294,11 +301,19 @@ fn money(cost: &SessionCost) -> Option<Usd> {
 ///
 /// When it cannot be read, or does not read as a score.
 pub fn kept(dir: &Path) -> Result<Option<ScoreFigures>> {
-    Ok(read(dir)?.map(|kept| ScoreFigures {
-        correctness: kept.correctness.verdict,
-        leak: kept.leak.found(),
-        scorer_money: money(&kept.session.cost),
-    }))
+    read(dir)?
+        .map(|kept| {
+            let record = dir.join(&kept.session.record);
+            Ok(ScoreFigures {
+                correctness: kept.correctness.verdict,
+                leak: kept.leak.found(),
+                scorer: SessionSpent {
+                    started_at: record_started(&record)?,
+                    money: kept.session.cost.usd(),
+                },
+            })
+        })
+        .transpose()
 }
 
 /// A score the output in a directory holds, as it reads.
@@ -353,7 +368,7 @@ pub fn followed(dir: &Path, id: &RunId) -> Result<Option<Followed>> {
         let record = dir.join(&kept.session.record);
         return Ok(Some(Followed {
             id: *id,
-            started_at: started_at(&record).map_or_else(|| modified(&record), Ok)?,
+            started_at: record_started(&record)?,
             state: State::Done {
                 at: modified(&dir.join(SCORE))?,
             },
@@ -386,7 +401,7 @@ pub fn followed(dir: &Path, id: &RunId) -> Result<Option<Followed>> {
     };
     Ok(Some(Followed {
         id: *id,
-        started_at: started_at(&record).map_or_else(|| modified(&record), Ok)?,
+        started_at: record_started(&record)?,
         state: State::Working { session: Some(1) },
         sessions: vec![FollowedSession {
             dir: record,
@@ -395,14 +410,21 @@ pub fn followed(dir: &Path, id: &RunId) -> Result<Option<Followed>> {
     }))
 }
 
-/// When the scorer whose record is in `dir` started, as the record's name
-/// gives it ([`session::new_record_dir`]), if it does.
-fn started_at(dir: &Path) -> Option<Timestamp> {
-    let name = dir.file_name()?.to_str()?;
-    let stamp = name.get(..16)?;
-    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ")
-        .ok()
-        .map(|at| at.and_utc())
+/// When the scorer whose record is in `dir` started: as the record's name
+/// gives it ([`session::new_record_dir`]), else when the record was last
+/// modified.
+///
+/// # Errors
+///
+/// When the record's name gives no time and the record cannot be read.
+fn record_started(dir: &Path) -> Result<Timestamp> {
+    if let Some(at) = session::record_made(dir) {
+        return Ok(at);
+    }
+    let at = std::fs::metadata(dir)
+        .and_then(|metadata| metadata.modified())
+        .with_context(|| format!("reading {}", dir.display()))?;
+    Ok(at.into())
 }
 
 /// Removes the records of scorers of `scoreable` that kept no score, such
@@ -495,7 +517,10 @@ impl Score {
         ScoreFigures {
             correctness: self.correctness.verdict,
             leak: self.leak.found(),
-            scorer_money: money(&self.session.cost),
+            scorer: SessionSpent {
+                started_at: self.record.started_at,
+                money: self.session.cost.usd(),
+            },
         }
     }
 }

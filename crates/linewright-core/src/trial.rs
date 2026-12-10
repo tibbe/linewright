@@ -38,7 +38,7 @@ use crate::runs::{
     StartedBy, StartedItem,
 };
 
-use crate::domain::Number;
+use crate::domain::{Number, Timestamp};
 use crate::session::{Cancellation, Sessions};
 use crate::store::events::{Actor, EventFacts, ItemState};
 use crate::store::filters::{EventName, Facts, ItemFacts};
@@ -114,10 +114,13 @@ struct Parts {
     stages: Vec<StageName>,
     /// Those of them that are the stages of the trial's target.
     target_stages: Vec<StageName>,
+    /// When each session of the trial's run started, as its record gives
+    /// it, once the run ended.
+    session_starts: Vec<Option<Timestamp>>,
 }
 
-/// What a trial spent: its time, and what its run and each of its stages
-/// cost.
+/// What a trial spent: its time, and what its run, each of its stages and
+/// each of its sessions cost.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spent {
     pub time: std::time::Duration,
@@ -126,6 +129,17 @@ pub struct Spent {
     /// Each stage of its target that its run went through, in its pipeline
     /// file's order.
     pub stages: Vec<StageSpent>,
+    /// Each session of its run, in the order the run started them.
+    pub sessions: Vec<SessionSpent>,
+}
+
+/// What a session of a trial's run, or a scorer's session, cost, and when
+/// it started.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SessionSpent {
+    pub started_at: Timestamp,
+    /// `None` when the harness gave no figures for it.
+    pub money: Option<Usd>,
 }
 
 /// What a stage of a trial's run cost, its rounds and its times through it
@@ -256,6 +270,7 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
                 time: std::time::Duration::try_from_secs_f64(kept.seconds)?,
                 money: kept.run.and_then(|run| run.all).and_then(|all| all.usd),
                 stages: of_target(&kept.stages, &kept.target_stages),
+                sessions: kept_sessions(dir),
             })
         });
     match kept {
@@ -269,6 +284,73 @@ pub fn kept_spent(dir: &Path) -> Option<Spent> {
             None
         }
     }
+}
+
+/// Each session of the trial's run, as its output in `dir` kept the run;
+/// none, which it logs, where that does not read.
+fn kept_sessions(dir: &Path) -> Vec<SessionSpent> {
+    match RunFiles::new(dir).read_all() {
+        Ok(runs) => runs
+            .iter()
+            .flat_map(|recorded| sessions_spent(recorded, &[]))
+            .collect(),
+        Err(e) => {
+            warn!(
+                error = format!("{e:#}"),
+                dir = %dir.display(),
+                "reading the sessions of a trial's run failed"
+            );
+            vec![]
+        }
+    }
+}
+
+/// Each session of the trial's run `recorded`, in the order the run
+/// started them: started as `starts` gives it, by its place, and otherwise
+/// as [`kept_session_start`] tells from the record.
+fn sessions_spent(recorded: &Recorded, starts: &[Option<Timestamp>]) -> Vec<SessionSpent> {
+    let visits: Vec<Timestamp> = recorded
+        .stages
+        .leaves()
+        .filter(|visit| matches!(visit.kind, crate::runs::VisitKind::Agent { .. }))
+        .map(|visit| visit.started_at)
+        .collect();
+    recorded
+        .sessions
+        .iter()
+        .enumerate()
+        .map(|(place, session)| SessionSpent {
+            started_at: starts.get(place).copied().flatten().unwrap_or_else(|| {
+                kept_session_start(
+                    &visits,
+                    crate::session::record_made(&session.dir),
+                    recorded.started_at,
+                )
+            }),
+            money: session.cost.usd(),
+        })
+        .collect()
+}
+
+/// When a session of a run started, given when each of the run's agent
+/// stage visits started, `visits`, when the session's record was made, to
+/// the second, `made`, and when the run started, `run_started`: the start
+/// of the latest visit that started by `made`, to the second; `made` where
+/// none did; and `run_started` where `made` is not known.
+pub(crate) fn kept_session_start(
+    visits: &[Timestamp],
+    made: Option<Timestamp>,
+    run_started: Timestamp,
+) -> Timestamp {
+    let Some(made) = made else {
+        return run_started;
+    };
+    visits
+        .iter()
+        .copied()
+        .filter(|started| started.timestamp() <= made.timestamp())
+        .max()
+        .unwrap_or(made)
 }
 
 /// Why [`run()`] gives no ending, or [`Setting::prepare`] no setting.
@@ -350,6 +432,9 @@ impl Output {
         let stages = recorded.as_ref().map_or_else(Vec::new, |recorded| {
             stage_costs(&recorded.stages, &written.stages)
         });
+        let sessions = recorded.as_ref().map_or_else(Vec::new, |recorded| {
+            sessions_spent(recorded, &written.session_starts)
+        });
         written.spent = Some(Spent {
             time,
             money: run
@@ -357,6 +442,7 @@ impl Output {
                 .and_then(|run| run.spend.as_ref())
                 .and_then(|spend| spend.all.usd),
             stages: of_target(&stages, &written.target_stages),
+            sessions,
         });
         let text = serde_json::to_string_pretty(&TrialCost {
             seconds,
@@ -376,6 +462,12 @@ impl Output {
     /// keeps once the trial ends.
     fn began(&self, run: RunId) {
         self.lock_written().run = Some(run);
+    }
+
+    /// Notes when each session of the trial's run started, in the order the
+    /// run started them, `None` for one whose start is not known.
+    fn sessions_started(&self, starts: Vec<Option<Timestamp>>) {
+        self.lock_written().session_starts = starts;
     }
 
     /// Notes that the trial of `target` runs on `pipeline`, whose agent
@@ -998,6 +1090,14 @@ async fn run_in(
         .get(id)
         .await?
         .context("the trial's run is not recorded")?;
+    match runs.session_starts(id).await {
+        Ok(starts) => out.sessions_started(starts),
+        Err(e) => warn!(
+            run = %id,
+            error = format!("{e:#}"),
+            "reading when the sessions of a trial's run started failed"
+        ),
+    }
     RunFiles::new(out.path()).write(&recorded)?;
     let stages: Vec<StageGone> = recorded
         .stages

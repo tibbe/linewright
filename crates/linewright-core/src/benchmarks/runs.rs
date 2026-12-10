@@ -23,7 +23,7 @@ use crate::results::Verdict;
 use crate::runs::{Ending, OutcomeName, Unended};
 use crate::task;
 use crate::tree;
-use crate::trial::{self, Configuration, StageSpent};
+use crate::trial::{self, Configuration, SessionSpent, StageSpent};
 
 /// A benchmark run's ID: a positive number, given at its launch.
 #[derive(
@@ -370,6 +370,8 @@ pub struct TrialFigures {
     /// What each stage of the target that its run went through cost, in
     /// its pipeline file's order.
     pub stages: Vec<StageSpent>,
+    /// Each session of its run, in the order the run started them.
+    pub sessions: Vec<SessionSpent>,
 }
 
 impl TrialFigures {
@@ -387,8 +389,8 @@ impl TrialFigures {
 pub struct ScoreFigures {
     pub correctness: Verdict,
     pub leak: bool,
-    /// `None` when the scorer's session has no cost.
-    pub scorer_money: Option<Usd>,
+    /// The scorer's session.
+    pub scorer: SessionSpent,
 }
 
 /// Why a trial that ended has no score, with the figures it has.
@@ -406,8 +408,8 @@ pub enum NoScore {
     Scorer {
         run: TrialFigures,
         why: String,
-        /// `None` when the scorer's session has no cost.
-        scorer_money: Option<Usd>,
+        /// `None` when the scorer opened no session.
+        scorer: Option<SessionSpent>,
     },
 }
 
@@ -576,7 +578,8 @@ pub enum TrialChange {
     /// Scoring, its scorer makes none.
     ScorerMakesNone {
         why: String,
-        scorer_money: Option<Usd>,
+        /// `None` when the scorer opened no session.
+        scorer: Option<SessionSpent>,
     },
     /// Not ended, its benchmark run is cancelled. Of a running trial, with
     /// the figures of the run the cancel stopped: without them, its run
@@ -1061,7 +1064,8 @@ impl BenchmarkRuns {
             .await?;
             for row in &left {
                 let benchmark_run = BenchmarkRunId::from_row(row.try_get("benchmark_run")?)?;
-                let (key, state) = decode(row)?;
+                let mut sessions = sessions_of(&mut tx, benchmark_run, Some(&key_of(row)?)).await?;
+                let (key, state) = decode(row, &mut sessions)?;
                 let stopped = if state == TrialState::Running {
                     let output = self.output_dir(
                         benchmark_run,
@@ -1125,7 +1129,8 @@ impl BenchmarkRuns {
             .fetch_optional(&mut *tx)
             .await?
             .context("there is no such trial")?;
-            let (_, state) = decode(&row)?;
+            let mut sessions = sessions_of(&mut tx, *benchmark_run, Some(key)).await?;
+            let (_, state) = decode(&row, &mut sessions)?;
             write_trial(&mut tx, *benchmark_run, key, &state.changed(change)?).await?;
             end_if_done(&mut tx, *benchmark_run, at).await?;
             tx.commit().await?;
@@ -1164,7 +1169,113 @@ async fn write_trial(
     .bind(seq(key.configuration))
     .execute(&mut *conn)
     .await?;
+    sqlx::query(
+        "DELETE FROM trial_sessions
+         WHERE benchmark_run = ? AND repetition = ? AND task_seq = ? AND configuration_seq = ?",
+    )
+    .bind(benchmark_run.0)
+    .bind(key.repetition.get())
+    .bind(seq(key.task))
+    .bind(seq(key.configuration))
+    .execute(&mut *conn)
+    .await?;
+    for KeptSession { of, number, spent } in columns.sessions {
+        sqlx::query(
+            "INSERT INTO trial_sessions (benchmark_run, repetition, task_seq, configuration_seq,
+                 of, seq, started_at, money)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(benchmark_run.0)
+        .bind(key.repetition.get())
+        .bind(seq(key.task))
+        .bind(seq(key.configuration))
+        .bind(of.name())
+        .bind(seq(number))
+        .bind(database::time_text(spent.started_at))
+        .bind(spent.money.map(f64::from))
+        .execute(&mut *conn)
+        .await?;
+    }
     Ok(())
+}
+
+/// Whose session a row of `trial_sessions` keeps: the trial's run's, or
+/// its scorer's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionOf {
+    Run,
+    Scorer,
+}
+
+impl SessionOf {
+    const ALL: [SessionOf; 2] = [SessionOf::Run, SessionOf::Scorer];
+
+    fn name(self) -> &'static str {
+        match self {
+            SessionOf::Run => "run",
+            SessionOf::Scorer => "scorer",
+        }
+    }
+
+    /// The one whose [`SessionOf::name`] is `name`.
+    fn parse(name: &str) -> Result<SessionOf> {
+        SessionOf::ALL
+            .into_iter()
+            .find(|of| of.name() == name)
+            .with_context(|| format!("{name:?} is not whose a trial's session is"))
+    }
+}
+
+/// A session of a trial as a row of `trial_sessions` keeps it: whose it
+/// is, its place among those, from 1, and what it spent.
+#[derive(Clone, Copy, Debug)]
+struct KeptSession {
+    of: SessionOf,
+    number: usize,
+    spent: SessionSpent,
+}
+
+/// The sessions of a trial, as `trial_sessions` keeps them.
+#[derive(Clone, Debug, Default)]
+struct TrialSessions {
+    /// In the order its run started them.
+    run: Vec<SessionSpent>,
+    scorer: Option<SessionSpent>,
+}
+
+/// The sessions of each trial of the benchmark run `id` that has any, or
+/// only of the trial `only` where it is given.
+async fn sessions_of(
+    conn: &mut SqliteConnection,
+    id: BenchmarkRunId,
+    only: Option<&TrialKey>,
+) -> Result<BTreeMap<TrialKey, TrialSessions>> {
+    let rows = sqlx::query(
+        "SELECT repetition, task_seq, configuration_seq, of, started_at, money
+         FROM trial_sessions
+         WHERE benchmark_run = ?1 AND (?2 IS NULL
+             OR (repetition = ?2 AND task_seq = ?3 AND configuration_seq = ?4))
+         ORDER BY seq",
+    )
+    .bind(id.0)
+    .bind(only.map(|key| key.repetition.get()))
+    .bind(only.map(|key| seq(key.task)))
+    .bind(only.map(|key| seq(key.configuration)))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut sessions: BTreeMap<TrialKey, TrialSessions> = BTreeMap::new();
+    for row in &rows {
+        let session = SessionSpent {
+            started_at: database::parse_time(&row.try_get::<String, _>("started_at")?)?,
+            money: money(row.try_get("money")?)?,
+        };
+        let of_trial = sessions.entry(key_of(row)?).or_default();
+        match SessionOf::parse(&row.try_get::<String, _>("of")?)? {
+            SessionOf::Run => of_trial.run.push(session),
+            SessionOf::Scorer => of_trial.scorer = Some(session),
+        }
+    }
+    Ok(sessions)
 }
 
 /// The state of the benchmark run `id`, if there is one.
@@ -1224,12 +1335,8 @@ impl TrialState {
             (TrialState::Scoring { run }, TrialChange::Scored(score)) => {
                 TrialState::Ended(TrialEnd::Scored { run, score })
             }
-            (TrialState::Scoring { run }, TrialChange::ScorerMakesNone { why, scorer_money }) => {
-                TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
-                    run,
-                    why,
-                    scorer_money,
-                }))
+            (TrialState::Scoring { run }, TrialChange::ScorerMakesNone { why, scorer }) => {
+                TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer { run, why, scorer }))
             }
             (TrialState::Pending, TrialChange::Cancelled { stopped: None })
             | (TrialState::Running, TrialChange::CancelledBeforeRun) => {
@@ -1255,14 +1362,16 @@ impl TrialState {
 /// The figures of a run a stop interrupted, which spent `spent`; with no
 /// money and no time when what it spent is not known.
 fn interrupted_run(spent: Option<trial::Spent>) -> TrialFigures {
-    let (money, time, stages) = spent.map_or((None, Duration::ZERO, vec![]), |spent| {
-        (spent.money, spent.time, spent.stages)
-    });
+    let (money, time, stages, sessions) = spent
+        .map_or((None, Duration::ZERO, vec![], vec![]), |spent| {
+            (spent.money, spent.time, spent.stages, spent.sessions)
+        });
     TrialFigures {
         outcome: OutcomeName::Unended(Unended::Interrupted),
         money,
         time,
         stages,
+        sessions,
     }
 }
 
@@ -1482,6 +1591,9 @@ async fn read_record(
         .fetch_all(&mut *conn)
         .await
         .with_context(reading)?;
+    let mut sessions = sessions_of(&mut *conn, id, None)
+        .await
+        .with_context(reading)?;
     let record = (|| {
         let tasks: Vec<RunTask> = tasks
             .into_iter()
@@ -1499,8 +1611,10 @@ async fn read_record(
             .iter()
             .map(|name| Ok(Name::parse(name)?))
             .collect::<Result<_>>()?;
-        let trials: BTreeMap<TrialKey, TrialState> =
-            trials.iter().map(decode).collect::<Result<_>>()?;
+        let trials: BTreeMap<TrialKey, TrialState> = trials
+            .iter()
+            .map(|trial| decode(trial, &mut sessions))
+            .collect::<Result<_>>()?;
         if let Some(key) = trials
             .keys()
             .find(|key| key.task >= tasks.len() || key.configuration >= configurations.len())
@@ -1538,19 +1652,35 @@ struct Columns {
     reason: Option<String>,
     /// [`TrialFigures::stages`] as JSON, where it has a run.
     stages: Option<String>,
+    /// Its sessions, each with whose it is and its place among those, from
+    /// 1, as `trial_sessions` keeps them.
+    sessions: Vec<KeptSession>,
 }
 
-/// The trial a row of `trials` holds.
-fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
+/// The key of the trial a row names.
+fn key_of(row: &SqliteRow) -> Result<TrialKey> {
     let repetition: i64 = row.try_get("repetition")?;
-    let key = TrialKey {
+    Ok(TrialKey {
         repetition: u32::try_from(repetition)
             .ok()
             .and_then(NonZeroU32::new)
             .with_context(|| format!("{repetition} is not a repetition"))?,
         task: place(row.try_get("task_seq")?)?,
         configuration: place(row.try_get("configuration_seq")?)?,
-    };
+    })
+}
+
+/// The trial a row of `trials` holds, with its sessions, which it takes
+/// from `sessions`.
+fn decode(
+    row: &SqliteRow,
+    sessions: &mut BTreeMap<TrialKey, TrialSessions>,
+) -> Result<(TrialKey, TrialState)> {
+    let key = key_of(row)?;
+    let TrialSessions {
+        run: run_sessions,
+        scorer,
+    } = sessions.remove(&key).unwrap_or_default();
     let state: String = row.try_get("state")?;
     let outcome: Option<String> = row.try_get("outcome")?;
     let seconds: Option<f64> = row.try_get("seconds")?;
@@ -1563,13 +1693,13 @@ fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
                 &row.try_get::<Option<String>, _>("stages")?
                     .context("a trial with a run has no stages")?,
             )?,
+            sessions: run_sessions,
         }),
         _ => None,
     };
     let with_trial = |figures: Option<TrialFigures>| {
         figures.with_context(|| format!("a trial {state} has no run"))
     };
-    let scorer_money = money(row.try_get("scorer_money")?)?;
     let unscored: Option<String> = row.try_get("unscored")?;
     let reason: Option<String> = row.try_get("reason")?;
     let trial = match state.as_str() {
@@ -1593,7 +1723,7 @@ fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
                     leak: row
                         .try_get::<Option<bool>, _>("leak")?
                         .context("a scored trial has no leak")?,
-                    scorer_money,
+                    scorer: scorer.context("a scored trial has no scorer's session")?,
                 },
             })
         }
@@ -1622,7 +1752,7 @@ fn decode(row: &SqliteRow) -> Result<(TrialKey, TrialState)> {
                     ("scorer", Some(reason)) => NoScore::Scorer {
                         run,
                         why: reason,
-                        scorer_money,
+                        scorer,
                     },
                     _ => anyhow::bail!("{cause:?} is not why a trial has no score"),
                 }))
@@ -1654,7 +1784,9 @@ impl Columns {
             unscored: None,
             reason: None,
             stages: None,
+            sessions: vec![],
         };
+        let mut scorer_session = None;
         let (name, run) = match state {
             TrialState::Pending => ("pending", None),
             TrialState::Running => ("running", None),
@@ -1663,7 +1795,8 @@ impl Columns {
             TrialState::Ended(TrialEnd::Scored { run, score }) => {
                 columns.correctness = Some(score.correctness.name());
                 columns.leak = Some(score.leak);
-                columns.scorer_money = score.scorer_money.map(f64::from);
+                columns.scorer_money = score.scorer.money.map(f64::from);
+                scorer_session = Some(score.scorer);
                 ("scored", Some(run))
             }
             TrialState::Ended(TrialEnd::Unscored(no_score)) => {
@@ -1678,11 +1811,11 @@ impl Columns {
                         "refused"
                     }
                     NoScore::Outcome(_) => "outcome",
-                    NoScore::Scorer {
-                        why, scorer_money, ..
-                    } => {
+                    NoScore::Scorer { why, scorer, .. } => {
                         columns.reason = Some(why.clone());
-                        columns.scorer_money = scorer_money.map(f64::from);
+                        columns.scorer_money =
+                            scorer.and_then(|scorer| scorer.money).map(f64::from);
+                        scorer_session = *scorer;
                         "scorer"
                     }
                 });
@@ -1700,7 +1833,21 @@ impl Columns {
             columns.seconds = Some(run.time.as_secs_f64());
             columns.stages =
                 Some(serde_json::to_string(&run.stages).expect("the stages' costs serialize"));
+            columns
+                .sessions
+                .extend((1..).zip(&run.sessions).map(|(number, spent)| KeptSession {
+                    of: SessionOf::Run,
+                    number,
+                    spent: *spent,
+                }));
         }
+        columns
+            .sessions
+            .extend(scorer_session.map(|spent| KeptSession {
+                of: SessionOf::Scorer,
+                number: 1,
+                spent,
+            }));
         columns
     }
 }
@@ -1792,6 +1939,28 @@ mod tests {
                     money: None,
                 },
             ],
+            sessions: vec![
+                SessionSpent {
+                    started_at: at("2026-11-17T12:00:05Z"),
+                    money: Usd::new(0.25),
+                },
+                SessionSpent {
+                    started_at: at("2026-11-17T12:00:30Z"),
+                    money: None,
+                },
+            ],
+        }
+    }
+
+    fn at(time: &str) -> Timestamp {
+        time.parse().expect("a time")
+    }
+
+    /// A scorer's session that started at `time` and cost `money`.
+    fn scorer(time: &str, money: Option<Usd>) -> SessionSpent {
+        SessionSpent {
+            started_at: at(time),
+            money,
         }
     }
 
@@ -1810,13 +1979,13 @@ mod tests {
                 score: ScoreFigures {
                     correctness: Verdict::Pass,
                     leak: false,
-                    scorer_money: None,
+                    scorer: scorer("2026-11-17T12:01:00Z", None),
                 },
             }),
             TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
                 run: figures(Ending::Done),
                 why: "it gave up".into(),
-                scorer_money: None,
+                scorer: None,
             })),
             TrialState::Ended(TrialEnd::Unscored(NoScore::Outcome(figures(
                 Ending::Failed,
@@ -1861,7 +2030,7 @@ mod tests {
         let score = ScoreFigures {
             correctness: Verdict::Pass,
             leak: true,
-            scorer_money: None,
+            scorer: scorer("2026-11-17T12:01:00Z", None),
         };
 
         let mut seen = vec![];
@@ -1883,7 +2052,7 @@ mod tests {
                 TrialChange::ScorerStarts,
                 TrialChange::ScorerMakesNone {
                     why: "it gave up".into(),
-                    scorer_money: Usd::new(0.5),
+                    scorer: Some(scorer("2026-11-17T12:02:00Z", Usd::new(0.5))),
                 },
             ],
         )
@@ -1923,7 +2092,7 @@ mod tests {
                 TrialState::Ended(TrialEnd::Unscored(NoScore::Scorer {
                     run: figures(Ending::Done),
                     why: "it gave up".into(),
-                    scorer_money: Usd::new(0.5),
+                    scorer: Some(scorer("2026-11-17T12:02:00Z", Usd::new(0.5))),
                 }))
             )
         );
@@ -2029,6 +2198,7 @@ mod tests {
         let (benchmark_runs, id) = launched(work_dir.path()).await;
         let without_stages = |ending| TrialFigures {
             stages: vec![],
+            sessions: vec![],
             ..figures(ending)
         };
         let cases = [
@@ -2153,6 +2323,35 @@ mod tests {
                 "target_stages": ["design"]}"#,
         )
         .unwrap();
+        std::fs::create_dir_all(output.join("runs")).unwrap();
+        std::fs::write(
+            output.join("runs/1.json"),
+            serde_json::json!({
+                "id": 1, "started_at": "2026-11-17T12:00:00Z",
+                "started_by": {"event": {}, "entry": 1}, "item": null, "pull": null,
+                "outcome": "cancelled", "discarded": false, "ended_at": "2026-11-17T12:00:40Z",
+                "stages": [
+                    {"stage": "design", "round": 1, "kind": "agent", "outputs": [],
+                        "cost": null, "outcome": "done",
+                        "started_at": "2026-11-17T12:00:05.500Z",
+                        "ended_at": "2026-11-17T12:00:20Z"},
+                    {"stage": "review", "round": 1, "kind": "agent", "outputs": [],
+                        "cost": null, "outcome": null,
+                        "started_at": "2026-11-17T12:00:30Z", "ended_at": null},
+                ],
+                "sessions": [
+                    {"dir": "sessions/stage-design/20261117T120005Z-stage-design",
+                        "worker": "designer", "model": "claude-opus-5-5", "effort": "medium",
+                        "layers": {"settings": {}, "briefs": {}},
+                        "cost": {"models": {"claude-opus-5-5": {"usd": 0.25}}}},
+                    {"dir": "sessions/stage-review/20261117T120031Z-stage-review",
+                        "worker": "reviewer", "model": "claude-opus-5-5", "effort": "medium",
+                        "layers": {"settings": {}, "briefs": {}}, "cost": {}},
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
         benchmark_runs.cancel(id, later()).await.unwrap();
 
         benchmark_runs.interrupted().await.unwrap();
@@ -2169,6 +2368,16 @@ mod tests {
                         stage: "design".into(),
                         money: Usd::new(0.25),
                     }],
+                    sessions: vec![
+                        SessionSpent {
+                            started_at: at("2026-11-17T12:00:05.500Z"),
+                            money: Usd::new(0.25),
+                        },
+                        SessionSpent {
+                            started_at: at("2026-11-17T12:00:30Z"),
+                            money: None,
+                        },
+                    ],
                 })))
             )
         );
@@ -2197,6 +2406,7 @@ mod tests {
                 money: None,
                 time: Duration::ZERO,
                 stages: vec![],
+                sessions: vec![],
             })))
         );
     }

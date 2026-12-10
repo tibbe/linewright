@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend};
+use chrono::Timelike as _;
+use linewright_core::cost::{Figures, Spend, Tokens, TurnSpend, Usd};
 use linewright_core::factory::FactoryConfig;
 use linewright_core::harness::SessionError;
 use linewright_core::runs::UnexpectedEnd;
@@ -16,6 +17,7 @@ use linewright_core::task::Task;
 use linewright_core::testing::scores::*;
 use linewright_core::testing::trial_runs::{self, *};
 use linewright_core::testing::*;
+use linewright_core::trial::SessionSpent;
 use linewright_core::trial::scorer::{self, Score, ScorerRecord, Unscored};
 use linewright_core::usage_limit::UsageLimitHeld;
 use linewright_core::work_settings::{Effort, Setup, SetupCommand};
@@ -166,6 +168,37 @@ async fn a_score_keeps_what_the_scorers_session_cost_apart_from_the_trials() {
         }}})
     );
     assert!(!out.join("cost.json").exists());
+}
+
+/// The figures of a kept score give the scorer's session, started as its
+/// record was made, and what it cost.
+#[test_log::test(tokio::test)]
+async fn a_kept_scores_figures_give_the_scorers_session_from_its_records_start_at_its_cost() {
+    let under = tempfile::tempdir().unwrap();
+    let (task, out) = triage_output(under.path(), "done").await;
+    let harness = Arc::new(ScriptedHarness::default());
+    harness.reports_spend(TurnSpend::OfTurn(Figures(BTreeMap::from([(
+        "claude-judge-1".to_string(),
+        Spend {
+            tokens: None,
+            usd: Usd::new(0.125),
+        },
+    )]))));
+    harness.on_scorer(|_| Ok(scored_as("pass", &[])));
+    let made = Task::open(&task).await.unwrap().start();
+
+    scoring(&task, &out, under.path(), harness, |_| {})
+        .await
+        .unwrap();
+
+    let figures = scorer::kept(&out).unwrap().unwrap();
+    assert_eq!(
+        figures.scorer,
+        SessionSpent {
+            started_at: made.with_nanosecond(0).unwrap(),
+            money: Usd::new(0.125),
+        }
+    );
 }
 
 #[test_log::test(tokio::test)]

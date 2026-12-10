@@ -301,6 +301,7 @@ impl BenchmarkRunsRunner {
                 money: None,
                 time: std::time::Duration::ZERO,
                 stages: vec![],
+                sessions: vec![],
             }),
             (false, None, Step::Scorer(_)) => {
                 scorer_makes_none(Unscored::Unexpected(anyhow!("the scorer panicked")))
@@ -429,6 +430,7 @@ impl StepContext {
                 time: self.clock.instant() - started,
                 money: None,
                 stages: vec![],
+                sessions: vec![],
             }),
         )
     }
@@ -536,23 +538,23 @@ impl StepContext {
                     Ok(()) => TrialChange::Scored(figures),
                     Err(unscored) => TrialChange::ScorerMakesNone {
                         why: unscored.told(),
-                        scorer_money: figures.scorer_money,
+                        scorer: Some(figures.scorer),
                     },
                 }
             }
             Err(unscored) => TrialChange::ScorerMakesNone {
                 why: unscored.told(),
-                scorer_money: spent.money(),
+                scorer: spent.session(),
             },
         }
     }
 }
 
-/// A scorer that made no score for `unscored`, with no cost of its own.
+/// A scorer that made no score for `unscored`, with no session of its own.
 fn scorer_makes_none(unscored: Unscored) -> TrialChange {
     TrialChange::ScorerMakesNone {
         why: unscored.told(),
-        scorer_money: None,
+        scorer: None,
     }
 }
 
@@ -576,6 +578,7 @@ fn ran(ended: &Result<Ending, Unrun>, spent: Spent) -> TrialChange {
         money: spent.money,
         time: spent.time,
         stages: spent.stages,
+        sessions: spent.sessions,
     })
 }
 
@@ -609,6 +612,7 @@ mod tests {
         time: Duration::from_secs(9),
         stages: vec![],
         money: None,
+        sessions: vec![],
     };
 
     /// Its build failed, with its time; anything else that kept its run from
@@ -632,6 +636,7 @@ mod tests {
                     money: None,
                     time: Duration::from_secs(9),
                     stages: vec![],
+                    sessions: vec![],
                 }),
             ]
         );
@@ -651,6 +656,7 @@ mod tests {
                 money: Usd::new(0.5),
                 time: Duration::from_secs(9),
                 stages: vec![],
+                sessions: vec![],
             })
         );
     }

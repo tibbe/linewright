@@ -99,6 +99,7 @@ impl TrialShown<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::testing::scores::scorer_session;
     use std::time::Duration;
 
     use super::*;
@@ -110,6 +111,7 @@ mod tests {
             money: None,
             time: Duration::from_secs(60),
             stages: vec![],
+            sessions: vec![],
         }
     }
 
@@ -119,7 +121,7 @@ mod tests {
             score: ScoreFigures {
                 correctness,
                 leak,
-                scorer_money: None,
+                scorer: scorer_session(None),
             },
         })
     }
@@ -175,7 +177,7 @@ mod tests {
                 unscored(NoScore::Scorer {
                     run: ended("done"),
                     why: "The scorer gave up: the task has no criteria".into(),
-                    scorer_money: None,
+                    scorer: None,
                 }),
             ),
             (
@@ -320,7 +322,7 @@ mod tests {
             NoScore::Scorer {
                 run: ended("done"),
                 why: "The scorer gave up: the task has no criteria".into(),
-                scorer_money: None,
+                scorer: None,
             },
         ]
         .map(|no_score| no_score.reason());

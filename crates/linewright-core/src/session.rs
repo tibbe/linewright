@@ -385,6 +385,16 @@ pub(crate) fn new_record_dir(
     unreachable!()
 }
 
+/// When the session whose record is in `dir` started, to the second, as
+/// the record's name gives it ([`new_record_dir`]), if it does.
+pub(crate) fn record_made(dir: &Path) -> Option<Timestamp> {
+    let name = dir.file_name()?.to_str()?;
+    let stamp = name.get(..16)?;
+    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ")
+        .ok()
+        .map(|at| at.and_utc())
+}
+
 /// Why a result goes back to its session.
 pub(crate) enum Rejection {
     /// Sent back for these reasons, counted against `result-retries`.

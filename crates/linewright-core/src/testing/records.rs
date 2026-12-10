@@ -99,7 +99,8 @@ pub async fn back_door(work_dir: &Path) -> sqlx::SqlitePool {
 /// Brings the database of `work_dir` back to the schema of the release
 /// before the syntax of groups, as though each run had started from
 /// `pipeline`, a pipeline file of that release's syntax, in place of its
-/// own: `serve`'s next start brings them to the syntax of groups again.
+/// own, and with no `trial_sessions`, which a later release made: `serve`'s
+/// next start brings them to the syntax of groups again.
 pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
     let pool = back_door(work_dir).await;
     let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, files FROM run_files")
@@ -121,6 +122,10 @@ pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
             .unwrap();
     }
     let before = crate::database::BEFORE_GROUP_SYNTAX;
+    sqlx::query("DROP TABLE trial_sessions")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM releases WHERE version > ?")
         .bind(before)
         .execute(&pool)
@@ -858,7 +863,9 @@ pub async fn launched_at(work_dir: &Path, id: i64, at: &str) {
 
 /// Sets the trial `(repetition, task, configuration)` of the benchmark run
 /// `id` of `work_dir` to the columns `set`, through the back door, as a
-/// run of it under `serve` would leave it.
+/// run of it under `serve` would leave it: a scored trial, or one whose
+/// scorer made no score at a cost, with its scorer's session, started as
+/// its benchmark run launched and at the cost of `scorer_money`.
 pub async fn trial(
     work_dir: &Path,
     id: i64,
@@ -878,6 +885,35 @@ pub async fn trial(
         .await
         .unwrap_or_else(|e| panic!("setting the trial: {e}"));
     assert_eq!(updated.rows_affected(), 1, "the trial set");
+    sqlx::query(
+        "DELETE FROM trial_sessions WHERE benchmark_run = ? AND repetition = ?
+             AND task_seq = ? AND configuration_seq = ? AND of = 'scorer'",
+    )
+    .bind(id)
+    .bind(repetition)
+    .bind(task)
+    .bind(configuration)
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|e| panic!("removing the trial's scorer's session: {e}"));
+    sqlx::query(
+        "INSERT INTO trial_sessions (benchmark_run, repetition, task_seq, configuration_seq,
+                 of, seq, started_at, money)
+             SELECT trials.benchmark_run, repetition, task_seq, configuration_seq, 'scorer', 1,
+                     benchmark_runs.launched_at, scorer_money
+                 FROM trials JOIN benchmark_runs ON benchmark_runs.id = trials.benchmark_run
+                 WHERE trials.benchmark_run = ?1 AND repetition = ?2 AND task_seq = ?3
+                     AND configuration_seq = ?4
+                     AND (trials.state = 'scored'
+                         OR (unscored = 'scorer' AND scorer_money IS NOT NULL))",
+    )
+    .bind(id)
+    .bind(repetition)
+    .bind(task)
+    .bind(configuration)
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|e| panic!("keeping the trial's scorer's session: {e}"));
     pool.close().await;
 }
 
