@@ -324,7 +324,7 @@ fn an_answer_naming_what_is_missing_is_missing_a_conflict_is_a_refusal_and_any_o
     let not_json = api::check(StatusCode::BAD_GATEWAY, &Bytes::from("Bad Gateway"));
     let refused = api::check(
         StatusCode::CONFLICT,
-        &Bytes::from(r#"{"error":"a benchmark is already named board"}"#),
+        &Bytes::from(r#"{"error":"A benchmark named board already exists."}"#),
     );
 
     assert!(
@@ -342,7 +342,7 @@ fn an_answer_naming_what_is_missing_is_missing_a_conflict_is_a_refusal_and_any_o
         "{not_json:?}"
     );
     assert!(
-        matches!(&refused, Err(RequestError::Refused(error)) if error == "a benchmark is already named board"),
+        matches!(&refused, Err(RequestError::Refused(error)) if error == "A benchmark named board already exists."),
         "{refused:?}"
     );
     assert!(api::check(StatusCode::OK, &Bytes::from("{}")).is_ok());
@@ -362,7 +362,7 @@ fn each_refusal_exits_with_its_own_status() {
         ),
         (RequestError::NotFound("there is no run 7".into()), 4),
         (
-            RequestError::Refused("a benchmark is already named board".into()),
+            RequestError::Refused("A benchmark named board already exists.".into()),
             1,
         ),
         (RequestError::HungUp(anyhow::anyhow!("hung up")), 1),

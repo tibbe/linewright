@@ -14,9 +14,7 @@ use tracing::warn;
 
 use linewright_core::access::{Permit, Read};
 use linewright_core::actions::CreateError;
-use linewright_core::actions::{
-    self, Action, BenchmarkRow, BenchmarksFilters, BenchmarksScreen, benchmark_taken,
-};
+use linewright_core::actions::{self, Action, BenchmarkRow, BenchmarksFilters, BenchmarksScreen};
 use linewright_core::api::Sources;
 use linewright_core::benchmarks::MakeError;
 use linewright_core::name::Name;
@@ -482,12 +480,12 @@ pub(super) async fn make_benchmark(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Refusal::Fields(FieldRefusals::of(
                         NewBenchmarkField::Name,
-                        benchmark_taken(taken),
+                        taken.to_string(),
                     )),
                 ),
                 CreateError::NotPolled | CreateError::NoSuchStage(_) => (
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Refusal::Fields(FieldRefusals::of(NewBenchmarkField::Target, e.said())),
+                    Refusal::Fields(FieldRefusals::of(NewBenchmarkField::Target, e.to_string())),
                 ),
                 CreateError::Make(MakeError::Failed(e)) => (
                     StatusCode::INTERNAL_SERVER_ERROR,

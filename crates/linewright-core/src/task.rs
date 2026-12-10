@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::benchmarks::{BenchmarkId, Benchmarks, ChosenBenchmark, KeptTask};
+use crate::benchmarks::{BenchmarkId, BenchmarkTaken, Benchmarks, ChosenBenchmark, KeptTask};
 use crate::domain::{Number, Timestamp};
 use crate::git::{self, CommitId};
 use crate::input::Input;
@@ -193,8 +193,8 @@ pub enum CaptureError {
     Taken { task: Name, benchmark: Name },
     #[error("there is no benchmark {0}")]
     NoSuchBenchmark(BenchmarkId),
-    #[error("a benchmark is already named {0}")]
-    BenchmarkTaken(Name),
+    #[error(transparent)]
+    BenchmarkTaken(BenchmarkTaken),
     #[error("the run {run} did not go through {stage}, and {benchmark} holds tasks of {stage}")]
     OtherStage {
         run: RunId,
@@ -468,7 +468,7 @@ pub async fn capturable(
         }
         BenchmarkChoice::New { name: new, target } => {
             if benchmarks.named(new).await?.is_some() {
-                return Err(CaptureError::BenchmarkTaken(new.clone()));
+                return Err(CaptureError::BenchmarkTaken(BenchmarkTaken(new.clone())));
             }
             ChosenBenchmark::New {
                 name: new.clone(),

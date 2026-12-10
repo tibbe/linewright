@@ -207,11 +207,17 @@ pub struct KeptTask {
     pub dir: PathBuf,
 }
 
+/// The refusal of a benchmark named as one that exists. Its `Display` is the
+/// whole message, for every surface to show as it is.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("A benchmark named {0} already exists.")]
+pub struct BenchmarkTaken(pub Name);
+
 /// Why a benchmark was not made.
 #[derive(Debug, thiserror::Error)]
 pub enum MakeError {
-    #[error("a benchmark is already named {0}")]
-    Taken(Name),
+    #[error(transparent)]
+    Taken(BenchmarkTaken),
     #[error(transparent)]
     Failed(#[from] anyhow::Error),
 }
@@ -235,8 +241,8 @@ pub enum RemoveError {
 pub enum RenameError {
     #[error("there is no benchmark {0}")]
     NoSuchBenchmark(BenchmarkId),
-    #[error("a benchmark is already named {0}")]
-    Taken(Name),
+    #[error(transparent)]
+    Taken(BenchmarkTaken),
     #[error(transparent)]
     Failed(#[from] anyhow::Error),
 }
@@ -546,7 +552,7 @@ impl Benchmarks {
         match updated {
             Ok(done) if done.rows_affected() == 0 => Err(RenameError::NoSuchBenchmark(id)),
             Ok(_) => Ok(()),
-            Err(e) if unique_violation(&e) => Err(RenameError::Taken(name.clone())),
+            Err(e) if unique_violation(&e) => Err(RenameError::Taken(BenchmarkTaken(name.clone()))),
             Err(e) => Err(anyhow::Error::from(e).context(renaming()).into()),
         }
     }
@@ -752,7 +758,7 @@ async fn insert_benchmark(
             name: name.clone(),
             target: target.clone(),
         }),
-        Err(e) if unique_violation(&e) => Err(MakeError::Taken(name.clone())),
+        Err(e) if unique_violation(&e) => Err(MakeError::Taken(BenchmarkTaken(name.clone()))),
         Err(e) => Err(anyhow::Error::from(e).context(making()).into()),
     }
 }

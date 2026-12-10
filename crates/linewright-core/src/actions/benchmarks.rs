@@ -10,20 +10,15 @@ use crate::access::{Act, Holder, Permit, Read};
 use crate::api::Sources;
 use crate::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, BenchmarkRuns, BenchmarkShown,
-    Benchmarks, CancelRefusal, ConfigurationId, EditTaskError, LaunchRefusal, Launched, MakeError,
-    RemoveError, RemovedTask, RenameConfigurationError, RenameError, Repetitions, TaskChange,
-    TaskId, TaskShown,
+    BenchmarkTaken, Benchmarks, CancelRefusal, ConfigurationId, EditTaskError, LaunchRefusal,
+    Launched, MakeError, RemoveError, RemovedTask, RenameConfigurationError, RenameError,
+    Repetitions, TaskChange, TaskId, TaskShown,
 };
 use crate::name::Name;
 use crate::pipeline::{FilesRead, StageName};
 use crate::repo_files::RepoLayer;
 use crate::task::Target;
 use crate::trial::{Configuration, ConfigurationRefusal};
-
-/// The refusal of a benchmark named as one that exists.
-pub fn benchmark_taken(name: &Name) -> String {
-    format!("A benchmark named {name} already exists.")
-}
 
 /// The refusal of a task named as another task of its benchmark.
 pub fn task_taken(task: &Name, benchmark: &Name) -> String {
@@ -108,19 +103,6 @@ pub enum CreateError {
     NoSuchStage(StageName),
     #[error(transparent)]
     Make(#[from] MakeError),
-}
-
-impl CreateError {
-    /// Its message: the refusal of a name that another benchmark has is
-    /// [`benchmark_taken`].
-    pub fn said(&self) -> String {
-        match self {
-            CreateError::Make(MakeError::Taken(name)) => benchmark_taken(name),
-            CreateError::NotPolled | CreateError::NoSuchStage(_) | CreateError::Make(_) => {
-                self.to_string()
-            }
-        }
-    }
 }
 
 /// Benchmark `id`, with its tasks and its benchmark runs, `None` where
@@ -217,7 +199,7 @@ async fn make_benchmark(
         .map_err(MakeError::from)?
         .is_some()
     {
-        return Err(MakeError::Taken(name.clone()).into());
+        return Err(MakeError::Taken(BenchmarkTaken(name.clone())).into());
     }
     if let Target::Stage(stage) = target {
         if sources.served.borrow().is_none() {
