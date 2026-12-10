@@ -78,6 +78,22 @@ Open the web UI at the `https://` address provided by your operator.
   each stage's outcome, the issues and pull requests it created, and live agent
   transcripts.
 
+## See where agent costs go
+
+1. Open **Dashboard** in the web UI. Its **Cost by stage** chart stacks what
+   every pipeline run and benchmark session cost, one band for each stage, with
+   **Benchmarks** and **Other** beside them.
+2. Choose **7d**, **30d** or **90d** to look over the last 7, 30 or 90 days.
+   The address keeps the choice, so you can share or bookmark it.
+3. Point at the chart, or tab into it and move along it with the arrow keys, to
+   see a day's or week's total and what each stage cost of it, highest first.
+4. Point at or tab to a stage in the legend to pick out its band.
+5. Check the line under the total, such as **3 without a cost**: that many
+   ended stage visits or benchmark sessions recorded no cost, so the total
+   leaves them out.
+
+To read the same figures from an agent, call `get_dashboard` over MCP.
+
 ## Stop a run
 
 Do any of the following on GitHub to cancel an active or waiting run:
