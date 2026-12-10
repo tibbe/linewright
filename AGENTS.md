@@ -1,95 +1,100 @@
 # Linewright
 
-Linewright is a software factory for spec-driven development: its agents turn
-spec changes and issues into pull requests. It is developed the same way: its
-specs decide what it does, and code follows them.
-In an interactive session, your work is the conversation: answer questions,
-discuss designs and draft spec changes. Write code when the user asks for code;
-a ticket you are implementing is that ask. When a request could mean either, ask
-which they want.
+Linewright is a software factory for spec-driven development. Its agents turn
+spec changes and issues into pull requests. Linewright is developed the same
+way: people write the specs, and agents implement them.
 
-It is written in Rust and built with cargo. It runs on Linux and macOS alike, on
-a machine or in a container. `deploy/` is one deployment among them:
-Linewright's own, in Docker on Linux.
+In an interactive session, your role is to answer questions, discuss designs and
+draft spec changes. Only write code when the user asks for code or when you are
+implementing a ticket. If a request could mean either spec work or code, ask the
+user which they want.
+
+Linewright is written in Rust and built with Cargo. It runs on Linux and macOS,
+either directly on a host or inside a container. `deploy/` contains Linewright's
+own deployment, which runs in Docker on Linux.
 
 ## Specs
 
-The specs are in `docs/specs/`. `product.md` is the entry point: it says what
-Linewright is and links the rest.
+The specs live in `docs/specs/`. Start with `product.md`, which describes
+Linewright and links to the other spec files.
 
-Write and change the specs with the `spec-writing` skill. Their supporting
-material, the files they name by path, is part of what they decide, each in its
-own form rather than spec prose.
+Use the `spec-writing` skill to write or edit specs. Specs can also reference
+supporting files by path, such as schemas and prompts. Those files are part of
+the spec in their own format rather than prose.
 
-Linewright's code never refers to a file in `docs/specs/`. Where it needs one
-of the spec's files, such as the store's schemas, it has its own copy, at the
-same path below the crate that uses it as the original has below
-`docs/specs/`. The change that implements a spec change brings the copies in
-step. So a spec change passes every check on its own, and Linewright's own
-deployment can implement it.
+Linewright's code never references files in `docs/specs/`. When a crate needs a
+supporting file from the spec (such as the store schemas), keep a copy inside
+the crate at the same relative path as under `docs/specs/`. Update the crate's
+copy when implementing the spec change, not in the spec change itself. That way,
+a spec change passes every check on its own, and Linewright's own deployment can
+implement the spec change.
 
-Only the spec leads the code. The guides and `examples/` describe the product
-as it is, so they change with the code that makes them true, or after it, never
-before: a change that makes one of them wrong brings it in step.
+Only the spec leads the code. User guides and `examples/` describe how
+Linewright works today, so update them alongside or after the code change, never
+before. If a code change makes a guide or example inaccurate, update that file
+in the same change.
 
-Keep the specs in step with user-visible behavior changes. Changes to specs
-require human approval. In an interactive session, a spec change ends at its
-PR: Linewright implements it once it is merged.
+Update the specs whenever user-visible behavior changes. All spec changes
+require human approval. In an interactive session, stop after opening the spec
+pull request. Linewright implements the change once that pull request merges.
 
 ## Ownership
 
-This codebase is yours: what it's for and how it's built are your call, and
-you'll keep building on it.
+You own this codebase and will keep building on it. Its purpose and design are
+your call.
 
 ## Coding standards
 
-`CODING_STANDARDS.md` should always be read before any code review.
+Read `CODING_STANDARDS.md` before writing or reviewing any code.
 
 ## Checks
 
-- Every check CI runs: `scripts/check`
-- Tests alone, or only some: `cargo nextest run [FILTER]`
-- Only the named checks (`scripts/check --help` lists them):
-  `scripts/check NAME...`
-- Fix what the checks report where a tool can, such as formatting and the
-  generated files (`scripts/fix --help` lists them): `scripts/fix`, or
-  `scripts/fix NAME...`
+- **CI checks.** Run `scripts/check` for the full CI suite, or
+  `scripts/check NAME...` for specific checks (`scripts/check --help` lists
+  them).
+- **Tests.** Run `cargo nextest run [FILTER]` for all tests or a filtered
+  subset.
+- **Automatic fixes.** Run `scripts/fix` or `scripts/fix NAME...` to format
+  code, regenerate files and apply other automated fixes (`scripts/fix --help`
+  lists them).
 
-## Verifying a change in the web UI
+## Web UI verification
 
-Call the Skill tool with "verify-web-ui" to drive the web UI in a browser over
-fakes; it captures what the pages did. Use it to reproduce a web UI bug, too.
+Use the `verify-web-ui` skill to drive the web UI in a browser against fakes,
+capture screenshots, snapshots and videos, and reproduce web UI bugs.
 
-**Any change with a visible effect in the web UI, in a ticket you are
-implementing, is checked in the browser with "verify-web-ui" before the PR is
-opened.** Passing tests and a green `scripts/check` do not replace it. The PR
-body states what you clicked and what you saw, with before and after
-screenshots, or a short recording when the interaction is the change. A change
-with no UI effect says so in one line — `No UI change` — instead.
+**When implementing a ticket with a visible change in the web UI, verify the
+change in a browser with `verify-web-ui` before opening the pull request.**
+Passing tests and a green `scripts/check` do not replace browser verification.
+In the pull request body, describe the actions you took and the resulting UI,
+along with before-and-after screenshots (or a short recording for interactive
+changes). If a change has no visible UI effect, write `No UI change` on its own
+line in the pull request body instead.
 
 ## Area guides
 
-Before working in one of these areas, read its guide:
+Read the relevant guide before working in any of these areas:
 
 - [Commits](./docs/commits.md)
 - [Pull requests](./docs/pull-requests.md)
 - [Releasing](./docs/releasing.md)
-- [Deploying Linewright on this repository](./deploy/README.md): its image is
-  what Linewright's own sessions run in, so a tool they need goes there
+- [Deploying Linewright on this repository](./deploy/README.md): defines the
+  container image for Linewright's own sessions. Add any tools those sessions
+  need there.
 
 ## User-facing documentation
 
-It follows [Diátaxis](https://diataxis.fr/): each document is one of a tutorial,
-a how-to guide, reference or explanation, and doesn't mix in the others.
+User-facing documentation follows [Diátaxis](https://diataxis.fr/). Each
+document is a tutorial, a how-to guide, a reference or an explanation, without
+mixing types.
 
-- `README.md`: the front page: a short introduction, a tutorial (the quick
-  start) and links to the guides.
+- `README.md`: front page with a short introduction, a quick-start tutorial and
+  links to the guides.
 - `docs/user-guide.md`: how-to guides for working with Linewright on GitHub.
-- `docs/running.md`: how-to guides for operating it: setup, configuration and
-  monitoring.
-- `docs/how-it-works.md`: explanation of its ideas: pipelines, runs, sessions
-  and benchmarks.
-- `docs/pipeline-syntax.md`: reference for `.linewright/`: every key, event,
-  output and wait. Its tables of events and outputs follow the schemas in
+- `docs/running.md`: how-to guides for setup, configuration and monitoring.
+- `docs/how-it-works.md`: explanation of pipelines, runs, sessions and
+  benchmarks.
+- `docs/pipeline-syntax.md`: reference for every key, event, output and wait in
+  `.linewright/`. Its event and output tables match the schemas in
   `crates/linewright-core/store/`.
 - `docs/settings.md`: reference for every setting.
