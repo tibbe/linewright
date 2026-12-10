@@ -1,6 +1,5 @@
 //! Copying and removing a directory tree, each within the margin of the
-//! fastest known way, which `scripts/check bench` checks on the host it runs
-//! on.
+//! fastest known way.
 
 use std::collections::HashMap;
 use std::fs::{self, Metadata, Permissions};

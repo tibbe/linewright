@@ -24,7 +24,7 @@ RUN --mount=type=bind,source=scripts/install,target=/src/scripts/install \
 FROM runtime
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev curl procps nodejs hyperfine \
+    && apt-get install -y --no-install-recommends gcc libc6-dev curl procps nodejs \
     && rm -rf /var/lib/apt/lists/*
 COPY --link --from=playwright /opt/playwright /opt/playwright
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \

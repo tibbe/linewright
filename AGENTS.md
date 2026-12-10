@@ -54,11 +54,6 @@ you'll keep building on it.
 - Fix what the checks report where a tool can, such as formatting and the
   generated files (`scripts/fix --help` lists them): `scripts/fix`, or
   `scripts/fix NAME...`
-- The benchmark of copying the environment and removing a clone against the
-  known ways (`docs/specs/runs.md`, Performance) runs only when named, on the
-  host's filesystem, and takes minutes: `scripts/check bench`. It times them on
-  the filesystem of `BENCH_DIR` (default `TMPDIR`), on the tree `BENCH_TREE` or
-  a generated one.
 
 ## Verifying a change in the web UI
 
