@@ -61,12 +61,12 @@ UI.
 | see a benchmark                     | read         | [Benchmark](benchmarks.md#benchmark)                                     | `get_benchmark`        |
 | see a task                          | read         | [Task](benchmarks.md#task)                                               | `get_task`             |
 | see a benchmark run                 | read         | [Benchmark run](benchmarks.md#benchmark-run)                             | `get_benchmark_run`    |
-| see a trial's transcripts           | read         | a trial's transcripts on [Benchmark run](benchmarks.md#benchmark-run)    | `get_trial`            |
+| see a trial's transcripts           | read         | [Trial](benchmarks.md#trial)                                             | `get_trial`            |
 | see Linewright itself               | read         | [Server](operation.md#server)                                            | `get_server`           |
 | see the people                      | read         | [People](#people-1)                                                      | `list_people`          |
 | see one's own authorizations        | read         | [Authorizations](#authorizations)                                        | `list_authorizations`  |
 | end one of one's own authorizations | read         | [End authorization](#end-authorization)                                  | `end_authorization`    |
-| capture a run as a task             | act          | "Add task" on [Run](runs.md#run), and [New task](benchmarks.md#new-task) | `add_task`             |
+| capture a run as a task             | act          | [Add task](runs.md#add-task) on [Run](runs.md#run), and [New task](benchmarks.md#new-task) | `add_task`             |
 | resume a failed run                 | act          | "Resume" on [Run](runs.md#run)                                           | `resume_run`           |
 | discard a failed run                | act          | [Discard run](runs.md#discard-run)                                       | `discard_run`          |
 | make a benchmark                    | act          | [New benchmark](benchmarks.md#new-benchmark)                             | `create_benchmark`     |
@@ -412,8 +412,8 @@ Each authorization request follows two steps:
   ([`google-g.svg`](assets/google-g.svg)) for Google, and Octicons'
   [`mark-github`](https://primer.style/octicons/icon/mark-github-16) for GitHub.
 - **Protected managers.** On rows for the designated `manager` or the last
-  enabled manager, "Edit" and "Disable" are disabled and show the corresponding
-  refusal message from [Edit person](#edit-person) on hover.
+  enabled manager, "Edit" and "Disable" are disabled and display the
+  corresponding refusal message from [Edit person](#edit-person) on hover.
 - **State badge.** A [status badge](components.md#status-badge) where "enabled"
   uses done and "disabled" uses cancelled ([Status](design_system.md#status)).
 

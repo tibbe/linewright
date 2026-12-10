@@ -9,18 +9,20 @@
     on the left (`lg:drawer-open`) as either the sidebar or the rail.
   - **Compact.** In the compact window size class, the navigation is hidden
     until the reader opens it, when it overlays the content as the sidebar.
-- **Navigation.** A `bg-base-200` column containing, from top to bottom:
-  - Repository: the avatar of the GitHub account that owns the repository,
-    followed by the repository's name. The avatar matches the size of the
-    navigation link icons, and both the avatar and the name link to the
-    repository on GitHub.
-  - Links: a daisyUI `menu`, using daisyUI's default padding, with links to
-    [Board](board.md#board-1), [Runs](runs.md#runs-1),
+- **Navigation.** A `bg-base-200` flex column (`flex-col gap-2`) containing,
+  from top to bottom:
+  - Repository: a daisyUI `link` (`link-hover`) to the repository on GitHub in
+    `font-semibold` (`flex items-center gap-2`), showing a daisyUI `avatar`
+    (`size-5`, `rounded-full`) of the GitHub account that owns the repository
+    followed by the repository's name (truncated to fit).
+  - Links: a full-width daisyUI `menu` (`w-full`), using daisyUI's default
+    padding, with links to [Board](board.md#board-1), [Runs](runs.md#runs-1),
     [Benchmarks](benchmarks.md#benchmarks-2), [Server](operation.md#server) and
     [People](access.md#people-1). Each link shows its icon from the table below
     followed by its label.
-  - Footer: at the bottom of the column, the account menu followed by the
-    button that expands and collapses the navigation.
+  - Footer: pinned to the bottom of the column (`mt-auto`), the account menu
+    followed (`mt-2 mb-4 ms-3`) by the button that expands and collapses the
+    navigation.
 
   | Link       | Icon           |
   | ---------- | -------------- |
@@ -62,15 +64,21 @@
   expanded window size class. In the expanded window size class, it also has
   `mt-2` above it, a `border-base-300` border along its top and start edges, and
   `rounded-ss-4xl` with CSS `corner-start-start-shape: squircle` on its
-  top-start corner. The panel contains, from top to bottom:
-  1. Top row: the navigation button (in the compact window size class only),
-     followed by the repository's name.
-  2. Notices, while any are active.
-  3. Breadcrumbs, when the screen has them, with the screen's buttons aligned to
-     the right.
-  4. Screen content, filling the rest of the panel. On a screen without
-     breadcrumbs, the screen's buttons appear on the right side of its
+  top-start corner. The panel stacks these regions `gap-6` apart, from top to
+  bottom:
+  1. Top row (`flex items-center gap-2`): the navigation button (in the compact
+     window size class only), followed by the repository's name.
+  2. Notices (`flex flex-col gap-2`), while any are active.
+  3. Lost `serve`, while disconnected.
+  4. Breadcrumbs, when the screen has them, with the screen's buttons aligned to
+     the right (`ml-auto`, `gap-2` apart and wrapping on overflow).
+  5. Heading card, when the screen has one. On a screen without breadcrumbs, the
+     screen's buttons appear on the right side of its
      [heading](components.md#heading).
+  6. Feedback slot, for a screen's
+     [success message](components.md#success-message) or action refusal alert
+     when present.
+  7. Screen content (`flex flex-col gap-6`), filling the rest of the panel.
 - **Navigation button.** The button that opens the navigation is a daisyUI `btn`
   (`btn-ghost` `btn-square` `drawer-button`) with the `bars-3` icon, shown only
   in the compact window size class.
@@ -104,20 +112,21 @@
 - **Notices.** Every screen shows an active [notice](components.md#notice)
   across the top of the page for each hold on Linewright's work (such as a usage
   limit) and each server-level error not shown on an item, for as long as it
-  lasts. Each notice uses the status listed below and links to the screen with
-  more detail. Notices appear in table order: holds first, ranked by hold
-  precedence ([Holds](runs.md#holds)), followed by errors.
+  lasts. Each notice uses the status and text listed below and ends with a link
+  labeled "details" pointing to [Server](operation.md#server). Notices appear in
+  table order: holds first, ranked by hold precedence ([Holds](runs.md#holds)),
+  followed by errors.
 
-| Hold or problem                                          | Links to                      | Shows as ([Status](design_system.md#status)) |
-| -------------------------------------------------------- | ----------------------------- | -------------------------------------------- |
-| a drain under way                                        | [Server](operation.md#server) | paused                                       |
-| a usage limit in force                                   | [Server](operation.md#server) | paused                                       |
-| a setup command with no environment yet, while it builds | [Server](operation.md#server) | in flight                                    |
-| a setup command with no environment yet, otherwise       | [Server](operation.md#server) | paused                                       |
-| a repository file that Linewright cannot use             | [Server](operation.md#server) | failed                                       |
-| a webhook delivery refused since the last one accepted   | [Server](operation.md#server) | failed                                       |
-| a poll that failed since the last one that succeeded     | [Server](operation.md#server) | failed                                       |
-| a setup command with a failed latest build               | [Server](operation.md#server) | failed                                       |
+| Hold or problem | Text | Shows as ([Status](design_system.md#status)) |
+| --- | --- | --- |
+| a drain under way | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set | paused |
+| a usage limit in force | "usage limit: in force until TIME", or "usage limit: in force" when no reset time is known | paused |
+| a setup command with no environment yet, while it builds | "environment: none yet, building since TIME" | in flight |
+| a setup command with no environment yet, otherwise | "environment: none yet" | paused |
+| a repository file that Linewright cannot use | "repository file Linewright cannot use: FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) | failed |
+| a webhook delivery refused since the last one accepted | "webhook delivery refused: TIME, none accepted since" | failed |
+| a poll that failed since the last one that succeeded | "polls failed: 1 at TIME" for one, or "polls failed: N since TIME" for more | failed |
+| a setup command with a failed latest build | "environment: the latest build failed TIME" | failed |
 
 ## Not found
 

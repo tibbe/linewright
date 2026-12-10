@@ -153,7 +153,7 @@ single stage.
   through that stage. If a run went through the stage more than once (such as in
   a loop), Linewright captures the first visit. A run counts as having gone
   through a group if it entered the group at any stage inside it.
-- **Web UI.** Maintainers capture tasks from [Run](runs.md#run) and
+- **Web UI.** Maintainers capture tasks from [Add task](runs.md#add-task) and
   [New task](#new-task).
 - **Command line.**
   `lw capture ID --benchmark BENCHMARK --name NAME --criteria FILE`, where
@@ -168,8 +168,8 @@ single stage.
   required commit) writes nothing and reports why it failed.
 - **Before the first poll.** Linewright rejects captures until its first poll
   after `serve` starts.
-- **Screen refusals.** [New task](#new-task) and [Run](runs.md#run) display the
-  refusal messages below, aside from empty required fields
+- **Screen refusals.** [New task](#new-task) and [Add task](runs.md#add-task)
+  display the refusal messages below, aside from empty required fields
   ([Form dialog](components.md#form-dialog)). Refusals concerning the run itself
   and refusals before Linewright's first poll appear above the dialog buttons.
 
@@ -201,6 +201,14 @@ benchmarks, capture runs into them and launch benchmark runs on them.
   ([Tasks](#tasks)).
 - **Task removal.** Removing a task from its benchmark permanently deletes the
   task.
+- **Refusals.** Linewright rejects creating or renaming a benchmark using the
+  first matching message below:
+
+  | Condition | Message |
+  | --- | --- |
+  | Another benchmark already has the name | "A benchmark named NAME already exists." |
+  | The target is a stage and Linewright has not completed its first poll | "Linewright can't make a benchmark of a stage before its first poll." |
+  | The target is neither an agent stage nor a group in the last valid pipeline `serve` loaded ([Linewright's files](repository.md#linewrights-files)) | "The pipeline has no agent stage or group named NAME." |
 
 ## Trials
 
@@ -472,6 +480,37 @@ for each task under each configuration.
 | running | A maintainer cancels the benchmark run | cancelled | In-flight trials and scorers stop |
 | waiting | A maintainer cancels the benchmark run | cancelled | In-flight trials and scorers stop |
 
+### Trial states
+
+Each trial has a state name determined by the first matching row below:
+
+| Trial condition | State |
+| --- | --- |
+| Canceled ([Canceled trials](#benchmark-runs)) | "cancelled" |
+| Run or scorer was interrupted by a restart and has not restarted yet | "waiting" |
+| Linewright refused the trial's task | "no score" |
+| Environment build failed | "no score" |
+| Run ended `failed` or `cancelled` | "no score" |
+| Scorer produced no score | "no score" |
+| Scored `pass` with no leak | "pass" |
+| Scored `fail` with no leak | "fail" |
+| Scored with a leak | "leak" |
+| Scorer is running | "scoring" |
+| Run ended `done` or reached a wait | "waiting" |
+| Environment build or run is running | "running" |
+| Not yet started | "waiting" |
+
+When a trial has a reason for lacking a score
+([Unscored trials](#benchmark-runs)), its unscored reason comes from the
+matching row below:
+
+| Cause | Reason |
+| --- | --- |
+| Linewright refused the trial's task | "Linewright cannot run the task: WHY", where `WHY` is the refusal reason from [Trials](#trials) |
+| The trial's environment build failed | "The build of its environment failed." |
+| The trial's run ended `failed` or `cancelled` | "The run's outcome: OUTCOME", where `OUTCOME` is the run's outcome ([Ending](runs.md#ending)) |
+| The trial's scorer produced no score | the scorer failure reason from [Scoring](#scoring) |
+
 ### Results
 
 Benchmark run results report the following figures for each configuration.
@@ -584,12 +623,12 @@ treated as nonexistent.
   `serve` restarts". When multiple holds are active, `HOLD` reports the
   highest-ranked hold ([Holds](runs.md#holds)).
 
-  A trial's `STATE` starts with its state name ([Trial status](#benchmark-run)).
+  A trial's `STATE` starts with its state name ([Trial states](#trial-states)).
   When the state name is "no score", `STATE` is "no score. " followed by the
-  reason from [Unscored trial reason](#benchmark-run) without its leading "No
-  score.". If the trial has a run, `STATE` appends ", run OUTCOME, cost COST,
-  took DURATION", using "none" for `COST` when the run lacks a cost. If the
-  trial has a score, `STATE` then appends ", scorer's cost COST".
+  trial's unscored reason ([Trial states](#trial-states)). If the trial has a
+  run, `STATE` appends ", run OUTCOME, cost COST, took DURATION", using "none"
+  for `COST` when the run lacks a cost. If the trial has a score, `STATE` then
+  appends ", scorer's cost COST".
 
 ## Screens
 
@@ -604,6 +643,7 @@ treated as nonexistent.
 | Edit task | "Edit" on Task | edit the task's name and criteria |
 | New benchmark run | "New" on Benchmark's Runs tab | launch a benchmark run on the benchmark |
 | Benchmark run | selecting a benchmark run on Benchmark, or the last benchmark run link on Benchmarks | follow a benchmark run, inspect its results or cancel it |
+| Trial | "Run's transcript" or "Scorer's transcript" in an expanded trial row on Benchmark run | inspect a trial's run or scorer transcript |
 | Remove task | "Remove" on Task | confirm removing the task |
 | Edit configuration | "Edit" on a configuration row in Benchmark run | rename the configuration |
 | Cancel benchmark run | "Cancel" on Benchmark run | confirm canceling the benchmark run |
@@ -642,20 +682,12 @@ treated as nonexistent.
 
 - **Layout.** A [form dialog](components.md#form-dialog):
   - Title: "New benchmark".
-  - Fields: "Name" and "Target" ([Benchmarks](#benchmarks-1)). "Target" chooses
-    from "Whole pipeline" followed by the agent stages and groups of the last
-    valid pipeline `serve` loaded, in pipeline-file order, defaulting to "Whole
-    pipeline".
+  - Fields: "Name" (`input`) and "Target" (`select`, choosing from "Whole
+    pipeline" followed by the agent stages and groups of the last valid pipeline
+    `serve` loaded, in pipeline-file order, defaulting to "Whole pipeline").
   - Submit button: "Create", with icon `plus`.
-- **Refusals.** Linewright displays the message from the first matching row
-  below. The command line and tools reject the same conditions with the same
-  messages:
-
-  | Condition | Message |
-  | --- | --- |
-  | Another benchmark already has the name | "A benchmark named NAME already exists." |
-  | The target is a stage and Linewright has not completed its first poll | "Linewright can't make a benchmark of a stage before its first poll." |
-  | The target is neither an agent stage nor a group in the last valid pipeline `serve` loaded ([Linewright's files](repository.md#linewrights-files)) | "The pipeline has no agent stage or group named NAME." |
+- **Refusals.** Displays the matching refusal message from
+  [Benchmarks](#benchmarks-1).
 
 ### Benchmark
 
@@ -705,16 +737,16 @@ treated as nonexistent.
 
   | Column | Contents |
   | --- | --- |
-  | Task | The task's name, with the first line of its criteria underneath in `secondary-text` |
-  | Captured from | The captured run, linked to its [Run](runs.md#run) screen |
+  | Task | The task's name, with the first line of its criteria underneath in `text-sm`, `font-normal` and `secondary-text` |
+  | Captured from | The captured run's ID as a daisyUI `link` (`link-hover`) to its [Run](runs.md#run) screen |
 
 ### Edit benchmark
 
 - **Layout.** An [edit dialog](components.md#edit-dialog):
   - Title: "Edit benchmark".
-  - Fields: "Name".
-- **Refusals.** Uses the same refusal messages as
-  [New benchmark](#new-benchmark).
+  - Fields: "Name" (`input`).
+- **Refusals.** Displays the matching refusal message from
+  [Benchmarks](#benchmarks-1).
 
 ### Task
 
@@ -732,14 +764,15 @@ treated as nonexistent.
 
   | Fact | Contents |
   | --- | --- |
-  | Captured from | The captured run, linked to its [Run](runs.md#run) screen |
+  | Captured from | The captured run's ID as a daisyUI `link` (`link-hover`) to its [Run](runs.md#run) screen |
   | Item | The task's item as an [item name](components.md#item-name), using the title it had at `start` |
   | Started | When the run or task stage started ([Tasks](#tasks)) |
 
-- **Criteria.** A [card with icon](components.md#card-with-icon):
+- **Criteria.** A [card with icon](components.md#card-with-icon) (`max-w-3xl`):
   - Icon: `clipboard-document-check`.
   - Title: "Criteria".
-  - Body: the full text of the task's criteria.
+  - Body: the full text of the task's criteria in `font-sans`, preserving line
+    breaks and wrapping long lines (`whitespace-pre-wrap`).
 - **After removal.** Confirming "Remove" opens the parent benchmark's Tasks tab
   with the [success message](components.md#success-message)
   "Removed the task NAME.".
@@ -748,7 +781,7 @@ treated as nonexistent.
 
 - **Layout.** An [edit dialog](components.md#edit-dialog):
   - Title: "Edit task".
-  - Fields: "Name", followed by "Criteria".
+  - Fields: "Name" (`input`), followed by "Criteria" (`textarea`, 6 rows).
 - **Refusals.** Duplicate task names in the benchmark display the same refusal
   message as during capture ([Capturing](#capturing)).
 
@@ -759,37 +792,49 @@ treated as nonexistent.
   - Fields: the fields below.
   - Submit button: "Add task".
 
-  | Field | Contents |
-  | --- | --- |
-  | Run | A picker listing runs eligible for capture under the benchmark's target ([Capturing](#capturing)), latest first. When no eligible run exists, it shows "No runs" and disables "Add task". |
-  | Name | The task's name ([Names and IDs](#names-and-ids)) |
-  | Criteria | The task's criteria |
+  | Field | Control | Contents |
+  | --- | --- | --- |
+  | Run | `select` | Lists the ID of each run eligible for capture under the benchmark's target ([Capturing](#capturing)), latest first. When no eligible run exists, the `select` is disabled, shows a single "No runs" option, and disables "Add task". |
+  | Name | `input` | The task's name ([Names and IDs](#names-and-ids)) |
+  | Criteria | `textarea` (6 rows) | The task's criteria |
 
 ### New benchmark run
 
-- **Layout.** A [form dialog](components.md#form-dialog):
+- **Layout.** A wide [form dialog](components.md#form-dialog) (`max-w-3xl`):
   - Title: "New benchmark run on NAME".
-  - Fields: "Configurations", followed by "Repetitions"
-    ([Benchmark runs](#benchmark-runs)), followed by the total trial count
-    formatted like "2 configurations × 4 tasks × 3 repetitions: 24 trials".
+  - Fields: "Configurations" (a `label` above the configuration stack and "Add a
+    configuration" button), followed by "Repetitions" (a `w-24` numeric `input`
+    defaulting to `"1"`), followed by the trial-count summary paragraph (`mt-2`,
+    `aria-live="polite"`, formatted like "2 configurations × 4 tasks × 3
+    repetitions: 24 trials").
   - Submit button: "Run benchmark", with icon `play`.
-- **Configurations.** Each configuration other than `as-is` has a "Name" field,
-  can set "model", "effort" and "session-timeout", can edit the text of the
-  pipeline file and any prompt or result schema, and includes a "Remove"
-  [button](components.md#button). An "Add a configuration"
-  [button](components.md#button) with icon `plus` appends a configuration at the
-  end.
+- **Configurations.** A vertical stack (`flex flex-col gap-3`) of `fieldset`
+  boxes (`rounded-box border border-base-300 p-3`), starting with `as-is`. Each
+  editable configuration box contains, from top to bottom:
+  1. A responsive grid (`grid-cols-1 sm:grid-cols-4 gap-x-3`) of small fields:
+     "Name" (`input-sm`, required), "model" (`input-sm`), "effort" (`select-sm`)
+     and "session-timeout" (`input-sm`).
+  2. When the repository has usable pipeline files, "Files" (a `label` above a
+     full-width `select-sm` starting with "–" followed by each file path) above
+     a vertical stack (`flex flex-col gap-2`) of opened file boxes.
+  3. A "Remove" [button](components.md#button) (`btn-ghost`) that removes the
+     configuration box.
+
+  An "Add a configuration" [button](components.md#button) below the stack
+  appends an editable configuration box at the end.
 - **Settings.** "effort" chooses from the valid `effort` values
   ([Configuration](operation.md#configuration)). When the dialog opens, each
   setting starts at the pipeline-wide setting. Any setting left at its initial
   value or cleared is omitted from the configuration.
-- **`as-is`.** The `as-is` configuration shows no fields and instead displays
-  "It holds nothing: the pipeline as it is.".
-- **Files.** Each editable configuration has "Files", a picker listing the
-  pipeline file along with every prompt and result schema it references
-  ([Configurations](#configurations)). Choosing a file opens a text box
-  initialized with that file's repository contents when the dialog opened. Any
-  file whose text remains unchanged is omitted from the configuration.
+- **`as-is`.** The `as-is` configuration box uses `fieldset-legend` `"as-is"`
+  and contains `"It holds nothing: the pipeline as it is."` in `text-sm` and
+  `secondary-text`, with no fields or "Remove" button.
+- **Files.** Choosing a file path from "Files" appends a field labeled with the
+  file path above a 12-row monospace `textarea` (`textarea-sm font-mono`)
+  initialized with that file's repository contents when the dialog opened.
+  Choosing another file closes the previously opened box if its text is still
+  unchanged. Any file whose text remains unchanged is omitted from the
+  configuration.
 - **Refusals.** Aside from empty required fields
   ([Form dialog](components.md#form-dialog)), Linewright displays the messages
   below. Refusals for an empty benchmark or a launch before Linewright's first
@@ -884,9 +929,10 @@ treated as nonexistent.
   `chevron-down` while open. Screen readers announce what the button reveals,
   such as "Show the tasks of opus-high". Rows with nothing to expand omit the
   button while preserving an empty first cell. These toggle buttons occupy the
-  first column under an empty `th`, shifting the row-name column to the second
-  column. Table pagination counts only configuration rows, excluding expanded
-  child rows.
+  first column (`w-0 pr-0`) under an empty `th`, shifting the row-name column to
+  the second column. Inside the row-name column, task rows indent by `pl-8` and
+  trial rows indent by `pl-12`. Table pagination counts only configuration rows,
+  excluding expanded child rows.
 
   | Column | Configuration row | Task row | Trial row |
   | --- | --- | --- | --- |
@@ -912,58 +958,76 @@ treated as nonexistent.
   - Cells: mean cost of the row's stage under the column's configuration
     ([Results](#results)), formatted like Mean cost in the configurations table.
 - **Trial status.** A trial row's Pass rate cell is a
-  [status badge](components.md#status-badge). The first matching row below
-  determines the trial's state name and its design-system status
-  ([Status](design_system.md#status)):
+  [status badge](components.md#status-badge) showing the trial's state name
+  ([Trial states](#trial-states)) in the design-system status
+  ([Status](design_system.md#status)) below:
 
-  | Trial condition | Name | Shows as |
-  | --- | --- | --- |
-  | Canceled ([Canceled trials](#benchmark-runs)) | "cancelled" | cancelled |
-  | Run or scorer was interrupted by a restart and has not restarted yet | "waiting" | paused |
-  | Environment build failed | "no score" | failed |
-  | Run ended `failed` or `cancelled` | "no score" | the run outcome's status ([Ending](runs.md#ending)) |
-  | Scorer produced no score | "no score" | failed |
-  | Scored `pass` with no leak | "pass" | done |
-  | Scored `fail` with no leak | "fail" | failed |
-  | Scored with a leak | "leak" | failed |
-  | Scorer is running | "scoring" | in flight |
-  | Run ended `done` or reached a wait | "waiting" | paused |
-  | Environment build or run is running | "running" | in flight |
-  | Not yet started | "waiting" | paused |
-
-- **Trial details.** Expanding a trial row opens its details in place. Screen
-  readers announce the toggle button as "Show the details of" followed by the
-  trial's name ([Trial names](#benchmark-runs)).
-- **Trial score.** If the trial has a score ([Scoring](#scoring)), its expanded
-  row displays one line for each entry below, with the label in `secondary-text`
-  followed by the value:
-
-  | Label | Value |
+  | State | Shows as |
   | --- | --- |
-  | "Correctness" | "pass" or "fail", followed by the scorer's reasoning |
-  | "Leak" | "yes" or "no", followed by the scorer's reasoning and the tool calls showing the leak |
+  | "cancelled" | cancelled |
+  | "waiting" | paused |
+  | "no score" | the run outcome's status ([Ending](runs.md#ending)) when the run ended `failed` or `cancelled`, and failed otherwise |
+  | "pass" | done |
+  | "fail" | failed |
+  | "leak" | failed |
+  | "scoring" | in flight |
+  | "running" | in flight |
 
+- **Trial details.** Expanding a trial row opens a full-width detail row
+  spanning every column (`max-w-3xl space-y-3 text-sm`), stacking its score or
+  unscored reason above its transcript links. Screen readers announce the toggle
+  button as "Show the details of" followed by the trial's name
+  ([Trial names](#benchmark-runs)).
+- **Trial score.** If the trial has a score ([Scoring](#scoring)), the expanded
+  row displays a vertical `space-y-1` key-value list of two rows (`flex gap-3`),
+  each with a `w-24 shrink-0` label in `secondary-text` followed by its value:
+  - "Correctness": `"pass"` or `"fail"` in `font-semibold`, followed by `". "`
+    and the scorer's reasoning when present.
+  - "Leak": `"yes"` or `"no"` in `font-semibold`, followed by `". "` and the
+    scorer's reasoning when present, with any leaked tool calls listed below in
+    a `space-y-1` list of [inline code](components.md#inline-code) items.
 - **Unscored trial reason.** If the trial has a reason for lacking a score
-  ([Unscored trials](#benchmark-runs)), its expanded row displays that reason:
-
-  | Cause | Reason |
-  | --- | --- |
-  | Linewright refused the trial's task | "No score. Linewright cannot run the task: WHY", where `WHY` is the refusal reason from [Trials](#trials) |
-  | The trial's environment build failed | "No score. The build of its environment failed." |
-  | The trial's run ended `failed` or `cancelled` | "No score. The run's outcome: OUTCOME", where `OUTCOME` is the run's outcome ([Ending](runs.md#ending)) |
-  | The trial's scorer produced no score | "No score.", followed by the scorer failure reason from [Scoring](#scoring) |
-
-- **Trial transcripts.** Expanding a trial row also displays the
-  [transcript](components.md#transcript) of the trial's run under "Run" and of
-  its scorer under "Scorer", once each has started.
+  ([Trial states](#trial-states)), the expanded row displays `"No score. "`
+  followed by that reason as a `whitespace-pre-wrap` paragraph.
+- **Trial transcripts.** Once the trial's run has started, the expanded row
+  shows a section with heading "Run" in `font-semibold` and a daisyUI `link`
+  reading "Run's transcript" opening [Trial](#trial). Once the trial's scorer
+  has started, it shows a second section with heading "Scorer" in
+  `font-semibold` and a daisyUI `link` reading "Scorer's transcript" opening
+  [Trial](#trial).
 - **Passes-by-task grid.** A [table](components.md#table):
   - Icon: `table-cells`.
   - Name: "Passes by task".
   - Columns: "Task", followed by one column per configuration in the order of
     the configurations table, all left-aligned.
   - Rows: one row per task. Each cell displays the task's passes under that
-    configuration (such as "2 of 3"), along with any leak count and unscored
-    trial count for that task and configuration when non-zero.
+    configuration (such as "2 of 3", or "–" when absent), followed by `", 1
+    leak"` or `", N leaks"` when the leak count is non-zero and `", N unscored"`
+    when the unscored trial count is non-zero.
+
+### Trial
+
+- **Address.** `/benchmark-runs/ID/CONFIGURATION/TASK/REPETITION/run` for a
+  trial's run transcript, or `.../scorer` for its scorer transcript.
+- **Layout.** Stacked from top to bottom: the heading, the verbose switch, and
+  the transcript.
+- **Heading.** A [heading](components.md#heading) with no icon:
+  - Title: `"Trial N of TASK under CONFIGURATION's run"` (or `"...'s scorer"`).
+  - Line: `"Trial N of TASK under CONFIGURATION of benchmark run ID: its run's
+    transcript, or its scorer's"` (swapping `"run's"` and `"scorer's"` on the
+    scorer transcript), where `"benchmark run ID"` is a daisyUI `link` to
+    [Benchmark run](#benchmark-run) and the other transcript's name is a daisyUI
+    `link` to its Trial screen.
+- **Verbose switch.** A `role="switch"` link (`inline-flex items-center gap-2`)
+  containing a small daisyUI `toggle` (`toggle-sm`) followed by "verbose",
+  reopening the screen with verbose mode toggled.
+- **Transcript.** A [transcript](components.md#transcript), shown in verbose
+  mode while the verbose switch is on.
+- **Following.** Follows an in-flight transcript and shows the "Jump to the
+  latest entry" button while scrolled up, as on [Run](runs.md#run).
+- **Unstarted transcript.** Opening a trial transcript that has not started yet
+  displays `"the trial CONFIGURATION/TASK/REPETITION of benchmark run ID has not
+  begun"` in place of the transcript.
 
 ### Remove task
 

@@ -58,6 +58,49 @@ matching row in this table.
   applies ([Holds](runs.md#holds)), or while the run is queued
   ([Limits](runs.md#limits)).
 
+### Status detail
+
+Each item with a status also has a status detail summarizing what distinguishes
+it within that status, determined by the first matching row below.
+
+- **Multiple working runs.** When an item has more than one working run, its
+  Working detail describes the run that started most recently.
+- **Entry timestamp.** In Needs a person, Ready and Done, the detail ends with
+  when the item entered that status (or its creation time when the entry time is
+  unknown), separated by `" · "` when other text precedes it.
+
+| Status | Detail | When | Card status |
+| --- | --- | --- | --- |
+| Needs a person | "paused until" followed by the hold's end condition, or "queued", as in Ready | the item's failed run was resumed and is waiting to continue ([Failed runs](runs.md#failed-runs)) | paused or queued |
+| | "run failed" | the item's last run failed | failed |
+| | "assigned to alice", "assigned to alice and bob", "assigned to alice, bob and carol": the item's assignees other than Linewright, in GitHub's order | the item has assignees other than Linewright | waiting for a person |
+| | the timestamp alone | otherwise | waiting for a person |
+| Ready | "blocked by #12" | an open issue blocks the item | |
+| | "paused until" followed by the hold's end condition ([Holds](runs.md#holds)), such as "paused until the environment is built" | a hold prevents the item's run from starting | paused or queued |
+| | "queued" | working runs are at `max-runs`, preventing the item's run from starting | paused or queued |
+| | the timestamp alone | otherwise | |
+| Working | the working run's stage ([Run lifecycle](runs.md#run-lifecycle)) and how long it has been at that stage, such as "implement · 12m" | always | in flight |
+| In review | the item's pull request (when the item is an issue rather than the pull request itself), followed by `" · "` and the first matching merge blocker from the table below when present | always; a pull request opened by someone else renders as "#42 by alice" | the card status of the matching merge blocker |
+| Done | "closed in #42", referencing the pull request whose merge closed the issue | an issue closed by a merged pull request | |
+| | "closed as completed", "closed as not planned" or "closed as a duplicate" per GitHub's close reason, or "closed" when the reason is unknown | an issue closed any other way | |
+| | "merged" | a merged pull request | |
+| | "closed without merging" | an unmerged closed pull request | |
+
+Merge blockers for a pull request in In review, checked in order:
+
+| Merge blocker | When | Card status |
+| --- | --- | --- |
+| "paused until" followed by the hold's end condition, or "queued", as in Ready | a run is waiting to start on the pull request, as in Ready | paused or queued |
+| "checks failed" | a check failed | failed |
+| "checks running" | a check has not finished | in flight |
+| "conflicts" | the pull request cannot merge cleanly | failed |
+| "behind main", where "main" is the default branch name | the pull request is behind the default branch | |
+| "draft" | the pull request is a draft | |
+| "changes requested" | GitHub's review decision is changes requested | waiting for a person |
+| "review required" | GitHub requires a review (such as from a code owner) that the pull request has not received | waiting for a person |
+| "approved" | GitHub's review decision is approved | |
+| nothing | otherwise | |
+
 ## `lw explain`
 
 `explain N` summarizes everything Linewright tracks for item #N and points to
@@ -87,7 +130,7 @@ matching row in this table.
   | LABEL | VALUE |
   | --- | --- |
   | "#N", in bold on a terminal | #N's title |
-  | "status" | the status name, followed by " — " and #N's card line when present, such as "Working — implement · 12m". For an item without a status, "none: Linewright leaves it alone", or, when it lacks the required label, "none: Linewright leaves it alone, and no run starts on it without the label `LABEL`" |
+  | "status" | the status name, followed by " — " and #N's status detail ([Status detail](#status-detail)) when present, such as "Working — implement · 12m". For an item without a status, "none: Linewright leaves it alone", or, when it lacks the required label, "none: Linewright leaves it alone, and no run starts on it without the label `LABEL`" |
   | "last read" | when `serve` last read #N |
   | "waiting for" | one line per condition Linewright is waiting on, formatted as under "Waiting lines" below |
   | "repository file Linewright cannot use" | one line per invalid file as "FILE: PROBLEM", with FILE in code font ([Linewright's files](repository.md#linewrights-files)) |
@@ -142,8 +185,9 @@ matching row in this table.
 - **Column headers.** A row in `bg-base-100`, `h-8` tall, showing each column's
   name in `font-semibold`.
 - **No column cap.** The board never truncates a column.
-- **Title count.** The screen's title includes the total count of cards in Needs
-  a person across the entire board, regardless of active filters.
+- **Title count.** The page's `<title>` prefixes the total count of cards in
+  Needs a person across the entire board, regardless of active filters, in
+  parentheses: "(N) Board · Linewright".
 - **Items with cards.** Every item with a status ([Statuses](#statuses)) has a
   card, except an issue whose sub-issues have cards; that issue serves as the
   header of its sub-issues' lane instead ([Lanes](#lanes)).
@@ -178,14 +222,22 @@ matching row in this table.
   - Trailing text: the remainder of the header.
 - **Finished lanes.** A lane is finished once all of its cards are in Done and,
   for a parent-issue lane, that parent issue is closed. A finished lane
-  collapses to its header alone, showing when it finished (when its last card
-  entered Done or its parent issue closed). Clicking a finished lane expands it.
+  collapses to its header alone and appends `"— finished TIME"` to its header's
+  trailing text, where `TIME` is when its last card entered Done or its parent
+  issue closed. On a parent-issue lane, `"— finished TIME"` follows `"— N/M
+  sub-issues closed"` separated by a space. Clicking a finished lane expands it.
   All finished lanes sit together beneath a daisyUI `divider` inside a single
-  collapsible fold that shows the finished-lane count, expands on click, and
-  appears only when at least one finished lane exists. Both the fold and each
-  finished lane use a daisyUI `collapse`, `collapse-arrow`. A finished lane
-  leaves the board once its finish time falls before the start of the Done
-  window (`done-window`).
+  collapsible fold (daisyUI `collapse`, `collapse-arrow`) that appears only when
+  at least one finished lane exists:
+  - Fold title (`collapse-title`, `font-semibold`): `"1 finished lane"` or `"N
+    finished lanes"`.
+  - Fold body (`collapse-content`, `p-0`): each finished lane as a daisyUI
+    `collapse`, `collapse-arrow` (`mt-2`), with the lane header as its
+    `collapse-title` (`ps-0 pb-0`) and the lane's cards as its
+    `collapse-content` (`p-0`).
+
+  A finished lane leaves the board once its finish time falls before the start
+  of the Done window (`done-window`).
 - **Lane order.** Unfinished lanes appear first, ordered by most recent change,
   followed by finished lanes, ordered by most recently finished. Lanes with
   identical timestamps appear in item-number order.
@@ -215,55 +267,20 @@ the title and number.
     Any item referenced in the line renders as its number in a daisyUI `link`,
     `link-hover`, to GitHub; a pull request is preceded by Octicons'
     `git-pull-request` at `size-[1em]`, `gap-1` before its number.
-- **Row precedence.** When multiple rows for a column apply, the card shows the
-  line from the first matching row.
-- **Multiple working runs.** When an item has more than one working run, its
-  Working line describes the run that started most recently.
-- **Card status.** When a card's line carries a card status, the card renders it
-  using the corresponding design-system [status](design_system.md#status). From
-  most pressing to least pressing, card statuses map as follows: failed as
-  failed, waiting for a person as waiting, in flight as in flight, and paused or
-  queued as paused. A card with a card status has a `3px` leading edge in that
-  status's color and places the status's icon at `size-[1em]` in `base-content`,
-  `gap-1` before the line.
+- **Line content.** The card's line renders the item's status detail
+  ([Status detail](#status-detail)).
+- **Card status.** When a card's status detail carries a card status, the card
+  renders it using the corresponding design-system
+  [status](design_system.md#status). From most pressing to least pressing, card
+  statuses map as follows: failed as failed, waiting for a person as waiting, in
+  flight as in flight, and paused or queued as paused. A card with a card status
+  has a `3px` leading edge in that status's color and places the status's icon
+  at `size-[1em]` in `base-content`, `gap-1` before the line.
 - **Done styling.** Cards in Done render at `opacity-60`.
 - **Completion status in Done.** An item in Done shows as done if it merged or a
-  merged pull request closed it, and as cancelled if it closed otherwise.
-- **Entry timestamp.** In Needs a person, Ready and Done, the line ends with
-  when the item entered that column, or with its creation time when the entry
-  time is unknown.
-
-| Column | Line | When | Card status |
-| --- | --- | --- | --- |
-| Needs a person | "paused until" followed by the hold's end condition, or "queued", as in Ready | the item's failed run was resumed and is waiting to continue ([Failed runs](runs.md#failed-runs)) | paused or queued |
-| | "run failed" | the item's last run failed | failed |
-| | "assigned to alice", "assigned to alice and bob", "assigned to alice, bob and carol": the item's assignees other than Linewright, in GitHub's order | the item has assignees other than Linewright | waiting for a person |
-| | the timestamp alone | otherwise | waiting for a person |
-| Ready | "blocked by #12" | an open issue blocks the item | |
-| | "paused until" followed by the hold's end condition ([Holds](runs.md#holds)), such as "paused until the environment is built" | a hold prevents the item's run from starting | paused or queued |
-| | "queued" | working runs are at `max-runs`, preventing the item's run from starting | paused or queued |
-| | the timestamp alone | otherwise | |
-| Working | the working run's stage ([Run lifecycle](runs.md#run-lifecycle)) and how long it has been at that stage, such as "implement · 12m" | always | in flight |
-| In review | the item's pull request (when the card is not the pull request itself), followed by the first matching merge blocker from the table below | always; a pull request opened by someone else renders as "#42 by alice" | the card status of the matching merge blocker |
-| Done | "closed in #42", naming the pull request whose merge closed the issue | an issue closed by a merged pull request | |
-| | "closed as completed", "closed as not planned" or "closed as a duplicate" per GitHub's close reason, or "closed" when the reason is unknown | an issue closed any other way | |
-| | "merged" | a merged pull request | |
-| | "closed without merging" | an unmerged closed pull request | |
-
-Merge blockers for a pull request in In review, checked in order:
-
-| Merge blocker | When | Card status |
-| --- | --- | --- |
-| "paused until" followed by the hold's end condition, or "queued", as in Ready | a run is waiting to start on the pull request, as in Ready | paused or queued |
-| "checks failed" | a check failed | failed |
-| "checks running" | a check has not finished | in flight |
-| "conflicts" | the pull request cannot merge cleanly | failed |
-| "behind main", where "main" is the default branch name | the pull request is behind the default branch | |
-| "draft" | the pull request is a draft | |
-| "changes requested" | GitHub's review decision is changes requested | waiting for a person |
-| "review required" | GitHub requires a review (such as from a code owner) that the pull request has not received | waiting for a person |
-| "approved" | GitHub's review decision is approved | |
-| nothing | otherwise | |
+  merged pull request closed it, and as cancelled if it closed otherwise,
+  placing that status's icon at `size-[1em]` in `base-content`, `gap-1` before
+  the line.
 
 #### Filtering by person
 
@@ -324,8 +341,10 @@ it, are assigned to it or review it.
   - Name: "Runs".
   - Columns and rows: those of the runs list on [Runs](runs.md#runs-1), omitting
     the Item column.
-  - Footer row: when earlier runs exist, a final full-width row stating how many
-    earlier runs were omitted and linking to Runs filtered to #N.
+  - Footer row: when earlier runs exist, a full-width footer row reading "left
+    out: 1 earlier run; " (or "left out: N earlier runs; "), followed by a
+    daisyUI `link` reading "show them all" pointing to [Runs](runs.md#runs-1)
+    filtered to #N.
 - **Card derivation.** On this screen, an item without a board card of its own
   (such as a pull request shown on the card of an issue it closes) uses the card
   it would have on its own.

@@ -525,6 +525,16 @@ resume the same run from where it failed or discard it.
   Linewright discards the run unless an output of that run closed the item. For
   example, if a run merges its pull request—closing its issue—and then fails at
   a later stage, a person can still resume it.
+- **Refusals.** Linewright rejects a resume or discard request with the first
+  matching message below:
+
+  | Rejection reason | Message |
+  | --- | --- |
+  | run does not exist | "No such run ID." |
+  | run is not failed | "Run ID is not failed." |
+  | run was already discarded | "Run ID was discarded." |
+  | resuming while another run holds the item | "Run OTHER holds #N.", where `OTHER` is the holding run's ID and `#N` is the item |
+  | `serve` is shutting down | "`serve` took no request: it is exiting" |
 
 ## Holds
 
@@ -653,9 +663,7 @@ continues at the reset time stated by the harness.
   always appears when the command fails; empty output shows nothing.
 - **Runnable entries.** Tool calls, clone creation and the maintenance command
   are runnable entries. Each shows `running` in place of its account until it
-  ends, or `interrupted` if its session ends first. `running` displays with the
-  `in flight` status, and `interrupted` displays with the `cancelled` status
-  ([Status](design_system.md#status)).
+  ends, or `interrupted` if its session ends first.
 - **Full view.** A transcript shown in full includes every recorded detail: the
   agent's thinking, full tool inputs and results, prompts and follow-ups.
 - **Followed transcripts.** A followed transcript emits each entry as it occurs.
@@ -784,18 +792,9 @@ session.
   request: `resume` prints "Resumed run ID.", and `discard` prints
   "Discarded run ID." Exit statuses follow the monitoring commands
   ([Output](operation.md#output)).
-- **Refusals.** When `serve` rejects the request, the command prints the first
-  matching message below and fails:
-
-  | Rejection reason | Message |
-  | --- | --- |
-  | run does not exist | "No such run ID." |
-  | run is not failed | "Run ID is not failed." |
-  | run was already discarded | "Run ID was discarded." |
-  | resuming while another run holds the item | "Run OTHER holds #N.", where `OTHER` is the holding run's ID and `#N` is the item |
-  | `serve` is shutting down | "`serve` took no request: it is exiting" |
-
-  If a request fails inside `serve`, the command prints `serve`'s error.
+- **Refusals.** When `serve` rejects the request, the command prints the
+  matching refusal message from [Failed runs](#failed-runs) and fails. If a
+  request fails inside `serve`, the command prints `serve`'s error.
 - **Help text.** `lw resume --help` reads "Resume the failed run ID: it goes on
   from where it failed." `lw discard --help` reads "Discard the failed run ID:
   its clone is removed, and it cannot be resumed." The `--json` help text reads
@@ -818,6 +817,7 @@ contains the run's outcome and each session's record
 | --- | --- | --- |
 | Runs | navigation ([Shell](shell.md)), and the last row of an item's runs on [Item](board.md#item) | find and filter runs |
 | Run | a run row, Benchmark, or "Filed by" or Waiting for on [Item](board.md#item) | inspect a run's stages and transcripts, follow an in-flight run, resume or discard a failed run, and capture a run as a task |
+| Add task | "Add task" on [Run](#run) | capture the run into a new or existing benchmark |
 | Discard run | "Discard" on [Run](#run) | confirm discarding a failed run |
 
 ### Runs
@@ -826,17 +826,18 @@ contains the run's outcome and each session's record
 - **Layout.** A single runs table filling the screen.
 - **Runs table.** A [table](components.md#table):
   - Name: "Runs", hidden visually (used as the card's accessible name).
-  - Filters: `Item` (`input`), `Since` (`input`) and `Stage` (`select`). They
-    keep runs that held the item, went through the selected stage, and started
-    at or after the given time. `Stage` lists every stage reached by at least
-    one run, ordered by stage name.
+  - Filters: `Item` (`w-16` numeric text `input`), `Stage` (`select`) and
+    `Since` (`w-72` text `input` with placeholder `"2h, 2026-10-14 or
+    2026-10-14T12:00:00Z"`). They keep runs that held the item, went through the
+    selected stage, and started at or after the given time. `Stage` lists every
+    stage reached by at least one run, ordered by stage name.
   - Columns: as listed below, with Duration right-aligned and all other columns
     left-aligned.
   - Rows: one row per run, newest first.
   - Row screen: the run's [Run](#run).
   - Invalid stage filter: when the URL specifies a `Stage` value that is not a
-    valid stage name, Linewright rejects it with the value in double quotes, a
-    space, and the naming error
+    valid stage name, a `px-4 pb-4` paragraph replaces the table inside the card
+    and displays the value in double quotes, a space, and the naming error
     ([Pipeline errors](pipeline.md#pipeline-errors)).
 
 | Column   | Content                                                                                     |
@@ -852,7 +853,8 @@ contains the run's outcome and each session's record
 
 - **Address.** `/runs/ID`.
 - **Layout.** Stacked from top to bottom: the heading, the failure notice (when
-  failed), the stages card, and the transcripts ([Transcripts](#transcripts)).
+  failed), the stages card, the verbose switch, and the transcripts
+  ([Transcripts](#transcripts)).
 - **Heading.** A [heading](components.md#heading):
   - Icon: `command-line`.
   - Title: "Run" and the run ID (such as "Run 1234"), followed by
@@ -918,21 +920,22 @@ contains the run's outcome and each session's record
   - Icon: `play`.
   - Label: "Resume".
 - **Action confirmation.** After resuming or discarding, the screen stays open
-  and displays a [success message](components.md#success-message) under the
-  screen's buttons: "Resumed run ID." or "Discarded run ID."
+  and displays a [success message](components.md#success-message) in the shell's
+  feedback slot ([Shell](shell.md)): "Resumed run ID." or "Discarded run ID."
 - **Action refusal.** When Linewright rejects a resume or discard request, a
-  [notice](components.md#notice) with the `failed` status appears under the
-  screen's buttons reading "Not resumed" or "Not discarded", followed by the
-  refusal message printed by `lw resume` or `lw discard`
-  ([`lw resume` and `lw discard`](#lw-resume-and-lw-discard)).
+  daisyUI `alert` (`alert-error`) appears in the shell's feedback slot reading
+  "Not resumed: REASON" or "Not discarded: REASON", where `REASON` is the
+  matching refusal message from [Failed runs](#failed-runs).
 - **Discard.** Shown on an undiscarded failed run among the screen's buttons,
   after "Resume". Clicking it opens [Discard run](#discard-run). A
   [button](components.md#button):
   - Icon: `trash`.
   - Label: "Discard".
+- **Verbose switch.** A `role="switch"` link (`inline-flex items-center gap-2`)
+  containing a small daisyUI `toggle` (`toggle-sm`) followed by "verbose",
+  reopening the screen with verbose mode toggled.
 - **Transcripts.** A [transcript](components.md#transcript), shown in verbose
   mode while the verbose switch is on.
-- **Verbose switch.** A single daisyUI `toggle` for the screen.
 - **Following.** The screen follows an in-flight run and stays scrolled to the
   bottom until the reader scrolls up. While scrolled up, a fixed
   [button](components.md#button) with `shadow-md` appears at the bottom right of
@@ -941,27 +944,32 @@ contains the run's outcome and each session's record
   - Label: "Jump to the latest entry".
 - **Add task.** Shown on a capturable run ([Capturing](benchmarks.md#capturing))
   as the last of the screen's buttons ([Shell](shell.md)). A
-  [button](components.md#button) labeled "Add task" that opens a
-  [form dialog](components.md#form-dialog):
+  [button](components.md#button) labeled "Add task" that opens
+  [Add task](#add-task).
+
+### Add task
+
+- **Layout.** A [form dialog](components.md#form-dialog):
   - Title: "Add task to a benchmark".
   - Fields: as listed below.
   - Submit button: "Add task".
 
-  | Field | Content |
-  | --- | --- |
-  | Benchmark | selection of benchmarks compatible with the run ([Capturing](benchmarks.md#capturing))—whole-pipeline benchmarks and benchmarks targeting any agent stage or group the run went through—followed by "New benchmark" |
-  | Benchmark name | name of the new benchmark, shown while "New benchmark" is selected |
-  | Target | target of the new benchmark, shown while "New benchmark" is selected: a `select` starting on "Whole pipeline", followed by the agent stages and groups the run went through in the order the run first reached or entered each one |
-  | Name | the task's name ([Names and IDs](benchmarks.md#names-and-ids)) |
-  | Criteria | the scoring criteria |
+| Field | Control | Content |
+| --- | --- | --- |
+| Benchmark | `select` | benchmarks compatible with the run ([Capturing](benchmarks.md#capturing))—whole-pipeline benchmarks and benchmarks targeting any agent stage or group the run went through—followed by "New benchmark" |
+| Benchmark name | `input` | name of the new benchmark, shown and enabled only while "New benchmark" is selected |
+| Target | `select` | target of the new benchmark, shown and enabled only while "New benchmark" is selected: starting on "Whole pipeline", followed by the agent stages and groups the run went through in the order the run first reached or entered each one |
+| Name | `input` | the task's name ([Names and IDs](benchmarks.md#names-and-ids)) |
+| Criteria | `textarea` (6 rows) | the scoring criteria |
 
-  - **New benchmark refusals.** Linewright validates and rejects a new benchmark
-    as on [New benchmark](benchmarks.md#new-benchmark).
-  - **Capture confirmation.** Submitting displays a
-    [success message](components.md#success-message): "Captured run ID as the
-    task NAME in the benchmark BENCHMARK.", or "Captured run ID as the task
-    NAME in the new benchmark BENCHMARK." when creating a benchmark, where
-    `BENCHMARK` links to that benchmark's Tasks screen.
+- **New benchmark refusals.** Linewright validates and rejects a new benchmark
+  using the refusal messages in [Benchmarks](benchmarks.md#benchmarks-1).
+- **Capture confirmation.** Submitting displays a
+  [success message](components.md#success-message) in the shell's feedback slot
+  ([Shell](shell.md)): "Captured run ID as the task NAME in the benchmark
+  BENCHMARK.", or "Captured run ID as the task NAME in the new benchmark
+  BENCHMARK." when creating a benchmark, where `BENCHMARK` is a daisyUI `link`
+  to that benchmark's Tasks screen.
 
 ### Discard run
 

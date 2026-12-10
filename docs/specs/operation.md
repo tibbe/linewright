@@ -93,16 +93,10 @@ Linewright instance is doing and why, from `serve`'s own view of the work.
   is local (`localhost` or a loopback address), ignoring case, port and any
   trailing dot.
 
-## `lw status`
+## Server facts
 
-`status` reports what Linewright is doing and what is holding it back, in three
-sections:
-
-1. Server facts from the tables below.
-2. In-flight runs: each run's ID, item, stage, whether it is working or waiting,
-   and elapsed duration.
-3. Items that need a person, one line per item with the reason
-   ([Board](board.md)).
+Linewright tracks these server-level facts, each shown while its condition
+holds:
 
 | Server fact | Shown |
 | --- | --- |
@@ -118,23 +112,34 @@ sections:
 | the last accepted webhook delivery time | with webhooks on |
 | refused webhook deliveries since `serve` started | with webhooks on |
 
-Each fact renders as a single line in `status` and as a label-value pair on
-[Server](#server). TIME follows [Output](#output), and DURATION is a duration.
-On a terminal, problem lines render in red and hold lines render in yellow.
+## `lw status`
 
-| Fact | In `status` | On Server: label, then value |
-| --- | --- | --- |
-| how long `serve` has run | "serving since: TIME" | "Started", TIME |
-| last and next poll | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" | "Polls", "last TIME, next TIME", using "none yet" for "last TIME" and "due now" for "next TIME" when absent |
-| failed polls | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more | "Failed polls", "1, TIME: ERROR" for one, "N, the first TIME, the last TIME: ERROR" for more |
-| usage limit | "usage limit: in force until TIME", or "usage limit: in force" when no reset time is known | "Usage limit", "in force until TIME", or "in force" |
-| invalid repository file | "repository file Linewright cannot use: FILE: PROBLEM" | "Repository file", "FILE: PROBLEM", with FILE in code font ([Pipeline errors](pipeline.md#pipeline-errors)) |
-| drain | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set | "Drain", "started TIME", followed by ", deadline TIME" when a deadline is set |
-| environment | "environment: built from COMMIT TIME", or "environment: none yet", followed by "environment build: in progress since TIME" and "environment build: the latest failed TIME" while applicable | "Environment", a line "built from COMMIT TIME" or "none yet", followed by "building since TIME" and "the latest build failed TIME" while applicable, followed by the build list as in [`lw environment`](sessions.md#lw-environment) |
-| working runs | "working runs: N of M" | "Working runs", "N of M" |
-| trials and scorers in flight | "trials and scorers of benchmark runs in flight: N of M" | "Trials and scorers of benchmark runs in flight", "N of M" |
-| last accepted webhook delivery | "last webhook delivery accepted: TIME", or "last webhook delivery accepted: none yet" | "Last webhook delivery accepted", TIME, or "none yet" |
-| refused webhook deliveries | "webhook deliveries refused: N" | "Webhook deliveries refused", N |
+`status` reports what Linewright is doing and what is holding it back, in three
+sections:
+
+1. Applicable [server facts](#server-facts), formatted as in the table below.
+2. In-flight runs: each run's ID, item, stage, whether it is working or waiting,
+   and elapsed duration.
+3. Items that need a person, one line per item with the reason
+   ([Board](board.md)).
+
+Each fact renders as a single line in `status`. TIME follows [Output](#output),
+and DURATION is a duration. On a terminal, problem lines render in red and hold
+lines render in yellow.
+
+| Fact | In `status` |
+| --- | --- |
+| how long `serve` has run | "serving since: TIME" |
+| last and next poll | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" |
+| failed polls | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more |
+| usage limit | "usage limit: in force until TIME", or "usage limit: in force" when no reset time is known |
+| invalid repository file | "repository file Linewright cannot use: FILE: PROBLEM" |
+| drain | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set |
+| environment | "environment: built from COMMIT TIME", or "environment: none yet", followed by "environment build: in progress since TIME" and "environment build: the latest failed TIME" while applicable |
+| working runs | "working runs: N of M" |
+| trials and scorers in flight | "trials and scorers of benchmark runs in flight: N of M" |
+| last accepted webhook delivery | "last webhook delivery accepted: TIME", or "last webhook delivery accepted: none yet" |
+| refused webhook deliveries | "webhook deliveries refused: N" |
 
 COMMIT is the first 12 characters of the commit ID, rendered in code font.
 
@@ -462,24 +467,50 @@ While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
 ### Server
 
 - **Address.** `/server`.
-- **Layout.** Server facts rendered as [facts](components.md#facts) inside a
-  [card](components.md#card).
-- **Displayed facts.** Server displays every server fact currently shown by
-  [`lw status`](#lw-status), and displays the environment together with its
-  builds as shown by [`lw environment`](sessions.md#lw-environment).
-- **Environment builds.** Each environment build renders and expands like the
-  maintenance-command entry in a [transcript](components.md#transcript), and
-  Server streams updates for a build in progress.
-- **Environment status.** The environment's value renders as a
-  [status text](components.md#status-text) using the first matching
-  [status](design_system.md#status) below:
+- **Layout.** A [card](components.md#card) (`w-fit max-w-full p-4`) containing
+  [facts](components.md#facts) for every applicable
+  [server fact](#server-facts), in table order. `COMMIT` is the first 12
+  characters of the commit ID in [inline code](components.md#inline-code).
 
-  | Condition | Shows as |
-  | --- | --- |
-  | A build is running | in flight |
-  | The latest build failed | failed |
-  | No environment exists yet | paused |
-  | Otherwise | done |
+| Label | Value | Status ([Status text](components.md#status-text)) |
+| --- | --- | --- |
+| "Started" | when `serve` started | |
+| "Polls" | "last TIME, next TIME", using "none yet" before the first poll and "due now" instead of "next TIME" while the first poll has not ended | |
+| "Failed polls" | "1, TIME: ERROR" for one failed poll, or "N, the first TIME, the last TIME: ERROR" for more | failed |
+| "Usage limit" | "in force until TIME", or "in force" when no reset time is known | paused |
+| "Repository file" | "FILE: PROBLEM", with FILE in [inline code](components.md#inline-code) ([Pipeline errors](pipeline.md#pipeline-errors)); one row per unusable file | failed |
+| "Drain" | "started TIME", followed by ", deadline TIME" when a deadline is set | paused |
+| "Environment" | summary lines and kept builds, as detailed below | active state line only |
+| "Working runs" | "N of M" | |
+| "Trials and scorers of benchmark runs in flight" | "N of M" | |
+| "Last webhook delivery accepted" | when the last webhook delivery was accepted, or "none yet" | |
+| "Webhook deliveries refused" | count of refused webhook deliveries since `serve` started | |
+
+- **Environment summary.** The "Environment" value stacks these lines:
+  1. "built from COMMIT TIME", or "none yet" before the first successful build.
+  2. "building since TIME", while a build is in progress.
+  3. "the latest build failed TIME", when the latest ended build failed.
+
+  The single line matching the first row below renders as a
+  [status text](components.md#status-text) in that
+  [status](design_system.md#status):
+
+  | Condition | Line | Shows as |
+  | --- | --- | --- |
+  | A build is running | "building since TIME" | in flight |
+  | The latest build failed | "the latest build failed TIME" | failed |
+  | No environment exists yet | "none yet" | paused |
+  | Otherwise | "built from COMMIT TIME" | done |
+
+- **Environment builds.** Below the environment summary lines, Server lists the
+  latest ended build, the latest failed build (when the latest ended build
+  succeeded), and any build in progress, in that order. Each build renders in
+  `font-mono` and `text-sm`:
+  - **Build heading.** A line in `secondary-text` reading "build N: started
+    TIME", followed by ", from COMMIT" when the build has a commit.
+  - **Command line.** A [command entry](components.md#command-entry) with label
+    `"setup"`. While a build is in progress, its output so far streams live in a
+    `ml-6` expanded output block below the command line.
 
 ## Server log
 
