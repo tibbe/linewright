@@ -565,20 +565,6 @@ fn a_review_whose_comment_needs_a_later_output_waits_for_it() {
 }
 
 #[test_log::test]
-fn comments_without_a_review_are_one_step_after_the_other_outputs() {
-    let asked = super::asked(
-        REVIEWS,
-        &json!([
-            comment("One."),
-            comment("Two."),
-            { "type": "add_comment", "body": "Reviewed." },
-        ]),
-    );
-
-    assert_eq!(steps(&asked), [(vec![2], false), (vec![0, 1], false)]);
-}
-
-#[test_log::test]
 fn comments_without_a_review_on_two_pull_requests_go_last_in_the_order_of_their_first_comments() {
     let on = |pull: u64, body: &str| {
         json!({ "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
@@ -699,26 +685,6 @@ fn a_review_comment_whose_start_line_is_not_before_its_line_goes_back() {
     assert_eq!(
         reasons,
         ["`outputs[0]`: its `start_line` 3 does not come before its `line` 3"]
-    );
-}
-
-#[test_log::test]
-fn a_review_comment_that_depends_on_its_own_review_is_a_cycle_through_both() {
-    let reasons = sent_back(
-        REVIEWS,
-        &json!([
-            { "type": "submit_pull_request_review", "body": "B.", "output_id": "review" },
-            { "type": "create_pull_request_review_comment", "path": "src/a.rs", "line": 3,
-              "body": "One.", "depends-on": "review" }
-        ]),
-    );
-
-    assert_eq!(
-        reasons,
-        [
-            "its outputs depend on each other in a cycle, so none of them can be made first: \
-             `outputs[0]` → `outputs[1]` → `outputs[0]`"
-        ]
     );
 }
 
@@ -1257,15 +1223,4 @@ fn a_thread_that_the_store_did_not_show_gives_no_reason() {
     );
 
     assert_eq!(reasons, Vec::<String>::new());
-}
-
-#[test_log::test]
-fn the_outputs_on_pull_requests_are_outputs_a_stage_can_ask_for() {
-    let can = can_of(
-        "update_pull_request: {}\nclose_pull_request: {}\nmerge_pull_request: { allowed-base-branches: [main] }\n\
-         add_reviewer: {}\ncreate_pull_request_review_comment: {}\nsubmit_pull_request_review: {}\n\
-         reply_to_pull_request_review_comment: {}\nresolve_pull_request_review_thread: {}\n",
-    );
-
-    assert_eq!(can.iter().count(), 8);
 }

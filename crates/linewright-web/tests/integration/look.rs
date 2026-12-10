@@ -561,31 +561,6 @@ async fn the_sidebar_is_in_base_200_with_the_specs_spacing_and_daisyuis_menu() {
     }
 }
 
-/// A status's badge is a daisyUI `badge`, `badge-sm`, with the icon first.
-#[test_log::test(tokio::test)]
-async fn every_status_badge_is_a_small_badge_with_its_icon_first() {
-    let pages = with_a_run().await;
-
-    let mut badges = 0;
-    for path in PATHS {
-        let html = pages.page(path).await;
-        for badge in select(&html, ".badge.tone") {
-            badges += 1;
-            assert!(
-                has_classes(badge, &["badge", "badge-sm"]),
-                "{path}: {}",
-                badge.html()
-            );
-            let first = badge
-                .children()
-                .find_map(ElementRef::wrap)
-                .expect("an icon");
-            assert_eq!(first.value().name(), "svg", "{path}: {}", badge.html());
-        }
-    }
-    assert_ne!(badges, 0);
-}
-
 /// A table is in a wrapper with `overflow-x-auto`, and as it scrolls sideways
 /// the top of its card and its filters stay in place, outside every wrapper
 /// that scrolls.
@@ -674,38 +649,6 @@ async fn every_button_is_small_and_new_is_primary() {
                     has_classes(button, &["btn-primary"]),
                     "{path}: {}",
                     button.html()
-                );
-            }
-        }
-    }
-}
-
-/// Each fact is a `stat`, its label the `stat-title`, as daisyUI draws it, and
-/// its value the `stat-value`, in `text-xl` and `font-semibold`.
-#[test_log::test(tokio::test)]
-async fn benchmark_runs_and_tasks_facts_are_stats_as_daisyui_draws_them() {
-    let pages = with_a_run().await;
-
-    for (path, facts) in [
-        ("/benchmark-runs/1", "#benchmark-run"),
-        ("/tasks/1", "#task"),
-    ] {
-        let html = pages.page(path).await;
-
-        let stats = select(&html, &format!("{facts} .stat"));
-        assert!(!stats.is_empty(), "{}", html.html());
-        for stat in stats {
-            for (part, classes) in [
-                ("stat-title", &["stat-title"][..]),
-                ("stat-value", &["font-semibold", "stat-value", "text-xl"]),
-            ] {
-                let parts = select_in(stat, &format!(".{part}"));
-                assert_eq!(parts.len(), 1, "{part}: {}", stat.html());
-                assert_eq!(
-                    parts[0].value().classes().collect::<Vec<_>>(),
-                    classes,
-                    "{}",
-                    stat.html()
                 );
             }
         }

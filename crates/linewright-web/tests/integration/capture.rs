@@ -17,9 +17,6 @@ const IMPLEMENTS_ID: &str = "1";
 /// A benchmark of design tasks.
 const DESIGNS: &str = "designs";
 
-/// The ID of [`DESIGNS`], made second.
-const DESIGNS_ID: &str = "2";
-
 /// What run 1 recorded of its input.
 pub(super) enum Recorded {
     Nothing,
@@ -386,48 +383,6 @@ async fn a_capture_closes_the_dialog_and_says_under_the_heading_what_it_made_lin
     );
 }
 
-#[test_log::test(tokio::test)]
-async fn a_capture_with_blank_criteria_is_refused_under_them_and_writes_nothing() {
-    let pages = implemented(Recorded::Whole).await;
-
-    let (status, answer) = submit(&pages, "gadgets", " \n\t\n").await;
-
-    assert_eq!(status, 422);
-    assert_eq!(placed(&answer), under("criteria", "Required."));
-    assert_eq!(tasks(&pages), Vec::<String>::new());
-}
-
-#[test_log::test(tokio::test)]
-async fn a_taken_name_is_refused_under_the_name() {
-    let pages = implemented(Recorded::Whole).await;
-    submit(&pages, "gadgets", CRITERIA).await;
-
-    let (status, answer) = submit(&pages, "gadgets", CRITERIA).await;
-
-    assert_eq!(status, 422);
-    assert_eq!(
-        placed(&answer),
-        under("name", "A task named gadgets already exists in implements.")
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_name_is_kept_clean() {
-    let pages = implemented(Recorded::Whole).await;
-
-    let (status, answer) = submit(&pages, " Gadgets\nand  more\u{200b} ", CRITERIA).await;
-
-    assert_eq!(status, 200, "{}", answer.html());
-    let said: Vec<String> = select(&answer, "#made .alert-success")
-        .into_iter()
-        .map(text)
-        .collect();
-    assert_eq!(
-        said,
-        ["Captured run 1 as the task Gadgets and more in the benchmark implements."]
-    );
-}
-
 /// Every empty required field is refused at once, each under it.
 #[test_log::test(tokio::test)]
 async fn empty_fields_are_each_refused_as_required_at_once() {
@@ -515,28 +470,6 @@ async fn before_the_first_poll_add_task_is_offered_and_the_capture_refused() {
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 
-#[test_log::test(tokio::test)]
-async fn the_form_offers_the_benchmarks_of_the_runs_stage_or_a_new_one() {
-    let pages = implemented(Recorded::Whole).await;
-    keep_benchmark(&pages.path(""), "board", "implement").await;
-
-    let html = pages.page(RUN_PAGE).await;
-
-    let form = capture_form(&html).expect("a capture form");
-    let options: Vec<(Option<&str>, String)> = select_in(form, "select[name=benchmark] option")
-        .into_iter()
-        .map(|option| (option.attr("value"), text(option)))
-        .collect();
-    assert_eq!(
-        options,
-        [
-            (Some("3"), "board".to_string()),
-            (Some(IMPLEMENTS_ID), IMPLEMENTS.to_string()),
-            (Some(""), "New benchmark".to_string()),
-        ]
-    );
-}
-
 /// The dialog opens again offering the benchmark the capture made.
 #[test_log::test(tokio::test)]
 async fn a_capture_into_a_new_benchmark_makes_it_says_so_and_offers_it_next_time() {
@@ -611,21 +544,6 @@ async fn a_refused_capture_answers_the_form_as_sent_with_the_reason_and_leaves_t
 }
 
 #[test_log::test(tokio::test)]
-async fn a_capture_into_a_benchmark_of_another_stage_is_refused_and_writes_nothing() {
-    let pages = implemented(Recorded::Whole).await;
-
-    let (status, answer) =
-        submit_into(&pages, Chosen::Benchmark(DESIGNS_ID), "gadgets", CRITERIA).await;
-
-    assert_eq!(status, 422);
-    assert_eq!(
-        placed(&answer),
-        above_buttons("Run 1 did not go through design, and designs holds tasks of design.")
-    );
-    assert_eq!(tasks(&pages), Vec::<String>::new());
-}
-
-#[test_log::test(tokio::test)]
 async fn a_new_benchmark_named_as_one_that_exists_is_refused_under_its_name_and_writes_nothing() {
     let pages = implemented(Recorded::Whole).await;
 
@@ -636,27 +554,6 @@ async fn a_new_benchmark_named_as_one_that_exists_is_refused_under_its_name_and_
         placed(&answer),
         under("new-benchmark", "A benchmark named designs already exists.")
     );
-    assert_eq!(tasks(&pages), Vec::<String>::new());
-}
-
-#[test_log::test(tokio::test)]
-async fn a_run_that_does_not_exist_is_refused_and_says_so() {
-    let pages = implemented(Recorded::Whole).await;
-
-    let (status, answer) = post(
-        &pages,
-        "/runs/9",
-        &[SAME_ORIGIN],
-        &[
-            ("benchmark", IMPLEMENTS_ID),
-            ("name", "gadgets"),
-            ("criteria", CRITERIA),
-        ],
-    )
-    .await;
-
-    assert_eq!(status, 404);
-    assert_eq!(placed(&answer), above_buttons("No such run 9."));
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }
 

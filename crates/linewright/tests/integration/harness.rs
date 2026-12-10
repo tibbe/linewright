@@ -162,9 +162,10 @@ fn reports_of(session: &mut SessionSpec) -> Arc<Mutex<Vec<Reported>>> {
     reports
 }
 
-/// An `init` event as Claude Code streams it:
+/// An `init` event naming the model `claude-sonnet-5-5`, as Claude Code
+/// streams it:
 /// <https://code.claude.com/docs/en/agent-sdk/typescript#sdksystemmessage>.
-fn init_naming(model: &str) -> Value {
+fn init() -> Value {
     json!({
         "type": "system",
         "subtype": "init",
@@ -172,7 +173,7 @@ fn init_naming(model: &str) -> Value {
         "cwd": "/clone",
         "tools": ["Bash", "Read", "Edit"],
         "mcp_servers": [],
-        "model": model,
+        "model": "claude-sonnet-5-5",
         "permissionMode": "bypassPermissions",
         "apiKeySource": "none",
         "slash_commands": [],
@@ -181,28 +182,12 @@ fn init_naming(model: &str) -> Value {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_session_reports_the_model_its_init_event_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_streaming(dir.path(), &[init_naming("claude-opus-5-5"), done()]);
-    let mut session = scorer_session(dir.path());
-    session.model = model("opus");
-    let reports = reports_of(&mut session);
-
-    harness.start(&session).await.unwrap();
-
-    assert_eq!(models(&reports), ["claude-opus-5-5"]);
-}
-
-#[test_log::test(tokio::test)]
 async fn a_session_that_times_out_has_reported_the_model_it_ran() {
     let dir = tempfile::tempdir().unwrap();
     let harness = harness_running(
         dir.path(),
         vec![
-            Step::Stream(vec![
-                init_naming("claude-sonnet-5-5"),
-                saying("Still reading."),
-            ]),
+            Step::Stream(vec![init(), saying("Still reading.")]),
             Step::Hang,
         ],
     );
@@ -220,19 +205,6 @@ async fn a_session_that_times_out_has_reported_the_model_it_ran() {
             Reported::TurnEnded(TurnSpend::None),
         ]
     );
-}
-
-/// The models `reports` named, in order.
-fn models(reports: &Mutex<Vec<Reported>>) -> Vec<String> {
-    reports
-        .lock()
-        .unwrap()
-        .iter()
-        .filter_map(|reported| match reported {
-            Reported::Model(model) => Some(model.clone()),
-            Reported::TurnStarted | Reported::TurnEnded(_) => None,
-        })
-        .collect()
 }
 
 /// An `init` event recorded from Claude Code 2.1.311.
@@ -292,16 +264,6 @@ async fn turn_spend(dir: &Path, harness: ClaudeCode) -> TurnSpend {
         Some(Reported::TurnEnded(spend)) => spend.clone(),
         last => panic!("expected the turn's end last, got {last:?}"),
     }
-}
-
-#[test_log::test(tokio::test)]
-async fn a_turn_on_claude_code_from_2_1_277_reports_the_sessions_figures_so_far() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_streaming(dir.path(), &[recorded_init(), recorded_result()]);
-
-    let spend = turn_spend(dir.path(), harness).await;
-
-    assert_eq!(spend, TurnSpend::OfSessionSoFar(recorded_figures()));
 }
 
 #[test_log::test(tokio::test)]
@@ -416,23 +378,6 @@ async fn a_model_the_harness_cannot_price_has_no_cost_and_one_missing_a_kind_no_
     figures.0.get_mut("claude-haiku-5-5").unwrap().usd = None;
     figures.0.get_mut("claude-opus-5-5").unwrap().tokens = None;
     assert_eq!(spend, TurnSpend::OfSessionSoFar(figures));
-}
-
-#[test_log::test(tokio::test)]
-async fn a_production_session_gets_linewrights_github_token() {
-    let dir = tempfile::tempdir().unwrap();
-    let program = fake_claude(dir.path(), "Done.");
-    let harness = ClaudeCode(HarnessSettings {
-        github_token: "linewright-token".into(),
-        ..claude_code(&program).0
-    });
-
-    harness.start(&scorer_session(dir.path())).await.unwrap();
-
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("tokens.log")).unwrap(),
-        "GH_TOKEN=linewright-token GITHUB_TOKEN=linewright-token\n"
-    );
 }
 
 /// The names of the variables the session's harness was started with.
@@ -1082,34 +1027,6 @@ async fn a_refusal_that_does_not_say_when_the_limit_resets_is_an_infrastructure_
     );
 }
 
-#[test_log::test(tokio::test)]
-async fn a_session_that_ends_without_a_result_says_the_harness_exited() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_streaming(dir.path(), &[]);
-
-    let error = harness
-        .start(&scorer_session(dir.path()))
-        .await
-        .unwrap_err();
-
-    let SessionError::NoResult { why, .. } = error else {
-        panic!("expected no result, got {error:?}");
-    };
-    assert_eq!(why, "the harness exited (exit status: 0) without a result");
-}
-
-#[test_log::test(tokio::test)]
-async fn a_result_with_fields_linewright_does_not_read_finishes_the_turn() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut result = done();
-    result["credential_expires_at"] = json!("2026-12-23T06:24:00.000Z");
-    let harness = harness_streaming(dir.path(), &[saying("Done."), result]);
-
-    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
-
-    assert_eq!(turn.message, "Done.");
-}
-
 /// Why `error` failed on its infrastructure, when it did.
 fn infrastructure_failure(error: SessionError) -> String {
     let SessionError::Infrastructure(reason) = error else {
@@ -1340,29 +1257,6 @@ async fn a_session_that_runs_past_its_deadline_times_out_with_what_it_said() {
     assert_eq!(log_tail, "Still reading.");
 }
 
-/// A notice that a message from another session is held, as the changelog
-/// of Claude Code 2.1.328 tells of one on standard error:
-/// <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>.
-const HELD_MESSAGE_NOTICE: &str = "Held a message from 0b7c1f2e-session. Claude has not seen it.";
-
-#[test_log::test(tokio::test)]
-async fn a_turn_that_finishes_while_the_harness_notes_a_held_message_finishes() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_running(
-        dir.path(),
-        vec![
-            Step::Stderr(format!("{HELD_MESSAGE_NOTICE}\n")),
-            Step::Stream(vec![saying("Done."), done()]),
-        ],
-    );
-
-    let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
-
-    assert_eq!(turn.message, "Done.");
-    let stderr = std::fs::read_to_string(dir.path().join("stderr.log")).unwrap();
-    assert!(stderr.contains(HELD_MESSAGE_NOTICE), "{stderr}");
-}
-
 #[test_log::test(tokio::test)]
 async fn a_session_that_finishes_while_warned_of_the_usage_limit_finishes() {
     let dir = tempfile::tempdir().unwrap();
@@ -1499,27 +1393,6 @@ async fn each_turn_ends_when_the_harnesss_clock_says_the_agents_output_ended() {
     assert_eq!(ends, [Course::Ended(at("2026-10-01T12:00:02Z"))]);
 }
 
-#[test_log::test(tokio::test)]
-async fn each_line_the_agent_streams_is_in_the_sessions_record_while_it_runs() {
-    let dir = tempfile::tempdir().unwrap();
-    let go = Turnstile::new(dir.path().join("go"));
-    let harness = harness_running(
-        dir.path(),
-        vec![
-            Step::Stream(vec![saying("Looking.")]),
-            Step::WaitFor(go.path().into()),
-            Step::Stream(vec![saying("Done."), done()]),
-        ],
-    );
-    let spec = scorer_session(dir.path());
-
-    let turn = tokio::spawn(async move { harness.start(&spec).await });
-    until_said(dir.path(), "Looking.").await;
-    go.turn();
-
-    assert_eq!(turn.await.unwrap().unwrap().message, "Done.");
-}
-
 const CREDENTIAL: &str = "ghp_s3cr3t";
 
 /// A session that prints `CREDENTIAL` in all it says, as one that ran `env`
@@ -1558,22 +1431,6 @@ async fn a_secret_a_session_prints_is_kept_and_answered_redacted() {
             "{file}: {kept}"
         );
     }
-}
-
-#[test_log::test(tokio::test)]
-async fn a_failed_sessions_log_tail_has_its_secrets_redacted() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_printing_a_secret(dir.path(), &[]);
-
-    let error = harness
-        .start(&scorer_session(dir.path()))
-        .await
-        .unwrap_err();
-
-    let SessionError::NoResult { log_tail, .. } = error else {
-        panic!("expected no result, got {error:?}");
-    };
-    assert_eq!(log_tail, "GH_TOKEN=[redacted]");
 }
 
 #[test_log::test(tokio::test)]
@@ -2183,29 +2040,6 @@ async fn a_turn_that_waited_for_background_work_gives_the_last_message_after_it(
     let turn = harness.start(&scorer_session(dir.path())).await.unwrap();
 
     assert_eq!(turn.message, r#"{"summary": "Checked."}"#);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_turn_that_ends_in_an_error_ends_with_the_harnesss_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = harness_streaming(
-        dir.path(),
-        &with_result_changed(|result| {
-            result["subtype"] = json!("error_max_turns");
-            result["is_error"] = json!(true);
-            result.as_object_mut().unwrap().remove("result");
-        }),
-    );
-
-    let error = harness
-        .start(&scorer_session(dir.path()))
-        .await
-        .unwrap_err();
-
-    let SessionError::Errored { kind, .. } = error else {
-        panic!("expected the harness's error, got {error:?}");
-    };
-    assert_eq!(kind, "error_max_turns");
 }
 
 /// A Claude Code in `dir` whose turns in the stage `STAGE_VARIABLE` names

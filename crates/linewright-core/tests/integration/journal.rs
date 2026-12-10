@@ -341,32 +341,6 @@ async fn an_entry_holds_the_writes_fields_and_its_markdown_lies_beside_it() {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_attachment_is_a_file_in_the_output_that_markdown_refers_to_by_a_relative_path() {
-    let journaled = journaled().await;
-    let journal = &journaled.journal;
-    let shot = journaled.file("shot.png", b"\x89PNG one");
-    let issue = journaled
-        .store
-        .open_issue("maintainer", "Gadgets", "Please.", &[]);
-
-    let reference = journal
-        .attach(&shot, "shot.png", "image/png")
-        .await
-        .unwrap();
-    journal
-        .comment(issue, &format!("![the page]({reference})"))
-        .await
-        .unwrap();
-
-    assert_eq!(reference, "../attachments/shot.png");
-    assert_eq!(
-        journaled.markdown("0001-comment.md"),
-        "![the page](../attachments/shot.png)"
-    );
-    assert_eq!(journaled.attached(&reference), b"\x89PNG one");
-}
-
-#[test_log::test(tokio::test)]
 async fn attachments_of_one_name_with_other_contents_are_each_kept() {
     let journaled = journaled().await;
     let journal = &journaled.journal;

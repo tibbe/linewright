@@ -53,8 +53,7 @@ pub enum Step {
     /// The text on standard error.
     Stderr(String),
     /// Appends its arguments, one per line and then a blank line, to
-    /// `dir/args.log`, `GH_TOKEN=… GITHUB_TOKEN=…` to `dir/tokens.log`,
-    /// `TMPDIR=…` to `dir/tmpdir.log`, `$CLAUDE_CODE_SHELL` to
+    /// `dir/args.log`, `TMPDIR=…` to `dir/tmpdir.log`, `$CLAUDE_CODE_SHELL` to
     /// `dir/shell.log` and the turn as a [`LoggedTurn`] line to
     /// `dir/turns.jsonl`, and writes the environment it was spawned with as
     /// `NAME=value` lines over `dir/env.log`.

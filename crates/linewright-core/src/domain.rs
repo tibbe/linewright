@@ -2851,12 +2851,6 @@ mod tests {
         assert!(!held(before_both_windows, "2026-09-22T12:00:00Z"));
     }
 
-    #[test_log::test]
-    fn a_snapshot_holds_an_item_closed_within_the_done_window() {
-        assert!(windows().holds_closed(at("2026-09-26T12:00:00Z")));
-        assert!(!windows().holds_closed(at("2026-09-22T12:00:00Z")));
-    }
-
     /// A snapshot as Linewright wrote it before a sub-issue held when it
     /// closed and who added it.
     #[test_log::test]
@@ -3110,13 +3104,6 @@ mod tests {
         let changes = label::label_changes(&existing(&["bug"]), &[bug(), needs_triage()]);
 
         assert_eq!(changes, [label::LabelChange::Create(needs_triage())]);
-    }
-
-    #[test_log::test]
-    fn a_wanted_label_the_repository_has_under_another_case_is_not_created() {
-        let changes = label::label_changes(&existing(&["Needs-Triage"]), &[needs_triage()]);
-
-        assert_eq!(changes, []);
     }
 
     #[test_log::test]

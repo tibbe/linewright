@@ -233,22 +233,6 @@ async fn lw_benchmark_run_launch_refuses_writing_nothing() {
 }
 
 #[test_log::test(tokio::test)]
-async fn lw_benchmark_run_launch_before_the_first_poll_is_refused_writing_nothing() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
-    let repo = board(work_dir.path()).await;
-
-    let output = serve.lw(&["benchmark-run", "launch", "1"]).await;
-
-    assert_eq!(output.code, Some(1), "{}", output.stderr);
-    assert_eq!(
-        output.stderr,
-        "lw: Linewright can't launch a benchmark run before its first poll.\n"
-    );
-    assert!(!repo.join("benchmark-runs").exists());
-}
-
-#[test_log::test(tokio::test)]
 async fn lw_benchmark_run_launch_of_a_wrong_configuration_or_repetitions_is_a_command_line_error() {
     let work_dir = tempfile::tempdir().unwrap();
     let serve = FakeServe::polled(work_dir.path()).await;

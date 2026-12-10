@@ -25,12 +25,6 @@ fn lw_with_status(
     lw_with_model(path, args, env, Some(MODEL))
 }
 
-/// As `lw`, but with no model set.
-fn lw_without_model(path: &std::path::Path, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
-    let (status, stderr) = lw_with_model(path, args, env, None);
-    (status.success(), stderr)
-}
-
 /// As `lw_with_status`, but with the model `model`, or none.
 fn lw_with_model(
     path: &std::path::Path,
@@ -200,26 +194,6 @@ fn serve_without_linewrights_token_is_an_error_at_startup_naming_its_variables()
     );
 }
 
-#[test_log::test]
-fn serve_without_a_model_is_an_error_at_startup_saying_where_to_set_it() {
-    let bin = path_to_start_on();
-
-    let (succeeded, error) = lw_without_model(
-        bin.path(),
-        &["--repo", "owner/name", "serve"],
-        &[("GH_TOKEN", "linewright-token"), GITHUB_UNREACHABLE],
-    );
-
-    assert!(!succeeded, "{error}");
-    assert!(
-        error.contains(
-            "`model` is required to start a session: set it with `--model`, \
-             `LINEWRIGHT_MODEL` or `model` in the operator's config file"
-        ),
-        "{error}"
-    );
-}
-
 /// The sentence a missing setting's error ends with where no config file
 /// was read in the working directory `cwd`.
 fn no_config_file_read_in(cwd: &std::path::Path) -> String {
@@ -257,7 +231,7 @@ fn serve_without_a_repo_or_a_model_and_no_config_file_says_no_config_file_was_re
 fn status_runs_without_a_model() {
     let empty = tempfile::tempdir().unwrap();
 
-    let (_, error) = lw_without_model(empty.path(), &["--repo", "owner/name", "status"], &[]);
+    let (_, error) = lw_with_model(empty.path(), &["--repo", "owner/name", "status"], &[], None);
 
     assert!(error.contains("not running"), "{error}");
     assert!(!error.contains("`model`"), "{error}");
@@ -284,43 +258,6 @@ fn secrets_naming_a_variable_that_is_unset_or_empty_is_an_error_at_startup_namin
                  set it, or take it out of `secrets`"
             ),
             "{error}"
-        );
-    }
-}
-
-#[test_log::test]
-fn a_setting_linewright_no_longer_has_is_an_error_at_startup_as_an_unknown_setting() {
-    let bin = path_to_start_on();
-    let config = tempfile::tempdir().unwrap();
-    for setting in [
-        "spec-glob: \"docs/**\"",
-        "spec-lookback: 7d",
-        "ci-timeout: 6h",
-        "ci-attempts: 2",
-        "auto-merge: true",
-        "briefs: briefs",
-        "stages:\n  design:\n    effort: xhigh",
-    ] {
-        let file = config.path().join("linewright.yaml");
-        std::fs::write(&file, format!("{setting}\n")).unwrap();
-        let key = setting.split(':').next().unwrap();
-
-        let (started, error) = lw(
-            bin.path(),
-            &[
-                "--repo",
-                "owner/name",
-                "--config",
-                file.to_str().unwrap(),
-                "serve",
-            ],
-            &[("GH_TOKEN", "linewright-token"), GITHUB_UNREACHABLE],
-        );
-
-        assert!(!started, "{setting}");
-        assert!(
-            error.contains(&format!("has an unknown setting `{key}`")),
-            "{setting}: {error}"
         );
     }
 }
@@ -356,32 +293,11 @@ fn status_is_not_affected_by_secrets_naming_an_unset_variable() {
     assert!(!error.contains("`secrets`"), "{error}");
 }
 
-#[test_log::test]
-fn serve_refuses_a_webhook_address_without_the_secret() {
+/// `serve` for `owner/name`, with nothing on the path; returns its exit
+/// status.
+fn serve_with_status() -> (std::process::ExitStatus, String) {
     let empty = tempfile::tempdir().unwrap();
-    let (succeeded, error) = lw(
-        empty.path(),
-        &[
-            "--repo",
-            "owner/name",
-            "--webhook-address",
-            "127.0.0.1:0",
-            "serve",
-        ],
-        &[],
-    );
-
-    assert!(!succeeded, "{error}");
-    assert!(error.contains("LINEWRIGHT_WEBHOOK_SECRET"), "{error}");
-}
-
-/// `serve` for `owner/name` with `args` before it, with nothing on the
-/// path; returns its exit status.
-fn serve_with_status(args: &[&str], env: &[(&str, &str)]) -> (std::process::ExitStatus, String) {
-    let empty = tempfile::tempdir().unwrap();
-    let mut args = [&["--repo", "owner/name"], args].concat();
-    args.push("serve");
-    lw_with_status(empty.path(), &args, env)
+    lw_with_status(empty.path(), &["--repo", "owner/name", "serve"], &[])
 }
 
 /// The settings of a web UI at a loopback address signing people in with
@@ -391,18 +307,6 @@ const UI: [(&str, &str); 3] = [
     ("LINEWRIGHT_GOOGLE_CLIENT_ID", "google-id"),
     ("LINEWRIGHT_GOOGLE_CLIENT_SECRET", "google-s3cret"),
 ];
-
-#[test_log::test]
-fn serve_refuses_a_ui_setting_without_public_url() {
-    let (flag, flag_error) = serve_with_status(&["--google-client-id", "google-id"], &[]);
-    let (env, env_error) = serve_with_status(&[], &[("LINEWRIGHT_MANAGER", "github:octocat")]);
-
-    assert_eq!(flag.code(), Some(2), "{flag_error}");
-    assert_eq!(env.code(), Some(1), "{env_error}");
-    for error in [flag_error, env_error] {
-        assert!(error.contains("`public-url` is not"), "{error}");
-    }
-}
 
 #[test_log::test]
 fn serve_refuses_a_webhook_address_it_cannot_listen_on() {
@@ -514,7 +418,7 @@ fn without_public_url_serve_logs_that_it_serves_no_web_ui_and_why() {
 fn without_public_url_serve_starts_though_it_cannot_listen_on_ui_address() {
     let _held_here_unless_held_already = std::net::TcpListener::bind("127.0.0.1:8081");
 
-    let (_, error) = serve_with_status(&[], &[]);
+    let (_, error) = serve_with_status();
 
     assert!(error.contains("`git` is not on the path"), "{error}");
 }

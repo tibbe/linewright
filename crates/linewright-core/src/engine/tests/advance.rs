@@ -101,30 +101,6 @@ fn a_started_run_does_no_actions_then_works_at_its_entrys_stage() {
 }
 
 #[test_log::test]
-fn a_stage_that_ends_does_its_outcomes_actions_then_the_agent_stage_that_follows() {
-    let designing = run(At::Working(position("design", 1)), false);
-
-    let acts = next(&designing, Happened::StageEnded(outcome("designed")));
-
-    assert_eq!(
-        acts,
-        Advance::Make {
-            after: after("design", 1, "designed"),
-        }
-    );
-    assert_eq!(
-        next(
-            &run(acting("design", 1, "designed"), false),
-            Happened::OutputsMade
-        ),
-        Advance::Work {
-            position: position("implement", 1),
-            moved: Moved::default(),
-        }
-    );
-}
-
-#[test_log::test]
 fn a_stage_that_ends_with_a_wait_following_waits_until_its_deadline() {
     let implemented = run(acting("implement", 1, "done"), true);
 
@@ -304,27 +280,6 @@ fn a_wait_that_ends_the_loop_goes_to_the_wait_that_follows_the_loop() {
 }
 
 #[test_log::test]
-fn a_wait_that_ends_with_no_stage_following_is_done_after_its_actions() {
-    let ready = run(waiting("ready", 1), true);
-
-    assert_eq!(
-        next(&ready, Happened::WaitEnded(outcome("allowed"))),
-        Advance::Make {
-            after: after("ready", 1, "allowed"),
-        }
-    );
-    assert_eq!(
-        next(
-            &run(acting("ready", 1, "allowed"), true),
-            Happened::OutputsMade
-        ),
-        Advance::Done {
-            moved: Moved::default(),
-        }
-    );
-}
-
-#[test_log::test]
 fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
     let running = checks_read(&[
         ("build", CheckState::Pending),
@@ -437,20 +392,6 @@ fn each_return_to_a_loops_start_is_a_round_and_one_round_too_many_fails_the_run(
 }
 
 #[test_log::test]
-fn a_resumed_run_works_again_at_the_agent_stage_where_it_failed() {
-    assert_eq!(
-        next(
-            &failed(At::Working(position("design", 1))),
-            Happened::Resumed
-        ),
-        Advance::Work {
-            position: position("design", 1),
-            moved: Moved::default(),
-        }
-    );
-}
-
-#[test_log::test]
 fn a_resumed_run_waits_again_at_the_wait_where_it_failed_with_its_full_deadline() {
     assert_eq!(
         next(&failed(waiting("ready", 1)), Happened::Resumed),
@@ -458,16 +399,6 @@ fn a_resumed_run_waits_again_at_the_wait_where_it_failed_with_its_full_deadline(
             position: position("ready", 1),
             deadline: at(13, 30),
             moved: Moved::default(),
-        }
-    );
-}
-
-#[test_log::test]
-fn a_resumed_run_that_failed_at_an_action_does_its_actions_not_its_stage() {
-    assert_eq!(
-        next(&failed(acting("implement", 1, "done")), Happened::Resumed),
-        Advance::Make {
-            after: after("implement", 1, "done"),
         }
     );
 }

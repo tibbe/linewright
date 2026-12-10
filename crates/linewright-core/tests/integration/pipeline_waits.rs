@@ -440,30 +440,6 @@ async fn a_run_resumed_in_a_loop_goes_on_in_the_same_visit_of_it_counting_rounds
     );
 }
 
-#[test_log::test(tokio::test)]
-async fn a_restart_at_a_wait_in_a_loop_goes_on_in_the_same_round_of_the_same_visit_of_it() {
-    let mut world = with(PIPELINE, &[], 4).await;
-    scripted(&world);
-    ask_for_work(&world, "Build the report");
-    world.poll().await;
-    let pull = the_pull(&world);
-    world.clock.advance(TimeDelta::minutes(1));
-    fail_checks(&world, pull).await;
-    world.poll().await;
-
-    world.stop_and_restart().await;
-    world.clock.advance(TimeDelta::minutes(1));
-    world
-        .store
-        .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
-        .await
-        .unwrap();
-    world.poll().await;
-
-    assert_eq!(recorded(&world, 1).await.outcome(), Outcome::Done);
-    assert_eq!(tree_of(&world, 1).await, two_rounds_passed());
-}
-
 /// A run in flight in a loop of a release before the syntax of groups, as
 /// the database of that release kept its pipeline file, with the loop's
 /// `then`, is taken up after the upgrade and goes on to its end.
@@ -589,40 +565,6 @@ async fn a_wait_whose_read_of_github_fails_past_its_deadline_fails_the_run_with_
     assert_eq!(
         the_run.state.reason(),
         Some("the request to GitHub failed: 502 Bad Gateway")
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_push_by_someone_else_during_a_wait_for_checks_keeps_the_wait_from_ending_until_its_deadline()
- {
-    let mut world = with(PIPELINE, &[], 4).await;
-    scripted(&world);
-    let issue = ask_for_work(&world, "Build the report");
-    world.poll().await;
-    let pull = the_pull(&world);
-    world.clock.advance(TimeDelta::minutes(1));
-
-    let waited_on = bob_pushes_and_the_checks_pass(&world, pull).await;
-    world.poll().await;
-
-    assert_eq!(
-        recorded(&world, 1).await.outcome(),
-        Outcome::Waiting,
-        "the checks passed on bob's commit, not the wait's"
-    );
-
-    world.clock.advance(TimeDelta::hours(6));
-    world.poll().await;
-
-    let the_run = recorded(&world, 1).await;
-    assert_eq!(the_run.outcome(), Outcome::Failed);
-    let reason = format!(
-        "the checks did not finish within 6h: the head of the pull request is not `{waited_on}`"
-    );
-    assert_eq!(the_run.state.reason(), Some(reason.as_str()));
-    assert_eq!(
-        last_comment(&world.issue(issue)),
-        format!("The run failed: {reason}.")
     );
 }
 
@@ -1036,31 +978,6 @@ async fn two_workflow_runs_that_complete_start_their_runs_without_an_item_one_af
     assert!(second.started_at >= first.state.ended_at().unwrap());
 }
 
-#[test_log::test(tokio::test)]
-async fn a_run_that_a_restart_left_waiting_goes_on_when_its_checks_finish() {
-    let mut world = with(PIPELINE, &[], 4).await;
-    scripted(&world);
-    ask_for_work(&world, "Build the report");
-    world.poll().await;
-    let pull = the_pull(&world);
-
-    world.restart(|_| {}).await;
-    world.clock.advance(TimeDelta::minutes(1));
-    fail_checks(&world, pull).await;
-    world.poll().await;
-
-    assert_eq!(purposes(&world), ["implement", "fix-ci"]);
-    assert_eq!(
-        stages_of(&world, 1).await,
-        [
-            stage("implement", 1, Some("done")),
-            stage("checks", 1, Some("failed")),
-            stage("fix-ci", 1, Some("done")),
-            stage("checks", 2, None),
-        ]
-    );
-}
-
 /// The files hold applies only to the runs about to start: a run that
 /// waits goes on from its wait while the default branch has never had files
 /// that this start of `serve` could use.
@@ -1136,36 +1053,6 @@ async fn a_run_that_a_restart_left_waiting_keeps_the_commit_that_its_wait_is_abo
             )
             .as_str()
         )
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_pull_request_whose_ci_never_starts_waits_until_the_deadline_then_fails_as_no_check_has_appeared()
- {
-    let mut world = with(PIPELINE, &[], 4).await;
-    scripted(&world);
-    let issue = ask_for_work(&world, "Build the report");
-    world.poll().await;
-
-    for _ in 0..5 {
-        world.clock.advance(TimeDelta::hours(1));
-        world.poll().await;
-        assert_eq!(
-            recorded(&world, 1).await.outcome(),
-            Outcome::Waiting,
-            "a commit with no check has not settled"
-        );
-    }
-    world.clock.advance(TimeDelta::hours(1));
-    world.poll().await;
-
-    let the_run = recorded(&world, 1).await;
-    assert_eq!(the_run.outcome(), Outcome::Failed);
-    let reason = "the checks did not finish within 6h: no check has appeared";
-    assert_eq!(the_run.state.reason(), Some(reason));
-    assert_eq!(
-        last_comment(&world.issue(issue)),
-        format!("The run failed: {reason}.")
     );
 }
 

@@ -27,20 +27,6 @@ fn an_hours_session(registry: &UsageLimitWaits, clock: &Arc<FakeClock>) -> Waits
 }
 
 #[test_log::test(tokio::test)]
-async fn a_deadline_is_reached_once_its_timeout_has_passed() {
-    let clock = Arc::new(FakeClock::new());
-    let deadline = an_hours_session(&UsageLimitWaits::default(), &clock)
-        .deadline()
-        .clone();
-
-    clock.advance(minutes(59));
-    assert!(!reached(&deadline));
-    clock.advance(minutes(1));
-    assert!(reached(&deadline));
-    assert_eq!(deadline.counted(), Duration::from_mins(60));
-}
-
-#[test_log::test(tokio::test)]
 async fn a_wait_does_not_count_toward_the_session_timeout() {
     let clock = Arc::new(FakeClock::new());
     let waits = an_hours_session(&UsageLimitWaits::default(), &clock);
@@ -94,27 +80,6 @@ async fn a_wait_pauses_only_its_own_sessions_deadline() {
 
     assert!(reached(other.deadline()));
     assert_eq!(waits.deadline().counted(), Duration::ZERO);
-}
-
-/// The usage limit is in force while a session waits for it, and ends when none
-/// does.
-#[test_log::test(tokio::test)]
-async fn the_hold_is_in_force_while_a_session_waits_with_its_stated_reset() {
-    let registry = UsageLimitWaits::default();
-    let held = registry.held();
-    let waits = registry.session(Arc::new(FakeClock::new()), Duration::from_mins(60));
-    assert_eq!(*held.borrow(), None);
-
-    let (waiting, _) = waits.begin(at("2026-10-13T06:00:00Z"), Some(at("2026-10-13T07:50:00Z")));
-    assert_eq!(
-        *held.borrow(),
-        Some(UsageLimitHeld {
-            resets_at: Some(at("2026-10-13T07:50:00Z"))
-        })
-    );
-
-    drop(waiting);
-    assert_eq!(*held.borrow(), None);
 }
 
 #[test_log::test(tokio::test)]

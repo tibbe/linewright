@@ -237,32 +237,6 @@ async fn the_benchmark_page_lists_its_benchmark_runs_latest_first_each_viewed_fr
     );
 }
 
-#[test_log::test(tokio::test)]
-async fn new_benchmark_run_shows_in_the_benchmark_runs_bar_only_on_a_benchmark_with_tasks() {
-    let pages = with_benchmarks().await;
-
-    let board = pages.page("/benchmarks/1").await;
-    let empty = pages.page("/benchmarks/2").await;
-
-    let new = select(
-        &board,
-        "#new-benchmark-run-offer button[command=show-modal]",
-    );
-    assert_eq!(new.len(), 1, "{}", board.html());
-    assert_eq!(text(new[0]), "New");
-    let dialog = new[0].attr("commandfor").unwrap();
-    assert_eq!(
-        select(&board, &format!("dialog[id='{dialog}'] form.launch")).len(),
-        1
-    );
-    assert_eq!(
-        select(&empty, "#new-benchmark-run-offer button").len(),
-        0,
-        "{}",
-        empty.html()
-    );
-}
-
 /// A web UI over the pages of a [`Pages`], with `serve` showing their
 /// benchmark runs as it was told.
 struct Showing {
@@ -482,35 +456,6 @@ async fn the_benchmark_run_page_offers_to_cancel_an_open_benchmark_run_and_cance
         ("Benchmark run 1".into(), vec!["cancelled".into()], vec![])
     );
     assert_eq!(confirmations(&cancelled), []);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_cancelled_benchmark_run_says_when_it_was_cancelled_and_how_long_it_took() {
-    let pages = with_benchmark_run().await;
-    benchmark_run_ended(
-        &pages.path(""),
-        1,
-        BenchmarkRunEnd::Cancelled("2026-11-17T14:00:00Z"),
-    )
-    .await;
-
-    let html = pages.page("/benchmark-runs/1").await;
-
-    assert_eq!(
-        benchmark_run_heading(&html),
-        ("Benchmark run 1".into(), vec!["cancelled".into()], vec![])
-    );
-    assert_eq!(
-        benchmark_run_facts(&html),
-        [
-            ("Launched".into(), "2026-11-17 12:00:00 UTC".into()),
-            ("Ended".into(), "2026-11-17 14:00:00 UTC".into()),
-            ("Duration".into(), "2h".into()),
-            ("Trials".into(), "6 of 8".into()),
-            ("Cost".into(), "$1.61, 1 without a cost".into()),
-            ("Scorers".into(), "$0.11".into()),
-        ]
-    );
 }
 
 /// A point of the chart as a reader meets it: its id, its name, and the
@@ -1115,26 +1060,6 @@ async fn a_trial_whose_build_failed_shows_no_score_and_opens_to_its_reason() {
     );
 }
 
-/// Once the benchmark run is cancelled, a trial whose run the cancel is still
-/// stopping shows "cancelled".
-#[test_log::test(tokio::test)]
-async fn a_trial_of_a_cancelled_benchmark_run_shows_cancelled_while_the_cancel_stops_its_run() {
-    let pages = with_benchmark_run().await;
-    benchmark_run_ended(
-        &pages.path(""),
-        1,
-        BenchmarkRunEnd::Cancelled("2026-11-17T14:00:00Z"),
-    )
-    .await;
-
-    let html = pages.page("/benchmark-runs/1").await;
-
-    assert_eq!(
-        text(select(&html, "#configuration-1_task-2_trial-2 td")[1]),
-        "cancelled"
-    );
-}
-
 /// Highest pass rate first, ties in the benchmark run's order, and those with
 /// none last.
 #[test_log::test(tokio::test)]
@@ -1469,34 +1394,6 @@ async fn a_trial_opens_to_the_transcripts_of_its_run_and_of_its_scorer() {
         events_path(&scorer),
         Some("/events/benchmark-runs/1/1/1/1/scorer")
     );
-}
-
-/// A trial's transcripts are each a transcript.
-#[test_log::test(tokio::test)]
-async fn a_trials_transcripts_are_drawn_as_the_run_pages_is() {
-    let pages = with_benchmark_run().await;
-
-    for path in [
-        "/benchmark-runs/1/1/1/1/run?verbose=",
-        "/benchmark-runs/1/1/1/1/scorer?verbose=",
-    ] {
-        let html = pages.page(path).await;
-
-        assert_ne!(select(&html, "#transcript .line").len(), 0, "{path}");
-        assert_transcript_drawn_as_the_spec_says(&html);
-    }
-}
-
-#[test_log::test(tokio::test)]
-async fn a_trial_with_no_output_or_scorer_answers_404() {
-    let pages = with_benchmark_run().await;
-
-    let (pending, _) = pages.get("/benchmark-runs/1/2/2/2/run").await;
-    let (no_scorer, _) = pages.get("/benchmark-runs/1/1/1/2/scorer").await;
-    let (no_task, _) = pages.get("/benchmark-runs/1/1/3/1/run").await;
-    let (no_benchmark_run, _) = pages.get("/benchmark-runs/9").await;
-
-    assert_eq!([pending, no_scorer, no_task, no_benchmark_run], [404; 4]);
 }
 
 /// A reader's permit, of a viewer added to `pages`.

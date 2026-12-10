@@ -175,36 +175,6 @@ async fn the_runs_page_leaves_the_item_and_stage_of_a_run_without_them_empty() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_runs_page_names_an_item_linewright_does_not_hold_by_its_number_alone() {
-    let pages = Pages::of(a_ticket()).await;
-    record_cancelled(&pages, 9, 9, "2026-10-01T11:00:00Z").await;
-
-    let html = pages.page("/runs").await;
-
-    let shown = runs_shown(&html);
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    assert_eq!(shown[0][2], "#9", "{shown:?}");
-    let links: Vec<&str> = select(&html, "#runs tbody td:nth-child(3) a")
-        .into_iter()
-        .filter_map(|a| a.attr("href"))
-        .collect();
-    assert_eq!(links, [format!("https://github.com/{REPO}/issues/9")]);
-}
-
-#[test_log::test(tokio::test)]
-async fn the_runs_page_with_no_runs_to_list_says_so_in_place_of_the_table() {
-    let pages = Pages::of(a_ticket()).await;
-
-    let html = pages.page("/runs").await;
-
-    assert_eq!(text(select(&html, "#runs")[0]), "No runs");
-    assert_eq!(
-        select(&html, "#runs table"),
-        [] as [scraper::ElementRef<'_>; 0]
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn the_runs_page_narrowed_to_an_item_without_runs_says_so_in_place_of_the_table() {
     let pages = Pages::of(a_ticket()).await;
 

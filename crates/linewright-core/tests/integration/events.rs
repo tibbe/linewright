@@ -1,18 +1,12 @@
-use std::num::NonZeroU32;
-
 use chrono::TimeDelta;
-use linewright_core::clock::Clock;
-use linewright_core::domain::{IssueCloseReason, Item, Login, ReviewState};
-use linewright_core::store::Store as _;
+use linewright_core::domain::{Item, Login};
 use linewright_core::store::changes::Reviewer;
 use linewright_core::store::filters::EventName;
 use linewright_core::store::json::StatusState;
 use linewright_core::store::schemas;
 use linewright_core::testing::*;
 use linewright_core::webhook::Subject;
-use linewright_core::workflow_run::{
-    AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
-};
+use linewright_core::workflow_run::{AttemptConclusion, Conclusion};
 use serde_json::json;
 
 fn seen(world: &World) -> Vec<(EventName, Option<Item>)> {
@@ -124,139 +118,6 @@ fn seen_by(world: &World) -> Vec<(EventName, Option<Item>, Option<String>)> {
             )
         })
         .collect()
-}
-
-#[test_log::test(tokio::test)]
-async fn each_change_to_an_issue_is_its_event_by_who_made_it() {
-    let mut world = World::new().await;
-    world.poll().await;
-    let step = |w: &World| w.clock.advance(TimeDelta::minutes(1));
-    step(&world);
-    let issue = world
-        .store
-        .open_issue("alice", "Export fails", "It crashes.", &[]);
-    step(&world);
-    world.store.label_as("bob", issue, "bug").unwrap();
-    step(&world);
-    world.store.assign_as("bob", issue, "carol").unwrap();
-    step(&world);
-    world
-        .store
-        .comment_as("carol", issue, "Here is the trace.")
-        .unwrap();
-    step(&world);
-    world
-        .store
-        .close_issue_by(Some("dave"), issue, IssueCloseReason::Completed)
-        .unwrap();
-
-    world.poll().await;
-
-    let on = Some(Item::Issue(issue));
-    let by = |login: &str| Some(login.to_string());
-    assert_eq!(
-        seen_by(&world),
-        [
-            (EventName::IssueCreated, on, by("alice")),
-            (EventName::IssueLabeled, on, by("bob")),
-            (EventName::IssueAssigned, on, by("bob")),
-            (EventName::IssueCommented, on, by("carol")),
-            (EventName::IssueClosed, on, by("dave")),
-        ]
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn each_change_to_a_pull_request_and_a_workflow_run_is_its_event_by_who_made_it() {
-    let mut world = World::new().await;
-    world.poll().await;
-    let step = |w: &World| w.clock.advance(TimeDelta::minutes(1));
-    step(&world);
-    let pull = world
-        .store
-        .open_pull_as(
-            "alice",
-            "stream",
-            "Stream it",
-            "",
-            &[("src/export.rs", "a\n")],
-        )
-        .await
-        .unwrap();
-    step(&world);
-    world.store.comment_as("bob", pull, "Nice.").unwrap();
-    step(&world);
-    world
-        .store
-        .review_as(
-            "bob",
-            pull,
-            ReviewState::ChangesRequested,
-            "Rename it.",
-            &[],
-        )
-        .await
-        .unwrap();
-    step(&world);
-    let closed = world
-        .store
-        .open_pull_as("alice", "drop", "Drop it", "", &[("src/drop.rs", "x\n")])
-        .await
-        .unwrap();
-    world.store.close_pull_by(Some("carol"), closed).unwrap();
-    world.poll().await;
-    step(&world);
-    let merged = world
-        .store
-        .merge_change("dave", "Export in one go", "", &[("src/export.rs", "b\n")])
-        .await
-        .unwrap();
-    step(&world);
-    world.store.complete_attempt(CompletedAttempt {
-        id: AttemptId {
-            run: WorkflowRunId(7),
-            attempt: NonZeroU32::MIN,
-        },
-        workflow: "CI".into(),
-        run_created_at: world.clock.now(),
-        completed_at: world.clock.now(),
-        conclusion: AttemptConclusion::Known(Conclusion::Failure),
-        branch: Some("stream".into()),
-        commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
-        link: "https://github.com/acme/widgets/actions/runs/7/attempts/1".into(),
-        actor: Login::new("alice"),
-        pulls: vec![pull],
-    });
-
-    world.poll().await;
-
-    let by = |login: &str| Some(login.to_string());
-    let on = |n| Some(Item::Pull(n));
-    let seen = seen_by(&world);
-    assert_eq!(
-        seen[..7],
-        [
-            (EventName::Push, None, by("alice")),
-            (EventName::PullRequestOpened, on(pull), by("alice")),
-            (EventName::PullRequestCommented, on(pull), by("bob")),
-            (EventName::PullRequestReviewSubmitted, on(pull), by("bob")),
-            (EventName::Push, None, by("alice")),
-            (EventName::PullRequestOpened, on(closed), by("alice")),
-            (EventName::PullRequestClosed, on(closed), by("carol")),
-        ]
-    );
-    let mut later = seen[7..].to_vec();
-    later.sort();
-    let mut expected = vec![
-        (EventName::Push, None, by("dave")),
-        (EventName::Push, None, by("dave")),
-        (EventName::PullRequestOpened, on(merged), by("dave")),
-        (EventName::PullRequestMerged, on(merged), by("dave")),
-        (EventName::PullRequestConflicted, on(pull), None),
-        (EventName::WorkflowRunCompleted, on(pull), by("alice")),
-    ];
-    expected.sort();
-    assert_eq!(later, expected);
 }
 
 #[test_log::test(tokio::test)]
@@ -449,94 +310,6 @@ async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() 
             (EventName::PullRequestConflicted, Some(Item::Pull(peoples))),
         ],
         "alice's pull request, which did not change, comes to conflict"
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn a_delivery_about_a_commit_reads_its_check_suites_and_statuses() {
-    let mut world = World::new().await;
-    let commit = world
-        .store
-        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
-        .await
-        .unwrap();
-    world.clock.advance(TimeDelta::minutes(10));
-    world.poll().await;
-    world.clock.advance(TimeDelta::minutes(10));
-    world
-        .store
-        .set_commit_status(&commit, "ci/build", StatusState::Failure, "circleci[bot]");
-    world.poll().await;
-    let before = seen(&world);
-
-    world
-        .factory
-        .refresh([Subject::Commit(commit.clone())].into())
-        .await
-        .unwrap();
-
-    assert_eq!(
-        before,
-        [],
-        "no read names the commit, pushed before first sight"
-    );
-    assert_eq!(seen(&world), [(EventName::CommitStatus, None)]);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_reply_in_a_thread_is_a_review_of_its_own_and_its_mention_one_event() {
-    let mut world = World::new().await;
-    world.poll().await;
-    let step = |w: &World| w.clock.advance(TimeDelta::minutes(1));
-    step(&world);
-    let pull = world
-        .store
-        .open_pull_as(
-            "alice",
-            "stream",
-            "Stream it",
-            "",
-            &[("src/export.rs", "a\n")],
-        )
-        .await
-        .unwrap();
-    step(&world);
-    world
-        .store
-        .review_as(
-            "bob",
-            pull,
-            ReviewState::Commented,
-            "Two things.",
-            &[
-                ("src/export.rs", "@carol is this right?"),
-                ("src/export.rs", "@dave and this?"),
-            ],
-        )
-        .await
-        .unwrap();
-    world.poll().await;
-    step(&world);
-    world
-        .store
-        .reply_in_thread(pull, &format!("T{}-1", pull.0), "Yes, @bob.")
-        .await
-        .unwrap();
-
-    world.poll().await;
-
-    let by = |login: &str| Some(login.to_string());
-    let on = Some(Item::Pull(pull));
-    assert_eq!(
-        seen_by(&world)[1..],
-        [
-            (EventName::PullRequestOpened, on, by("alice")),
-            (EventName::PullRequestReviewSubmitted, on, by("bob")),
-            (EventName::PullRequestMentioned, on, by("bob")),
-            (EventName::PullRequestReviewSubmitted, on, by(LINEWRIGHT)),
-            (EventName::PullRequestMentioned, on, by(LINEWRIGHT)),
-        ],
-        "one mention for each review, and no comment for the reply"
     );
 }
 

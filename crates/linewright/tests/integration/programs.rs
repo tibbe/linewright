@@ -48,11 +48,10 @@ pub async fn lw_asking(work_dir: &Path, runtime_dir: &Path, cwd: &Path, args: &[
 }
 
 /// A stand-in for the `claude` program, written to `dir`: every turn answers
-/// `message`, appends the GitHub tokens it was given to `dir/tokens.log`, its
-/// temporary directory to `dir/tmpdir.log`, the shell it was told to use to
-/// `dir/shell.log` and its arguments, one per line and followed by a blank
-/// line, to `dir/args.log`, and writes the environment it was spawned with
-/// over `dir/env.log`.
+/// `message`, appends its temporary directory to `dir/tmpdir.log`, the shell
+/// it was told to use to `dir/shell.log` and its arguments, one per line and
+/// followed by a blank line, to `dir/args.log`, and writes the environment it
+/// was spawned with over `dir/env.log`.
 /// Like Claude Code under its config directory
 /// (<https://code.claude.com/docs/en/sessions>), it keeps each session's
 /// transcript as `dir/projects/repo/<session>.jsonl`.

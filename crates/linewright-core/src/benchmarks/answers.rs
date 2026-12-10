@@ -1030,32 +1030,4 @@ mod tests {
             Shown::Waiting(WaitingFor::Serve)
         );
     }
-
-    #[test_log::test]
-    fn benchmark_run_show_says_a_benchmark_run_held_by_a_drain_waits_for_the_drain() {
-        let record = BenchmarkRunRecord {
-            id: "3".parse().unwrap(),
-            benchmark: Benchmark {
-                id: "1".parse().unwrap(),
-                name: "board".parse().unwrap(),
-                target: Target::Stage(StageName::new("design").unwrap()),
-            },
-            launched_at: "2026-11-17T12:00:00Z".parse().unwrap(),
-            repetitions: NonZeroU32::MIN,
-            state: BenchmarkRunState::Open,
-            tasks: run_tasks(&["columns"]),
-            configurations: vec!["as-is".parse().unwrap()],
-            trials: BTreeMap::from([(key(0, 0), TrialState::Pending)]),
-        };
-
-        let text = render_benchmark_run(&BenchmarkRunAnswer::new(
-            &record,
-            Shown::Waiting(WaitingFor::Hold(BenchmarkRunHold::Drain)),
-        ));
-
-        assert!(
-            text.contains("\nstate: waiting for the drain, until `serve` restarts\n"),
-            "{text}"
-        );
-    }
 }

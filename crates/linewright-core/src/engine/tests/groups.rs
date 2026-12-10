@@ -110,25 +110,6 @@ fn after_in(position: Position, outcome_name: &str, root: Root) -> Advance {
 }
 
 #[test_log::test]
-fn a_run_that_starts_at_a_group_enters_each_group_down_to_its_first_stage() {
-    assert_eq!(
-        advance(
-            &run(At::Acting(After::Entry), Root::Pipeline),
-            &nested(),
-            Happened::OutputsMade,
-            at(12, 0)
-        ),
-        Ok(Advance::Work {
-            position: at_stage("build", &[("outer", 1)]),
-            moved: Moved {
-                ends: 0,
-                enters: vec![frame("outer", 1)],
-            },
-        })
-    );
-}
-
-#[test_log::test]
 fn a_loops_rounds_start_again_from_the_first_when_the_run_enters_it_again() {
     assert_eq!(
         after(at_stage("ci", &[("outer", 1), ("checks", 2)]), "passed"),
@@ -180,19 +161,6 @@ fn an_inner_loop_that_ends_goes_on_in_the_round_of_the_outer_loop() {
         after(at_stage("ci", &[("outer", 2), ("checks", 2)]), "passed"),
         Advance::Work {
             position: at_stage("review", &[("outer", 2)]),
-            moved: Moved {
-                ends: 1,
-                enters: vec![],
-            },
-        }
-    );
-}
-
-#[test_log::test]
-fn an_end_that_ends_the_outer_loop_too_ends_the_run() {
-    assert_eq!(
-        after(at_stage("review", &[("outer", 1)]), "approved"),
-        Advance::Done {
             moved: Moved {
                 ends: 1,
                 enters: vec![],

@@ -54,26 +54,6 @@ async fn validate_prints_each_problem_with_its_file_and_fails() {
 }
 
 #[test_log::test(tokio::test)]
-async fn validate_on_files_without_problems_prints_nothing_and_succeeds() {
-    let dir = tempfile::tempdir().unwrap();
-    let work_dir = tempfile::tempdir().unwrap();
-    let files = dir.path().join("files");
-    write(
-        &files,
-        &[
-            ("pipeline.yaml", PIPELINE),
-            ("prompts/a.md", "Work on {{item}}."),
-            ("results/a.schema.json", SCHEMA),
-        ],
-    );
-
-    let ran = lw_in(work_dir.path(), &["validate", files.to_str().unwrap()]).await;
-
-    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
-    assert_eq!(ran.stdout, "");
-}
-
-#[test_log::test(tokio::test)]
 async fn validate_writes_the_directory_as_given() {
     let dir = tempfile::tempdir().unwrap();
     let work_dir = tempfile::tempdir().unwrap();

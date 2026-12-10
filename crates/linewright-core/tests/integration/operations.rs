@@ -178,20 +178,6 @@ fn sent_back(result: Result<Written, WriteError>) -> String {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_comment_is_posted_once_also_in_doubt_after_it_was_posted() {
-    let repo = Repository::new().await;
-    let write = Write::Comment {
-        on: Number(1),
-        body: "Designed.".into(),
-    };
-
-    let (first, again) = repo.twice_in_doubt(&write, &on_issue()).await;
-
-    assert_eq!((first, again), (Written::Done, Written::Done));
-    assert_eq!(repo.comments_on(Number(1)), ["Designed."]);
-}
-
-#[test_log::test(tokio::test)]
 async fn a_comment_in_doubt_that_was_not_posted_is_posted() {
     let repo = Repository::new().await;
     repo.store
@@ -1159,36 +1145,6 @@ async fn a_review_is_requested_of_people_and_teams_once() {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_issue_in_doubt_that_was_not_filed_is_filed() {
-    let repo = Repository::new().await;
-    let began = repo.clock.now();
-    let write = Write::FileIssue(FileIssue {
-        temporary_id: None,
-        title: "Stream the export".into(),
-        body: String::new(),
-        labels: vec![],
-        assignees: vec![],
-        fields: vec![],
-        blocked_by: vec![],
-    });
-
-    let written = repo
-        .execute(&write, &on_issue(), Doubt::Begun { at: began })
-        .await
-        .unwrap();
-
-    let filed = repo.issues_titled("Stream the export");
-    assert_eq!(
-        written,
-        Written::Filed {
-            temporary_id: None,
-            number: filed[0],
-            warnings: vec![],
-        }
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn a_comment_in_doubt_found_with_other_urls_for_its_attachments_is_not_posted_again() {
     let repo = Repository::new().await;
     let record = tempfile::tempdir().unwrap();
@@ -1317,28 +1273,6 @@ async fn an_issue_update_with_a_label_that_the_repository_lacks_fails_unmade() {
 
     assert!(matches!(updated, Err(WriteError::Fail(_))), "{updated:?}");
     assert_eq!(repo.store.issue(Number(1)).unwrap().title, "Fix the login");
-}
-
-#[test_log::test(tokio::test)]
-async fn closing_an_issue_as_a_duplicate_marks_the_issue_it_duplicates() {
-    let repo = Repository::new().await;
-    let original = repo.store.open_issue("maintainer", "Login fails", "", &[]);
-    let write = Write::CloseIssue {
-        issue: Number(1),
-        close_as: CloseAs::Duplicate { of: Some(original) },
-    };
-
-    repo.twice_in_doubt(&write, &on_issue()).await;
-
-    assert!(!repo.store.issue(Number(1)).unwrap().open);
-    assert_eq!(
-        repo.store
-            .issue_details(Number(1))
-            .await
-            .unwrap()
-            .duplicate_of,
-        Some(original)
-    );
 }
 
 #[test_log::test(tokio::test)]

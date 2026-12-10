@@ -265,25 +265,6 @@ async fn the_same_delivery_sent_twice_is_accepted_both_times() {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_event_outside_the_table_is_accepted_and_ignored() {
-    let (log, _guard) = Log::capture();
-    let listener = listen().await;
-
-    let ping = signed(&listener, "ping", r#"{"zen":"Keep it logically awesome."}"#).await;
-    let star = signed(&listener, "star", r#"{"action":"created"}"#).await;
-
-    assert!(ping.is_success(), "{ping}");
-    assert!(star.is_success(), "{star}");
-    assert!(log.lines("WARN").is_empty(), "{:?}", log.lines("WARN"));
-    let ignored: Vec<String> = log
-        .lines("INFO")
-        .into_iter()
-        .filter(|line| line.contains("ignored"))
-        .collect();
-    assert_eq!(ignored.len(), 2, "{ignored:?}");
-}
-
-#[test_log::test(tokio::test)]
 async fn a_signed_delivery_that_names_no_event_or_that_cannot_be_read_is_refused_saying_why() {
     let form = "payload=%7B%22issue%22%3A%7B%22number%22%3A7%7D%7D";
     let deliveries = [

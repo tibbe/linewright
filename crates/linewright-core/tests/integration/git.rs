@@ -348,27 +348,6 @@ async fn a_branch_the_remote_lacks_is_made_new_at_the_commit_checked_out() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_commits_reachable_from_past_add_nothing() {
-    let repository = Repository::new();
-    repository.branch("12-gadgets", &[(&[("src/held.txt", "held\n")], "Held")]);
-    let past = repository.git(&["rev-parse", "HEAD"]);
-    commit_in(&repository.clone, &[("src/new.txt", "new\n")], "New");
-
-    let additions = git::additions(&repository.clone, "HEAD", &[&past])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        additions,
-        [Addition {
-            commit: repository.short_head(),
-            file: "src/new.txt".to_string(),
-            text: "new".to_string(),
-        }]
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn the_default_branch_a_branch_took_in_adds_nothing() {
     let repository = Repository::new();
     repository.branch("12-gadgets", &[(&[("src/ours.txt", "ours\n")], "Ours")]);

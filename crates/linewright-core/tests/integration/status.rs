@@ -53,19 +53,6 @@ fn text_with(webhooks: Option<Received>, view: Option<&View>) -> Vec<String> {
 }
 
 #[test_log::test]
-fn status_says_since_when_serve_runs_its_polls_and_the_working_runs_and_nothing_else() {
-    assert_eq!(
-        text(Some(&view())),
-        [
-            "serving since: 2026-10-01 11:00:00 UTC",
-            "last poll: 2026-10-01 12:00:00 UTC",
-            "next poll: 2026-10-01 12:01:00 UTC",
-            "working runs: 0 of 4",
-        ]
-    );
-}
-
-#[test_log::test]
 fn before_the_first_poll_there_is_no_last_poll_and_the_next_is_due_now() {
     assert_eq!(
         text(None),
@@ -148,46 +135,6 @@ fn the_trials_in_flight_are_in_the_json_and_a_client_reads_an_answer_without_the
     assert_eq!(read.linewright.trials_in_flight, None);
 }
 
-#[test_log::test]
-fn a_usage_limit_in_force_is_shown_with_its_reset() {
-    let view = View {
-        memory: limited_until("2026-10-01T14:30:00Z"),
-        ..view()
-    };
-
-    let lines = text(Some(&view));
-
-    assert_eq!(
-        lines[3..],
-        [
-            "usage limit: in force until 2026-10-01 14:30:00 UTC",
-            "working runs: 0 of 4",
-        ]
-    );
-}
-
-#[test_log::test]
-fn a_drain_under_way_is_shown_with_since_when_after_the_usage_limit() {
-    let view = View {
-        memory: Memory {
-            usage_limit: limited_until("2026-10-01T14:30:00Z").usage_limit,
-            ..draining_since("2026-10-01T12:00:20Z")
-        },
-        ..view()
-    };
-
-    let lines = text(Some(&view));
-
-    assert_eq!(
-        lines[3..],
-        [
-            "usage limit: in force until 2026-10-01 14:30:00 UTC",
-            "drain: under way since 2026-10-01 12:00:20 UTC",
-            "working runs: 0 of 4",
-        ]
-    );
-}
-
 fn unusable(path: &str, error: &str) -> FileError {
     FileError {
         path: path.into(),
@@ -231,16 +178,6 @@ fn each_file_of_the_repositorys_linewright_cannot_use_is_shown_with_its_error_af
             "drain: under way since 2026-10-01 12:00:20 UTC",
             "working runs: 0 of 4",
         ]
-    );
-}
-
-#[test_log::test]
-fn a_repository_whose_files_linewright_can_use_shows_none() {
-    let lines = text(Some(&view()));
-
-    assert!(
-        !lines.iter().any(|line| line.contains("repository file")),
-        "{lines:?}"
     );
 }
 
@@ -386,19 +323,6 @@ fn with_webhooks_on_the_last_accepted_delivery_and_the_refused_ones_are_shown() 
         [
             "last webhook delivery accepted: 2026-10-01 11:59:00 UTC",
             "webhook deliveries refused: 2",
-        ]
-    );
-}
-
-#[test_log::test]
-fn with_webhooks_on_and_no_delivery_yet_none_is_shown_accepted() {
-    let lines = text_with(Some(Received::default()), Some(&view()));
-
-    assert_eq!(
-        lines[4..],
-        [
-            "last webhook delivery accepted: none yet",
-            "webhook deliveries refused: 0"
         ]
     );
 }

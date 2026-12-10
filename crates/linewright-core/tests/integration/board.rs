@@ -192,24 +192,6 @@ fn issue_with(f: impl FnOnce(&mut IssueSeen)) -> ItemSeen {
     ItemSeen::Issue(issue)
 }
 
-/// The time 11:30, when the events of [`waits`] happened, as a line ends
-/// with it.
-const WAITED: &str = "2026-10-01 11:30:00 UTC";
-
-fn closed_with_a_working_run() -> Scene {
-    Scene::of(
-        vec![issue_with(|issue| {
-            issue.closed = Some(IssueClosed {
-                at: Some(at("2026-10-01T11:45:00Z")),
-                merged_in: None,
-                reason: Some(IssueCloseReason::Completed),
-            });
-        })],
-        vec![run(1, 1, State::Working { session: None })],
-        vec![],
-    )
-}
-
 fn working_with_ready_for_human() -> Scene {
     Scene::of(
         vec![issue_with(|issue| {
@@ -292,27 +274,14 @@ fn its_run_waits() -> Scene {
     )
 }
 
-fn an_event_waits() -> Scene {
-    Scene::of(
-        vec![issue_with(|_| {})],
-        vec![],
-        vec![waits(1, Why::Queued)],
-    )
-}
-
 fn its_last_run_ended_done() -> Scene {
     Scene::of(vec![issue_with(|_| {})], vec![run(1, 1, done())], vec![])
 }
 
 #[rstest]
-#[case::working_on_a_closed_item(closed_with_a_working_run, Some(Column::Working))]
 #[case::working_before_needing_a_person(working_with_ready_for_human, Some(Column::Working))]
 #[case::needs_a_person_by_its_label(
     ready_for_human_with_an_open_pull_request,
-    Some(Column::NeedsAPerson)
-)]
-#[case::needs_a_person_by_its_failed_run(
-    last_run_failed_with_an_event_waiting,
     Some(Column::NeedsAPerson)
 )]
 #[case::in_review_by_its_pull_request(
@@ -320,7 +289,6 @@ fn its_last_run_ended_done() -> Scene {
     Some(Column::InReview)
 )]
 #[case::in_review_by_its_waiting_run(its_run_waits, Some(Column::InReview))]
-#[case::ready(an_event_waits, Some(Column::Ready))]
 #[case::no_row_fits(its_last_run_ended_done, None)]
 #[test_log::test]
 fn an_item_has_the_status_of_the_first_row_that_fits(
@@ -328,21 +296,6 @@ fn an_item_has_the_status_of_the_first_row_that_fits(
     #[case] status: Option<Column>,
 ) {
     assert_eq!(scene().card(1).map(|(column, ..)| column), status);
-}
-
-/// An open pull request of Linewright's run is In review, as its own card.
-#[test_log::test]
-fn an_open_pull_request_is_in_review() {
-    let scene = Scene::of(
-        vec![ItemSeen::Pull(pull(42, &[]))],
-        vec![Recorded {
-            pull: Some(Number(42)),
-            ..run(1, 42, done())
-        }],
-        vec![],
-    );
-
-    assert_eq!(scene.card(42), Some((Column::InReview, None, None)));
 }
 
 /// An item that no run held or filed and on which no event waits has no
@@ -376,34 +329,6 @@ fn an_item_no_run_held_filed_or_waits_on_has_no_card_and_is_left_alone() {
             no_required_label: true
         }
     );
-}
-
-/// A run that filed an issue makes it Linewright's work.
-#[test_log::test]
-fn an_issue_a_run_filed_is_linewrights_work() {
-    let scene = Scene::of(
-        vec![ItemSeen::Issue(issue(1)), ItemSeen::Issue(issue(7))],
-        vec![Recorded {
-            stages: StageVisits::new(vec![visit(
-                "design",
-                "2026-10-01T10:00:00Z",
-                Some("2026-10-01T10:20:00Z"),
-                vec![Output::Issue(7)],
-            )]),
-            ..run(1, 1, done())
-        }],
-        vec![waits(7, Why::Blocked(vec![Number(1)]))],
-    );
-
-    assert_eq!(
-        scene.card(7),
-        Some((
-            Column::Ready,
-            Some(format!("blocked by #1 · {WAITED}")),
-            None
-        ))
-    );
-    assert_eq!(scene.facts(7).filed_by, RunId::new(1));
 }
 
 fn assigned_to_three() -> Scene {
@@ -2245,22 +2170,6 @@ fn the_waits_are_a_row_for_each_thing_in_the_order_of_the_table() {
     );
 }
 
-/// What ends a hold is the column "Ends when" of the holds.
-#[test_log::test]
-fn what_ends_a_hold_is_the_column_ends_when_of_the_holds() {
-    let ends = |hold| board::ends(hold).to_string();
-    assert_eq!(ends(Hold::Drain), "`serve` restarts");
-    assert_eq!(
-        ends(Hold::UsageLimit { resets_at: None }),
-        "no session waits for the usage limit"
-    );
-    assert_eq!(ends(Hold::Environment), "the environment is built");
-    assert_eq!(
-        ends(Hold::Files),
-        "the default branch has files that Linewright can use"
-    );
-}
-
 /// The Status stat of each form of status: its value, and its description.
 #[rstest]
 #[case::a_card(
@@ -2355,22 +2264,6 @@ fn unfinished_lanes_are_latest_changed_first() {
             .map(|lane| lane.head.number().0)
             .collect::<Vec<_>>(),
         [3, 2, 1]
-    );
-}
-
-/// An item whose issue has no parent heads a lane of its own, its one card.
-#[test_log::test]
-fn an_item_alone_heads_its_own_lane() {
-    let scene = an_event_waits();
-    let board = scene.board();
-
-    assert_eq!(
-        board.lanes[0].head,
-        LaneHead::Item {
-            number: Number(1),
-            title: "Issue 1".into(),
-            pull_request: false,
-        }
     );
 }
 

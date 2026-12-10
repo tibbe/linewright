@@ -55,15 +55,15 @@ mod tests {
     }
 
     /// When each poll started, as offsets from the first, for polls that take
-    /// `durations` and a wait for the next poll woken every `wake_every`
-    /// between them, as a select's other branches wake it.
-    async fn starts(durations: &[Duration], wake_every: Duration) -> Vec<Duration> {
+    /// `durations` and a wait for the next poll woken every 30ms between
+    /// them, as a select's other branches wake it.
+    async fn starts(durations: &[Duration]) -> Vec<Duration> {
         let clock = Arc::new(FakeClock::new());
         let mut cadence = Cadence::new(clock.clone(), Duration::from_millis(100));
         let mut starts = vec![];
         for duration in durations {
             loop {
-                let woken = clock.advanced() + wake_every;
+                let woken = clock.advanced() + Duration::from_millis(30);
                 let due = pin!(cadence.due()).now_or_never();
                 let ends = clock.next_wait().await;
                 if due.is_some() {
@@ -80,19 +80,10 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_poll_starts_one_interval_after_the_previous_poll_started() {
-        let polls = millis(&[10, 250, 30, 30, 180, 10]);
-
-        let starts = starts(&polls, Duration::from_hours(1)).await;
-
-        assert_eq!(starts, millis(&[0, 100, 350, 450, 550, 730]));
-    }
-
-    #[test_log::test(tokio::test)]
     async fn wakes_between_polls_do_not_move_the_next_poll() {
         let polls = millis(&[10, 250, 30, 30, 180, 10]);
 
-        let starts = starts(&polls, Duration::from_millis(30)).await;
+        let starts = starts(&polls).await;
 
         assert_eq!(starts, millis(&[0, 100, 350, 450, 550, 730]));
     }

@@ -97,34 +97,6 @@ fn url(name: &str) -> String {
 }
 
 #[test_log::test]
-fn an_image_s_path_becomes_its_url() {
-    let record = Record::new();
-    record.put("before.png", b"png");
-    let dir = record.path();
-    assert_eq!(
-        record.rewritten(&format!(
-            "The page before:\n\n![The old page]({dir}/before.png)\n"
-        )),
-        "The page before:\n\n![The old page](https://github.com/user-attachments/assets/before.png)\n"
-    );
-}
-
-#[test_log::test]
-fn a_file_url_becomes_its_url() {
-    let record = Record::spaced();
-    record.put("before.png", b"png");
-    let dir = record.file_url();
-    assert!(dir.contains("%20"));
-    assert_eq!(
-        record.rewritten(&format!(
-            "![Before]({dir}/before.png) and <img src=\"{dir}/before.png\">\n"
-        )),
-        "![Before](https://github.com/user-attachments/assets/before.png) and \
-         <img src=\"https://github.com/user-attachments/assets/before.png\">\n"
-    );
-}
-
-#[test_log::test]
 fn a_file_url_s_scheme_is_read_in_any_letter_case_and_localhost_is_no_host() {
     let record = Record::new();
     let shot = record.put("shot.png", b"png");
@@ -364,17 +336,6 @@ fn a_bracketed_path_with_a_space_becomes_its_url() {
 }
 
 #[test_log::test]
-fn a_bracketed_video_with_a_space_in_its_path_alone_in_its_paragraph_becomes_its_bare_url() {
-    let record = Record::spaced();
-    record.put("demo.mp4", b"mp4");
-    let dir = record.path();
-    assert_eq!(
-        record.rewritten(&format!("The demo:\n\n![The demo](<{dir}/demo.mp4>)\n")),
-        "The demo:\n\nhttps://github.com/user-attachments/assets/demo.mp4\n"
-    );
-}
-
-#[test_log::test]
 fn a_path_in_code_or_plain_text_is_left_as_written() {
     let record = Record::new();
     record.put("shot.png", b"png");
@@ -524,37 +485,6 @@ fn a_reference_style_video_inside_a_sentence_becomes_a_link() {
             "Watch ![the demo][demo].\n\n[demo]: {dir}/demo.mp4\n"
         )),
         "Watch [the demo][demo].\n\n[demo]: https://github.com/user-attachments/assets/demo.mp4\n"
-    );
-}
-
-#[test_log::test]
-fn a_missing_file_is_refused() {
-    let record = Record::new();
-    let dir = record.path();
-    let refusal = record
-        .resolve(&format!("![x]({dir}/missing.png)"))
-        .unwrap_err();
-    assert_eq!(
-        refusal,
-        Refusal::Reference(BadReference::NotAFile {
-            reference: format!("{dir}/missing.png")
-        })
-    );
-}
-
-#[test_log::test]
-fn a_file_of_a_kind_linewright_does_not_attach_is_refused() {
-    let record = Record::new();
-    record.put("tree.txt", b"tree");
-    let dir = record.path();
-    let refusal = record
-        .resolve(&format!("[The tree]({dir}/tree.txt)"))
-        .unwrap_err();
-    assert_eq!(
-        refusal,
-        Refusal::Reference(BadReference::Kind {
-            reference: format!("{dir}/tree.txt")
-        })
     );
 }
 

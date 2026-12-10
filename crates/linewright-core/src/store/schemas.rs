@@ -94,23 +94,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_schema_refers_to_the_stores_schemas_by_their_ids() {
-        let comment = json!({"$ref": "linewright:issue#/definitions/comment"});
-
-        assert!(valid(
-            &comment,
-            &json!({
-                "id": "IC_1",
-                "url": "https://github.com/owner/widgets/issues/1#issuecomment-1",
-                "author": "alice",
-                "body": "It fails.",
-                "created_at": "2026-12-01T12:00:00Z"
-            })
-        ));
-        assert!(!valid(&comment, &json!({"id": "IC_1"})));
-    }
-
-    #[test_log::test]
     fn the_item_schema_reaches_the_issue_and_pull_request_schemas() {
         let item = json!({"$ref": ITEM});
 

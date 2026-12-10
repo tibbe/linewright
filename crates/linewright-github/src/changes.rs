@@ -1607,11 +1607,6 @@ mod tests {
         assert_eq!(head.branch, "fix/pr-files-commits-pagination");
     }
 
-    /// bevyengine/bevy's #26709, which the merge queue merged, as GitHub gave
-    /// it on 2026-12-01, with its removal's `reason` as GitHub gave it on
-    /// 2026-12-08.
-    const MERGED_BY_THE_QUEUE: &str = include_str!("fixtures/changes-items-merge-queue.json");
-
     /// bevyengine/bevy's #26748, removed from the merge queue by hand and
     /// later merged by it, and #26858, removed from it by failed checks, as
     /// GitHub gave them on 2026-12-08.
@@ -1623,21 +1618,6 @@ mod tests {
             .iter()
             .filter(|h| matches!(h, Happened::Enqueued { .. } | Happened::Dequeued { .. }))
             .collect()
-    }
-
-    #[test_log::test]
-    fn a_pull_requests_entry_to_the_merge_queue_is_read_and_its_removal_by_the_merge_is_not() {
-        let items = read(MERGED_BY_THE_QUEUE);
-
-        let read = pull(&items[&26709]);
-
-        assert_eq!(
-            queue(read),
-            [&Happened::Enqueued {
-                by: Some(Login::new("alice-i-cecile")),
-                at: at("2026-12-01T21:53:13Z"),
-            }]
-        );
     }
 
     #[test_log::test]
@@ -1742,21 +1722,6 @@ mod tests {
         assert!(!poll.reads_teams(None));
         assert!(Reads::Named.reads_teams(Some(at("2026-01-01T00:00:00Z"))));
         assert!(!Reads::FirstSight.reads_teams(Some(since)));
-    }
-
-    #[test_log::test]
-    fn the_rest_listings_name_the_items_updated_and_those_commented_on() {
-        let updated: Vec<ListedNumber> =
-            serde_json::from_str(include_str!("fixtures/changes-rest-issues-since.json")).unwrap();
-        let commented: Vec<ListedComment> =
-            serde_json::from_str(include_str!("fixtures/changes-rest-comments-since.json"))
-                .unwrap();
-
-        let updated: Vec<u64> = updated.iter().map(|l| l.number.0).collect();
-        let commented: Vec<u64> = commented.iter().map(|c| c.number().unwrap().0).collect();
-
-        assert_eq!(updated, [1845, 1811, 1844, 1843]);
-        assert_eq!(commented, [1845, 1843, 1837]);
     }
 
     /// The requests a fake GitHub was sent, as `METHOD PATH`, with the

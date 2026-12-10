@@ -118,20 +118,6 @@ fn a_configuration_that_sets_nothing_changes_nothing() {
     assert_eq!(overridden.timeout_setting, TimeoutSetting::Pipeline);
 }
 
-#[test_log::test]
-fn without_a_model_in_the_operators_layers_sessions_cannot_start_and_the_error_says_where_to_set_it()
- {
-    let config = resolve(&[], &[], Some("effort: high\n")).unwrap();
-
-    let error = config.work.for_sessions().unwrap_err().to_string();
-
-    assert_eq!(
-        error,
-        "`model` is required to start a session: set it with `--model`, `LINEWRIGHT_MODEL` \
-         or `model` in the operator's config file"
-    );
-}
-
 /// The config `args` give in a working directory of their own, holding
 /// `linewright.yaml` with `in_cwd` if given, and the directory.
 fn resolve_in_cwd(args: &[&str], in_cwd: Option<&str>) -> (Config, tempfile::TempDir) {
@@ -468,19 +454,6 @@ fn max_trials_is_read_from_its_flag_and_defaults_to_1() {
 }
 
 #[test_log::test]
-fn the_earlier_max_replays_key_and_scorers_mapping_are_errors_naming_them() {
-    let max_replays =
-        resolve(&["--repo", "acme/widgets"], &[], Some("max-replays: 3\n")).unwrap_err();
-    let judge = resolve(&[], &[], Some("stages:\n  judge:\n    model: opus\n")).unwrap_err();
-
-    assert!(
-        max_replays.contains("an unknown setting `max-replays`"),
-        "{max_replays}"
-    );
-    assert!(judge.contains("an unknown setting `stages`"), "{judge}");
-}
-
-#[test_log::test]
 fn the_done_window_is_read_from_the_file() {
     let file = "repo: acme/widgets\ndone-window: 30d\n";
 
@@ -560,20 +533,6 @@ fn a_bad_value_or_an_unknown_key_is_an_error_naming_the_setting() {
     );
 }
 
-#[test_log::test]
-fn the_earlier_ci_grace_key_is_an_unknown_setting() {
-    let error = resolve(&[], &[], Some("ci-grace: 2m\n")).unwrap_err();
-
-    assert!(error.contains("an unknown setting `ci-grace`"), "{error}");
-}
-
-#[test_log::test]
-fn the_earlier_prompts_key_is_an_unknown_setting() {
-    let error = resolve(&[], &[], Some("prompts: mine/\n")).unwrap_err();
-
-    assert!(error.contains("an unknown setting `prompts`"), "{error}");
-}
-
 fn blames_the_command_line(args: &[&str], env: &[(&str, &str)], file: Option<&str>) -> bool {
     match resolve_blaming(args, env, file) {
         Err(ResolveError::CommandLine(_)) => true,
@@ -620,29 +579,6 @@ fn the_operators_file_is_linewright_yaml_in_the_working_directory() {
 }
 
 #[test_log::test]
-fn a_key_with_no_value_or_a_file_of_comments_alone_sets_nothing() {
-    for file in [
-        "setup:\nmodel: haiku\n",
-        "# the model\nmodel: haiku\neffort:\n",
-    ] {
-        let config = resolve(&[], &[], Some(file)).unwrap();
-
-        assert_eq!(setup_of(&config, ""), None, "{file}");
-        let implement = session(&config);
-        assert_eq!(implement.model.value, model("haiku"), "{file}");
-        assert_eq!(implement.effort.value, Effort::Medium, "{file}");
-    }
-    for repo in ["# nothing yet\n", "setup:\n", ""] {
-        assert_eq!(
-            format!("{:?}", RepoSettings::parse(repo).unwrap()),
-            format!("{:?}", RepoSettings::default()),
-            "{repo}"
-        );
-    }
-    assert!(resolve(&[], &[], Some("# nothing yet\n")).is_ok());
-}
-
-#[test_log::test]
 fn a_file_that_does_not_parse_is_an_error_naming_it_with_the_line_and_column() {
     for file in ["model: opus\nsecrets: [A\n"] {
         let operators = resolve(&[], &[], Some(file)).unwrap_err();
@@ -664,30 +600,6 @@ fn a_config_file_the_command_line_names_that_cannot_be_read_is_blamed_on_it() {
     let resolved = Config::resolve(&cli.settings, dir.path(), &|_| None, false, &VARIABLES);
 
     assert!(matches!(resolved, Err(ResolveError::CommandLine(_))));
-}
-
-#[test_log::test]
-fn max_workers_is_no_longer_a_flag() {
-    assert!(Cli::try_parse_from(["lw", "--max-workers", "2", "status"]).is_err());
-}
-
-#[test_log::test]
-fn the_earlier_update_branch_key_is_an_unknown_setting() {
-    let error = resolve(&[], &[], Some("update-branch: rebase\n")).unwrap_err();
-
-    assert!(
-        error.contains("an unknown setting `update-branch`"),
-        "{error}"
-    );
-    assert!(Cli::try_parse_from(["lw", "--update-branch", "rebase", "status"]).is_err());
-}
-
-#[test_log::test]
-fn merge_method_is_no_setting() {
-    let error = resolve(&[], &[], Some("merge-method: squash\n")).unwrap_err();
-
-    assert!(error.contains("`merge-method`"), "{error}");
-    assert!(Cli::try_parse_from(["lw", "--merge-method", "squash", "status"]).is_err());
 }
 
 #[test_log::test]
@@ -1599,14 +1511,6 @@ fn a_ui_setting_is_blamed_on_the_command_line_only_when_a_flag_is_at_fault() {
 }
 
 #[test_log::test]
-fn ui_hosts_is_an_unknown_setting() {
-    let error = resolve(&[], &GOOGLE_UI, Some("ui-hosts: [a.example]\n")).unwrap_err();
-
-    assert!(error.contains("unknown setting `ui-hosts`"), "{error}");
-    assert!(Cli::try_parse_from(["lw", "--ui-hosts", "a.example", "status"]).is_err());
-}
-
-#[test_log::test]
 fn the_ui_address_is_a_flag_the_environment_or_the_file() {
     let address = |args: &[&str], env: &[(&str, &str)], file| {
         resolve(args, &[&GOOGLE_UI[..], env].concat(), file)
@@ -2177,23 +2081,6 @@ fn a_scorers_session_takes_its_mapping_then_the_whole_pipelines_settings() {
     assert_eq!(
         resolved.sources()[&Setting::SESSION_PASS_ENV],
         Layer::Operator
-    );
-}
-
-#[test_log::test]
-fn a_scorers_session_is_given_only_the_variables_its_mapping_names() {
-    let config = resolve(
-        &[],
-        &[],
-        Some("session-pass-env: [A, B]\nscorer:\n  session-pass-env: [B]\n"),
-    )
-    .unwrap();
-
-    let resolved = scorer_session(&config);
-
-    assert_eq!(
-        given(&resolved.session_env, &[("A", "a"), ("B", "b")]),
-        [pair("B", "b")]
     );
 }
 

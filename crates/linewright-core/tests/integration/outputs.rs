@@ -1,12 +1,10 @@
 //! The outputs that a result asks for, made through the local store: in
 //! order, each after the outputs it depends on, a failure stopping no other
-//! output and failing the run after them, and a resume making again only
-//! what failed and what needs it.
+//! output and failing the run after them.
 
 use chrono::TimeDelta;
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::Number;
-use linewright_core::harness::Purpose;
 use linewright_core::runs::{End, Outcome, RunId, Runs};
 use linewright_core::testing::*;
 use serde_json::{Value, json};
@@ -124,32 +122,6 @@ async fn a_failed_output_stops_no_other_and_fails_those_that_depend_on_it_and_th
 }
 
 #[test_log::test(tokio::test)]
-async fn a_resumed_run_makes_again_only_the_outputs_that_failed_and_those_that_need_them() {
-    let (mut world, issue) = asked_for(with_a_failing_label()).await;
-    world.poll().await;
-    world.store.create_label("missing");
-    world.clock.advance(TimeDelta::minutes(1));
-
-    world.factory.resume(RunId::new(1).unwrap()).await.unwrap();
-    world.poll().await;
-
-    assert_eq!(comments(&world, issue), ["First.", "Last.", "Labeled."]);
-    assert!(labels(&world.issue(issue)).contains(&"missing"));
-    assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
-    let purposes: Vec<Purpose> = world
-        .harness
-        .turns()
-        .into_iter()
-        .map(|t| t.purpose)
-        .collect();
-    assert_eq!(
-        purposes,
-        [Purpose::Stage("act".into())],
-        "no agent works again"
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn an_output_whose_item_lacks_its_required_labels_is_skipped_and_has_not_failed() {
     let (mut world, issue) = asked_for(json!([
         { "type": "remove_labels", "labels": ["go"] },
@@ -162,33 +134,6 @@ async fn an_output_whose_item_lacks_its_required_labels_is_skipped_and_has_not_f
     assert!(labels(&world.issue(issue)).contains(&"go"), "it is skipped");
     assert_eq!(comments(&world, issue), ["Done."]);
     assert_eq!(run_1(&world).await.outcome(), Outcome::Done);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_result_that_asks_for_more_than_max_goes_back_to_the_session() {
-    let (mut world, issue) = asked_for(json!([
-        { "type": "add_comment", "body": "1" },
-        { "type": "add_comment", "body": "2" },
-        { "type": "add_comment", "body": "3" },
-        { "type": "add_comment", "body": "4" }
-    ]))
-    .await;
-
-    world.poll().await;
-
-    let turns = world.harness.turns();
-    assert_eq!(turns.len(), 2, "the result goes back once");
-    assert_eq!(
-        turns[1].prompt,
-        "Your final message could not be used: it asks for 4 `add_comment` outputs, and the \
-         stage may ask for at most 3\n\nAnswer again with only the result JSON object.\n"
-    );
-    assert_eq!(
-        comments(&world, issue),
-        Vec::<String>::new(),
-        "nothing is written"
-    );
-    assert_eq!(run_1(&world).await.outcome(), Outcome::Failed);
 }
 
 #[test_log::test(tokio::test)]

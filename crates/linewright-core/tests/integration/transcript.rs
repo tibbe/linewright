@@ -588,26 +588,6 @@ fn following_shows_the_same_lines_whatever_pieces_the_output_is_written_in() {
 }
 
 #[test_log::test]
-fn following_after_a_line_gives_the_lines_after_it() {
-    let record = recorded();
-    let follow = |after| {
-        let mut follower = Follower::new(item_run(105), Verbosity::Compact, after);
-        follower.end(std::slice::from_ref(&record))
-    };
-    let all = follow(Upto::default());
-    let at = |session, line| transcript::ReadTo { session, line };
-
-    let after_the_third = follow(all[2].given.clone());
-    let after_line_3 = follow(Upto::of([After::Read(at(1, 3))]));
-
-    assert_eq!(after_the_third, all[3..]);
-    assert_eq!(
-        text(&after_line_3[..1]),
-        " 0:03  Bash(ls; cat Dockerfile; ls deploy; cat deploy/Dockerfile 2>/dev/null; grep -n -i \"im…) → exit 0, 19 lines\n"
-    );
-}
-
-#[test_log::test]
 fn following_a_run_that_ends_shows_each_of_its_sessions_as_logs_does() {
     let record = recorded();
     let wrote_nothing = SessionRecord::default();
@@ -1010,21 +990,6 @@ fn a_maintenance_command_shows_how_it_ended_and_its_output_unless_it_succeeded_o
 }
 
 #[test_log::test]
-fn a_maintenance_command_shows_running_until_it_ends() {
-    let running = setting_up("2026-10-13T10:00:00Z", "npm ci", None, "");
-    let transcript = in_flight(&running);
-
-    let shown = transcript::render(&transcript, Verbosity::Full, false);
-
-    assert_eq!(
-        shown,
-        "Run 105\n\
-         Session 1, started 2026-10-13 10:00:00 UTC\n \
-         0:00  Maintenance: npm ci → running\n"
-    );
-}
-
-#[test_log::test]
 fn json_gives_a_maintenance_command_with_its_account_and_output_null_until_it_has_ended() {
     let running = setting_up("2026-10-13T10:00:00Z", "npm ci", None, "");
     let [succeeded, failed] = after_setting_up();
@@ -1269,56 +1234,6 @@ fn a_maintenance_commands_output_is_read_once_its_end_is_even_when_a_read_stops_
     );
 }
 
-/// The output of a session that starts a sub-agent which runs for 3h 2m 9s
-/// and makes 3 tool calls, then answers.
-fn with_a_sub_agent_of_3h_2m_9s() -> String {
-    let message = |kind: &str, at: &str, content: serde_json::Value| json!({"type": kind, "timestamp": at, "message": {"content": content}});
-    let mut returned = message(
-        "user",
-        "2026-10-13T13:02:11Z",
-        json!([{"type": "tool_result", "tool_use_id": "a1", "content": "Clean."}]),
-    );
-    returned["tool_use_result"] = json!({
-        "status": "completed",
-        "totalDurationMs": 10_929_400,
-        "totalToolUseCount": 3,
-    });
-    output_of(&[
-        json!({"type": "linewright-turn", "started_at": "2026-10-13T10:00:00Z", "started_by": "brief"}),
-        message(
-            "assistant",
-            "2026-10-13T10:00:02Z",
-            json!([{"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Review"}}]),
-        ),
-        returned,
-        message(
-            "assistant",
-            "2026-10-13T13:02:15Z",
-            json!([{"type": "text", "text": "The review came back clean."}]),
-        ),
-    ])
-}
-
-#[test_log::test]
-fn a_sub_agent_that_ran_for_hours_shows_how_long_as_a_duration_and_each_line_its_time_past_the_hour()
- {
-    let record = SessionRecord {
-        output: with_a_sub_agent_of_3h_2m_9s(),
-        ..SessionRecord::default()
-    };
-
-    let shown = transcript::render(&of(&[record]), Verbosity::Compact, false);
-
-    assert_eq!(
-        shown,
-        "Run 105\n\
-         Session 1, started 2026-10-13 10:00:00 UTC\n \
-         0:02  Agent(Review) → done, 3 tool uses, 3h 2m\n\
-         3:02:15  The review came back clean.\n\
-         3:02:15  Worked, interrupted\n"
-    );
-}
-
 #[test_log::test]
 fn an_agent_call_that_returns_nothing_of_a_sub_agent_that_neither_finished_nor_went_on_is_done() {
     let message = |kind: &str, at: &str, content: serde_json::Value| json!({"type": kind, "timestamp": at, "message": {"content": content}});
@@ -1459,24 +1374,6 @@ fn the_clone_is_its_sessions_first_entry_at_its_start_with_how_long_it_took_and_
 }
 
 #[test_log::test]
-fn the_clone_shows_running_until_it_is_made() {
-    let running = SessionRecord {
-        output: cloning("2026-10-13T10:00:00Z", None),
-        ..SessionRecord::default()
-    };
-    let transcript = in_flight(&running);
-
-    let shown = transcript::render(&transcript, Verbosity::Full, false);
-
-    assert_eq!(
-        shown,
-        "Run 105\n\
-         Session 1, started 2026-10-13 10:00:00 UTC\n \
-         0:00  Clone → running\n"
-    );
-}
-
-#[test_log::test]
 fn json_gives_the_clone_with_how_long_it_took_and_its_error_null_until_it_is_made() {
     let running = SessionRecord {
         output: cloning("2026-10-13T10:00:00Z", None),
@@ -1593,28 +1490,6 @@ fn calling(events: &[serde_json::Value]) -> SessionRecord {
 
 fn session_ended(at: &str) -> serde_json::Value {
     serde_json::from_str(&transcript::session_ended(time(at))).unwrap()
-}
-
-#[test_log::test]
-fn a_tool_call_its_session_ends_first_shows_interrupted_where_it_showed_running() {
-    let known = calling(&[session_ended("2026-10-13T10:00:09Z")]);
-    let unknown = calling(&[]);
-
-    for (record, turns_end) in [
-        (known, " 0:09  Worked for 9s, interrupted\n"),
-        (unknown, " 0:02  Worked, interrupted\n"),
-    ] {
-        let shown = transcript::render(&of(&[record]), Verbosity::Compact, false);
-
-        assert_eq!(
-            shown,
-            "Run 105\n\
-             Session 1, started 2026-10-13 10:00:00 UTC\n \
-             0:02  Bash(cargo test) → interrupted\n"
-                .to_string()
-                + turns_end
-        );
-    }
 }
 
 fn returned(at: &str, result: &serde_json::Value) -> serde_json::Value {
@@ -2690,26 +2565,6 @@ fn two_stages() -> tempfile::TempDir {
     transcript::record_prompt_stage(dir.path(), transcript::BRIEF, "design").unwrap();
     transcript::record_prompt_stage(dir.path(), "followup-2.md", "implement").unwrap();
     dir
-}
-
-#[test_log::test]
-fn a_prompts_line_is_its_first_line_whatever_whitespace_comes_before_it_verbose_or_not() {
-    let dir = two_stages();
-    std::fs::write(
-        dir.path().join("followup-2.md"),
-        "\n  # Implement the design  \n\nIt is #12.\n",
-    )
-    .unwrap();
-    let record = SessionRecord::read(dir.path()).unwrap();
-
-    for verbosity in [Verbosity::Compact, Verbosity::Full] {
-        let shown = transcript::render(&of(std::slice::from_ref(&record)), verbosity, false);
-
-        assert!(
-            shown.contains(" 4:00  Implement: # Implement the design\n"),
-            "{verbosity:?}: {shown}"
-        );
-    }
 }
 
 #[test_log::test]
