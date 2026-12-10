@@ -16,7 +16,8 @@
     (`size-5`, `rounded-full`) of the GitHub account that owns the repository
     followed by the repository's name (truncated to fit).
   - Links: a full-width daisyUI `menu` (`w-full`), using daisyUI's default
-    padding, with links to [Board](board.md#board-1), [Runs](runs.md#runs-1),
+    padding, with links to [Board](board.md#board-1),
+    [Dashboard](dashboard.md#dashboard-1), [Runs](runs.md#runs-1),
     [Benchmarks](benchmarks.md#benchmarks-2), [Server](operation.md#server) and
     [People](access.md#people-1). Each link shows its icon from the table below
     followed by its label.
@@ -27,6 +28,7 @@
   | Link       | Icon           |
   | ---------- | -------------- |
   | Board      | `view-columns` |
+  | Dashboard  | `home`         |
   | Runs       | `command-line` |
   | Benchmarks | `beaker`       |
   | Server     | `server`       |
@@ -99,8 +101,9 @@
   - **Labels.** The last breadcrumb shows the screen's name, such as "Benchmark
     run". On a navigation screen that lists records, the last breadcrumb reads
     "All" followed by what the screen lists, such as "All runs", or "All items"
-    on Board. On Server, the last breadcrumb reads "Status". Intermediate
-    breadcrumbs show the heading name of their screen, such as "Design cuts".
+    on Board. On Dashboard, the last breadcrumb reads "Overview", and on Server
+    it reads "Status". Intermediate breadcrumbs show the heading name of their
+    screen, such as "Design cuts".
   - **Not found.** [Not found](#not-found) has no breadcrumbs.
 - **Screen buttons.** The action buttons defined by the active screen, such as
   "Cancel" on Benchmark run, in the order the screen defines them.

@@ -54,6 +54,7 @@ UI.
 | Action                              | Access level | In the UI                                                                | Over MCP               |
 | ----------------------------------- | ------------ | ------------------------------------------------------------------------ | ---------------------- |
 | see the board                       | read         | [Board](board.md#board-1)                                                | `get_board`            |
+| see the dashboard                   | read         | [Dashboard](dashboard.md#dashboard-1)                                    | `get_dashboard`        |
 | see an item                         | read         | [Item](board.md#item)                                                    | `get_item`             |
 | see the runs                        | read         | [Runs](runs.md#runs-1)                                                   | `list_runs`            |
 | see a run                           | read         | [Run](runs.md#run)                                                       | `get_run`              |
