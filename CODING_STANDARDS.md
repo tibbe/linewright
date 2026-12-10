@@ -2,120 +2,124 @@
 
 ## Correct by construction
 
-- **Make illegal states unrepresentable**: shape your types so that only valid
+- **Make illegal states unrepresentable.** Shape types so that only valid
   combinations of data can be constructed.
-- **Parse, don't validate**: a check that returns nothing forces every later
-  caller to re-handle a case that's already been ruled out, so have it return a
-  narrower type carrying what it learned, and do it once at the system boundary.
+- **Parse, don't validate.** Parse raw input into a narrower type once at the
+  system boundary. Validating input without narrowing its type still forces
+  downstream code to handle the invalid cases.
 
 ## Functional core, imperative shell
 
-Decisions live in pure functions; I/O, time, randomness and UI live in a thin
-layer that calls them.
+Put decisions in pure functions. Keep I/O, time, randomness and UI in a thin
+outer layer that calls those functions.
 
 ## Comments
 
-These rules cover comments in every file, code and config alike.
+These rules apply to comments in every file, including code and configuration.
 
-A comment is one of these:
+Every comment must be one of four kinds:
 
-- **Contract**: a doc comment stating what an item promises its callers,
-  including its errors and panics.
-- **Outside constraint**: behavior forced by a dependency, platform, vendor or
-  protocol we cannot change, with a link to its primary source instead of a
-  copy of its content.
-- **Directive**: a comment a tool reads, such as a shebang or
-  `# shellcheck disable=`, with the reason for a suppression.
-- **License notice**.
+- **Contract.** A doc comment states the promises an item makes to its callers,
+  including errors and panics.
+- **Outside constraint.** The comment explains behavior forced by a dependency,
+  platform, vendor or protocol we cannot change. Link to the primary source
+  instead of copying its content.
+- **Directive.** A tool reads the comment, such as a shebang or
+  `# shellcheck disable=`. Include a reason with every suppression.
+- **License notice.** The comment states a file's license or copyright.
 
-When unsure whether a comment is one of these, delete it.
+When unsure whether a comment fits one of these four kinds, delete it.
 
-A surprise in our own code is fixed in the code, with a name, a type or a test.
+Fix surprising behavior in our own code with clearer names, stronger types or
+tests, not comments.
 
-A comment never says what the code does, refers to the task, fix, change or
-callers ("added for the Y flow", "now uses X"), marks a section or holds
-commented-out code.
-
-A comment never cites the spec.
+Do not use comments to restate the code, mark sections or keep commented-out
+code. Never reference a task, fix, change or caller (such as `"added for the Y
+flow"` or `"now uses X"`), and never cite the spec.
 
 ## Testing
 
-### Where tests go
+### Test seams
 
-A test checks a promise the code makes to someone outside it, at the seam
-where the code makes it, with expected values taken from that party, never
-from the code. Everything else (helpers, private functions, one module's
-internals) is covered through these tests and gets no test of its own.
+Test each promise the code makes to an outside party at the seam where the code
+makes that promise. Derive expected values from that party's perspective, never
+from the code itself. Do not test helpers, private functions or a module's
+internals directly; cover them through these seams.
 
-A test checks each case at the narrowest of these seams that decides it. A
-test through the system covers a path, such as a stage's outcome, once, and
-checks only what no narrower seam can show: the wiring, the order of writes
-and races. It leaves out every case a narrower test checks. Where only the
-system reaches a decision, the decision moves into the functional core.
+Test each case at the narrowest seam below that decides it. In full-system
+tests, cover each execution path (such as a stage outcome) only once.
+Full-system tests check only behavior that narrower seams cannot observe:
+component wiring, write ordering and race conditions. Leave out cases already
+covered at a narrower seam. If a decision is only reachable through a
+full-system test, move that decision into the functional core.
 
-- **The user, through the system**: drive it as a user would (a labeled issue,
-  a merged PR) against a fake of each external system (GitHub, the harness,
-  the clock) and check what the user would see. The web UI is driven
-  through its router, in-process.
-- **The user, through the functional core**: give a decision function a
-  state of the world and check the decisions it returns. Every case is cheap
-  to reach there.
-- **An external system, through its adapter**: what the adapter reads from or
-  writes to the system, such as GitHub's GraphQL and REST JSON, on payloads
-  taken from that system (recorded, or its documented examples), not written
-  by hand. The fakes stand in for the adapters, so no other test runs them.
-- **An internal library's callers, through its interface**: for a library used
-  throughout the code, not a helper function.
-- **A fake, against its adapter**: the local store passes the same tests as
-  the GitHub store, so the fake stays faithful to what it stands in for.
-  Against GitHub, a daily automation runs them and files an issue for each
-  one that fails.
+- **Full system.** Drive Linewright through user actions (such as labeling an
+  issue or merging a pull request) and check the user-visible behavior. Use
+  fakes for every external system, including GitHub, the harness and the clock.
+  Drive the web UI in-process through its router.
+- **Functional core.** Pass a world state to a pure decision function and check
+  the decisions it returns. Covering every case is cheap at this seam.
+- **External adapters.** Test how an adapter parses and serializes external
+  payloads, such as GitHub's GraphQL and REST JSON. Use recorded responses or
+  documented examples from the external system, never hand-written payloads.
+  Because fakes replace adapters in other tests, only adapter tests run the
+  adapters themselves.
+- **Internal libraries.** Test a shared internal library through its public
+  interface. Do not treat helper functions as libraries.
+- **Fakes against adapters.** Run the same contract tests against each fake and
+  its real adapter so the fake stays faithful to the external system. For
+  example, the local store and the GitHub store pass the same contract tests. A
+  daily scheduled job runs those tests against GitHub and files an issue for
+  each failure.
 
-### Setting up
+### Test setup
 
-A test sets up its state through the back door, and runs only the behaviour it
-checks through the front door.
+Set up initial state through the back door, and run only the behavior under test
+through the front door.
 
-- **The back door.** A test writes the state it starts from, such as a
-  repository's history or a pull request Linewright opened, straight into the
-  fakes.
-- **The front door.** Where the back door writes what a stage would leave, a
-  test runs the stage and checks that it leaves the same, field for field.
-- **Real git.** Tests run real git, in the code under test and in the fakes.
-- **Fake programs.** A test runs only programs that cargo builds or that are
-  installed on the machine. It tells a fake what to do with data, such as a
+- **Back door.** Write starting state directly into the fakes, such as a
+  repository's history or a pull request Linewright opened.
+- **Front-door parity.** Back-door helpers often write state that a stage or
+  other operation would normally leave. For each such helper, test that running
+  the real operation through the front door leaves the exact same state, field
+  for field.
+- **Real Git.** Run real Git in both the code under test and the fakes.
+- **Fake programs.** Run only programs built by Cargo or already installed on
+  the machine. Configure a fake program's behavior through data, such as a
   scenario file.
 
-### Failing
+### Test failures
 
-A failing test says where it failed and what led there.
+A failing test must report where it failed and the steps that led to the
+failure.
 
-- **Its log.** Every test is `#[test_log::test]`, around `#[tokio::test]`
-  where it is async. `scripts/check test` enforces it.
+- **Test logs.** Annotate every test with `#[test_log::test]`, wrapping
+  `#[tokio::test]` for async tests (for example,
+  `#[test_log::test(tokio::test)]`). `scripts/check test` enforces this rule.
 
 ### Anti-patterns
 
-- **Racing a passing state**: the test waits for a state the system passes
-  through, such as an assignment a run then undoes, so it passes only when a
-  check lands in that window. Wait for the state the system comes to rest in,
-  or script what follows so the state lasts.
-
-- **Waiting on the clock**: the test sleeps, polls or sets a timeout of its
-  own. Put each wait of the code on the `Clock`. Move the `FakeClock` past a
-  wait when `next_wait` or `next_sleep` shows the wait. Hold a fake program at
-  a `Turnstile`, and make the fake program ring a `Bell`. Wait for a signal
-  from the code, such as a watch, an event or a line in the log. Only a wait
-  for another process or for the system uses real time. Give that wait an
-  `#[expect]` whose reason names what the wait is for.
-
-- **Tautological**: the assertion recomputes the expected value the way the
-  code does (`expect(add(a, b)).toBe(a + b)`, a snapshot derived by hand the
-  same way, a constant asserted equal to itself), so it passes by construction
-  and can never disagree with the code. Expected values must come from an
-  independent source of truth: a known-good literal, a worked example, the
-  spec.
+- **Racing transient states.** Do not wait for a fleeting state that the system
+  immediately moves past, such as an assignment that a run then undoes. A test
+  like that passes only when its check happens to land inside the timing window.
+  Wait for the system's resting state instead, or script the subsequent steps so
+  the target state persists.
+- **Waiting on real time.** Tests must not sleep, poll or set wall-clock
+  timeouts of their own. Route every wait in production code through `Clock`,
+  and advance `FakeClock` once `next_wait` or `next_sleep` observes the wait.
+  Pause fake programs at a `Turnstile` and have them signal readiness with a
+  `Bell`. For in-process synchronization, wait on explicit signals such as
+  watches, channel events or log lines. Use real time only when waiting on
+  another process or the operating system, and annotate that wait with
+  `#[expect]` stating the awaited condition.
+- **Tautological assertions.** Do not compute an expected value using the same
+  logic as the code under test. Such assertions pass by construction and can
+  never catch a bug (for example, `assert_eq!(add(a, b), a + b)`, a constant
+  compared to itself, or a snapshot hand-derived with the same formula). Take
+  expected values from an independent source of truth, such as a known-good
+  literal, a worked example or the spec.
 
 ## Existing code
 
-Code that breaks these standards sets no precedent. Don't follow it, and don't
-cite it to justify new code that breaks them.
+Existing code that violates these standards sets no precedent. Do not copy that
+pattern or cite it to justify new violations.
