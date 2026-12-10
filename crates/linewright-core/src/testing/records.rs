@@ -199,7 +199,8 @@ const WAIT_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// end, with the outcome `done` where the run ended done, and none where
 /// the run's end ended it. A run's stage is in its first round and no wait
 /// where its record leaves them out, and a wait is about [`WAIT_COMMIT`]. A
-/// stage's `session` is the number, from 1 among the run's sessions, of the
+/// stage's `cost` is kept as the record gives it, and none where it leaves
+/// it out. A stage's `session` is the number, from 1 among the run's sessions, of the
 /// session it works in; the one stage of a working run that a `stage`
 /// stands for works in its last session. A session given by its directory
 /// alone is of [`WORKER`], and ran with [`ran_default`]. The run keeps the
@@ -294,8 +295,9 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         };
         sqlx::query(
             "INSERT INTO run_stages
-                (run, visit, parent, stage, round, kind, wait_commit, outcome, started_at, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run, visit, parent, stage, round, kind, wait_commit, outcome, started_at, ended_at,
+                    cost)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(i64::try_from(visit + 1).unwrap())
@@ -307,6 +309,12 @@ pub async fn keep_record(work_dir: &Path, record: &serde_json::Value) {
         .bind(stage["outcome"].as_str())
         .bind(stage["started_at"].as_str().unwrap_or(started_at))
         .bind(stage["ended_at"].as_str())
+        .bind(
+            stage
+                .get("cost")
+                .filter(|cost| !cost.is_null())
+                .map(ToString::to_string),
+        )
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|e| panic!("keeping a run's stage: {e}"));
