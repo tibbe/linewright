@@ -27,9 +27,6 @@ use super::{ErrorPage, Page, events, render, with_filters};
 /// The path of Authorizations.
 pub(crate) const PATH: &str = "/authorizations";
 
-/// The id of where Authorizations says why an end was refused.
-const SAID: &str = "authorizations-said";
-
 /// The region of Authorizations' stream that holds End authorization of
 /// each authorization.
 const DIALOGS: &str = "authorizations-dialogs";
@@ -139,7 +136,6 @@ fn end_authorization(authorization: &AuthorizationListed) -> Confirmation {
         turn_down: TurnDown::Cancel,
         action: end_path(authorization.id),
         fields: vec![],
-        said: SAID,
     }
 }
 

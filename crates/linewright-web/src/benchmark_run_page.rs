@@ -472,7 +472,6 @@ impl BenchmarkRunView {
                 turn_down: TurnDown::KeepRunning,
                 action: format!("{path}/cancel"),
                 fields: vec![],
-                said: "benchmark-run-said",
             }),
             configurations_nav: configurations_page.shown("configurations", |page| {
                 href(Paging {
@@ -1233,7 +1232,7 @@ pub(super) async fn benchmark_run_events(
 }
 
 /// Cancels benchmark run `id`, tells `serve` so, and answers with what the
-/// page says of it. Refused, cancelling nothing, unless the browser shows
+/// shell's `#made` says of it. Refused, cancelling nothing, unless the browser shows
 /// the request came from the web UI's own pages.
 pub(super) async fn cancel(
     State(sources): State<Sources>,

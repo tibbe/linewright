@@ -100,7 +100,6 @@ impl TaskView {
                 turn_down: TurnDown::Cancel,
                 action: format!("{}/remove-task", benchmark_path(shown.benchmark.id)),
                 fields: vec![("task", task.id.to_string())],
-                said: "task-said",
             },
         }
     }

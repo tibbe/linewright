@@ -581,7 +581,8 @@ struct ButtonsRegion<'a> {
 /// own: the notices, the title, the breadcrumbs, the heading card and the
 /// screen's buttons. Each that `page` lacks is sent empty, so that its id is
 /// always there to morph. The `#made` under the heading card is none of them,
-/// so that what a dialog made stays there until the reader leaves.
+/// so that what a dialog made, or what came of a confirmation, stays there
+/// until the reader leaves.
 pub(super) fn regions(frame: &Frame, page: &Page) -> Vec<(&'static str, String)> {
     vec![
         holds(frame),

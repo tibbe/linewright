@@ -1,7 +1,6 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as ui -%}
 {%- block main -%}
-<div id="benchmark-run-said" class="max-w-xl empty:hidden" role="status"></div>
 {%- include "benchmark_run_facts.html" %}
 <section id="benchmark-run-chart" class="benchmark-run-chart {% call ui::card_look() %}{% endcall %} max-w-2xl gap-4">
 <div class="flex flex-wrap items-center gap-2 px-4 pt-4">

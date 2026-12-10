@@ -1065,7 +1065,7 @@ struct RemoveForm {
 /// opens the benchmark's Tasks, which says so once: by `HX-Redirect` for htmx,
 /// and otherwise by a redirect. Refused, removing nothing, unless the browser
 /// shows the request came from the web UI's own pages, and answered then with
-/// what the page says of it.
+/// what the shell's `#made` says of it.
 pub(super) async fn remove_task(
     State(sources): State<Sources>,
     asking: Asking,

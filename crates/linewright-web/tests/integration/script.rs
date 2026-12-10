@@ -149,7 +149,7 @@ const form = (method, within, attributes, target = null) => ({
   getAttribute: (name) => (name === "hx-target" ? target : null),
 });
 for (const listener of submitted) {
-  listener({ target: form("post", ahead, [], "#benchmark-run-said") });
+  listener({ target: form("post", ahead, [], "#made") });
   listener({ target: form("dialog", down, []) });
   listener({ target: form("get", null, []) });
   listener({ target: form("post", making, ["data-new"], "this") });

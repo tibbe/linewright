@@ -1556,7 +1556,6 @@ fn discard_confirmation(run: RunId) -> Confirmation {
         turn_down: TurnDown::Cancel,
         action: format!("{}/{}", run_path(run), FailedRunAct::Discard.verb()),
         fields: vec![],
-        said: "made",
     }
 }
 
