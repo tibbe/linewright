@@ -1654,8 +1654,8 @@ async fn a_run_resumed_during_a_drain_shows_on_the_board_paused_until_the_drain_
     let (column, card) = board.card(issue).unwrap();
     assert_eq!(column, linewright_core::board::Column::NeedsAPerson);
     assert_eq!(
-        card.line,
-        Some(linewright_core::board::CardLine::Held(
+        card.detail,
+        Some(linewright_core::board::StatusDetail::Held(
             linewright_core::board::Held::Paused(linewright_core::engine::Hold::Drain)
         ))
     );

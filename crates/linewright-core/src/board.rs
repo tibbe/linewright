@@ -6,9 +6,11 @@ mod facts;
 mod seen;
 mod words;
 
-pub use facts::{ItemFacts, Related, StatusFact, SubIssues, WaitFor, item_facts, related_numbers};
+pub use facts::{
+    ItemFacts, Placed, Related, StatusFact, SubIssues, WaitFor, item_facts, related_numbers,
+};
 pub use seen::{ClosingSeen, IssueClosed, IssueSeen, ItemSeen, PullSeen, SubIssueSeen};
-pub use words::{card_line, ends, status_description, waiting_for_line};
+pub use words::{ends, status_description, status_detail, waiting_for_line};
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -243,10 +245,11 @@ pub struct Card {
     pub number: Number,
     pub title: String,
     pub pull_request: bool,
-    /// What its column does not say; `None` shows the title alone, or
-    /// nothing but when it entered its column where it says so.
-    pub line: Option<CardLine>,
-    /// When it entered its column, which its line ends with: set in Needs a
+    /// Its status detail, what its column does not say; `None` shows the
+    /// title alone, or nothing but when it entered its column where it says
+    /// so.
+    pub detail: Option<StatusDetail>,
+    /// When it entered its column, which its detail ends with: set in Needs a
     /// person and Ready alone.
     pub entered: Option<Timestamp>,
     /// When it last changed.
@@ -256,30 +259,34 @@ pub struct Card {
 }
 
 impl Card {
-    /// Its card status, that of its line.
+    /// Its card status, that of its detail.
     pub fn status(&self) -> Option<CardStatus> {
-        self.line.as_ref().and_then(CardLine::status)
+        self.detail.as_ref().and_then(StatusDetail::status)
     }
 
     /// In Needs a person, whether it is there because its last run failed:
-    /// its line says so, or what holds back a run of it that was resumed.
+    /// its detail says so, or what holds back a run of it that was resumed.
     pub fn last_run_failed(&self) -> bool {
-        matches!(self.line, Some(CardLine::RunFailed | CardLine::Held(_)))
+        matches!(
+            self.detail,
+            Some(StatusDetail::RunFailed | StatusDetail::Held(_))
+        )
     }
 
     /// In Done, whether it shows as done, rather than as cancelled; `None`
     /// elsewhere.
     pub fn done(&self) -> Option<bool> {
-        match self.line {
-            Some(CardLine::Ended { ended, .. }) => Some(ended.done()),
+        match self.detail {
+            Some(StatusDetail::Ended { ended, .. }) => Some(ended.done()),
             _ => None,
         }
     }
 }
 
-/// The line under a card's title.
+/// What distinguishes an item within its status: on a card, the line under
+/// its title.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CardLine {
+pub enum StatusDetail {
     /// Its last run failed.
     RunFailed,
     /// Its assignees other than Linewright, in GitHub's order.
@@ -305,19 +312,19 @@ pub enum CardLine {
     },
 }
 
-impl CardLine {
+impl StatusDetail {
     /// Its card status, if it has one.
     pub fn status(&self) -> Option<CardStatus> {
         match self {
-            CardLine::RunFailed => Some(CardStatus::Failed),
-            CardLine::AssignedTo(_) | CardLine::WaitsForAPerson => {
+            StatusDetail::RunFailed => Some(CardStatus::Failed),
+            StatusDetail::AssignedTo(_) | StatusDetail::WaitsForAPerson => {
                 Some(CardStatus::WaitingForAPerson)
             }
-            CardLine::Held(held) => Some(held.status()),
-            CardLine::Running(_) => Some(CardStatus::InFlight),
-            CardLine::Review { stops, .. } => stops.as_ref().and_then(Stop::status),
-            CardLine::MergeStop(stop) => stop.status(),
-            CardLine::BlockedBy(_) | CardLine::Ended { .. } => None,
+            StatusDetail::Held(held) => Some(held.status()),
+            StatusDetail::Running(_) => Some(CardStatus::InFlight),
+            StatusDetail::Review { stops, .. } => stops.as_ref().and_then(Stop::status),
+            StatusDetail::MergeStop(stop) => stop.status(),
+            StatusDetail::BlockedBy(_) | StatusDetail::Ended { .. } => None,
         }
     }
 }
@@ -336,7 +343,7 @@ impl Held {
     }
 }
 
-/// How pressing what a card's line reports is, most pressing first.
+/// How pressing what a status detail reports is, most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CardStatus {
@@ -822,8 +829,8 @@ fn lane_of(head: LaneHead, head_unfinished: bool, columns: [Vec<Card>; Column::A
     } else {
         let done = columns[Column::Done as usize]
             .iter()
-            .filter_map(|card| match card.line {
-                Some(CardLine::Ended { at, .. }) => Some(at),
+            .filter_map(|card| match card.detail {
+                Some(StatusDetail::Ended { at, .. }) => Some(at),
                 _ => None,
             })
             .max();
@@ -865,7 +872,7 @@ fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, 
     let item = known.item(number)?;
     let mut on = vec![number];
     on.extend_from_slice(folded);
-    let (column, line, entered) = standing(known, item, &on)?;
+    let (column, detail, entered) = standing(known, item, &on)?;
     let closed_by: Vec<Number> = item
         .issue()
         .into_iter()
@@ -884,7 +891,7 @@ fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, 
             number,
             title: item.title().to_string(),
             pull_request: item.is_pull(),
-            line,
+            detail,
             entered,
             changed: last_change(known, &on, &changed_on),
             people,
@@ -893,13 +900,13 @@ fn card_of(known: &Known, number: Number, folded: &[Number]) -> Option<(Column, 
 }
 
 /// The status of `item`, from its runs and from the labels and the waits of
-/// the items `on` its card, its line, and when it entered its column where
-/// its line says so.
+/// the items `on` its card, its status detail, and when it entered its column where
+/// its detail says so.
 fn standing(
     known: &Known,
     item: &ItemSeen,
     on: &[Number],
-) -> Option<(Column, Option<CardLine>, Option<Timestamp>)> {
+) -> Option<(Column, Option<StatusDetail>, Option<Timestamp>)> {
     let runs: Vec<&Recorded> = known.runs_of(item.number()).collect();
     let working = runs
         .iter()
@@ -910,12 +917,12 @@ fn standing(
         && working.is_none()
     {
         let at = item.ended_at().unwrap_or_else(|| item.updated_at());
-        return Some((Column::Done, Some(CardLine::Ended { ended, at }), None));
+        return Some((Column::Done, Some(StatusDetail::Ended { ended, at }), None));
     }
     if let Some(run) = working {
         return Some((
             Column::Working,
-            Some(CardLine::Running(running(run, known.now))),
+            Some(StatusDetail::Running(running(run, known.now))),
             None,
         ));
     }
@@ -939,14 +946,14 @@ fn standing(
             .filter(|login| **login != known.work.linewright)
             .cloned()
             .collect();
-        let line = if let (Some(_), Some(held)) = (failed, held_back) {
-            CardLine::Held(held)
+        let detail = if let (Some(_), Some(held)) = (failed, held_back) {
+            StatusDetail::Held(held)
         } else if failed.is_some() {
-            CardLine::RunFailed
+            StatusDetail::RunFailed
         } else if !assignees.is_empty() {
-            CardLine::AssignedTo(assignees)
+            StatusDetail::AssignedTo(assignees)
         } else {
-            CardLine::WaitsForAPerson
+            StatusDetail::WaitsForAPerson
         };
         let entered = failed
             .or_else(|| {
@@ -955,14 +962,14 @@ fn standing(
                     .max()
             })
             .unwrap_or_else(|| item.created_at());
-        return Some((Column::NeedsAPerson, Some(line), Some(entered)));
+        return Some((Column::NeedsAPerson, Some(detail), Some(entered)));
     }
     let waiting_run = runs.iter().find(|run| run.state == State::Waiting);
     let open_closing = item.issue().and_then(IssueSeen::open_closing);
     if item.is_pull() || open_closing.is_some() || waiting_run.is_some() {
         return Some((
             Column::InReview,
-            review_line(known, item, on, waiting_run.copied()),
+            review_detail(known, item, on, waiting_run.copied()),
             None,
         ));
     }
@@ -977,11 +984,11 @@ fn standing(
             Why::Held(_) | Why::Turn(_) | Why::Hold(_) | Why::Queued => vec![],
         }))
         .min();
-    let line = match blocker {
-        Some(blocker) => Some(CardLine::BlockedBy(blocker)),
-        None => held(&waits).map(CardLine::Held),
+    let detail = match blocker {
+        Some(blocker) => Some(StatusDetail::BlockedBy(blocker)),
+        None => held(&waits).map(StatusDetail::Held),
     };
-    Some((Column::Ready, line, Some(first)))
+    Some((Column::Ready, detail, Some(first)))
 }
 
 /// How `item` ended, while it is closed or merged.
@@ -1037,17 +1044,17 @@ fn held(waits: &[&Waiting]) -> Option<Held> {
     }
 }
 
-/// The line in In review: of a pull request, what stops it merging; of an
-/// issue, its pull request, then what stops that merging.
-fn review_line(
+/// The status detail in In review: of a pull request, what stops it
+/// merging; of an issue, its pull request, then what stops that merging.
+fn review_detail(
     known: &Known,
     item: &ItemSeen,
     on: &[Number],
     waiting_run: Option<&Recorded>,
-) -> Option<CardLine> {
+) -> Option<StatusDetail> {
     let waits: Vec<&Waiting> = known.waits_on(on).collect();
     if let Some(pull) = item.pull() {
-        return merge_stop(known, pull.number, &waits).map(CardLine::MergeStop);
+        return merge_stop(known, pull.number, &waits).map(StatusDetail::MergeStop);
     }
     let issue = item.issue()?;
     let open = issue.open_closing();
@@ -1058,7 +1065,7 @@ fn review_line(
         .map(|pull| pull.author.clone())
         .or_else(|| known.item(pull_request).map(|pull| pull.author().clone()))
         .filter(|author| *author != known.work.linewright);
-    Some(CardLine::Review {
+    Some(StatusDetail::Review {
         pull_request,
         author,
         stops: merge_stop(known, pull_request, &waits),

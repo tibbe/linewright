@@ -28,16 +28,24 @@ pub struct ItemFacts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusFact {
     /// An item with a status that heads no lane: its status and its card.
-    Card { column: Column, card: Card },
-    /// An issue that heads a lane: its status, if it has one, whether it
-    /// lacks the required label, and when its lane finished, if it did.
+    Card(Placed),
+    /// An issue that heads a lane: its status and the card it would have on
+    /// its own, if it has a status, whether it lacks the required label, and
+    /// when its lane finished, if it did.
     LaneHead {
-        column: Option<Column>,
+        own: Option<Placed>,
         no_required_label: bool,
         finished: Option<Timestamp>,
     },
     /// Any other item, without a status.
     LeftAlone { no_required_label: bool },
+}
+
+/// An item's status, and the card it has, or would have, in that column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub column: Column,
+    pub card: Card,
 }
 
 /// An issue's sub-issues, in GitHub's order, with how many are closed.
@@ -206,7 +214,7 @@ fn status_fact(known: &Known, board: &Board, item: &ItemSeen) -> StatusFact {
     let own = || card_of(known, number, &[]);
     match board.lane_headed_by(number) {
         Some(lane) => StatusFact::LaneHead {
-            column: own().map(|(column, _)| column),
+            own: own().map(|(column, card)| Placed { column, card }),
             no_required_label,
             finished: lane.finished(),
         },
@@ -215,7 +223,7 @@ fn status_fact(known: &Known, board: &Board, item: &ItemSeen) -> StatusFact {
             .map(|(column, card)| (column, card.clone()))
             .or_else(own)
         {
-            Some((column, card)) => StatusFact::Card { column, card },
+            Some((column, card)) => StatusFact::Card(Placed { column, card }),
             None => StatusFact::LeftAlone { no_required_label },
         },
     }

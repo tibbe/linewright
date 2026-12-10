@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::access::{Permit, Read};
 use crate::api::{self, Sources, Unexplained};
 use crate::board::{
-    self, CardStatus, Column, ItemFacts, ItemSeen, Related, StatusFact, SubIssues, WaitFor,
+    self, CardStatus, Column, ItemFacts, ItemSeen, Placed, Related, StatusFact, SubIssues, WaitFor,
 };
 use crate::domain::{Number, Timestamp};
 use crate::engine::Hold;
@@ -90,18 +90,18 @@ impl StatusStat {
     /// The Status of an item that stands as `fact` says.
     pub fn of(fact: &StatusFact) -> StatusStat {
         let value = match fact {
-            StatusFact::Card { column, card } => StatusValue::Status {
+            StatusFact::Card(Placed { column, card }) => StatusValue::Status {
                 status: *column,
                 card_status: card.status(),
             },
             StatusFact::LaneHead {
-                column: Some(column),
+                own: Some(Placed { column, .. }),
                 ..
             } => StatusValue::Status {
                 status: *column,
                 card_status: None,
             },
-            StatusFact::LaneHead { column: None, .. } | StatusFact::LeftAlone { .. } => {
+            StatusFact::LaneHead { own: None, .. } | StatusFact::LeftAlone { .. } => {
                 StatusValue::LeftAlone
             }
         };

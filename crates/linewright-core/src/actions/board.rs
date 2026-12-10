@@ -122,7 +122,7 @@ impl CardScreen {
             title: card.title.clone(),
             pull_request: card.pull_request,
             column,
-            line: board::card_line(card),
+            line: board::status_detail(card),
             status: card.status(),
             done: card.done(),
         }
