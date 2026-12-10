@@ -1,9 +1,9 @@
 # Pipeline syntax
 
-The syntax of a repository's pipeline: `.linewright/pipeline.yaml` on its
-default branch, and the prompts and result schemas that it names.
-[How Linewright works](how-it-works.md) explains what a pipeline is for, and
-[`examples/default/`](../examples/default/) is a whole pipeline to start from.
+Reference for `.linewright/pipeline.yaml` on the default branch and the prompt
+and result schema files it references. For concepts, see
+[How Linewright works](how-it-works.md). For a complete working pipeline, see
+[`examples/default/`](../examples/default/).
 
 ```yaml
 workers:
@@ -38,47 +38,61 @@ stages:
 
 ## The files
 
-- **`pipeline.yaml`** is YAML 1.2. Its keys are `workers`, `on` and `stages`.
-  Any other key is a problem.
-- **Paths.** Each prompt and result schema that the pipeline names is a path
-  under `.linewright/`, such as `prompts/implement.md`.
-- **`config.yaml`** holds the repository's settings
-  ([Settings](settings.md#the-repositorys-file)).
-- **Any other file** under `.linewright/` is a problem, unless it is hidden or
-  the pipeline names it.
-- **Which files a run uses.** Those on the default branch as the run starts, to
-  its end. A failed run keeps the files that it started with. If the running
-  release cannot use them, the run fails again on resume.
-- **Files with a problem.** If the default branch has files that Linewright
-  cannot use, `serve` keeps using the last files that it could use. Until the
-  default branch fixes them, `lw status`, `lw explain`, the Server screen and a
-  notice on every screen of the web UI name each file and its problem. A
-  repository that has never had files that Linewright could use starts no run.
-- **Problems.** `lw validate [DIR]` checks the files in DIR, `.linewright` by
-  default, as `serve` would, without `serve` or the network. It prints each
-  problem as `FILE: PROBLEM` and exits with status 1, or prints nothing and
-  exits with status 0.
-- **Names.** A worker's or a stage's name is lowercase letters and digits, in
-  one or more parts joined by a single `-`, such as `fix-ci`, of at most 32
-  characters. `end` is no stage's or worker's name.
-- **Durations** are as in [Settings](settings.md#durations-and-times).
+| Path | Purpose |
+| --- | --- |
+| `.linewright/pipeline.yaml` | Pipeline definition (YAML 1.2). Allowed top-level keys: `workers`, `on`, `stages`. |
+| `.linewright/config.yaml` | Optional repository settings ([Settings](settings.md#the-repositorys-file)). |
+| `.linewright/<path>` | Prompt files and JSON Schema result files referenced by `pipeline.yaml`. |
+
+- **Unreferenced files:** Any non-hidden file under `.linewright/` other than
+  `pipeline.yaml`, `config.yaml`, and files referenced by `pipeline.yaml` fails
+  validation.
+- **Run snapshot:** Each run reads `.linewright/` from the default branch when
+  it starts and keeps those files until it ends, including across restarts and
+  resumes.
+- **Invalid files on the default branch:** If `.linewright/` on the default
+  branch fails validation, `lw serve` continues using the last valid set of
+  files and reports each invalid file in `lw status`, `lw explain`, and the web
+  UI. A repository that has never had valid `.linewright/` files starts no runs.
+- **Offline validation:** `lw validate [DIR]` (default `.linewright`) checks
+  `pipeline.yaml`, referenced prompts and schemas, and `config.yaml` without
+  `lw serve` or network access. It prints each error as `FILE: PROBLEM` and
+  exits with `1`, or prints nothing and exits with `0`.
+- **Identifiers:** Worker and stage names match `^[a-z0-9]+(-[a-z0-9]+)*$`, up
+  to 32 characters. `end` is reserved and cannot name a worker or stage.
+- **Durations:** Duration values use `s`, `m`, `h`, or `d` suffixes (such as
+  `90s`, `30m`, `6h`, `7d`); see [Settings](settings.md#durations-and-times).
+
+## Top-level keys
+
+| Key | Type | Required | Description |
+| --- | --- | --- | --- |
+| [`workers`](#workers) | mapping | yes | Named worker definitions and their session settings. |
+| [`on`](#on) | list of mappings | yes | Ordered event rules that start runs. |
+| [`stages`](#stages) | mapping | yes | Named pipeline stages (agent stages, waits, and groups). |
 
 ## `workers`
 
-A mapping of each worker's name to its session settings.
+Maps each worker ID to its session settings.
 
 ### `workers.<worker_id>`
 
-A mapping of session settings: `model`, `effort`, `session-timeout`,
-`session-env` and `session-pass-env`
-([Session settings](settings.md#session-settings)). A setting given here
-overrides the whole pipeline's for the worker's sessions. `{}` sets none.
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model` | string | pipeline `model` | Model identifier for this worker's sessions. |
+| `effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | pipeline `effort` | Reasoning effort for this worker's sessions. |
+| `session-timeout` | duration | pipeline `session-timeout` | Maximum active working time across all stages using this worker in one run. |
+| `session-env` | mapping of string to string | `{}` | Literal environment variables set in this worker's sessions. |
+| `session-pass-env` | list of strings | `[]` | Host variables (or `PREFIX*` patterns) requested for this worker's sessions. |
 
-- Each worker is named by a stage, and each worker that a stage names is in
-  `workers`.
-- In one run, a worker has one session. The first stage of the run that names
-  the worker starts it, and each later stage that names the worker goes on in
-  it.
+See [Session settings](settings.md#session-settings) for precedence and
+environment-variable rules. Use `{}` to inherit all pipeline defaults.
+
+- Every worker in `workers` must be referenced by at least one stage, and every
+  worker referenced by a stage must appear in `workers`.
+- Within a single run, a worker uses at most one session: the first stage using
+  that worker starts the session, and later stages using the same worker
+  continue in it.
 
 ```yaml
 workers:
@@ -91,25 +105,37 @@ workers:
 
 ## `on`
 
-A list of entries. Each names an event and the stage that the run it starts
-begins at. For each thing that happens, the first entry whose `event` and
-`filter` fit starts a run, and no other entry does.
+Ordered list of event rules. For each event occurrence, only the first entry
+whose `event` and `filter` match starts a run.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| [`event`](#onevent) | string | yes | — | Event name ([Events](#events)). |
+| [`filter`](#onfilter) | mapping | no | match all | Filter conditions for the event ([Filter keys](#filter-keys)). Disallowed on `cron_fired`. |
+| [`schedule`](#onschedule) | mapping | for `cron_fired` | — | Cron schedule mapping (`{ cron: "..." }`). Allowed only on `cron_fired`. |
+| [`overlap`](#onoverlap) | `queue` \| `skip` | no | `queue` | Behavior when an active run is already working on the target item (or `on` entry). |
+| [`then`](#onthen) | string | yes | — | Stage ID where the new run starts. |
 
 ### `on[*].event`
 
-Required. The name of one event ([Events](#events)).
+**Type:** string · **Required:** yes
+
+Name of a supported store or schedule event ([Events](#events)).
 
 ### `on[*].filter`
 
-A mapping of filter keys to what each must match. The keys that an entry takes
-are its event's ([Events](#events), [Filter keys](#filter-keys)). An event fits
-the entry where every key matches. A key that the filter leaves out matches
-everything, and so does an empty list or an empty mapping. Without `filter`,
-the entry is for every event of its name. `cron_fired` takes no `filter`.
+**Type:** mapping · **Required:** no (disallowed on `cron_fired`)
 
-Each key but `skip_bots` takes a matcher: a list, or a mapping with `in`,
-`not_in` or both, each a list. A list is short for `in`. `in` matches where one
-of its values fits, and `not_in` where none of them does. No value is in both.
+Restricts which occurrences of `event` match. Only filter keys supported by the
+entry's `event` are allowed ([Events](#events), [Filter keys](#filter-keys)). An
+event matches when every specified filter key matches. Omitting `filter`, or
+providing an empty list or mapping for a key, matches all values for that key.
+
+Every filter key except `skip_bots` accepts a matcher in either form:
+
+- A list of values (shorthand for `{ in: [...] }`).
+- A mapping with `in` (matches if any value matches), `not_in` (matches if no
+  value matches), or both. No value may appear in both `in` and `not_in`.
 
 ```yaml
 filter:
@@ -119,21 +145,25 @@ filter:
 
 ### `on[*].filter.skip_bots`
 
-One value: `all`, `self` or `none`. Default: `all`.
+**Type:** `all` \| `self` \| `none` · **Default:** `all`
 
-| Value | The entry takes no event caused by |
+Controls whether events caused by bots or Linewright itself can match.
+
+| Value | Ignored actors |
 | --- | --- |
-| `all` | a bot, or Linewright's own account |
-| `self` | Linewright's own account |
-| `none` | (it takes every event) |
+| `all` | Any bot account and Linewright's own account |
+| `self` | Linewright's own account only |
+| `none` | None (matches events from any actor) |
 
 ### `on[*].schedule`
 
-Required for `cron_fired`, and taken by no other event. A mapping with one key,
-`cron`: a cron expression of five fields, in UTC. The entry starts its first
-run at the first time of its expression after Linewright first reads the
-entry. Where times passed while Linewright was not running, one run starts
-when it runs again.
+**Type:** `{ cron: string }` · **Required:** on `cron_fired` (disallowed
+elsewhere)
+
+Five-field cron expression evaluated in UTC. The entry starts its first run at
+the first scheduled time after Linewright first loads the entry. If one or more
+scheduled times pass while Linewright is stopped, Linewright starts a single run
+when it starts again.
 
 ```yaml
 on:
@@ -145,60 +175,71 @@ on:
 
 ### `on[*].overlap`
 
-What the entry does where its item is held by a run that works on it: `queue` or
-`skip`. Default: `queue`. No event stops a run that works. A run at a wait holds
-nothing, so an event on its item starts its run as on an item that no run holds.
-For an entry whose run has no item, `overlap` applies while the entry's last run
-works.
+**Type:** `queue` \| `skip` · **Default:** `queue`
 
-| Value | The event |
+Governs what happens when an active run is already working on the target item
+(or, for itemless runs, while the previous run from the same `on` entry is
+working). Events never interrupt a working run. Runs paused at a wait do not
+block new events on their item, so matching events start immediately.
+
+| Value | Behavior |
 | --- | --- |
-| `queue` | waits until the run that holds the item ends or comes to a wait, then starts its run |
-| `skip` | starts no run |
+| `queue` | Queues the event until the active run ends or enters a wait, then evaluates it. |
+| `skip` | Drops the event without starting a run. |
 
 ### `on[*].then`
 
-Required. The name of the stage that the run starts at: any stage, in a group
-or not. A run that starts at a stage in groups is in each of them from that
-stage on, in the first round of each loop among them.
+**Type:** string · **Required:** yes
+
+Name of the stage where the run begins. May reference a top-level stage or a
+stage nested inside one or more groups (entering round 1 of any enclosing
+loops).
 
 ## `stages`
 
-A mapping of each stage's name to the stage. A stage's name is unique in the
-pipeline, the stages of groups included. A stage is one of three kinds, told
-apart by its keys:
+Maps each stage ID to a stage definition. Stage IDs must be unique across the
+entire pipeline, including stages nested inside groups.
 
-| Kind | Keys |
-| --- | --- |
-| an agent stage | `worker`, `prompt`, `result`, `can`, `next` |
-| a wait | `wait`, `deadline`, `next` |
-| a group | `start`, `stages`, `loop`, `next` |
+Every stage has one of three kinds, determined by its keys:
 
-In each list of stages but a loop's own, no path of `then` leads from a stage
-back to it.
+| Kind | Required keys | Optional keys |
+| --- | --- | --- |
+| **Agent stage** | `worker`, `prompt`, `result`, `next` | `can` |
+| **Wait** | `wait`, `deadline`, `next` | — |
+| **Group** | `start`, `stages`, `next` | `loop` |
+
+Outside a group with `loop`, no sequence of `then` transitions may form a cycle
+returning to the same stage.
 
 ### `stages.<stage_id>.worker`
 
-Required, for an agent stage. The name of the stage's worker, in `workers`.
+**Stage kind:** agent stage · **Type:** string · **Required:** yes
+
+Worker ID from [`workers`](#workers) whose session executes this stage.
 
 ### `stages.<stage_id>.prompt`
 
-Required, for an agent stage. The path of the prompt that the session is sent
-for the stage ([Prompts](#prompts)).
+**Stage kind:** agent stage · **Type:** string · **Required:** yes
+
+Path relative to `.linewright/` of the prompt template sent to the session
+([Prompts](#prompts)).
 
 ### `stages.<stage_id>.result`
 
-Required, for an agent stage. The path of the JSON Schema that the stage's
-result matches ([Result schemas](#result-schemas)). Its outcomes are the
-stage's outcomes.
+**Stage kind:** agent stage · **Type:** string · **Required:** yes
+
+Path relative to `.linewright/` of the JSON Schema file validating the stage's
+result ([Result schemas](#result-schemas)). Its allowed `outcome` values define
+the stage's outcomes.
 
 ### `stages.<stage_id>.can`
 
-A mapping of the name of each output that the stage's agent may ask for to
-that output's settings ([Outputs](#outputs),
-[Output settings](#output-settings)). `{}` takes the default of each setting.
-Without `can`, the agent may ask for no output: a result with the key
-`outputs`, even `[]`, does not match the stage's schema.
+**Stage kind:** agent stage · **Type:** mapping · **Required:** no
+
+Maps each permitted output name to its settings mapping ([Outputs](#outputs),
+[Output settings](#output-settings)). Use `{}` for an output's default settings.
+When `can` is omitted, the stage may not request any outputs (any `outputs` key
+in the result, even `[]`, fails schema validation).
 
 ```yaml
 can:
@@ -207,21 +248,28 @@ can:
   add_comment: {}
 ```
 
-An output is a problem in a stage that a run without what the output writes to
-can reach. For example, `add_comment` is a problem in a stage that `cron_fired`
-leads to (no item), and so is `create_pull_request` in a stage that
-`pull_request_merged` leads to (no branch of its own).
+Validation rejects any output (or wait) in a stage reachable from an `on` entry
+whose run lacks what that output writes to—for example, `add_comment` (with
+default `target: triggering`) in a stage reachable from `cron_fired` (no item),
+or `create_pull_request` in a stage reachable from `pull_request_merged` (no
+issue or PR branch).
 
 ### `stages.<stage_id>.next`
 
-Required. A mapping with an entry for each of the stage's outcomes, and no
-other. A group's outcomes are the outcomes with which its own stages end it.
+**Stage kind:** all · **Type:** mapping · **Required:** yes
+
+Maps every allowed outcome of the stage to its transition mapping (`{}` or
+`{ then: <stage_id> }`). Must include every allowed outcome of the stage and no
+others. For a group, the allowed outcomes are the outcomes of child stages that
+exit the group.
 
 ### `stages.<stage_id>.next.<outcome>.then`
 
-The name of the stage that follows the outcome, after Linewright has made the
-outputs of the result. `end`, or no `then`, ends the run, or, in a group,
-ends the group.
+**Type:** string · **Required:** no
+
+Stage ID to run after Linewright applies any outputs from the stage result.
+Omitting `then` (using `{}`) or setting `then: end` ends the run—or, inside a
+group, exits that group with `<outcome>`.
 
 ```yaml
 next:
@@ -232,40 +280,51 @@ next:
 
 ### `stages.<stage_id>.wait`
 
-Required, for a wait. What the run waits for: `checks` or `merge-allowed`
-([Waits](#waits)). It gives the wait's outcomes.
+**Stage kind:** wait · **Type:** `checks` \| `merge-allowed` · **Required:** yes
+
+Store condition to pause for ([Waits](#waits)). Determines the wait's allowed
+outcomes.
 
 ### `stages.<stage_id>.deadline`
 
-Required, for a wait. How long the wait lasts at most, as a duration. When it
-passes, the run fails.
+**Stage kind:** wait · **Type:** duration · **Required:** yes
+
+Maximum duration to wait before failing the run.
 
 ### `stages.<stage_id>.start`
 
-Required, for a group. The name of the group's own stage that a run starts
-with when it comes to the group. Where that stage is a group too, the run
-starts at that group's `start`, and so on.
+**Stage kind:** group · **Type:** string · **Required:** yes
+
+Direct child stage in the group's `stages` where a run begins when entering the
+group from outside. If that child stage is also a group, the run enters its
+`start` stage recursively.
 
 ### `stages.<stage_id>.stages`
 
-Required, for a group. A mapping of the group's own stages, as `stages` holds
-them, of any kind: a group can hold groups. A `then` of a stage in the group
-names a stage of the same group, or `end`, which ends the group. A stage
-outside the group names the group, not a stage in it.
+**Stage kind:** group · **Type:** mapping · **Required:** yes
 
-A group ends with the outcome of the stage that ended it, and its `next` says
-what follows that outcome. An outcome that ends the group with no `then` in
-the group's `next` ends the group around it too, with the same outcome, or the
-run. A group has at least one outcome that ends it.
+Direct child stages belonging to the group (agent stages, waits, or nested
+groups).
+
+- Inside a group, a child stage's `then` may reference only a sibling stage in
+  the same `stages` mapping or `end` (which exits the group).
+- Outside a group, `then` must reference the group itself, never a child stage
+  inside it.
+- At least one child stage outcome must exit the group. When an outcome exits a
+  group and that group's `next` has no `then` for it, the outcome exits the
+  enclosing group (or ends the run) as well.
 
 ### `stages.<stage_id>.loop`
 
-For a group, which makes it a loop. How many rounds the loop does at most: a
-whole number, 1 or more. The first round starts as the run comes to the loop,
-at its `start` or, for a run that starts in it, at another of its stages. Each
-time the run comes back to the loop's `start`, the next round starts. The run
-fails if the loop would start more rounds than `loop`. A run that comes to
-the loop again counts its rounds from 1.
+**Stage kind:** group · **Type:** integer (`>= 1`) · **Required:** no
+
+Turns the group into a loop that may execute at most `loop` rounds per entry.
+
+- Round 1 starts when the run enters the loop (at `start`, or directly at an
+  inner stage via `on[*].then`).
+- Each transition back to the loop's `start` stage starts the next round.
+- If a transition would start round `loop + 1`, the run fails. Re-entering the
+  loop later from outside resets the round count to `1`.
 
 ```yaml
 implement:
@@ -316,746 +375,654 @@ implement:
     gave-up: {}
 ```
 
-Here `fix-checks` ends with `passed` or `gave-up`, and so does `implement`,
-whose `next` leads to `ready` once the checks pass.
-
-Earlier releases gave a loop one `then` for every outcome that ends it. A
-pipeline file with a loop's `then` has a problem: give the loop a `next` with
-an entry for each of those outcomes instead. `serve` brings the pipeline files
-that it kept for runs and benchmark runs to this syntax as it upgrades.
-
 ## Prompts
 
-A prompt is a text file. Linewright replaces these placeholders when it sends
-the prompt to the session. Any other placeholder is a problem.
+Prompt files are UTF-8 text templates. Linewright substitutes three placeholders
+using fresh store values at the start of each stage; any other `{{...}}`
+placeholder fails validation.
 
 | Placeholder | Value |
 | --- | --- |
-| `{{facts}}` | facts about the run, such as the repository, its default branch, and where the session's attachments are |
-| `{{item}}` | what the run holds, its issue, its pull request or both, as JSON ([`item.schema.json`](../crates/linewright-core/store/item.schema.json)) |
-| `{{event}}` | what started the run, as JSON ([Events](#events), [`event.schema.json`](../crates/linewright-core/store/event.schema.json)) |
+| `{{facts}}` | Repository name (`OWNER/NAME`), default branch, and session attachments directory instructions. |
+| `{{item}}` | Items currently worked on by the run (issue, pull request, or both) as formatted JSON ([`item.schema.json`](../crates/linewright-core/store/item.schema.json)). |
+| `{{event}}` | Event that started the run as formatted JSON ([Events](#events), [`event.schema.json`](../crates/linewright-core/store/event.schema.json)). |
 
-The values are read when the prompt is sent.
-
-After the prompt, Linewright sends the stage's result schema, and asks for the
-result as the session's last message: one JSON object, with no text or code
-fence around it. A result that is anything else, or that does not match the
-schema, goes back to the session with the reason, at most
-[`result-retries`](settings.md#the-settings) times. A session that started work
-in the background, such as checks or a sub-agent, gives its result once that
-work has ended.
+Linewright appends the stage's effective result schema to the prompt and
+requires the agent's final turn message (after any background commands or
+sub-agents finish) to be a standalone JSON object with no surrounding prose or
+code fences. Invalid results are returned to the session with validation errors
+up to [`result-retries`](settings.md#the-settings) times before failing the run.
 
 ## Result schemas
 
-A result schema is a JSON Schema (draft-07) of an object, or of several shapes
-of object under `oneOf`.
+A result schema is a single-file JSON Schema (draft-07) defining either an
+`object` or a `oneOf` list of object shapes.
 
-- **`outcome`.** Each shape requires the key `outcome`, and gives its value as
-  a `const`, or an `enum`, of strings. These values are the stage's outcomes.
-  No value is in two shapes.
-- **`outputs`.** Linewright adds the key `outputs` to each shape, from the
-  stage's `can`: a list of objects, each with an output's name as its `type`,
-  and that output's fields ([Outputs](#outputs)). Without `can`, each shape
-  refuses the key. A schema that has the key `outputs` itself is a problem. A
-  result without `outputs` asks for no write.
-- **`$ref`.** A schema is one file: each `$ref` points to a part of that file,
-  such as `#/definitions/summary`. A `$ref` that does not start with `#`, or
-  that points to no part of the file, is a problem.
-- **Other keys.** A result can hold keys other than `outcome` and `outputs`.
-  Linewright keeps them with the result.
+- **`outcome`:** Every shape must require `outcome` and constrain it to a
+  string `const` or string `enum`. Those strings form the stage's outcomes, and
+  no outcome value may appear in more than one shape.
+- **`outputs`:** Do not define `outputs` in the schema file (doing so fails
+  validation). Linewright injects `outputs` automatically from the stage's `can`
+  mapping—or forbids `outputs` when `can` is omitted. Omitting `outputs` in a
+  stage result requests no GitHub writes.
+- **`$ref`:** Every `$ref` must start with `#` and resolve to a target inside
+  the same file (such as `#/definitions/summary`).
+- **Additional properties:** Results may include custom keys alongside `outcome`
+  and `outputs`; Linewright stores them with the stage record.
 
 ```json
 {
   "outcome": "done",
   "outputs": [
-    { "type": "create_pull_request", "title": "Add invoices", "body": "…", "output_id": "pr" },
-    { "type": "add_comment", "body": "Opened a pull request.", "depends-on": "pr" }
+    {
+      "type": "create_pull_request",
+      "title": "Add invoices",
+      "body": "...",
+      "output_id": "pr"
+    },
+    {
+      "type": "add_comment",
+      "body": "Opened a pull request.",
+      "depends-on": "pr"
+    }
   ]
 }
 ```
 
 ## Events
 
-What can start a run, under `on[*].event`. `{{event}}` always holds `event`, the
-event's name, beside what the last column gives.
+Supported values for [`on[*].event`](#onevent). In `{{event}}`, every object
+contains `"event": "<name>"` plus the fields in the final column.
 
-| Event | Happens when | Filter keys | The run's item | `{{event}}` also holds |
+| Event | Occurs when | Supported filter keys | Run item | Extra `{{event}}` fields |
 | --- | --- | --- | --- | --- |
-| `issue_created` | an issue is opened | `labels`, `assignees`, `authors`, `keywords`, `states`, `skip_bots` | the issue | `actor` |
-| `issue_labeled` | an issue gets a label, or is opened with one | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the issue | `label`, `actor` |
-| `issue_assigned` | an account is assigned to an issue | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the issue | `actor` |
-| `issue_commented` | a comment is posted on an issue | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the issue | `actor` |
-| `issue_mentioned` | an issue's text or a comment on it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the issue | `actor` |
-| `issue_closed` | an issue is closed | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the issue | `actor` |
-| `pull_request_opened` | a pull request is opened | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_ready` | a draft pull request is marked ready for review | as `pull_request_opened` | the pull request | `actor` |
-| `pull_request_reopened` | a closed pull request is opened again | as `pull_request_opened` | the pull request | `actor` |
-| `pull_request_synchronized` | commits are pushed to a pull request's branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_labeled` | a pull request gets a label | as `pull_request_synchronized` | the pull request | `label`, `actor` |
-| `pull_request_closed` | a pull request is closed without a merge | as `pull_request_synchronized` | the pull request | `actor` |
-| `pull_request_merged` | a pull request is merged | as `pull_request_synchronized` | the pull request | `actor` |
-| `pull_request_enqueued` | a pull request is added to the merge queue | as `pull_request_synchronized` | the pull request | `actor` |
-| `pull_request_dequeued` | a pull request leaves the merge queue unmerged | as `pull_request_synchronized` | the pull request | `actor` |
-| `pull_request_assigned` | an account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_commented` | a comment is posted on a pull request, outside a review | `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_mentioned` | a pull request's text, a comment on it or a review of it mentions an account or a team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_review_requested` | a review of a pull request is asked of an account or a team | `reviewers`, `reviewer_teams`, `authors`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_review_submitted` | a review is posted on a pull request | `mentioned`, `labels`, `review_states`, `authors`, `keywords`, `states`, `skip_bots` | the pull request | `actor` |
-| `pull_request_conflicted` | a pull request comes to conflict with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | the pull request | nothing more |
-| `push` | commits are pushed to a branch | `branches`, `paths`, `skip_bots` | none | `branch`, `commit`, `actor` |
-| `check_suite_completed` | a check suite completes | `conclusions`, `branches`, `labels`, `authors`, `skip_bots` | its pull request, where it has one | `conclusion`, `commit`, `branch` (where there is one), `actor` |
-| `workflow_run_completed` | an attempt of a workflow run completes | `conclusions`, `branches`, `workflows`, `labels`, `authors`, `skip_bots` | its pull request, where it has one | `workflow`, `attempt`, `conclusion`, `commit`, `url`, `branch` (where there is one), `actor` |
-| `commit_status` | a commit gets a status of success, failure or error | `states`, `contexts`, `skip_bots` | none | `state`, `context`, `commit`, `actor` |
-| `cron_fired` | a time of the entry's schedule comes ([`on[*].schedule`](#onschedule)) | none | none | `schedule`, `time` |
+| `issue_created` | An issue is opened | `labels`, `assignees`, `authors`, `keywords`, `states`, `skip_bots` | issue | `actor` |
+| `issue_labeled` | A label is added to an issue (including at creation) | `labels`, `assignees`, `authors`, `states`, `skip_bots` | issue | `label`, `actor` |
+| `issue_assigned` | An account is assigned to an issue | `labels`, `assignees`, `authors`, `states`, `skip_bots` | issue | `actor` |
+| `issue_commented` | A comment is posted on an issue | `labels`, `authors`, `keywords`, `states`, `skip_bots` | issue | `actor` |
+| `issue_mentioned` | Issue text or a comment mentions an account or team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | issue | `actor` |
+| `issue_closed` | An issue is closed | `labels`, `assignees`, `authors`, `states`, `skip_bots` | issue | `actor` |
+| `pull_request_opened` | A pull request is opened | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `keywords`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_ready` | A draft pull request is marked ready for review | same as `pull_request_opened` | pull request | `actor` |
+| `pull_request_reopened` | A closed pull request is reopened | same as `pull_request_opened` | pull request | `actor` |
+| `pull_request_synchronized` | Commits are pushed to a pull request branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_labeled` | A label is added to a pull request | same as `pull_request_synchronized` | pull request | `label`, `actor` |
+| `pull_request_closed` | A pull request is closed without merging | same as `pull_request_synchronized` | pull request | `actor` |
+| `pull_request_merged` | A pull request is merged | same as `pull_request_synchronized` | pull request | `actor` |
+| `pull_request_enqueued` | A pull request enters the merge queue | same as `pull_request_synchronized` | pull request | `actor` |
+| `pull_request_dequeued` | A pull request leaves the merge queue unmerged | same as `pull_request_synchronized` | pull request | `actor` |
+| `pull_request_assigned` | An account is assigned to a pull request | `labels`, `assignees`, `authors`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_commented` | A top-level issue comment is posted on a pull request | `labels`, `authors`, `keywords`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_mentioned` | Pull request text, comment, or review mentions an account or team | `mentioned`, `labels`, `authors`, `keywords`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_review_requested` | Review is requested from an account or team | `reviewers`, `reviewer_teams`, `authors`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_review_submitted` | A pull request review is submitted | `mentioned`, `labels`, `review_states`, `authors`, `keywords`, `states`, `skip_bots` | pull request | `actor` |
+| `pull_request_conflicted` | A pull request conflicts with its base branch | `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, `labels`, `states` | pull request | none |
+| `push` | Commits are pushed to a branch | `branches`, `paths`, `skip_bots` | none | `branch`, `commit`, `actor` |
+| `check_suite_completed` | A check suite finishes | `conclusions`, `branches`, `labels`, `authors`, `skip_bots` | linked pull request, if unique | `conclusion`, `commit`, `branch` (optional), `actor` |
+| `workflow_run_completed` | A workflow run attempt finishes | `conclusions`, `branches`, `workflows`, `labels`, `authors`, `skip_bots` | linked pull request, if unique | `workflow`, `attempt`, `conclusion`, `commit`, `url`, `branch` (optional), `actor` |
+| `commit_status` | A commit receives a `success`, `failure`, or `error` status | `states`, `contexts`, `skip_bots` | none | `state`, `context`, `commit`, `actor` |
+| `cron_fired` | [`on[*].schedule`](#onschedule) comes due | none | none | `schedule`, `time` |
 
-- **The pull request of a check suite or a workflow run** is the one pull
-  request that GitHub links to it. Where GitHub links none, or more than one,
-  the run has no item, and `labels` and `authors` match nothing.
-- **`pull_request_conflicted`** happens once for each pair of a head commit of
-  the pull request and a commit of its base branch that conflict.
-- **A workflow run for a fork's commit** has no branch.
+- **Check suites and workflow runs:** The run's item is the single pull request
+  linked by GitHub. When GitHub links zero or multiple pull requests, the run
+  has no item and `labels` and `authors` never match. Workflow runs from forks
+  omit `branch`.
+- **`pull_request_conflicted`:** Fires at most once per `(head commit, base
+  branch commit)` pair that conflicts.
 
 ## Filter keys
 
-What each filter key's values are, and what a value fits
-([`on[*].filter`](#onfilter)).
+Supported keys under [`on[*].filter`](#onfilter).
 
-| Filter key | Its values | Fits |
+| Filter key | Value type | Matches |
 | --- | --- | --- |
-| `labels` | label names | a label that the item has |
-| `assignees` | logins | an account that the item is assigned to |
-| `authors` | logins | the account that opened the item |
-| `mentioned` | logins, and team slugs as `ORG/TEAM` | an account or a team that the new text mentions |
-| `reviewers` | logins | an account that the review is asked of |
-| `reviewer_teams` | team slugs | a team that the review is asked of |
-| `keywords` | texts | a text that the new text holds, whatever its case |
-| `review_states` | `approved`, `changes_requested`, `commented` | the review's state |
-| `base_branches` | branch names | the branch that the pull request is to merge into |
-| `branches` | branch names | the branch that was pushed, or the head branch of the check suite or workflow run |
-| `paths` | globs of paths (see below) | a file that the pull request or the push changes |
-| `pr_numbers` | whole numbers | the pull request's number |
-| `workflows` | workflow names | the workflow run's workflow |
-| `conclusions` | the conclusions that GitHub gives, such as `success`, `failure` or `cancelled` | the conclusion of the check suite or of the attempt |
-| `states`, on `commit_status` | `success`, `failure`, `error` | the status, whatever its case |
-| `states`, on any other event | `open`, `closed` | the item's state after the event |
-| `contexts` | status names, such as `ci/build` | the status's name, whatever its case |
-| `skip_bots` | `all`, `self`, `none` | see [`on[*].filter.skip_bots`](#onfilterskip_bots) |
+| `labels` | label names | Labels on the item (`in` on `*_labeled` matches the newly added label; `not_in` checks all labels on the item). |
+| `assignees` | GitHub logins | Current assignees on the item. |
+| `authors` | GitHub logins | Account that opened the item. |
+| `mentioned` | GitHub logins or `ORG/TEAM` slugs | Accounts or teams mentioned in newly posted text. |
+| `reviewers` | GitHub logins | Account requested for review. |
+| `reviewer_teams` | team slugs | Team requested for review. |
+| `keywords` | strings | Case-insensitive substring in newly posted text. |
+| `review_states` | `approved` \| `changes_requested` \| `commented` | Submitted review state (thread replies count as `commented` reviews). |
+| `base_branches` | branch names | Target base branch of the pull request. |
+| `branches` | branch names | Pushed branch, or head branch of the check suite or workflow run. |
+| `paths` | path globs (see below) | Any file modified by the pull request or push. |
+| `pr_numbers` | positive integers | Pull request number. |
+| `workflows` | workflow names | Workflow name of the workflow run. |
+| `conclusions` | GitHub conclusion strings (such as `success`, `failure`, `cancelled`) | Check suite or workflow run attempt conclusion. |
+| `states` (on `commit_status`) | `success` \| `failure` \| `error` | Commit status state (case-insensitive). |
+| `states` (all other events) | `open` \| `closed` | Item state after the event. |
+| `contexts` | status context strings (such as `ci/build`) | Commit status context name (case-insensitive). |
+| `skip_bots` | `all` \| `self` \| `none` | See [`on[*].filter.skip_bots`](#onfilterskip_bots). |
 
-- **`labels` on `issue_labeled` and `pull_request_labeled`.** `in` fits the
-  label that the event adds, and `not_in` fits the labels that the item has.
-- **A glob of paths.** A glob matches the whole path of a file, from the root
-  of the repository. Case matters, and a leading dot is a character like any
-  other. Only `**` matches `/`.
+- **Newly posted text (`keywords` and `mentioned`):** Inspects an opened item's
+  title and body, a new comment's body, or a submitted review's body and inline
+  comment bodies. Edits to existing text do not produce new-text matches, and a
+  review produces at most one `pull_request_mentioned` event.
+- **Path globs (`paths`):** Match full repository-relative file paths
+  case-sensitively. Leading dots match like any other character, and only `**`
+  matches `/`. Globs starting with `/` or `!`, ending with `/`, or combining
+  `**` with other characters in one segment are invalid (use `not_in` to
+  exclude paths).
 
-  | In a glob | Matches |
+  | Syntax | Matches |
   | --- | --- |
-  | `*` | any run of characters, the empty run included |
-  | `**`, as a whole segment | any number of segments, none included |
-  | `?` | one character |
-  | `[abc]`, `[a-z]` | one character of the set or of the range |
-  | `[!abc]` | one character that is not of the set |
-  | `{a,b}` | one of the alternatives |
-  | `\` before a character | that character itself |
-  | any other character | itself |
-
-  For example, `README.md` matches only the file at the root. `docs/**`
-  matches every file below `docs`, and `**/*.md` matches every Markdown file.
-  A glob that starts with `/` or `!`, ends with `/`, or has `**` beside
-  another character in a segment is refused: a leading `!` does not negate a
-  glob, as `not_in` excludes.
-- **The new text,** for `keywords` and `mentioned`: the title and body of an
-  item that is opened, the body of a comment, or the text of a review. The
-  text of a review is its body and the bodies of its review comments. An edit
-  is no new text.
-- **A review.** `pull_request_mentioned` happens once for a review whose text
-  mentions an account or a team. A reply in a thread is a review, in the state
-  `commented`.
+  | `*` | Any sequence of non-`/` characters (including empty) |
+  | `**` (as a full path segment) | Zero or more path segments |
+  | `?` | Any single non-`/` character |
+  | `[abc]`, `[a-z]` | Any character in the set or range |
+  | `[!abc]` | Any non-`/` character not in the set |
+  | `{a,b}` | Any listed alternative |
+  | `\c` | Literal character `c` |
 
 ## Outputs
 
-The writes that an agent can ask for in its result, under `outputs`. After the
-stage ends, Linewright makes them one after another: each time, the first
-output of the list whose dependencies are all done, so outputs that do not
-depend on each other keep the order of the list. An output depends on the
-outputs of its `depends-on`, and on the `create_issue` of each `temporary_id`
-that it names, wherever they are in the list. It is tried only where those
-succeeded. Where outputs depend on each other in a cycle, an output that
-depends on itself included, no output is made, and the result goes back to the
-session with one cycle for each group of outputs that depend on each other,
-such as `` `outputs[0]` → `outputs[2]` → `outputs[0]` ``: the shortest that
-starts at the group's first output in the list, and of two as short, the one
-whose output is earlier in the list where they first differ.
+Writes an agent can request in a stage result's `outputs` array, when permitted
+by [`stages.<stage_id>.can`](#stagesstage_idcan).
 
-A `submit_pull_request_review` and the review comments of its pull request are
-one step, which takes the review's place in the list and depends on what each
-of its outputs depends on. The review comments of a pull request that no review
-is for are one step too, posted as a `COMMENT` review, which takes a place
-after the end of the list. Where an output of a step fails or is skipped,
-nothing is posted, and each output of the step fails. A review comment that
-depends on its own review is a cycle. In a group, a step's outputs count as one,
-and its cycle can go from one of them to another.
+### Execution order and dependencies
 
-| Output | Linewright |
-| --- | --- |
-| [`create_issue`](#create_issue) | files an issue |
-| [`update_issue`](#update_issue) | changes an issue's state, title, body, labels, assignees or milestone |
-| [`close_issue`](#close_issue) | posts `body` as a comment on an issue, then closes the issue |
-| [`link_sub_issue`](#link_sub_issue) | makes one issue a sub-issue of another |
-| [`add_comment`](#add_comment) | posts a comment on an issue or a pull request |
-| [`hide_comment`](#hide_comment) | hides a comment |
-| [`add_labels`](#add_labels) | adds labels to an issue or a pull request |
-| [`remove_labels`](#remove_labels) | removes labels from an issue or a pull request |
-| [`assign_milestone`](#assign_milestone) | puts an issue in a milestone |
-| [`assign_to_user`](#assign_to_user) | assigns accounts to an issue or a pull request |
-| [`unassign_from_user`](#unassign_from_user) | unassigns accounts from an issue or a pull request |
-| [`set_issue_type`](#set_issue_type) | sets an issue's type, or clears it where `issue_type` is empty |
-| [`set_issue_status`](#set_issue_status) | sets an issue's status |
-| [`set_issue_field`](#set_issue_field) | sets one field of an issue |
-| [`create_pull_request`](#create_pull_request) | pushes the run's branch, and opens a pull request from it to the default branch |
-| [`push_to_pull_request_branch`](#push_to_pull_request_branch) | pushes the run's branch to the pull request's branch |
-| [`update_pull_request`](#update_pull_request) | changes a pull request's title or description, or brings its branch up to date |
-| [`mark_pull_request_as_ready_for_review`](#mark_pull_request_as_ready_for_review) | marks a draft pull request ready for review, then posts `reason` as a comment on it |
-| [`close_pull_request`](#close_pull_request) | posts `body` as a comment on a pull request, then closes it without a merge |
-| [`merge_pull_request`](#merge_pull_request) | merges a pull request |
-| [`add_reviewer`](#add_reviewer) | asks accounts or teams for a review of a pull request |
-| [`create_pull_request_review_comment`](#create_pull_request_review_comment) | holds a comment on lines of a file for the stage's review |
-| [`submit_pull_request_review`](#submit_pull_request_review) | posts a review, with the comments that the stage holds for it |
-| [`reply_to_pull_request_review_comment`](#reply_to_pull_request_review_comment) | posts a reply to a review comment |
-| [`resolve_pull_request_review_thread`](#resolve_pull_request_review_thread) | resolves a review thread |
+- **Sequential dependency order:** Linewright executes outputs one at a time,
+  always picking the earliest output in the list whose dependencies have all
+  succeeded. Independent outputs run in list order. An output depends on every
+  `output_id` in its `depends-on` field and on the `create_issue` output of any
+  `temporary_id` it references; if a dependency fails or is skipped, dependent
+  outputs are skipped.
+- **Cycle rejection:** Dependency cycles (including self-dependencies) are
+  rejected before any output runs and returned to the session for correction.
+- **Review batching:** A `submit_pull_request_review` output and all
+  `create_pull_request_review_comment` outputs targeting the same pull request
+  execute together as one atomic step at the review's list position (inheriting
+  all dependencies of its constituent outputs). Review comments for a pull
+  request with no `submit_pull_request_review` run together after the end of the
+  list as a `COMMENT` review. If any constituent output in a review step fails
+  or is skipped, nothing in that step is posted.
 
-Each output also takes these fields:
+### Common fields and value types
 
-| Field | Required | Type | Description |
+Every output object accepts these fields alongside its own:
+
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `type` | yes | string | The output's name. |
-| `output_id` | no | string | A name of the agent's choice for the output, unique in the result. |
-| `depends-on` | no | string or a list of strings | The `output_id` of another output, or a list of them. Linewright tries the output only after each of them has succeeded. |
+| `type` | string | yes | Output name (for example, `"create_issue"`). |
+| `output_id` | string | no | Unique identifier within the result, referenced by `depends-on`. |
+| `depends-on` | string or list of strings | no | One or more `output_id` values that must succeed before this output runs. |
 
-- **A number or a `temporary_id`.** Where a field takes "its number, or the
-  `temporary_id` of an issue that a `create_issue` of the result files", a
-  `create_issue` of the result gives the `temporary_id`: `lw_` and 3 to 8
-  letters or digits, unique in the result. `#lw_ID` in a body is written as the
-  new issue's number. The `create_issue` can be anywhere in the list, and is
-  made first. A `temporary_id` that no `create_issue` of the result has sends
-  the result back to the session.
-- **A whole number.** A JSON number with no fraction, such as `12` or `12.0`,
-  1 or more. A number as text, such as `"12"`, is not one.
-- **The item's number.** Linewright takes a number that the agent gives, such as
-  `issue_number`, only where the output's `target` is `"*"`
-  ([Output settings](#output-settings)).
+- **Positive integers:** JSON integer values `>= 1` (such as `12`, never
+  `"12"`).
+- **`temporary_id`:** Placeholder ID matching `^lw_[A-Za-z0-9]{3,8}$` assigned
+  by a `create_issue` output in the same result. That `create_issue` runs first,
+  other outputs in the result can pass the `temporary_id` wherever an issue
+  number or `temporary_id` is accepted, and `#lw_ID` in Markdown bodies is
+  rewritten to `#<new-issue-number>`.
+- **Target item numbers:** Explicit target fields such as `issue_number`,
+  `item_number`, or `pull_request_number` are honored only when the output's
+  `target` setting is `"*"` ([Output settings](#output-settings)).
+
+### Output index
+
+| Output | Target | Summary |
+| --- | --- | --- |
+| [`create_issue`](#create_issue) | repository | Create an issue |
+| [`update_issue`](#update_issue) | issue | Update an issue's state, title, body, labels, assignees, or milestone |
+| [`close_issue`](#close_issue) | issue | Comment on an issue and close it |
+| [`link_sub_issue`](#link_sub_issue) | issue | Link an issue as a sub-issue of a parent issue |
+| [`add_comment`](#add_comment) | issue or PR | Post or replace a comment |
+| [`hide_comment`](#hide_comment) | issue or PR | Minimize a comment |
+| [`add_labels`](#add_labels) | issue or PR | Add labels |
+| [`remove_labels`](#remove_labels) | issue or PR | Remove labels |
+| [`assign_milestone`](#assign_milestone) | issue | Assign an issue to a milestone |
+| [`assign_to_user`](#assign_to_user) | issue or PR | Assign user accounts |
+| [`unassign_from_user`](#unassign_from_user) | issue or PR | Unassign user accounts |
+| [`set_issue_type`](#set_issue_type) | issue | Set or clear an issue's type |
+| [`set_issue_status`](#set_issue_status) | issue | Set an issue's planning status |
+| [`set_issue_field`](#set_issue_field) | issue | Set a custom issue field |
+| [`create_pull_request`](#create_pull_request) | run branch | Push the run branch and open a pull request |
+| [`push_to_pull_request_branch`](#push_to_pull_request_branch) | pull request | Push the run branch to a pull request branch |
+| [`update_pull_request`](#update_pull_request) | pull request | Update a pull request's title, body, or base-branch merge |
+| [`mark_pull_request_as_ready_for_review`](#mark_pull_request_as_ready_for_review) | pull request | Mark a draft pull request ready for review and comment |
+| [`close_pull_request`](#close_pull_request) | pull request | Comment on a pull request and close it without merging |
+| [`merge_pull_request`](#merge_pull_request) | pull request | Merge a pull request |
+| [`add_reviewer`](#add_reviewer) | pull request | Request reviews from users or teams |
+| [`create_pull_request_review_comment`](#create_pull_request_review_comment) | pull request | Buffer an inline diff comment for the stage's review |
+| [`submit_pull_request_review`](#submit_pull_request_review) | pull request | Submit a pull request review with buffered diff comments |
+| [`reply_to_pull_request_review_comment`](#reply_to_pull_request_review_comment) | pull request | Reply to an existing review comment |
+| [`resolve_pull_request_review_thread`](#resolve_pull_request_review_thread) | pull request | Resolve a pull request review thread |
 
 ### `create_issue`
 
-| Field | Required | Type | Description |
+Creates an issue in the repository and marks it blocked by any issues listed in
+`blocked_by` (recording a run warning if blocking links fail after creation).
+
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `title` | yes | string | The title. |
-| `body` | yes | string | The text, in Markdown. |
-| `labels` | no | string or a list of strings | Label names. |
-| `fields` | no | a list of objects | Issue fields to set on the new issue, each with a `name` and a `value`. |
-| `blocked_by` | no | whole number or `temporary_id` or a list of them | The issues that block the new issue: one reference or a list, each a number or a `temporary_id`. |
-| `temporary_id` | no | string | A name of the session's choosing for the issue that this output files. |
+| `title` | string | yes | Issue title. |
+| `body` | string | yes | Issue body in Markdown. |
+| `labels` | string or list of strings | no | Labels to apply. |
+| `fields` | list of `{ name: string, value: string \| number }` | no | Custom issue fields to set at creation. |
+| `blocked_by` | positive integer, `temporary_id`, or list of them | no | Issues that block the new issue. |
+| `temporary_id` | string (`lw_...`) | no | Result-local placeholder ID for referencing the new issue in other outputs. |
 
-Linewright marks the new issue as blocked by each issue of `blocked_by`. Where
-it files the issue and cannot then mark it, the issue stays, and the run's
-record has a warning.
-
-Settings ([Output settings](#output-settings)): `max`, `title-prefix`, `labels`,
-`assignees`, `allowed-labels`. `max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `title-prefix`, `labels`,
+  `assignees`, `allowed-labels`.
 
 ### `update_issue`
 
-Writes to an issue.
+Updates fields on an existing issue.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `status` | no | `open` or `closed` | The new state. |
-| `title` | no | string | The title. |
-| `body` | no | string | The text, in Markdown. |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `operation` | no | `replace` or `append` or `prepend` or `replace-island` | Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote. |
-| `labels` | no | a list of strings | Label names. |
-| `assignees` | no | a list of strings | Logins. |
-| `milestone` | no | whole number or null | The milestone's number, or null to remove the issue's milestone. Left out, the milestone is unchanged. |
+| `status` | `open` \| `closed` | no | New issue state. |
+| `title` | string | no | New issue title. |
+| `body` | string | no | Markdown text to write using `operation`. |
+| `issue_number` | positive integer or `temporary_id` | no | Target issue (when `target` is `"*"`). |
+| `operation` | `replace` \| `append` \| `prepend` \| `replace-island` | no | How `body` modifies existing text (`replace-island` updates only the region written by an earlier `replace-island`). |
+| `labels` | list of strings | no | Replacement label set. |
+| `assignees` | list of strings | no | Replacement assignee logins. |
+| `milestone` | positive integer or `null` | no | Milestone number, or `null` to clear (omitted leaves unchanged). |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `title`, `body`, `status`,
-`operation`. `max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `title`, `body`, `status`, `operation`.
 
 ### `close_issue`
 
-Writes to an issue.
+Posts `body` as a comment on an issue and closes the issue.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `body` | yes | string | The text, in Markdown. |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `duplicate_of` | no | whole number | The issue that this one duplicates. |
-| `state_reason` | no | `completed` or `not_planned` or `duplicate` | Why the issue is closed. |
+| `body` | string | yes | Closing comment in Markdown. |
+| `issue_number` | positive integer or `temporary_id` | no | Target issue (when `target` is `"*"`). |
+| `duplicate_of` | positive integer | no | Canonical issue number when closing as a duplicate. |
+| `state_reason` | `completed` \| `not_planned` \| `duplicate` | no | Close reason. |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allow-body`, `state-reason`. `max`
-is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `allow-body`, `state-reason`.
 
 ### `link_sub_issue`
 
-Writes to an issue.
+Links an issue as a sub-issue of another issue. With `target: triggering`,
+`sub_issue_number` becomes a sub-issue of the run's item.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `parent_issue_number` | yes | whole number or `temporary_id` | The parent: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `sub_issue_number` | yes | whole number or `temporary_id` | The sub-issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
+| `parent_issue_number` | positive integer or `temporary_id` | yes | Parent issue. |
+| `sub_issue_number` | positive integer or `temporary_id` | yes | Sub-issue to attach. |
 
-With `target` `triggering`, the sub-issue is made a sub-issue of the run's item.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`parent-required-labels`, `parent-title-prefix`, `sub-required-labels`,
-`sub-title-prefix`. `max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `parent-required-labels`,
+  `parent-title-prefix`, `sub-required-labels`, `sub-title-prefix`.
 
 ### `add_comment`
 
-Writes to an issue
-or a pull request.
+Posts a comment on an issue or pull request, or replaces the text of
+`comment_id` when `target` is `"*"` and `allows-comment-ids` includes that ID.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `body` | yes | string | The text, in Markdown. |
-| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `comment_id` | no | number or string | The comment's ID, as the session was given it. |
+| `body` | string | yes | Comment text in Markdown. |
+| `item_number` | positive integer or `temporary_id` | no | Target issue or pull request (when `target` is `"*"`). |
+| `comment_id` | number or string | no | Existing comment ID to edit in place. |
 
-With `comment_id`, Linewright puts `body` in place of that comment's text. It
-takes `comment_id` only where `target` is `"*"` and `allows-comment-ids` has the
-ID.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allows-comment-ids`. `max` is 1
-unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `allows-comment-ids`.
 
 ### `hide_comment`
 
-Writes to an issue or a pull request.
+Minimizes a comment on an issue or pull request. Skipped if `reason` is not
+included in `allowed-reasons`.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `comment_id` | yes | string | The comment's ID, as the session was given it. |
-| `reason` | no | `SPAM` or `ABUSE` or `OFF_TOPIC` or `OUTDATED` or `RESOLVED` or `LOW_QUALITY` | The reason. |
+| `comment_id` | string | yes | Comment ID provided to the session. |
+| `reason` | `SPAM` \| `ABUSE` \| `OFF_TOPIC` \| `OUTDATED` \| `RESOLVED` \| `LOW_QUALITY` | no | Minimize reason (defaults to `SPAM`). |
 
-`reason` is `SPAM` where the agent gives none. Linewright skips an output whose
-reason `allowed-reasons` lacks.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`allowed-reasons`. `max` is 5 unless set.
+- **`can` settings:** `max` (default `5`), `target`, `allowed-reasons`.
 
 ### `add_labels`
 
-Writes to an issue or a
-pull request.
+Adds labels to an issue or pull request. Fails if a label does not exist unless
+`create-if-missing` is `true` (which creates missing labels first).
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `labels` | yes | a list of strings | Label names. |
-| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
+| `labels` | list of strings | yes | Label names to add. |
+| `item_number` | positive integer or `temporary_id` | no | Target issue or pull request (when `target` is `"*"`). |
 
-A label that the repository does not have fails the output, unless
-`create-if-missing` is `true`: then Linewright creates the label first.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed`, `blocked`, `max-labels`,
-`create-if-missing`. `max` is 5 unless set.
+- **`can` settings:** `max` (default `5`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed`, `blocked`, `max-labels`,
+  `create-if-missing`.
 
 ### `remove_labels`
 
-Writes to an issue
-or a pull request.
+Removes labels from an issue or pull request.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `labels` | yes | a list of strings | Label names. |
-| `item_number` | no | whole number or `temporary_id` | The issue or pull request: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
+| `labels` | list of strings | yes | Label names to remove. |
+| `item_number` | positive integer or `temporary_id` | no | Target issue or pull request (when `target` is `"*"`). |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed`, `blocked`. `max` is 5
-unless set.
+- **`can` settings:** `max` (default `5`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed`, `blocked`.
 
 ### `assign_milestone`
 
-Writes to an issue.
+Places an issue in a milestone. Specify either `milestone_number` or
+`milestone_title`.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issue_number` | yes | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `milestone_number` | no | whole number | The milestone's number. |
-| `milestone_title` | no | string | The milestone's title. |
+| `issue_number` | positive integer or `temporary_id` | yes | Target issue. |
+| `milestone_number` | positive integer | no | Milestone number. |
+| `milestone_title` | string | no | Milestone title. |
 
-The agent gives `milestone_number` or `milestone_title`.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`. `max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`.
 
 ### `assign_to_user`
 
-Writes to an issue
-or a pull request.
+Assigns one or more GitHub accounts to an issue or pull request.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issue_number` | yes | whole number | The issue's or the pull request's number. |
-| `assignees` | no | a list of strings | Logins. |
-| `assignee` | no | string | One login. |
+| `issue_number` | positive integer | yes | Target issue or pull request number. |
+| `assignees` | list of strings | no | Logins to assign. |
+| `assignee` | string | no | Single login to assign. |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed`, `blocked`. `max` is 1
-unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed`, `blocked`.
 
 ### `unassign_from_user`
 
-Writes to an
-issue or a pull request.
+Removes user assignments from an issue or pull request.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `assignees` | no | a list of strings | Logins. |
-| `assignee` | no | string | One login. |
+| `issue_number` | positive integer or `temporary_id` | no | Target issue or pull request (when `target` is `"*"`). |
+| `assignees` | list of strings | no | Logins to unassign. |
+| `assignee` | string | no | Single login to unassign. |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed`, `blocked`. `max` is 1
-unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed`, `blocked`.
 
 ### `set_issue_type`
 
-Writes to an issue.
+Sets or clears an issue's repository issue type. An unrecognized type returns
+the result to the session with the repository's valid types.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `issue_type` | yes | string | One of the repository's issue types, or empty for none. |
+| `issue_type` | string | yes | Repository issue type name, or `""` to clear. |
+| `issue_number` | positive integer or `temporary_id` | no | Target issue (when `target` is `"*"`). |
 
-An `issue_type` that the repository does not have goes back to the session, with
-the repository's types.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed`. `max` is 5 unless set.
+- **`can` settings:** `max` (default `5`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed`.
 
 ### `set_issue_status`
 
-Writes to an issue.
+Sets an issue's planning status. Pre-write validation rejects statuses that
+close an open issue without `allow-close: true` or reopen a closed issue without
+`allow-reopen: true` (newly created issues in the same result count as open). If
+the issue changes state after validation, Linewright skips the output and
+records why.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `status` | yes | string | The new status, by its name. |
-| `duplicate_of` | no | whole number | The issue that this one duplicates. |
+| `status` | string | yes | Status name. |
+| `issue_number` | positive integer or `temporary_id` | no | Target issue (when `target` is `"*"`). |
+| `duplicate_of` | positive integer | no | Canonical issue number when marking as a duplicate. |
 
-A status that would close an open issue without `allow-close`, or open a
-closed one without `allow-reopen`, sends the result back to the session, before
-any output is made. An issue that a `create_issue` of the result files counts
-as open. Where the issue is closed or opened after that check, the output is
-skipped, and the run's record says why.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed`, `allow-close`,
-`allow-reopen`. `max` is 5 unless set.
+- **`can` settings:** `max` (default `5`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed`, `allow-close`, `allow-reopen`.
 
 ### `set_issue_field`
 
-Writes to an issue.
+Sets a custom field on an issue. Specify `field_name` or `field_node_id`
+(`field_name` is required when `allowed-fields` is set).
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `issue_number` | no | whole number or `temporary_id` | The issue: its number, or the `temporary_id` of an issue that a `create_issue` of the result files. |
-| `field_name` | no | string | The field's name. |
-| `field_node_id` | no | string | The field's ID. |
-| `value` | yes | string | The field's value. |
+| `value` | string | yes | Field value. |
+| `issue_number` | positive integer or `temporary_id` | no | Target issue (when `target` is `"*"`). |
+| `field_name` | string | no | Custom field name. |
+| `field_node_id` | string | no | Custom field GraphQL node ID. |
 
-The agent gives `field_name` or `field_node_id`. With `allowed-fields` set, it
-gives `field_name`.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed-fields`. `max` is 5 unless
-set.
+- **`can` settings:** `max` (default `5`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed-fields`.
 
 ### `create_pull_request`
 
-Writes to the run's branch.
+Pushes the run's branch (including rewritten agent commits) and opens a pull
+request targeting the default branch, or adopts an existing open pull request on
+that branch. Linewright refuses any push that would overwrite commits pushed by
+someone else since the run's last push and returns the result to the session.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `title` | yes | string | The title. |
-| `body` | yes | string | The text, in Markdown. |
-| `labels` | no | a list of strings | Label names. |
+| `title` | string | yes | Pull request title. |
+| `body` | string | yes | Pull request description in Markdown. |
+| `labels` | list of strings | no | Labels to apply. |
 
-On a branch that has an open pull request, Linewright takes that pull request as
-the run's.
-
-The push makes the branch on GitHub the same as the run's branch, with any
-commits that the agent rewrote. It removes no commit that someone else pushed to
-the branch after the run last pushed it: Linewright refuses such a push, and the
-result goes back to the session.
-
-Settings ([Output settings](#output-settings)): `max`, `title-prefix`, `labels`,
-`draft`, `reviewers`, `auto-close-issue`, `if-no-changes`. `max` is 1 unless
-set.
+- **`can` settings:** `max` (default `1`), `title-prefix`, `labels`, `draft`,
+  `reviewers`, `auto-close-issue`, `if-no-changes`.
 
 ### `push_to_pull_request_branch`
 
-Writes to a
-pull request.
+Pushes the run's branch to the pull request branch using the same overwrite
+protection as [`create_pull_request`](#create_pull_request).
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-The push follows the rules of [`create_pull_request`](#create_pull_request).
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `required-author`, `if-no-changes`.
-`max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `required-author`, `if-no-changes`.
 
 ### `update_pull_request`
 
-Writes to a pull request.
+Updates a pull request's title or description, or merges its base branch into
+the pull request branch (continuing the run from the updated branch when
+`update_branch` or the `update-branch` setting is `true`).
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `title` | no | string | The title. |
-| `body` | no | string | The text, in Markdown. |
-| `operation` | no | `replace` or `append` or `prepend` or `replace-island` | Where `body` goes: in place of the old text, after it, before it, or in place of the part that an earlier `replace-island` wrote. |
-| `update_branch` | no | boolean | Whether to bring the branch up to date with its base. |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `title` | string | no | New pull request title. |
+| `body` | string | no | Markdown text to write using `operation`. |
+| `operation` | `replace` \| `append` \| `prepend` \| `replace-island` | no | How `body` modifies existing description text. |
+| `update_branch` | boolean | no | Whether to merge the base branch into the pull request branch. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-Where `update_branch` or the `update-branch` setting is `true`, GitHub merges
-the base branch into the pull request's branch, and the run goes on from the
-branch as GitHub left it.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `required-author`, `title`, `body`,
-`operation`, `update-branch`. `max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `required-author`, `title`, `body`, `operation`,
+  `update-branch`.
 
 ### `mark_pull_request_as_ready_for_review`
 
-Writes to a pull request.
+Marks a draft pull request ready for review and posts `reason` as a comment.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `reason` | yes | string | The reason. |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `reason` | string | yes | Comment posted after marking ready. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`. `max` is 1 unless set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`.
 
 ### `close_pull_request`
 
-Writes to a pull request.
+Posts `body` as a comment on a pull request and closes it without merging.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `body` | yes | string | The text, in Markdown. |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `body` | string | yes | Closing comment in Markdown. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allow-body`, `comment`. `max` is 10
-unless set.
+- **`can` settings:** `max` (default `10`), `target`, `required-labels`,
+  `required-title-prefix`, `allow-body`, `comment`.
 
 ### `merge_pull_request`
 
-Writes to a pull request.
+Merges the checked head commit of a pull request. Fails if the repository
+disallows `merge_method`; treats an already-merged pull request as succeeded.
+Skips the merge (and records why) if the pull request is a draft, has conflicts,
+has a review requesting changes, has unresolved review threads, or fails the
+output's settings.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `pull_request_number` | no | whole number | The pull request's number. |
-| `merge_method` | no | `merge` or `squash` or `rebase` | How to merge. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
+| `merge_method` | `merge` \| `squash` \| `rebase` | no | Merge method (defaults to `merge`). |
 
-Linewright skips the merge, and records why, unless the pull request is not a
-draft, has no conflict, no review that asks for changes and no unresolved review
-thread, and fits the output's settings. It merges the
-head commit that it checked. A pull request that is already merged is done.
-
-`merge_method` is `merge` where the agent gives none. The output fails where the
-repository does not allow the method.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed-base-branches`,
-`allowed-branches`, `required-checks`, `required-approvers`. `max` is 1 unless
-set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed-base-branches` (required),
+  `allowed-branches`, `required-checks`, `required-approvers`.
 
 ### `add_reviewer`
 
-Writes to a
-pull request.
+Requests pull request reviews from accounts or teams.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `reviewers` | no | a list of strings | Logins. |
-| `team_reviewers` | no | a list of strings | Team slugs. |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `reviewers` | list of strings | no | User logins to request. |
+| `team_reviewers` | list of strings | no | Team slugs to request. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed-reviewers`,
-`allowed-team-reviewers`. `max` is 3 unless set.
+- **`can` settings:** `max` (default `3`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed-reviewers`, `allowed-team-reviewers`.
 
 ### `create_pull_request_review_comment`
 
-Writes to a pull request.
+Buffers an inline diff comment for the stage's `submit_pull_request_review` on
+the same pull request (or posts buffered comments as a trailing `COMMENT` review
+when the result has no `submit_pull_request_review` for that pull request).
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `path` | yes | string | The file. |
-| `line` | yes | whole number | The line, or the last line of several. |
-| `body` | yes | string | The text, in Markdown. |
-| `pull_request_number` | no | whole number | The pull request's number. |
-| `start_line` | no | whole number | The first line, for a comment on several lines. |
-| `side` | no | `LEFT` or `RIGHT` | The side of the diff. |
+| `path` | string | yes | Repository-relative file path. |
+| `line` | positive integer | yes | Line number (or final line of a multi-line comment). |
+| `body` | string | yes | Comment text in Markdown. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
+| `start_line` | positive integer | no | First line of a multi-line comment. |
+| `side` | `LEFT` \| `RIGHT` | no | Diff side. |
 
-Linewright holds the comment for the stage's `submit_pull_request_review`. Where
-the result has none, it posts the held comments, after the other outputs, as a
-review whose `event` is `COMMENT`.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `side`. `max` is 10 unless set.
+- **`can` settings:** `max` (default `10`), `target`, `required-labels`,
+  `required-title-prefix`, `side`.
 
 ### `submit_pull_request_review`
 
-Writes to a pull request.
+Submits a pull request review together with any buffered
+`create_pull_request_review_comment` outputs for that pull request.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `body` | no | string | The text, in Markdown. |
-| `event` | no | `APPROVE` or `REQUEST_CHANGES` or `COMMENT` | What the review concludes. |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `body` | string | for `REQUEST_CHANGES` | Review summary in Markdown. |
+| `event` | `APPROVE` \| `REQUEST_CHANGES` \| `COMMENT` | no | Review verdict (defaults to `COMMENT`). |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-Linewright posts the review with the comments that the stage's
-`create_pull_request_review_comment` outputs hold, wherever it is in the list.
-`event` is `COMMENT` where the agent gives none. A review that asks for changes
-needs a `body`.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`, `allowed-events`. `max` is 1 unless
-set.
+- **`can` settings:** `max` (default `1`), `target`, `required-labels`,
+  `required-title-prefix`, `allowed-events`.
 
 ### `reply_to_pull_request_review_comment`
 
-Writes to a pull request.
+Posts a reply to an existing pull request review comment.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `comment_id` | yes | number or string | The comment's ID, as the session was given it. |
-| `body` | yes | string | The text, in Markdown. |
-| `pull_request_number` | no | whole number | The pull request's number. |
+| `comment_id` | number or string | yes | Review comment ID provided to the session. |
+| `body` | string | yes | Reply text in Markdown. |
+| `pull_request_number` | positive integer | no | Target pull request (when `target` is `"*"`). |
 
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`. `max` is 10 unless set.
+- **`can` settings:** `max` (default `10`), `target`, `required-labels`,
+  `required-title-prefix`.
 
 ### `resolve_pull_request_review_thread`
 
-Writes to a pull request.
+Resolves a review thread on its pull request. With `target: triggering` or a
+specific item number, the thread must belong to that pull request; with
+`target: "*"`, it may belong to any pull request in the repository. Unknown
+thread IDs return the result to the session.
 
-| Field | Required | Type | Description |
+| Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `thread_id` | yes | string | The thread's ID, as the session was given it. |
+| `thread_id` | string | yes | Review thread ID provided to the session. |
 
-The thread is resolved on its own pull request. With `target` `triggering` or a
-number, it must be a thread of that pull request; with `"*"`, of any pull
-request of the repository. A `thread_id` that is no such thread sends the
-result back to the session.
-
-Settings ([Output settings](#output-settings)): `max`, `target`,
-`required-labels`, `required-title-prefix`. `max` is 10 unless set.
+- **`can` settings:** `max` (default `10`), `target`, `required-labels`,
+  `required-title-prefix`.
 
 ## Output settings
 
-The settings of an output, under `stages.<stage_id>.can.<output>`. Each output
-takes `max`.
+Settings accepted under `stages.<stage_id>.can.<output>`. Every output accepts
+`max` alongside the settings listed on its entry above. Skipping an output does
+not fail the run.
 
-| Setting | Says | Default |
-| --- | --- | --- |
-| `max` | how many of the output the agent may ask for in one result; for `add_reviewer` and `assign_to_user`, how many accounts and teams it may name, an account or a team counted once for each issue or pull request that it names it for | under each output |
-| `target` | which item the output writes to: `triggering` (the run's item, or its pull request for an output on a pull request), `"*"` (the item whose number the agent gives) or a number (that item) | `triggering` |
-| `required-labels` | labels that the item must all have; Linewright skips an output whose item lacks one | none |
-| `required-title-prefix` | how the item's title must start; Linewright skips an output whose item's title does not | none |
-| `parent-required-labels`, `parent-title-prefix`, `sub-required-labels`, `sub-title-prefix` | as `required-labels` and `required-title-prefix`, for the parent and for the sub-issue | none |
-| `required-author` | the login of the account that must have opened the pull request; Linewright skips an output on a pull request that another account opened | none |
-| `allows-comment-ids` | the IDs of the comments whose text the agent may replace, with `comment_id`, where `target` is `"*"` | none |
-| `allowed`, `blocked` | globs of names (see below) that the agent may give, and of those that it may not; `blocked` wins | any name |
-| `max-labels` | how many labels one `add_labels` may give | 10 |
-| `create-if-missing` | whether a label that the repository lacks is created | `false` |
-| `title-prefix` | a text put before the title | none |
-| `labels` | labels that the new item gets, beside those that the agent gives | none |
-| `assignees` | accounts that the new issue is assigned to | none |
-| `allowed-labels` | the labels that the agent may give | any |
-| `title`, `body`, `status` | whether the agent may change that field | `update_issue`: `false`; `update_pull_request`: `true` (it takes no `status`) |
-| `operation` | the `operation` where the agent gives none | `update_issue`: `append`; `update_pull_request`: `replace` |
-| `update-branch` | whether the pull request's branch is brought up to date with its base before the other changes | `false` |
-| `allow-body` | whether the agent's `body` is posted as a comment | `true` |
-| `comment` | the comment where the agent gives no `body`, or where `allow-body` is `false` | none |
-| `state-reason` | the `state_reason` where the agent gives none: `completed`, `not_planned` or `duplicate` | `completed` |
-| `allow-close`, `allow-reopen` | whether a status may close an open issue, or open a closed one | `false` |
-| `allowed-fields` | the fields that the agent may set | any |
-| `allowed-reasons` | the reasons that the agent may give: `SPAM`, `ABUSE`, `OFF_TOPIC`, `OUTDATED`, `RESOLVED`, `LOW_QUALITY` | any |
-| `draft` | whether the pull request is opened as a draft | `true` |
-| `reviewers` | accounts asked for a review of the new pull request | none |
-| `auto-close-issue` | whether the description ends with "Fixes #N", where the run's item is the issue #N | `true` |
-| `if-no-changes` | what happens where the run's branch has nothing to push: `warn` makes no write, and the output is done; `error` fails the output; `ignore` is as `warn`, with no warning in the run's record | `warn` |
-| `allowed-base-branches` | globs of branches (see below) that a pull request may merge into; `merge_pull_request` needs it | none |
-| `allowed-branches` | globs of branches (see below) that a pull request may merge from | any |
-| `required-checks` | names of checks that must have succeeded on the pull request's head, beside those that the branch's rules require | none |
-| `required-approvers` | logins of which one must have approved the pull request's head | none |
-| `allowed-reviewers`, `allowed-team-reviewers` | the accounts and the teams that the agent may ask for a review | any |
-| `side` | the side of the diff where the agent gives none: `LEFT` or `RIGHT` | `RIGHT` |
-| `allowed-events` | the `event`s that the agent may give: `COMMENT`, `APPROVE`, `REQUEST_CHANGES` | all |
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `max` | positive integer | per output | Maximum occurrences of this output in one result (for `add_reviewer` and `assign_to_user`, maximum total user/team assignments across items). |
+| `target` | `triggering` \| `"*"` \| positive integer | `triggering` | Target item: `triggering` (run's item, or run's pull request for PR outputs), `"*"` (item number specified by the agent), or a fixed item number. |
+| `required-labels` | list of strings | `[]` | Labels the target item must all have; skips the output if any is missing. |
+| `required-title-prefix` | string | none | Required title prefix on the target item; skips the output if mismatched. |
+| `parent-required-labels`, `parent-title-prefix`, `sub-required-labels`, `sub-title-prefix` | list of strings / string | none | Same as `required-labels` and `required-title-prefix`, checked on the parent issue and sub-issue in `link_sub_issue`. |
+| `required-author` | string | none | Required opener login on the target pull request; skips the output if opened by another account. |
+| `allows-comment-ids` | list of strings | `[]` | Comment IDs the agent may edit in place via `comment_id` when `target` is `"*"`. |
+| `allowed`, `blocked` | list of name globs | allow all | Permitted and forbidden names (see below); `blocked` takes precedence over `allowed`. |
+| `max-labels` | positive integer | `10` | Maximum labels in a single `add_labels` output. |
+| `create-if-missing` | boolean | `false` | Create missing repository labels automatically before adding them. |
+| `title-prefix` | string | none | Prefix prepended to the created item's title. |
+| `labels` | list of strings | `[]` | Fixed labels added to the created item alongside any agent-specified labels. |
+| `assignees` | list of strings | `[]` | Logins assigned to the newly created issue. |
+| `allowed-labels` | list of strings | any | Labels the agent is permitted to specify on creation. |
+| `title`, `body`, `status` | boolean | `false` (`update_issue`); `true` (`update_pull_request`, no `status`) | Whether the agent may modify that field. |
+| `operation` | `replace` \| `append` \| `prepend` \| `replace-island` | `append` (`update_issue`); `replace` (`update_pull_request`) | Default `operation` when omitted by the agent. |
+| `update-branch` | boolean | `false` | Merge the base branch into the pull request branch before applying other updates. |
+| `allow-body` | boolean | `true` | Whether to post the agent's `body` as a closing comment. |
+| `comment` | string | none | Fallback closing comment when the agent omits `body` or `allow-body` is `false`. |
+| `state-reason` | `completed` \| `not_planned` \| `duplicate` | `completed` | Default `state_reason` when omitted by the agent. |
+| `allow-close`, `allow-reopen` | boolean | `false` | Whether `set_issue_status` may close an open issue or reopen a closed issue. |
+| `allowed-fields` | list of strings | any | Custom issue field names the agent may set. |
+| `allowed-reasons` | list of `hide_comment` reasons | all | Minimize reasons permitted for `hide_comment`. |
+| `draft` | boolean | `true` | Open new pull requests as drafts. |
+| `reviewers` | list of strings | `[]` | Logins requested for review on newly created pull requests. |
+| `auto-close-issue` | boolean | `true` | Append `Fixes #N` to the pull request body when the run's item is issue `#N`. |
+| `if-no-changes` | `warn` \| `error` \| `ignore` | `warn` | Action when the run branch has no new commits to push: `warn` skips pushing and records a warning, `ignore` skips silently, and `error` fails the output. |
+| `allowed-base-branches` | list of branch globs | none (required on `merge_pull_request`) | Base branches a pull request is permitted to merge into. |
+| `allowed-branches` | list of branch globs | any | Head branches a pull request is permitted to merge from. |
+| `required-checks` | list of strings | `[]` | Check names that must succeed on the head commit in addition to branch protection rules. |
+| `required-approvers` | list of strings | `[]` | Logins of which at least one must have approved the head commit. |
+| `allowed-reviewers`, `allowed-team-reviewers` | list of strings | any | User logins and team slugs the agent may request for review. |
+| `side` | `LEFT` \| `RIGHT` | `RIGHT` | Default diff side when omitted by the agent. |
+| `allowed-events` | list of `COMMENT` \| `APPROVE` \| `REQUEST_CHANGES` | all | Review verdicts permitted for `submit_pull_request_review`. |
 
-- **A glob of names,** for `allowed` and `blocked`: labels, logins, issue types
-  and statuses. A glob matches the whole name, whatever the case of the name.
-  `*` matches any run of characters, the empty run and `/` included. Every other
-  character matches itself, `?` and `[` among them. For example, `area/*`
-  matches `area/ui` and `Area/UI/forms`, `*[bot]` matches `dependabot[bot]`,
-  and `a?c` does not match `abc`. The result schema holds the globs as the
-  `pattern` of the names, so the agent sees them.
-- **A glob of branches,** for `allowed-base-branches` and `allowed-branches`. It
-  is a [glob of paths](#filter-keys), with the name of the branch as the path.
-  For example, `release/*` matches `release/1.x` and does not match
-  `release/1.x/fixes`; `release/**` matches both. A leading `/`, a trailing `/`
-  and a leading `!` are characters like any other, so `!main` matches only the
-  branch `!main`. A value that is no glob, or that has `**` beside another
-  character in a segment, is refused.
-
-A skipped output has not failed.
+- **Name globs (`allowed` and `blocked`):** Match full label names, logins,
+  issue types, or statuses case-insensitively. `*` matches any sequence of
+  characters (including empty and `/`); every other character (including `?` and
+  `[`) matches literally. For example, `area/*` matches `Area/UI/forms`,
+  `*[bot]` matches `dependabot[bot]`, and `a?c` matches only `a?c`. Linewright
+  embeds these globs into the generated result schema `pattern` shown to the
+  agent.
+- **Branch globs (`allowed-base-branches` and `allowed-branches`):** Use the
+  same syntax as [path globs](#filter-keys) matched against the branch name,
+  except that leading `/`, trailing `/`, and leading `!` match literally rather
+  than being rejected (so `release/*` matches `release/1.x` only, `release/**`
+  matches `release/1.x/fixes`, and `!main` matches literal `!main`).
 
 ## Waits
 
-What a wait can wait for, under `stages.<stage_id>.wait`. A wait is for the
-run's pull request, and about its head commit when the run comes to the wait:
-it ends only while that commit is the head.
+Supported values for [`stages.<stage_id>.wait`](#stagesstage_idwait). A wait
+observes the head commit of the run's pull request at the moment the wait
+starts and resolves only while that commit remains the pull request's head. If
+[`deadline`](#stagesstage_iddeadline) expires first (including when another push
+changes the pull request's head commit), the run fails.
 
-| `wait` | Waits for | Its outcomes |
+| `wait` | Waits for | Outcomes |
 | --- | --- | --- |
-| `checks` | the checks on the wait's commit to settle | `passed` where no check failed, `failed` where one did |
-| `merge-allowed` | GitHub to allow the pull request's merge at the wait's commit, under the rules of its base branch | `allowed`; `behind`, where GitHub would allow the merge if the branch were not behind the default branch |
+| `checks` | All checks on the wait's commit to settle | `passed` (no check failed), `failed` (at least one check failed) |
+| `merge-allowed` | GitHub to permit merging the pull request at the wait's commit under base-branch rules | `allowed` (ready to merge), `behind` (blocked only because the branch is behind the default branch) |
 
-A check is a check run or a commit status on the commit. The checks on a commit
-have settled when all of these are true:
+Checks include both check runs and commit statuses. A commit's checks count as
+**settled** once all four conditions are met:
 
-- At least one check has reported. A commit with no check has not settled, so a
-  pull request whose CI never starts waits until the deadline.
-- No check is still running. A failed check does not end the wait while
-  another still runs.
-- Every check that the base branch requires, in its rulesets or its branch
-  protection, has reported. Where Linewright cannot read which checks these
-  are, the checks do not settle.
-- No GitHub Actions workflow run on the commit is unfinished, or waits for
-  approval to run.
-
-A wait that passes its deadline fails the run with "the checks did not finish
-within DEADLINE: WHY" or "the merge was not allowed within DEADLINE: WHY". WHY
-is the first of these that fits:
-
-| What the wait lacks | WHY |
-| --- | --- |
-| the wait's commit is no longer the head, as after someone else's push | "the head of the pull request is not COMMIT", where COMMIT is the wait's commit, as its ID in backticks |
-| `checks`: the checks that the base branch requires could not be read | "the checks that the base branch requires could not be read: ERROR" |
-| `checks`: no check has appeared | "no check has appeared" |
-| `checks`: checks are running | their names, each in backticks, joined by ", " |
-| `checks`: checks that the base branch requires have not reported | "LIST, which the base branch requires, have not reported", where LIST is their names, each in backticks, joined by ", " |
-| `checks`: workflow runs have not finished | "LIST have not finished", where LIST is the names of their workflows, each in backticks, joined by ", " |
-| `merge-allowed`: the pull request conflicts | "the pull request conflicts with the default branch" |
-| `merge-allowed`: GitHub requires something | "GitHub requires LIST" |
-| `merge-allowed`: GitHub has not said | "GitHub has not said whether the pull request can merge" |
+1. At least one check has reported (a commit with zero checks waits until
+   `deadline`).
+2. No check run is still queued or in progress.
+3. Every status check required by the base branch's rulesets or branch
+   protection has reported (and Linewright could read those requirements).
+4. No GitHub Actions workflow run on the commit is queued, in progress, or
+   awaiting approval.
