@@ -284,6 +284,9 @@ async fn disabling_a_person_signs_them_out_and_enabling_lets_them_sign_in_again(
         select_in(vera, ".badge")[0],
         &["badge-neutral"]
     ));
+    let enabling = select_in(vera, "form[hx-post='/people/2/enable']");
+    assert_eq!(enabling.len(), 1, "{}", vera.html());
+    assert_eq!(enabling[0].attr("hx-target"), Some("#made"));
     let enable = select_in(vera, "form[hx-post='/people/2/enable'] button");
     assert_eq!(text(enable[0]), "Enable");
     assert_eq!(select_in(enable[0], "[data-icon=lock-open]").len(), 1);

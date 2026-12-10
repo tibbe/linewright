@@ -1,6 +1,6 @@
 //! A confirmation: an action that asks first, in a daisyUI `modal` over the
 //! page, drawn by the `confirm_dialog` macro and opened by a button that names
-//! its `id`.
+//! its `id`. What comes of going ahead shows in the shell's `#made`.
 
 use super::buttons::Verb;
 
@@ -20,8 +20,6 @@ pub(super) struct Confirmation {
     pub(super) action: String,
     /// What going ahead posts, each a name and its value.
     pub(super) fields: Vec<(&'static str, String)>,
-    /// The id of where the page says what came of going ahead.
-    pub(super) said: &'static str,
 }
 
 /// The button that turns a confirmation down.

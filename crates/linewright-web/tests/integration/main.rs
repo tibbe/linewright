@@ -735,8 +735,9 @@ struct Confirmation {
 /// Each confirmation on the page, by the button that asks, but for the
 /// buttons that open a "New" dialog or the capture's; checking that the button opens its dialog
 /// as a modal with no request, that the dialog is named by its question,
-/// that focus starts on turning it down, and that the button that goes ahead
-/// has the asking button's label.
+/// that focus starts on turning it down, that going ahead says what came of
+/// it in the shell's feedback slot, and that the button that goes ahead has
+/// the asking button's label.
 fn confirmations(html: &Html) -> Vec<Confirmation> {
     let mut confirmations = vec![];
     for asking in select(html, "button[command=show-modal]") {
@@ -760,6 +761,8 @@ fn confirmations(html: &Html) -> Vec<Confirmation> {
         assert_eq!(ahead.len(), 1, "{}", dialog.html());
         let action = ahead[0].attr("hx-post").unwrap().to_string();
         assert_eq!(ahead[0].attr("action"), Some(action.as_str()));
+        assert_eq!(ahead[0].attr("hx-target"), Some("#made"), "{action}");
+        assert_eq!(ahead[0].attr("hx-swap"), Some("innerHTML"), "{action}");
         let submit = select_in(ahead[0], "button[type=submit]");
         assert_eq!(submit.len(), 1, "{}", dialog.html());
         let asking = text(asking);

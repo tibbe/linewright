@@ -38,10 +38,6 @@ const PATH: &str = "/people";
 #[derive(Clone, Debug)]
 pub(super) struct Named(pub(super) Option<ManagerName>);
 
-/// The id of where People says why a change it asked first for, or
-/// "Enable", was refused.
-const SAID: &str = "people-said";
-
 /// The region of People's stream that holds the [`edit_values`] of each
 /// Edit person dialog.
 const EDIT_PEOPLE_VALUES: &str = "edit-people-values";
@@ -271,7 +267,6 @@ fn disable_person(person: &Person) -> Confirmation {
         turn_down: TurnDown::Cancel,
         action: person_path(person.id, "disable"),
         fields: vec![],
-        said: SAID,
     }
 }
 

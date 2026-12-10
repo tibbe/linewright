@@ -144,7 +144,7 @@
 <p id="{{ confirmation.id }}_question">{{ confirmation.question }}</p>
 <div class="modal-action">
 <form method="dialog"><button class="btn btn-sm" autofocus>{{ confirmation.turn_down.verb().labelled() }}</button></form>
-<form method="post" action="{{ confirmation.action }}" hx-post="{{ confirmation.action }}" hx-target="#{{ confirmation.said }}" hx-swap="innerHTML">
+<form method="post" action="{{ confirmation.action }}" hx-post="{{ confirmation.action }}" hx-target="#made" hx-swap="innerHTML">
 {%- for (name, value) in confirmation.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
 <button class="btn btn-sm btn-error" type="submit">{{ confirmation.verb.labelled() }}</button></form>
 </div>
