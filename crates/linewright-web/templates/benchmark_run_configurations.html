@@ -2,7 +2,7 @@
 <div id="configurations">
 <div class="overflow-x-auto">
 <table class="table">
-<thead><tr><th class="w-0"></th>{% for column in ConfigurationsColumn::ALL %}<th class="{{ column.align().class() }}">{{ column.head() }}</th>{% endfor %}</tr></thead>
+<thead><tr><th class="w-0 pr-0"></th>{% for column in ConfigurationsColumn::ALL %}<th class="{{ column.align().class() }}">{{ column.head() }}</th>{% endfor %}</tr></thead>
 <tbody>
 {%- for row in benchmark_run.rows %}
 {%- match row %}
