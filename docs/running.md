@@ -1,48 +1,62 @@
 # Running Linewright
 
-How to install, configure and look after Linewright. For working with it on
-GitHub, see the [user guide](user-guide.md). For every setting, see
-[Settings](settings.md).
+Practical guides for installing, configuring, securing, and operating
+Linewright. For day-to-day work on GitHub and in the web UI, see
+[Working with Linewright](user-guide.md). For core concepts, see
+[How Linewright works](how-it-works.md). For every option and environment
+variable, see [Settings](settings.md).
 
-## Install Linewright
+## Install and start Linewright
 
-1. Put `git` (2.45 or later), `bash` and [Claude Code](https://code.claude.com)
-   (`claude`) on the path, with your project's toolchain so agents can build
-   and test it. Agents' commands run in `bash`, whatever shell you use.
-2. Make a GitHub user account for Linewright with write access to the
-   repository, and a token for it.
-3. Download `lw` from a [release](https://github.com/tibbe/linewright/releases):
-   Linux on x86_64 and aarch64, `gnu` or static `musl` (for Alpine and older
-   distributions), and macOS on Apple silicon. Or build it from source with
-   `cargo install --path crates/linewright`.
-4. Give the repository a pipeline: copy what
-   [`examples/default/`](../examples/default/) holds into it, `.linewright/`
-   and the skills in `.claude/skills/`. In `.linewright/pipeline.yaml`, put
-   the login of Linewright's account in place of `linewright-bot`. Check it
-   with `lw validate`, and merge it into the default branch.
-5. Start it:
+1. Install `git` (2.45 or later), `bash`, [Claude Code](https://code.claude.com)
+   (`claude`), and your project's build toolchain on `PATH`. Agent sessions
+   always run commands in `bash`, regardless of your login shell.
+2. Create a dedicated GitHub user account for Linewright with write access to
+   your repository, and generate a personal access token for that account.
+3. Install `lw` from the
+   [latest release](https://github.com/tibbe/linewright/releases) (available for
+   Linux `x86_64` and `aarch64` in `gnu` or static `musl` builds, and for macOS
+   on Apple silicon), or build it from source:
 
    ```sh
-   export GH_TOKEN=...            # Linewright's account's token (or GITHUB_TOKEN)
-   export LINEWRIGHT_SESSION_GITHUB_TOKEN=...  # optional: agents' token, see below
-   export ANTHROPIC_API_KEY=...   # or any login Claude Code already has
+   cargo install --path crates/linewright
+   ```
+
+4. Add a pipeline to your repository. Copy the starter files from
+   [`examples/default/`](../examples/default/) (which adds `.linewright/` and
+   `.claude/skills/`), replace `linewright-bot` in `.linewright/pipeline.yaml`
+   with Linewright's GitHub login, validate the files, and merge them into the
+   default branch:
+
+   ```sh
+   cp -r path/to/linewright/examples/default/. .
+   lw validate
+   ```
+
+5. Export your credentials and start `lw serve`:
+
+   ```sh
+   export GH_TOKEN=...            # Linewright's GitHub token (or GITHUB_TOKEN)
+   export ANTHROPIC_API_KEY=...   # or use an existing Claude Code login
    lw --repo owner/name --model opus serve
    ```
 
-`lw serve` polls the repository until stopped, and runs its pipeline. Run one
-`serve` per repository on a host. It does all of Linewright's work. Every other
-command either asks it to act, and fails when it is not running, or shows what
-Linewright keeps.
+Run one `lw serve` process per repository on a host. `lw serve` polls GitHub and
+runs the pipeline; every other `lw` command either talks to the running `serve`
+process or reads local state from the work directory.
 
-To stop it, run `lw drain`: it stops `serve` once no run is working. A run that
-waits, such as for checks, stays in flight and goes on once `serve` starts
-again.
+To shut down cleanly without losing active work, run `lw drain` (or send
+`SIGTERM` or `SIGINT`). Linewright stops starting new runs and exits once active
+runs finish or reach a wait. Pass `--timeout 2h` to set a drain deadline, or
+send a second signal (`SIGTERM`, `SIGINT`, or `SIGQUIT`) to interrupt active
+turns while preserving unfinished runs for the next startup.
 
 ## Configure Linewright
 
-Put your settings in `linewright.yaml` in the directory that you run `lw` in,
-or give them as flags or `LINEWRIGHT_` variables. [Settings](settings.md) lists
-every setting, its default, and which layer wins.
+Place operator settings in `linewright.yaml` in the working directory where you
+run `lw` (or pass `--config <path>`). You can also set options through command
+flags or `LINEWRIGHT_*` environment variables. See [Settings](settings.md) for
+all options, defaults, and layer precedence.
 
 ```yaml
 repo: owner/name
@@ -50,24 +64,119 @@ model: sonnet
 max-runs: 2
 ```
 
-- **Models.** `model` has no default: set it to one your credentials can use.
-  Give a worker of the pipeline its own `model`, `effort` or `session-timeout`
-  in `.linewright/pipeline.yaml`, under `workers`.
-- **The repository's settings.** The repository can set the session settings,
-  `setup` and `maintenance`, in `.linewright/config.yaml` on its default branch.
-- **A scorer's settings.** Set them under `scorer`, in `linewright.yaml` only.
+- **Model selection:** `model` is required for `lw serve`. Individual workers
+  can override `model`, `effort`, or `session-timeout` under `workers` in
+  `.linewright/pipeline.yaml`.
+- **Repository defaults:** A repository can set pipeline-wide session settings,
+  `setup`, and `maintenance` in `.linewright/config.yaml` on its default branch.
+- **Benchmark scorers:** Configure scorer sessions under `scorer` in
+  `linewright.yaml`.
+
+## Run it in a container
+
+The published base image, `ghcr.io/tibbe/linewright`, includes `lw`, Claude
+Code, `git`, `gh`, `jq`, `python3`, and `ripgrep` on Debian (without Node.js)
+for `linux/amd64` and `linux/arm64`. Extend it with your project's toolchain:
+
+```dockerfile
+FROM ghcr.io/tibbe/linewright:latest
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
+USER linewright
+```
+
+- **Architecture-specific downloads:** If your `Dockerfile` downloads prebuilt
+  binaries, select the archive using Docker's `TARGETARCH` build argument
+  (`amd64` or `arm64`), as [`deploy/Dockerfile`](../deploy/Dockerfile) does.
+- **Container user:** The image runs as `linewright` (UID 1000, GID 1000). To
+  match a different host owner on a mounted work directory, rebuild the base
+  image with `--build-arg LINEWRIGHT_UID=... --build-arg LINEWRIGHT_GID=...`.
+- **Work directory volume:** Keep `work-dir` on a local volume. On Docker
+  Desktop for macOS, use a named Docker volume rather than a host bind mount.
+
+See [`deploy/`](../deploy/README.md) for a complete production container setup.
+
+## Keep secrets from sessions
+
+Agent sessions can read Claude Code's credentials and every file accessible to
+the OS user running `lw serve`. Run Linewright under a dedicated OS user or
+inside a container with its own Claude Code credential, and check that
+`~/.config/gh`, `~/.netrc`, `~/.aws`, and `~/.git-credentials` contain no extra
+secrets.
+
+### Give sessions a read-only GitHub token
+
+By default, sessions receive Linewright's own GitHub token, which has write
+access, and `lw serve` logs a warning at startup. Where GitHub supports it, set
+`LINEWRIGHT_SESSION_GITHUB_TOKEN` to a read-only token instead:
+
+| Repository owner | Recommended `LINEWRIGHT_SESSION_GITHUB_TOKEN` |
+| --- | --- |
+| Organization where Linewright's account is a member | A [fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) from that account, scoped to the repository, with Read-only access to Actions, Commit statuses, Contents, Issues, and Pull requests |
+| Organization where Linewright's account is an outside collaborator | A classic token with `repo` scope from a second account granted Read access to the repository |
+| Personal GitHub account | Leave unset (GitHub does not offer read-only tokens for private personal repositories) |
+
+Fine-grained personal access tokens
+[cannot call the GitHub Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens),
+so sessions using one cannot run `gh pr checks`. Agents can still read GitHub
+Actions runs, failed logs, and commit statuses with `gh run list` and
+`gh run view --log-failed`; note those commands in your CI-fixing prompt.
+
+### Pass build variables and redact secrets
+
+Sessions automatically receive standard shell variables (`PATH`, `HOME`,
+locale, XDG paths), proxy and TLS certificate variables, and `ANTHROPIC_*` /
+`CLAUDE_*`. To expose any other host variable to agent sessions:
+
+1. Allow the variable in `session-pass-env` in your operator `linewright.yaml`.
+2. Request the variable in `session-pass-env` in the repository's
+   `.linewright/config.yaml` (or on a specific worker in `pipeline.yaml`).
+3. For benchmark scorers, list the variable under `scorer.session-pass-env` in
+   `linewright.yaml` instead.
+
+| Toolchain or provider | Add to operator and repository `session-pass-env` |
+| --- | --- |
+| Rust | `CARGO_HOME`, `RUSTUP_HOME` |
+| Java | `JAVA_HOME` |
+| Claude Code on Amazon Bedrock | `AWS_*` (and add secret variables such as `AWS_SECRET_ACCESS_KEY` or `AWS_BEARER_TOKEN_BEDROCK` to `secrets`) |
+| Claude Code on Google Vertex AI | `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS` |
+| Other Claude Code flags | Variable names such as `DISABLE_TELEMETRY` or `BASH_DEFAULT_TIMEOUT_MS`, or use a [managed settings file](https://code.claude.com/docs/en/managed-settings) |
+
+To set fixed non-secret values directly, use `session-env`:
+
+```yaml
+session-pass-env: [CARGO_HOME, RUSTUP_HOME]
+session-env:
+  RUST_LOG: info
+```
+
+At startup, `lw serve` logs the host variable names excluded from sessions so
+you can spot missing build variables quickly.
+
+Pass external service credentials (such as cloud or database keys) through
+`session-pass-env`—never `session-env`, which is not redacted—and list every
+secret variable name in `secrets` so Linewright redacts its value from logs,
+transcripts, and GitHub posts and blocks commits containing it:
+
+```yaml
+session-pass-env: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION]
+secrets: [AWS_SECRET_ACCESS_KEY]
+```
 
 ## Set up the environment
 
-Make the repository ready once, so that each session does not install the
-project's dependencies again.
+Configure an environment to install dependencies once on the default branch
+instead of repeating a full install in every run's clone:
 
-1. Set `setup.command` to the command that builds it, such as `npm ci`.
-2. Set `maintenance` to a command that brings a clone up to date with its
-   branch, quick when nothing has changed, such as `npm install`. Start
-   services, such as a database, here.
-3. Check the build with `lw environment`, and build it again at once with
-   `lw environment rebuild`.
+1. Set `setup.command` to the command that installs or compiles dependencies
+   from a clean checkout (for example, `npm ci`).
+2. Set `maintenance` to a fast command that updates a new clone for its
+   checked-out branch and starts any background services (for example,
+   `npm install`).
+3. Inspect build output with `lw environment`, or force an immediate rebuild
+   with `lw environment rebuild`.
 
 ```yaml
 maintenance: npm install
@@ -78,211 +187,29 @@ setup:
   timeout: 60m
 ```
 
-Until a first build succeeds, no run works. A file of the environment that holds
-its absolute path, such as a script in a Python virtual environment, needs the
-maintenance command to fix it, as `uv sync` does.
-[Settings](settings.md#the-environment-and-the-maintenance-command) says when
-each runs and what they keep.
-
-## Run it in a container
-
-The `Dockerfile` builds the base image, `ghcr.io/tibbe/linewright`: `lw`, Claude
-Code, `git`, `gh`, `jq`, `python3` and `ripgrep` on Debian, without Node.js.
-Build your own image from it with your project's toolchain added.
-
-- **Architectures.** The image is published for `linux/amd64` and `linux/arm64`
-  under one tag, which pulls the host's architecture. If your image downloads
-  tools built for one architecture, pick the download by the `TARGETARCH` build
-  argument, as `deploy/Dockerfile` does for sccache.
-- **Its user.** It runs as the user `linewright`, uid and gid 1000. To give a
-  work directory on the host another owner, build it with the `LINEWRIGHT_UID`
-  and `LINEWRIGHT_GID` build arguments.
-- **The work directory.** Under Docker Desktop on macOS, put it in a named
-  volume rather than a bind mount.
-
-[`deploy/`](../deploy/README.md) runs Linewright on itself in a locked-down
-container.
-
-## Back up and upgrade
-
-`work-dir` holds Linewright's database, `linewright.db`, and beside it the runs'
-transcripts and attachments, the clones, the environment and the tasks. Keep it
-on a local filesystem: the database does not work over NFS or SMB, and
-Linewright warns at startup when it finds one.
-
-- **Back it up:** copy the work directory while no `lw` command runs on it.
-  While `serve` runs, copy the database with SQLite's online backup, such as
-  `sqlite3 linewright.db ".backup COPY"`, then the rest of the directory.
-- **Upgrade:** back up the work directory, run `lw drain`, and start the new
-  release once the earlier `serve` has exited. The new release's `serve`
-  updates the database to its own schema when it first opens it, but not while
-  another `lw` has it open. Until then, the release's other commands, such as
-  `lw runs` and `lw export`, refuse the database and change nothing: "The
-  database is from Linewright VERSION. Start `lw serve` once to upgrade it."
-  `serve` removes each record that it can't make whole in its own form, with
-  that record's files, and logs, as it starts, how many of each kind it removed
-  and the item of each removed run that waited or had failed. From 0.27, that
-  is every run, benchmark, task, benchmark run and trial, and the bookkeeping of
-  the fixed stages and automations; people, their access and the environment
-  are kept.
-- **Go back:** restore the backup. An earlier release refuses the updated
-  database, and runs since the upgrade are lost.
-
-## Keep secrets from sessions
-
-Sessions can read Claude Code's credential and every file of the user that
-Linewright runs as. Give Linewright its own Claude Code credential. Run it as a
-user, or in a container, that holds only the credentials that you want sessions
-to have: check `~/.config/gh`, `~/.netrc`, `~/.aws` and `~/.git-credentials`.
-
-### Give sessions a read-only GitHub token
-
-Without `LINEWRIGHT_SESSION_GITHUB_TOKEN`, sessions use Linewright's own token,
-which can write, and Linewright warns at startup. Where GitHub allows it, set it
-to a read-only token:
-
-| repository owned by | `LINEWRIGHT_SESSION_GITHUB_TOKEN` |
-|---|---|
-| an organization Linewright's account is a member of | a [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) from that account, for that repository, with Read-only access to Actions, Commit statuses, Contents, Issues and Pull requests |
-| an organization Linewright's account is an outside collaborator of | a classic token with the `repo` scope from a second account that has the Read role on the repository |
-| a personal account | leave it unset: GitHub offers no read-only token there |
-
-A fine-grained token
-[can't call the Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens),
-so sessions holding one can't list a pull request's checks with `gh pr checks`.
-They still read GitHub Actions' runs and logs and commit statuses, with
-`gh run list` and `gh run view --log-failed`. Say in your prompt how an agent
-reads the failing checks that it must fix.
-
-### Give sessions the variables your build needs
-
-Sessions get the basic variables of a shell (such as `PATH`, `HOME` and the
-locale), the proxy and certificate variables, and Claude Code's own
-`ANTHROPIC_*` and `CLAUDE_*`. For any other variable:
-
-1. Name it in your `session-pass-env`.
-2. Name it in the repository's `session-pass-env`, in `.linewright/config.yaml`
-   or a worker's mapping.
-3. For a scorer's session, name it in `scorer`'s `session-pass-env` in
-   `linewright.yaml` instead: a scorer is given only the variables named
-   there.
-
-| for | name in your and the repository's `session-pass-env` |
-|---|---|
-| Rust | `CARGO_HOME`, `RUSTUP_HOME` |
-| Java | `JAVA_HOME` |
-| Claude Code on Amazon Bedrock | `AWS_*`, and its secrets, such as `AWS_BEARER_TOKEN_BEDROCK` or `AWS_SECRET_ACCESS_KEY`, to `secrets` |
-| Claude Code on Google Vertex AI | `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS` |
-| Claude Code's other settings | their names, such as `DISABLE_TELEMETRY` or `BASH_DEFAULT_TIMEOUT_MS`, or set them in a [managed settings file](https://code.claude.com/docs/en/managed-settings) |
-
-To give sessions a value that Linewright's environment doesn't hold, set it in
-`session-env`. For a Rust project, `linewright.yaml` would have:
-
-```yaml
-session-pass-env: [CARGO_HOME, RUSTUP_HOME]
-session-env:
-  RUST_LOG: info
-```
-
-At startup Linewright logs the names of the variables that it keeps from
-sessions, and the names that `session-env` sets for the whole pipeline, so a
-build that fails only in a session shows there what to add.
-
-Credentials that your agents need for other services, such as a cloud account
-or a database, go in `session-pass-env` too, never in `session-env`, which is
-not redacted. Name the variables that hold secrets in `secrets` as well, so that
-Linewright redacts them:
-
-```yaml
-session-pass-env: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION]
-secrets: [AWS_SECRET_ACCESS_KEY]
-```
-
-## Try a change with a benchmark
-
-1. **Capture a run as a task.** Find the run's ID with `lw runs N`, make a
-   benchmark, of an agent stage or a group with `--stage` or of the whole
-   pipeline without it, and capture the run into it, with criteria that say what
-   a good result would have been:
-
-   ```sh
-   lw benchmark add "Design" --stage design
-   lw capture 1234 --benchmark 1 --name "Add invoices to the ledger" --criteria good-result.md
-   ```
-
-   The Run screen captures a run too.
-2. **Write the change as a configuration:** a directory laid out as
-   `.linewright/`, with the pipeline file, any prompt or result schema, and a
-   `config.yaml` that sets only `model`, `effort` and `session-timeout`. Each
-   file in it takes the place of the repository's, and each setting overrides
-   every worker's and every layer.
-3. **Launch a benchmark run** under `as-is`, which changes nothing, and your
-   configurations, with `--repetitions N` trials of each task under each:
-
-   ```sh
-   lw benchmark-run launch 1 --configuration "Shorter prompt=tries/short" --repetitions 3
-   ```
-
-   Or launch it from the benchmark's page in the web UI. Its form starts with
-   the whole pipeline's settings and the repository's files.
-4. **Compare the results** with `lw benchmark-run show ID`, or on the benchmark
-   run's page: each configuration's pass rate and passes for each task, of the
-   trials with a score and no leak, its cost and time, and its leaks and trials
-   without a score.
-
-`serve` runs the trials and scorers, at most `max-trials` at once, and none
-while a run of the pipeline waits for a place under `max-runs`.
-`lw benchmark-run cancel ID` cancels a benchmark run, and
-`lw benchmark show BENCHMARK` lists a benchmark's benchmark runs.
-
-The launch copies each task and configuration, and Linewright's files on the
-default branch as they are then, to `benchmark-runs/ID/` in the work directory:
-every trial runs on those files. It refuses a launch before Linewright's first
-poll since `serve` started, a benchmark with no tasks, a configuration with an
-error, or two configurations with one name, and then writes nothing. Each
-trial's output is in `benchmark-runs/ID/CONFIG/TASK/REP`, by the IDs of
-the configuration and the task, with its score in
-`score.json`: the verdict, whether a leak was found, the scorer's reasoning, its
-model and effort, and the version of Linewright.
-
-## Monitor it
-
-- `lw status` shows what the running `serve` is doing and what holds it back:
-  the working runs out of `max-runs`, each run in flight with its stage and
-  whether it works or waits, and each item that needs a person.
-- `lw explain N` shows where issue or pull request #N stands, and what
-  Linewright waits for before it acts on it next.
-- `lw runs` lists the runs, each with the stage that it is at or ended at, and
-  `--stage` keeps those that went through a stage.
-- `lw logs N` shows a run's transcript, and `--follow` follows it.
-- `lw environment` shows the environment and its builds' output.
-- `lw export ID DIR` writes a run's outcome, prompts, transcripts and
-  attachments into an empty directory DIR as plain files.
-
-`status`, `explain`, `runs`, `logs` and `environment` take `--json`. `status`
-and `explain` exit with status 3 when no `serve` runs for the repository, and
-`runs`, `logs`, `environment` and `export` work without it. A command exits with
-status 4 when #N or the run ID names nothing.
+When `setup.command` is configured, no run starts until the first environment
+build succeeds. If your build writes files containing absolute paths (such as
+scripts inside a Python virtual environment), use `maintenance` to repair them
+in each new clone (for example, `uv sync`). See
+[Settings](settings.md#the-environment-and-the-maintenance-command) for rebuild
+rules and timeouts.
 
 ## Serve the web UI
 
-1. Register Linewright as an OAuth app with Google, GitHub or both. Its
-   callback is `/auth/google/callback` or `/auth/github/callback` under the URL
-   that people reach the UI at, such as
-   `https://linewright.example.com/auth/google/callback`:
-   - **Google:** an OAuth client ID of the type "Web application", in the
-     Google Cloud console. Set `google-client-id` to its client ID,
-     `LINEWRIGHT_GOOGLE_CLIENT_SECRET` to its secret, and
-     `google-signup-domains` to the domains, such as `example.com`, whose
-     people may sign in.
-   - **GitHub:** an OAuth app, in your account's or your organization's
-     developer settings. Set `github-client-id` to its client ID,
-     `LINEWRIGHT_GITHUB_CLIENT_SECRET` to its secret, and `github-signup-orgs`
-     to the organizations (or `org/team` for a team) whose members may sign in.
-     An organization that restricts OAuth apps must approve Linewright's before
-     its members can sign in by it.
-2. Set `public-url` to that URL, and `manager` to the identity that is always a
-   manager, `google:EMAIL` or `github:LOGIN`:
+1. Register an OAuth application with Google, GitHub, or both. Set the callback
+   URL to `/auth/google/callback` or `/auth/github/callback` under your external
+   HTTPS origin (for example,
+   `https://linewright.example.com/auth/google/callback`):
+   - **Google:** Create a "Web application" OAuth client ID in the Google Cloud
+     console. Set `google-client-id`, export `LINEWRIGHT_GOOGLE_CLIENT_SECRET`,
+     and list allowed email domains in `google-signup-domains`.
+   - **GitHub:** Create an OAuth App in your account or organization developer
+     settings. Set `github-client-id`, export `LINEWRIGHT_GITHUB_CLIENT_SECRET`,
+     and list allowed organizations or `org/team` slugs in
+     `github-signup-orgs`. If your organization restricts OAuth Apps, approve
+     the app there first.
+2. Set `public-url` (with no path) and designate an initial `manager` identity
+   (`google:EMAIL` or `github:LOGIN`) in `linewright.yaml`:
 
    ```yaml
    public-url: https://linewright.example.com
@@ -291,81 +218,165 @@ status 4 when #N or the run ID names nothing.
    manager: google:alice@example.com
    ```
 
-3. Put a reverse proxy that terminates TLS in front, such as Caddy, nginx or
-   Nginx Proxy Manager, forwarding to `ui-address`, `127.0.0.1:8081` unless set
-   otherwise. `serve` serves the UI over plain HTTP.
-4. Restart `serve`, and open the public URL as written. `serve` answers
-   `421 Misdirected Request` to a request whose `Host` is not the public URL's
-   host, so another name for the same host does not work.
-
-**Over Tailscale.** For a UI reached only over a
-[Tailscale](https://tailscale.com) network,
-[Tailscale Serve](https://tailscale.com/kb/1312/serve) gives the host's
-`*.ts.net` name a trusted certificate, once the tailnet has HTTPS certificates
-turned on: run `tailscale serve --bg 8081` on the host and set `public-url` to
-`https://HOST.TAILNET.ts.net`. claude.ai cannot reach the MCP server there, but
-Claude Code on a machine on the tailnet can.
-
-**In a container,** set `ui-address` to `0.0.0.0:8081`, so the UI answers
-outside the container. For a proxy on the host, publish the port on the host's
-loopback, such as `127.0.0.1:8081:8081`; a proxy in a container reaches it over
-a Docker network, as [`deploy/`](../deploy/README.md#the-web-ui) shows.
+3. Place a TLS-terminating reverse proxy (such as Caddy or nginx) in front of
+   `ui-address` (`127.0.0.1:8081` by default, served over plain HTTP).
+   - **Inside a container:** Set `ui-address: 0.0.0.0:8081` so the proxy can
+     reach the container, and publish the port on host loopback
+     (`127.0.0.1:8081:8081`) or connect over a private Docker network.
+   - **On Tailscale:** Enable HTTPS certificates in your tailnet, run
+     `tailscale serve --bg 8081` on the host, and set `public-url` to
+     `https://<host>.<tailnet>.ts.net`. (Claude Code on the tailnet can reach
+     the `/mcp` endpoint there, though `claude.ai` cannot.)
+4. Restart `lw serve` and open `public-url`. Linewright rejects requests whose
+   `Host` header does not match `public-url` with `421 Misdirected Request`.
 
 ## Turn on webhooks
 
-Without webhooks, `serve` sees a change at its next poll, every
-`poll-interval`. With them, it acts on a change within seconds. The poll keeps
-running.
+Without webhooks, `lw serve` picks up repository changes every `poll-interval`
+(`60s` by default). With webhooks enabled, Linewright reacts to changes within
+seconds while keeping regular polling active as a fallback.
 
-1. Choose a secret for the webhook to sign its deliveries with, such as one from
-   `openssl rand -hex 32`.
+1. Generate a random webhook secret:
 
-2. Set `LINEWRIGHT_WEBHOOK_SECRET` to it where `serve` runs, and restart it.
-   `serve` then also listens over plain HTTP on `webhook-address`,
-   `0.0.0.0:8080` unless set otherwise, and logs
-   `listening for webhook deliveries` with the address.
+   ```sh
+   openssl rand -hex 32
+   ```
 
-3. Put a reverse proxy in front for TLS, such as Caddy or nginx, forwarding
-   HTTPS to `webhook-address`; [`deploy/`](../deploy/README.md#webhooks) does so
-   with Nginx Proxy Manager. `serve` answers on any path.
+2. Export `LINEWRIGHT_WEBHOOK_SECRET` in `lw serve`'s environment and restart
+   `lw serve`. Linewright starts listening for plain HTTP deliveries on
+   `webhook-address` (`0.0.0.0:8080` by default).
+3. Terminate TLS in front of `webhook-address` with a reverse proxy such as
+   Caddy or nginx. Linewright accepts webhook requests on any URL path.
+4. Using a repository admin account (not Linewright's account—Linewright's
+   account must not have admin rights or bypass branch protection if your
+   pipeline merges pull requests), open **Settings → Webhooks → Add webhook**
+   on GitHub:
+   - **Payload URL:** Your reverse proxy's HTTPS URL, such as
+     `https://hooks.example.com/`.
+   - **Content type:** `application/json` (or
+     `application/x-www-form-urlencoded`).
+   - **Secret:** The secret from step 1.
+   - **SSL verification:** Enable SSL verification.
+   - **Events:** Choose _Let me select individual events_ and select **Check
+     runs**, **Check suites**, **Issue comments**, **Issues**, **Pull request
+     review comments**, **Pull request reviews**, **Pull requests**, **Pushes**,
+     **Statuses**, and **Workflow runs**.
+   - **Active:** Checked.
 
-4. As a repository admin, create the webhook in the repository's
-   **Settings → Webhooks → Add webhook**. Linewright's account does not need
-   admin rights. If the pipeline merges pull requests, it must not have them.
-   Set:
-   - **Payload URL**: the reverse proxy's HTTPS URL, such as
-     `https://linewright.example.com/`.
-   - **Content type**: `application/json` or GitHub's default,
-     `application/x-www-form-urlencoded`. Linewright reads either.
-   - **Secret**: the secret from step 1.
-   - **SSL verification**: enabled.
-   - **Which events would you like to trigger this webhook?**: _Let me select
-     individual events_, and tick **Issues**, **Issue comments**,
-     **Pull requests**, **Pull request reviews**, **Pull request review
-     comments**, **Check runs**, **Check suites**, **Statuses**,
-     **Workflow runs** and **Pushes**. Linewright ignores any other event.
-   - **Active**: ticked.
-
-GitHub sends a `ping` delivery when the webhook is created. The log shows it as
-`ignored: not a change Linewright acts on`, with the event `ping`, which shows
-that the webhook reaches `serve` and the secrets match. A later delivery about
-an issue, a pull request or a branch shows as `accepted`, with what it names,
-such as `issue 12`. A push of a tag shows as ignored.
+When you save the webhook, GitHub sends a `ping` delivery. Linewright logs
+`ignored: not a change Linewright acts on` with event `ping`, confirming that
+deliveries reach `lw serve` and the secrets match.
 
 ### Troubleshoot webhooks
 
-Check Linewright's log and the webhook's **Recent Deliveries** tab on GitHub,
-which lists each delivery with its answer and can redeliver it:
+Compare Linewright's server log with the webhook's **Recent Deliveries** tab on
+GitHub:
 
-- **Deliveries never show up in the log.** If GitHub lists them with a
-  connection failure, a timeout or an error from the reverse proxy, GitHub
-  cannot reach `serve`: check the payload URL, the reverse proxy and
-  `webhook-address`. If GitHub lists none, the webhook is not active or does not
-  send that event.
-- **GitHub lists deliveries as refused, answered `401`.** The log has `refused`,
-  with why: with no signature, the webhook has no secret; with a signature that
-  does not match, the webhook's secret and `LINEWRIGHT_WEBHOOK_SECRET` differ.
-- **GitHub lists deliveries as refused, answered `400`**, with a response that
-  says why, which the log has too. With a content type that is neither
-  `application/json` nor `application/x-www-form-urlencoded`, something between
-  GitHub and `serve`, such as the reverse proxy, changed it.
+- **Deliveries never appear in Linewright's log:** If GitHub shows a connection
+  error, timeout, or proxy error, check the payload URL, your reverse proxy, and
+  `webhook-address`. If GitHub lists no deliveries at all, verify that the
+  webhook is marked **Active** and subscribed to the relevant events.
+- **GitHub reports HTTP `401`:** Linewright refused the signature. Check the
+  server log for `refused`: either the webhook on GitHub has no secret set, or
+  its secret does not match `LINEWRIGHT_WEBHOOK_SECRET`.
+- **GitHub reports HTTP `400`:** Both the HTTP response body on GitHub and
+  Linewright's log state the reason. If the content type is rejected, check
+  whether your reverse proxy rewrote the `Content-Type` header.
+
+## Monitor Linewright
+
+Use the `lw` monitoring commands on the server host (pass `--json` to any of
+them except `export` for machine-readable JSON):
+
+- **Check server health and holds:** Run `lw status` (or open **Server** in the
+  web UI) to inspect active runs, poll status, environment builds, items waiting
+  on a person, and active holds such as a usage limit or drain.
+- **Check why an item is not moving:** Run `lw explain <number>` to see an
+  issue or pull request's status, active wait conditions, and recent runs.
+- **List runs:** Run `lw runs` for all runs, `lw runs <number>` for one item's
+  runs, or add `--stage <stage>` and `--since <time-or-duration>` to filter.
+- **Stream a run's transcript:** Run `lw logs <number> --follow` (or
+  `lw logs --run <run-id> --follow`) to watch an agent's tool calls and messages
+  live. Add `--verbose` for full tool inputs and outputs.
+- **Inspect environment builds:** Run `lw environment` (or `lw environment
+  --follow` during a build) to read setup command output.
+- **Export a run to disk:** Run `lw export <run-id> <dir>` to write a run's
+  outcome, prompts, transcripts, and attachments into an empty directory.
+
+`lw runs`, `lw logs`, `lw environment`, and `lw export` also work while
+`lw serve` is stopped.
+
+## Test a change with a benchmark
+
+Before rolling out a new prompt, model, or pipeline change, measure it against
+captured runs from your repository:
+
+1. **Create a benchmark and capture a run as a task:** Find a past run ID with
+   `lw runs`, create a benchmark targeting a stage or group (`--stage`) or the
+   whole pipeline, and capture the run with a Markdown file describing the
+   criteria for a passing result:
+
+   ```sh
+   lw benchmark add "Design" --stage design
+   lw capture 1234 --benchmark 1 --name "Add invoices to ledger" --criteria criteria.md
+   ```
+
+   You can also click **Add task** on any **Run** page in the web UI.
+2. **Create a configuration directory:** Lay out a directory like `.linewright/`
+   containing only the files you want to override (`pipeline.yaml`, modified
+   prompts or result schemas, or a `config.yaml` setting `model`, `effort`, or
+   `session-timeout`).
+3. **Launch a benchmark run:** Compare the repository's current files and
+   settings (`as-is`) against one or more configurations across `--repetitions`
+   trials per task (or launch from the **Benchmarks** page in the web UI):
+
+   ```sh
+   lw benchmark-run launch 1 \
+     --configuration "Shorter prompt=tries/short" \
+     --repetitions 3
+   ```
+
+4. **Compare results:** Run `lw benchmark-run show <id>` (or open the benchmark
+   run in the web UI) to compare pass rates, mean and total cost and duration,
+   leaks, and unscored trials across configurations.
+
+`lw serve` runs up to `max-trials` trials and scorers concurrently, pausing
+benchmark work whenever a live pipeline run is waiting for a slot under
+`max-runs`. Cancel an active benchmark run with `lw benchmark-run cancel <id>`.
+
+## Back up, upgrade, and roll back
+
+`work-dir` stores `linewright.db` alongside session transcripts, attachments,
+clones, the environment, and captured benchmark tasks. Keep `work-dir` on a
+local filesystem; SQLite WAL mode does not work reliably over NFS or SMB.
+
+### Back up the work directory
+
+- **While `lw serve` is stopped:** Copy `work-dir` directly while no other `lw`
+  command is running.
+- **While `lw serve` is running:** Back up `linewright.db` first using SQLite's
+  online backup command, then copy the remaining files and directories:
+
+  ```sh
+  sqlite3 /path/to/work-dir/linewright.db ".backup /path/to/backup/linewright.db"
+  ```
+
+### Upgrade Linewright
+
+1. Back up `work-dir`.
+2. Run `lw drain` and wait for the running `lw serve` process to exit.
+3. Install the new `lw` binary (or pull the new container image) and start
+   `lw serve` while no other `lw` process has `linewright.db` open.
+
+On startup, `lw serve` automatically migrates `linewright.db` and `work-dir` to
+the new release's format. Other `lw` commands refuse an older database until
+`lw serve` upgrades it once. If an upgrade removes records that cannot be
+migrated (for example, upgrading from 0.27 removes pre-pipeline runs and
+benchmarks while keeping people, roles, and the environment), `lw serve` logs
+the removed counts and any affected waiting or failed items at startup.
+
+### Roll back to an earlier release
+
+Stop `lw serve`, restore `work-dir` from your pre-upgrade backup, and start the
+earlier `lw` release. Earlier releases refuse to open a database migrated by a
+newer release, and runs recorded after the upgrade are not preserved.
