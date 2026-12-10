@@ -53,7 +53,7 @@
 <div class="drawer-side lg:rail:overflow-visible">
 <label for="navigation" class="drawer-overlay" aria-label="Close the navigation"></label>
 <nav class="flex min-h-full w-64 flex-col gap-2 bg-base-200 px-2 pt-10 lg:rail:w-14 lg:rail:px-0" aria-label="Linewright">
-<a class="repo link link-hover mx-5 flex items-center gap-2 font-semibold" href="https://github.com/{{ frame.repo }}" aria-label="{{ frame.repo }}" data-tip="{{ frame.repo }}" data-tip-cut data-tip-rail data-tip-side="right"><div class="avatar"><div class="{{ crate::icons::IconSize::Menu.class() }} rounded-full"><img src="https://github.com/{{ frame.repo.owner() }}.png?size=64" width="32" height="32" alt=""></div></div><span class="lg:rail:hidden">{{ frame.repo }}</span></a>
+<a class="repo link link-hover mx-5 flex items-center gap-2 font-semibold" href="https://github.com/{{ frame.repo }}" aria-label="{{ frame.repo }}" data-tip="{{ frame.repo }}" data-tip-cut data-tip-rail data-tip-side="right"><div class="avatar"><div class="{{ crate::icons::IconSize::Menu.class() }} rounded-full"><img src="https://github.com/{{ frame.repo.owner() }}.png?size=64" width="32" height="32" alt=""></div></div><span class="truncate lg:rail:hidden">{{ frame.repo }}</span></a>
 <ul class="menu w-full">
 {%- for area in crate::shell::Area::ALL %}
 {%- call nav_link(area) %}{% endcall %}

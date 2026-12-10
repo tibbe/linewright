@@ -525,8 +525,8 @@ async fn the_content_is_a_panel_in_base_100_with_its_spacing_and_from_lg_its_bor
 }
 
 /// The sidebar is in `bg-base-200`, `w-64`, `px-2` and `pt-10`, the repository
-/// `mx-5` with `gap-2` under it and its avatar the size of the links' icons,
-/// and the links a `menu` with daisyUI's padding.
+/// `mx-5` with `gap-2` under it, its name truncated to fit and its avatar the
+/// size of the links' icons, and the links a `menu` with daisyUI's padding.
 #[test_log::test(tokio::test)]
 async fn the_sidebar_is_in_base_200_with_the_specs_spacing_and_daisyuis_menu() {
     let pages = with_a_run().await;
@@ -541,6 +541,8 @@ async fn the_sidebar_is_in_base_200_with_the_specs_spacing_and_daisyuis_menu() {
     );
     let repo = select_in(nav, "a.repo")[0];
     assert!(has_classes(repo, &["mx-5"]), "{}", repo.html());
+    let name = select_in(repo, ":scope > span")[0];
+    assert!(has_classes(name, &["truncate"]), "{}", name.html());
     let avatar = select_in(repo, ".avatar > div")[0];
     let sizes: Vec<&str> = avatar
         .value()
