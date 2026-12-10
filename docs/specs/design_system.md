@@ -57,8 +57,10 @@ and the spec references each one by its ID:
   without scrolling the screen itself.
 - **Hover and focus.** An element shows the same state and overlays on keyboard
   focus as on pointer hover. Any overlay shown on hover or focus floats above
-  the screen until the pointer leaves the element or focus moves away. Truncated
-  text displays in full on hover and focus inside a daisyUI `tooltip`.
+  the screen in a daisyUI `tooltip` (`tooltip-top` by default, flipping to
+  `tooltip-bottom` when there is no room above, unless an element specifies
+  another side) until the pointer leaves the element, focus moves away, or the
+  reader presses Escape. Truncated text displays in full on hover and focus.
 
 ## Icons
 
@@ -169,9 +171,9 @@ and the spec references each one by its ID:
   [row button](components.md#row-button) at the end of the record's row.
 - **Creation feedback.** When a dialog creates a record that is not shown on the
   current screen, the screen displays a
-  [success message](components.md#success-message) under its heading naming and
-  linking to the created record.
+  [success message](components.md#success-message) in the shell's feedback slot
+  ([Shell](shell.md)) naming and linking to the created record.
 - **Removal feedback.** When the reader removes the record shown on the current
   screen, the parent container's screen opens and displays a
-  [success message](components.md#success-message) under its heading naming the
-  removed record.
+  [success message](components.md#success-message) in the shell's feedback slot
+  ([Shell](shell.md)) naming the removed record.

@@ -69,9 +69,11 @@ A single-line item reference showing the item's title and number side by side,
 `gap-1` apart and baseline-aligned:
 
 - Title (optional): the item's title, shown once Linewright has read the item,
-  as a daisyUI `link` (`link-hover`) to its [Item](board.md#item) screen.
-- Number: the item's number in `secondary-text` and `font-normal`, as a daisyUI
-  `link` (`link-hover`) to the item on GitHub.
+  as a daisyUI `link` (`link-hover`) to its [Item](board.md#item) screen,
+  truncated to fit.
+- Number: the item's number in `secondary-text` and `font-normal`, never
+  shrinking (`shrink-0`), as a daisyUI `link` (`link-hover`) to the item on
+  GitHub.
 
 ## Item name in text
 
@@ -157,6 +159,8 @@ Slots:
 - Filters (optional): table [filters](#filters).
 - Columns: each column's header, cell content and alignment (left or right).
 - Rows: the records represented by the rows, in display order.
+- Footer row (optional): a full-width row spanning every column at the end of
+  the table body.
 - Row screen (optional): the detail screen for a row's record, when it has one.
 - Row buttons (optional): trailing action buttons for each row.
 
@@ -177,13 +181,16 @@ Behavior:
   styled as a [row button](#row-button) appears at the end of the row with the
   row's name, such as "View run 1234".
 - **Pagination.** Tables with more than 25 rows display 25 rows per page:
-  - **Controls.** Below the table, the left side shows the visible range and
-    total in `secondary-text`, such as "Showing 26–50 of 248 runs". The right
-    side shows a daisyUI `join` of `btn-sm` buttons: "Previous", page numbers
-    and "Next". Visible page numbers are the first page, the last page and the
-    two pages on either side of the current page, with "…" replacing any
-    skipped numbers. "Previous" is disabled on the first page, and "Next" is
-    disabled on the last page.
+  - **Controls.** Below the table, a `px-4 py-3` row (`flex flex-wrap
+    items-center justify-between gap-2`) places the visible range and total at
+    the left in `text-sm` and `secondary-text`, such as "Showing 26–50 of 248
+    runs", and a daisyUI `join` of `join-item btn btn-sm` items at the right:
+    "Previous", page numbers (with `btn-active` on the current page) and "Next".
+    Visible page numbers are the first page, the last page and the two pages on
+    either side of the current page, with a disabled `join-item btn btn-sm
+    btn-disabled` reading "…" replacing any skipped numbers. "Previous" is a
+    disabled button on the first page, and "Next" is a disabled button on the
+    last page.
   - **URL state.** A screen's link encodes the table's current page alongside
     its filters ([Filters](#filters)). Changing any filter resets the table to
     the first page.
@@ -194,11 +201,14 @@ Behavior:
 
 A filter bar placed above the content it narrows, composed of small daisyUI
 `input` and `select` controls side by side, vertically centered and `gap-2`
-apart, wrapping on overflow. Each control displays its label inside the field
-using a daisyUI `label`. For each filter, the caller specifies:
+apart, wrapping on overflow. Text `input` and `select` controls display their
+label inside the field using a daisyUI `label`; a search `input` fills the
+remaining width of the row (`grow`), shows a leading `magnifying-glass` icon at
+`opacity-60`, and uses its label as its `placeholder` and accessible name. For
+each filter, the caller specifies:
 
 - Label: the attribute being filtered.
-- Kind: a text `input` or a `select` list.
+- Kind: a text `input`, a search `input`, or a `select` list.
 - Matching rule: which records the filter keeps.
 
 Behavior:
@@ -229,11 +239,14 @@ A daisyUI `modal` on a `<dialog>` element opened via `showModal()`, with no
 
 ## Form dialog
 
-A [dialog](#dialog) for creating or editing a record, containing a `fieldset`
-with a `fieldset-legend` title, one or more `input`, `select` or `textarea`
-controls each placed under its `label`, and a `modal-action` bar with "Cancel"
-(a dismissal [button](#button) with icon `x-mark`) followed by the submit
-[button](#button) (`btn-primary`):
+A [dialog](#dialog) for creating or editing a record, optionally widened to
+`max-w-3xl` on its `modal-box` for multi-column forms. It contains a `fieldset`
+with a `fieldset-legend` title, one or more fields, and a `modal-action` bar
+with "Cancel" (a dismissal [button](#button) with icon `x-mark`) followed by the
+submit [button](#button) (`btn-primary`). Each field stacks (`grid gap-1.5`) its
+`label`, a full-width daisyUI `input`, `select` or `textarea` control (unless
+the caller specifies a narrower width), its `validator-hint` and any
+optional-field label:
 
 - Title: the dialog's `fieldset-legend`.
 - Fields: the dialog's form controls.
@@ -253,7 +266,7 @@ Behavior:
   preserves what the reader typed or selected. Each rejected field shows the
   reason below it as its `validator-hint` and is marked `aria-invalid`. A
   refusal not tied to a single field shows its reason above the buttons as a
-  daisyUI `alert` (`alert-error`).
+  daisyUI `alert` (`alert-error` with `mt-2`).
 
 ## Edit dialog
 
@@ -305,53 +318,88 @@ A standalone screen without the shell, rendered inside a centered [card](#card):
   - Repository name: centered in `secondary-text`, with `mb-6` below it.
   - Body: the remaining screen content.
 
+## Command entry
+
+An expandable command line rendered in `font-mono` and `text-sm`, showing a
+command, its status, its duration and its output:
+
+- **Summary row.** A three-column row (`w-6` chevron column, wrapping command
+  text, optional right-aligned duration) with `rounded-sm` corners and
+  `bg-base-content/10` on hover:
+  - Chevron: `size-4` in `secondary-text`, showing `chevron-right` while
+    collapsed and `chevron-down` while expanded, or empty when the entry has no
+    output to expand.
+  - Text: `"LABEL: COMMAND → ACCOUNT"`, where `LABEL` is the caller-supplied
+    prefix (such as `"Maintenance"` or `"setup"`), `COMMAND` is the single-line
+    command ([Transcripts](runs.md#transcripts)), and `ACCOUNT` is how the
+    command is running or ended: `running` as an inline `in flight` status,
+    `interrupted` as an inline `cancelled` status, a failed status as a `failed`
+    [status badge](#status-badge), or plain text on success.
+  - Duration (optional): at the right edge with `pl-4` in `secondary-text` and
+    `font-normal`, ticking up live while running.
+- **Expanded output.** Clicking an expandable row opens a `ml-6` block
+  (`my-1 bg-base-200 rounded-box px-3 py-2 max-h-[30rem] overflow-auto`,
+  wrapping long lines) containing the command's output. Failed commands start
+  expanded.
+
 ## Transcript
 
 A run's transcripts ([Transcripts](runs.md#transcripts)), with each transcript
 grouped under its session heading:
 
-- **Session heading.** Rendered in `font-semibold`, with `mt-4` above every
-  session heading after the first. It reads "Session N, started TIME" (where N
-  is the session number and TIME is when it started, such as "5 minutes ago"),
-  with the session's elapsed work duration at the right edge. When Linewright
-  does not know when the session ended (such as after an interrupting restart),
-  the duration runs up to the session's last entry. When Linewright has no work
+- **Session heading.** Rendered in `font-semibold` with `mt-4 mb-1` (`mt-0` on
+  the first session). It reads "Session N, started TIME" (where N is the session
+  number and TIME is when it started, such as "5 minutes ago", or "Session N"
+  when the start time is unknown), with the session's elapsed work duration at
+  the right edge in `secondary-text` and `font-normal`. When Linewright does not
+  know when the session ended (such as after an interrupting restart), the
+  duration runs up to the session's last entry. When Linewright has no work
   duration for the session (such as when its record lacks timestamps), no
   duration is shown.
-- **Session settings.** One line below the session heading in `text-sm` and
-  `secondary-text`: "Worker WORKER, model MODEL, effort EFFORT", showing the
-  session's worker, model and effort. Clicking the line expands a detail block,
-  just like an entry, listing one "SETTING: SOURCE" line per session setting
+- **Session settings.** One expandable row below the session heading in
+  `text-sm` and `secondary-text` (`mb-1`), omitted when the session has no
+  recorded settings yet: "Worker WORKER, model MODEL, effort EFFORT" (or "Model
+  MODEL, effort EFFORT" for a session without a worker, such as a trial scorer).
+  Clicking the line expands a detail block, just like an entry, listing one
+  "SETTING: SOURCE" line per session setting
   ([Session settings](operation.md#session-settings)) followed by `maintenance`.
   SOURCE indicates where the setting came from
   ([Persisted records](runs.md#ending)): "the worker's", "the repository's",
   "the operator's" or "Linewright's own".
-- **Entries.** Rendered in `font-mono` and `text-sm`.
-- **Chevrons.** Every entry line starts with a chevron column. Expandable
-  entries (and the session settings line) show a `size-4` chevron:
-  `chevron-right` while collapsed and `chevron-down` while expanded. Other
-  entries leave the column empty.
-- **Inline status.** Entries render `running` and `interrupted` as a status
-  ([Transcripts](runs.md#transcripts)): the status icon at `size-[1em]` in the
-  status color, followed by the word, `gap-1` apart.
+- **Entries.** Rendered in `font-mono` and `text-sm`. Each entry uses the same
+  three-column row layout as a [command entry](#command-entry) (`w-6` chevron
+  column in `secondary-text`, wrapping entry text, and optional right-aligned
+  duration with `pl-4` in `secondary-text` and `font-normal`), with `rounded-sm`
+  and `bg-base-content/10` on hover.
+- **Chevrons.** Expandable entries (and the session settings line) show a
+  `size-4` chevron: `chevron-right` while collapsed and `chevron-down` while
+  expanded. Non-expandable entries leave the chevron column empty.
+- **Inline status and failed accounts.** Entries render `running` (`in flight`)
+  and `interrupted` (`cancelled`) as an inline status: the status icon
+  ([Status](design_system.md#status)) at `size-[1em]` in the status color,
+  followed by the word, `gap-1` apart. A failed ended account (such as a failed
+  tool call, clone failure or failed maintenance command) renders as a `failed`
+  [status badge](#status-badge).
 - **Alignment.** Each line of an entry's text and its expanded detail block
-  starts at the same horizontal offset.
-- **Durations.** An entry's duration sits at the right edge of its line in
-  `secondary-text`.
-- **Hover.** Entry lines use `bg-base-content/10` on hover, matching daisyUI
-  `menu` items.
+  (`ml-6`) starts at the same horizontal offset.
 - **Expanded detail block.** Expanding an entry opens a `bg-base-200` block with
   `rounded-box` corners and `px-3 py-2` padding, such as a tool call's input and
   result or a prompt's full text. Long lines wrap, and blocks taller than
   `max-h-[30rem]` stop at that height and scroll internally.
+- **Agent messages.** Agent messages render in full as non-expandable entries,
+  preserving line breaks, with no duration.
+- **Tool calls.** The tool name renders in bold (`TOOL`), followed by
+  `(ARGUMENT) → ACCOUNT`. When a tool call started a sub-agent with at least one
+  entry, a plain daisyUI `badge` (`badge-sm` with `ml-2`) follows `ACCOUNT`
+  reading "1 entry" or "N entries".
 - **Sub-agent entries.** A sub-agent's entries have a `border-s-2` line in
-  `base-content/10` down their start edge, matching a daisyUI `divider`. The
-  sub-agent's entry count is a plain daisyUI `badge` (`badge-sm`) with no color
-  or style class.
+  `base-content/10` down their start edge, matching a daisyUI `divider`.
 - **Thought entries.** Both the entry line and the expanded thinking text of a
   "thought" entry use `secondary-text`.
 - **Active turn line.** "Working for DURATION" renders in `secondary-text` after
   a daisyUI `loading` indicator (`loading-dots`, `loading-xs`).
+- **Maintenance command.** Renders as a [command entry](#command-entry) with
+  label `"Maintenance"`.
 
 Behavior:
 
@@ -404,8 +452,9 @@ Entry summary lines:
   ([Transcripts](runs.md#transcripts)), and STATUS is how it ended: "exit CODE",
   "signal SIGNAL", "timed out" or "cancelled". TOOL, ARGUMENT and ACCOUNT are
   the call's tool, argument and account ([Transcripts](runs.md#transcripts)).
-- **Expanded tool calls.** Each section of an expanded tool call begins with its
-  label: "Input: ", "Result: ", "Content: " or "Details: ".
+- **Expanded tool calls.** Inside `my-1`, each section of an expanded tool call
+  places its label ("Input: ", "Result: ", "Content: " or "Details: ") above its
+  `mt-0.5 mb-1.5` expanded detail block.
 
 ## Inline code
 
