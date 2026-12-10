@@ -1,178 +1,168 @@
 # Repository
 
-Linewright joins a repository the way a new teammate would. Linewright is a
-GitHub user of its own, beside the people who already work in the repository.
-Linewright works through the issues, labels, assignees and pull requests that
-those people already use. Linewright shares the repository and does not own
-the repository. People start Linewright's work in GitHub and stop the work in
-GitHub. The assignees of an item show when Linewright is working on the item.
-Linewright records what each run did ([Runs](runs.md)).
+Adopting Linewright should not force a team out of GitHub or take over their
+repository. Linewright joins a repository like a teammate with its own GitHub
+account, sharing the issues, labels, assignees and pull requests the team
+already uses. People start and stop its work directly in GitHub, see active
+work through item assignments, and check [Runs](runs.md) for the full record of
+each run.
 
-For example, a maintainer labels an issue to hand the issue to Linewright. The
-maintainer sees that Linewright has taken the issue on, because the issue is
-assigned to Linewright.
-When Linewright cannot finish the issue, a comment on the issue says why.
+For example, a maintainer adds a label to an issue to hand it to Linewright.
+Linewright assigns itself to the issue while it works, so the maintainer sees
+at a glance that it picked the issue up. If Linewright cannot finish the issue,
+it posts a comment explaining why.
 
 ## User Stories
 
-1. As an operator, I want Linewright to create each label when Linewright
-   first uses the label, so that I create no label by hand.
-2. As an operator, I want the repository to stay usable by people at the same
-   time, so that the factory shares the repository and does not own the
-   repository.
-3. As an operator, I want Linewright to refuse to start when Linewright cannot
-   work, so that a misconfiguration is loud.
-4. As an operator, I want to close an item or unassign Linewright to stop
-   Linewright's work on the item, so that a stop needs nothing but GitHub.
-5. As an operator, I want Linewright to start work only on the issues and pull
-   requests that I mark for Linewright, so that I can adopt Linewright a
-   little at a time in a repository whose people already use the repository's
-   labels.
-6. As a maintainer, I want a run that cannot finish to say why on the run's
-   issue or pull request, so that I see the reason where I work.
+1. As an operator, I want Linewright to create missing labels the first time it
+   uses them, so that I do not have to create them by hand.
+2. As an operator, I want people to keep working normally in the repository
+   alongside Linewright, so that Linewright shares the repository rather than
+   owning it.
+3. As an operator, I want Linewright to refuse to start when it cannot operate,
+   so that startup errors surface immediately.
+4. As an operator, I want closing an item or unassigning Linewright to stop its
+   work on that item, so that I can stop work directly in GitHub.
+5. As an operator, I want Linewright to start work only on items marked with a
+   chosen label, so that I can adopt it gradually in a repository that already
+   uses other labels.
+6. As a maintainer, I want a failed run to explain why on its issue or pull
+   request, so that I see the reason where I already work.
 
 ## Requirements
 
-Linewright needs a GitHub repository and a GitHub user account of its own in
-that repository.
+Linewright requires a GitHub repository and a dedicated GitHub user account
+with access to that repository.
 
-- **Linewright's account.** The account's token lets Linewright push
-  branches, open pull requests, read and write issues and labels, and attach
-  files to what Linewright posts ([Attachments](runs.md#attachments)).
-  Everything that Linewright does on GitHub carries that identity, so a
-  maintainer can review Linewright's PRs and see Linewright's work as
-  assignments. Where the pipeline merges ([Outputs](store.md#outputs)), the
-  account must not be able to bypass the rules of the default branch (no
-  admin rights, not on a ruleset's bypass list). Otherwise, the reviews that
-  those rules require are skipped.
-- **The token for sessions.** The token for sessions is optional
-  ([What a session has](sessions.md#what-a-session-has)).
-- **The pipeline.** The repository's pipeline, on the default branch of the
-  repository ([Linewright's files](#linewrights-files)).
-- **Used when present.** CI, as checks on pull requests. The agent instructions,
-  skills and configuration that the harness reads from the repository apply as
-  in any session. The operator's own Claude Code setup does not apply.
-  Sessions keep no memory of their own: what later sessions should know
-  belongs in the repository.
+- **Linewright's account.** The account's token lets Linewright push branches,
+  open pull requests, read and write issues and labels, and upload attachments
+  for the Markdown it posts ([Attachments](runs.md#attachments)). Linewright
+  performs all of its GitHub activity under this account, so maintainers can
+  review its pull requests and see its active work through assignments. If the
+  pipeline merges pull requests ([Outputs](store.md#outputs)), the account must
+  not be able to bypass default-branch protection rules, whether through admin
+  rights or a ruleset bypass list. Otherwise, GitHub skips the reviews those
+  rules require.
+- **Session token.** A separate GitHub token for sessions is optional
+  ([Session capabilities](sessions.md#session-capabilities)).
+- **Pipeline.** Linewright reads the repository's pipeline from the default
+  branch ([Linewright's files](#linewrights-files)).
+- **Repository CI and harness files.** Linewright uses pull request CI checks
+  when the repository defines them. The harness reads its guidance files,
+  skills and settings from the repository as in any session, while ignoring the
+  operator's personal Claude Code files. Sessions retain no memory across runs;
+  context for later sessions belongs in the repository.
 
-## The repository's properties
+## Repository properties
 
-The repository's properties are what Linewright reads from GitHub about the
-repository and about Linewright's account in the repository.
+Linewright reads three properties from GitHub for the repository and its own
+account.
 
-| Property                                                                            | Decides                                                                |
-| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| the repository's name and its default branch                                        | where the work is, as a prompt says ([Contract](runs.md#contract))     |
-| the repository's issue types                                                        | the types that an issue can be given ([Outputs](store.md#outputs)) |
-| Linewright's account                                                                | which work on GitHub is Linewright's ([Requirements](#requirements))   |
+| Property                           | Purpose                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------- |
+| Repository name and default branch | Fills the repository name and default branch in prompts ([Contract](runs.md#contract)) |
+| Issue types                        | Determines which types an output can assign to an issue ([Outputs](store.md#outputs)) |
+| Linewright's account               | Identifies Linewright's assignments and authored work ([Requirements](#requirements)) |
 
 ## Linewright's files
 
-Under `.linewright/` on its default branch, the repository holds what the
-repository tells Linewright. The repository's pipeline is in `pipeline.yaml`,
-with the prompts and result schemas that the pipeline names
-([Pipeline](pipeline.md)). The repository's settings for the work are in
-`config.yaml` ([The repository's file](operation.md#the-repositorys-file)).
-Any other file under `.linewright/`, except a hidden file, is an error.
+The repository stores Linewright's files under `.linewright/` on its default
+branch. `pipeline.yaml` defines the pipeline alongside the prompts and result
+schemas it references ([Pipeline](pipeline.md)), and `config.yaml` sets
+repository settings
+([Repository settings file](operation.md#repository-settings-file)). Any other
+non-hidden file under `.linewright/` is an error.
 
-- **When Linewright reads its files.** Linewright reads its files as a run
-  starts, from the default branch as the branch is at that time. So a change
-  takes effect once the change is merged. And a run works from the same files
-  to the end of the run, whatever the run's branch holds. Linewright reads
-  the `setup` settings in `config.yaml`
-  ([Environment](sessions.md#environment)) at each poll instead.
-- **Checked once.** Linewright checks its files before a run starts from
-  those files. Linewright does not check the files again for that run when
-  `serve` restarts or when a person resumes the run. A change to the
-  operator's `session-env` or `session-pass-env`
-  ([Session settings](operation.md#session-settings)) applies to the runs
-  that start after the change. Linewright gives a session of an earlier run
-  what those settings allowed when that run started.
-- **Files that Linewright cannot use.** Linewright takes its files as one
-  whole. When there is a file that Linewright cannot use, Linewright goes on
-  with all of the files as Linewright last could use the files. `status` and
-  `explain` name the file and the error until the default branch fixes the
-  error.
-- **No files that Linewright can use.** A repository that has never had files
-  that Linewright could use starts no run ([Holds](runs.md#holds)).
+- **Reading at run start.** Linewright reads `.linewright/` from the default
+  branch when a run starts, so changes take effect once merged. The run keeps
+  using those same files until it ends, regardless of changes on the run's
+  branch. By contrast, Linewright reads the `setup` settings in `config.yaml`
+  ([Environment](sessions.md#environment)) on every poll.
+- **Validation at run start.** Linewright validates `.linewright/` before
+  starting a run and does not re-validate those files for that run when `serve`
+  restarts or when a person resumes the run. Changes to the operator's
+  `session-env` or `session-pass-env`
+  ([Session settings](operation.md#session-settings)) likewise apply only to
+  runs that start after the change; sessions of an earlier run receive the
+  variables allowed when that run started.
+- **Invalid files.** Linewright loads `.linewright/` as an atomic set. If any
+  file under `.linewright/` is invalid, Linewright continues using the last
+  valid set of files, and `status` and `explain` report the invalid file and
+  its error until the default branch fixes it.
+- **No valid files.** A repository that has never had a valid set of
+  `.linewright/` files starts no runs ([Holds](runs.md#holds)).
 
 ## Labels
 
-Every label is the repository's: Linewright leaves each label as the people
-in the repository keep the label. The pipeline says which labels start work
-and which labels a run adds ([Pipeline](pipeline.md)). Two labels mean
-something to Linewright itself, whatever the pipeline says.
+Labels belong to the repository, and Linewright leaves existing label
+definitions untouched. The pipeline defines which labels start runs and which
+labels a run adds ([Pipeline](pipeline.md)), while two labels have built-in
+meaning to Linewright regardless of the pipeline.
 
-| label                                        | meaning                                | set by                              |
-| -------------------------------------------- | -------------------------------------- | ----------------------------------- |
-| `ready-for-human`                            | needs a person's decision or action    | Linewright, the pipeline, a person  |
-| the required label, named by `require-label` | Linewright may start work on this item | a person, Linewright                |
+| Label                                      | Meaning                                | Set by                             |
+| ------------------------------------------ | -------------------------------------- | ---------------------------------- |
+| `ready-for-human`                          | Needs a person's decision or input     | Linewright, the pipeline, a person |
+| The required label, set by `require-label` | Linewright may start work on this item | A person, Linewright               |
 
-- **`ready-for-human`.** Linewright removes the label from an item as a run
-  starts on the item, or is resumed on the item.
-  [Ending](runs.md#ending) says when Linewright adds the label.
-- **The required label.** When `require-label` is set, an event starts a run
-  on an item only where the item has the required label. A run that has
-  started goes on without the label. Linewright adds the label to every issue
-  and pull request that a run creates. A run without an item starts either
-  way. When `require-label` is unset, an event starts a run on any item.
-- **A label that the repository does not have.** Linewright creates
-  `ready-for-human` or the required label the first time that Linewright adds
-  that label.
-  [How Linewright makes the writes](store.md#how-linewright-makes-the-writes)
-  covers a label that an output gives.
+- **`ready-for-human`.** Linewright removes `ready-for-human` from an item when
+  a run starts or resumes on it. [Ending](runs.md#ending) specifies when
+  Linewright adds `ready-for-human`.
+- **Required label.** When `require-label` is set, an event starts a run on an
+  item only if the item has that label. A run without an item still starts, and
+  an already-started run continues even without the label. Linewright adds the
+  required label to every issue and pull request a run creates. When
+  `require-label` is unset, an event can start a run on any item.
+- **Missing labels.** Linewright creates `ready-for-human` or the required
+  label the first time it applies that label.
+  [Applying outputs](store.md#applying-outputs) covers missing labels requested
+  by outputs.
 
 ## Assignment
 
-Linewright assigns itself to an item for as long as a run on the item is in
-flight ([One run at a time](runs.md#one-run-at-a-time)), beside any other
-assignee. The assignment shows people in GitHub that Linewright is working on
-the item.
+Linewright keeps itself assigned to an item alongside any other assignees while
+a run on that item is in flight
+([One run at a time](runs.md#one-run-at-a-time)), showing people in GitHub that
+it is working on the item.
 
-- **A person assigns Linewright.** An assignment to an issue is an event,
-  `issue_assigned`, which can start a run
-  ([What starts a run](pipeline.md#what-starts-a-run)).
+- **Assigning Linewright.** Assigning an issue produces the `issue_assigned`
+  event, which can start a run ([Starting events](pipeline.md#starting-events)).
 
 ## Stopping a run
 
-A person stops a run in GitHub, by one of the acts in this table.
+A person stops a run directly in GitHub.
 
-| A person                                                                | Linewright      |
-| ----------------------------------------------------------------------- | --------------- |
-| closes the run's item                                                   | cancels the run |
-| merges or closes the run's pull request                                 | cancels the run |
-| unassigns Linewright from the run's item or from the run's pull request | cancels the run |
-
-- **When a stop takes effect.** [Ending](runs.md#ending) says when a stop
-  takes effect.
+- **Closing or merging.** Closing the run's item, or merging or closing the
+  run's pull request, cancels the run.
+- **Unassigning Linewright.** Unassigning Linewright from the run's item or
+  pull request cancels the run.
+- **Timing.** [Ending](runs.md#ending) specifies when cancellation takes
+  effect.
 
 ## Comments
 
-Comments are for people. Linewright never reads what a comment says to
-decide what to do, not even a comment that Linewright wrote. A comment can
-start a run, and the agent of that run then reads the comment.
+Comments are for people. Linewright never parses comment text to decide its own
+behavior, even in comments it wrote itself. Posting a comment can start a run,
+and that run's agent then reads the comment.
 
-- **Linewright's own comments.** Linewright comments in its own words when a
-  run fails ([Ending](runs.md#ending)). Every other comment of a run
-  is an output that an agent asked for, in the agent's words
-  ([Outputs](store.md#outputs)).
-- **Contents.** Linewright's own comments contain only what belongs to the
-  repository: no run IDs, hosts or links to the factory.
+- **Linewright's own comments.** Linewright comments in its own words only when
+  a run fails ([Ending](runs.md#ending)). Every other comment from a run is an
+  output requested and worded by an agent ([Outputs](store.md#outputs)).
+- **Comment contents.** Linewright's failure comments mention only repository
+  concepts, omitting run IDs, hostnames and links to Linewright.
 
 ## Startup
 
-Linewright exits with an error at startup when Linewright cannot work.
+Linewright validates its access, settings and network listeners at startup and
+exits with an error if any check fails.
 
-- **Checks.** Linewright checks that:
-  - the token can push to the repository;
-  - the token for sessions, when set, can read the repository;
-  - with webhooks on, `serve` can listen on `webhook-address`;
-  - every setting's value is a value that the setting takes, and every setting
-    of a feature that is off is at its default
-    ([Configuration](operation.md#configuration));
-  - while Linewright serves the UI
-    ([Serving the UI](operation.md#serving-the-ui)), `serve` can listen on
-    `ui-address`.
-- **One Linewright per repository.** A `serve` that starts for a repository
-  whose `serve` already runs on the same host exits with an error that says
-  so.
+- **Startup checks.** Linewright verifies that:
+  - its GitHub token can push to the repository;
+  - the session GitHub token, when set, can read the repository;
+  - every setting has a valid value, and every setting for a disabled feature
+    remains at its default ([Configuration](operation.md#configuration));
+  - `serve` can listen on `webhook-address` when webhooks are enabled;
+  - `serve` can listen on `ui-address` when the web UI is enabled
+    ([Serving the UI](operation.md#serving-the-ui)).
+- **Single instance per repository.** Starting `serve` for a repository that
+  already has a `serve` process running on the same host exits with an error
+  reporting the conflict.

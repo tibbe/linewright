@@ -1,137 +1,127 @@
 # Shell
 
-- **Layout.** Every screen but Sign in, Consent and Authorization error
-  ([Screens](access.md#screens)) shows in the shell. The shell is a daisyUI
-  `drawer`, with the navigation as the side of the `drawer` and the content as
-  the content of the `drawer`.
+- **Layout.** Every screen except Sign in, Consent and Authorization error
+  ([Screens](access.md#screens)) renders inside the shell. The shell is a
+  daisyUI `drawer`, with primary navigation in the drawer side and the active
+  screen in the drawer content:
   - **Expanded.** In the expanded window size class
-    ([Layout](design_system.md#layout)), the navigation is beside the content,
-    to the left of the content (`lg:drawer-open`). There the navigation is the
-    sidebar or the rail.
-  - **Compact.** In the compact window size class, the navigation shows only
-    when the reader opens the navigation. Then the navigation is the sidebar,
-    over the content.
-- **Navigation.** The navigation is a column in `bg-base-200`. The column
-  holds, from the top:
-  - Repository: the avatar of the GitHub account that owns the repository, then
-    the repository's name. The avatar is the size of the links' icons. The
-    avatar and the name both link to the repository on GitHub.
-  - Links: a daisyUI `menu`, with daisyUI's padding, of links to
+    ([Layout](design_system.md#layout)), the navigation sits beside the content
+    on the left (`lg:drawer-open`) as either the sidebar or the rail.
+  - **Compact.** In the compact window size class, the navigation is hidden
+    until the reader opens it, when it overlays the content as the sidebar.
+- **Navigation.** A `bg-base-200` column containing, from top to bottom:
+  - Repository: the avatar of the GitHub account that owns the repository,
+    followed by the repository's name. The avatar matches the size of the
+    navigation link icons, and both the avatar and the name link to the
+    repository on GitHub.
+  - Links: a daisyUI `menu`, using daisyUI's default padding, with links to
     [Board](board.md#board-1), [Runs](runs.md#runs-1),
-    [Benchmarks](benchmarks.md#benchmarks-2), [Server](operation.md#server)
-    and [People](access.md#people-1). Each link is the link's icon, from the
-    table below, then the link's name.
-  - At the foot of the column: the account, then the button that expands and
-    collapses the navigation.
+    [Benchmarks](benchmarks.md#benchmarks-2), [Server](operation.md#server) and
+    [People](access.md#people-1). Each link shows its icon from the table below
+    followed by its label.
+  - Footer: at the bottom of the column, the account menu followed by the
+    button that expands and collapses the navigation.
 
-  | Link        | Icon           |
-  | ----------- | -------------- |
-  | Board       | `view-columns` |
-  | Runs        | `command-line` |
-  | Benchmarks  | `beaker`       |
-  | Server      | `server`       |
-  | People      | `users`        |
+  | Link       | Icon           |
+  | ---------- | -------------- |
+  | Board      | `view-columns` |
+  | Runs       | `command-line` |
+  | Benchmarks | `beaker`       |
+  | Server     | `server`       |
+  | People     | `users`        |
 
-  - **The sidebar** is `w-64`. The sidebar has a padding of `px-2`, and `pt-10`
-    at the top of the sidebar. The repository is `mx-5` from the sides of the
-    sidebar, with `gap-2` under the repository.
-  - **The rail** is `w-14`. The padding of the rail is the padding of the
-    `menu` alone, with `pt-10` at the top of the rail. The repository is `mx-5`
-    from the sides of the rail. The rail shows the repository's avatar, the
-    links' icons and the account's avatar, without the names of the repository,
-    the links and the account. The name of each is in a daisyUI `tooltip`,
-    `tooltip-right`, to the right of the avatar or the icon.
+  - **Sidebar.** `w-64`, with `px-2` horizontal padding and `pt-10` top padding.
+    The repository sits `mx-5` from the sides, with `gap-2` below it.
+  - **Rail.** `w-14`, with `pt-10` top padding and no horizontal padding beyond
+    the `menu`'s own padding. The repository sits `mx-5` from the sides. The
+    rail shows only the repository's avatar, the link icons and the account's
+    avatar, omitting their names. Each name appears in a daisyUI `tooltip`
+    (`tooltip-right`) to the right of its avatar or icon.
   - **Expanding and collapsing.** In the expanded window size class, a daisyUI
-    `btn`, `btn-ghost` `btn-circle`, expands the rail to the sidebar, and
-    collapses the sidebar to the rail. The icon of the button is
-    `chevron-double-right` on the rail, and `chevron-double-right` mirrored on
-    the sidebar. The name of the button is in a `tooltip-right`: "Expand
-    navigation" on the rail, and "Collapse navigation" on the sidebar.
-  - **Remembered.** The browser remembers whether the reader last chose the
-    sidebar or the rail, on every page and across visits. The browser
-    remembers the choice for a year from the reader's last choice. A page shows
-    the reader's choice from the first paint of the page. Until the reader
-    chooses, the navigation is the sidebar.
-- **The account.** The account is a daisyUI `dropdown`, `dropdown-top`. The
-  button of the `dropdown` is a daisyUI `btn`, `btn-ghost`, that holds:
+    `btn` (`btn-ghost` `btn-circle`) expands the rail to the sidebar and
+    collapses the sidebar to the rail. Its icon is `chevron-double-right` on the
+    rail and a mirrored `chevron-double-right` on the sidebar, with a
+    `tooltip-right` reading "Expand navigation" on the rail and "Collapse
+    navigation" on the sidebar.
+  - **Persistence.** The browser remembers whether the reader last chose the
+    sidebar or the rail across every page and visit for one year from the last
+    choice. Pages render the chosen state from first paint, defaulting to the
+    sidebar until the reader chooses.
+- **Account.** A daisyUI `dropdown` (`dropdown-top`) whose button is a daisyUI
+  `btn` (`btn-ghost`) containing:
   - Avatar: the reader's [avatar](components.md#avatar).
-  - Name: the reader's name, in `font-semibold`.
-  - Role: the reader's role, under the name, in `text-xs`, in `secondary-text`.
+  - Name: the reader's name in `font-semibold`.
+  - Role: the reader's role below the name, in `text-xs` and `secondary-text`.
 
-  The `dropdown` opens a daisyUI `menu`. Each entry of the `menu` is the
-  entry's icon, then the entry's label:
-  - "Authorizations", with the icon `key`. This entry opens
+  Opening the dropdown reveals a daisyUI `menu` where each entry shows its icon
+  followed by its label:
+  - "Authorizations", with icon `key`, which opens
     [Authorizations](access.md#authorizations).
-  - "Sign out", with the icon `arrow-right-start-on-rectangle`.
-- **The content.** The content is a panel in `bg-base-100`, with a padding of
-  `p-4`, or `p-10` in the expanded window size class. In the expanded window
-  size class, the panel has `mt-2` above the panel and a `border-base-300`
-  border along the top and the start of the panel. The top start corner of the
-  panel has `rounded-ss-4xl`, in the shape that CSS's
-  `corner-start-start-shape: squircle` gives the corner. The panel holds, from
-  the top:
-  1. The top row: in the compact window size class, the button that opens the
-     navigation, then the repository's name.
-  2. The notices, while there are any notices.
-  3. The breadcrumbs, where the screen has any breadcrumbs, with the screen's
-     buttons at the right of the breadcrumbs.
-  4. The screen, which fills the rest of the content. A screen without
-     breadcrumbs has the screen's buttons at the right of the screen's heading
-     ([Heading](components.md#heading)).
-- **Opening the navigation.** The button that opens the navigation is a daisyUI
-  `btn`, `btn-ghost` `btn-square` `drawer-button`, with the icon `bars-3`. The
-  button shows only in the compact window size class.
-- **The repository's name** at the top of the content is in `text-xl` and
-  `font-light`, in `secondary-text`. The row of the name is at least as tall as
-  a small button, `min-h-8`.
-- **Breadcrumbs.** The breadcrumbs are a daisyUI `breadcrumbs` that shows where
-  the screen is in the UI, such as "Benchmarks › Design cuts › Benchmark run"
-  on Benchmark run. The last crumb is the page's `h1`. The row of the
-  breadcrumbs is at least as tall as a small button, `min-h-8`.
-  - **The crumbs.** The first crumb is the screen's area, by the area's name in
-    the navigation. Then comes a crumb for each thing in that area that the
-    screen belongs to. The last crumb is the screen itself. A screen of one
-    thing that belongs to no other thing, such as Run, has no breadcrumbs.
-  - **Links.** The first crumb links to the area's screen in the navigation.
-    Each other crumb but the last links to the screen of that crumb.
-  - **Names.** The last crumb shows the screen's name, such as "Benchmark
-    run". On a screen of the navigation that lists things, the last crumb is
-    "All" and what the screen lists, such as "All runs", or "All items" on
-    Board. On Server, the last crumb is "Status". Each crumb between the first
-    and the last shows the name in the heading of the crumb's screen, such as
-    "Design cuts".
-  - **No such thing.** [No such thing](#no-such-thing) has no crumbs.
-- **The screen's buttons.** The screen's buttons are the buttons that each
-  screen gives for itself, such as "Cancel" on Benchmark run, in the order that
-  the screen gives the buttons.
-- **Lost `serve`.** A screen that loses `serve` keeps what the screen last
-  showed, and shows "Lost `serve` 5 minutes ago; reconnecting.", with the time
-  as a past time ([Times](design_system.md#times)). The screen reconnects on
-  its own. The message is a daisyUI `alert`, `alert-warning`, with the icon
-  `signal-slash` first.
-- **Notices.** Every screen shows each hold on Linewright's work, such as a
-  usage limit, while the hold lasts. Every screen also shows each problem that
-  no item shows, while the problem lasts. Each hold or problem is a
-  [notice](components.md#notice) across the top of the page, in the status of
-  the table below. The notice has a link to the screen that tells more. The
-  notices are in the order of the table: the holds first, in the rank of the
-  holds ([Holds](runs.md#holds)), then the problems.
+  - "Sign out", with icon `arrow-right-start-on-rectangle`.
+- **Content.** A `bg-base-100` panel with `p-4` padding, or `p-10` in the
+  expanded window size class. In the expanded window size class, it also has
+  `mt-2` above it, a `border-base-300` border along its top and start edges, and
+  `rounded-ss-4xl` with CSS `corner-start-start-shape: squircle` on its
+  top-start corner. The panel contains, from top to bottom:
+  1. Top row: the navigation button (in the compact window size class only),
+     followed by the repository's name.
+  2. Notices, while any are active.
+  3. Breadcrumbs, when the screen has them, with the screen's buttons aligned to
+     the right.
+  4. Screen content, filling the rest of the panel. On a screen without
+     breadcrumbs, the screen's buttons appear on the right side of its
+     [heading](components.md#heading).
+- **Navigation button.** The button that opens the navigation is a daisyUI `btn`
+  (`btn-ghost` `btn-square` `drawer-button`) with the `bars-3` icon, shown only
+  in the compact window size class.
+- **Repository name.** Shown at the top of the content panel in `text-xl`,
+  `font-light` and `secondary-text`, inside a row at least as tall as a small
+  button (`min-h-8`).
+- **Breadcrumbs.** A daisyUI `breadcrumbs` showing the screen's location in the
+  UI, such as "Benchmarks › Design cuts › Benchmark run" on Benchmark run. The
+  last breadcrumb is the page's `h1`, and the breadcrumb row is at least as tall
+  as a small button (`min-h-8`).
+  - **Hierarchy.** The first breadcrumb is the screen's area, using its
+    navigation label, followed by a breadcrumb for each parent entity in that
+    area that the screen belongs to, ending with the screen itself. A screen for
+    a standalone entity that belongs to no parent, such as Run, has no
+    breadcrumbs.
+  - **Links.** The first breadcrumb links to the area's navigation screen, and
+    each subsequent breadcrumb except the last links to its own screen.
+  - **Labels.** The last breadcrumb shows the screen's name, such as "Benchmark
+    run". On a navigation screen that lists records, the last breadcrumb reads
+    "All" followed by what the screen lists, such as "All runs", or "All items"
+    on Board. On Server, the last breadcrumb reads "Status". Intermediate
+    breadcrumbs show the heading name of their screen, such as "Design cuts".
+  - **Not found.** [Not found](#not-found) has no breadcrumbs.
+- **Screen buttons.** The action buttons defined by the active screen, such as
+  "Cancel" on Benchmark run, in the order the screen defines them.
+- **Lost `serve`.** When a screen loses its connection to `serve`, it keeps its
+  last rendered content, reconnects automatically, and displays "Lost `serve` 5
+  minutes ago; reconnecting." with the timestamp formatted as a past time
+  ([Times](design_system.md#times)). The message renders as a daisyUI `alert`
+  (`alert-warning`) with a leading `signal-slash` icon.
+- **Notices.** Every screen shows an active [notice](components.md#notice)
+  across the top of the page for each hold on Linewright's work (such as a usage
+  limit) and each server-level error not shown on an item, for as long as it
+  lasts. Each notice uses the status listed below and links to the screen with
+  more detail. Notices appear in table order: holds first, ranked by hold
+  precedence ([Holds](runs.md#holds)), followed by errors.
 
-| Hold or problem                                          | Links to                                    | Shows as ([Status](design_system.md#status)) |
-| -------------------------------------------------------- | ------------------------------------------- | -------------------------------------------- |
-| a drain under way                                        | [Server](operation.md#server)               | paused                                       |
-| a usage limit in force                                   | [Server](operation.md#server)               | paused                                       |
-| a setup command with no environment yet, while it builds | [Server](operation.md#server)               | in flight                                    |
-| a setup command with no environment yet, otherwise       | [Server](operation.md#server)               | paused                                       |
-| a file of the repository's that Linewright cannot use    | [Server](operation.md#server)               | failed                                       |
-| a webhook delivery refused since the last one accepted   | [Server](operation.md#server)               | failed                                       |
-| a poll that failed since the last that succeeded         | [Server](operation.md#server)               | failed                                       |
-| a setup command with a failed latest build               | [Server](operation.md#server)               | failed                                       |
+| Hold or problem                                          | Links to                      | Shows as ([Status](design_system.md#status)) |
+| -------------------------------------------------------- | ----------------------------- | -------------------------------------------- |
+| a drain under way                                        | [Server](operation.md#server) | paused                                       |
+| a usage limit in force                                   | [Server](operation.md#server) | paused                                       |
+| a setup command with no environment yet, while it builds | [Server](operation.md#server) | in flight                                    |
+| a setup command with no environment yet, otherwise       | [Server](operation.md#server) | paused                                       |
+| a repository file that Linewright cannot use             | [Server](operation.md#server) | failed                                       |
+| a webhook delivery refused since the last one accepted   | [Server](operation.md#server) | failed                                       |
+| a poll that failed since the last one that succeeded     | [Server](operation.md#server) | failed                                       |
+| a setup command with a failed latest build               | [Server](operation.md#server) | failed                                       |
 
-## No such thing
+## Not found
 
-No such thing is the screen that an address opens when nothing is at the
-address. Nothing is at an address that names no screen, or that names an item,
-run, benchmark, task or benchmark run that does not exist.
+Not found is the screen shown when an address matches no screen, or references
+an item, run, benchmark, task or benchmark run that does not exist.
 
-- **Text.** "Not found", as the page's `h1`, in `text-xl` and `font-semibold`.
+- **Text.** "Not found" as the page's `h1`, in `text-xl` and `font-semibold`.

@@ -1,7 +1,7 @@
 # Linewright
 
-The vocabulary of a software factory that turns a repository's spec and
-issues into software. The specs in `docs/` and the code use these terms as
+Domain vocabulary for a software factory that turns a repository's spec and
+issues into software. Both the specs in `docs/` and the code use these terms as
 defined here.
 
 ## Language
@@ -22,23 +22,23 @@ A GitHub user who files an issue.
 _Avoid_: customer, author
 
 **Agent**:
-What works on code on its own in a session: the model, acting through the
-harness.
+The model acting autonomously through the harness to work on code in a session.
 _Avoid_: bot, assistant, model, LLM, the AI, Claude
 
 **Worker**:
-An agent as a pipeline sets it up, under a name. Stages that name the same
-worker share one session in a run.
+A named agent defined by a pipeline. Stages that reference the same worker
+share one session within a run.
 
 **Harness**:
-The program that runs the agent in a session: the loop, tools, context and
-permission gating around the model, such as Claude Code. The agent harness,
-not an evaluation harness.
+The program that runs an agent in a session, providing the loop, tools, context
+and permission gating around the model (such as Claude Code). Refers to the
+agent harness, not an evaluation harness.
 _Avoid_: agent runtime, runtime, scaffold, engine, CLI, binary, coding agent,
 coding tool, framework, platform, assistant
 
 **Session**:
-An agent's work in one context, for a worker in a run or as a scorer.
+One continuous context of agent work, either for a worker in a run or for a
+scorer.
 _Avoid_: conversation, task
 
 **Transcript**:
@@ -46,39 +46,41 @@ The record of everything a session said and did.
 _Avoid_: trace, session log, trajectory
 
 **Turn**:
-A prompt sent to a session and the agent's work on it until it stops.
+A single prompt sent to a session and the agent's resulting work until the
+agent stops.
 _Avoid_: interaction, run
 
 **Prompt**:
-A template holding a stage's work, which Linewright fills in and sends the
+A template describing a stage's work, which Linewright fills in and sends to a
 session.
 _Avoid_: instructions, brief
 
 **Attachment**:
-A file a session makes for Linewright to post with the Markdown of its result.
+A file created by a session for Linewright to post alongside the Markdown in
+that session's result.
 _Avoid_: artifact, asset, media
 
 **Environment**:
-The repository made ready for agents' work, such as with its dependencies
-installed, that sessions' clones start from.
+A prepared copy of the repository from which session clones start, for example
+with dependencies already installed.
 _Avoid_: snapshot, prebuild, prebuilt workspace, cached container, cache,
 template
 
 **Setup command**:
-The command that makes the environment ready, such as by installing
+The command that prepares the environment, for example by installing
 dependencies.
 _Avoid_: setup script, install command, initialize command, init task,
 on-create command, update-content command
 
 **Maintenance command**:
-The command that makes a session's clone ready for its agent, such as by
+The command that prepares a session's clone for its agent, for example by
 starting services.
 _Avoid_: maintenance script, setup script, setup steps, start command,
 session-start hook, post-create command, post-start command, pre-start hook
 
 **Session setting**:
-A setting that shapes the sessions of a worker or of the scorer, such as the
-model or the timeout.
+A setting that controls the sessions of a worker or the scorer, such as the
+model or timeout.
 
 ### Work
 
@@ -87,117 +89,118 @@ An issue or pull request.
 _Avoid_: issuable
 
 **Run**:
-One pass of work through the pipeline, from what starts it to its end, on
-one item or on none.
+One pass of work through the pipeline from start to finish, either on a single
+item or without an item.
 _Avoid_: job, task, build, execution
 
 **Pipeline**:
-The stages that a repository's work goes through, with what starts work and
-what follows each stage.
+The definition of the events that start runs, the stages a run goes through and
+the transitions between stages.
 _Avoid_: workflow, factory
 
 **Stage**:
-A part of the pipeline that a run does, such as triage.
+One step in a pipeline, such as triage.
 _Avoid_: phase
 
 **Wait**:
-A stage at which a run pauses until something happens in the store, such as
-the checks of a pull request settling. A run at a wait holds no item.
+A stage where a run pauses until a store condition is met, such as pull request
+checks settling. A run at a wait holds no item.
 
 **Settled**:
-Of the checks on a commit: all of them have reported, and nothing more is to
-come.
+The condition of a commit's checks once every check has reported and no further
+checks remain.
 _Avoid_: green, done, finished
 
 **Group**:
-A stage that has stages of its own.
+A stage that contains stages of its own.
 _Avoid_: scope, subgraph, sub-process, task group
 
 **Loop**:
-A group whose stages a run can go through more than once, up to a limit.
+A group whose stages a run can repeat up to a configured limit.
 
 **Round**:
 One pass through the stages of a loop.
 _Avoid_: cycle, attempt
 
 **Result**:
-What a session ends a stage with: what the agent concluded, and the outputs
-that it asks for.
+The structured response a session returns at the end of a stage, stating the
+agent's conclusions and the outputs it requests.
 
 **Output**:
-A write to the store that an agent asks for in its result, from a fixed set,
-such as opening a pull request. Linewright makes it.
+A store write from a fixed set, such as opening a pull request, requested by an
+agent in its result and performed by Linewright.
 _Avoid_: action, operation, safe output
 
 **Event**:
-Something that happens in the store and can start a run, such as an issue
-getting a label.
+An occurrence in the store that can start a run, such as an issue receiving a
+label.
 _Avoid_: trigger
 
 **Store**:
-Where the work lives: the issues, pull requests, branches and checks of the
-repository. GitHub is the store.
+The system that houses a repository's issues, pull requests, branches and
+checks. GitHub is the store.
 _Avoid_: forge, tracker
 
 **Task**:
-A run, or one stage of a run, captured so that it can be run again on what
-it was given.
+A run or a single stage captured with its inputs so that it can be run again.
 _Avoid_: case, test case, sample, example, problem
 
 **Trial**:
-The running of a task again, with the task in place of GitHub.
+Running a captured task against its recorded inputs in place of GitHub.
 _Avoid_: replay, attempt, epoch, rollout
 
 **Configuration**:
-What a trial changes: files of the pipeline and settings of the sessions of
-its run, as a layer above every other.
+The modified pipeline files and session settings applied to a trial's run as a
+layer above all other layers.
 _Avoid_: variant, arm, candidate, setup
 
 **Scorer**:
-The agent that scores the output of a trial against the criteria of its task.
+The agent that scores a trial's output against its task's criteria.
 _Avoid_: judge, grader, evaluator, reviewer
 
 **Score**:
-What a scorer decides about one trial: whether its output meets the criteria,
-and whether a session learned how the work turned out.
+A scorer's conclusion for a single trial: whether the trial's output meets the
+task's criteria, and whether any session learned how the original work turned
+out.
 _Avoid_: judgement, grade, classification, evaluation
 
 **Leak**:
-The event in which a session of a trial learns how the work that the trial
-repeats turned out.
+A situation in which a trial's session discovers how the original work turned
+out.
 _Avoid_: contamination, cheating, reward hacking
 
 **Benchmark**:
-A named set of tasks of one target.
+A named set of tasks that share a single target.
 _Avoid_: suite, dataset, task set, collection
 
 **Target**:
-What a benchmark measures: one agent stage, one group, or the whole pipeline.
+The unit a benchmark measures: a single agent stage, a single group, or the
+whole pipeline.
 
 **Benchmark run**:
-A comparison of configurations on the tasks of a benchmark.
+A comparison of configurations across the tasks of a benchmark.
 _Avoid_: experiment, job, eval, study
 
 **Outcome**:
-How a stage or a run ended, by name, such as `designed` for a stage or
-failed for a run. A run that has not ended has an outcome too.
+The name recording how a stage or run ended, such as `designed` for a stage or
+failed for a run. A run that has not yet ended has an outcome as well.
 _Avoid_: status, state, exit
 
 **Feedback**:
-A review on a pull request, or a comment on it outside a review.
+A pull request review, or a comment posted on a pull request outside a review.
 _Avoid_: review comments, change requests
 
 **Merge method**:
-How a repository's pull requests land on its default branch.
+The method used to land pull requests on a repository's default branch.
 _Avoid_: merge strategy, merge style
 
 **Status**:
-Of an item: where it stands, such as Working or In review.
+Where an item currently stands, such as Working or In review.
 _Avoid_: stage, phase, column
 
 **In review**:
-An item's status while its work waits: on an open pull request, or in a run at
-a wait.
+An item's status while its work waits on an open pull request or in a run at a
+wait.
 _Avoid_: pending, in progress
 
 **Done**:
@@ -205,41 +208,40 @@ An item's status once its work has ended.
 _Avoid_: closed, resolved, completed
 
 **Lane**:
-The board's row for one piece of work: an issue with its sub-issues, or an
-item on its own.
+The board's row for one piece of work: an issue with its sub-issues, or an item
+on its own.
 
 **Card status**:
-How pressing what a board card's line reports is.
+The urgency of the condition reported on a board card's line.
 _Avoid_: state, flag, priority
 
 **Party**:
-A person with a role in an item: who opened it, who is assigned to it, or who
-reviews it.
+A person involved in an item because they opened it, are assigned to it, or
+review it.
 
 **Usage limit**:
-The cap a subscription puts on how much its agents may run in a window, such
-as five hours or a week, beyond which the harness refuses sessions until
+The cap a subscription places on how much its agents may run within a window
+(such as five hours or a week), beyond which the harness refuses sessions until
 the limit lifts.
 _Avoid_: rate limit, session limit, quota
 
 **Hold**:
-A condition under which Linewright starts no run for a while.
+A temporary condition under which Linewright starts no runs.
 _Avoid_: quiet mode, freeze, gate
 
 ### Operation
 
 **Layer**:
-One of the ranked places a setting can be set, such as a flag or the
-repository's file, each the repository's, the operator's or Linewright's
-own, or, in a trial, its configuration.
+One of the ranked places where a setting can be defined, such as a command-line
+flag or the repository settings file. Each layer belongs to the repository, the
+operator, Linewright's defaults, or a trial's configuration.
 _Avoid_: scope, level, tier, source, overlay, override, drop-in
 
 **Drain**:
-The ending of `serve` that begins no new work and lets the runs in flight
-end.
+Shutting down `serve` by starting no new work and letting runs in flight end.
 _Avoid_: graceful shutdown, graceful stop, soft stop, warm shutdown
 
 **Stop**:
-The ending of `serve` that cuts the runs in flight short, keeping their
+Shutting down `serve` by cutting runs in flight short while preserving their
 unfinished work.
 _Avoid_: forceful stop, fast shutdown, cold shutdown, hard stop

@@ -1,222 +1,221 @@
 # Architecture
 
-Events drive Linewright. Each poll of GitHub turns what changed into events.
-An event starts a run or ends a wait. The state of each run is in Linewright's
-own database. Agents do the acting. An agent takes its work in a prompt, and
-hands its result back to Linewright to apply.
+Events drive Linewright. Each poll of GitHub turns repository changes into
+events that start runs or end waits. Linewright keeps the state of each run in
+its own database, while agents perform the work: each agent receives its work
+in a prompt and returns a result for Linewright to apply.
 
 ## Language and structure
 
-Linewright is one Rust program. The program's decisions are a pure function of
-what the program observes.
+Linewright is a single Rust program whose decisions are a pure function of its
+observations.
 
-- **Rust, with GitHub's REST and GraphQL APIs in-process.**
-- **Functional core, imperative shell.** The step that decides what to do is
-  a pure function. The function's inputs are a snapshot of the store,
-  Linewright's record of its runs, the pipeline and the clock. The function's
-  output is a list of actions. The store, the harness and the clock sit
-  behind interfaces with a real and a fake implementation.
+- **In-process GitHub client.** Linewright is written in Rust and calls
+  GitHub's REST and GraphQL APIs directly in-process.
+- **Functional core, imperative shell.** A pure function decides each step from
+  the observed store state, Linewright's run records, the pipeline and the
+  clock, returning a list of effects to perform. The store, the harness and the
+  clock each sit behind an interface with both a real and a fake
+  implementation.
 
 ## Crates
 
 Linewright is a Cargo workspace.
 
-- **Root.** The root manifest is a virtual manifest.
-- **Directories.** Each crate is in the directory under `crates/` that has
-  the crate's name.
-- **Crates.** The table lists every crate of the workspace.
-- **Dependencies.** Of the other crates, a crate depends only on the crates
-  in its "Depends on" cell. The crate's tests do too.
-- **Doubt.** A row holds only what its cell names. A part that could be in a
-  row or not is in `linewright-core`.
-
-| Crate | What it holds | Depends on |
+| Crate | Purpose | Depends on |
 | --- | --- | --- |
-| `linewright-core` | what the other crates do not hold | none |
-| `linewright-web` | what `serve` serves at the public URL | `linewright-core` |
-| `linewright-github` | the implementation of the store interface for GitHub | `linewright-core` |
-| `linewright-claude` | the implementation of the harness interface for Claude Code | `linewright-core` |
-| `linewright` | the code that joins the other crates into `lw`, and the programs that its tests run | every other crate |
+| `linewright-core` | Shared domain logic and everything outside the specialized crates below | none |
+| `linewright-web` | Everything `serve` serves at the public URL | `linewright-core` |
+| `linewright-github` | GitHub implementation of the store interface | `linewright-core` |
+| `linewright-claude` | Claude Code implementation of the harness interface | `linewright-core` |
+| `linewright` | Entry point joining the workspace crates into `lw`, plus helper programs run by its tests | every other crate |
+
+- **Root manifest.** The root `Cargo.toml` is a virtual manifest.
+- **Directories.** Each crate lives in `crates/<name>/`.
+- **Workspace crates.** The table above lists every crate in the workspace.
+- **Internal dependencies.** Within the workspace, a crate and its tests depend
+  only on the crates listed in its "Depends on" cell.
+- **Crate boundaries.** Each specialized crate contains strictly what its row
+  describes; anything that could live either there or in `linewright-core`
+  belongs in `linewright-core`.
 
 ## State
 
-What people read and change, such as issues, labels, assignees, pull requests
-and comments, lives in the store. What Linewright knows of its own work lives
-in Linewright's record.
+Repository data that people read and edit—issues, labels, assignees, pull
+requests and comments—lives in the store. Linewright tracks its own work in its
+local records.
 
-- **The store is an interface; GitHub is the production store.**
-- **Events.** Each poll compares the store with what Linewright last saw of
-  the store. Each difference is an event
-  ([How Linewright sees the store](store.md#how-linewright-sees-the-store)).
-  A webhook delivery has Linewright read, at once, the items that the
-  delivery names and the items that Linewright wrote to.
-- **A run's state is in Linewright's record:** the stage that the run is at,
-  what the run waits for and what the run wrote ([Ending](runs.md#ending)).
-  Linewright derives an item's status from that record and from the store
+- **Store interface.** The store sits behind an interface, with GitHub as the
+  production implementation.
+- **Events.** Each poll compares the store against what Linewright last saw and
+  turns each difference into an event ([Polling](store.md#polling)). On a
+  webhook delivery, Linewright immediately reads both the items referenced by
+  the delivery and any items Linewright has written to.
+- **Run state.** Linewright records each run's current stage, active wait
+  condition and store writes ([Ending](runs.md#ending)), and derives each
+  item's status from those records together with the store
   ([Statuses](board.md#statuses)).
-- **Identity is a user account**: a token for a GitHub user that is dedicated
-  to Linewright
-  ([Requirements](repository.md#requirements)).
+- **Identity.** Linewright authenticates with a token for a dedicated GitHub
+  user account ([Requirements](repository.md#requirements)).
 
 ## Storage
 
-Linewright keeps its own records in one SQLite database in the work
-directory, through SQLx. A stream, or what a session or a person uses by its
-path, is a file.
+Linewright keeps its structured records in a single SQLite database in the work
+directory, accessed through SQLx. Append-only streams and data accessed by
+filesystem path by a session or a person live as plain files and directories.
 
-| Data                                                                                             | Kept as                                                                       |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| each run outside a trial, with the input that it recorded ([Recording a run's input](benchmarks.md#recording-a-runs-input)) | rows in the database                                                   |
-| bookkeeping that no person sets, such as what Linewright last saw of each item, the events that wait and each schedule's last time | rows in the database |
-| the environment's commit, and the time of its build                                          | rows in the database                                                          |
-| benchmarks, benchmark runs, and the names of tasks ([Benchmarks](benchmarks.md))                       | rows in the database                                                          |
-| people, clients, authorizations and tokens ([Access](access.md))                                 | rows in the database                                                          |
-| a session's prompts, follow-ups and transcript, and the output of the session's maintenance command | files of the session, with the transcript as one JSON Lines file that only grows |
-| a session's attachments                                                                          | the session's attachments directory, each file by its own name ([Attachments](runs.md#attachments)) |
-| the output of the environment's builds                                                           | files                                                                         |
-| the clones and the environment                                                                   | directories                                                                   |
-| tasks and the outputs of trials                                                                 | directories of plain files ([Benchmarks](benchmarks.md))                      |
+| Data | Storage |
+| --- | --- |
+| Each run outside a trial, including its recorded input ([Recorded run inputs](benchmarks.md#recorded-run-inputs)) | Database rows |
+| Internal bookkeeping that no person sets, such as the last-seen view of each item, waiting events and each schedule's last firing time | Database rows |
+| The environment's commit and build time | Database rows |
+| Benchmarks, benchmark runs and task names ([Benchmarks](benchmarks.md)) | Database rows |
+| People, clients, authorizations and tokens ([Access](access.md)) | Database rows |
+| Session prompts, follow-ups, transcripts and maintenance-command output | Session files, with the transcript stored as a single append-only JSON Lines file |
+| Session attachments | Files in the session's attachments directory, each under its original filename ([Attachments](runs.md#attachments)) |
+| Environment build output | Files |
+| Run clones and the environment | Directories |
+| Tasks and trial outputs | Directories of plain files ([Benchmarks](benchmarks.md)) |
 
-- **IDs.** The database gives each benchmark and each task its ID
+- **IDs.** The database generates IDs for benchmarks and tasks
   ([Names and IDs](benchmarks.md#names-and-ids)).
-- **Many processes.** Each Linewright process on the host opens the database
-  in WAL mode, so that the process reads while another process writes.
+- **Concurrent processes.** Every Linewright process on the host opens the
+  database in WAL mode so readers can run alongside a writer.
 
 ### Upgrades
 
-The first time that `serve` of a release opens a database, `serve` brings what
-an earlier release stored to the release's own form, before `serve` does any
-other work. That covers the database and the files of the work directory. The
-release keeps each record that the release can make whole in that form, and
-removes each record that the release cannot.
+The first time `serve` in a release opens a work directory from an earlier
+release, it migrates both the database and the work directory's files to the
+release's format before doing any other work. It preserves every record it can
+make complete in that format and deletes every record it cannot.
 
-- **Only `serve`.** Any other command that opens a database of an earlier
-  release changes nothing. The command exits with the error "The database is
-  from Linewright VERSION. Start `lw serve` once to upgrade it." VERSION is
+- **`serve` only.** Any other command that opens a database from an earlier
+  release leaves it unchanged and exits with the error "The database is from
+  Linewright VERSION. Start `lw serve` once to upgrade it.", where VERSION is
   the release that last changed the database.
-- **One transaction.** The release changes the database to the release's
-  schema in one transaction.
-- **Whole.** A record is whole when the record holds everything that the
-  release's form of the record needs. Where a record lacks something that the
-  release can make wholly from what was stored, what the store shows and the
-  operator's settings, the release makes that thing.
-- **The operator's settings.** `serve` changes the database only after
-  `serve` has checked the operator's settings
-  ([Configuration](operation.md#configuration)). A record can need the value
-  that a setting had at an earlier time, such as at the start of a run. Where
-  the record lacks that value, the release uses the setting's value at the
-  upgrade.
-- **No field for an earlier release.** The release's schema makes no field
-  nullable, and the release's form makes no part of a record optional, only
-  so that a record of an earlier release can lack the field or the part.
-- **What belongs to a record.** The release removes what belongs to a removed
-  record, such as the sessions of a run and their files.
-- **What it logs.** As the release starts, it logs each kind of record that
-  the release removed, with how many. The release also logs the item of each
-  run that the release removed while the run waited or had failed.
-- **While another process has it open.** A release changes the schema only
-  while no other Linewright process has the database open. Otherwise the
-  release exits with an error that says so.
-- **A newer schema.** A release refuses a database whose schema a newer
-  release made. The error names that release, and says to restore a backup
-  from before that release.
+- **Single transaction.** `serve` migrates the database to the release's schema
+  in one transaction.
+- **Completeness.** A record is complete when it contains everything required
+  by the release's format. If a missing piece can be reconstructed entirely
+  from stored data, the store and the operator's settings, the upgrade fills it
+  in.
+- **Operator settings.** `serve` validates the operator's settings
+  ([Configuration](operation.md#configuration)) before modifying the database.
+  When a record needs a historical setting value (such as a value from the
+  start of a run) that was not stored, the upgrade uses the setting's value at
+  upgrade time.
+- **Strict schema.** Neither the database schema nor the record format makes
+  any field nullable or optional solely to accommodate records from earlier
+  releases.
+- **Dependent data.** Removing a record also removes everything belonging to
+  it, such as a run's sessions and their files.
+- **Upgrade log.** During startup, `serve` logs the count of removed records by
+  kind, along with the item of every removed run that was waiting or had
+  failed.
+- **Exclusive access.** `serve` changes the schema only while no other
+  Linewright process has the database open; otherwise it exits with an error
+  reporting the conflict.
+- **Newer schemas.** Linewright refuses a database created by a newer release's
+  schema, exiting with an error that names that release and advises restoring a
+  backup from before it.
 
 #### From 0.27
 
-A run of 0.27 did one stage, or one automation, and no pipeline started the
-run.
-The release removes what this table lists, and keeps the rest.
+In 0.27, each run performed a single stage or automation without a pipeline to
+start it. Upgrading from 0.27 removes the data in the table below and keeps
+everything else.
 
-| What 0.27 stored | Why the release cannot make it whole |
+| Data stored by 0.27 | Why it cannot be made complete |
 | --- | --- |
-| the runs, with their sessions' transcripts and attachments | a run has no event, no files of a pipeline, no outcome of its stage and no worker for its sessions |
-| the benchmarks, tasks, benchmark runs and trials, with their outputs | a task has no event, so no trial of one can run |
-| the bookkeeping that no person sets | the bookkeeping records the work of those stages and automations, such as the branches that they pushed |
+| Runs, including their session transcripts and attachments | Runs lack a starting event, pipeline files, a stage outcome and a worker for their sessions |
+| Benchmarks, tasks, benchmark runs, trials and trial outputs | Tasks lack a starting event, so no trial can run them |
+| Internal bookkeeping that no person sets | Bookkeeping tracks the work of 0.27 stages and automations, such as the branches they pushed |
 
-- **The items it logs.** For the items that the release logs, a run of 0.27
-  that had handed its item back to a person counts as a run that waited.
+- **Logged items.** When logging removed runs, a 0.27 run that had handed its
+  item back to a person counts as a waiting run.
 
 ## Agent sessions
 
-The harness is Claude Code. An agent works in headless sessions. What the
-agent does depends only on the agent's prompt, the repository and what the
-agent reads during the session.
+Linewright uses Claude Code as its harness and runs agents in headless
+sessions. An agent's behavior depends solely on its prompt, the repository and
+what it reads during the session.
 
-- **The sessions of a run work in the run's clone**
-  ([Where a run works](runs.md#where-a-run-works)), behind one harness
+- **Shared run clone.** All sessions of a run work in the run's clone
+  ([Clones and branches](runs.md#clones-and-branches)) behind a single harness
   interface.
-- **Sessions are processes beside Linewright**
+- **Child processes.** Sessions run as processes alongside Linewright
   ([Isolation](sessions.md#isolation)).
-- **A later stage of a worker.** Linewright resumes the worker's session in
-  the harness.
-- **The result is the session's last message.** Linewright reads the result
-  from the last message of the session's turn, and Linewright itself checks
-  the result against the schema ([Contract](runs.md#contract)).
-- **In a trial, `gh` sends its requests to Linewright.** The configuration
-  that Linewright gives a session's `gh` sets `http_unix_socket` to a Unix
-  socket of Linewright
-  ([The repository on GitHub](benchmarks.md#the-repository-on-github)).
+- **Worker session reuse.** When a later stage uses the same worker, Linewright
+  resumes that worker's session in the harness.
+- **Result extraction.** Linewright reads the stage result from the last
+  message of the session's turn and validates it against the schema itself
+  ([Contract](runs.md#contract)).
+- **Trial `gh` routing.** During a trial, Linewright sets `http_unix_socket` in
+  the session's `gh` settings to a Linewright Unix socket so `gh` sends its
+  requests to Linewright ([GitHub isolation](benchmarks.md#github-isolation)).
 
-## The protocol between Linewright and an agent
+## Agent protocol
 
-The prompt and the result are the protocol between Linewright and an agent,
-and only Linewright writes to the store.
+Linewright and an agent communicate exclusively through the prompt and the
+result, and only Linewright writes to the store.
 
-1. Linewright puts the run's item, and what started the run, into the prompt.
-2. The session works in the run's clone under the work directory and commits
-   there. The session puts its attachments in its attachments directory
+1. Linewright populates the prompt with the run's item and starting event.
+2. The session works and commits in the run's clone under the work directory,
+   and writes any attachments to its attachments directory
    ([Attachments](runs.md#attachments)).
-3. The session ends the stage with a result ([Contract](runs.md#contract)).
-4. Linewright checks the result, and makes, through the store, the outputs
-   that the result asks for ([Outputs](store.md#outputs)).
+3. The session ends the stage by returning a result
+   ([Contract](runs.md#contract)).
+4. Linewright validates the result and applies its requested outputs to the
+   store ([Outputs](store.md#outputs)).
 
 ## Enforcement
 
-Code enforces a rule only where the rule limits what a session is given, or
-where Linewright would malfunction without the rule.
+Linewright enforces a rule in code only when the rule restricts what a session
+receives, or when violating it would cause Linewright to malfunction.
 
-## The local API
+## Local API
 
-`serve` answers questions about itself through a local API, its view of the
-repository, its runs and their transcripts, and takes the operator's requests
-of it, such as a drain.
+`serve` exposes a local API reporting its own state, its view of the
+repository, its runs and their transcripts, and accepting operator control
+requests such as a drain.
 
-- **Clients.** While `serve` runs, the other commands ask it through the API
-  ([Commands](operation.md#commands)).
+- **Clients.** While `serve` is running, other commands query and control it
+  through this API ([Commands](operation.md#commands)).
 
-| aspect | decision |
-|---|---|
-| Transport | HTTP on a Unix socket |
-| Paths | the API under `/api/` |
-| Bodies | JSON; a monitoring command's `--json` prints the response as it is |
-| A transcript that a reader follows | server-sent events, which a reader resumes by event id |
+| Aspect | Decision |
+| --- | --- |
+| Transport | HTTP over a Unix socket |
+| Paths | All endpoints under `/api/` |
+| Bodies | JSON; `--json` on a monitoring command prints the response verbatim |
+| Live transcript streaming | Server-sent events, resumable by event ID |
 
 ## Actions
 
-Each action that a person can do is defined once, with the access level that
-the action needs ([Actions](access.md#actions)). The UI and the MCP server are
-thin layers over the actions, with one access check for both.
+Every action a person can perform is defined once alongside its required access
+level ([Actions](access.md#actions)). Both the web UI and the MCP server are
+thin layers over these actions and share a single access check.
 
-## The web UI
+## Web UI
 
-The server renders Linewright's web UI.
+`serve` renders and hosts Linewright's web UI directly.
 
-- **Serving.** `serve` serves the web UI itself, on a port of its own.
-- **Rendering.** Pages are askama templates, with htmx.
-- **Live updates.** A live update is a server-sent event that carries an HTML
-  fragment, one event stream per page.
-- **The reader's choice of navigation.** The server reads the reader's
-  choice, the sidebar or the rail ([Shell](shell.md)), from a cookie. The
-  server renders each page with that choice.
-- **The stylesheet** is generated by Tailwind's standalone CLI
-  ([Design system](design_system.md)), and committed.
-- **Assets.** The assets are in the binary (`rust-embed`).
+- **Serving.** `serve` serves the web UI itself on a dedicated port.
+- **Rendering.** Pages render on the server using Askama templates and htmx.
+- **Live updates.** Each page receives live updates as HTML fragments over a
+  single server-sent event stream.
+- **Navigation preference.** The server reads the reader's navigation
+  choice—the sidebar or the rail ([Shell](shell.md))—from a cookie and renders
+  each page accordingly.
+- **Stylesheet.** Tailwind's standalone tool generates the stylesheet
+  ([Design system](design_system.md)), which is committed to the repository.
+- **Assets.** Static assets are embedded in the program (`rust-embed`).
 
 ## Configuration
 
-Configuration is layered ([Configuration](operation.md#configuration)).
-Linewright parses the operator's layers once into one typed value.
+Settings combine across ranked layers
+([Configuration](operation.md#configuration)), and Linewright parses the
+operator's layers once into a single typed value.
 
-- **The pipeline.** Linewright parses a repository's pipeline file, with the
-  prompts and result schemas that the file names, into one typed value.
-- **The store's schemas.** The store's schemas are part of the binary.
+- **Pipeline.** Linewright parses a repository's pipeline file, together with
+  the prompts and result schemas it references, into a single typed value.
+- **Store schemas.** The store's schemas are compiled into the program.

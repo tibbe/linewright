@@ -1,62 +1,61 @@
 # Pipeline
 
-The steps that work goes through differ from one repository to the next. One
-project wants a step that triages every issue. Another project wants a second
-agent to review each change. A third project wants the agent that designs a
-change to go on and build that change. The pipeline is where the people who
-run a factory say which steps their factory has. The pipeline is one file. The
-file names the stages, what follows each stage, and what starts work.
+Different repositories move work through different sequences of steps. One
+project triages every new issue, another has a separate agent review every
+change, and a third lets the agent that designs a change go on to build it. A
+single pipeline file in the repository defines the events that start work, the
+stages a run goes through and the transitions between stages.
 
-For example, a maintainer wants an agent with a fresh view to review each
-change. The maintainer adds a `review` stage to the pipeline. The maintainer
-also makes the implement stage lead to the `review` stage once the pull
-request is open. The change to the pipeline is a pull request to one file.
-Linewright uses the changed pipeline once someone merges that pull request.
+For example, a maintainer wants a fresh agent to review every pull request
+after implementation. They add a `review` stage to the pipeline file and route
+the `implement` stage to `review` once the pull request is open. The pipeline
+change is a pull request to that single file, and Linewright adopts the updated
+pipeline as soon as it merges.
 
 ## User Stories
 
-1. As a maintainer, I want to say which stages my repository's work goes
-   through and what follows each stage, so that the factory works the way my
-   project does.
-2. As a maintainer, I want two stages to share one agent session, so that the
-   second stage does not start without what the first stage learned.
-3. As a maintainer, I want an agent to say what the agent concluded and the
-   pipeline to say what follows, so that I can change the order of the work
-   and keep the instructions of each agent as they are.
-4. As an operator, I want Linewright to make every write to the store, from a
-   fixed set of outputs that each stage may ask for, so that a pipeline does
-   only what the pipeline's file allows.
-5. As an operator, I want Linewright to refuse a pipeline with a mistake before
-   the pipeline works on an item, so that a mistake costs no run.
-6. As an operator, I want every repeat in a pipeline to have a limit, so that
-   no run goes on without end.
-7. As an operator, I want an agent to run on a schedule or when a workflow run
-   completes, so that work that recurs happens without me.
-8. As a maintainer, I want to group the stages that do one piece of work, so
-   that I read and measure that piece of work as one stage.
+1. As a maintainer, I want to define the stages my repository's work goes
+   through and the transitions between them, so that Linewright matches how my
+   project works.
+2. As a maintainer, I want two stages to share an agent session, so that the
+   second stage keeps the context the first stage gathered.
+3. As a maintainer, I want each agent to report its conclusion while the
+   pipeline decides which stage follows, so that I can reorder stages without
+   editing agent prompts.
+4. As an operator, I want Linewright to perform every store write itself from
+   the outputs each stage allows, so that a pipeline can perform only the
+   writes its file permits.
+5. As an operator, I want Linewright to reject an invalid pipeline before any
+   run uses it, so that pipeline errors never waste a run.
+6. As an operator, I want every loop in a pipeline to have a round limit, so
+   that no run repeats without end.
+7. As an operator, I want runs to start on a schedule or when a CI workflow run
+   completes, so that recurring work happens automatically.
+8. As a maintainer, I want to group the stages that perform one unit of work,
+   so that I can read and measure them as a single stage.
 
-## The pipeline file
+## Pipeline file
 
-A repository has one pipeline: the file `.linewright/pipeline.yaml` on the
-repository's default branch
-([Linewright's files](repository.md#linewrights-files)). The file is in the
-same YAML as the operator's file ([Configuration](operation.md#configuration)).
+A repository defines its pipeline in `.linewright/pipeline.yaml` on its default
+branch ([Linewright's files](repository.md#linewrights-files)), using the same
+YAML rules as the operator's settings file
+([Configuration](operation.md#configuration)).
 
-- **What the pipeline names.** Each prompt and each result schema that the
-  pipeline names is a file under `.linewright/` too. A result schema is one
-  file: each `$ref` in the result schema points to a part of that file.
-- **The pipeline's keys.** `workers` holds the workers by name
-  ([Workers](#workers)). `on` is what starts a run
-  ([What starts a run](#what-starts-a-run)). `stages` holds the stages by name
-  ([Stages](#stages)). Any other key is an error.
-- **A check before use.** Linewright checks a pipeline, with the prompts and
-  result schemas that the pipeline names, before Linewright uses the pipeline
-  ([Checking a pipeline](#checking-a-pipeline)).
+- **Referenced files.** Every prompt and result schema referenced by the
+  pipeline also lives under `.linewright/`. Each result schema is a single
+  self-contained file: every `$ref` in it must point within that same file.
+- **Top-level keys.** `workers` defines the workers by name
+  ([Workers](#workers)), `on` lists the events that start runs
+  ([Starting events](#starting-events)), and `stages` defines the stages by
+  name ([Stages](#stages)). Any other top-level key is an error.
+- **Validation before use.** Linewright validates the pipeline together with
+  every prompt and result schema it references before using it
+  ([Pipeline validation](#pipeline-validation)).
 
 ## Workers
 
-A worker is an agent as the pipeline configures the agent: the session
-settings that the worker's sessions run with.
+A worker is a named agent definition that sets the session settings for its
+sessions.
 
 ```yaml
 workers:
@@ -66,79 +65,82 @@ workers:
   implement: {}
 ```
 
-- **The worker's name.** A worker's name follows the same rules as a stage's
-  name ([Stages](#stages)).
-- **The worker's settings.** A worker's mapping holds session settings
+- **Worker names.** Worker names follow the same rules as stage names
+  ([Stages](#stages)).
+- **Worker settings.** Each worker maps to a set of session settings
   ([Session settings](operation.md#session-settings)).
-- **Named by a stage.** Each worker that a stage names is in `workers`. At
-  least one stage names each worker in `workers`.
-- **One session in a run.** In one run, a worker has one session. The first
-  stage of the run that names the worker starts the session. Each later stage
-  that names the worker goes on in that session.
+- **Stage references.** Every worker referenced by a stage must appear in
+  `workers`, and every worker in `workers` must be referenced by at least one
+  stage.
+- **One session per run.** Within a single run, a worker uses one session. The
+  first stage in the run that references the worker starts that session, and
+  every later stage in the run that references the same worker continues in it.
 
 ## Stages
 
-A stage is one step of a run. A stage has a name, and the stage is one of
-three kinds.
+A stage is a named step in a run. Every stage has one of three kinds.
 
-| Kind | What the stage does | The stage's keys |
+| Kind | Behavior | Keys |
 | --- | --- | --- |
-| an agent stage | a worker's session does the work that the stage's prompt gives, and the session ends with a result | `worker`, `prompt`, `result`, `can`, `next` |
-| a wait | the run pauses until something happens in the store | `wait`, `deadline`, `next` |
-| a group | the run executes the stages in the group as one stage | `start`, `stages`, `loop`, `next` |
+| Agent stage | Runs a turn in a worker's session using the stage's prompt and ends with a structured result | `worker`, `prompt`, `result`, `can`, `next` |
+| Wait | Pauses the run until a store condition is met | `wait`, `deadline`, `next` |
+| Group | Runs a nested set of stages as a single stage | `start`, `stages`, `loop`, `next` |
 
-- **A name.** A stage's name is lowercase letters and digits, in one or more
-  parts joined by a single `-`, such as `fix-ci`. The name has at most 32
-  characters. No other stage in the pipeline has the same name. `end` is not a
-  stage's name.
-- **`worker`.** The name of the stage's worker ([Workers](#workers)).
-- **`prompt`.** The path, under `.linewright/`, of the prompt that Linewright
-  sends the session for this stage ([Contract](runs.md#contract)).
-- **`result`.** The path, under `.linewright/`, of the JSON Schema that the
-  stage's result matches ([Results](#results)).
-- **`can`.** The outputs that the stage's agent may ask for
-  ([What an agent can have written](#what-an-agent-can-have-written)). Without
-  `can`, the agent may ask for no output.
-- **`next`.** What follows each outcome
-  ([What follows a stage](#what-follows-a-stage)).
+- **Stage names.** A stage name consists of lowercase letters and digits in one
+  or more groups joined by a single `-`, such as `fix-ci`, up to 32 characters.
+  Stage names must be unique across the entire pipeline, and `end` cannot be
+  used as a stage name.
+- **`worker`.** `worker` specifies the worker that runs this stage
+  ([Workers](#workers)).
+- **`prompt`.** `prompt` specifies the path under `.linewright/` to the prompt
+  file Linewright sends to the session for this stage
+  ([Contract](runs.md#contract)).
+- **`result`.** `result` specifies the path under `.linewright/` to the JSON
+  Schema file that the stage's result must match ([Results](#results)).
+- **`can`.** `can` specifies the outputs the stage's agent may request
+  ([Permitted outputs](#permitted-outputs)). If `can` is omitted, the agent
+  cannot request any outputs.
+- **`next`.** `next` maps each outcome of the stage to the transition that
+  follows it ([Stage transitions](#stage-transitions)).
 
 ## Results
 
-An agent stage ends with a result. The result is a JSON object that matches
-the stage's result schema ([Contract](runs.md#contract)).
+An agent stage ends with a result: a JSON object that matches the stage's
+result schema ([Contract](runs.md#contract)).
 
-- **The result schema.** The result schema is a JSON Schema (draft-07) of an
-  object, or of several shapes of object under `oneOf`.
-- **The outcome.** Each shape requires the key `outcome`. Each shape gives the
-  value of `outcome` as a `const`, or as an `enum`, of strings. These values
-  are the stage's outcomes. No value is in two shapes.
-- **`outputs`.** The key `outputs` holds the writes that the agent asks for.
-  The value of `outputs` is a list of objects. Each object has the name of an
-  output as the object's `type`, and the fields of that output. A result
-  without the key `outputs` asks for no write. Linewright defines the key
-  `outputs` from the stage's `can`, and adds the key to each shape. The
-  stage's result schema does not have the key. Where `can` names no output,
-  each shape gives `outputs` the schema `false`, so that a result with the key
-  `outputs` does not match the result schema.
-- **What `can` puts in the result schema.** One shape of list entry for each
-  output that `can` names. The shape has the output's fields, as
-  [`store/outputs.schema.json`](store/outputs.schema.json) defines the fields,
-  and the output's settings limit the fields ([Outputs](store.md#outputs)).
-  The result schema then holds each part of that file that those shapes point
-  to. The `$ref`s of those shapes point to those parts in the result schema.
-- **What only Linewright checks.** Linewright checks `max`, and an
-  `output_id` or a `temporary_id` that two outputs share. Linewright checks a
-  `depends-on` that names the `output_id` of no output. Linewright checks a
-  `temporary_id` that an output names and that no `create_issue` has.
-  Linewright also checks for outputs that depend on each other in a cycle
-  ([Contract](runs.md#contract)).
-- **Any other key.** A result can hold keys other than `outcome` and
-  `outputs`. Linewright keeps those keys with the result, and does nothing
-  more with those keys.
+- **Result schema.** A stage's result schema is a draft-07 JSON Schema
+  describing either an object or several object shapes under `oneOf`.
+- **Outcomes.** Every shape must require `outcome` and constrain its value to a
+  `const` string or an `enum` of strings. Those values are the stage's allowed
+  outcomes, and no outcome value may appear in more than one shape.
+- **`outputs`.** The `outputs` key contains the store writes requested by the
+  agent as a list of objects, each carrying an output name in `type` along with
+  that output's fields. A result that omits `outputs` requests no writes. The
+  stage's own result schema file must not define `outputs`; Linewright
+  generates `outputs` from the stage's `can` mapping and adds it to every
+  shape. When `can` allows no outputs, Linewright gives `outputs` the schema
+  `false` on every shape so that any result containing `outputs` fails schema
+  validation.
+- **Generated output shapes.** Linewright generates one list-entry shape for
+  each output listed in `can`, using the fields defined in
+  [`store/outputs.schema.json`](store/outputs.schema.json) as constrained by
+  that output's configured settings ([Outputs](store.md#outputs)). Linewright
+  copies every referenced definition from `store/outputs.schema.json` into the
+  effective result schema and points those shapes' `$ref` values to the copied
+  definitions.
+- **Runtime output checks.** Beyond JSON Schema validation, Linewright checks
+  `max` limits, duplicate `output_id` or `temporary_id` values across outputs,
+  `depends-on` values that reference no output's `output_id`, `temporary_id`
+  references that match no `create_issue` output, and dependency cycles among
+  outputs ([Contract](runs.md#contract)).
+- **Additional keys.** A result may include keys other than `outcome` and
+  `outputs`. Linewright records those keys with the result and does not
+  interpret them.
 
-## What follows a stage
+## Stage transitions
 
-`next` maps each outcome to the stage that follows the outcome, under `then`.
+`next` maps each outcome of a stage to the transition that follows it, using
+`then` to specify the next stage.
 
 ```yaml
 stages:
@@ -156,20 +158,21 @@ stages:
       # ... and an entry for each other outcome of the schema
 ```
 
-- **Every outcome.** `next` has an entry for each outcome that the stage's
-  schema allows, and no other entry.
-- **`then`.** The stage that follows, after Linewright has made the outputs of
-  the result ([Outputs](store.md#outputs)). `end`, or no `then`, ends the run.
-  For a stage of a group, `end`, or no `then`, ends the group.
-- **No way back.** Outside a loop, no path of `then` leads from a stage back to
-  that stage.
+- **Exhaustive outcomes.** `next` must contain an entry for every outcome
+  allowed by the stage's schema, and no other entries.
+- **`then`.** `then` specifies the stage that follows once Linewright has
+  applied the result's outputs ([Outputs](store.md#outputs)). Setting
+  `then: end` or omitting `then` ends the run, or ends the enclosing group when
+  the stage is inside a group.
+- **Acyclic transitions.** Outside a loop, no path of `then` transitions may
+  lead from a stage back to itself.
 
-## What an agent can have written
+## Permitted outputs
 
-`can` maps the name of each output that the stage's agent may ask for to the
-settings of that output. The outputs, with the fields and the settings of each
-output, are under [Outputs](store.md#outputs). An agent asks for writes in the
-agent's result, and Linewright makes those writes.
+`can` maps each output the stage's agent may request to that output's settings.
+The agent requests writes in its result, and Linewright applies them.
+[Outputs](store.md#outputs) defines every output along with its fields and
+settings.
 
 ```yaml
 can:
@@ -178,13 +181,13 @@ can:
   add_comment: {}
 ```
 
-- **Settings.** `{}` takes the default of each setting
-  ([Settings](store.md#settings)).
+- **Default settings.** An empty mapping (`{}`) uses the default value of each
+  setting ([Settings](store.md#settings)).
 
-## What starts a run
+## Starting events
 
-`on` is a list of entries. Each entry names an event. Each entry also names,
-under `then`, the stage that the run starts at.
+`on` is an ordered list of entries that match store events to the stage where a
+new run starts.
 
 ```yaml
 on:
@@ -205,50 +208,50 @@ on:
     then: missing-regression-tests
 ```
 
-- **`event`.** The name of one event ([Events](store.md#events)).
-- **`filter`.** The entry's filter, with the keys that the entry's event takes
-  ([Events](store.md#events)). Without `filter`, the entry is for every event
-  with the name that `event` gives.
-- **`schedule`.** For `cron_fired`, and for no other event: a mapping with the
-  key `cron`. The value of `cron` is a cron expression of five fields, in UTC.
-  The entry starts the entry's first run at the first time of the cron
-  expression after Linewright first reads the entry.
-- **`then`.** Every entry has a `then` that specifies the stage where the run
-  starts. That stage can be any stage in the pipeline, inside a group or not. A
-  run that starts at a stage inside one or more groups is in each of those
-  groups from that stage on.
-- **`overlap`.** What the entry does when another run holds the item of the
-  run that the entry would start
-  ([One run at a time](runs.md#one-run-at-a-time)): `queue`, the default, or
+- **`event`.** `event` specifies the event to match ([Events](store.md#events)).
+- **`filter`.** `filter` restricts which occurrences of `event` match, using
+  the filter keys supported by that event ([Events](store.md#events)). If
+  `filter` is omitted, every occurrence of `event` matches.
+- **`schedule`.** `schedule` is required for `cron_fired` and disallowed on all
+  other events. It is a mapping with the single key `cron`, set to a five-field
+  UTC cron expression. The entry starts its first run at the first scheduled
+  time after Linewright first reads the entry.
+- **`then`.** `then` is required on every entry and specifies the stage where
+  the run starts, which may be any stage in the pipeline, inside a group or
+  not. A run that starts at a stage inside one or more groups runs inside each
+  of those groups from that stage onward.
+- **`overlap`.** `overlap` controls what happens when another run already holds
+  the item the new run would work on
+  ([One run at a time](runs.md#one-run-at-a-time)): `queue` (default) or
   `skip`.
-- **The first that fits.** For each thing that happens, Linewright takes the
-  first entry of `on` whose event and filter fit that thing, and Linewright
-  takes no other entry.
-- **A missed time.** Times of a schedule can pass while Linewright does not
-  run. Then one run starts when Linewright runs again, however many times
-  passed.
-- **A blocked item.** No entry starts a run on an issue while an open issue
-  blocks that issue. The event waits. When the last of the issues that block
-  the issue closes, Linewright handles the event as if the event had just
-  happened.
+- **First matching entry.** For each event occurrence, Linewright uses only the
+  first entry in `on` whose `event` and `filter` match, ignoring any later
+  entries.
+- **Missed scheduled times.** If one or more scheduled times pass while
+  Linewright is not running, that entry starts a single run when Linewright
+  runs again, regardless of how many scheduled times passed.
+- **Blocked issues.** No entry starts a run on an issue while an open issue
+  blocks it. Instead, the event waits until the last blocking issue closes, at
+  which point Linewright handles the event as if it had just occurred.
 
 ## Waits
 
-A wait pauses the run until something happens in the store, or until the
-wait's deadline.
+A wait pauses the run until a store condition is met or the wait's deadline
+expires.
 
-- **`wait`.** What the run waits for. The value of `wait` also gives the
-  wait's outcomes ([What a run can wait for](store.md#what-a-run-can-wait-for)).
-- **`deadline`.** How long the wait lasts at most, as a duration. Every wait
-  has a `deadline`. When the deadline passes, the run fails
+- **`wait`.** `wait` specifies the condition to wait for, which also determines
+  the wait's outcomes ([Wait conditions](store.md#wait-conditions)).
+- **`deadline`.** `deadline` is required on every wait and sets its maximum
+  duration; if the deadline expires first, the run fails
   ([Ending](runs.md#ending)).
-- **`next`.** As an agent stage's `next`, with the wait's outcomes.
+- **`next`.** `next` follows the same rules as an agent stage's `next`
+  ([Stage transitions](#stage-transitions)), using the wait's outcomes.
 
 ## Groups
 
-A group is a stage with stages of its own. A run executes the stages in the
-group as one stage: the group ends with one outcome, and `next` maps that
-outcome to the stage that follows.
+A group is a stage that contains stages of its own. A run goes through the
+stages inside a group as a single stage: the group ends with one outcome, and
+`next` maps that outcome to the stage that follows.
 
 ```yaml
   implement:
@@ -301,51 +304,53 @@ outcome to the stage that follows.
       gave-up: {}
 ```
 
-- **`start`.** Every group has a `start` that specifies which stage in `stages`
-  a run begins with when entering the group from outside. Where that stage is
-  itself a group, the run enters that inner group at its `start` as well.
-- **`stages`.** `stages` maps each stage directly in the group from its name to
-  its definition. Each stage in `stages` can be of any kind.
-- **Scope.** Under `then`, a stage in a group's `stages` can reference only
-  another stage in the same `stages` or `end`. A stage outside the group can
-  reference the group itself, not any stage inside the group.
-- **The group's outcome.** A group ends with the outcome of whichever stage in
-  its `stages` ended the group. A group's allowed outcomes are all outcomes of
-  stages in its `stages` that end the group. In the example, the allowed
-  outcomes of `fix-checks` are `passed` and `gave-up`, and `implement` has the
-  same two outcomes.
-- **At least one exit.** At least one outcome of a stage in `stages` must end
+- **`start`.** `start` is required on every group and specifies which stage in
+  `stages` a run starts at when entering the group from outside. If that stage
+  is itself a group, the run enters the inner group at its `start` stage as
+  well.
+- **`stages`.** `stages` maps each direct child stage of the group from its
+  name to its definition. A stage in `stages` may be of any kind.
+- **Transition boundaries.** Under `then`, a stage in a group's `stages` may
+  reference only another stage in the same `stages` or `end`. A stage outside
+  the group may reference the group itself, never a stage inside it.
+- **Group outcomes.** A group ends with the outcome of whichever stage in its
+  `stages` ended it. Its allowed outcomes are all outcomes of stages in its
+  `stages` that end the group. In the example above, `fix-checks` and
+  `implement` both have the allowed outcomes `passed` and `gave-up`.
+- **Ending the group.** At least one outcome of a stage in `stages` must end
   the group.
 - **`next`.** `next` follows the same rules as an agent stage's `next`
-  ([What follows a stage](#what-follows-a-stage)), using the group's allowed
+  ([Stage transitions](#stage-transitions)), using the group's allowed
   outcomes.
 
 ### Loops
 
-A loop is a group with `loop`. A loop runs its stages one round after another.
+A loop is a group with a `loop` key that runs its stages across one or more
+rounds.
 
-- **`loop`.** `loop` sets the maximum number of rounds the loop runs, as a
+- **`loop`.** `loop` sets the maximum number of rounds the loop may run, as a
   whole number of 1 or more.
-- **A round.** Round 1 starts when the run enters the loop, whether at `start`
-  or at another stage inside the loop ([What starts a run](#what-starts-a-run)).
-  While the run remains in the loop, each transition to the loop's `start`
-  stage starts the next round.
-- **Out of rounds.** When a loop would start one round more than `loop`
-  allows, the run fails ([Ending](runs.md#ending)).
-- **Re-entering a loop.** Each time a run enters a loop, the loop counts its
-  rounds starting from 1.
+- **Rounds.** Round 1 begins when the run enters the loop, whether at `start`
+  or directly at another stage inside the loop
+  ([Starting events](#starting-events)). While the run remains in the loop,
+  each transition to the loop's `start` stage begins the next round.
+- **Round limit.** If a loop would start a round beyond what `loop` allows, the
+  run fails ([Ending](runs.md#ending)).
+- **Re-entering a loop.** Each time a run enters a loop from outside, its round
+  count starts again at 1.
 
-## Checking a pipeline
+## Pipeline validation
 
-Linewright refuses a pipeline with a mistake before any run uses the pipeline,
-so that a mistake costs no run.
+Linewright rejects an invalid pipeline before any run uses it, so pipeline
+errors never waste a run.
 
-- **What Linewright checks.** Every rule of this area that the files alone can
-  show. Examples are that each file that a stage names exists, that each
-  outcome has an entry, and that no path leads back to a stage.
-- **An output that the event rules out.** An entry of `on` leads to a stage
-  when a path of transitions reaches that stage from the entry's `then`:
-  - Whenever a path reaches a group, the path enters the group at the group's
+- **Static checks.** Linewright checks every rule in this area that can be
+  verified from the files alone, such as confirming that every referenced file
+  exists, every outcome has a `next` entry, and no non-loop transition path
+  leads back to the same stage.
+- **Incompatible starting events.** An entry in `on` leads to a stage when a
+  path of transitions reaches that stage from the entry's `then`:
+  - Whenever a path reaches a group, it enters the group at the group's
     `start`.
   - From any stage, the path follows each entry in `next` that specifies a
     stage under `then`.
@@ -354,135 +359,138 @@ so that a mistake costs no run.
     continuing to its `then` or ending the next enclosing group in the same
     way.
 
-  Sometimes an entry
-  leads to a stage, and a run that the entry starts lacks what an output in
-  the stage writes to. Then Linewright refuses that output. An output with
-  `target` `triggering` writes to the run's item, or to the run's pull
-  request. `create_pull_request` writes to the run's branch. Examples are
-  `add_comment` in a stage that `cron_fired` leads to, and
-  `create_pull_request` in a stage that `pull_request_merged` leads to.
-- **What only a run shows.** Whether the run has opened a pull request by the
-  time that an output or a wait needs a pull request. A run that has no pull
-  request at that time fails ([Ending](runs.md#ending)).
-- **A pipeline that Linewright refuses.** As under
+  Linewright rejects any wait or output in a reachable stage when a run started
+  by that `on` entry lacks what the wait or output requires. Waits require the
+  run's pull request, outputs with `target: triggering` write to the run's item
+  or pull request, and `create_pull_request` writes to the run's branch. For
+  example, Linewright rejects `add_comment` (with `target: triggering`) in a
+  stage reachable from `cron_fired`, and rejects `create_pull_request` in a
+  stage reachable from `pull_request_merged`.
+- **Runtime pull request presence.** Static validation does not check whether a
+  run has opened a pull request before reaching a wait or an output that needs
+  one. If a run reaches that point without a pull request, the run fails
+  ([Ending](runs.md#ending)).
+- **Rejected pipelines.** Linewright handles an invalid pipeline on the default
+  branch as specified under
   [Linewright's files](repository.md#linewrights-files).
-- **`lw validate`.** `validate [DIR]` checks the files in DIR as `serve` would
-  check the files. A repository's CI can then refuse a pipeline before someone
-  merges the pipeline. By default, DIR is `.linewright` in the current
-  directory. `lw validate` needs neither `serve` nor the network.
-- **What `lw validate` checks.** The pipeline, the files that the pipeline
-  names, `config.yaml` and the settings of each worker. `lw validate` does not
-  check what depends on the operator's settings, such as which variables
-  Linewright may give a session
+- **`lw validate`.** `validate [DIR]` checks the files in `DIR` using the same
+  rules as `serve`, letting repository CI reject an invalid pipeline before it
+  merges. `DIR` defaults to `.linewright` in the current directory.
+  `lw validate` requires neither `serve` nor network access.
+- **Checks in `lw validate`.** `lw validate` checks `pipeline.yaml`, every file
+  it references, `config.yaml` and each worker's settings. It does not check
+  rules that depend on operator settings, such as which environment variables
+  Linewright may pass to a session
   ([Session settings](operation.md#session-settings)).
-- **What `lw validate` prints.** A line for each problem, as "FILE: PROBLEM".
-  Then `lw validate` exits with status 1. Where `lw validate` finds no
-  problem, `lw validate` prints nothing and exits with status 0.
-- **The help of `lw validate`.** `lw validate --help` says: "Check the
-  pipeline in DIR as `serve` would.", then "Needs neither `serve` nor the
-  network. Prints each problem with its file, and fails if it found any.", and
-  for DIR "The directory of Linewright's files."
+- **`lw validate` output.** `lw validate` prints one "FILE: PROBLEM" line per
+  error and exits with status 1. When it finds no errors, it prints nothing and
+  exits with status 0.
+- **`lw validate --help`.** `lw validate --help` prints "Check the pipeline in
+  DIR as `serve` would.", followed by "Needs neither `serve` nor the network.
+  Prints each problem with its file, and fails if it found any.", and for
+  `DIR`, "The directory of Linewright's files."
 
-### The problems of a pipeline
+### Pipeline errors
 
-A problem is a line, "FILE: PROBLEM", wherever Linewright shows a problem: in
-the output of `lw validate`, in the output of `lw status` and `lw explain`, and
-on [Server](operation.md#server).
+Every validation error is formatted as a single line, "FILE: PROBLEM", in
+`lw validate`, `lw status`, `lw explain` and [Server](operation.md#server).
 
-- **FILE.** The path of the file: the file's path under `.linewright/`, after
-  the directory that holds the files. `lw validate` writes the directory that
-  `lw validate` checks, by default `.linewright`. So a problem in the pipeline
-  file is ".linewright/pipeline.yaml: PROBLEM". `lw status`, `lw explain` and
-  Server always write `.linewright`, in code font.
-- **A list in a problem.** Each name in a list is in backticks. ", " joins the
-  names, and " and " comes before the last name, such as "`a`, `b` and `c`".
-- **A file with more than one problem.** A file with more than one problem has
-  a line for each problem. Linewright shows the problems of a prompt or a
-  result schema once, even when more than one stage names the file.
-- **The pipeline file.** The problems of the pipeline file are in the tables
-  below. In each text, a word in capitals, such as NAME or OUTCOME, stands for
-  the value in the file that the problem is about. Where a table gives more than
-  one row for a value, the problem is the first row that fits.
+- **`FILE`.** `FILE` combines the checked directory with the file's path under
+  `.linewright/`. `lw validate` uses the directory path it checks (default
+  `.linewright`), producing lines such as
+  ".linewright/pipeline.yaml: PROBLEM". `lw status`, `lw explain` and Server
+  always display `.linewright` in code font.
+- **Formatted lists.** Every name in a list appears in backticks, joined by
+  ", " with " and " before the final item, such as "`a`, `b` and `c`".
+- **Multiple errors per file.** A file with multiple errors produces one line
+  per error. Linewright reports errors in a prompt or result schema file only
+  once, even when multiple stages reference that file.
+- **Errors in `pipeline.yaml`.** The tables below specify the errors for
+  `pipeline.yaml`. Uppercase placeholders such as `NAME` or `OUTCOME` stand for
+  the value in the file that caused the error. When multiple rows in a table
+  match one value, Linewright reports the first matching row.
 
-  | A name that | The problem |
+  | Invalid name | Error message |
   | --- | --- |
-  | is not lowercase letters and digits in groups joined by a single `-` | "WHAT `TEXT` is not lowercase letters and digits in groups joined by a single `-`" |
-  | is longer than 32 characters | "WHAT `TEXT` is longer than 32 characters" |
-  | is `end`, for a stage or a worker | "`end` is not a stage's name", "`end` is not a worker's name" |
+  | Not lowercase letters and digits in groups joined by a single `-` | "WHAT `TEXT` is not lowercase letters and digits in groups joined by a single `-`" |
+  | Longer than 32 characters | "WHAT `TEXT` is longer than 32 characters" |
+  | `end` used as a stage or worker name | "`end` is not a stage's name", "`end` is not a worker's name" |
 
-  WHAT is "the stage's name", "the worker's name", "the stage `STAGE`'s worker",
-  "the group `GROUP`'s `start`" or "PLACE's `then`", by where the name is.
+  `WHAT` is "the stage's name", "the worker's name", "the stage `STAGE`'s
+  worker", "the group `GROUP`'s `start`" or "PLACE's `then`", depending on where
+  the name appears.
 
-  PLACE says where a value is. PLACE is one of these:
+  `PLACE` identifies where a value appears:
 
-  | PLACE | Where |
+  | `PLACE` | Location |
   | --- | --- |
-  | "the worker `NAME`" | the worker in `workers` |
-  | "the stage `NAME`" | the stage, in `stages` or in a group |
-  | "the stage `NAME`'s outcome `OUTCOME`" | the entry of the stage's `next` for the outcome |
-  | "entry N of `on`" | the Nth entry of `on`, from 1 |
+  | "the worker `NAME`" | The worker in `workers` |
+  | "the stage `NAME`" | The stage in `stages` or inside a group |
+  | "the stage `NAME`'s outcome `OUTCOME`" | The outcome's entry in the stage's `next` |
+  | "entry N of `on`" | The `N`th entry of `on` (1-indexed) |
 
-  A problem names a value by the value's key: as "`KEY`" for a key of the
-  pipeline, and as "PLACE's `KEY`" for a key of a place. A problem names a value
-  in a list as "an entry of VALUE".
+  An error identifies a value by its key: "`KEY`" for a top-level pipeline key,
+  "PLACE's `KEY`" for a key inside a `PLACE`, and "an entry of VALUE" for an
+  element of a list.
 
-  | The pipeline | The problem |
+  | Pipeline condition | Error message |
   | --- | --- |
-  | has no `pipeline.yaml` | "the file is not there" |
-  | has a `pipeline.yaml` that is not YAML as Linewright reads YAML | the parser's error, as the problem |
-  | has a key that is not `workers`, `on` or `stages` | "`KEY` is not a key of a pipeline: its keys are `workers`, `on` and `stages`" |
-  | has a value that should be a mapping | "VALUE is not a mapping" |
-  | has a value that should be one value | "VALUE is not one value" |
-  | has a value that should be a list | "VALUE is not a list" |
-  | has a place without a key that the place needs | "PLACE has no `KEY`" |
-  | has a place with a key that the place does not take | "PLACE has the key `KEY`: TAKES" |
-  | has `on` that is not a list | "`on` is not a list of entries" |
+  | `pipeline.yaml` is missing | "the file is not there" |
+  | `pipeline.yaml` is invalid YAML | The YAML parser's error message |
+  | Unknown top-level key | "`KEY` is not a key of a pipeline: its keys are `workers`, `on` and `stages`" |
+  | Value is not a mapping where one is required | "VALUE is not a mapping" |
+  | Value is not a scalar where one is required | "VALUE is not one value" |
+  | Value is not a list where one is required | "VALUE is not a list" |
+  | `PLACE` omits a required key | "PLACE has no `KEY`" |
+  | `PLACE` includes an unsupported key | "PLACE has the key `KEY`: TAKES" |
+  | `on` is not a list | "`on` is not a list of entries" |
 
-  TAKES is the keys that the place takes:
+  `TAKES` lists the keys accepted by `PLACE`:
 
-  | PLACE | TAKES |
+  | `PLACE` | `TAKES` |
   | --- | --- |
-  | a worker | "a worker's keys are the session settings, `model`, `effort`, `session-timeout`, `session-env` and `session-pass-env`" |
-  | an agent stage | "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`" |
-  | a wait | "a wait's keys are `wait`, `deadline` and `next`" |
-  | a group | "a group's keys are `start`, `stages`, `loop` and `next`" |
-  | the entry of an outcome | "what follows an outcome is `then`" |
-  | an entry of `on` | "an entry's keys are `event`, `filter`, `schedule`, `overlap` and `then`" |
+  | Worker | "a worker's keys are the session settings, `model`, `effort`, `session-timeout`, `session-env` and `session-pass-env`" |
+  | Agent stage | "an agent stage's keys are `worker`, `prompt`, `result`, `can` and `next`" |
+  | Wait | "a wait's keys are `wait`, `deadline` and `next`" |
+  | Group | "a group's keys are `start`, `stages`, `loop` and `next`" |
+  | Outcome entry in `next` | "what follows an outcome is `then`" |
+  | Entry of `on` | "an entry's keys are `event`, `filter`, `schedule`, `overlap` and `then`" |
 
-  | The stage, the worker or the entry | The problem |
+  | Stage, worker or transition condition | Error message |
   | --- | --- |
-  | two stages have one name | "two stages are named `NAME`" |
-  | a worker that no stage names | "the worker `NAME` is named by no stage" |
-  | a stage that names a worker that `workers` lacks | "the stage `NAME` names the worker `WORKER`, which is not in `workers`" |
-  | a worker whose settings do not hold | "the worker `NAME`: ERROR", where ERROR is the error of the setting ([Configuration](operation.md#configuration)) |
-  | a prompt that is not a file | "the stage `NAME` names the prompt `PATH`, which is not a file under `.linewright/`" |
-  | a result schema that is not a file | "the stage `NAME` names the result schema `PATH`, which is not a file under `.linewright/`" |
-  | an outcome of the schema that `next` lacks | "the stage `NAME`'s `next` has no entry for the outcome `OUTCOME`, which RESULT" |
-  | an entry of `next` for no outcome of the schema | "the stage `NAME`'s `next` has an entry for `OUTCOME`, which is not an outcome that RESULT" |
-  | a name in `can` that is no output | "the stage `NAME` can ask for `OUTPUT`, which is not an output" |
-  | a setting that the output does not take | "the stage `NAME` gives `OUTPUT` the setting `SETTING`, which it does not take: its settings are LIST" |
-  | a setting with a value that the setting does not take | "the stage `NAME` gives `OUTPUT`'s `SETTING` the value `VALUE`: VALUES" |
-  | an `allowed-base-branches` or `allowed-branches` value that is no glob | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: ERROR" |
-  | an `allowed-base-branches` or `allowed-branches` value with `**` beside another character in a segment | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: `**` is a whole segment, as in `release/**`" |
-  | a wait for something other than `checks` or `merge-allowed` | "the stage `NAME` waits for `X`: a run can wait for `checks` or `merge-allowed`" |
-  | a `deadline` that is no duration | "the stage `NAME`'s `deadline` is `X`, not a duration such as `6h`" |
-  | a `loop` that is no whole number, 1 or more | "the stage `NAME`'s `loop` is `X`, not a whole number of rounds, 1 or more" |
-  | a `start` that is no stage of the group | "the group `GROUP` starts with `STAGE`, which is not a stage of the group" |
-  | a group that no outcome ends | "the group `GROUP` has no outcome that ends it" |
-  | a `then` that references no stage in the pipeline | "FROM leads to `TO`, which is not a stage" |
-  | a `then` of a stage in a group that references a stage outside that group | "FROM leads to `TO`, which is not a stage of the group `GROUP`: a stage of a group names a stage of the same group, or `end`" |
-  | a `then` of a stage outside a group that references a stage inside that group | "FROM leads to `TO`, which is a stage of the group `GROUP`: a stage outside a group names the group" |
-  | a path that leads back to a stage, outside a loop | "a path leads from the stage `NAME` back to it, by LIST: only a loop repeats stages", where LIST is the stages of the path, other than the first stage, as a list |
+  | Duplicate stage name | "two stages are named `NAME`" |
+  | Worker not referenced by any stage | "the worker `NAME` is named by no stage" |
+  | Stage references a worker missing from `workers` | "the stage `NAME` names the worker `WORKER`, which is not in `workers`" |
+  | Invalid worker setting | "the worker `NAME`: ERROR", where `ERROR` is the setting's validation error ([Configuration](operation.md#configuration)) |
+  | Prompt path does not exist as a file | "the stage `NAME` names the prompt `PATH`, which is not a file under `.linewright/`" |
+  | Result schema path does not exist as a file | "the stage `NAME` names the result schema `PATH`, which is not a file under `.linewright/`" |
+  | `next` omits an allowed outcome | "the stage `NAME`'s `next` has no entry for the outcome `OUTCOME`, which RESULT" |
+  | `next` includes an outcome not allowed by the stage | "the stage `NAME`'s `next` has an entry for `OUTCOME`, which is not an outcome that RESULT" |
+  | `can` references an unknown output | "the stage `NAME` can ask for `OUTPUT`, which is not an output" |
+  | Output configured with an unsupported setting | "the stage `NAME` gives `OUTPUT` the setting `SETTING`, which it does not take: its settings are LIST" |
+  | Output setting given an invalid value | "the stage `NAME` gives `OUTPUT`'s `SETTING` the value `VALUE`: VALUES" |
+  | `allowed-base-branches` or `allowed-branches` contains an invalid glob | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: ERROR" |
+  | `allowed-base-branches` or `allowed-branches` places `**` adjacent to another character in a segment | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: `**` is a whole segment, as in `release/**`" |
+  | Wait specifies a condition other than `checks` or `merge-allowed` | "the stage `NAME` waits for `X`: a run can wait for `checks` or `merge-allowed`" |
+  | `deadline` is not a valid duration | "the stage `NAME`'s `deadline` is `X`, not a duration such as `6h`" |
+  | `loop` is not a whole number of 1 or more | "the stage `NAME`'s `loop` is `X`, not a whole number of rounds, 1 or more" |
+  | `start` is not a direct stage of the group | "the group `GROUP` starts with `STAGE`, which is not a stage of the group" |
+  | No outcome ends the group | "the group `GROUP` has no outcome that ends it" |
+  | `then` references a nonexistent stage | "FROM leads to `TO`, which is not a stage" |
+  | `then` inside a group references a stage outside that group | "FROM leads to `TO`, which is not a stage of the group `GROUP`: a stage of a group names a stage of the same group, or `end`" |
+  | `then` outside a group references a stage inside that group | "FROM leads to `TO`, which is a stage of the group `GROUP`: a stage outside a group names the group" |
+  | Transition path returns to a stage outside a loop | "a path leads from the stage `NAME` back to it, by LIST: only a loop repeats stages", where `LIST` formats the stages along the path after the starting stage |
 
-  For an agent stage, RESULT is "`PATH` allows", where PATH is the stage's
-  result schema. For a wait, RESULT is "a wait for `WAIT` has". For a group,
-  RESULT is "ends the group". FROM is "the stage `NAME`'s outcome `OUTCOME`" or
-  "entry N of `on`". The two rows about a stage of a group do not apply to an
-  entry of `on`. In these rows, a stage of a group is directly in the group's
-  `stages`. LIST is the output's settings, as a list. VALUES says what values
-  the setting takes:
+  For an agent stage, `RESULT` is "`PATH` allows", where `PATH` is the stage's
+  result schema path. For a wait, `RESULT` is "a wait for `WAIT` has". For a
+  group, `RESULT` is "ends the group". `FROM` is "the stage `NAME`'s outcome
+  `OUTCOME`" or "entry N of `on`". The two group-boundary rows do not apply to
+  entries of `on`; in those rows, a stage belongs to a group only when defined
+  directly in that group's `stages`. In the unsupported-setting row, `LIST`
+  formats the output's accepted settings. `VALUES` describes the valid values
+  for an output setting:
 
-  | Setting | VALUES |
+  | Setting | `VALUES` |
   | --- | --- |
   | `max`, `max-labels` | "it is a whole number, 1 or more" |
   | `target` | "it is `triggering`, `"*"` or an item's number" |
@@ -494,94 +502,95 @@ on [Server](operation.md#server).
   | `allowed-events` | "it is a list of `COMMENT`, `APPROVE` and `REQUEST_CHANGES`" |
   | `allowed-reasons` | "it is a list of `SPAM`, `ABUSE`, `OFF_TOPIC`, `OUTDATED`, `RESOLVED` and `LOW_QUALITY`" |
   | `title-prefix`, `required-title-prefix`, `parent-title-prefix`, `sub-title-prefix`, `required-author`, `comment` | "it is a text" |
-  | any other | "it is a list of texts" |
+  | Any other setting | "it is a list of texts" |
 
-  A stage that can ask for `merge_pull_request` without `allowed-base-branches`
-  has the problem "the stage `NAME` can ask for `merge_pull_request` without
+  Allowing `merge_pull_request` without `allowed-base-branches` produces "the
+  stage `NAME` can ask for `merge_pull_request` without
   `allowed-base-branches`".
 
-  For a filter key, VALUES is:
+  For a filter key, `VALUES` is:
 
-  | Filter key | VALUES |
+  | Filter key | `VALUES` |
   | --- | --- |
   | `review_states` | "a review's state is `approved`, `changes_requested` or `commented`" |
-  | `states`, on `commit_status` | "a status is `success`, `failure` or `error`" |
-  | `states`, on any other event | "an item's state is `open` or `closed`" |
+  | `states` on `commit_status` | "a status is `success`, `failure` or `error`" |
+  | `states` on any other event | "an item's state is `open` or `closed`" |
   | `pr_numbers` | "a pull request's number is a whole number" |
-  | any other | "it is a text" |
+  | Any other filter key | "it is a text" |
 
-  | An entry of `on` | The problem |
+  | Condition on an entry of `on` | Error message |
   | --- | --- |
-  | has no `event` | "entry N of `on` has no `event`" |
-  | names an event that does not exist | "entry N of `on` names the event `NAME`, which is not an event" |
-  | has a filter key that the entry's event does not take | "entry N of `on` has the filter key `KEY`, which `EVENT` does not take: its keys are LIST" |
-  | has a `filter`, and is for `cron_fired` | "entry N of `on` has a `filter`, which `cron_fired` does not take" |
-  | has a `schedule` with a key other than `cron` | "entry N of `on`'s `schedule` has the key `KEY`: its key is `cron`" |
-  | has a matcher that is no list, and no mapping of `in` and `not_in` | "entry N of `on`'s `KEY` is not a list, or a mapping with `in`, `not_in` or both" |
-  | has a value in both `in` and `not_in` | "entry N of `on`'s `KEY` has `VALUE` in both `in` and `not_in`" |
-  | has a value that the key does not take | "entry N of `on`'s `KEY` holds `VALUE`: VALUES" |
-  | has a `paths` value that is no glob | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: ERROR" |
-  | has a `paths` value that starts with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob starts at the root of the repository, without a leading `/`" |
-  | has a `paths` value that starts with `!` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob has no negation; use `not_in`" |
-  | has a `paths` value that ends with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob matches files; end it with `/**` for every file below a directory" |
-  | has a `paths` value with `**` beside another character in a segment | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: `**` is a whole segment, as in `docs/**/*.md`" |
-  | has a `skip_bots` other than `all`, `self` or `none` | "entry N of `on`'s `skip_bots` is `VALUE`: it is `all`, `self` or `none`" |
-  | has an `overlap` other than `queue` or `skip` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue` or `skip`" |
-  | is for `cron_fired`, and has no `schedule` | "entry N of `on` is for `cron_fired`, and has no `schedule`" |
-  | has a `schedule`, and is for another event | "entry N of `on` has a `schedule`, which only `cron_fired` takes" |
-  | has a `schedule` whose `cron` is no cron expression of five fields | "entry N of `on`'s `cron` is `TEXT`, not a cron expression of five fields: ERROR" |
-  | leads to a wait for a pull request that the event rules out | "the stage `NAME` waits for `WAIT`, and entry N of `on` leads there: LACK" |
-  | leads to an output that the event rules out | "the stage `NAME` can ask for `OUTPUT`, and entry N of `on` leads there: LACK" |
+  | Missing `event` | "entry N of `on` has no `event`" |
+  | Unknown event name | "entry N of `on` names the event `NAME`, which is not an event" |
+  | Unsupported filter key for the event | "entry N of `on` has the filter key `KEY`, which `EVENT` does not take: its keys are LIST" |
+  | `filter` set on `cron_fired` | "entry N of `on` has a `filter`, which `cron_fired` does not take" |
+  | `schedule` contains a key other than `cron` | "entry N of `on`'s `schedule` has the key `KEY`: its key is `cron`" |
+  | Matcher is neither a list nor a mapping of `in` / `not_in` | "entry N of `on`'s `KEY` is not a list, or a mapping with `in`, `not_in` or both" |
+  | Same value appears in both `in` and `not_in` | "entry N of `on`'s `KEY` has `VALUE` in both `in` and `not_in`" |
+  | Filter key contains an invalid value | "entry N of `on`'s `KEY` holds `VALUE`: VALUES" |
+  | `paths` contains an invalid glob | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: ERROR" |
+  | `paths` value starts with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob starts at the root of the repository, without a leading `/`" |
+  | `paths` value starts with `!` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob has no negation; use `not_in`" |
+  | `paths` value ends with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob matches files; end it with `/**` for every file below a directory" |
+  | `paths` value places `**` adjacent to another character in a segment | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: `**` is a whole segment, as in `docs/**/*.md`" |
+  | `skip_bots` is not `all`, `self` or `none` | "entry N of `on`'s `skip_bots` is `VALUE`: it is `all`, `self` or `none`" |
+  | `overlap` is not `queue` or `skip` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue` or `skip`" |
+  | `cron_fired` entry omits `schedule` | "entry N of `on` is for `cron_fired`, and has no `schedule`" |
+  | Non-`cron_fired` entry includes `schedule` | "entry N of `on` has a `schedule`, which only `cron_fired` takes" |
+  | `cron` is not a valid five-field cron expression | "entry N of `on`'s `cron` is `TEXT`, not a cron expression of five fields: ERROR" |
+  | Leads to a wait whose pull request requirement the event cannot satisfy | "the stage `NAME` waits for `WAIT`, and entry N of `on` leads there: LACK" |
+  | Leads to an output whose target requirement the event cannot satisfy | "the stage `NAME` can ask for `OUTPUT`, and entry N of `on` leads there: LACK" |
 
-  ERROR in a text is the error that the parser or the check gives. LACK says
-  what the wait or the output needs and the run lacks. STARTER is "`EVENT`", the
-  entry's event.
+  `ERROR` is the underlying parser or validator message. `LACK` states what the
+  wait or output requires that the run lacks, where `STARTER` is "`EVENT`", the
+  entry's event:
 
-  | The wait or the output needs | The run that STARTER starts | LACK |
+  | Required by the wait or output | Run started by `STARTER` | `LACK` |
   | --- | --- | --- |
-  | an item | has no item | "a run that STARTER starts has no item" |
-  | a branch | has no branch | "a run that STARTER starts has no branch" |
-  | a pull request | has no pull request | "a run that STARTER starts has no pull request" |
-  | an issue | has no item | "a run that STARTER starts has no item" |
-  | an issue | has a pull request as the run's item | "the item of a run that STARTER starts is a pull request, not an issue" |
+  | Item | Has no item | "a run that STARTER starts has no item" |
+  | Branch | Has no branch | "a run that STARTER starts has no branch" |
+  | Pull request | Has no pull request | "a run that STARTER starts has no pull request" |
+  | Issue | Has no item | "a run that STARTER starts has no item" |
+  | Issue | Has a pull request as its item | "the item of a run that STARTER starts is a pull request, not an issue" |
 
-- **A prompt.** The problem of a prompt is in the prompt's file: "uses the
-  placeholder `{{NAME}}`: a prompt's placeholders are `{{facts}}`, `{{item}}`
-  and `{{event}}`".
-- **A result schema.** The problems of a result schema are in the schema's file.
-  A schema that is not JSON, or that is not a JSON Schema, has only the problem
-  of the first of those two rows. Any other schema has the problem of each
-  `$ref` that fits a row about a `$ref`, once for each `$ref`. That schema also
-  has the problem of the first row about an object or a `oneOf` that fits. Where
-  neither of those two rows fits, the schema has the problem of each row about a
-  shape or an outcome that fits, once for each text. The schema has the problem
-  of the row about `outputs` only where the schema has no other problem:
+- **Prompt errors.** Errors in a prompt file are reported on that file: "uses
+  the placeholder `{{NAME}}`: a prompt's placeholders are `{{facts}}`,
+  `{{item}}` and `{{event}}`".
+- **Result schema errors.** Errors in a result schema are reported on that
+  schema file. If the file is not valid JSON or not a valid JSON Schema,
+  Linewright reports only the first of those two errors. Otherwise, Linewright
+  reports each `$ref` that violates one of the `$ref` rules (once per `$ref`),
+  plus the first matching error from the object and `oneOf` rows. When neither
+  of those two rows matches, Linewright reports each matching shape or outcome
+  error once per distinct message. Linewright reports the `outputs` key error
+  only when the schema has no other errors:
 
-  | The schema | The problem |
+  | Schema condition | Error message |
   | --- | --- |
-  | is not JSON | "is not JSON: ERROR" |
-  | is not a JSON Schema | "is not a JSON Schema: ERROR" |
-  | is not a JSON Schema of an object | "is not a JSON Schema of an object" |
-  | has a `oneOf` that is no list of shapes | "has a `oneOf` that is not a list of shapes" |
-  | has a shape that does not require `outcome` | "has a shape that does not require `outcome`" |
-  | has a shape whose `outcome` is no `const` or `enum` of strings | "has a shape whose `outcome` is neither a `const` nor an `enum` of strings" |
-  | has an outcome in two shapes | "has the outcome `OUTCOME` in two shapes" |
-  | has a `$ref` that does not start with `#` | "has the `$ref` `REFERENCE`, which points outside the schema's file" |
-  | has a `$ref` to a part that the schema does not have | "has the `$ref` `REFERENCE`, which points to no part of the schema" |
-  | has the key `outputs` | "has the key `outputs`: Linewright defines it from the stage's `can`" |
-- **A file that nothing names.** A file under `.linewright/` has the problem
-  "is no file that Linewright uses: the pipeline does not name it" when the
-  file is not hidden, and is not `pipeline.yaml`, `config.yaml`, or a prompt
-  or result schema that the pipeline names.
-- **`config.yaml`.** The problems of `config.yaml` are under
-  [The repository's file](operation.md#the-repositorys-file).
-- **A result that does not match.** The reasons why a result fails the result
-  schema are under [Contract](runs.md#contract).
+  | Not valid JSON | "is not JSON: ERROR" |
+  | Not a valid JSON Schema | "is not a JSON Schema: ERROR" |
+  | Root schema is not an object schema | "is not a JSON Schema of an object" |
+  | `oneOf` is not a list of object shapes | "has a `oneOf` that is not a list of shapes" |
+  | A shape does not require `outcome` | "has a shape that does not require `outcome`" |
+  | A shape's `outcome` is neither a `const` nor an `enum` of strings | "has a shape whose `outcome` is neither a `const` nor an `enum` of strings" |
+  | Two shapes share an outcome value | "has the outcome `OUTCOME` in two shapes" |
+  | `$ref` does not start with `#` | "has the `$ref` `REFERENCE`, which points outside the schema's file" |
+  | `$ref` target does not exist in the schema | "has the `$ref` `REFERENCE`, which points to no part of the schema" |
+  | Schema defines `outputs` | "has the key `outputs`: Linewright defines it from the stage's `can`" |
+
+- **Unreferenced files.** Any non-hidden file under `.linewright/` other than
+  `pipeline.yaml`, `config.yaml`, or a prompt or result schema referenced by
+  the pipeline produces "is no file that Linewright uses: the pipeline does not
+  name it".
+- **`config.yaml` errors.** Validation errors for `config.yaml` are specified
+  under [Repository settings file](operation.md#repository-settings-file).
+- **Invalid stage results.** Runtime validation errors when an agent's result
+  fails its result schema are specified under [Contract](runs.md#contract).
 
 ## Out of scope
 
-- Steps that the author of a pipeline writes as code.
-- A wait for a person's reply.
-- A stage that reads what the outputs of another stage wrote, other than from
-  the store.
-- A group whose stages come from another file.
+- Pipeline stages written as custom code.
+- Wait stages that pause for a person's reply.
+- Passing output results directly between stages without reading from the
+  store.
+- Importing a group's stages from a separate file.

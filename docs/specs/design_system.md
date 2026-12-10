@@ -1,15 +1,14 @@
 # Design system
 
-The web UI follows [daisyUI](https://daisyui.com/components/), on
-[Tailwind CSS](https://tailwindcss.com/docs), with two themes of the web UI's
-own. The tokens of the web UI are the classes of daisyUI and Tailwind.
+The web UI follows [daisyUI](https://daisyui.com/components/) on
+[Tailwind CSS](https://tailwindcss.com/docs), using two custom themes. Its
+design tokens are the daisyUI and Tailwind classes.
 
-## Colour
+## Color
 
-- **Light or dark.** The web UI shows the light theme, or the dark theme for a
-  reader who prefers dark. Each theme is daisyUI's built-in theme of that name,
-  with the values of the table at the end of this section in place of the
-  built-in theme's own values.
+- **Light and dark themes.** The web UI uses the light theme by default, or the
+  dark theme when the reader prefers dark mode. Each theme starts from daisyUI's
+  built-in theme of the same name and replaces the variables listed below.
 
 | Variable | Light | Dark |
 | --- | --- | --- |
@@ -44,37 +43,35 @@ own. The tokens of the web UI are the classes of daisyUI and Tailwind.
 
 ## Additional design tokens
 
-These tokens are the tokens that Linewright adds to the tokens of daisyUI and
-Tailwind. The spec names each added token by the token's ID, as the spec names
-the tokens of daisyUI and Tailwind.
+Linewright defines additional tokens alongside the daisyUI and Tailwind classes,
+and the spec references each one by its ID:
 
 - `secondary-text`: text in `text-base-content/60`.
 
 ## Layout
 
-- **Window size classes.** The window size classes are compact, below
-  Tailwind's `lg` width, and expanded, from `lg`.
-- **Spacing.** The parts of a screen are `gap-6` apart.
-- **Scrolling.** Content that is wider than the screen scrolls sideways on its
-  own. The screen does not scroll with the content.
-- **Hover and focus.** A part also shows on keyboard focus what the part shows
-  on hover. What the part shows on hover shows over the screen until the
-  pointer leaves the part or the focus moves. Text that is cut to fit shows
-  whole in this way, in a daisyUI `tooltip`.
+- **Window size classes.** The UI uses two window size classes: `compact` below
+  Tailwind's `lg` breakpoint, and `expanded` from `lg` upward.
+- **Spacing.** Top-level elements on a screen are `gap-6` apart.
+- **Scrolling.** Content wider than the screen scrolls horizontally on its own
+  without scrolling the screen itself.
+- **Hover and focus.** An element shows the same state and overlays on keyboard
+  focus as on pointer hover. Any overlay shown on hover or focus floats above
+  the screen until the pointer leaves the element or focus moves away. Truncated
+  text displays in full on hover and focus inside a daisyUI `tooltip`.
 
 ## Icons
 
-- **The icon set** is [Heroicons](https://heroicons.com) 2, in its 20 solid
-  ("mini") style. The exceptions are the icons of an issue and of a pull
-  request, which are GitHub's own, from
-  [Octicons](https://primer.style/octicons).
-- **An item's icon** is Octicons' `issue-opened` for an issue, or
-  `git-pull-request` for a pull request.
-- **Alignment.** An icon in a line of text is centred vertically on that line.
-- **A component's own icons.** Where a daisyUI component draws an icon of its
-  own, such as the arrow of a `select`, the component keeps that icon.
-- **Sizes.** An icon in a daisyUI component is the size that daisyUI's
-  examples of that component give the icon, in the table below.
+- **Icon set.** The UI uses [Heroicons](https://heroicons.com) 2 in its 20 solid
+  ("mini") style, except for issue and pull request icons, which come from
+  GitHub's [Octicons](https://primer.style/octicons).
+- **Item icons.** An issue uses Octicons' `issue-opened`, and a pull request
+  uses `git-pull-request`.
+- **Alignment.** Inline icons are centered vertically within their line of text.
+- **Built-in component icons.** When a daisyUI component renders its own icon,
+  such as the arrow of a `select`, it keeps that icon.
+- **Sizes.** Icons inside daisyUI components use the sizes from daisyUI's
+  component examples:
 
 | Component | Icon size      |
 | --------- | -------------- |
@@ -86,12 +83,11 @@ the tokens of daisyUI and Tailwind.
 
 ## Status
 
-- **Statuses.** A status is one of the statuses in the table below, with the
-  icon and the colour of that status. Each area says which status each state of
-  the area shows as. A part that shows a status shows the status by the icon of
-  the status, the colour of the status or both, as the part says.
+- **Statuses.** Each visual status pairs an icon with a color, as listed below.
+  Each area specifies how its states map to these statuses, and each UI element
+  specifies whether it displays the status icon, the status color, or both.
 
-| Status    | Icon           | Colour            |
+| Status    | Icon           | Color             |
 | --------- | -------------- | ----------------- |
 | done      | `check-circle` | `success`         |
 | failed    | `x-circle`     | `error`           |
@@ -102,83 +98,80 @@ the tokens of daisyUI and Tailwind.
 
 ## Screens
 
-- **Pages.** A screen that is not a dialog ([Dialog](components.md#dialog)) is
-  a page, at the address that the section of the screen gives. The link of the
-  page is the address of the page.
-- **Titles.** A screen's title is the page's `<title>`, which the browser shows
-  on the page's tab. The title is the name in the screen's heading, then
-  "Linewright", such as "Benchmark run 14 · Linewright". For a screen of the
-  navigation, the name is the screen's name in the navigation. For a screen
-  that shows without the shell, the name is the screen's name in the table of
-  screens of the screen's area, such as "Sign in · Linewright".
-- **Live.** A screen shows each change to what the screen holds as the change
-  happens. The reader does not need to open the screen again to see the change.
-  What the reader opened or closed stays open or closed through updates, until
-  the reader opens the screen again.
+- **Pages.** Every screen other than a [dialog](components.md#dialog) is a page
+  at the address specified in its section, and links to that page point to its
+  address.
+- **Titles.** A page's `<title>` (shown on the browser tab) is the name in the
+  screen's heading followed by " · Linewright", such as "Benchmark run 14 ·
+  Linewright". For a primary navigation screen, it uses the screen's navigation
+  label. For a screen rendered without the shell, it uses the screen's name from
+  its area's screen table, such as "Sign in · Linewright".
+- **Live updates.** Screens update in place as their content changes, without
+  requiring the reader to reopen the screen. Any element the reader has expanded
+  or collapsed keeps its open or closed state across live updates until the
+  reader opens the screen again.
 
 ## Words
 
-- **What is so.** A screen states what is so, not what to do about it. How to
-  work with Linewright is the user guide's.
-- **Voice.** A sentence on a screen is in the active voice: the sentence names
-  who or what acts, such as "This signs them out and ends their
-  authorizations."
-- **Buttons.** The label of a button that acts on something is a verb, or
-  "New" for a button that makes something. The label also names what the
-  button acts on where the screen does not show that thing, such as "Add task"
-  where no task shows.
+- **Declarative copy.** Screens state what is true rather than instructing the
+  reader what to do. Procedural guidance belongs in the user guide.
+- **Active voice.** Sentences on screen use the active voice and name who or
+  what acts, such as "This signs them out and ends their authorizations."
+- **Button labels.** Action buttons use a verb label, or "New" when creating a
+  record. When the screen does not display the target record, the label includes
+  the target noun, such as "Add task" on a screen that shows no tasks.
 
 ## Figures
 
-- **Absent.** A figure that is absent, such as a mean with nothing to count,
-  shows as "–".
+- **Absent figures.** An absent figure, such as a mean with nothing to count,
+  displays as "–".
 
 ## Times
 
-- **Past times.** A past time is relative, in words, rounded down to whole
-  minutes, hours or days, such as "5 minutes ago". The past time keeps up as
-  time passes. Under a minute, the past time is "just now". Past 30 days, the
-  past time is the date, such as "on Sep 12", with the year when the year is
-  not this year, such as "on Sep 12, 2025". On hover, the past time shows the
-  absolute time, in the reader's time zone.
-- **Future times.** A future time is absolute, in the reader's time zone.
-- **Durations.** A duration is in narrow units, to the two largest units of
-  the duration that are not zero, such as "45s", "1m 43s", "3h 2m" or "1d 5m".
-  Under a second, the duration is "0s". For a run in flight, the duration keeps
-  up as time passes.
-- **Waiting.** Where a screen shows how long something else has gone on, the
-  screen shows when that thing began, as a past time.
+- **Past times.** Past times are relative, written in words rounded down to
+  whole minutes, hours or days (such as "5 minutes ago"), and update live as
+  time passes. Times under a minute read "just now". Times past 30 days show the
+  date, such as "on Sep 12", adding the year when it differs from the current
+  year, such as "on Sep 12, 2025". Hovering over a past time reveals the
+  absolute timestamp in the reader's time zone.
+- **Future times.** Future times display as absolute timestamps in the reader's
+  time zone.
+- **Durations.** Durations use narrow units showing at most the two largest
+  non-zero units, such as "45s", "1m 43s", "3h 2m" or "1d 5m". Durations under a
+  second read "0s". For a run in flight, its duration updates live as time
+  passes.
+- **Ongoing states.** Where a screen shows how long something else has lasted,
+  it displays when that state began as a past time.
 
 ## Buttons
 
-- **Icons.** A button whose label is a verb has an icon before the label. The
-  icon stands for what the button does. A button in the table below has the
-  icon that the table gives the button, wherever the button is.
+- **Icons.** Every button with a verb label displays a leading icon representing
+  its action. The buttons below always use the icon listed in the table.
 
-| Button                                                  | Icon            |
-| ------------------------------------------------------- | --------------- |
-| "Add THING"                                             | `plus`          |
-| "Edit"                                                  | `pencil-square` |
-| "Save"                                                  | `check`         |
-| "Remove"                                                | `trash`         |
-| "Cancel" that stops work                                | `stop-circle`   |
-| The button that backs out of a dialog, such as "Cancel" | `x-mark`        |
+| Button                                    | Icon            |
+| ----------------------------------------- | --------------- |
+| "Add THING"                               | `plus`          |
+| "Edit"                                    | `pencil-square` |
+| "Save"                                    | `check`         |
+| "Remove"                                  | `trash`         |
+| "Cancel" that stops work                  | `stop-circle`   |
+| Dialog dismissal button, such as "Cancel" | `x-mark`        |
 
 ## Actions
 
-- **Asking first.** An action that stops work or removes what Linewright
-  cannot bring back asks first, in a
+- **Confirmation before destructive actions.** Any action that stops work or
+  removes data Linewright cannot restore asks first in a
   [confirmation](components.md#confirmation).
-- **Changing.** A thing that the reader can change has "Edit", which opens an
-  [edit dialog](components.md#edit-dialog). For a thing with a screen of its
-  own, "Edit" is a [button](components.md#button) with the screen's buttons
-  ([Shell](shell.md)). For any other thing, "Edit" is a
-  [row button](components.md#row-button) at the end of the thing's row.
-- **What was made.** When a screen does not show what the screen's dialog
-  made, the screen shows a [success message](components.md#success-message)
-  under the screen's heading. The success message says what was made and links
-  to what was made.
-- **What was removed.** When the reader removes the thing that a screen shows,
-  the screen of what held the thing opens. That screen has a
-  [success message](components.md#success-message) under its heading, and the
-  success message says what was removed.
+- **Editing.** Every editable record has an "Edit" button that opens an
+  [edit dialog](components.md#edit-dialog). If the record has its own screen,
+  "Edit" is a [button](components.md#button) placed with the screen's buttons
+  ([Shell](shell.md)). Otherwise, "Edit" is a
+  [row button](components.md#row-button) at the end of the record's row.
+- **Creation feedback.** When a dialog creates a record that is not shown on the
+  current screen, the screen displays a
+  [success message](components.md#success-message) under its heading naming and
+  linking to the created record.
+- **Removal feedback.** When the reader removes the record shown on the current
+  screen, the parent container's screen opens and displays a
+  [success message](components.md#success-message) under its heading naming the
+  removed record.
