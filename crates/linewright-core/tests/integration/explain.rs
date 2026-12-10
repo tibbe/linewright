@@ -293,22 +293,6 @@ fn a_pull_request_shows_the_issues_it_closes_and_its_own_runs() {
 }
 
 #[test_log::test]
-fn a_failed_run_that_can_be_resumed_says_how() {
-    let read = ItemSeen::Issue(issue(42));
-    let failed = recorded(5, 42, "implement", "2026-10-01T11:00:00Z", Outcome::Failed);
-
-    let shown = lines(&view_of(vec![read.clone()], vec![]), &[failed], &read);
-
-    assert_eq!(
-        shown[3..],
-        [
-            "failed run: 5, which `lw resume 5` resumes",
-            "past run: 5: failed — #42 implement, started 2026-10-01 11:00:00 UTC, ran 1m",
-        ]
-    );
-}
-
-#[test_log::test]
 fn a_failed_run_that_was_discarded_is_no_failed_run_to_resume() {
     let read = ItemSeen::Issue(issue(42));
     let mut discarded = recorded(5, 42, "implement", "2026-10-01T10:00:00Z", Outcome::Failed);

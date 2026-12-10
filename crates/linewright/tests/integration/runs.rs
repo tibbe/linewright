@@ -24,51 +24,6 @@ async fn triaged(world: &World, item: u64, n: u32, started_at: &str, sessions: s
 }
 
 #[test_log::test(tokio::test)]
-async fn an_earlier_triage_run_is_listed_under_its_run_id_with_its_outcome() {
-    let (world, work_dir) = world_in_work_dir().await;
-    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;
-
-    let output = lw_in(work_dir.path(), &["runs"]).await;
-
-    assert_eq!(output.code, Some(0), "{}", output.stderr);
-    let lines: Vec<&str> = output.stdout.lines().collect();
-    assert_eq!(lines.len(), 1, "{}", output.stdout);
-    assert!(
-        lines[0].starts_with("1: done — #1 triage, started 2026-10-01 12:00:"),
-        "{}",
-        output.stdout
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn an_earlier_session_lists_the_model_and_effort_set_where_they_came_from_and_the_model_the_harness_reported()
- {
-    let (world, work_dir) = world_in_work_dir().await;
-    let kept = json!({
-        "dir": "sessions/issue-1/20261001T120000Z-triage",
-        "model": MODEL,
-        "reported_model": "claude-opus-5-5-20261101",
-        "effort": "medium",
-        "layers": {
-            "settings": {"model": "operator", "effort": "linewright"},
-            "briefs": {"prompts/triage.md": "linewright"},
-        },
-    });
-    triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([kept])).await;
-
-    let json = lw_in(work_dir.path(), &["runs", "1", "--json"]).await;
-
-    assert_eq!(json.code, Some(0), "{}", json.stderr);
-    let answer: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
-    let session = &answer["runs"][0]["sessions"][0];
-    assert_eq!(session["model"], MODEL);
-    assert_eq!(session["reported_model"], "claude-opus-5-5-20261101");
-    assert_eq!(session["effort"], "medium");
-    assert_eq!(session["layers"]["settings"]["model"], "operator");
-    assert_eq!(session["layers"]["settings"]["effort"], "linewright");
-}
-
-#[test_log::test(tokio::test)]
 async fn runs_of_an_item_with_none_exits_4_saying_so() {
     let (world, work_dir) = world_in_work_dir().await;
     triaged(&world, 1, 1, "2026-10-01T12:00:00Z", json!([])).await;

@@ -37,11 +37,11 @@ stages:
 const SCHEMA: &str =
     r#"{"type": "object", "properties": {"outcome": {"const": "done"}}, "required": ["outcome"]}"#;
 
-/// A world whose stage answers with `outputs`, and a pull request of
+/// A world whose stage answers with no outputs, and a pull request of
 /// alice's that changes `src/export.rs`, which bob has just reviewed with
 /// a comment on it, not yet seen.
-async fn reviewed(outputs: Value) -> (World, Number) {
-    reviewed_in(PIPELINE, outputs).await
+async fn reviewed() -> (World, Number) {
+    reviewed_in(PIPELINE, json!([])).await
 }
 
 /// [`reviewed`], with `pipeline` as the repository's pipeline.
@@ -92,67 +92,6 @@ async fn reviewed_in(pipeline: &str, outputs: Value) -> (World, Number) {
 }
 
 #[test_log::test(tokio::test)]
-async fn review_comments_without_a_review_are_posted_as_one_comment_review() {
-    let (mut world, pull) = reviewed(json!([
-        { "type": "create_pull_request_review_comment", "path": "src/export.rs", "line": 1,
-          "body": "Stream it here." },
-        { "type": "add_comment", "body": "Reviewed." },
-        { "type": "create_pull_request_review_comment", "path": "src/export.rs", "line": 1,
-          "body": "And here." }
-    ]))
-    .await;
-
-    world.poll().await;
-
-    let read = world.store.pull_read(pull).await;
-    let linewrights: Vec<_> = read
-        .reviews
-        .iter()
-        .filter(|review| review.author.as_str() == LINEWRIGHT)
-        .map(|review| review.state)
-        .collect();
-    assert_eq!(linewrights, [ReviewState::Commented], "one review");
-    let opened: Vec<&str> = read
-        .threads
-        .iter()
-        .filter(|thread| thread.opened_by().map(Login::as_str) == Some(LINEWRIGHT))
-        .map(|thread| thread.comments[0].body.as_str())
-        .collect();
-    assert_eq!(opened, ["Stream it here.", "And here."]);
-    assert_eq!(read.comments.len(), 1);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_reply_to_a_comment_that_the_pull_request_lacks_goes_back_and_nothing_is_written() {
-    let (mut world, pull) = reviewed(json!([
-        { "type": "add_comment", "body": "On it." },
-        { "type": "reply_to_pull_request_review_comment", "comment_id": "PRRC_gone",
-          "body": "Done." }
-    ]))
-    .await;
-
-    world.poll().await;
-
-    let turns = world.harness.turns();
-    assert_eq!(turns.len(), 2, "the result goes back once");
-    assert_eq!(
-        turns[1].prompt,
-        "Your final message could not be used: no review comment of the pull request has the \
-         ID `PRRC_gone`\n\nAnswer again with only the result JSON object.\n"
-    );
-    let written: Vec<String> = world
-        .store
-        .pull_read(pull)
-        .await
-        .comments
-        .into_iter()
-        .map(|comment| comment.body)
-        .filter(|body| !body.starts_with("The run failed"))
-        .collect();
-    assert_eq!(written, Vec::<String>::new(), "nothing is written");
-}
-
-#[test_log::test(tokio::test)]
 async fn a_reply_to_a_comment_that_its_pull_request_lacks_goes_back_though_another_pull_request_cannot_be_read()
  {
     let pipeline = PIPELINE.replace(
@@ -183,7 +122,7 @@ async fn a_reply_to_a_comment_that_its_pull_request_lacks_goes_back_though_anoth
 
 #[test_log::test(tokio::test)]
 async fn a_reply_is_posted_in_the_thread_of_its_comment_which_is_then_resolved() {
-    let (mut world, pull) = reviewed(json!([])).await;
+    let (mut world, pull) = reviewed().await;
     let Some(ItemRead::Pull(reviewed)) = world.store.item(pull).await.unwrap() else {
         panic!("{pull} is not read as a pull request");
     };

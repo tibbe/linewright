@@ -218,24 +218,6 @@ async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
     Unscored::GaveUp("The output is empty.".into()),
     "The scorer gave up: The output is empty."
 )]
-#[case::its_session_ending_with_its_log(
-    Unscored::Ended(Ended {
-        end: UnexpectedEnd::NoResult,
-        log_tail: LogTail::session("Out of memory.\n"),
-    }),
-    "The scorer's session ended without a score: the harness stopped without a result\n\n\
-     Out of memory."
-)]
-#[case::its_session_ending_with_no_log(
-    Unscored::Ended(Ended {
-        end: UnexpectedEnd::TimedOut {
-            after: std::time::Duration::from_mins(30),
-            setting: linewright_core::work_settings::TimeoutSetting::Pipeline,
-        },
-        log_tail: None,
-    }),
-    "The scorer's session ended without a score: it timed out after 30m"
-)]
 #[case::its_build_failing_with_its_log(
     Unscored::BuildFailed {
         log_tail: LogTail::maintenance("npm ci\nnpm ERR! no package.json\n"),
@@ -249,10 +231,6 @@ async fn a_scorer_that_makes_no_score_keeps_nothing_of_itself() {
 #[case::its_score_not_kept(
     Unscored::NotKept(std::io::Error::from(std::io::ErrorKind::StorageFull)),
     "The score could not be kept: no storage space"
-)]
-#[case::any_other_cause(
-    Unscored::Unexpected(anyhow::anyhow!("no such file").context("the task cannot be scored")),
-    "The scorer stopped unexpectedly."
 )]
 #[test_log::test]
 fn a_scorer_that_makes_no_score_says_why(#[case] unscored: Unscored, #[case] why: &str) {

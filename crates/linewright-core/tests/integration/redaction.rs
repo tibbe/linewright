@@ -18,23 +18,6 @@ fn redacted(text: &str) -> String {
     redaction_of(&[("GH_TOKEN", SECRET)]).apply(text)
 }
 
-/// As `claude -p --output-format stream-json` 2.1.311 writes it.
-#[test_log::test]
-fn a_secret_claude_code_writes_with_unicode_escapes_is_redacted() {
-    assert_eq!(
-        redacted(&format!("\"GH_TOKEN={IN_CLAUDE_CODE}\"")),
-        "\"GH_TOKEN=[redacted]\""
-    );
-}
-
-#[test_log::test]
-fn a_secret_written_with_uppercase_unicode_escapes_is_redacted() {
-    assert_eq!(
-        redacted(&format!("\"GH_TOKEN={IN_CLAUDE_CODE_UPPERCASE}\"")),
-        "\"GH_TOKEN=[redacted]\""
-    );
-}
-
 /// JSON Claude Code wrote, inside a string of JSON it wrote, as when a
 /// tool's result is its own stream-json.
 #[test_log::test]

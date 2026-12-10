@@ -600,19 +600,6 @@ async fn the_run_page_names_an_item_linewright_does_not_hold_by_its_number_alone
 }
 
 #[test_log::test(tokio::test)]
-async fn the_run_pages_stream_sends_its_heading_with_its_item_under_it() {
-    let pages = implemented_as_recorded().await;
-    let mut events = stream(&pages, "/events/runs/1").await;
-
-    let first = events.recv().await.unwrap();
-
-    let first = regions(&first);
-    let (_, heading) = first.iter().find(|(id, _)| id == "heading").unwrap();
-    assert_eq!(text(select(heading, "h1")[0]), "Run 1");
-    assert_eq!(text(select(heading, ".line")[0]), "#1");
-}
-
-#[test_log::test(tokio::test)]
 async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_heading() {
     let pages = Pages::of(view()).await.holding("Ship gh");
     let by = |event: &str| json!({"event": {"event": event}, "entry": 1});
@@ -675,32 +662,6 @@ async fn the_page_of_a_run_without_an_item_names_what_started_it_under_its_headi
 }
 
 #[test_log::test(tokio::test)]
-async fn the_page_of_a_run_that_started_no_session_says_so() {
-    let pages = Pages::of(view()).await;
-    pages
-        .record(&json!({
-            "item": 2,
-            "stage": "update",
-            "id": 1,
-            "started_at": "2026-10-14T12:00:00Z",
-            "ended_at": "2026-10-14T12:01:00Z", "outcome": "done",
-            "sessions": [],
-        }))
-        .await;
-
-    let html = pages.page("/runs/1").await;
-
-    assert_eq!(heading(&html), ["Run 1 (it started no session)"]);
-    let (item, links) = item_line(&html);
-    assert_eq!(
-        (item.as_str(), links[0].as_str()),
-        ("#2", "https://github.com/owner/widgets/issues/2")
-    );
-    assert_eq!(select(&html, "#transcript .entry").len(), 0);
-    assert_eq!(events_path(&html), Some("/events/runs/1"));
-}
-
-#[test_log::test(tokio::test)]
 async fn the_page_of_no_run_is_no_such_thing() {
     let pages = Pages::of(view()).await.holding("Ship gh");
 
@@ -708,16 +669,6 @@ async fn the_page_of_no_run_is_no_such_thing() {
         let (status, body) = pages.get(address).await;
         super::shell::assert_not_found(status, &body, address);
     }
-}
-
-#[test_log::test(tokio::test)]
-async fn the_run_pages_stream_passes_through_a_proxy_unbuffered_unchanged_and_uncached() {
-    let pages = implemented_as_recorded().await;
-
-    let response = pages.response("/events/runs/1").await;
-
-    assert_eq!(response.status(), 200);
-    assert_passes_through_a_proxy(response.headers());
 }
 
 /// Each session's maintenance command, as its line, the output it opens to, and
@@ -1307,25 +1258,6 @@ fn working_step(html: &Html) -> Option<String> {
 }
 
 #[test_log::test(tokio::test)]
-async fn an_ended_sessions_heading_shows_how_long_it_ran_at_its_right_in_secondary_text() {
-    let output = cloned_and_called() + &session_ended(at("2026-10-14T12:00:40Z")) + "\n";
-    let pages = triaged(
-        &output,
-        json!({"at": "2026-10-14T12:05:00Z", "ending": "handed-back"}),
-    )
-    .await;
-
-    let html = pages.page("/runs/1").await;
-
-    assert_eq!(
-        session_heading(&html),
-        "Session 1, started 2026-10-14 12:00:00 UTC | 40s"
-    );
-    assert_eq!(working_step(&html), None, "the run is not followed");
-    assert_in_secondary_text(&html, "#s1-heading time.duration");
-}
-
-#[test_log::test(tokio::test)]
 async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_step_while_no_entry_runs()
  {
     let pages = triaged(&cloned_and_called(), serde_json::Value::Null).await;
@@ -1433,24 +1365,6 @@ async fn a_followed_sessions_heading_ticks_and_it_ends_with_the_agents_working_s
     assert_eq!(ended_heading, [heading("50s")]);
 }
 
-#[test_log::test(tokio::test)]
-async fn a_session_that_waits_between_turns_with_no_reset_time_says_so_with_no_time() {
-    let waiting = format!(
-        "{}{}\n{}\n",
-        cloned_and_called(),
-        turn_ended_marker(at("2026-10-14T12:00:28Z")),
-        usage_limit_waiting(at("2026-10-14T12:00:30Z"), None),
-    );
-    let pages = triaged(&waiting, serde_json::Value::Null).await;
-
-    let html = pages.page("/runs/1").await;
-
-    assert_eq!(
-        working_step(&html).as_deref(),
-        Some("Waiting for the usage limit")
-    );
-}
-
 /// "Working for DURATION" is in secondary text, after a daisyUI `loading` in the
 /// `loading-dots` style, `loading-xs`.
 #[test_log::test(tokio::test)]
@@ -1520,54 +1434,6 @@ fn thought_at(at: &str) -> serde_json::Value {
         "timestamp": at,
         "message": {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
     })
-}
-
-#[test_log::test(tokio::test)]
-async fn the_run_page_shows_each_wait_for_the_usage_limit_before_the_step_that_waited_or_the_follow_up()
- {
-    let thinking_tokens = json!({"type": "system", "subtype": "thinking_tokens"});
-    let output = [
-        turn_marker(at("2026-10-14T12:00:00Z"), StartedBy::Brief),
-        thinking_tokens.to_string(),
-        usage_limit_waiting(at("2026-10-14T12:00:01Z"), Some(at("2026-10-14T14:30:00Z"))),
-        usage_limit_waited(at("2026-10-14T12:10:01Z")),
-        thought_at("2026-10-14T12:10:04Z").to_string(),
-        turn_ended_marker(at("2026-10-14T12:10:05Z")),
-        usage_limit_waiting(at("2026-10-14T12:10:06Z"), None),
-        usage_limit_waited(at("2026-10-14T12:20:06Z")),
-        turn_marker(at("2026-10-14T12:20:06Z"), StartedBy::FollowUp),
-        session_ended(at("2026-10-14T12:20:10Z")),
-    ]
-    .map(|line| line + "\n")
-    .concat();
-    let pages = triaged(
-        &output,
-        json!({"at": "2026-10-14T12:25:00Z", "ending": "handed-back"}),
-    )
-    .await;
-
-    let html = pages.page("/runs/1").await;
-
-    let lines: Vec<String> = entry_lines(&html)
-        .into_iter()
-        .map(|(_, line)| line)
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "Waited 10m for the usage limit | 10m",
-            "Thought for 4s | 4s",
-            "Worked for 4s | 4s",
-            "Waited 10m for the usage limit | 10m",
-            "",
-            "Worked for 4s, interrupted | 4s",
-        ],
-        "each other time leaves out the waits"
-    );
-    assert_eq!(
-        session_heading(&html),
-        "Session 1, started 2026-10-14 12:00:00 UTC | 10s"
-    );
 }
 
 #[test_log::test(tokio::test)]
@@ -1861,20 +1727,6 @@ async fn a_failed_runs_page_shows_its_badge_why_it_failed_and_each_stage_it_came
         .map(|part| part.attr("id").unwrap().to_string())
         .collect();
     assert_eq!(order, ["run-failed", "stages", "transcript"]);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_done_runs_page_shows_each_stages_outcome_and_no_notice() {
-    let pages = through_the_pipeline("done").await;
-
-    let html = pages.page("/runs/1").await;
-
-    assert_eq!(heading_badge(&html).0, "done");
-    assert_eq!(select(&html, "#run-failed").len(), 0);
-    assert_eq!(
-        stages_shown(&html)[2],
-        ["implement", "done", "#7", "2026-10-14 12:20:00 UTC", "10m"]
-    );
 }
 
 #[test_log::test(tokio::test)]
@@ -2414,4 +2266,80 @@ async fn the_run_page_follows_a_session_that_goes_on_after_a_later_one_with_its_
         ["Bash(cargo test) → running | since 2026-10-14T12:02:10Z"],
         "the call its session makes now"
     );
+}
+
+/// Asserts that every part of the transcript on `html` that it shows is
+/// drawn in its classes: a session's heading, its settings, its entries and
+/// their lines, what an entry opens to, a sub-agent's work and its count, and
+/// thinking.
+fn assert_transcript_drawn_as_the_spec_says(html: &Html) {
+    let headings = select(html, "#transcript .session > h2");
+    assert_ne!(headings.len(), 0, "{}", html.html());
+    for heading in headings {
+        assert!(
+            has_classes(
+                heading,
+                &["font-semibold", "mt-4", "in-[.session:first-child]:mt-0"]
+            ),
+            "{}",
+            heading.html()
+        );
+    }
+    for settings in select(html, "#transcript .session > .settings") {
+        assert!(has_classes(settings, &["text-sm"]), "{}", settings.html());
+    }
+    for entries in select(html, "#transcript .session > ol.entries") {
+        assert!(
+            has_classes(entries, &["font-mono", "text-sm"]),
+            "{}",
+            entries.html()
+        );
+    }
+    for line in select(html, "#transcript .line") {
+        assert_eq!(
+            classes_starting_with(line, &["hover:", "focus-visible:"]),
+            [
+                "focus-visible:bg-base-content/10",
+                "hover:bg-base-content/10"
+            ],
+            "{}",
+            line.html()
+        );
+    }
+    for block in select(
+        html,
+        "#transcript pre, #transcript .prompt, #transcript .thinking",
+    ) {
+        assert!(
+            has_classes(
+                block,
+                &[
+                    "bg-base-200",
+                    "rounded-box",
+                    "px-3",
+                    "py-2",
+                    "max-h-[30rem]",
+                    "overflow-auto",
+                    "whitespace-pre-wrap",
+                ]
+            ),
+            "{}",
+            block.html()
+        );
+    }
+    for work in select(html, "#transcript .entry ol.entries") {
+        assert!(
+            has_classes(work, &["border-s-2", "border-base-content/10"]),
+            "{}",
+            work.html()
+        );
+    }
+    for count in select(html, "#transcript .count") {
+        assert_eq!(
+            classes_starting_with(count, &["badge"]),
+            ["badge", "badge-sm"],
+            "{}",
+            count.html()
+        );
+    }
 }

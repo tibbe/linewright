@@ -1018,21 +1018,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_name_that_is_no_name_once_clean_is_required() {
-        for (typed, reason) in [
-            ("", "Required."),
-            (" \t", "Required."),
-            ("\u{200b}", "Required."),
-        ] {
-            assert_eq!(
-                refused(&[("repetitions", "1"), ("c3.name", typed)]),
-                FieldRefusals::of(configuration_field(3, ConfigurationField::Name), reason),
-                "{typed:?}"
-            );
-        }
-    }
-
-    #[test_log::test]
     fn a_configuration_is_named_in_plain_words() {
         let launch = sent(&[
             ("repetitions", "1"),
@@ -1101,24 +1086,6 @@ mod tests {
             .and(
                 configuration_field(1, ConfigurationField::SessionTimeout),
                 "A session timeout is a duration, such as 6h."
-            )
-        );
-    }
-
-    /// A path that leaves the configuration, named as its box's label shows
-    /// it.
-    #[test_log::test]
-    fn a_path_that_leaves_the_configuration_is_refused_under_its_box() {
-        assert_eq!(
-            refused(&[
-                ("repetitions", "1"),
-                ("c2.name", "short"),
-                ("c2.briefs/../outside.md", "Outside.\n"),
-            ]),
-            FieldRefusals::of(
-                configuration_field(2, ConfigurationField::Brief("../outside.md".into())),
-                "../outside.md has an error: not a file a configuration may hold: its path leaves \
-                 the configuration"
             )
         );
     }

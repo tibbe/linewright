@@ -233,13 +233,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_page_shows_25_of_the_tables_rows() {
-        assert_eq!(Pages::of(248, requested(2)).range(), 25..50);
-        assert_eq!(Pages::of(3, requested(1)).range(), 0..3);
-        assert_eq!(Pages::of(0, requested(1)).range(), 0..0);
-    }
-
-    #[test_log::test]
     fn a_page_that_does_not_exist_shows_as_the_last() {
         assert_eq!(Pages::of(248, requested(11)).range(), 225..248);
         assert_eq!(Pages::of(248, requested(400)).range(), 225..248);

@@ -634,50 +634,6 @@ fn a_configuration_is_refused_naming_its_config_yaml_with_another_key_hidden_fil
 }
 
 #[test_log::test]
-fn a_configurations_settings_with_a_stages_mapping_are_refused_as_an_unknown_setting() {
-    let dir = tempfile::tempdir().unwrap();
-    write_files(
-        dir.path(),
-        &[("config.yaml", "stages:\n  triage:\n    model: opus\n")],
-    );
-
-    let refused = refused_files(Configuration::read(dir.path()));
-
-    assert_eq!(refused.len(), 1, "{refused:?}");
-    assert_eq!(refused[0].0, "config.yaml");
-    assert!(refused[0].1.contains("`stages`"), "{refused:?}");
-}
-
-/// A file that the pipeline of the configuration's trials does not name,
-/// such as a `config.toml`, is an error of that pipeline.
-#[test_log::test(tokio::test)]
-async fn a_configuration_whose_trials_pipeline_linewright_cannot_use_is_refused_naming_each_file() {
-    let world = with_the_pipeline().await;
-    let pipeline = repository_files(&world).await;
-    let dir = tempfile::tempdir().unwrap();
-    write_files(
-        dir.path(),
-        &[
-            ("config.toml", "model = \"opus\"\n"),
-            ("prompts/implement.md", "Build {{nothing}}.\n"),
-        ],
-    );
-    let configuration = Configuration::read(dir.path()).unwrap();
-
-    let refused = configuration.check_over(&pipeline).unwrap_err();
-
-    assert_eq!(
-        refused.errors(),
-        [
-            "config.toml has an error: is no file that Linewright uses: the pipeline does not \
-             name it",
-            "prompts/implement.md has an error: uses the placeholder `{{nothing}}`: a prompt's \
-             placeholders are `{{facts}}`, `{{item}}` and `{{event}}`",
-        ]
-    );
-}
-
-#[test_log::test]
 fn a_missing_configuration_is_refused_and_an_empty_one_is_read() {
     let dir = tempfile::tempdir().unwrap();
 

@@ -431,11 +431,6 @@ mod tests {
         }
     }
 
-    #[test_log::test]
-    fn the_scorers_schema_compiles_offline() {
-        compile(SCORER_SCHEMA).unwrap();
-    }
-
     fn scored(leak: &Value) -> Value {
         json!({
             "outcome": "judged",

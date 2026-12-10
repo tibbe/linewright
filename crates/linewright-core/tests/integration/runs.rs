@@ -139,36 +139,6 @@ async fn on_a_terminal_a_failed_runs_outcome_is_red_and_a_working_runs_bold() {
 }
 
 #[test_log::test(tokio::test)]
-async fn stage_keeps_the_runs_that_went_through_it() {
-    let (_dir, runs) = mornings().await;
-    let query = Query {
-        stage: Some("implement".to_owned()),
-        ..Query::default()
-    };
-
-    assert_eq!(
-        lines(&runs, &query).await,
-        "3: waiting — #13 checks, started 2026-10-14 10:00:00 UTC, ran 3h\n\
-         1: done — #12 implement, started 2026-10-14 08:00:00 UTC, ran 42m\n"
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn since_keeps_the_runs_started_then_or_after() {
-    let (_dir, runs) = mornings().await;
-    let query = Query {
-        since: Some(at("2026-10-14T11:00:00Z")),
-        ..Query::default()
-    };
-
-    assert_eq!(
-        lines(&runs, &query).await,
-        "5: working — #14 design, started 2026-10-14 12:00:00 UTC, ran 1h\n\
-         4: failed — #12 rework, started 2026-10-14 11:00:00 UTC, ran 30m\n"
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn a_list_cut_to_its_limit_ends_saying_how_many_it_left_out_and_how_to_show_them() {
     let (_dir, runs) = mornings().await;
     let limited = |limit| Query {

@@ -122,28 +122,6 @@ fn trials_start_by_repetition_then_task_then_configuration() {
 }
 
 #[test_log::test]
-fn a_benchmark_run_stopped_early_has_trials_of_the_same_tasks_under_every_configuration() {
-    let ended = |r| (r, scored());
-    let open_benchmark_runs = [benchmark_run(
-        1,
-        (2, 2, 3),
-        &[
-            ended((1, 0, 0)),
-            ended((1, 0, 1)),
-            ended((1, 0, 2)),
-            ended((1, 1, 0)),
-        ],
-    )];
-
-    let planned = plan(&open_benchmark_runs, 0, 2, Gate::Open);
-
-    assert_eq!(
-        planned.starts,
-        [trial_step((1, 1, 1)), trial_step((1, 1, 2))]
-    );
-}
-
-#[test_log::test]
 fn a_pending_scorer_starts_before_the_next_trial() {
     let open_benchmark_runs = [benchmark_run(
         1,

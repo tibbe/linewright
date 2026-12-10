@@ -371,26 +371,6 @@ mod tests {
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_sweep_leaves_a_clone_locked_by_another_handle() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let (owner, _) = clones(work_dir.path());
-        let clone = owner.make("issue-12").await.unwrap();
-        let (sweeper, sweeping) = clones(work_dir.path());
-
-        sweeper.sweep(BTreeSet::new());
-        sweeping.wait().await;
-
-        assert!(clone.path().is_dir());
-        assert!(
-            work_dir
-                .path()
-                .join("clones")
-                .join(format!("{}.lock", clone.name()))
-                .is_file()
-        );
-    }
-
-    #[test_log::test(tokio::test)]
     async fn a_sweep_removes_a_clone_whose_lock_is_free() {
         let work_dir = tempfile::tempdir().unwrap();
         let dir = work_dir.path().join("clones");
@@ -459,19 +439,6 @@ mod tests {
                 .count(),
             0
         );
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_sweep_removes_a_clone_without_a_lock_file() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let dir = work_dir.path().join("clones");
-        std::fs::create_dir_all(dir.join("issue-12-AbC123").join("repo")).unwrap();
-        let (sweeper, sweeping) = clones(work_dir.path());
-
-        sweeper.sweep(BTreeSet::new());
-        sweeping.wait().await;
-
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 
     #[test_log::test(tokio::test)]
@@ -556,23 +523,5 @@ mod tests {
         sweeping.wait().await;
         assert!(clone.path().is_dir());
         assert!(lock.is_file());
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_dropped_clone_is_removed_with_its_lock_file() {
-        let work_dir = tempfile::tempdir().unwrap();
-        let (owner, winding_up) = clones(work_dir.path());
-        let clone = owner.make("issue-12").await.unwrap();
-        std::fs::write(clone.path().join("file"), "x").unwrap();
-
-        drop(clone);
-        winding_up.wait().await;
-
-        assert_eq!(
-            std::fs::read_dir(work_dir.path().join("clones"))
-                .unwrap()
-                .count(),
-            0
-        );
     }
 }

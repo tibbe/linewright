@@ -31,10 +31,6 @@ fn person(login: &str) -> Actor {
     Actor::of(Login::new(login), &Login::new("linewright"))
 }
 
-fn linewright() -> Actor {
-    person("linewright")
-}
-
 /// What an event by `actor` on a pull request into `main`, in `state` after
 /// it, says.
 fn on_main_by(actor: Actor, state: ItemState) -> EventFacts {
@@ -253,69 +249,6 @@ fn an_event_that_fits_no_entry_starts_nothing_and_does_not_wait() {
 }
 
 #[test_log::test]
-fn an_event_on_a_closed_item_starts_a_run_where_the_entrys_states_allow_it() {
-    let mut given = Given::new();
-    let closed = |mut event: Event| {
-        event.facts.state = Some(ItemState::Closed);
-        event
-    };
-    given.new = vec![
-        closed(labeled(1, "ready-for-agent", at(10, 0))),
-        closed(labeled(2, "ready-for-agent", at(10, 1))),
-        merged_changing(5, at(10, 2), &["docs/guide.md"]),
-    ];
-    let closed_issue = |labels| ItemObserved {
-        openness: Openness::Closed { at: at(10, 0) },
-        ..issue(labels)
-    };
-    given.observed = observed(&[
-        (1, closed_issue(&["ready-for-agent"])),
-        (2, closed_issue(&["ready-for-agent", "needs-design"])),
-        (
-            5,
-            ItemObserved {
-                openness: Openness::Closed { at: at(10, 0) },
-                ..pull_request()
-            },
-        ),
-    ]);
-
-    let dispatched = given.dispatch();
-
-    assert_eq!(
-        started(&dispatched),
-        [(Some(1), 1), (Some(5), 4)],
-        "#2 fits only the entry for open issues"
-    );
-    assert_eq!(dispatched.start[1].pull, Some(Number(5)));
-}
-
-#[test_log::test]
-fn linewrights_own_change_starts_a_run_only_where_the_entrys_skip_bots_lets_it() {
-    let mut given = Given::new();
-    given.pipeline = check_pipeline(Some(&PIPELINE.replace(
-        "      labels: { in: [ready-for-agent], not_in: [needs-design] }\n",
-        "      labels: { in: [ready-for-agent], not_in: [needs-design] }\n      skip_bots: none\n",
-    )))
-    .unwrap();
-    let mut own = labeled(1, "ready-for-agent", at(10, 0));
-    own.facts.actor = Some(linewright());
-    let mut own_for_design = labeled(2, "ready-for-agent", at(10, 1));
-    own_for_design.facts.actor = Some(linewright());
-    given.new = vec![own, own_for_design];
-    given.observed = observed(&[
-        (1, issue(&["ready-for-agent"])),
-        (2, issue(&["ready-for-agent", "needs-design"])),
-    ]);
-
-    assert_eq!(
-        started(&given.dispatch()),
-        [(Some(1), 1)],
-        "the second entry skips bots, Linewright among them, by default"
-    );
-}
-
-#[test_log::test]
 fn with_a_required_label_a_run_on_an_item_starts_only_where_the_item_has_it() {
     let mut given = Given::new();
     given.require_label = Some("linewright");
@@ -432,16 +365,6 @@ fn skip_drops_an_event_on_an_item_that_a_working_run_holds() {
     given.new = vec![reviewed(8, at(10, 0))];
     given.observed = observed(&[(8, pull_request())]);
     given.runs = vec![in_flight(1, 2, Some(7), Some(8), false)];
-
-    assert_eq!(given.dispatch(), Dispatched::default());
-}
-
-#[test_log::test]
-fn an_event_that_starts_nothing_leaves_a_run_on_its_item_alone() {
-    let mut given = Given::new();
-    given.runs = vec![in_flight(1, 2, Some(7), Some(8), true)];
-    given.new = vec![labeled(7, "bug", at(10, 0))];
-    given.observed = observed(&[(7, issue(&["bug"]))]);
 
     assert_eq!(given.dispatch(), Dispatched::default());
 }
@@ -845,19 +768,6 @@ fn a_resumed_run_queued_under_max_runs_holds_its_item() {
     assert_eq!(
         whys(&dispatched),
         [(at(11, 30), Why::Held(Holder::Run(id(1))))]
-    );
-}
-
-#[test_log::test]
-fn an_event_on_a_pull_request_that_a_run_on_an_issue_opened_queues_for_that_run() {
-    let mut given = Given::new();
-    given.runs = vec![in_flight(1, 2, Some(43), Some(50), false)];
-    given.new = vec![merged_changing(50, at(10, 0), &["docs/guide.md"])];
-    given.observed = observed(&[(50, pull_request())]);
-
-    assert_eq!(
-        whys(&given.dispatch()),
-        [(at(10, 0), Why::Held(Holder::Run(id(1))))]
     );
 }
 

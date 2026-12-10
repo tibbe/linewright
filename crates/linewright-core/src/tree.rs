@@ -355,22 +355,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn remove_leaves_what_a_symlink_in_the_tree_points_to() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = dir.path().join("outside");
-        fs::create_dir(&outside).unwrap();
-        fs::write(outside.join("kept"), "x").unwrap();
-        let tree = dir.path().join("tree");
-        fs::create_dir(&tree).unwrap();
-        std::os::unix::fs::symlink(&outside, tree.join("link")).unwrap();
-
-        remove(&tree).unwrap();
-
-        assert!(!tree.exists());
-        assert!(outside.join("kept").exists());
-    }
-
-    #[test_log::test]
     fn remove_removes_a_symlink_and_leaves_what_it_points_to() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("target");

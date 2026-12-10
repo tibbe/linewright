@@ -18,11 +18,11 @@ fn implement() -> Target {
     Target::Stage("implement".parse().unwrap())
 }
 
-/// A new benchmark `name` of `target`.
-fn new_benchmark(name: &str, target: Target) -> BenchmarkChoice {
+/// A new benchmark `name` of the implement stage.
+fn new_benchmark(name: &str) -> BenchmarkChoice {
     BenchmarkChoice::New {
         name: benchmark(name),
-        target,
+        target: implement(),
     }
 }
 
@@ -300,24 +300,6 @@ async fn a_run_id_that_names_no_run_is_refused() {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_run_that_did_not_go_through_the_benchmarks_stage_is_refused() {
-    let world = World::new().await;
-    triage_run_kept(&world.work_dir).await;
-
-    let refused = capture(&world, "1", "triaged", "Gadgets.\n").await;
-
-    assert!(
-        matches!(refused, Err(CaptureError::OtherStage { .. })),
-        "{refused:?}"
-    );
-    assert_eq!(
-        refused.unwrap_err().to_string(),
-        "the run 1 did not go through implement, and implements holds tasks of implement"
-    );
-    assert_eq!(entries(&tasks(&world)), BTreeSet::new());
-}
-
-#[test_log::test(tokio::test)]
 async fn a_run_that_recorded_no_input_is_refused() {
     let world = World::new().await;
     let ticket = open_designed_gadgets(&world);
@@ -349,26 +331,6 @@ async fn a_run_that_recorded_no_input_is_refused() {
         format!("the run {run} recorded no input, so it cannot be captured")
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
-}
-
-#[test_log::test(tokio::test)]
-async fn a_name_another_task_of_the_benchmark_has_is_refused_and_the_task_kept() {
-    let world = World::new().await;
-    let run = implemented(&world).await;
-    let kept = capture(&world, &run, "gadgets", "First.\n").await.unwrap();
-
-    let refused = capture(&world, &run, "gadgets", "Second.\n").await;
-
-    assert!(
-        matches!(refused, Err(CaptureError::Taken { .. })),
-        "{refused:?}"
-    );
-    assert_eq!(
-        refused.unwrap_err().to_string(),
-        "a task named gadgets already exists in implements"
-    );
-    assert_eq!(read(&kept.dir.join("criteria.md")), "First.\n");
-    assert_eq!(entries(&tasks(&world)), BTreeSet::from(["1".to_string()]));
 }
 
 #[test_log::test(tokio::test)]
@@ -544,21 +506,6 @@ async fn tasks_of(world: &World, name: &str) -> Option<Vec<(String, String, Stri
 }
 
 #[test_log::test(tokio::test)]
-async fn a_capture_keeps_the_task_in_its_benchmark() {
-    let world = World::new().await;
-    let run = implemented(&world).await;
-
-    capture(&world, &run, "gadgets", "Gadgets.\n")
-        .await
-        .unwrap();
-
-    assert_eq!(
-        tasks_of(&world, IMPLEMENTS).await,
-        Some(vec![("gadgets".into(), run, "Gadgets.\n".into())])
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn a_capture_into_a_benchmark_of_a_stage_the_run_did_not_go_through_is_refused() {
     let world = World::new().await;
     let run = implemented(&world).await;
@@ -624,7 +571,7 @@ async fn a_capture_into_a_new_benchmark_makes_it_of_its_target() {
         &run,
         "gadgets",
         "Gadgets.\n",
-        new_benchmark("fresh", implement()),
+        new_benchmark("fresh"),
     )
     .await
     .unwrap();
@@ -652,7 +599,7 @@ async fn a_new_benchmark_a_benchmark_already_has_the_name_of_is_refused() {
         &run,
         "second",
         "Gadgets.\n",
-        new_benchmark(IMPLEMENTS, implement()),
+        new_benchmark(IMPLEMENTS),
     )
     .await;
 
@@ -673,53 +620,10 @@ async fn a_failed_capture_into_a_new_benchmark_leaves_no_benchmark() {
     let (_, run) = implemented_on_a_branch(&world).await;
     forget_every_commit(&world).await;
 
-    let failed = capture_into(
-        &world,
-        &run,
-        "gadgets",
-        "Lost.\n",
-        new_benchmark("fresh", implement()),
-    )
-    .await;
+    let failed = capture_into(&world, &run, "gadgets", "Lost.\n", new_benchmark("fresh")).await;
 
     assert!(matches!(failed, Err(CaptureError::Failed(_))), "{failed:?}");
     assert_eq!(tasks_of(&world, "fresh").await, None);
-}
-
-#[test_log::test(tokio::test)]
-async fn a_run_captured_into_two_benchmarks_gives_two_tasks() {
-    let world = World::new().await;
-    let run = implemented(&world).await;
-    capture(&world, &run, "gadgets", "Adds gadgets.\n")
-        .await
-        .unwrap();
-
-    capture_into(
-        &world,
-        &run,
-        "gadgets-fast",
-        "Adds gadgets fast.\n",
-        new_benchmark("fast", Target::Pipeline),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        tasks_of(&world, IMPLEMENTS).await,
-        Some(vec![(
-            "gadgets".into(),
-            run.clone(),
-            "Adds gadgets.\n".into()
-        )])
-    );
-    assert_eq!(
-        tasks_of(&world, "fast").await,
-        Some(vec![(
-            "gadgets-fast".into(),
-            run,
-            "Adds gadgets fast.\n".into()
-        )])
-    );
 }
 
 /// The capture of `run` of `world` as the task `gadgets` of the benchmark

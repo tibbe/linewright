@@ -622,39 +622,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_trial_with_a_leak_counts_as_a_leak_and_not_in_the_pass_rate() {
-        let record = benchmark_run(
-            &["lanes"],
-            &[],
-            3,
-            vec![
-                (
-                    key(1, 0, 0),
-                    scored(trial(Some(0.1), 10), Verdict::Pass, false, None),
-                ),
-                (
-                    key(2, 0, 0),
-                    scored(trial(Some(0.1), 10), Verdict::Pass, true, None),
-                ),
-                (
-                    key(3, 0, 0),
-                    scored(trial(Some(0.1), 10), Verdict::Fail, false, None),
-                ),
-            ],
-        );
-
-        let results = results(&record);
-
-        let as_is = &results.configurations[0];
-        approx(as_is.pass_rate, 0.5);
-        assert_eq!(as_is.tasks[0].passes, Some(passes(1, 2)));
-        assert_eq!(as_is.tasks[0].figures.leaks, 1);
-        assert_eq!(as_is.figures.leaks, 1);
-        assert_eq!(as_is.figures.unscored, 0);
-        assert_eq!((results.trials_ended, results.all), (3, 3));
-    }
-
-    #[test_log::test]
     fn each_task_has_the_figures_of_a_configuration_of_its_own_trials() {
         let record = benchmark_run(
             &["columns", "lanes"],

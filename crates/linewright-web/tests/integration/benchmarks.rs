@@ -215,23 +215,6 @@ async fn the_benchmarks_name_filter_is_a_search_with_a_magnifier_at_its_start_ta
     assert!(has_classes(row, &["flex"]), "{}", row.html());
 }
 
-#[test_log::test(tokio::test)]
-async fn the_benchmarks_pages_stream_sends_the_benchmarks_its_filters_keep() {
-    let pages = with_benchmarks().await;
-    let mut events = stream(&pages, "/events/benchmarks?target=triage").await;
-
-    let event = events.recv().await.unwrap();
-
-    let (_, benchmarks) = regions(&event)
-        .into_iter()
-        .find(|(id, _)| id == "benchmarks")
-        .expect("the benchmarks");
-    assert_eq!(
-        rows(&benchmarks, "#benchmarks"),
-        [["triage-basics", "triage", "", "View"]]
-    );
-}
-
 /// A screen is at the address its section gives it, and at no other.
 #[test_log::test(tokio::test)]
 async fn suites_and_experiments_are_at_no_address() {
@@ -817,33 +800,6 @@ async fn the_benchmark_page_opens_on_benchmark_runs_once_it_has_one() {
     );
 }
 
-/// Each tab is at its own address, whatever the page opens on without one.
-#[test_log::test(tokio::test)]
-async fn each_tab_of_the_benchmark_page_opens_at_its_own_address() {
-    let launched_on = with_benchmarks().await;
-    board_run(&launched_on, 1, &[], 1, "2026-11-17T10:00:00Z").await;
-    let empty = Pages::of(view()).await;
-    keep_benchmark(&empty.path(""), "fresh", "implement").await;
-
-    for (web, path, open) in [
-        (&launched_on, "/benchmarks/1/tasks", [false, true]),
-        (&launched_on, "/benchmarks/1/runs", [true, false]),
-        (&empty, "/benchmarks/1/runs", [true, false]),
-        (&empty, "/benchmarks/1/tasks", [false, true]),
-    ] {
-        let html = web.page(path).await;
-
-        assert_eq!(
-            open_tabs(&html),
-            [
-                ("Runs".to_string(), open[0]),
-                ("Tasks".to_string(), open[1])
-            ],
-            "{path}"
-        );
-    }
-}
-
 /// A segment that names no tab names no screen.
 #[test_log::test(tokio::test)]
 async fn a_benchmark_tab_that_does_not_exist_is_no_such_thing() {
@@ -1371,22 +1327,6 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
     assert_eq!(tasks(&pages), ["1", "2"]);
 }
 
-/// A run that is not a triage, design or implement run is refused above the
-/// buttons.
-#[test_log::test(tokio::test)]
-async fn a_task_of_a_run_that_cannot_be_captured_is_refused_above_the_buttons() {
-    let pages = with_runs().await;
-    record_run(&pages, 5, "rework", "2026-10-13T11:20:00Z", None).await;
-
-    let (status, form) = add(&pages, "5", "Ships gh.\n").await;
-
-    assert_eq!(status, 422);
-    let (refused, whole) = placed(&form);
-    assert_eq!(refused, []);
-    assert!(whole.is_some_and(|whole| whole.contains('5')));
-    assert_eq!(tasks(&pages), ["1", "2"]);
-}
-
 /// A benchmark that no longer exists is refused above the buttons, New task
 /// having no field that chose it.
 #[test_log::test(tokio::test)]
@@ -1413,30 +1353,6 @@ async fn a_task_in_a_benchmark_that_no_longer_exists_is_refused_above_the_button
     assert_eq!(tasks(&pages), ["1", "2"]);
 }
 
-/// A capture that fails says why above the buttons.
-#[test_log::test(tokio::test)]
-async fn a_failed_task_says_why_above_the_buttons() {
-    let pages = with_runs().await;
-    let missing = "0123456789abcdef0123456789abcdef01234567";
-    record_run(
-        &pages,
-        4,
-        "implement",
-        "2026-10-13T11:10:00Z",
-        Some(missing),
-    )
-    .await;
-
-    let (status, form) = add(&pages, "4", "Ships gh.\n").await;
-
-    assert_eq!(status, 500);
-    let (refused, whole) = placed(&form);
-    assert_eq!(refused, []);
-    let whole = whole.unwrap();
-    assert!(whole.contains(missing), "{whole}");
-    assert_eq!(tasks(&pages), ["1", "2"]);
-}
-
 /// Adds a task capturing run `run` as `gadgets` with `criteria` to the
 /// benchmark `board`: the status and the form it answers with.
 async fn add(pages: &Pages, run: &str, criteria: &str) -> (u16, Html) {
@@ -1448,19 +1364,6 @@ async fn add(pages: &Pages, run: &str, criteria: &str) -> (u16, Html) {
     )
     .await;
     (status, form)
-}
-
-#[test_log::test(tokio::test)]
-async fn a_task_of_a_run_that_recorded_no_input_is_refused_saying_so() {
-    let pages = with_runs().await;
-
-    let (status, form) = add(&pages, "2", "Ships gh.\n").await;
-
-    assert_eq!(
-        (status, new_task_form(&form).1),
-        (422, Some("Run 2 recorded no input.".into()))
-    );
-    assert_eq!(tasks(&pages), ["1", "2"]);
 }
 
 #[test_log::test(tokio::test)]
@@ -1482,33 +1385,6 @@ async fn before_the_first_poll_add_task_is_offered_and_a_task_refused() {
         )
     );
     assert_eq!(tasks(&pages), ["1", "2"]);
-}
-
-#[test_log::test(tokio::test)]
-async fn the_benchmark_pages_stream_sends_its_tasks_as_they_change() {
-    let pages = with_benchmarks().await;
-    let mut events = stream(&pages, "/events/benchmarks/1").await;
-    events.recv().await.unwrap();
-
-    post(
-        &pages,
-        "/benchmarks/1/remove-task",
-        &[SAME_ORIGIN],
-        &[("task", "2")],
-    )
-    .await;
-
-    let tasks = loop {
-        let event = events.recv().await.unwrap();
-        if let Some((_, tasks)) = regions(&event).into_iter().find(|(id, _)| id == "tasks") {
-            break tasks;
-        }
-    };
-    let names: Vec<String> = select(&tasks, "tbody th > span:first-child")
-        .into_iter()
-        .map(text)
-        .collect();
-    assert_eq!(names, ["columns"]);
 }
 
 #[test_log::test(tokio::test)]

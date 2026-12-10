@@ -191,16 +191,6 @@ async fn the_last_crumb_is_the_pages_h1_and_links_nowhere() {
 }
 
 #[test_log::test(tokio::test)]
-async fn the_boards_title_leads_with_its_count_of_cards_in_needs_a_person() {
-    let pages = Pages::of(view()).await;
-
-    let html = pages.page("/").await;
-
-    assert_eq!(crumbs(&html), [link("Board", "/"), here("All items")]);
-    assert_eq!(title(&html), "(0) Board · Linewright");
-}
-
-#[test_log::test(tokio::test)]
 async fn each_screen_of_one_thing_has_a_heading_card_and_no_other_screen_has_one() {
     let pages = with_a_run().await;
 

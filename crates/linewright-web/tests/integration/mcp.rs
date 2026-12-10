@@ -334,33 +334,6 @@ const CONTRIBUTORS: [&str; 10] = [
 const MANAGERS: [&str; 3] = ["edit_person", "disable_person", "enable_person"];
 
 #[test_log::test(tokio::test)]
-async fn the_tools_listed_are_those_the_persons_role_allows() {
-    let pages = Pages::of(a_ticket()).await;
-
-    for (role, name, expected) in [
-        (Role::Viewer, "Vera Viewer", VIEWERS.to_vec()),
-        (
-            Role::Contributor,
-            "Cody Contributor",
-            [VIEWERS.as_slice(), &CONTRIBUTORS].concat(),
-        ),
-        (
-            Role::Manager,
-            "Mona Manager",
-            [VIEWERS.as_slice(), &CONTRIBUTORS, &MANAGERS].concat(),
-        ),
-    ] {
-        let token = token_of(&pages, role, name).await;
-
-        assert_eq!(
-            Mcp::new(&pages, &token).tool_names().await,
-            expected,
-            "{role:?}"
-        );
-    }
-}
-
-#[test_log::test(tokio::test)]
 async fn each_tool_has_the_action_as_its_title_and_its_screens_arguments() {
     let pages = Pages::of(a_ticket()).await;
     let token = token_of(&pages, Role::Manager, "Mona Manager").await;

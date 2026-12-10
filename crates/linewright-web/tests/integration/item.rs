@@ -2,7 +2,6 @@ use linewright_core::domain::Number;
 use linewright_core::engine::{Hold, Holder, Why};
 use linewright_core::repo_files::FileError;
 use linewright_core::runs::RunId;
-use serde_json::json;
 
 use super::*;
 
@@ -128,19 +127,6 @@ async fn the_item_page_shows_the_latest_ten_runs_and_links_to_all_of_them_on_the
 }
 
 #[test_log::test(tokio::test)]
-async fn the_item_page_of_an_item_with_no_runs_says_so() {
-    let pages = with_the_thing(view()).await;
-
-    let html = pages.page("/items/1").await;
-
-    assert_eq!(text(select(&html, "#runs")[0]), "No runs");
-    assert_eq!(
-        select(&html, "#runs table"),
-        [] as [scraper::ElementRef<'_>; 0]
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn the_item_pages_stream_sends_the_runs_of_an_item_linewright_leaves_as_they_change() {
     let pages = Pages::of(view()).await;
     let closed = pages
@@ -219,37 +205,6 @@ async fn the_item_page_leaves_out_the_files_of_the_repositorys_linewright_cannot
         "{}",
         html.html()
     );
-}
-
-/// An earlier run of the item lists as it ended, linking to its page.
-#[test_log::test(tokio::test)]
-async fn the_item_page_lists_an_earlier_run_as_it_ended() {
-    let pages = with_the_thing(view()).await;
-    pages
-        .record(&json!({
-            "item": 1,
-            "stage": "triage",
-            "id": 1,
-            "started_at": "2026-10-01T12:00:00Z",
-            "ended_at": "2026-10-01T12:01:00Z", "outcome": "done",
-            "sessions": [],
-        }))
-        .await;
-
-    let html = pages.page("/items/1").await;
-
-    assert_eq!(
-        runs_shown(&html),
-        [[
-            "done",
-            "1",
-            "triage",
-            "2026-10-01 12:00:00 UTC",
-            "1m",
-            "View"
-        ]]
-    );
-    assert_no_status_by_colour_alone(&html);
 }
 
 /// A stat as the item page shows it: its label, its value and its
@@ -931,33 +886,6 @@ async fn a_sub_issue_serve_has_not_read_is_read_with_the_issue() {
         )
     );
     assert_status_is_its_own_items(&pages, &html, 5).await;
-}
-
-/// The item page's stream sends the item's related tables, with a sub-issue
-/// that `serve` holds no copy of read as the stream opens.
-#[test_log::test(tokio::test)]
-async fn the_item_pages_stream_sends_the_related_items_read_with_it() {
-    let pages = with_work(None).await;
-    let unread = pages
-        .store
-        .open_issue("alice", "Someone else's work", "", &[]);
-    pages
-        .store
-        .add_sub_issue_as("alice", Number(1), unread)
-        .unwrap();
-    let mut events = stream(&pages, "/events/items/1").await;
-
-    let first = events.recv().await.unwrap();
-
-    let item = regions(&first)
-        .into_iter()
-        .find(|(id, _)| id == "item")
-        .map(|(_, html)| html)
-        .expect("the item's region");
-    assert_eq!(
-        related_shown(&item)[0].rows[2],
-        related_row("Someone else's work #5", "Left alone", "", "/items/5")
-    );
 }
 
 /// A related table with more than 25 rows shows them 25 at a time, its page

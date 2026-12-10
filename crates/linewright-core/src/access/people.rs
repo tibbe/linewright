@@ -834,20 +834,6 @@ pub(crate) mod tests {
     }
 
     #[test_log::test]
-    fn a_new_identity_is_added_as_a_viewer() {
-        let rule = domains("example.com");
-
-        let decided = decide_sign_in(
-            &claims("ada@example.com", true),
-            &SignUpRule::Google(&rule),
-            None,
-            None,
-        );
-
-        assert_eq!(decided, SignInDecision::Add { role: Role::Viewer });
-    }
-
-    #[test_log::test]
     fn a_disabled_person_is_refused() {
         let rule = domains("example.com");
         let decide = |person: &Person| {

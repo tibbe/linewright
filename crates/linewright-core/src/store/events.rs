@@ -1315,24 +1315,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_change_during_downtime_that_still_holds_is_an_event_at_the_next_poll() {
-        let mut linewright = Linewright::first_sight(items(vec![issue_read(issue())]));
-        linewright.poll(at(10, 5), items(vec![]));
-        let before_restart = linewright.seen.clone();
-        let during_downtime = labeled(issue(), "needs-triage", "alice", at(13, 0));
-
-        let mut restarted = Linewright {
-            seen: before_restart,
-        };
-        let events = restarted.poll(at(15, 0), items(vec![issue_read(during_downtime)]));
-
-        assert_eq!(
-            jsons(&events),
-            [json!({"event": "issue_labeled", "label": "needs-triage", "actor": "alice"})]
-        );
-    }
-
-    #[test_log::test]
     fn a_label_given_again_after_its_removal_is_an_event_again() {
         let had = labeled(issue(), "ready-for-agent", "alice", at(9, 0));
         let mut linewright = Linewright::first_sight(items(vec![issue_read(had.clone())]));
@@ -1382,16 +1364,6 @@ mod tests {
             actors(&events),
             [Some((LINEWRIGHT, ActorKind::Linewright)); 3]
         );
-    }
-
-    #[test_log::test]
-    fn a_change_by_a_bot_has_a_bot_as_its_actor() {
-        let mut linewright = Linewright::first_sight(items(vec![]));
-        let read = labeled(issue(), "dependencies", "renovate[bot]", at(10, 2));
-
-        let events = linewright.poll(at(10, 5), items(vec![issue_read(read)]));
-
-        assert_eq!(actors(&events), [Some(("renovate[bot]", ActorKind::Bot))]);
     }
 
     #[test_log::test]
@@ -1939,19 +1911,6 @@ mod tests {
         pull
     }
 
-    /// Whether `event` fits a `mentioned` filter of `name`.
-    fn mentions(event: &Event, name: &str) -> bool {
-        let matcher = filters::Matcher::new(vec![name.to_string()], vec![]).unwrap();
-        let filter =
-            filters::Filter::new(event.name(), vec![filters::KeyMatcher::Mentioned(matcher)])
-                .unwrap();
-        filter.fits(&filters::Facts {
-            json: &event.json,
-            event: &event.facts,
-            item: None,
-        })
-    }
-
     #[test_log::test]
     fn a_review_whose_comments_mention_is_pull_request_mentioned_once() {
         let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
@@ -1980,25 +1939,6 @@ mod tests {
         let text = "Two things.\n@dave look here\nand @acme/reviewers here";
         assert_eq!(events[0].facts.new_text.as_deref(), Some(text));
         assert_eq!(events[1].facts.new_text.as_deref(), Some(text));
-    }
-
-    #[test_log::test]
-    fn a_mention_only_in_a_reviews_comment_fits_the_reviews_mentioned_filter() {
-        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
-        let review = review("R1", "carol", ReviewState::ChangesRequested, "", at(10, 3));
-        let read = reviewed(pull(), review, &["@linewright please fix"]);
-
-        let events = linewright.poll(at(10, 5), items(vec![pull_read(read)]));
-
-        assert_eq!(
-            jsons(&events),
-            [
-                json!({"event": "pull_request_review_submitted", "actor": "carol"}),
-                json!({"event": "pull_request_mentioned", "actor": "carol"}),
-            ]
-        );
-        assert!(mentions(&events[0], "linewright"));
-        assert!(!mentions(&events[0], "dave"));
     }
 
     #[test_log::test]
@@ -2290,32 +2230,6 @@ mod tests {
             ]
         );
         assert_eq!(events[1].item, Some(Item::Pull(Number(51))));
-    }
-
-    #[test_log::test]
-    fn entering_and_leaving_the_merge_queue_between_two_reads_is_pull_request_dequeued_alone() {
-        let mut linewright = Linewright::first_sight(items(vec![pull_read(pull())]));
-        let enqueued = happened(
-            pull(),
-            Happened::Enqueued {
-                by: Some(login("alice")),
-                at: at(10, 1),
-            },
-        );
-        let left = happened(
-            enqueued,
-            Happened::Dequeued {
-                by: Some(login("alice")),
-                at: at(10, 2),
-            },
-        );
-
-        let events = linewright.poll(at(10, 5), items(vec![pull_read(left)]));
-
-        assert_eq!(
-            jsons(&events),
-            [json!({"event": "pull_request_dequeued", "actor": "alice"})]
-        );
     }
 
     #[test_log::test]

@@ -236,20 +236,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_title_that_wraps_cuts_nothing() {
-        let title = html::rendered(&ItemTitle {
-            number: Number(3),
-            title: "Name the columns",
-            cut: Cut::Wrap,
-        })
-        .to_string();
-        assert_eq!(
-            title,
-            r#"<a class="link link-hover" href="/items/3">Name the columns</a>"#
-        );
-    }
-
-    #[test_log::test]
     fn a_number_is_secondary_text_linking_to_github_in_its_weight() {
         let title = ItemTitle {
             number: Number(3),

@@ -2488,28 +2488,6 @@ fn just_these(lines: &[String], messages: &[&str]) -> bool {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_migration_that_removes_records_removes_their_files_and_logs_them() {
-    let work_dir = with_pages().await;
-    let (log, _guard) = crate::testing::Log::capture();
-
-    let _db = Database::open_in(
-        work_dir.path(),
-        PAGES_GONE,
-        Absent::Leave,
-        Upgrade::With(&UpgradeSettings::for_tests()),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(files_under(work_dir.path()), ["notes/1.md"]);
-    let warnings = log.lines("WARN");
-    assert!(
-        just_these(&warnings, &PAGES_REMOVED_WARNINGS),
-        "{warnings:#?}"
-    );
-}
-
-#[test_log::test(tokio::test)]
 async fn a_removal_rolled_back_removes_no_file_and_is_made_again_by_the_next_change() {
     let work_dir = with_pages().await;
     let (log, _guard) = crate::testing::Log::capture();

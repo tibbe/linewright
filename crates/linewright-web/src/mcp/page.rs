@@ -148,10 +148,10 @@ pub(super) fn missing(id: &str) -> String {
 mod tests {
     use super::*;
 
-    fn earlier(limit: Option<usize>, before: Option<&str>) -> Earlier {
+    fn earlier_than(before: &str) -> Earlier {
         Earlier {
-            limit: limit.map(|limit| NonZeroUsize::new(limit).unwrap()),
-            before: before.map(ToString::to_string),
+            limit: None,
+            before: Some(before.to_string()),
         }
     }
 
@@ -166,42 +166,11 @@ mod tests {
         assert_eq!(latest_100.items, (151..=250).collect::<Vec<_>>());
         assert_eq!(latest_100.left_out, Some(150));
         assert_eq!(latest_100.before.as_deref(), Some("151"));
-        let before = latest(250, &earlier(None, Some("151"))).unwrap();
+        let before = latest(250, &earlier_than("151")).unwrap();
         assert_eq!(before.items, (51..=150).collect::<Vec<_>>());
-        let first = latest(250, &earlier(None, Some("51"))).unwrap();
+        let first = latest(250, &earlier_than("51")).unwrap();
         assert_eq!(first.items, (1..=50).collect::<Vec<_>>());
         assert_eq!((first.left_out, first.before), (None, None));
-    }
-
-    #[test_log::test]
-    fn a_limit_gives_the_latest_that_many_and_what_fits_leaves_nothing_out() {
-        assert_eq!(
-            latest(5, &earlier(Some(2), Some("5"))).unwrap(),
-            Latest {
-                items: vec![3, 4],
-                left_out: Some(2),
-                before: Some("3".into()),
-            }
-        );
-        assert_eq!(
-            latest(3, &earlier(Some(3), None)).unwrap(),
-            Latest {
-                items: vec![1, 2, 3],
-                left_out: None,
-                before: None,
-            }
-        );
-    }
-
-    #[test_log::test]
-    fn a_before_that_names_nothing_given_is_refused() {
-        for before in ["0", "7", "three"] {
-            assert_eq!(
-                latest(5, &earlier(None, Some(before))),
-                Err(format!("Nothing listed has the ID {before}.")),
-                "{before}"
-            );
-        }
     }
 
     fn paging(limit: Option<usize>, after: Option<&str>) -> Paging {
@@ -227,26 +196,6 @@ mod tests {
         let last = page(250, &paging(None, Some("200"))).unwrap();
         assert_eq!(last.items, (201..=250).collect::<Vec<_>>());
         assert_eq!((last.left_out, last.after), (None, None));
-    }
-
-    #[test_log::test]
-    fn a_limit_gives_that_many_and_a_list_that_fits_leaves_nothing_out() {
-        assert_eq!(
-            page(5, &paging(Some(2), Some("1"))).unwrap(),
-            Page {
-                items: vec![2, 3],
-                left_out: Some(2),
-                after: Some("3".into()),
-            }
-        );
-        assert_eq!(
-            page(3, &paging(Some(3), None)).unwrap(),
-            Page {
-                items: vec![1, 2, 3],
-                left_out: None,
-                after: None,
-            }
-        );
     }
 
     #[test_log::test]

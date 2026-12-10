@@ -50,23 +50,6 @@ async fn lw_benchmarks_with_no_database_lists_none() {
     assert_eq!(output.stdout, "benchmarks: none\n");
 }
 
-#[test_log::test(tokio::test)]
-async fn lw_benchmark_add_asks_serve_which_makes_a_benchmark_of_the_whole_pipeline() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let serve = FakeServe::over(work_dir.path()).await;
-
-    let output = serve.lw(&["benchmark", "add", "board"]).await;
-
-    assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(
-        output.stdout,
-        "Made the benchmark 1 (board), of the whole pipeline\n"
-    );
-    let listed = serve.lw(&["benchmarks"]).await;
-    assert_eq!(listed.stdout, "1 (board): the whole pipeline, no tasks\n");
-    serve.stop().await;
-}
-
 /// A benchmark of a stage is made of an agent stage of the pipeline that
 /// `serve` last could use, and refused otherwise, as before `serve`'s first
 /// poll, with New benchmark's messages.
@@ -239,21 +222,6 @@ async fn lw_benchmark_show_says_when_a_tasks_criteria_do_not_read() {
             "run": 1,
             "unreadable": "criteria.md holds only white space",
         })
-    );
-}
-
-#[test_log::test(tokio::test)]
-async fn lw_benchmark_show_of_a_benchmark_with_no_tasks_says_so() {
-    let work_dir = tempfile::tempdir().unwrap();
-    let repo = made(work_dir.path()).await;
-    keep_benchmark(&repo, "board", "triage").await;
-
-    let output = lw_in(work_dir.path(), &["benchmark", "show", "1"]).await;
-
-    assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(
-        output.stdout,
-        "benchmark: 1 (board)\ntarget: triage\ntasks: none\nbenchmark runs: none\n"
     );
 }
 

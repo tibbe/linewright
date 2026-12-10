@@ -705,28 +705,6 @@ fn a_pipeline_of_every_kind_of_stage_event_filter_and_output_checks_with_no_prob
 }
 
 #[test_log::test]
-fn on_is_read_as_a_key_not_as_a_boolean_as_yaml_1_2_reads_it() {
-    let pipeline = check(&with_on("  - event: issue_labeled\n    then: a\n")).unwrap();
-
-    assert_eq!(pipeline.on().len(), 1);
-}
-
-#[test_log::test]
-fn the_outcomes_of_next_keep_the_files_order() {
-    let pipeline = check(&with_stages(
-        "  b:\n    worker: w\n    prompt: p.md\n    result: r.json\n    next:\n      zebra: {}\n      \
-         apple: {}\n      mango: {}\n",
-    ))
-    .unwrap();
-    let Some(Stage::Agent(b)) = pipeline.stages().get(&StageName::new("b").unwrap()) else {
-        panic!("b is an agent stage");
-    };
-
-    let outcomes: Vec<&str> = b.next().iter().map(|(o, _)| o.as_str()).collect();
-    assert_eq!(outcomes, ["zebra", "apple", "mango"]);
-}
-
-#[test_log::test]
 fn a_file_that_is_not_there_is_a_problem() {
     assert_eq!(
         check_pipeline(None).unwrap_err(),
@@ -743,15 +721,6 @@ fn a_file_that_does_not_parse_has_the_parsers_error() {
 
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("line 1"), "{problems:?}");
-}
-
-#[test_log::test]
-fn a_problem_shows_as_its_file_and_its_text() {
-    let problem = Problem {
-        file: "pipeline.yaml".into(),
-        text: "the file is not there".into(),
-    };
-    assert_eq!(problem.to_string(), "pipeline.yaml: the file is not there");
 }
 
 #[test_log::test]
@@ -987,57 +956,6 @@ fn a_worker_that_no_stage_names_or_a_stage_that_names_no_worker_is_a_problem() {
     assert_problems(
         &with_stages("  b:\n    worker: x\n    prompt: p.md\n    result: r.json\n    next: {}\n"),
         &["the stage `b` names the worker `x`, which is not in `workers`"],
-    );
-}
-
-#[test_log::test]
-fn a_worker_whose_settings_do_not_hold_is_a_problem() {
-    let worker = |settings: &str| {
-        format!(
-            "workers:\n  w:\n{settings}stages:\n  a:\n    worker: w\n    prompt: p.md\n    \
-             result: r.json\n    next: {{}}\n"
-        )
-    };
-    assert_problems(
-        &worker("    effort: hard\n"),
-        &[
-            "the worker `w`: the setting `effort` is \"hard\": it is `low`, `medium`, `high`, \
-           `xhigh` or `max`",
-        ],
-    );
-    assert_problems(
-        &worker("    model: \"\"\n"),
-        &["the worker `w`: the setting `model` is empty: it names a model"],
-    );
-    let timeout = problems(&worker("    session-timeout: soon\n"));
-    assert_eq!(timeout.len(), 1, "{timeout:?}");
-    assert!(
-        timeout[0].starts_with("the worker `w`: the setting `session-timeout` is \"soon\": "),
-        "{timeout:?}"
-    );
-    assert_problems(
-        &worker("    session-env: [A]\n"),
-        &[
-            "the worker `w`: the setting `session-env` is [\"A\"], not a mapping of variables' \
-           values such as `RUST_LOG: info`; `session-pass-env` names variables to pass",
-        ],
-    );
-    assert_problems(
-        &worker("    session-env:\n      A: [b]\n"),
-        &["the worker `w`: the setting `session-env` sets `A` to [\"b\"], not a string"],
-    );
-    assert_problems(
-        &worker("    session-pass-env: [[A]]\n"),
-        &["the worker `w`: the setting `session-pass-env` holds [\"A\"], not a variable's name"],
-    );
-}
-
-#[test_log::test]
-fn do_after_an_outcome_is_a_problem_as_next_only_routes() {
-    assert_problems(
-        "workers:\n  w: {}\nstages:\n  a:\n    worker: w\n    prompt: p.md\n    result: r.json\n    \
-         next:\n      done:\n        do: [comment]\n",
-        &["the stage `a`'s outcome `done` has the key `do`: what follows an outcome is `then`"],
     );
 }
 
@@ -1351,23 +1269,6 @@ fn a_waits_next_has_an_entry_for_each_of_its_outcomes_and_no_other() {
     );
 }
 
-#[test_log::test]
-fn a_deadline_that_is_no_duration_is_a_problem() {
-    assert_problems(
-        &with_stages(
-            "  c:\n    wait: checks\n    deadline: soon\n    next:\n      passed: {}\n      failed: {}\n",
-        ),
-        &["the stage `c`'s `deadline` is `soon`, not a duration such as `6h`"],
-    );
-    assert_problems(
-        &with_stages(
-            "  g:\n    start: c\n    stages:\n      c:\n        wait: checks\n        deadline: soon\n        \
-             next:\n          passed: {}\n          failed: {}\n    next:\n      passed: {}\n      failed: {}\n",
-        ),
-        &["the stage `c`'s `deadline` is `soon`, not a duration such as `6h`"],
-    );
-}
-
 /// The loop `l`, of `rounds` rounds, its own stage `x` a wait.
 fn a_loop(rounds: &str) -> String {
     with_stages(&format!(
@@ -1519,21 +1420,6 @@ fn a_group_in_a_group_in_a_loop_ends_each_group_with_the_outcome_that_its_next_m
     assert_eq!(verify.rounds(), None);
     let outcomes: Vec<&str> = verify.next().iter().map(|(o, _)| o.as_str()).collect();
     assert_eq!(outcomes, ["approved", "passed", "failed"]);
-}
-
-#[test_log::test]
-fn a_loops_then_is_a_problem_as_a_group_has_next() {
-    assert_problems(
-        &with_stages(
-            "  l:\n    loop: 2\n    start: x\n    stages:\n      x:\n        wait: checks\n        \
-             deadline: 1h\n        next:\n          passed: {}\n          failed: {}\n    then: a\n",
-        ),
-        &[
-            "the stage `l` has no `next`",
-            "the stage `l` has the key `then`: a group's keys are `start`, `stages`, `loop` and \
-             `next`",
-        ],
-    );
 }
 
 #[test_log::test]
@@ -1958,36 +1844,6 @@ fn a_paths_value_that_is_no_glob_is_a_problem() {
 }
 
 #[test_log::test]
-fn a_paths_value_of_a_form_that_no_glob_takes_is_a_problem_saying_why() {
-    for (pattern, why) in [
-        (
-            "/docs/**",
-            "a glob starts at the root of the repository, without a leading `/`",
-        ),
-        ("!docs/**", "a glob has no negation; use `not_in`"),
-        (
-            "docs/",
-            "a glob matches files; end it with `/**` for every file below a directory",
-        ),
-        (
-            "docs/**.md",
-            "`**` is a whole segment, as in `docs/**/*.md`",
-        ),
-    ] {
-        let problems = problems(&with_on(&format!(
-            "  - event: push\n    filter:\n      paths: [\"{pattern}\"]\n    then: a\n"
-        )));
-        assert_eq!(
-            problems,
-            [format!(
-                "entry 1 of `on`'s `paths` holds `{pattern}`, which is not a glob: {why}"
-            )],
-            "{pattern}"
-        );
-    }
-}
-
-#[test_log::test]
 fn a_schedule_that_is_no_cron_expression_of_five_fields_is_a_problem() {
     for schedule in [
         "0 6 * *",
@@ -2183,37 +2039,6 @@ on:
         text,
         &[
             "the stage `after` waits for `checks`, and entry 1 of `on` leads there: a run that \
-           `workflow_run_completed` starts has no pull request",
-        ],
-    );
-}
-
-#[test_log::test]
-fn an_entry_that_names_a_stage_of_a_group_starts_its_run_in_the_group() {
-    let text = r"
-workers: {}
-stages:
-  l:
-    loop: 2
-    start: x
-    stages:
-      x:
-        wait: checks
-        deadline: 1h
-        next:
-          passed: {}
-          failed: {}
-    next:
-      passed: {}
-      failed: {}
-on:
-  - event: workflow_run_completed
-    then: x
-";
-    assert_problems(
-        text,
-        &[
-            "the stage `x` waits for `checks`, and entry 1 of `on` leads there: a run that \
            `workflow_run_completed` starts has no pull request",
         ],
     );

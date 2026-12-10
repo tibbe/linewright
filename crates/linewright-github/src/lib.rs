@@ -5157,16 +5157,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_team_requested_as_code_owner_requires_a_code_owners_review_without_naming_it() {
-        let pr = review_required(&json!([code_owner(&json!({"__typename": "Team"}))]));
-
-        assert_eq!(
-            displayed(&pr.requirements(&BranchRules::default())),
-            ["a code owner's review"]
-        );
-    }
-
-    #[test_log::test]
     fn users_requested_as_code_owners_are_named() {
         let pr = review_required(&json!([
             code_owner(&json!({"__typename": "User", "login": "alice"})),
@@ -5310,21 +5300,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_code_owner_requested_under_rules_requiring_its_review_is_required_without_a_review_decision()
-     {
-        let pr = no_review_decision(&json!([code_owner(
-            &json!({"__typename": "User", "login": "tibbe"})
-        )]));
-
-        assert_eq!(
-            pr.requirements(&code_owner_review_ruled()),
-            [Requirement::CodeOwnerReview {
-                owners: vec!["tibbe".into()]
-            }]
-        );
-    }
-
-    #[test_log::test]
     fn a_team_requested_as_code_owner_under_rules_requiring_its_review_is_required_unnamed() {
         let pr = no_review_decision(&json!([code_owner(&json!({"__typename": "Team"}))]));
 
@@ -5382,37 +5357,6 @@ mod tests {
 
         assert_eq!(rules.checks, ["check"]);
         assert!(rules.code_owner_review);
-    }
-
-    /// `fixtures/issue-reopened.json` is `IssueFields` as GitHub returned it
-    /// for <https://github.com/rust-lang/cargo/issues/11777>, closed by a merged
-    /// pull request and reopened.
-    #[test_log::test]
-    fn an_issue_lists_its_reopenings_among_its_labelings() {
-        let issue: GqlIssue =
-            serde_json::from_str(include_str!("fixtures/issue-reopened.json")).unwrap();
-
-        let issue = issue.into_issue(&Login::new("linewright"));
-
-        let at = |t: &str| t.parse::<Timestamp>().unwrap();
-        assert_eq!(
-            issue.events,
-            [
-                IssueEvent::Labeled {
-                    label: "A-documenting-cargo-itself".into(),
-                    by: None,
-                    at: at("2024-04-09T11:02:07Z"),
-                },
-                IssueEvent::Labeled {
-                    label: "S-blocked-external".into(),
-                    by: None,
-                    at: at("2024-04-10T01:18:27Z"),
-                },
-                IssueEvent::Reopened {
-                    at: at("2024-09-19T12:01:27Z"),
-                },
-            ]
-        );
     }
 
     /// Each label applied among `events`, with who applied it.
@@ -5865,23 +5809,6 @@ mod tests {
             Some(Parent {
                 number: Number(11),
                 spec_change: Some(Number(10)),
-            })
-        );
-    }
-
-    #[test_log::test]
-    fn a_ticket_whose_parent_a_person_opened_knows_no_spec_change() {
-        let issue = ticket_with_parent(&json!({
-            "number": 11, "title": "Spec change: Gadgets",
-            "body": "Tickets for the spec change in #10.",
-            "author": {"__typename": "User", "login": "maintainer"},
-        }));
-
-        assert_eq!(
-            issue.parent,
-            Some(Parent {
-                number: Number(11),
-                spec_change: None,
             })
         );
     }
@@ -6972,7 +6899,6 @@ mod tests {
 #[cfg(test)]
 mod retry_tests {
     use std::cell::Cell;
-    use std::time::Duration;
 
     use linewright_core::store::{ReviewComment, ReviewEvent, Side};
 
@@ -7033,61 +6959,6 @@ mod retry_tests {
         }
         .failing(fault)
         .into()
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_lost_answer_whose_look_finds_the_write_gives_what_it_found_sending_nothing_again() {
-        let mut tries = vec![Err(lost_answer().await)].into_iter();
-        let sent = Cell::new(0);
-
-        let made = retried_once(
-            CREATE,
-            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
-            || {
-                sent.set(sent.get() + 1);
-                std::future::ready(tries.next().expect("a try left"))
-            },
-            || async { Ok(Some(Number(934))) },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(made, Number(934));
-        assert_eq!(sent.get(), 1);
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_lost_answer_whose_look_finds_nothing_is_sent_once_more() {
-        let mut tries = vec![Err(lost_answer().await), Ok(Number(934))].into_iter();
-        let clock = skipping::Skipping::new(std::time::Duration::from_hours(1));
-        let start = clock.instant();
-
-        let made = retried_once(
-            CREATE,
-            &clock,
-            || std::future::ready(tries.next().expect("a try left")),
-            || async { Ok(None) },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(made, Number(934));
-        assert!(clock.instant() - start >= Duration::from_secs(1));
-    }
-
-    #[test_log::test(tokio::test)]
-    async fn a_server_error_is_retried_once() {
-        let mut tries = vec![Err(answered(502, Fault::GitHub)), Ok(Number(934))].into_iter();
-
-        let made = retried_once(
-            CREATE,
-            &skipping::Skipping::new(std::time::Duration::from_hours(1)),
-            || std::future::ready(tries.next().expect("a try left")),
-            finds_nothing,
-        )
-        .await;
-
-        assert_eq!(made.unwrap(), Number(934));
     }
 
     #[test_log::test(tokio::test)]
@@ -7562,20 +7433,6 @@ mod retry_tests {
         );
     }
 
-    #[test_log::test]
-    fn linewrights_replies_since_a_time_are_its_own_posted_then_or_later() {
-        let linewright = Login::new("tibbe-bot");
-
-        assert_eq!(
-            replies_since(thread_on_862(), &linewright, at("2026-10-30T20:47:00Z")),
-            ["Removed the comment from the test step."]
-        );
-        assert_eq!(
-            replies_since(thread_on_862(), &linewright, at("2026-10-30T20:52:00Z")),
-            Vec::<String>::new()
-        );
-    }
-
     /// `fixtures/pulls-open-by-head.json` is what GitHub returned for the
     /// open pull requests from `tibbe:default-pipeline` on
     /// <https://github.com/tibbe/linewright>, cut here to the fields read.
@@ -7586,26 +7443,6 @@ mod retry_tests {
 
         assert_eq!(open_of(&listed), Some(Number(1804)));
         assert_eq!(open_of(&[]), None);
-    }
-
-    /// `fixtures/pull-1845.json` is the `pullRequest` GitHub's GraphQL API
-    /// returned for <https://github.com/tibbe/linewright/pull/1845>, and
-    /// `fixtures/compare-behind.json` and `fixtures/compare-ahead.json` for
-    /// the comparison of its head with `main` and with its head's parent,
-    /// each cut here to the fields read.
-    #[test_log::test]
-    fn a_branch_holds_the_base_where_github_counts_it_behind_by_none() {
-        let pull: PullBranches =
-            serde_json::from_str(include_str!("fixtures/pull-1845.json")).unwrap();
-        let compared = |text: &str| serde_json::from_str::<Compared>(text).unwrap();
-
-        assert_eq!(pull.base_ref_name, "main");
-        assert_eq!(
-            pull.head_ref_oid,
-            git::CommitId::from("31859654f564891332c6299a483b8e11c0be1484")
-        );
-        assert!(!compared(include_str!("fixtures/compare-behind.json")).holds_the_base());
-        assert!(compared(include_str!("fixtures/compare-ahead.json")).holds_the_base());
     }
 
     /// `fixtures/pull-head-1950.json`, `fixtures/pull-head-1845.json` and

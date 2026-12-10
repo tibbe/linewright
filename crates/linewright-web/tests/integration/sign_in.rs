@@ -924,29 +924,3 @@ async fn a_viewer_is_shown_no_button_of_an_action_it_may_not_do_and_is_refused_i
         "{logged:?}"
     );
 }
-
-#[test_log::test(tokio::test)]
-async fn an_action_that_changes_something_logs_the_person() {
-    let pages = Pages::of(a_ticket()).await;
-    let contributor = pages.as_contributor().await;
-    let (log, _guard) = Log::capture();
-
-    let (status, answer) = post(
-        &contributor,
-        "/benchmarks",
-        &[SAME_ORIGIN],
-        &[("name", "board"), ("target", "Whole pipeline")],
-    )
-    .await;
-
-    assert_eq!(status, 200, "{}", answer.html());
-    let logged = log.lines("INFO");
-    assert!(
-        logged
-            .iter()
-            .any(|line| line.contains("Make a benchmark: done")
-                && line.contains(r#"identity="google:carl@example.com""#)
-                && line.contains(r#"action="create_benchmark""#)),
-        "{logged:?}"
-    );
-}

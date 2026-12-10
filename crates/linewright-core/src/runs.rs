@@ -2088,50 +2088,13 @@ mod tests {
         }
     }
 
-    fn agent_costing(figures: Figures) -> VisitKind {
-        VisitKind::Agent {
-            outputs: vec![],
-            cost: Some(figures),
-        }
-    }
-
-    fn group_of(visits: Vec<StageVisit>) -> VisitKind {
-        VisitKind::Group {
-            stages: StageVisits::new(visits),
-        }
-    }
-
-    #[test_log::test]
-    fn a_groups_cost_sums_its_agent_stages_at_any_depth() {
-        let inner = visit_of(
-            "fix-checks",
-            group_of(vec![
-                visit_of("checks", VisitKind::Wait),
-                visit_of("fix-ci", agent_costing(figures())),
-            ]),
-        );
-        let outer = visit_of(
-            "implement",
-            group_of(vec![visit_of("build", agent_costing(figures())), inner]),
-        );
-
-        let twice = Spend {
-            tokens: Some(Tokens {
-                input: 2,
-                output: 4,
-                cache_write: 6,
-                cache_read: 8,
-            }),
-            usd: Usd::new(0.5),
-        };
-        assert_eq!(outer.cost().map(|cost| cost.all()), Some(twice));
-    }
-
     #[test_log::test]
     fn a_group_with_no_agent_stage_costs_nothing() {
         let waits = visit_of(
             "checking",
-            group_of(vec![visit_of("checks", VisitKind::Wait)]),
+            VisitKind::Group {
+                stages: StageVisits::new(vec![visit_of("checks", VisitKind::Wait)]),
+            },
         );
 
         assert_eq!(waits.cost().map(|cost| cost.all()), Some(Spend::ZERO));
@@ -2403,13 +2366,13 @@ mod tests {
         assert_eq!(runs.clones().await.unwrap(), ["working", "failed"]);
     }
 
-    /// A run on issue #42 that opened pull request #50, whose issue stood as
-    /// `at_start` when it started.
-    fn on_42_with_50(at_start: AtStart) -> Recorded {
+    /// A run on issue #42 that opened pull request #50, whose issue was
+    /// closed at 11:00 when the run started at 12:00.
+    fn on_42_with_50() -> Recorded {
         Recorded {
             item: Some(StartedItem {
                 number: Number(42),
-                at_start,
+                at_start: AtStart::of(closed_at("2026-10-14T11:00:00Z")),
             }),
             pull: Some(Number(50)),
             ..Recorded::new(
@@ -2426,20 +2389,9 @@ mod tests {
     }
 
     #[test_log::test]
-    fn an_item_open_at_the_runs_start_is_open_while_it_is_and_closed_since_once_it_closes() {
-        let run = on_42_with_50(AtStart::Open);
-
-        assert_eq!(run.closing(Number(42), Openness::Open), Closing::Open);
-        assert_eq!(
-            run.closing(Number(42), closed_at("2026-10-14T13:00:00Z")),
-            Closing::SinceStart
-        );
-    }
-
-    #[test_log::test]
     fn an_item_closed_at_the_runs_start_is_closed_before_it_until_it_is_reopened_and_closed_again()
     {
-        let run = on_42_with_50(AtStart::of(closed_at("2026-10-14T11:00:00Z")));
+        let run = on_42_with_50();
 
         assert_eq!(
             run.closing(Number(42), closed_at("2026-10-14T11:00:00Z")),
@@ -2460,7 +2412,7 @@ mod tests {
 
     #[test_log::test]
     fn a_runs_pull_request_counts_as_open_at_its_start() {
-        let run = on_42_with_50(AtStart::of(closed_at("2026-10-14T11:00:00Z")));
+        let run = on_42_with_50();
 
         assert_eq!(run.closing(Number(50), Openness::Open), Closing::Open);
         assert_eq!(

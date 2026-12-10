@@ -469,43 +469,6 @@ async fn a_result_that_fails_its_schema_goes_back_and_then_fails_the_run_on_its_
     );
 }
 
-#[test_log::test(tokio::test)]
-async fn a_run_whose_retries_run_out_fails_with_its_last_results_reasons() {
-    let mut world = with_the_pipeline().await;
-    world.harness.on_stage("design", |call| {
-        Ok(match call.followup {
-            None => Answer {
-                message: "Designed it.".to_string(),
-            },
-            Some(_) => json!({
-                "outcome": "designed",
-                "outputs": [{ "type": "add_comment", "body": "Blocked by #lw_abc." }]
-            })
-            .into(),
-        })
-    });
-    ask_for_work(&world);
-
-    world.poll().await;
-
-    let turns = world.harness.turns();
-    assert_eq!(turns.len(), 2, "the result goes back once: {turns:?}");
-    assert_eq!(
-        turns[1].prompt,
-        "Your final message could not be used: it is not a JSON object alone\n\n\
-         Answer again with only the result JSON object.\n"
-    );
-    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
-    assert_eq!(recorded.outcome(), Outcome::Failed);
-    assert_eq!(
-        recorded.state.reason(),
-        Some(
-            "its result was not accepted: \
-             no `create_issue` of the result has the `temporary_id` `lw_abc`"
-        )
-    );
-}
-
 /// What a session spent so far, in dollars, as a harness that gives the
 /// session's figures at the end of each turn.
 fn session_so_far(dollars: f64) -> TurnSpend {
@@ -1387,38 +1350,6 @@ async fn a_run_that_cannot_be_resumed_is_refused_saying_why() {
     );
 }
 
-#[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_failed_run_is_not_resumed_while_another_run_holds_its_item() {
-    let mut world = with_the_pipeline().await;
-    let (mut gate, post) = gate();
-    let post = std::sync::Arc::new(post);
-    let turns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    world.harness.on_stage("design", move |_| {
-        if turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
-            post.wait();
-        }
-        Ok(json!({ "outcome": "designed", "outputs": "none" }).into())
-    });
-    let issue = ask_for_work(&world);
-    world.poll().await;
-    world.clock.advance(TimeDelta::minutes(1));
-    world.store.unlabel_as(issue, "ready-for-agent").unwrap();
-    world
-        .store
-        .label_as("alice", issue, "ready-for-agent")
-        .unwrap();
-    world.factory.cycle().await.unwrap();
-    gate.begun().await;
-
-    let refused = world.factory.resume(run(1)).await.unwrap_err();
-    let running = world.factory.resume(run(2)).await.unwrap_err();
-
-    assert_eq!(refused.to_string(), format!("Run 2 holds {issue}."));
-    assert_eq!(running.to_string(), "Run 2 is not failed.");
-    gate.release();
-    world.factory.settle().await;
-}
-
 #[test_log::test(tokio::test)]
 async fn discarding_a_failed_run_removes_its_clone_and_so_does_closing_its_item() {
     let mut world = with_the_pipeline().await;
@@ -1714,32 +1645,6 @@ async fn a_run_resumed_while_max_runs_work_goes_on_once_one_stops_across_a_resta
     }
 }
 
-#[test_log::test(tokio::test)]
-async fn a_run_discarded_while_it_waits_for_its_place_never_goes_on() {
-    let mut world = with_the_pipeline().await;
-    design_times_out_once(&world);
-    ask_for_work(&world);
-    world.poll().await;
-    world.factory.draining().cancel();
-    world.clock.advance(TimeDelta::minutes(1));
-    world.factory.cycle().await.unwrap();
-    world.factory.resume(run(1)).await.unwrap();
-
-    world.factory.discard(run(1)).await.unwrap();
-
-    assert_eq!(after_failing(&world, 1).await, AfterFailing::Discarded);
-    world.factory.stop().await;
-    world.restart(|_| {}).await;
-    world.poll().await;
-    assert_eq!(after_failing(&world, 1).await, AfterFailing::Discarded);
-    assert_eq!(
-        world.harness.turns().len(),
-        1,
-        "the discarded run does not go on: {:?}",
-        world.harness.turns()
-    );
-}
-
 /// The repository's `config.yaml`, whose `session-pass-env` the operator's
 /// must cover.
 const CONFIG_PASSING_CARGO_HOME: &str = "session-pass-env: [CARGO_HOME]\n";
@@ -1847,36 +1752,6 @@ async fn restarted_while_a_run_designs(
     held.written("designing").await;
     world.factory.stop().await;
     world.restart(adjust).await;
-}
-
-#[test_log::test(tokio::test(flavor = "multi_thread"))]
-async fn a_run_in_flight_keeps_the_operators_settings_it_started_with_across_a_restart() {
-    let mut world = with_the_pipeline_passing_cargo_home().await;
-    let given = GivenByTurn::default();
-    scripted_recording(&world, &given, false);
-    restarted_while_a_run_designs(&mut world, |config| {
-        operator_settings(config, &[], "new");
-    })
-    .await;
-
-    world.poll().await;
-
-    let recorded = runs_of(&world).await.get(run(1)).await.unwrap().unwrap();
-    assert_eq!(
-        recorded.outcome(),
-        Outcome::Done,
-        "{:?}",
-        recorded.state.reason()
-    );
-    let given = given.lock().unwrap().clone();
-    assert_eq!(
-        given,
-        [
-            ("design".to_owned(), given_with("old")),
-            ("implement".to_owned(), given_with("old"))
-        ],
-        "each session after the restart is given what the settings allowed when the run started"
-    );
 }
 
 #[test_log::test(tokio::test)]

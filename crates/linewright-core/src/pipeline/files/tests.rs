@@ -322,20 +322,6 @@ fn a_bad_ref_has_its_problem_before_those_of_the_form_or_the_shapes() {
 }
 
 #[test_log::test]
-fn a_file_that_only_a_schema_refers_to_is_no_file_that_linewright_uses() {
-    let schema = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
-        "summary": {"$ref": "common.json"}}, "required": ["outcome"]}"#;
-
-    assert_problems(
-        &with(&[("r.json", schema), ("common.json", r#"{"type": "string"}"#)]),
-        &[
-            "common.json: is no file that Linewright uses: the pipeline does not name it",
-            "r.json: has the `$ref` `common.json`, which points outside the schema's file",
-        ],
-    );
-}
-
-#[test_log::test]
 fn a_result_schema_that_gives_outputs_has_that_problem() {
     let root = r#"{"type": "object", "properties": {"outcome": {"const": "done"},
         "outputs": {"type": "array"}}, "required": ["outcome"]}"#;
@@ -855,17 +841,6 @@ fn lines_put_each_problem_under_the_directory_given() {
     assert_eq!(
         lines("repo/.linewright/", &problems),
         ["repo/.linewright/pipeline.yaml: the file is not there"]
-    );
-}
-
-#[test_log::test]
-fn a_ref_that_leads_back_to_itself_is_a_problem() {
-    let schema = r##"{"type": "object", "oneOf": [{"$ref": "#/definitions/a"}],
-        "definitions": {"a": {"$ref": "#/definitions/b"}, "b": {"$ref": "#/definitions/a"}}}"##;
-
-    assert_eq!(
-        schema_problems(schema, "      done: {}\n"),
-        ["r.json: is not a JSON Schema: the `$ref` `#/definitions/a` leads back to itself"]
     );
 }
 

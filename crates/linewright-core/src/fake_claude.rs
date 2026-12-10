@@ -309,13 +309,6 @@ fn log(dir: &Path, invoked: &Invoked) -> anyhow::Result<()> {
     }
     logged.push(b'\n');
     append(&dir.join("args.log"), &logged)?;
-    let tokens = line(&[
-        b"GH_TOKEN=",
-        var("GH_TOKEN").as_bytes(),
-        b" GITHUB_TOKEN=",
-        var("GITHUB_TOKEN").as_bytes(),
-    ]);
-    append(&dir.join("tokens.log"), &tokens)?;
     append(
         &dir.join("tmpdir.log"),
         &line(&[b"TMPDIR=", var("TMPDIR").as_bytes()]),

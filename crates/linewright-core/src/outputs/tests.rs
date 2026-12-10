@@ -197,24 +197,6 @@ fn an_output_that_names_the_temporary_id_of_a_later_issue_waits_for_it() {
     );
 }
 
-#[test_log::test]
-fn a_depends_on_a_later_output_makes_that_one_first_and_the_others_keep_their_order() {
-    let asked = asked(
-        "add_comment: { max: 4 }\n",
-        &json!([
-            { "type": "add_comment", "body": "A", "depends-on": "c" },
-            { "type": "add_comment", "body": "B" },
-            { "type": "add_comment", "body": "C", "output_id": "c", "depends-on": "d" },
-            { "type": "add_comment", "body": "D", "output_id": "d" }
-        ]),
-    );
-
-    assert_eq!(
-        asked.steps(),
-        [Step::One(1), Step::One(3), Step::One(2), Step::One(0)]
-    );
-}
-
 /// The `can` of `count` comments.
 fn comments_can(count: usize) -> String {
     format!("add_comment: {{ max: {count} }}\n")

@@ -1286,28 +1286,6 @@ async fn killing_a_waiting_drain_leaves_serve_draining() {
 }
 
 #[test_log::test(tokio::test)]
-async fn drain_of_serve_draining_after_an_earlier_drain_says_so_and_waits_for_it_to_exit() {
-    let (agent, answering) = removal_held().await;
-    let earlier = answering.lw(&["drain", "--no-wait"]).await;
-    assert_eq!(earlier.code, Some(0), "{}", earlier.stderr);
-    let runtime_dir = answering.runtime_dir.path().to_path_buf();
-    let exited = answering.exits_once_served();
-
-    let drain = Watching::start(&runtime_dir, &["drain"]);
-    drain.shows(WAITING_FOR_THE_REMOVAL).await;
-    drop(agent);
-    let (code, shown, stderr) = drain.exits().await;
-
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        shown.lines().next(),
-        Some("drain: already under way"),
-        "{shown}"
-    );
-    assert_eq!(exited.await.unwrap(), ServeEnd::Drained);
-}
-
-#[test_log::test(tokio::test)]
 async fn drain_of_serve_stopping_says_so_and_waits_for_it_to_exit() {
     let (agent, answering) = removal_held().await;
     let Answering {

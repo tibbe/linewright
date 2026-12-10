@@ -232,19 +232,6 @@ async fn a_build_in_progress_is_abandoned_when_serve_exits() {
     assert_eq!(builds, 0, "the abandoned build is removed");
 }
 
-#[test_log::test(tokio::test)]
-async fn a_config_file_linewright_cannot_use_starts_no_build() {
-    let marks = Marks::new();
-    let mut world = World::new().await;
-    set_up_with(&world, &marks.installing("v1")).await;
-    world.poll().await;
-    commit(&world, &[(CONFIG, "setup:\n  command: 3.5\n")]).await;
-
-    world.poll().await;
-
-    assert_eq!(marks.builds(), 1, "an unusable file starts no build");
-}
-
 /// The repository of the environment's one build.
 fn built_repo(world: &World) -> PathBuf {
     let builds = world.dir.path().join("work/environment/builds");

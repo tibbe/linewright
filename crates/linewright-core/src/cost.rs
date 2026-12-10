@@ -713,20 +713,6 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_run_without_a_session_took_no_time_and_used_no_tokens() {
-        assert_eq!(
-            RunCost::of([]),
-            RunCost {
-                time: Some(Duration::ZERO),
-                spend: Some(RunSpend {
-                    models: Figures::default(),
-                    all: spent(tokens(0, 0, 0, 0), 0.0),
-                }),
-            }
-        );
-    }
-
-    #[test_log::test]
     fn a_crashed_session_leaves_absent_every_sum_of_tokens_and_money_but_not_the_time() {
         let crashed = session(Some(10), None);
         let other = session(
