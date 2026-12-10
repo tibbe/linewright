@@ -185,6 +185,34 @@ fn a_working_item_shows_its_card_its_run_in_flight_its_parent_and_the_run_that_f
 }
 
 #[test_log::test]
+fn a_working_issue_whose_sub_issue_has_a_card_shows_its_status_detail() {
+    let read = ItemSeen::Issue(IssueSeen {
+        sub_issues: vec![SubIssueSeen {
+            number: Number(43),
+            open: true,
+        }],
+        ..issue(42)
+    });
+    let sub_issue = ItemSeen::Issue(IssueSeen {
+        parent: Some(Number(42)),
+        ..issue(43)
+    });
+    let working = recorded(7, 42, "implement", "2026-10-01T11:48:30Z", Outcome::Working);
+    let sub_issues_failed_run = recorded(8, 43, "triage", "2026-10-01T11:00:00Z", Outcome::Failed);
+    let view = view_of(vec![read.clone(), sub_issue], vec![]);
+    let recorded = [working, sub_issues_failed_run];
+    assert!(
+        linewright_core::board::board(&view.work, &recorded, at(NOW))
+            .lane_headed_by(Number(42))
+            .is_some()
+    );
+
+    let shown = lines(&view, &recorded, &read);
+
+    assert_eq!(shown[1], "status: Working — implement · 12m", "{shown:?}");
+}
+
+#[test_log::test]
 fn a_pull_request_with_a_working_and_a_waiting_run_shows_the_working_one_first() {
     let read = ItemSeen::Pull(pull(43, &[42]));
     let mut waiting = recorded(7, 42, "review", "2026-10-01T11:00:00Z", Outcome::Waiting);

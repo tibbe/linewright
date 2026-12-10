@@ -71,15 +71,15 @@ fn one_or_more<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<
 }
 
 /// Where an item stands. Its JSON gives the status by its name in
-/// kebab-case, null for an item without one; reading it fails on a card's
-/// line without a status, or a lacking label beside one.
+/// kebab-case, null for an item without one; reading it fails on a status
+/// detail without a status, or a lacking label beside one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "StandingAnswer", try_from = "StandingAnswer")]
 pub enum Standing {
-    /// Its status, with the line of its card where the card has one.
+    /// Its status, with its status detail where it has one.
     Status {
         status: Column,
-        card_line: Option<String>,
+        detail: Option<String>,
     },
     /// No status: Linewright leaves it alone. `lacks_label` is the required
     /// label, where it lacks it.
@@ -89,8 +89,8 @@ pub enum Standing {
 #[derive(Serialize, Deserialize)]
 struct StandingAnswer {
     status: Option<Column>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    card_line: Option<String>,
+    #[serde(default, rename = "card_line", skip_serializing_if = "Option::is_none")]
+    status_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lacks_label: Option<String>,
 }
@@ -98,14 +98,14 @@ struct StandingAnswer {
 impl From<Standing> for StandingAnswer {
     fn from(standing: Standing) -> StandingAnswer {
         match standing {
-            Standing::Status { status, card_line } => StandingAnswer {
+            Standing::Status { status, detail } => StandingAnswer {
                 status: Some(status),
-                card_line,
+                status_detail: detail,
                 lacks_label: None,
             },
             Standing::LeftAlone { lacks_label } => StandingAnswer {
                 status: None,
-                card_line: None,
+                status_detail: None,
                 lacks_label,
             },
         }
@@ -119,15 +119,15 @@ impl TryFrom<StandingAnswer> for Standing {
         match answer {
             StandingAnswer {
                 status: Some(status),
-                card_line,
+                status_detail: detail,
                 lacks_label: None,
-            } => Ok(Standing::Status { status, card_line }),
+            } => Ok(Standing::Status { status, detail }),
             StandingAnswer {
                 status: None,
-                card_line: None,
+                status_detail: None,
                 lacks_label,
             } => Ok(Standing::LeftAlone { lacks_label }),
-            StandingAnswer { status: None, .. } => Err("a card's line without a status"),
+            StandingAnswer { status: None, .. } => Err("a status detail without a status"),
             StandingAnswer { .. } => Err("a lacking required label beside a status"),
         }
     }
@@ -228,16 +228,13 @@ pub fn explain(view: &View, recorded: &[Recorded], read: &ItemSeen, now: Timesta
             .filter(|_| no_required_label),
     };
     let standing = match &facts.status {
-        StatusFact::Card(Placed { column, card }) => Standing::Status {
-            status: *column,
-            card_line: board::status_detail(card).map(|detail| detail.to_string()),
-        },
-        StatusFact::LaneHead {
-            own: Some(Placed { column, .. }),
+        StatusFact::Card(Placed { column, card })
+        | StatusFact::LaneHead {
+            own: Some(Placed { column, card }),
             ..
         } => Standing::Status {
             status: *column,
-            card_line: None,
+            detail: board::status_detail(card).map(|detail| detail.to_string()),
         },
         StatusFact::LaneHead {
             own: None,
@@ -368,11 +365,11 @@ fn status_value(explanation: &Explanation) -> String {
     match &explanation.standing {
         Standing::Status {
             status,
-            card_line: Some(line),
-        } => format!("{} — {line}", status.name()),
+            detail: Some(detail),
+        } => format!("{} — {detail}", status.name()),
         Standing::Status {
             status,
-            card_line: None,
+            detail: None,
         } => status.name().to_owned(),
         Standing::LeftAlone {
             lacks_label: Some(label),
