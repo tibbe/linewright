@@ -9,6 +9,7 @@ mod benchmark_screens;
 mod benchmarks;
 mod board;
 mod capture;
+mod dashboard;
 mod failed_run;
 mod item;
 mod people;
@@ -22,6 +23,7 @@ pub use benchmark_screens::*;
 pub use benchmarks::*;
 pub use board::*;
 pub use capture::*;
+pub use dashboard::*;
 pub use failed_run::*;
 pub use item::*;
 pub use people::*;
@@ -40,6 +42,7 @@ use crate::domain::Number;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     GetBoard,
+    GetDashboard,
     GetItem,
     ListRuns,
     GetRun,
@@ -68,8 +71,9 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 27] = [
         Action::GetBoard,
+        Action::GetDashboard,
         Action::GetItem,
         Action::ListRuns,
         Action::GetRun,
@@ -102,6 +106,7 @@ impl Action {
         use crate::access::Level;
         match self {
             Action::GetBoard
+            | Action::GetDashboard
             | Action::GetItem
             | Action::ListRuns
             | Action::GetRun
@@ -132,6 +137,7 @@ impl Action {
     pub fn tool_name(self) -> &'static str {
         match self {
             Action::GetBoard => "get_board",
+            Action::GetDashboard => "get_dashboard",
             Action::GetItem => "get_item",
             Action::ListRuns => "list_runs",
             Action::GetRun => "get_run",
@@ -164,6 +170,7 @@ impl Action {
     pub fn title(self) -> &'static str {
         match self {
             Action::GetBoard => "See the board",
+            Action::GetDashboard => "See the dashboard",
             Action::GetItem => "See an item",
             Action::ListRuns => "See the runs",
             Action::GetRun => "See a run",
@@ -196,6 +203,7 @@ impl Action {
     pub fn read_only(self) -> bool {
         match self {
             Action::GetBoard
+            | Action::GetDashboard
             | Action::GetItem
             | Action::ListRuns
             | Action::GetRun
@@ -370,6 +378,7 @@ mod tests {
             read_only,
             [
                 "get_board",
+                "get_dashboard",
                 "get_item",
                 "list_runs",
                 "get_run",
