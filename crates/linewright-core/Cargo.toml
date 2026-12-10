@@ -8,10 +8,6 @@ publish.workspace = true
 [lib]
 doctest = false
 
-[[example]]
-name = "tree-bench"
-test = true
-
 [features]
 test-utils = ["dep:tower", "tokio/test-util"]
 
@@ -71,6 +67,5 @@ uuid = { workspace = true }
 # https://github.com/rust-lang/cargo/issues/2911
 linewright-core = { path = ".", features = ["test-utils"] }
 proptest = { workspace = true }
-remove_dir_all = { workspace = true }
 rstest = { workspace = true }
 test-log = { workspace = true }
