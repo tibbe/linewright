@@ -13,8 +13,7 @@ use tracing::warn;
 
 use linewright_core::access::{Act, LevelMarker, Permit};
 use linewright_core::actions::{
-    self, AS_IS_KEEPS_ITS_NAME, Action, BenchmarkRunScreen, another_named, benchmark_taken,
-    task_taken,
+    self, AS_IS_KEEPS_ITS_NAME, Action, BenchmarkRunScreen, another_named, task_taken,
 };
 use linewright_core::api::Sources;
 use linewright_core::benchmarks::{
@@ -263,7 +262,7 @@ pub(super) async fn save_benchmark(
         Err(RenameError::NoSuchBenchmark(_)) => refuse(no_such()),
         Err(RenameError::Taken(taken)) => refuse((
             StatusCode::UNPROCESSABLE_ENTITY,
-            Refusal::Fields(FieldRefusals::of(NameField::Name, benchmark_taken(&taken))),
+            Refusal::Fields(FieldRefusals::of(NameField::Name, taken.to_string())),
         )),
         Err(RenameError::Failed(e)) => refuse(failed(&e)),
     }

@@ -2,7 +2,7 @@
 
 use tracing::warn;
 
-use super::benchmarks::{benchmark_taken, benchmarks, task_taken};
+use super::benchmarks::{benchmarks, task_taken};
 use super::{Action, Ended, logged};
 use crate::access::{Act, Holder, Permit, Read};
 use crate::api::Sources;
@@ -108,7 +108,7 @@ impl AddTaskError {
                 format!("The record of run {run} lacks its session.")
             }
             CaptureError::NoSuchRun(run) => no_such_run(run),
-            CaptureError::BenchmarkTaken(name) => benchmark_taken(name),
+            CaptureError::BenchmarkTaken(taken) => taken.to_string(),
             CaptureError::NoSuchBenchmark(_) | CaptureError::Failed(_) => why.clone(),
         }
     }

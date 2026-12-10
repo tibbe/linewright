@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use linewright_core::access::{Act, Permit, Read};
 use linewright_core::actions::{
-    self, AS_IS_KEEPS_ITS_NAME, Action, CreateError, Missing, REQUIRED, another_named,
-    benchmark_taken, no_tasks, task_taken,
+    self, AS_IS_KEEPS_ITS_NAME, Action, CreateError, Missing, REQUIRED, another_named, no_tasks,
+    task_taken,
 };
 use linewright_core::benchmarks::{
     Benchmark, BenchmarkId, BenchmarkRunId, BenchmarkRunRecord, CancelRefusal, ConfigurationId,
@@ -191,7 +191,7 @@ impl Tool for CreateBenchmark {
                 e @ (CreateError::Make(MakeError::Taken(_))
                 | CreateError::NotPolled
                 | CreateError::NoSuchStage(_)),
-            ) => Err(e.said()),
+            ) => Err(e.to_string()),
         }
     }
 }
@@ -224,9 +224,7 @@ impl Tool for EditBenchmark {
         match actions::edit_benchmark(permit, context.sources, id, &name).await {
             Ok(()) => {}
             Err(RenameError::NoSuchBenchmark(_)) => return Err(no_such()),
-            Err(RenameError::Taken(taken)) => {
-                return Err(benchmark_taken(&taken));
-            }
+            Err(RenameError::Taken(taken)) => return Err(taken.to_string()),
             Err(RenameError::Failed(e)) => return Err(format!("{e:#}")),
         }
         let reading: Permit<Read> = permit.clone().into();

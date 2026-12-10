@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use linewright_core::benchmarks::BenchmarkTaken;
 use linewright_core::domain::Number;
 use linewright_core::git::{self, CommitId};
 use linewright_core::name::Name;
@@ -609,7 +610,7 @@ async fn a_new_benchmark_a_benchmark_already_has_the_name_of_is_refused() {
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "a benchmark is already named implements"
+        "A benchmark named implements already exists."
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::from(["1".to_string()]));
 }
@@ -711,7 +712,7 @@ async fn a_capture_whose_row_is_refused_writes_no_directory() {
     Refusal::Refused
 )]
 #[case::a_benchmark_name_taken(
-    CaptureError::BenchmarkTaken(benchmark(IMPLEMENTS)),
+    CaptureError::BenchmarkTaken(BenchmarkTaken(benchmark(IMPLEMENTS))),
     Refusal::Refused
 )]
 #[case::another_stage(

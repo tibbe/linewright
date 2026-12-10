@@ -382,7 +382,7 @@ async fn lw_benchmark_rename_changes_a_benchmarks_name_refusing_one_another_benc
     assert_eq!(taken.code, Some(1), "{}", taken.stderr);
     assert_eq!(
         taken.stderr,
-        "lw: a benchmark is already named Board games\n"
+        "lw: A benchmark named Board games already exists.\n"
     );
     assert_eq!(same.code, Some(0), "{}", same.stderr);
     assert_eq!(same.stdout, "Renamed the benchmark 1 to Board games\n");

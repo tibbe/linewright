@@ -190,7 +190,7 @@ async fn made_benchmark(sources: &Sources, body: &Bytes) -> Result<Benchmark, Un
             CreateError::Make(MakeError::Failed(e)) => failed(&e),
             CreateError::Make(MakeError::Taken(_))
             | CreateError::NotPolled
-            | CreateError::NoSuchStage(_) => Unacted::Refused(e.said()),
+            | CreateError::NoSuchStage(_) => Unacted::Refused(e.to_string()),
         })
 }
 
