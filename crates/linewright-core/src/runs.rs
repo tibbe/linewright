@@ -3222,6 +3222,7 @@ mod tests {
 #[cfg(test)]
 mod back_door {
     use super::*;
+    use crate::cost::{Spend, Usd};
     use crate::testing::runs::{begun, come_to, labeled};
     use crate::testing::{at, keep_record};
 
@@ -3243,7 +3244,13 @@ mod back_door {
             visit,
             "cut",
             &[Output::Issue(8)],
-            None,
+            Some(&Figures(BTreeMap::from([(
+                "claude-opus-5-5".to_owned(),
+                Spend {
+                    tokens: None,
+                    usd: Usd::new(0.25),
+                },
+            )]))),
             at("2026-10-14T12:10:00Z"),
         )
         .await
@@ -3276,6 +3283,7 @@ mod back_door {
                         "stage": "design",
                         "outcome": "cut",
                         "outputs": [{"issue": 8}],
+                        "cost": {"claude-opus-5-5": {"usd": 0.25}},
                         "started_at": "2026-10-14T12:00:01Z",
                         "ended_at": "2026-10-14T12:10:00Z",
                     },
