@@ -1,537 +1,528 @@
 # Operation
 
-Linewright is one self-contained server that the operator runs where the
-operator chooses: directly on a machine, or in a container for isolation.
+Linewright is a single self-contained server program that an operator runs
+either directly on a machine or inside a container for isolation. Operators set
+its options through command-line flags, environment variables and YAML files,
+and monitor or control the running server from the command line or the web UI.
 
-For example, the operator runs Linewright on a server, in a container built
-from Linewright's base image with the project's toolchain added.
+For example, an operator runs Linewright on a server inside a container built
+from Linewright's base image with the project's toolchain added, then runs
+`lw status` to inspect active runs and holds.
 
 ## User Stories
 
-1. As an operator, I want one binary that I configure by flags, environment
-   variables or a config file, so that a deployment is reproducible.
-2. As an operator, I want to run Linewright directly on a machine or inside a
-   container, so that I choose the isolation.
-3. As an operator, I want to run Linewright on Linux or macOS, so that I can
-   run Linewright on the machine that I have.
-4. As an operator, I want what Linewright does to be available as commands, so
-   that I and coding agents can drive and debug Linewright.
-5. As an operator, I want the server's log to say what the server does and
-   why, so that I can debug the server without GitHub.
-6. As an operator, I want to replace the binary and waste none of the work in
-   flight, so that an upgrade costs no agent sessions.
-7. As an operator, I want Linewright to keep secrets out of what Linewright
-   and Linewright's sessions produce, so that Linewright does not leak the
-   secrets.
-8. As an operator, I want to see at a glance what Linewright works on and what
-   holds Linewright back, such as the usage limit, so that I know whether
-   Linewright needs me.
-9. As an agent, I want the answers of the monitoring commands as compact text,
-   and as JSON where I extract fields, so that I spend little context and can
-   script against the answers.
-10. As an operator away from Linewright's host, I want the same facts in the
-    UI, so that I follow the pipeline from wherever I am.
+1. As an operator, I want a single program configured through flags, environment
+   variables or a config file, so that deployments are reproducible.
+2. As an operator, I want to run Linewright either directly on a machine or
+   inside a container, so that I can choose the isolation boundary.
+3. As an operator, I want to run Linewright on Linux or macOS, so that I can use
+   the machine I already have.
+4. As an operator, I want commands for what Linewright does, so that both I and
+   my agents can drive and debug it.
+5. As an operator, I want the server log to record what Linewright does and why,
+   so that I can debug it without checking GitHub.
+6. As an operator, I want to replace the program without losing work in flight,
+   so that an upgrade wastes no agent sessions.
+7. As an operator, I want Linewright to redact secrets from everything it and
+   its sessions produce, so that secrets never leak.
+8. As an operator, I want to see at a glance what Linewright is working on and
+   what is holding it back, such as a usage limit, so that I know when it needs
+   attention.
+9. As an agent, I want monitoring commands to print compact text by default and
+   JSON on request, so that I spend little context and can script against
+   structured fields.
+10. As an operator away from Linewright's host, I want the same server facts in
+    the UI, so that I can follow the pipeline from anywhere.
 
 ## Commands
 
-The command is `lw`.
+The command-line program is `lw`.
 
-| command               | what it does                                                             |
-| --------------------- | ------------------------------------------------------------------------ |
-| `serve`               | poll until a drain or a stop ends `serve` (see [Stopping](#stopping))           |
-| `drain`               | tell `serve` to drain (see [Stopping](#stopping))                        |
-| `environment`         | show the environment and the environment's builds (see [`lw environment`](sessions.md#lw-environment)) |
-| `environment rebuild` | ask `serve` to build the environment now (see [Environment](sessions.md#environment)) |
-| `status`              | show what Linewright does (see [`lw status`](#lw-status))                |
-| `explain N`           | show where an item stands and why (see [`lw explain`](board.md#lw-explain)) |
-| `runs [N]`            | list the runs (see [`lw runs`](runs.md#lw-runs))                         |
-| `logs N`              | show a run's transcript (see [`lw logs`](runs.md#lw-logs))               |
-| `export ID DIR`       | write run ID as plain files (see [`lw export`](runs.md#lw-export))       |
-| `resume ID`           | resume the failed run ID (see [A failed run](runs.md#a-failed-run))      |
-| `discard ID`          | discard the failed run ID (see [A failed run](runs.md#a-failed-run))     |
-| `validate [DIR]`      | check a pipeline and run nothing (see [Checking a pipeline](pipeline.md#checking-a-pipeline)) |
-| `capture ID`          | capture run ID as a task in a benchmark (see [Benchmarks](benchmarks.md))    |
-| `benchmarks`, `benchmark`, `benchmark-run` | work with benchmarks and benchmark runs (see [Benchmarks](benchmarks.md#benchmarks-and-benchmark-runs-on-the-command-line)) |
+| Command | Purpose |
+| --- | --- |
+| `serve` | Poll and run the pipeline until a drain or stop ends `serve` ([Stopping](#stopping)) |
+| `drain` | Instruct `serve` to drain ([Stopping](#stopping)) |
+| `environment` | Show the environment and its builds ([`lw environment`](sessions.md#lw-environment)) |
+| `environment rebuild` | Ask `serve` to rebuild the environment immediately ([Environment](sessions.md#environment)) |
+| `status` | Show what Linewright is doing ([`lw status`](#lw-status)) |
+| `explain N` | Show where item #N stands and why ([`lw explain`](board.md#lw-explain)) |
+| `runs [N]` | List runs ([`lw runs`](runs.md#lw-runs)) |
+| `logs N` | Show a run's transcript ([`lw logs`](runs.md#lw-logs)) |
+| `export ID DIR` | Write run ID into DIR as plain files ([`lw export`](runs.md#lw-export)) |
+| `resume ID` | Resume failed run ID ([Failed runs](runs.md#failed-runs)) |
+| `discard ID` | Discard failed run ID ([Failed runs](runs.md#failed-runs)) |
+| `validate [DIR]` | Validate a pipeline without running anything ([Pipeline validation](pipeline.md#pipeline-validation)) |
+| `capture ID` | Capture run ID as a task in a benchmark ([Benchmarks](benchmarks.md)) |
+| `benchmarks`, `benchmark`, `benchmark-run` | Manage benchmarks and benchmark runs ([Command-line benchmarks](benchmarks.md#command-line-benchmarks)) |
 
-- **`serve` does the work.** Every other command does none of Linewright's
-  work itself. Such a command asks `serve` to act, or shows what Linewright
-  knows or keeps.
-- **Which `serve`.** A command asks the `serve` of the configured `repo` on
-  the same host.
-- **Without `serve`.** A command that asks `serve` to act fails when `serve`
-  does not run.
-- **The version.** `--version` names the version and the commit that the
-  binary comes from.
-- **Conventions.** Every command follows the conventions of Unix command-line
-  tools. For example, a command writes the command's answer to standard
-  output, and writes everything else to standard error.
-- **Errors outside a log.** A command that keeps no log, or that fails before
-  the command's log begins, says why in one line: `lw: <why>`.
+- **Server work.** `serve` performs all pipeline work. Every other command
+  either asks `serve` to act or reads state that Linewright tracks or stores.
+- **Target `serve`.** Commands communicate with the `serve` instance for the
+  configured `repo` on the same host.
+- **Requiring `serve`.** Any command that asks `serve` to act fails when `serve`
+  is not running.
+- **Version flag.** `--version` prints the program's version and source commit.
+- **Unix conventions.** Every command follows standard Unix command-line
+  conventions, writing its answer to standard output and diagnostics to standard
+  error.
+- **Unlogged errors.** A command that writes no server log, or that fails before
+  its log starts, prints a single error line: `lw: <why>`.
 
 ## Monitoring commands
 
-The monitoring commands let the operator, the maintainer or an agent see what
-a running Linewright does and why, as `serve` itself sees the work.
+Monitoring commands let operators, maintainers and agents inspect what a running
+Linewright instance is doing and why, from `serve`'s own view of the work.
 
-| command         | what the command shows                          | where                                          |
-| --------------- | ----------------------------------------------- | ---------------------------------------------- |
-| `status`        | what Linewright does and what holds Linewright back | [`lw status`](#lw-status)                  |
-| `explain N`     | where issue or pull request #N stands and why   | [`lw explain`](board.md#lw-explain)            |
-| `runs [N]`      | all the runs, or the runs of #N                 | [`lw runs`](runs.md#lw-runs)                   |
-| `logs N`        | the transcript of the run of #N                 | [`lw logs`](runs.md#lw-logs)                   |
-| `environment`   | the environment and the output of the environment's builds | [`lw environment`](sessions.md#lw-environment) |
-| `export ID DIR` | run ID, written into DIR as plain files         | [`lw export`](runs.md#lw-export)               |
+| Command | Output | Details |
+| --- | --- | --- |
+| `status` | What Linewright is doing and what is holding it back | [`lw status`](#lw-status) |
+| `explain N` | Where issue or pull request #N stands and why | [`lw explain`](board.md#lw-explain) |
+| `runs [N]` | All runs, or the runs for #N | [`lw runs`](runs.md#lw-runs) |
+| `logs N` | The transcript of #N's run | [`lw logs`](runs.md#lw-logs) |
+| `environment` | The environment and its build outputs | [`lw environment`](sessions.md#lw-environment) |
+| `export ID DIR` | Run ID written into DIR as plain files | [`lw export`](runs.md#lw-export) |
 
-- **Without `serve`.** `status` and `explain` need a running `serve`. `runs`,
-  `logs`, `environment` and `export` work whether or not `serve` runs.
-- **Access.** The file permissions of the socket let only the user of `serve`
-  open the socket.
-- **The socket's path.** Linewright derives the socket's path from the
-  repository. The socket is in a short per-user directory, such as
-  `$XDG_RUNTIME_DIR`.
-- **Requests answered.** `serve` answers only the requests whose `Host` is
-  local: `localhost` or a loopback address. The comparison ignores case, port
-  and a trailing dot.
+- **Offline operation.** `status` and `explain` require a running `serve`
+  process, whereas `runs`, `logs`, `environment` and `export` work whether or
+  not `serve` is running.
+- **Socket permissions.** File permissions on the local socket allow only the OS
+  user running `serve` to open it.
+- **Socket path.** Linewright derives the socket path from the repository inside
+  a short per-user directory such as `$XDG_RUNTIME_DIR`.
+- **Accepted `Host` headers.** `serve` answers only requests whose `Host` header
+  is local (`localhost` or a loopback address), ignoring case, port and any
+  trailing dot.
 
 ## `lw status`
 
-`status` shows what Linewright does and what holds Linewright back, in this
-order:
+`status` reports what Linewright is doing and what is holding it back, in three
+sections:
 
-1. Linewright itself: the facts in the table below.
-2. Each run in flight: the run's ID, item and stage, whether the run is
-   working or waiting, and how long the run has run.
-3. Each item that needs a person, and why, in one line ([Board](board.md)).
+1. Server facts from the tables below.
+2. In-flight runs: each run's ID, item, stage, whether it is working or waiting,
+   and elapsed duration.
+3. Items that need a person, one line per item with the reason
+   ([Board](board.md)).
 
-| Fact about Linewright                          | Shown                  |
-| ---------------------------------------------- | ---------------------- |
-| since when `serve` has run                     | always                 |
-| the last poll and the next poll                | always                 |
-| the polls that failed since the last poll that succeeded, with the last error | while there are any |
-| the usage limit and when the usage limit resets | while a usage limit is in force |
-| a file of the repository that Linewright cannot use, and the file's error ([Linewright's files](repository.md#linewrights-files)) | while there is such a file |
-| the drain, since when the drain is under way, and the drain's deadline if the drain has one | while a drain is under way |
-| the environment: the commit that Linewright built the environment from and when, a build in progress and since when, and the latest build if that build failed, with when ([Environment](sessions.md#environment)) | with a setup command |
-| the working runs out of `max-runs`             | always                 |
-| the trials and scorers of benchmark runs in flight out of `max-trials` | while there are any |
-| the time of the last webhook delivery that Linewright accepted | with webhooks on |
-| the webhook deliveries that Linewright refused since `serve` started | with webhooks on |
+| Server fact | Shown |
+| --- | --- |
+| how long `serve` has been running | always |
+| the last poll and next scheduled poll | always |
+| consecutive failed polls since the last successful poll, with the latest error | while there are any |
+| the active usage limit and its reset time | while a usage limit is in force |
+| any invalid repository file and its error ([Linewright's files](repository.md#linewrights-files)) | while there is such a file |
+| an active drain, its start time, and its deadline if set | while a drain is under way |
+| the environment: its source commit and build time, any build in progress with its start time, and a failed latest build with its failure time ([Environment](sessions.md#environment)) | with a setup command |
+| working runs out of `max-runs` | always |
+| in-flight trials and scorers out of `max-trials` | while there are any |
+| the last accepted webhook delivery time | with webhooks on |
+| refused webhook deliveries since `serve` started | with webhooks on |
 
-Each fact has a text in `status`, on one line, and a label and a value on
-[Server](#server). TIME is a time as [Output](#output) writes a time, and
-DURATION is a duration. On a terminal, a line of `status` that shows a problem
-is red, and a line that shows a hold is yellow.
+Each fact renders as a single line in `status` and as a label-value pair on
+[Server](#server). TIME follows [Output](#output), and DURATION is a duration.
+On a terminal, problem lines render in red and hold lines render in yellow.
 
 | Fact | In `status` | On Server: label, then value |
 | --- | --- | --- |
-| since when `serve` has run | "serving since: TIME" | "Started", TIME |
-| the last poll and the next poll | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" | "Polls", "last TIME, next TIME", with "none yet" for "last TIME" and "due now" for "next TIME" where there is no such poll |
-| the polls that failed | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more | "Failed polls", "1, TIME: ERROR" for one, "N, the first TIME, the last TIME: ERROR" for more |
-| the usage limit | "usage limit: in force until TIME", or "usage limit: in force" when no reset time is known | "Usage limit", "in force until TIME", or "in force" |
-| a file that Linewright cannot use | "repository file Linewright cannot use: FILE: PROBLEM" | "Repository file", "FILE: PROBLEM", FILE in code font ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)) |
-| the drain | "drain: under way since TIME", then "; deadline TIME" if the drain has a deadline | "Drain", "started TIME", then ", deadline TIME" if the drain has a deadline |
-| the environment | "environment: built from COMMIT TIME", or "environment: none yet", then "environment build: in progress since TIME" and "environment build: the latest failed TIME" while those facts hold | "Environment", a line "built from COMMIT TIME" or "none yet", then "building since TIME" and "the latest build failed TIME" while those facts hold, then the builds as [`lw environment`](sessions.md#lw-environment) shows the builds |
-| the working runs | "working runs: N of M" | "Working runs", "N of M" |
-| the trials and scorers in flight | "trials and scorers of benchmark runs in flight: N of M" | "Trials and scorers of benchmark runs in flight", "N of M" |
-| the last webhook delivery that Linewright accepted | "last webhook delivery accepted: TIME", or "last webhook delivery accepted: none yet" | "Last webhook delivery accepted", TIME, or "none yet" |
-| the webhook deliveries that Linewright refused | "webhook deliveries refused: N" | "Webhook deliveries refused", N |
+| how long `serve` has run | "serving since: TIME" | "Started", TIME |
+| last and next poll | "last poll: TIME", or "last poll: none yet", then "next poll: TIME", or "next poll: due now" | "Polls", "last TIME, next TIME", using "none yet" for "last TIME" and "due now" for "next TIME" when absent |
+| failed polls | "polls failed: 1 at TIME: ERROR" for one, "polls failed: N since TIME, the last at TIME: ERROR" for more | "Failed polls", "1, TIME: ERROR" for one, "N, the first TIME, the last TIME: ERROR" for more |
+| usage limit | "usage limit: in force until TIME", or "usage limit: in force" when no reset time is known | "Usage limit", "in force until TIME", or "in force" |
+| invalid repository file | "repository file Linewright cannot use: FILE: PROBLEM" | "Repository file", "FILE: PROBLEM", with FILE in code font ([Pipeline errors](pipeline.md#pipeline-errors)) |
+| drain | "drain: under way since TIME", followed by "; deadline TIME" when a deadline is set | "Drain", "started TIME", followed by ", deadline TIME" when a deadline is set |
+| environment | "environment: built from COMMIT TIME", or "environment: none yet", followed by "environment build: in progress since TIME" and "environment build: the latest failed TIME" while applicable | "Environment", a line "built from COMMIT TIME" or "none yet", followed by "building since TIME" and "the latest build failed TIME" while applicable, followed by the build list as in [`lw environment`](sessions.md#lw-environment) |
+| working runs | "working runs: N of M" | "Working runs", "N of M" |
+| trials and scorers in flight | "trials and scorers of benchmark runs in flight: N of M" | "Trials and scorers of benchmark runs in flight", "N of M" |
+| last accepted webhook delivery | "last webhook delivery accepted: TIME", or "last webhook delivery accepted: none yet" | "Last webhook delivery accepted", TIME, or "none yet" |
+| refused webhook deliveries | "webhook deliveries refused: N" | "Webhook deliveries refused", N |
 
-COMMIT is the first 12 characters of the commit's ID, in code font.
+COMMIT is the first 12 characters of the commit ID, rendered in code font.
 
-After the facts come a line for each run in flight, as
-[`lw runs`](runs.md#lw-runs) writes a run, and a line for each item that needs
-a person. The line of an item whose last run failed is "#N: needs a person,
-its last run failed — TITLE". The line of any other item that needs a person
-is "#N: needs a person, it has the label `ready-for-human` — TITLE". An empty
-line separates the three parts.
+Following the server facts, `status` prints one line per in-flight run formatted
+as in [`lw runs`](runs.md#lw-runs), then one line per item that needs a person.
+An item whose last run failed prints as "#N: needs a person, its last run failed
+— TITLE"; any other item needing a person prints as "#N: needs a person, it has
+the label `ready-for-human` — TITLE". An empty line separates the three
+sections.
 
 ## Output
 
-The commands print text, whether or not the output of the commands is a
-terminal. The text has one fact on each line as `label: value`, items as `#N`,
-runs by run ID, and colour only on a terminal.
+Commands print plain text regardless of whether standard output is a terminal,
+writing one `label: value` fact per line, items as `#N`, runs by run ID, and
+color only on a terminal.
 
-- **Times and durations.** Linewright writes a time as "2026-10-14 12:00:00
-  UTC". Linewright writes a duration as under [Times](design_system.md#times).
-- **Cut lists.** A list that Linewright cuts to a limit ends with a line. The
-  line says how many entries the list left out, and how to show those entries.
-- **`--json`.** `--json` prints the same answer as JSON. `logs --json` prints
-  one JSON object for each transcript entry and line. With `--follow`,
-  `logs --json` prints two objects for an entry that runs. Each object of a
-  tool call carries the ID that the agent gives the call. The objects of a
-  sub-agent carry the ID of the call that started the sub-agent.
-- **Exit status.** The exit status is:
+- **Times and durations.** Timestamps print as "2026-10-14 12:00:00 UTC".
+  Durations follow [Times](design_system.md#times).
+- **Truncated lists.** Any list truncated to a limit ends with a summary line
+  stating how many entries were omitted and how to display them.
+- **`--json`.** `--json` prints the same output as JSON. `logs --json` prints
+  one JSON object per transcript entry and line, and with `--follow` prints two
+  objects for each entry that runs. Tool-call objects carry the call ID assigned
+  by the agent, and sub-agent objects carry the ID of the call that started the
+  sub-agent.
+- **Exit status.** Commands return these exit codes:
 
-  | status | meaning                                      |
-  | ------ | -------------------------------------------- |
-  | 0      | success                                      |
-  | 1      | any other error                              |
-  | 2      | the command line is wrong                    |
-  | 3      | `serve` is not running for the repository    |
-  | 4      | no such item or run                          |
+  | Code | Meaning |
+  | --- | --- |
+  | 0 | Success |
+  | 1 | Any other error |
+  | 2 | Invalid command-line usage |
+  | 3 | `serve` is not running for the repository |
+  | 4 | No such item or run |
 
 ## Stopping
 
-`serve` ends in one of three ways, and each way is more abrupt than the way
-before it: a drain, which wastes no work; a stop, which keeps unfinished work;
-and an exit at once.
+`serve` ends in three progressively more abrupt ways: a drain, which wastes no
+work; a stop, which preserves unfinished work; and an immediate exit.
 
-| State    | Event                                    | Next     | Effect                                                                              |
-| -------- | ---------------------------------------- | -------- | ----------------------------------------------------------------------------------- |
-| serving  | SIGTERM, SIGINT (Ctrl-C) or `drain`      | draining | `serve` holds runs as under [Holds](runs.md#holds), and exits once no run is working |
-| serving  | SIGQUIT                                  | stopping | `serve` ends the session of each working run, once the action in progress is done; the runs stay in flight, and go on at the next start ([Ending](runs.md#ending)); `serve` exits once the sessions have ended |
-| draining | `drain`                                  | draining | nothing more                                                                        |
-| draining | SIGTERM, SIGINT, SIGQUIT or the deadline | stopping | as from serving                                                                     |
-| stopping | `drain`                                  | stopping | nothing more                                                                        |
-| stopping | SIGTERM, SIGINT or SIGQUIT               | exited   | `serve` exits at once                                                               |
+| State | Event | Next | Effect |
+| --- | --- | --- | --- |
+| serving | SIGTERM, SIGINT (Ctrl-C) or `drain` | draining | `serve` holds new and waiting runs ([Holds](runs.md#holds)) and exits once no run is working |
+| serving | SIGQUIT | stopping | `serve` ends each working run's session once its current action finishes; those runs remain in flight to continue on the next start ([Ending](runs.md#ending)), and `serve` exits once all sessions have ended |
+| draining | `drain` | draining | No additional effect |
+| draining | SIGTERM, SIGINT, SIGQUIT or the deadline | stopping | Same effect as entering stopping from serving |
+| stopping | `drain` | stopping | No additional effect |
+| stopping | SIGTERM, SIGINT or SIGQUIT | exited | `serve` exits immediately |
 
-- **Logging a signal.** When a signal comes, `serve` logs the way to end that
-  the signal takes, and that the next signal takes the next way.
-- **Exiting.** Once no run is working, Linewright waits however long for what
-  is left before Linewright exits, such as the removal of a clone
-  ([Where a run works](runs.md#where-a-run-works)).
-- **Logging the waits.** Linewright logs each thing that Linewright waits for
-  before Linewright exits. Linewright logs the thing when the wait begins, and
-  logs how long the wait took when the wait ends.
-- **Draining.** Everything else that `serve` does goes on until `serve` exits,
-  including polls and deliveries. `serve` waits for every working run however
-  long, including a run that waits out the usage limit.
-- **Exit status.** `serve` exits with 0 after a drain or a stop, and with 128
-  plus the signal's number after an exit at once.
-- **`drain`.** `drain` asks `serve` to drain. `drain` prints the runs that the
-  drain waits for, and prints each run as the run ends. Then `drain` prints each
-  thing that `serve` waits for before `serve` exits, and prints each thing as
-  the thing ends. `drain` returns once `serve` has exited. With `--no-wait`,
-  `drain` returns once `serve` has taken the request. When someone ends the
-  `drain` command itself, the drain stays in place. A `drain` sent to a `serve`
-  that already drains or stops says so, and waits the same way. The output and
-  the exit statuses of `drain` are those of the monitoring commands
-  ([Output](#output)).
-- **`--timeout`.** `drain --timeout 2h` sets a deadline. After the deadline,
-  the drain becomes a stop, and `drain` still returns 0 and says so. Without a
-  deadline, a drain waits however long. The latest `drain` sets the deadline.
+- **Signal logging.** On receiving a signal, `serve` logs whether it is entering
+  a drain, a stop or an immediate exit, and notes that another signal escalates
+  to the next step.
+- **Final cleanup.** Once no run is working, Linewright waits as long as needed
+  for remaining cleanup work—such as removing a clone
+  ([Clones and branches](runs.md#clones-and-branches))—before exiting.
+- **Wait logging.** Linewright logs each cleanup task it waits on when that wait
+  begins, and logs how long the wait took once it finishes.
+- **Draining behavior.** All other `serve` activity, including polling and
+  webhook deliveries, continues normally until `serve` exits. A drain waits
+  indefinitely for every working run, including runs waiting out a usage limit.
+- **Exit status.** `serve` exits with 0 after a drain or stop, and with 128 plus
+  the signal number after an immediate exit.
+- **`drain` command.** `drain` asks `serve` to begin draining. It prints the
+  working runs the drain is waiting on and reports each run as it ends, then
+  prints each final cleanup task `serve` waits on and reports each one as it
+  finishes, returning once `serve` has exited. With `--no-wait`, `drain` returns
+  as soon as `serve` accepts the request. Interrupting the `drain` command
+  itself leaves the drain active on `serve`. Sending `drain` when `serve` is
+  already draining or stopping reports that state and waits the same way. Output
+  formatting and exit codes follow [Output](#output).
+- **`--timeout`.** `drain --timeout 2h` sets a drain deadline. When the deadline
+  passes, the drain escalates to a stop, and `drain` reports the escalation and
+  still exits with 0. Without `--timeout`, a drain waits indefinitely. The
+  latest `drain` invocation sets the deadline.
 
 ## Configuration
 
-Every setting is a key in the operator's config file, in YAML 1.2 (`--config`,
-by default `linewright.yaml` in the working directory). Some settings are also
-keys in the repository's file
-([The repository's file](#the-repositorys-file)). Each place where a setting
-can be set is a layer. From the highest layer to the lowest, the layers are:
-flag, environment variable, the repository's file, the operator's file,
-default. In a trial, a configuration overrides all the layers
+Every setting is a key in the operator's YAML 1.2 config file (`--config`,
+defaulting to `linewright.yaml` in the working directory), and some settings can
+also appear in the repository settings file
+([Repository settings file](#repository-settings-file)). Each place where a
+setting can be specified is a layer. From highest to lowest precedence, the
+layers are: command-line flag, environment variable, repository settings file,
+operator config file and built-in default. During a trial, the trial's
+configuration sits as a layer above every other
 ([Configurations](benchmarks.md#configurations)). For `session-env` and
-`session-pass-env`, the repository's file is not a layer: the repository's
-value is a setting apart from the operator's value
+`session-pass-env`, the repository settings file is not a layer; instead, the
+repository's value is evaluated separately from the operator's value
 ([Session settings](#session-settings)).
 
-| setting                                      | default                                     |
-| -------------------------------------------- | ------------------------------------------- |
-| `repo` (`owner/name`)                        | required                                    |
-| `poll-interval`                              | 60s                                         |
-| `webhook-address`                            | `0.0.0.0:8080` with the webhook secret set; none without the webhook secret |
-| `ui-address`                                 | `127.0.0.1:8081`                            |
-| `public-url` (the URL at which people reach the UI) | none: no UI                          |
-| `google-client-id`                           | none: no sign-in with Google                |
-| `google-signup-domains` (domains)            | none: no identity meets the rule            |
-| `github-client-id`                           | none: no sign-in with GitHub                |
-| `github-signup-orgs` (organizations, `org/team` for a team) | none: no identity meets the rule |
-| `manager` (`google:EMAIL`, `github:LOGIN`)   | none                                        |
-| `done-window`                                | 7d                                          |
-| `max-runs`                                   | 4                                           |
-| `max-trials`                                 | 1                                           |
-| `work-dir`                                   | `linewright/` under the user's data directory |
-| `model`                                      | required, for `serve`                       |
-| `effort` (`low`, `medium`, `high`, `xhigh`, `max`) | medium                                |
-| `session-env` (the values of variables, set in every session) | none                       |
-| `session-pass-env` (the names of the variables that Linewright may give a session) | none  |
-| `secrets` (variable names)                   | none                                        |
-| `session-timeout`                            | 6h                                          |
-| `setup.command` ([Environment](sessions.md#environment)) | none                            |
-| `setup.max-age`                              | 24h                                         |
-| `setup.timeout`                              | 60m                                         |
-| `maintenance` (a command, [Maintenance](runs.md#maintenance)) | none                       |
-| `result-retries`                             | 2                                           |
-| `scorer` (the session settings of a scorer, [Session settings](#session-settings)) | none: the whole pipeline's |
-| `require-label`                              | none: every issue and pull request          |
-| `log-format` (`text`, `json`)                | `text` on a terminal, `json` otherwise      |
+| Setting | Default |
+| --- | --- |
+| `repo` (`owner/name`) | required |
+| `poll-interval` | 60s |
+| `webhook-address` | `0.0.0.0:8080` when the webhook secret is set; none otherwise |
+| `ui-address` | `127.0.0.1:8081` |
+| `public-url` (external URL where people reach the UI) | none: no UI |
+| `google-client-id` | none: no sign-in with Google |
+| `google-signup-domains` (domains) | none: no identity meets the rule |
+| `github-client-id` | none: no sign-in with GitHub |
+| `github-signup-orgs` (organizations, or `org/team` for a team) | none: no identity meets the rule |
+| `manager` (`google:EMAIL`, `github:LOGIN`) | none |
+| `done-window` | 7d |
+| `max-runs` | 4 |
+| `max-trials` | 1 |
+| `work-dir` | `linewright/` under the user's data directory |
+| `model` | required for `serve` |
+| `effort` (`low`, `medium`, `high`, `xhigh`, `max`) | medium |
+| `session-env` (variables set in every session) | none |
+| `session-pass-env` (variable names Linewright may forward to a session) | none |
+| `secrets` (variable names) | none |
+| `session-timeout` | 6h |
+| `setup.command` ([Environment](sessions.md#environment)) | none |
+| `setup.max-age` | 24h |
+| `setup.timeout` | 60m |
+| `maintenance` (command, [Maintenance](runs.md#maintenance)) | none |
+| `result-retries` | 2 |
+| `scorer` (scorer session settings, [Session settings](#session-settings)) | none: inherits pipeline settings |
+| `require-label` | none: every issue and pull request |
+| `log-format` (`text`, `json`) | `text` on a terminal, `json` otherwise |
 
-- **Combining layers.** A setting's value combines what every layer sets. How
-  the value combines depends on what the setting holds. A value is the value of
-  the highest layer. A list holds the entries of every layer. A mapping holds
-  the names of every layer, and the value of each name combines as a value
-  does.
-- **A value or a list.** A setting that holds a value or a list is also a flag
-  and an environment variable (`LINEWRIGHT_<FLAG>`).
-- **A mapping of values.** A setting that holds a mapping of values is also a
-  flag. The operator gives the flag once for each entry, and Linewright splits
-  the entry at the first `=`, such as `--session-env NAME=value`. Such a
-  setting has no environment variable. An entry without `=`, or a name that
-  one layer gives twice, is an error at startup.
-- **A mapping of settings.** A setting whose name holds a dot is a key in the
-  mapping under the part before the dot. For example, `setup.command` is
-  `command` under `setup`. The setting's flag and environment variable name
-  the setting with a `-` in place of the dot: `--setup-command` and
-  `LINEWRIGHT_SETUP_COMMAND`.
-- **No value.** A key with no value, such as `setup:` with nothing under the
-  key, sets nothing. A config file that holds nothing but comments sets
-  nothing too.
-- **A required setting that is missing.** Where `--config` is not given and
-  the working directory has no `linewright.yaml`, the error for the setting
-  ends with "No config file was read: there is no `linewright.yaml` in DIR.",
-  where DIR is the working directory.
-- **A wrong value.** A setting can have a value that the setting does not
-  take, such as an `effort` outside the levels of `effort`. In the operator's
-  layers, that value is an error at startup ([Startup](repository.md#startup)).
-  In the repository's file, that value is an error in the file
+- **Combining layers.** How layers combine depends on the setting's type: a
+  scalar setting uses the value from the highest layer that sets it, a list
+  setting concatenates entries from every layer, and a mapping setting merges
+  keys across every layer while resolving each key's value from the highest
+  layer that defines it.
+- **Scalar and list flags.** Every scalar or list setting is also available as a
+  command-line flag and an environment variable (`LINEWRIGHT_<FLAG>`).
+- **Mapping flags.** A setting whose value is a key-value mapping can be passed
+  as a repeatable command-line flag split at the first `=`, such as
+  `--session-env NAME=value`, and has no corresponding environment variable. An
+  entry without `=` or a duplicate key within a single layer is a startup error.
+- **Dotted setting names.** A dotted setting name addresses a nested key inside
+  a YAML mapping; for example, `setup.command` is `command` under `setup`. Its
+  command-line flag and environment variable replace the dot with `-` or `_`:
+  `--setup-command` and `LINEWRIGHT_SETUP_COMMAND`.
+- **Empty keys and files.** A key with an empty value (such as `setup:` with
+  nothing beneath it) sets nothing, as does a config file containing only
+  comments.
+- **Missing required settings.** When a required setting is missing, `--config`
+  was not passed, and the working directory has no `linewright.yaml`, the
+  startup error ends with "No config file was read: there is no
+  `linewright.yaml` in DIR.", where DIR is the working directory.
+- **Invalid values.** A value outside what a setting accepts—such as an invalid
+  `effort`—causes a startup error when set in an operator layer
+  ([Startup](repository.md#startup)), or a file validation error when set in the
+  repository settings file
   ([Linewright's files](repository.md#linewrights-files)).
-- **A feature's settings.** A setting that only one feature uses is an error
-  at startup when the setting is not at the setting's default while that
-  feature is off ([Startup](repository.md#startup)):
+- **Settings for disabled features.** Setting a feature-specific option away
+  from its default while that feature is disabled causes a startup error
+  ([Startup](repository.md#startup)):
   - `webhook-address` without the webhook secret;
   - `ui-address` without `public-url`;
-  - an identity provider's settings, or `manager`, without `public-url`;
-  - a provider's sign-up rule or client secret without the provider's client
-    ID;
-  - a `manager` that names a provider without a client ID.
-- **Settings that a feature needs.** A feature that is on without a setting
-  that the feature needs is an error at startup:
-  - `public-url` with `ui-address` empty;
-  - `public-url` without an identity provider's client ID;
-  - a provider's client ID without the provider's client secret.
-- **Model and effort.** The operator's layers set `model` for the whole
-  pipeline. A session's model and effort win over what the session's
-  environment variables and the harness's own settings say. Linewright sets no
-  model or effort for a session's sub-agents.
-- **Credentials come from environment variables only.** The credentials are in
-  the environment variables that the tools of the credentials already use, so
-  Linewright picks up an existing setup: `GITHUB_TOKEN` or `GH_TOKEN` as `gh`
-  reads them, and `ANTHROPIC_API_KEY`. The webhook secret has no such variable.
-  The webhook secret is `LINEWRIGHT_WEBHOOK_SECRET`. The GitHub token that
-  Linewright gives agent sessions in place of Linewright's own token
-  ([What a session has](sessions.md#what-a-session-has)) is
-  `LINEWRIGHT_SESSION_GITHUB_TOKEN`. The client secrets of the identity
-  providers ([Signing in](access.md#signing-in)) are
-  `LINEWRIGHT_GOOGLE_CLIENT_SECRET` and `LINEWRIGHT_GITHUB_CLIENT_SECRET`.
-- **Linewright's GitHub token.** `serve` needs Linewright's GitHub token.
-  Without that token, `serve` exits with an error at startup.
-- **Times and durations.** Every time and duration that someone gives to
-  Linewright, as a setting or as a command's argument, takes the same forms. A
-  time is in RFC 3339 (`2026-10-14T12:00:00Z`), or is a date, which Linewright
-  takes as midnight UTC (`2026-10-14`). A duration is as the defaults of the
-  settings write a duration, such as `90s`, `30m`, `6h` or `7d`.
+  - any identity-provider setting, or `manager`, without `public-url`;
+  - an identity provider's sign-up rule or client secret without its client ID;
+  - a `manager` value naming a provider without a client ID.
+- **Missing settings for enabled features.** Enabling a feature without its
+  required companion settings is also a startup error:
+  - `public-url` with an empty `ui-address`;
+  - `public-url` without any identity provider's client ID;
+  - an identity provider's client ID without its client secret.
+- **Model and effort precedence.** Operator layers set the default `model` for
+  the pipeline. A session's resolved `model` and `effort` take precedence over
+  its environment variables and the harness's own settings, while leaving
+  sub-agents' model and effort unset.
+- **Credentials.** Credentials come exclusively from environment variables,
+  reusing standard variables where available so Linewright picks up existing
+  host variables: `GITHUB_TOKEN` or `GH_TOKEN` (matching `gh`) and
+  `ANTHROPIC_API_KEY`. Linewright-specific credentials use
+  `LINEWRIGHT_WEBHOOK_SECRET`, `LINEWRIGHT_SESSION_GITHUB_TOKEN` for the
+  dedicated session GitHub token
+  ([Session capabilities](sessions.md#session-capabilities)), and
+  `LINEWRIGHT_GOOGLE_CLIENT_SECRET` and `LINEWRIGHT_GITHUB_CLIENT_SECRET` for
+  identity providers ([Signing in](access.md#signing-in)).
+- **Linewright's GitHub token.** `serve` requires Linewright's GitHub token and
+  exits with an error at startup if it is unset.
+- **Time and duration syntax.** Timestamps and durations take the same input
+  forms across settings and command-line arguments. A timestamp is either RFC
+  3339 (`2026-10-14T12:00:00Z`) or a bare date (`2026-10-14`), interpreted as
+  midnight UTC. Durations use the unit suffixes shown in setting defaults, such
+  as `90s`, `30m`, `6h` or `7d`.
 
 ## Session settings
 
-The session settings are `model`, `effort`, `session-timeout`, `session-env`
-and `session-pass-env`. A session takes the session settings from the
-session's worker ([Workers](pipeline.md#workers)).
+The session settings are `model`, `effort`, `session-timeout`, `session-env` and
+`session-pass-env`. Each session resolves them from its worker
+([Workers](pipeline.md#workers)).
 
-- **A setting that the worker leaves out** is the whole pipeline's setting: the
-  value that the layers give ([Configuration](#configuration)).
-- **A worker's own value** takes the place of the value that the layers give.
-  In a trial, the configuration's value takes the place of both values
+- **Pipeline fallback.** Any session setting omitted by a worker falls back to
+  the pipeline-wide value resolved across the configuration layers
+  ([Configuration](#configuration)).
+- **Worker and trial precedence.** A worker's setting replaces the pipeline-wide
+  value, and in a trial, the trial configuration's setting replaces both
   ([Configurations](benchmarks.md#configurations)).
-- **The repository's variables.** For `session-env` and `session-pass-env`,
-  the repository's value is the value that the worker, the configuration or
-  `config.yaml` gives, as above. The operator's value, from the operator's
-  layers, is a setting apart:
-  - **Passed.** The operator's `session-pass-env` names the variables of
-    Linewright's environment that Linewright may give a session. The
-    repository's `session-pass-env` names the variables that Linewright gives
-    the session. Where the repository's `session-pass-env` names no variable,
-    Linewright gives the session none of those variables.
-  - **Set.** The operator's `session-env` sets the operator's values in every
-    session. The repository's `session-env` sets values for other names.
-  - **A name that the operator's setting does not allow.** A name in the
-    repository's `session-pass-env` that the operator's `session-pass-env`
-    does not cover is a wrong value ([Configuration](#configuration)). A name
-    in the repository's `session-env` that the operator's `session-env` sets
-    is a wrong value too. A name covers itself. A pattern covers each name and
-    each pattern that starts with the prefix of the pattern
+- **Repository and operator variables.** For `session-env` and
+  `session-pass-env`, the repository value (from the trial configuration, worker
+  or `config.yaml`) remains separate from the operator value (from the
+  operator's layers):
+  - **Passed variables.** The operator's `session-pass-env` defines which
+    variables from Linewright's environment may be forwarded to a session, and
+    the repository's `session-pass-env` selects which of those variables the
+    session receives. When the repository's `session-pass-env` is empty,
+    Linewright forwards none of them.
+  - **Explicit variables.** The operator's `session-env` sets variables in every
+    session, while the repository's `session-env` sets values for additional
+    variable names.
+  - **Disallowed names.** Any entry in the repository's `session-pass-env` not
+    covered by the operator's `session-pass-env`, or any key in the repository's
+    `session-env` already set by the operator's `session-env`, is an invalid
+    value ([Configuration](#configuration)). An exact name covers itself, and a
+    wildcard pattern covers every name or pattern sharing its prefix
     ([Environment variables](sessions.md#environment-variables)).
-- **The scorer.** The session of a scorer belongs to no worker. The session
-  takes the session settings from the mapping at `scorer` in the operator's
-  config file. The mapping has the session settings as the mapping's keys. The
-  session takes each setting that the mapping leaves out from the whole
-  pipeline ([Scoring](benchmarks.md#scoring)). Only the operator's config file
-  sets `scorer`.
-- **The scorer's variables.** The mapping at `scorer` is the operator's. For
-  the session of a scorer, the mapping's `session-pass-env` and `session-env`
-  take the place of the repository's. Linewright gives the session each
-  variable that the mapping's `session-pass-env` names. The operator's
-  `session-env` sets the operator's values in the session, as in every
-  session. Where the mapping's `session-env` sets the same name, the session
-  has the mapping's value.
-- **A wrong `scorer`.** A `scorer` that is not a mapping is a wrong value
-  ([Configuration](#configuration)): "`scorer` is VALUE, not a mapping of
-  session settings". A key of `scorer` that is not a session setting is a
-  wrong value too: "`scorer` has an unknown setting `KEY`: it holds LIST",
-  where LIST is the session settings, each in backticks, joined by ", ".
+- **Scorer sessions.** A scorer session belongs to no worker. It reads its
+  session settings from the `scorer` mapping in the operator's config file (the
+  only layer that can set `scorer`), falling back to the pipeline-wide settings
+  for any omitted key ([Scoring](benchmarks.md#scoring)).
+- **Scorer variables.** Because `scorer` belongs to the operator, its
+  `session-pass-env` and `session-env` take the place of the repository's
+  values. Linewright forwards every variable listed in `scorer`'s
+  `session-pass-env`, applies the operator's top-level `session-env`, and lets
+  `scorer`'s `session-env` replace matching keys.
+- **Invalid `scorer` values.** A `scorer` value that is not a mapping fails
+  validation ([Configuration](#configuration)) with "`scorer` is VALUE, not a
+  mapping of session settings". An unknown key inside `scorer` fails with
+  "`scorer` has an unknown setting `KEY`: it holds LIST", where LIST joins the
+  backtick-quoted session setting names with ", ".
 
-## The repository's file
+## Repository settings file
 
-The repository configures the work that the repository's agents do in
-`.linewright/config.yaml` on the repository's default branch. The file is in
-the same YAML as the operator's file.
+A repository configures pipeline-wide agent settings in
+`.linewright/config.yaml` on its default branch, using the same YAML 1.2 format
+as the operator's config file.
 
-- **The file's keys.** The session settings
+- **Allowed keys.** `config.yaml` accepts only the session settings
   ([Session settings](#session-settings)), the `setup` settings and
-  `maintenance`, each for the whole pipeline. Any other key is an error: the
-  rest of the settings are the operator's.
-- **The file's problems.** A problem in `config.yaml` is a problem of a
-  pipeline's files
-  ([The problems of a pipeline](pipeline.md#the-problems-of-a-pipeline)). The
-  text of the problem is one of these:
+  `maintenance`, each for the pipeline as a whole. Any other key is an error
+  because all remaining settings belong to the operator.
+- **Validation errors.** An invalid `config.yaml` is reported as a pipeline file
+  error ([Pipeline errors](pipeline.md#pipeline-errors)) using the matching
+  message below:
 
-  | The file | The problem |
+  | Condition | Error message |
   | --- | --- |
-  | has a key that is a setting of the operator's | "the setting `KEY` is the operator's: the repository's file holds LIST", where LIST is each key that the file takes, as a list, with the session settings first, then `maintenance` and `setup` |
-  | has any other key | "the repository's file has an unknown setting `KEY`: the repository's file holds LIST" |
-  | has a `setup` that is not a mapping | "the setting `setup` is VALUE, not a mapping: `setup` is a mapping holding LIST; the command each session starts with is `maintenance`", where LIST is the keys of `setup` |
-  | has a key in `setup` that `setup` does not take | "`setup` has an unknown setting `KEY`: it holds LIST" |
-  | has a setting with a value that the setting does not take | "the setting `KEY` is VALUE, not WHAT", where WHAT is "a string, number or boolean", "a mapping of variables' values such as `RUST_LOG: info`", or, for a list, what the entries of the list are |
-  | has an entry in a list that the setting does not take | "the setting `KEY` holds ENTRY, not WHAT" |
-  | has a `session-env` entry that is not a string | "the setting `session-env` sets `NAME` to VALUE, not a string" |
-  | has a `session-env` that is a list | as for a value that is not a mapping, then "; `session-pass-env` names variables to pass" |
-  | has a `session-pass-env` name that the operator's `session-pass-env` does not cover | "the setting `session-pass-env` names `NAME`, which the operator's `session-pass-env` does not cover" |
-  | has a `session-env` name that the operator's `session-env` sets | "the setting `session-env` sets `NAME`, which the operator's `session-env` sets" |
-  | has a value for a duration that is not a duration | "the setting `KEY` is \"TEXT\": ERROR", where ERROR is the parser's error |
-  | has an `effort` that is not a level | "the setting `effort` is \"TEXT\": it is `low`, `medium`, `high`, `xhigh` or `max`" |
-  | has an empty `model` | "the setting `model` is empty: it names a model" |
-- **When Linewright reads the file, and a file with an error.** As for every
-  file of Linewright's in the repository
+  | Contains an operator-only setting | "the setting `KEY` is the operator's: the repository's file holds LIST", where LIST lists the allowed keys (session settings first, followed by `maintenance` and `setup`) |
+  | Contains any other unknown key | "the repository's file has an unknown setting `KEY`: the repository's file holds LIST" |
+  | `setup` is not a mapping | "the setting `setup` is VALUE, not a mapping: `setup` is a mapping holding LIST; the command each session starts with is `maintenance`", where LIST lists the keys of `setup` |
+  | `setup` contains an unknown key | "`setup` has an unknown setting `KEY`: it holds LIST" |
+  | Setting value has the wrong type | "the setting `KEY` is VALUE, not WHAT", where WHAT is "a string, number or boolean", "a mapping of variables' values such as `RUST_LOG: info`", or, for a list, what its entries must be |
+  | List contains an invalid entry | "the setting `KEY` holds ENTRY, not WHAT" |
+  | `session-env` maps a key to a non-string | "the setting `session-env` sets `NAME` to VALUE, not a string" |
+  | `session-env` is a list | Same message as a wrong non-mapping type, followed by "; `session-pass-env` names variables to pass" |
+  | `session-pass-env` names a variable not covered by the operator's `session-pass-env` | "the setting `session-pass-env` names `NAME`, which the operator's `session-pass-env` does not cover" |
+  | `session-env` sets a variable already set by the operator's `session-env` | "the setting `session-env` sets `NAME`, which the operator's `session-env` sets" |
+  | Duration setting cannot be parsed | "the setting `KEY` is \"TEXT\": ERROR", where ERROR is the parser's error |
+  | `effort` is not a valid effort value | "the setting `effort` is \"TEXT\": it is `low`, `medium`, `high`, `xhigh` or `max`" |
+  | `model` is empty | "the setting `model` is empty: it names a model" |
+- **Loading and error handling.** `config.yaml` follows the same loading and
+  fallback rules as every other file under `.linewright/`
   ([Linewright's files](repository.md#linewrights-files)).
 
 ## Secrets
 
-Linewright keeps secrets out of what Linewright and Linewright's sessions
-produce.
+Linewright prevents secrets from appearing in output produced by itself or its
+sessions.
 
-- **Redaction.** Linewright replaces each secret with `[redacted]` in what
-  Linewright and Linewright's sessions produce, before Linewright keeps, logs
-  or posts this output. Linewright never changes a session's commits or
-  attachments: Linewright refuses to push or upload a commit or an attachment
-  that holds a secret ([Runs](runs.md)). Redaction is best effort. Linewright
-  neither redacts nor refuses a secret of 1 to 5 characters. Linewright warns
-  of such a secret at startup, and names the secret's variable. Linewright
-  ignores an empty secret.
-- **A secret** is a credential that Linewright reads
-  ([Configuration](#configuration)) or passes to a session
+- **Redaction and push checks.** Before storing, logging or posting any output
+  from Linewright or a session, Linewright replaces every secret with
+  `[redacted]`. Linewright never modifies a session's commits or attachments;
+  instead, it refuses to push any commit or upload any attachment containing a
+  secret ([Runs](runs.md)). Redaction is best effort. Linewright neither redacts
+  nor blocks secrets of 1 to 5 characters, logging a startup warning that names
+  each such variable, and ignores empty secrets.
+- **Secret sources.** A secret is any credential Linewright reads
+  ([Configuration](#configuration)) or forwards to a session
   ([Environment variables](sessions.md#environment-variables)), or the value of
-  a variable that `secrets` names.
-- **The `secrets` setting.** `secrets` names the variables whose values are
-  secrets. A name that ends in `*` names every variable with that prefix. A
-  name without `*` whose variable is unset or empty is an error at startup.
+  any variable matched by `secrets`.
+- **`secrets` setting.** `secrets` lists environment variable names whose values
+  are secrets. A name ending in `*` matches every variable with that prefix. An
+  exact variable name (without `*`) that is unset or empty causes a startup
+  error.
 
 ## Running
 
-Linewright runs wherever `git`, `bash`, the harness and the project's
-toolchain are on the path: directly on a machine, or in a container. The
-operator builds the container's image with those tools in the image.
+Linewright runs either directly on a machine or inside a container on any host
+where `git`, `bash`, the harness and the project's toolchain are on `PATH`. For
+container deployments, the operator builds an image containing those tools.
 
-- **The base image.** A published base image is the starting point for the
-  operator's image. The base image holds `lw`, the harness, and the tools that
-  coding agents expect, such as `git`, `gh`, `jq`, `python3` and `ripgrep`.
-- **TLS.** Linewright listens over plain HTTP. Where someone wants TLS, a
-  reverse proxy in front of Linewright gives TLS.
-- **Certificate authorities.** Linewright trusts the host's certificate
-  authorities, and only those certificate authorities.
-- **Behind a proxy.** An event stream asks a reverse proxy in front of
-  Linewright to pass each event on, unchanged, as soon as Linewright sends the
-  event, and to keep no copy. The event stream also sends something at least
-  every 15 seconds, so that the proxy never closes the event stream as idle.
-- **Systems.** Unix-like systems: Linux and macOS.
-- **The work directory.** The work directory is on a local filesystem
-  ([Storage](architecture.md#storage)). When Linewright starts, Linewright
-  warns when the work directory is on a network filesystem.
-- **git.** Linewright finds, once, the git binary that the `git` on
-  Linewright's path runs. From then on, Linewright runs that binary directly.
+- **Base image.** A published base image serves as the starting point for an
+  operator's container image and includes `lw`, the harness, and standard tools
+  agents expect, such as `git`, `gh`, `jq`, `python3` and `ripgrep`.
+- **TLS.** Linewright listens over plain HTTP; operators who want TLS place a
+  reverse proxy in front of it.
+- **Certificate authorities.** Linewright trusts only the host's configured
+  certificate authorities.
+- **Reverse-proxy streaming.** Event streams instruct reverse proxies to forward
+  each event unchanged as soon as Linewright sends it and to buffer or cache
+  nothing. Each stream also sends data at least every 15 seconds so proxies do
+  not close idle connections.
+- **Operating systems.** Linewright runs on Linux and macOS.
+- **Work directory.** `work-dir` belongs on a local filesystem
+  ([Storage](architecture.md#storage)), and Linewright logs a startup warning
+  when `work-dir` resides on a network filesystem.
+- **`git` program.** At startup, Linewright resolves the underlying program
+  invoked by `git` on its `PATH` once and runs that program directly from then
+  on.
 
 ## Serving the UI
 
-While `public-url` is set, `serve` serves the UI ([Shell](shell.md)) on
-`ui-address`, a host and a port. People reach the UI at `public-url`.
+While `public-url` is set, `serve` serves the web UI ([Shell](shell.md)) on
+`ui-address` (`host:port`), and people reach it at `public-url`.
 
-- **The public URL.** The public URL has no path.
-- **Access.** The people that Linewright signs in, each with what the
-  person's role allows ([Access](access.md)).
-- **Requests answered.** `serve` answers only the requests whose `Host` is the
-  host of the public URL. The comparison ignores case, port and a trailing
-  dot. The other requests get 421 Misdirected Request.
+- **Public URL path.** `public-url` must have no path component.
+- **Access.** Only signed-in people can access the UI, each limited to what
+  their role permits ([Access](access.md)).
+- **Accepted `Host` headers.** `serve` answers only requests whose `Host` header
+  matches the host of `public-url` (ignoring case, port and any trailing dot),
+  returning `421 Misdirected Request` for all other requests.
 
 ## Screens
 
-| Screen | Reached from                                                                                      | Purpose                               |
-| ------ | ------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Server | the navigation ([Shell](shell.md)), and the notice of a hold or a problem that Server tells more about | see the facts about Linewright itself |
+| Screen | Reached from | Purpose |
+| --- | --- | --- |
+| Server | Primary navigation ([Shell](shell.md)), or any hold or problem notice linking to Server | Inspect facts about the running Linewright server |
 
 ### Server
 
 - **Address.** `/server`.
-- **Layout.** The facts about Linewright itself, as
-  [facts](components.md#facts) in a [card](components.md#card).
-- **The facts.** Server shows each fact about Linewright that `status` shows,
-  when `status` shows the fact ([`lw status`](#lw-status)). Server shows the
-  environment with the environment's builds, as `environment` shows the builds
-  ([`lw environment`](sessions.md#lw-environment)).
-- **Builds.** A build of the environment shows as the maintenance command's
-  entry of a [transcript](components.md#transcript) shows, and opens the same
-  way. Server follows a build in progress.
-- **The environment's status.** The environment's value is a status: the
-  status of the first row below that holds ([Status](design_system.md#status)),
-  as a [status text](components.md#status-text).
+- **Layout.** Server facts rendered as [facts](components.md#facts) inside a
+  [card](components.md#card).
+- **Displayed facts.** Server displays every server fact currently shown by
+  [`lw status`](#lw-status), and displays the environment together with its
+  builds as shown by [`lw environment`](sessions.md#lw-environment).
+- **Environment builds.** Each environment build renders and expands like the
+  maintenance-command entry in a [transcript](components.md#transcript), and
+  Server streams updates for a build in progress.
+- **Environment status.** The environment's value renders as a
+  [status text](components.md#status-text) using the first matching
+  [status](design_system.md#status) below:
 
-  | The environment                 | Shows as  |
-  | ------------------------------- | --------- |
-  | a build runs                    | in flight |
-  | the latest build failed         | failed    |
-  | there is no environment yet     | paused    |
-  | otherwise                       | done      |
+  | Condition | Shows as |
+  | --- | --- |
+  | A build is running | in flight |
+  | The latest build failed | failed |
+  | No environment exists yet | paused |
+  | Otherwise | done |
 
-## The log
+## Server log
 
-`serve` logs each decision and each action. Every other command logs nothing.
+`serve` logs every decision and action it takes; no other command writes a
+server log.
 
-- **Format.** The `log-format` setting makes the log readable for a person
-  who tails the log, or structured (JSON lines) for machines.
-- **What `serve` logs.** The log includes:
-  - while `serve` serves the UI, the UI's address, and each request that
-    `serve` refuses and why;
-  - while `serve` serves no UI, why `serve` serves no UI;
-  - what [Access](access.md) says that Linewright logs, such as who did each
-    action;
-  - with webhooks on, the address that `serve` listens on for webhooks, each
-    delivery and what the delivery names, and each delivery that `serve`
-    refuses and why.
-- **The first line.** The first line of the log names the version and the
-  commit, as `--version` does.
-- **The last line.** The last line of the log is the exit, with the exit
-  status. An exit at once logs no such line.
+- **Format.** `log-format` selects either readable text for a person tailing the
+  log or structured JSON lines (`json`) for machines.
+- **Logged events.** The server log includes:
+  - while serving the UI, the UI listen address and every refused request with
+    its reason;
+  - when the UI is disabled, why `serve` is not serving it;
+  - every authentication, authorization and action event specified in
+    [Access](access.md), including who performed each action;
+  - when webhooks are enabled, the webhook listen address, every accepted
+    delivery with what it references, and every refused delivery with its
+    reason.
+- **First line.** The opening log line records the program's version and commit,
+  matching `--version`.
+- **Last line.** On a completed drain or stop, the closing log line records the
+  exit and exit status; an immediate exit writes no closing line.
 
 ## Out of scope
 
-- Actions from the UI on `serve` or on the work, other than to resume or
-  discard a failed run, to capture a run, and to work with benchmarks and
-  benchmark runs.
-- Caps on what the repository's file may set, such as the models that the
-  repository's file may choose.
-- A layer that takes away what a lower layer sets, such as a variable that the
-  lower layer passes.
-- A value that Linewright builds from other variables, such as a `PATH` with a
-  directory added.
-- The settings that hold for every run, such as `max-runs`, in the
-  repository's file, other than the `setup` settings.
-- How Linewright is released (`docs/releasing.md`).
-- A way to call off a drain. The restart that the drain ends in takes the work
-  up again.
-- A setting that bounds every drain. Each request sets the drain's bound.
-- A command that backs up the work directory.
-- The monitoring commands from another host, other than through a shell on, or
-  a tunnel to, Linewright's host.
-- A liveness check for a container healthcheck or a supervisor.
-- A record of each decision that Linewright makes on an item. The log holds
-  those decisions.
-- Direction, not the first version: commands that run single pieces of
-  Linewright, so that a coding agent that changes Linewright can verify the
-  agent's change.
+- UI actions controlling `serve` or pipeline work, beyond resuming or discarding
+  a failed run, capturing a run, and managing benchmarks and benchmark runs.
+- Restrictions on values set in `.linewright/config.yaml`, such as an allowlist
+  of models.
+- Removing entries inherited from a lower configuration layer, such as
+  unsetting a forwarded environment variable.
+- Interpolating or composing setting values from other variables, such as
+  prepending a directory to `PATH`.
+- Setting global server options such as `max-runs` in `.linewright/config.yaml`
+  (beyond `setup`).
+- Release engineering (`docs/releasing.md`).
+- Canceling an active drain; restarting `serve` after the drain finishes resumes
+  work.
+- A configuration setting that imposes a default timeout on every drain; each
+  `drain` command specifies its own `--timeout`.
+- A built-in command to back up `work-dir`.
+- Running monitoring commands remotely without an SSH session or tunnel to
+  Linewright's host.
+- A dedicated liveness probe for container healthchecks or process supervisors.
+- A structured per-item decision log separate from the server log.
+- Commands that run isolated internal steps of Linewright so an agent modifying
+  Linewright can verify its changes.
