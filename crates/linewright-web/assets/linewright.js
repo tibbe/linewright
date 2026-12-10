@@ -813,8 +813,8 @@
 
   /**
    * Collapses the sidebar to the rail, or expands the rail to the sidebar, on a
-   * click on the navigation's foot button, which then names what it does next,
-   * and posts the choice to the URL its `data-navigation-toggle` holds, without
+   * click on the navigation's foot button, which then names what it does next
+   * in its label and its tip, and posts the choice to the URL its `data-navigation-toggle` holds, without
    * waiting, for the server to remember it in a cookie for a year. A cookie
    * written here would last only 7 days in Safari
    * (https://webkit.org/tracking-prevention/). Each choice is posted once the
@@ -828,10 +828,11 @@
     const rail = drawer.getAttribute("data-navigation") !== "rail";
     if (rail) drawer.setAttribute("data-navigation", "rail");
     else drawer.removeAttribute("data-navigation");
-    document.getElementById(toggle.getAttribute("aria-labelledby")).textContent = rail
-      ? "Expand navigation"
-      : "Collapse navigation";
     const url = toggle.getAttribute("data-navigation-toggle");
+    const name = rail ? "Expand navigation" : "Collapse navigation";
+    toggle.setAttribute("aria-label", name);
+    toggle.setAttribute("data-tip", name);
+    refreshTip();
     const navigation = rail ? "rail" : "sidebar";
     remembering = remembering
       .then(() =>
@@ -844,8 +845,13 @@
    * The page's one tooltip, which shows the tip of one trigger at a time: an
    * element with `data-tip`, which always shows it, or `data-tip-cut`, which
    * shows its `data-tip`, or else its text, only while it or an element in it
-   * is cut. It shows on hover and on keyboard focus, over the page, until the
-   * pointer leaves it or focus moves, and Escape hides it (WCAG 1.4.13,
+   * is cut. A trigger with `data-tip-rail` shows its tip only while the
+   * navigation is the rail, or, with `data-tip-cut` too, also while it is cut.
+   * The tip lies above its trigger, or below where there is no room above,
+   * unless the trigger names another side in `data-tip-side`, which a trigger
+   * with `data-tip-rail` keeps to the rail. It shows on
+   * hover and on keyboard focus, over the page, until the pointer leaves it or
+   * focus moves, and Escape hides it (WCAG 1.4.13,
    * https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus).
    */
   const tip = document.getElementById("tip");
@@ -866,6 +872,24 @@
     );
 
   /**
+   * The viewport from Tailwind's `lg`, from which the drawer stays open
+   * (https://tailwindcss.com/docs/responsive-design).
+   */
+  const lg = "(width >= 64rem)";
+
+  /**
+   * Whether `element` is a rail trigger and the navigation that holds it is
+   * the rail: the layout's `.drawer` says so in `data-navigation`, from `lg`.
+   */
+  const onRail = (element) =>
+    element.hasAttribute("data-tip-rail") &&
+    Boolean(element.closest('[data-navigation="rail"]')) &&
+    window.matchMedia(lg).matches;
+
+  /** Whether `element` is a rail trigger while the navigation that holds it is not the rail. */
+  const offRail = (element) => element.hasAttribute("data-tip-rail") && !onRail(element);
+
+  /**
    * The trigger that shows for `target`: of the triggers it is in, the
    * outermost cut text, which shows all its triggers hold, or else the
    * innermost that always shows.
@@ -875,8 +899,8 @@
     let outermostCut = null;
     for (let element = target; element && element.hasAttribute; element = element.parentElement) {
       if (element.hasAttribute("data-tip-cut")) {
-        if (isCut(element)) outermostCut = element;
-      } else if (!innermost && element.hasAttribute("data-tip")) {
+        if (onRail(element) || isCut(element)) outermostCut = element;
+      } else if (!innermost && element.hasAttribute("data-tip") && !offRail(element)) {
         innermost = element;
       }
     }
@@ -895,10 +919,13 @@
   /**
    * Whether `trigger`'s tip is in neither its text nor its label, so that
    * the tip describes it while it shows:
-   * https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/
+   * https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/. A rail tip names what
+   * the rail hides of its trigger, which its text or label still holds.
    */
   const describes = (trigger) =>
-    !trigger.hasAttribute("data-tip-cut") && !trigger.hasAttribute("aria-label");
+    !trigger.hasAttribute("data-tip-cut") &&
+    !trigger.hasAttribute("aria-label") &&
+    !trigger.hasAttribute("data-tip-rail");
 
   /** Makes `trigger`, or none, the trigger whose tip shows. */
   function showFor(trigger) {
@@ -945,7 +972,26 @@
     return { below, shift };
   }
 
-  /** Places the tip at its trigger as `placement` says. */
+  /** daisyUI's classes for the sides of its trigger a tip may lie on. */
+  const sides = {
+    top: "tooltip-top",
+    bottom: "tooltip-bottom",
+    left: "tooltip-left",
+    right: "tooltip-right",
+  };
+
+  /** Makes `side` the side of its trigger the tip lies on. */
+  function setSide(side) {
+    for (const [name, className] of Object.entries(sides)) {
+      tip.classList.toggle(className, name === side);
+    }
+  }
+
+  /**
+   * Places the tip at its trigger, on the side its `data-tip-side` names,
+   * which a rail trigger names for the rail alone, or else as `placement`
+   * says.
+   */
   function place() {
     if (!shownFor) return;
     const box = shownFor.getBoundingClientRect();
@@ -956,8 +1002,9 @@
       height: `${box.height}px`,
     });
     tip.style.removeProperty("--tt-trans");
-    tip.classList.toggle("tooltip-bottom", false);
-    tip.classList.toggle("tooltip-top", true);
+    const side = shownFor.getAttribute("data-tip-side");
+    if (Object.hasOwn(sides, side ?? "") && !offRail(shownFor)) return setSide(side);
+    setSide("top");
     const drawn = getComputedStyle(tip, "::before");
     const { below, shift } = placement(
       box,
@@ -968,8 +1015,7 @@
       },
       window.innerWidth,
     );
-    tip.classList.toggle("tooltip-top", !below);
-    tip.classList.toggle("tooltip-bottom", below);
+    setSide(below ? "bottom" : "top");
     if (shift) tip.style.setProperty("--tt-trans", `calc(-50% + ${shift}px)`);
   }
 
@@ -1017,7 +1063,7 @@
     hide();
   });
   document.addEventListener("scroll", place, true);
-  window.addEventListener("resize", place);
+  window.addEventListener("resize", refreshTip);
 
   tick();
   setInterval(tick, 1000);

@@ -136,25 +136,38 @@ fn hidden_at_some_width(element: ElementRef<'_>, within: ElementRef<'_>) -> bool
     })
 }
 
-/// The name `element` shows in a tooltip to its right on the rail alone, which
-/// a screen reader skips for the name `element` gives itself.
+/// The name `element` shows in the page's tooltip to its right on the rail.
 fn rail_tip(element: ElementRef<'_>) -> String {
     assert_eq!(
-        in_the_rail(element),
-        ["tooltip", "tooltip-right"],
+        element.attr("data-tip-rail"),
+        Some(""),
         "{}",
         element.html()
     );
-    let tips = select_in(element, ":scope > .tooltip-content");
-    assert_eq!(tips.len(), 1, "{}", element.html());
-    let tip = tips[0];
-    assert!(
-        has_classes(tip, &["hidden", "lg:rail:block"]),
-        "only the rail shows it: {}",
-        tip.html()
+    assert_eq!(
+        element.attr("data-tip-side"),
+        Some("right"),
+        "{}",
+        element.html()
     );
-    assert_eq!(tip.attr("aria-hidden"), Some("true"), "{}", tip.html());
-    text(tip)
+    element.attr("data-tip").expect("a tip").to_string()
+}
+
+/// The page's tooltip is the one daisyUI `tooltip` on every page.
+#[test_log::test(tokio::test)]
+async fn the_pages_tooltip_is_its_only_daisyui_tooltip() {
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
+
+    for cookie in ["", "navigation=rail"] {
+        for path in ["/", "/items/1", "/runs", "/runs/1", "/server"] {
+            let html = page_with_cookie(&pages, path, cookie).await;
+            let tooltips = select(
+                &html,
+                "[class*=tooltip]:not(#tip), .tooltip-content, [class*=tooltip] *",
+            );
+            assert!(tooltips.is_empty(), "{path} {cookie}: {tooltips:?}");
+        }
+    }
 }
 
 /// The repository is its owner's avatar beside its name, a tip while the name
@@ -198,12 +211,11 @@ async fn the_repository_is_its_owners_avatar_beside_its_name_and_in_the_rail_the
     assert_eq!(repo.attr("aria-label"), Some("owner/widgets"));
     assert_eq!(repo.attr("data-tip"), Some("owner/widgets"));
     assert_eq!(repo.attr("data-tip-cut"), Some(""));
-    let holder = ElementRef::wrap(repo.parent().unwrap()).unwrap();
-    assert_eq!(rail_tip(holder), "owner/widgets");
+    assert_eq!(rail_tip(repo), "owner/widgets");
 }
 
-/// `w-14`, each link its icon alone, its name in a daisyUI `tooltip` to its
-/// right, which the drawer lets out.
+/// `w-14`, each link its icon alone, its name in the page's tooltip to its
+/// right.
 #[test_log::test(tokio::test)]
 async fn in_the_rail_each_link_is_its_icon_with_its_name_in_a_tooltip_to_its_right() {
     let pages = Pages::of(a_ticket()).await.holding("Do the thing");
@@ -221,12 +233,28 @@ async fn in_the_rail_each_link_is_its_icon_with_its_name_in_a_tooltip_to_its_rig
         let names = select_in(link, "span");
         assert_eq!(names.len(), 1, "{}", link.html());
         assert_eq!(in_the_rail(names[0]), ["sr-only"], "{}", link.html());
-        assert_eq!(rail_tip(item), text(link), "{}", item.html());
+        assert_eq!(rail_tip(link), text(link), "{}", item.html());
     }
 }
 
+/// The account's button names its account in the page's tooltip to its right
+/// on the rail, where it shows its avatar alone, and on the sidebar while the
+/// name is cut.
+#[test_log::test(tokio::test)]
+async fn in_the_rail_the_account_is_its_avatar_with_its_name_in_a_tooltip_to_its_right() {
+    let pages = Pages::of(a_ticket()).await.holding("Do the thing");
+
+    let html = pages.page("/runs").await;
+
+    let button = select(&html, ".drawer-side .account > [role=button]")[0];
+    let name = text(select_in(button, ".account-name")[0]);
+    assert_eq!(rail_tip(button), name);
+    assert_eq!(button.attr("data-tip-cut"), Some(""), "{}", button.html());
+}
+
 /// The foot button of `html`, from `lg` alone: its icon, mirrored on the
-/// sidebar alone, and the name in its `tooltip-right` that labels it.
+/// sidebar alone, and the name that labels it and shows in the page's tooltip
+/// to its right.
 fn foot_button(html: &Html) -> (String, String) {
     let buttons = select(html, ".drawer-side nav button[data-navigation-toggle]");
     assert_eq!(buttons.len(), 1, "{}", html.html());
@@ -238,14 +266,20 @@ fn foot_button(html: &Html) -> (String, String) {
     );
     assert_eq!(button.attr("type"), Some("button"));
     assert_eq!(button.attr("data-navigation-toggle"), Some("/navigation"));
-    let tooltip = ElementRef::wrap(button.parent().unwrap()).unwrap();
+    let holder = ElementRef::wrap(button.parent().unwrap()).unwrap();
     assert!(
-        has_classes(tooltip, &["tooltip", "tooltip-right", "hidden", "lg:block"]),
+        has_classes(holder, &["hidden", "lg:block"]),
         "only from `lg`: {}",
-        tooltip.html()
+        holder.html()
     );
-    let name = select_in(tooltip, ".tooltip-content")[0];
-    assert_eq!(button.attr("aria-labelledby"), name.attr("id"));
+    let name = button.attr("aria-label").expect("a label");
+    assert_eq!(button.attr("data-tip"), Some(name));
+    assert_eq!(button.attr("data-tip-side"), Some("right"));
+    assert_eq!(
+        button.attr("data-tip-rail"),
+        None,
+        "both navigations show it"
+    );
     let icon = select_in(button, "svg")[0];
     assert_eq!(
         (has_classes(icon, &["-scale-x-100"]), in_the_rail(icon)),
@@ -253,11 +287,14 @@ fn foot_button(html: &Html) -> (String, String) {
         "mirrored on the sidebar alone: {}",
         icon.html()
     );
-    (icon.attr("data-icon").unwrap().to_string(), text(name))
+    (
+        icon.attr("data-icon").unwrap().to_string(),
+        name.to_string(),
+    )
 }
 
 /// The foot button is a small `btn-ghost` `btn-circle`, from `lg` alone, named
-/// in a `tooltip-right` for what it does on the navigation the page is drawn
+/// in a tip to its right for what it does on the navigation the page is drawn
 /// with.
 #[test_log::test(tokio::test)]
 async fn the_foot_button_collapses_the_sidebar_and_expands_the_rail() {

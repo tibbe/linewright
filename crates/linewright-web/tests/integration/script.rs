@@ -166,7 +166,10 @@ for (const listener of submitted) {
 /// element, `page(...)` puts elements on the page, `fire(type, event)` sends
 /// an event to the listeners the script added, and `elapse()` runs the
 /// timers it set. `shown()` is what the tip shows, or `-` while it is hidden.
+/// The viewport is as wide as Tailwind's `lg` while `wide` is true.
 const TIPS: &str = r#"
+var wide = true;
+window.matchMedia = (query) => ({ matches: query === "(width >= 64rem)" && wide });
 var listeners = {};
 function listen(type, listener) { (listeners[type] = listeners[type] || []).push(listener); }
 document.addEventListener = listen;
@@ -214,6 +217,13 @@ function node(attributes, ...children) {
     contains(other) {
       for (let at = other; at; at = at.parentElement) if (at === this) return true;
       return false;
+    },
+    closest(selector) {
+      const [, name, value] = selector.match(/^\[([\w-]+)="(.*)"\]$/);
+      for (let at = this; at && at.getAttribute; at = at.parentElement) {
+        if (at.getAttribute(name) === value) return at;
+      }
+      return null;
     },
     querySelectorAll(selector) {
       if (selector !== "*") return [];
@@ -532,6 +542,192 @@ const placed = () =>
             "450px 35px 100px 20px tooltip tooltip-open tooltip-bottom centred",
             "0px 36px 100px 20px tooltip tooltip-open tooltip-top calc(-50% + 18px)",
             "900px 36px 100px 20px tooltip tooltip-open tooltip-top calc(-50% + -18px)",
+        ]
+    );
+}
+
+/// A navigation link that names itself in a tip on the rail alone, and the
+/// repository link, which also names itself in it while its name is cut, in
+/// the layout's `drawer`, drawn as the sidebar.
+const RAIL: &str = r#"
+var link = node({ "data-tip": "Board", "data-tip-rail": "", "data-tip-side": "right" }, "Board");
+var repoName = node({}, "owner/widgets");
+var repo = node(
+  { "data-tip": "owner/widgets", "data-tip-cut": "", "data-tip-rail": "", "data-tip-side": "right", "aria-label": "owner/widgets" },
+  repoName,
+);
+var drawer = node({}, link, repo);
+var elsewhere = node({});
+page(drawer, elsewhere);
+const rail = () => drawer.setAttribute("data-navigation", "rail");
+const sidebar = () => drawer.removeAttribute("data-navigation");
+const side = () => tip.classes.find((name) => /^tooltip-(top|bottom|left|right)$/.test(name));
+const hover = (trigger) => {
+  point(elsewhere, trigger);
+  const tip = shown();
+  point(trigger, elsewhere);
+  elapse();
+  return tip;
+};
+"#;
+
+#[test_log::test(tokio::test)]
+async fn a_rail_tip_shows_while_the_navigation_is_the_rail_from_lg_until_escape_and_names_rather_than_describes()
+ {
+    let escape = r#"fire("keydown", { key: "Escape" });"#;
+    let steps = [
+        ("point(elsewhere, link);", "-"),
+        (
+            "rail(); point(link, elsewhere); point(elsewhere, link);",
+            "Board",
+        ),
+        (escape, "-"),
+        ("point(link, elsewhere); point(elsewhere, link);", "Board"),
+        (
+            r#"steps.push(link.getAttribute("aria-describedby") ?? "not described");"#,
+            "Board",
+        ),
+        (
+            "point(link, elsewhere); elapse(); wide = false; point(elsewhere, link);",
+            "-",
+        ),
+        (
+            r#"wide = true; link.focusVisible = true; fire("focusin", { target: link });"#,
+            "Board",
+        ),
+        (escape, "-"),
+        (r#"fire("focusout", { target: link });"#, "-"),
+        (r#"sidebar(); fire("focusin", { target: link });"#, "-"),
+        (
+            r#"rail(); fire("focusout", { target: link }); fire("focusin", { target: link });"#,
+            "Board",
+        ),
+        (r#"wide = false; fire("window resize", {});"#, "-"),
+    ];
+
+    let tips = after_each(RAIL, &steps.map(|(step, _)| step)).await;
+
+    assert_eq!(
+        tips,
+        [
+            "-",
+            "Board",
+            "-",
+            "Board",
+            "not described",
+            "Board",
+            "-",
+            "Board",
+            "-",
+            "-",
+            "-",
+            "Board",
+            "-",
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn the_repository_shows_its_name_to_its_right_on_the_rail_and_above_it_on_the_sidebar_while_it_is_cut()
+ {
+    let tips = after_each(
+        RAIL,
+        &[
+            "steps.push(`${hover(repo)} ${side()}`);",
+            "repoName.cut = true; steps.push(`${hover(repoName)} ${side()}`);",
+            "repoName.cut = false; rail(); steps.push(`${hover(repo)} ${side()}`);",
+            "steps.push(`${hover(repoName)} ${side()}`);",
+            "sidebar(); wide = false; repoName.cut = true; steps.push(`${hover(repo)} ${side()}`);",
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        tips.iter().step_by(2).collect::<Vec<_>>(),
+        [
+            "- tooltip-top",
+            "owner/widgets tooltip-top",
+            "owner/widgets tooltip-right",
+            "owner/widgets tooltip-right",
+            "owner/widgets tooltip-top",
+        ]
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_tip_lies_on_the_side_its_trigger_names_wherever_its_trigger_is() {
+    let page = r#"
+var right = node({ "data-tip": "right", "data-tip-side": "right" });
+var top = node({ "data-tip": "top" });
+right.rect.top = 0;
+top.rect.top = 0;
+page(right, top);
+const placed = () =>
+  [tip.style.left, tip.style.top, tip.classes.join(" "), tip.style.properties["--tt-trans"] || "centred"].join(" ");
+"#;
+    let tips = after_each(
+        page,
+        &[
+            "point(null, right); steps.push(placed());",
+            "right.rect.left = 0; fire(\"scroll\", {}); steps.push(placed());",
+            "point(right, top); steps.push(placed());",
+            "point(top, right); steps.push(placed());",
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        tips.iter().step_by(2).collect::<Vec<_>>(),
+        [
+            "450px 0px tooltip tooltip-open tooltip-right centred",
+            "0px 0px tooltip tooltip-open tooltip-right centred",
+            "450px 0px tooltip tooltip-open tooltip-bottom centred",
+            "0px 0px tooltip tooltip-open tooltip-right centred",
+        ]
+    );
+}
+
+/// The foot button's tip names what it does next as soon as it is clicked,
+/// and a rail tip hides as the rail expands to the sidebar.
+#[test_log::test(tokio::test)]
+async fn the_foot_buttons_tip_follows_its_name_and_a_rail_tip_hides_once_the_sidebar_is_back() {
+    let page = r#"
+var toggle = node(
+  { "data-navigation-toggle": "/navigation", "aria-label": "Expand navigation", "data-tip": "Expand navigation", "data-tip-side": "right" },
+);
+toggle.closest = (selector) =>
+  selector === "button[data-navigation-toggle]" ? toggle : selector === ".drawer" ? drawer : null;
+var fetch = () => new Promise(() => {});
+function URLSearchParams() {}
+adopt(drawer, [toggle]);
+rail();
+const click = () => fire("click", { target: toggle });
+const label = () => toggle.getAttribute("aria-label");
+"#;
+    let page = format!("{RAIL}{page}");
+    let tips = after_each(
+        &page,
+        &[
+            "point(elsewhere, toggle);",
+            "click(); steps.push(label());",
+            "click(); steps.push(label());",
+            "link.focusVisible = true; fire(\"focusin\", { target: link });",
+            "click(); steps.push(label());",
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        tips,
+        [
+            "Expand navigation",
+            "Collapse navigation",
+            "Collapse navigation",
+            "Expand navigation",
+            "Expand navigation",
+            "Board",
+            "Collapse navigation",
+            "-",
         ]
     );
 }
@@ -1791,18 +1987,23 @@ var drawer = {
   setAttribute(name, value) { this.attributes[name] = value; },
   removeAttribute(name) { delete this.attributes[name]; },
 };
-var name = { textContent: "Collapse navigation" };
 var button = {
+  attributes: {
+    "data-navigation-toggle": "/navigation",
+    "aria-label": "Collapse navigation",
+    "data-tip": "Collapse navigation",
+  },
   closest: (selector) =>
     selector === "button[data-navigation-toggle]" ? button : selector === ".drawer" ? drawer : null,
-  getAttribute: (attribute) =>
-    ({ "data-navigation-toggle": "/navigation", "aria-labelledby": "navigation-toggle-name" })[attribute] ?? null,
+  getAttribute(name) { return name in this.attributes ? this.attributes[name] : null; },
+  setAttribute(name, value) { this.attributes[name] = value; },
 };
-document.getElementById = (id) => (id === "navigation-toggle-name" ? name : null);
 var shown = [];
 var click = () => {
   for (const listener of clicks) listener({ target: button });
-  shown.push(`${drawer.getAttribute("data-navigation")}: ${name.textContent}`);
+  shown.push(
+    `${drawer.getAttribute("data-navigation")}: ${button.getAttribute("aria-label")} / ${button.getAttribute("data-tip")}`,
+  );
 };
 "#;
     let steps = [
@@ -1816,8 +2017,8 @@ var click = () => {
     assert_eq!(
         seen.lines().collect::<Vec<_>>(),
         [
-            "rail: Expand navigation",
-            "null: Collapse navigation",
+            "rail: Expand navigation / Expand navigation",
+            "null: Collapse navigation / Collapse navigation",
             "posted: POST /navigation navigation=rail keepalive",
             "posted: POST /navigation navigation=rail keepalive, POST /navigation navigation=sidebar keepalive",
             "cookies written: 0",
