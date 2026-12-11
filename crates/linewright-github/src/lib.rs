@@ -116,14 +116,18 @@ impl Sending {
         *limited = Some(limited.map_or(until, |before| before.max(until)));
     }
 
-    /// Once the rate limits given so far are waited out, by `clock`.
+    /// Once the rate limits given so far are waited out, by `clock`, with
+    /// those given while waiting.
     async fn limits_waited_out(&self, clock: &dyn Clock) {
-        let until = *self
-            .limited_until
-            .lock()
-            .expect("the rate limit is readable");
-        if let Some(until) = until {
-            clock.sleep_until_instant(until).await;
+        loop {
+            let until = *self
+                .limited_until
+                .lock()
+                .expect("the rate limit is readable");
+            match until {
+                Some(until) if clock.instant() < until => clock.sleep_until_instant(until).await,
+                _ => return,
+            }
         }
     }
 }
@@ -402,10 +406,11 @@ fn unanswered(request: &str, error: &reqwest::Error) -> anyhow::Error {
 }
 
 /// The answer to `request`, which `send` sends once, as `sending` lets it:
-/// an error where GitHub fails it, and where GitHub limits the rate of
-/// requests, every request of `sending` is held back until the limit is
-/// waited out by `clock`. Any other answer, a refusal among them, is given
-/// as it is.
+/// an error where GitHub fails it or refuses it for the rate limit. Where
+/// the answer shows the rate limit is reached, refused or not, every
+/// request of `sending` is held back until the limit is waited out by
+/// `clock`. Any other answer, another refusal among them, is given as it
+/// is.
 async fn answer_once<F, Fut>(
     request: &str,
     sending: &Sending,
@@ -416,9 +421,9 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<reqwest::Response, reqwest::Error>>,
 {
-    sending.limits_waited_out(clock).await;
     let answer = {
         let _in_flight = sending.in_flight.acquire().await?;
+        sending.limits_waited_out(clock).await;
         match send().await {
             Ok(response) => Answer::read(request, response).await,
             Err(error) => Err(error),
@@ -431,10 +436,16 @@ where
         &answer.body,
         SystemTime::from(clock.now()),
     );
-    if let Some(wait) = limit {
-        tracing::warn!(request, wait = %humantime::format_duration(wait), "rate limited");
-        sending.limit_for(clock, wait);
-        return Err(answer.failing(Fault::RateLimited).into());
+    if let Some(limit) = limit {
+        let wait = limit.lasts();
+        let refused = matches!(limit, rate_limit::Limit::Refused(_));
+        if refused || !wait.is_zero() {
+            tracing::warn!(request, refused, wait = %humantime::format_duration(wait), "rate limit reached");
+            sending.limit_for(clock, wait);
+        }
+        if refused {
+            return Err(answer.failing(Fault::RateLimited).into());
+        }
     }
     if answer.status.is_server_error() {
         return Err(answer.failing(Fault::GitHub).into());
@@ -6573,6 +6584,55 @@ mod tests {
         after.unwrap();
     }
 
+    /// A request queued behind as many as may be in flight is held back by
+    /// a limit that one of them reaches while it waits.
+    #[test_log::test(tokio::test)]
+    async fn a_request_queued_behind_those_in_flight_waits_out_a_limit_one_of_them_reaches() {
+        let clock = FakeClock::new();
+        let sending = Sending::default();
+        let (answered, answer_now) = tokio::sync::oneshot::channel::<()>();
+        let spending = Box::pin(answer_once(UPLOAD, &sending, &clock, || async move {
+            answer_now.await.unwrap();
+            Ok(response(answer(
+                201,
+                &[("x-ratelimit-remaining", "0"), ("retry-after", "120")],
+                include_str!("fixtures/attachment-uploaded.json"),
+            )))
+        }));
+        let mut in_flight: Vec<std::pin::Pin<Box<dyn Future<Output = Result<Answer>> + '_>>> =
+            vec![spending];
+        for _ in 1..IN_FLIGHT {
+            in_flight.push(Box::pin(answer_once(UPLOAD, &sending, &clock, || {
+                std::future::pending()
+            })));
+        }
+        for request in &mut in_flight {
+            assert!(futures_util::FutureExt::now_or_never(request).is_none());
+        }
+        let sent = std::sync::atomic::AtomicBool::new(false);
+        let mut queued = std::pin::pin!(answer_once(UPLOAD, &sending, &clock, || {
+            sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(Ok(response(answer(
+                201,
+                &[],
+                include_str!("fixtures/attachment-uploaded.json"),
+            ))))
+        }));
+        assert!(futures_util::FutureExt::now_or_never(&mut queued).is_none());
+
+        answered.send(()).unwrap();
+        let spent = in_flight.remove(0).await;
+        drop(in_flight);
+        let held = futures_util::FutureExt::now_or_never(&mut queued).is_none()
+            && !sent.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(held, "sent before the limit was waited out");
+        clock.advance(chrono::TimeDelta::seconds(120));
+        let queued = queued.await;
+
+        spent.unwrap();
+        queued.unwrap();
+    }
+
     /// [`Store::completed_attempts`] against a fake GitHub serving recorded
     /// workflow runs, as [`attempts_read`] checks it on each store.
     mod workflow_runs {
@@ -8125,6 +8185,10 @@ mod failing_tests {
     /// (<https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#exceeding-the-rate-limit>).
     const GRAPHQL_LIMITED: &str = r#"{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}"#;
 
+    /// GitHub's refusal of a GraphQL query over the rate limit, as it gave
+    /// it to Linewright with HTTP 200.
+    const GRAPHQL_RATE_LIMIT: &str = r#"{"errors":[{"type":"RATE_LIMIT","code":"graphql_rate_limit","message":"API rate limit already exceeded for user ID 1."}]}"#;
+
     /// GitHub's message for a token that lacks a permission
     /// (<https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#resource-not-accessible>).
     const NOT_ACCESSIBLE: &str = r#"{"message":"Resource not accessible by personal access token","documentation_url":"https://docs.github.com/rest/issues/labels#add-labels-to-an-issue","status":"403"}"#;
@@ -8441,9 +8505,7 @@ mod failing_tests {
 
     #[test_log::test(tokio::test)]
     async fn a_retry_after_a_spent_rate_limit_waits_until_it_resets() {
-        let reset = (skipping::wall_start() + chrono::TimeDelta::seconds(600))
-            .timestamp()
-            .to_string();
+        let reset = reset_in_600_seconds();
         let (github, sent, _) = scripted(vec![
             answer(
                 403,
@@ -8460,10 +8522,67 @@ mod failing_tests {
         read_repository(&github).await.unwrap();
 
         let waited = waited(&sent);
-        assert!(
-            Duration::from_secs(598) <= waited && waited <= Duration::from_secs(600),
-            "{waited:?}"
-        );
+        assert!(until_the_reset_in_600_seconds(waited), "{waited:?}");
+    }
+
+    /// `x-ratelimit-reset` for 600 seconds after the store's clock starts.
+    fn reset_in_600_seconds() -> String {
+        (skipping::wall_start() + chrono::TimeDelta::seconds(600))
+            .timestamp()
+            .to_string()
+    }
+
+    /// Whether `waited` is the 600 seconds until [`reset_in_600_seconds`],
+    /// give or take the clock's second.
+    fn until_the_reset_in_600_seconds(waited: Duration) -> bool {
+        Duration::from_secs(598) <= waited && waited <= Duration::from_secs(600)
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn githubs_current_graphql_refusal_is_retried_once_the_limit_resets() {
+        let reset = reset_in_600_seconds();
+        let (github, sent, _) = scripted(vec![
+            answer(
+                200,
+                &[
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset", &reset),
+                ],
+                GRAPHQL_RATE_LIMIT,
+            ),
+            answer(200, &[], VIEWER),
+        ])
+        .await;
+
+        let read = read_viewer(&github).await.unwrap();
+
+        assert_eq!(read, json!({"viewer": {"login": "tibbe-bot"}}));
+        let waited = waited(&sent);
+        assert!(until_the_reset_in_600_seconds(waited), "{waited:?}");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_answer_that_spends_the_limit_is_given_and_the_next_request_waits_until_it_resets() {
+        let reset = reset_in_600_seconds();
+        let (github, sent, _) = scripted(vec![
+            answer(
+                200,
+                &[
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset", &reset),
+                ],
+                REPOSITORY,
+            ),
+            answer(200, &[], REPOSITORY),
+        ])
+        .await;
+
+        let first = read_repository(&github).await.unwrap();
+        read_repository(&github).await.unwrap();
+
+        assert_eq!(first["id"], json!(1_408_918_149));
+        let waited = waited(&sent);
+        assert!(until_the_reset_in_600_seconds(waited), "{waited:?}");
     }
 
     #[test_log::test(tokio::test)]
