@@ -1089,7 +1089,7 @@ fn assigning_counts_each_account_named_against_its_max() {
     assert_eq!(
         sent_back("assign_to_user: { max: 2 }\n", &json!([assign])),
         [
-            "its `assign_to_user` outputs name 3 accounts and teams, and the stage may name at most 2"
+            "its `assign_to_user` outputs list 3 accounts and teams, and the stage may list at most 2"
         ]
     );
     assert_eq!(
@@ -1884,7 +1884,7 @@ fn the_accounts_of_an_item_count_once_against_max() {
             &json!([assign(7, &["alice", "bob"]), assign(7, &["carol"])])
         ),
         [
-            "its `assign_to_user` outputs name 3 accounts and teams, and the stage may name \
+            "its `assign_to_user` outputs list 3 accounts and teams, and the stage may list \
              at most 2"
         ]
     );
@@ -1894,7 +1894,7 @@ fn the_accounts_of_an_item_count_once_against_max() {
             &json!([assign(7, &["alice", "bob"]), assign(8, &["alice", "bob"])])
         ),
         [
-            "its `assign_to_user` outputs name 4 accounts and teams, and the stage may name \
+            "its `assign_to_user` outputs list 4 accounts and teams, and the stage may list \
              at most 3"
         ],
         "summed over the items"
@@ -1912,7 +1912,7 @@ fn the_accounts_of_an_item_count_once_against_max() {
             ])
         ),
         [
-            "its `add_reviewer` outputs name 4 accounts and teams, and the stage may name \
+            "its `add_reviewer` outputs list 4 accounts and teams, and the stage may list \
              at most 3"
         ]
     );

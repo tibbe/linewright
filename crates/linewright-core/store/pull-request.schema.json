@@ -134,7 +134,7 @@
       "type": "object",
       "properties": {
         "id": {
-          "description": "The thread's ID. A reply names the thread by it.",
+          "description": "The thread's ID. A reply references the thread by it.",
           "type": "string",
           "pattern": "\\S"
         },

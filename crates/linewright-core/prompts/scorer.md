@@ -14,7 +14,7 @@ Judge what a trial of {{target}} made. You must not write to GitHub.
 
 ### 1. Read what the stage was asked
 
-Read the prompt of the trial's first session. It holds everything the stage was given.
+Read the prompt of the trial's first session. It contains everything the stage received.
 
 ### 2. Judge the output against the criteria
 
