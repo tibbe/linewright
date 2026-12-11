@@ -427,7 +427,7 @@ fn reviewers_are_asked_by_login_and_team_and_max_counts_each() {
     );
     assert_eq!(
         sent_back("add_reviewer: { max: 2 }\n", &add),
-        ["its `add_reviewer` outputs name 3 accounts and teams, and the stage may name at most 2"]
+        ["its `add_reviewer` outputs list 3 accounts and teams, and the stage may list at most 2"]
     );
 }
 

@@ -740,7 +740,7 @@ async fn a_push_githubs_push_protection_refuses_is_sent_back() {
 
     assert_eq!(
         sent_back(result),
-        "GitHub's push protection refused the push over a secret: `GitHub Personal Access Token` in the commit `8479b4565e1a22d92de1bb6edb317cdc4dc64212` at `tests/integration/push_protection.rs:22`. Linewright pushes no commit that holds a secret, so take it out of every commit on the branch, for example by rewriting the commit that adds it: a later commit that removes it leaves it in the history. If it is not a real secret, such as a test's fake token, put it together at runtime so that no committed text looks like one."
+        "GitHub's push protection refused the push over a secret: `GitHub Personal Access Token` in the commit `8479b4565e1a22d92de1bb6edb317cdc4dc64212` at `tests/integration/push_protection.rs:22`. Linewright pushes no commit that contains a secret, so take it out of every commit on the branch, for example by rewriting the commit that adds it: a later commit that removes it leaves it in the history. If it is not a real secret, such as a test's fake token, put it together at runtime so that no committed text looks like one."
     );
 }
 

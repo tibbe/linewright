@@ -1,11 +1,11 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "linewright:outputs",
-  "title": "What the agent gives for each output",
+  "title": "Agent output",
   "description": "Under the name of each output, the shape of one entry of a result's `outputs`. Linewright builds a stage's list from the outputs of its `can`.",
   "definitions": {
     "output_id": {
-      "description": "A name of the session's choosing for this output, unique in the result. Another output names it in `depends-on`.",
+      "description": "A name of the session's choosing for this output, unique in the result. Another output references it in `depends-on`.",
       "type": "string",
       "pattern": "\\S"
     },
