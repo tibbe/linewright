@@ -46,7 +46,7 @@ use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
-use crate::store::changes::{Changes, Watched};
+use crate::store::changes::{Changes, CommitCi, PushRead, Watched};
 use crate::store::events::{self, Event, KEPT, Observed, Observing, Read};
 use crate::store::filters::EventName;
 use crate::store::json::EventJson;
@@ -551,7 +551,6 @@ impl Factory {
                 .filter_map(|run| run.pull)
                 .collect(),
             attempts: self.observed.attempts.keys().copied().collect(),
-            commits: self.observed.watched_commits(),
             pushes: self.observed.pushes(),
             open_pulls: false,
         }
@@ -560,20 +559,73 @@ impl Factory {
     /// Reads what changed in the store since the last read. Returns how
     /// many items it read.
     async fn read_changes(&mut self) -> Result<Items> {
-        self.read_changes_with(self.watched()).await
+        self.read_changes_with(self.watched(), BTreeSet::new())
+            .await
     }
 
     /// Reads what changed in the store since the last read, and `watched`
-    /// beside it. Returns how many items it read.
-    async fn read_changes_with(&mut self, watched: Watched) -> Result<Items> {
-        let read = self
-            .store
-            .changes(self.observed.cursor(), &watched)
-            .await
-            .context("reading what changed in the store")?;
+    /// beside it. Once Linewright has seen the store, it reads with it the CI
+    /// of `commits`, of the commits pushed that Linewright remembers, of the
+    /// heads of the open pull requests and of the commits of the pushes that
+    /// it reads. Returns how many items it read.
+    async fn read_changes_with(
+        &mut self,
+        watched: Watched,
+        commits: BTreeSet<String>,
+    ) -> Result<Items> {
+        let cursor = self.observed.cursor();
+        let changes = async {
+            self.store
+                .changes(cursor, &watched)
+                .await
+                .context("reading what changed in the store")
+        };
+        let known = async {
+            if cursor.is_none() {
+                return Ok((BTreeSet::new(), vec![]));
+            }
+            let open_heads = self
+                .store
+                .open_heads()
+                .await
+                .context("reading the heads of the open pull requests")?;
+            let known: BTreeSet<String> = commits
+                .into_iter()
+                .chain(self.observed.watched_commits())
+                .chain(open_heads)
+                .collect();
+            let ci = self.commits_ci(&known).await?;
+            anyhow::Ok((known, ci))
+        };
+        let (mut read, (known, mut ci)) = tokio::try_join!(changes, known)?;
+        if cursor.is_some() {
+            let pushed: BTreeSet<String> = read
+                .pushes
+                .iter()
+                .flat_map(PushRead::commits)
+                .filter(|commit| !known.contains(*commit))
+                .cloned()
+                .collect();
+            ci.extend(self.commits_ci(&pushed).await?);
+        }
+        for commit in ci {
+            read.suites.extend(commit.suites);
+            read.statuses.extend(commit.statuses);
+        }
         let items = Items(read.items.len());
         self.observe(read, Read::SinceCursor).await?;
         Ok(items)
+    }
+
+    /// The CI of `commits`, with no request for none.
+    async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>> {
+        if commits.is_empty() {
+            return Ok(vec![]);
+        }
+        self.store
+            .commits_ci(commits)
+            .await
+            .context("reading the commits' CI")
     }
 
     /// Reads what `subjects`, those of webhook deliveries, name: each item
@@ -583,9 +635,15 @@ impl Factory {
     /// Linewright first saw the store. Returns how many items it read.
     async fn read_delivered(&mut self, subjects: BTreeSet<Subject>) -> Result<Items> {
         let mut watched = self.watched();
-        let names_changes = webhook::watch(&subjects, &self.settings.default_branch, &mut watched);
+        let mut commits = BTreeSet::new();
+        let names_changes = webhook::watch(
+            &subjects,
+            &self.settings.default_branch,
+            &mut watched,
+            &mut commits,
+        );
         let Some(cursor) = self.observed.cursor().filter(|_| !names_changes) else {
-            return self.read_changes_with(watched).await;
+            return self.read_changes_with(watched, commits).await;
         };
         let mut read = Changes::default();
         for subject in subjects {

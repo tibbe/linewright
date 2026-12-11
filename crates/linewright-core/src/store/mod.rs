@@ -31,7 +31,7 @@ pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
 use crate::redaction::Redaction;
 use crate::workflow_run::{AttemptId, CompletedAttempt};
-use changes::{Changes, Cursor, ItemRead, Watched};
+use changes::{Changes, CommitCi, Cursor, ItemRead, Watched};
 pub use properties::{Properties, Property, RecordedProperties};
 
 /// In `gh`'s order (<https://cli.github.com/manual/gh_help_environment>).
@@ -750,8 +750,14 @@ pub trait Store: Send + Sync {
     /// after it, and each that a comment updated at or after it is on, with
     /// the completed attempts of workflow runs, those completed since it among
     /// them; and, whether they changed or not, Linewright's open pull requests
-    /// and those of `watched`. With no `since`, only the latter.
+    /// and those of `watched`. With no `since`, only the latter. It reads no
+    /// CI: [`Store::commits_ci`] does.
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes>;
+    /// The heads of the open pull requests, those from forks among them.
+    async fn open_heads(&self) -> Result<BTreeSet<String>>;
+    /// The CI of each of `commits`, in no order, leaving out a commit that
+    /// the repository lacks.
+    async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>>;
     /// Issue or pull request #`number` as the store shows it now, open or
     /// not: `None` when the store has neither.
     async fn item(&self, number: Number) -> Result<Option<ItemRead>>;

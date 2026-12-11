@@ -29,6 +29,8 @@ contracts![
     an_item_is_read_by_its_number_and_none_for_a_number_the_store_lacks,
     a_push_is_read_with_its_pusher_and_the_paths_and_commits_it_pushes,
     a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each,
+    the_heads_of_the_open_pull_requests_are_read_and_no_closed_ones,
+    a_commits_ci_is_read_and_none_of_a_commit_the_repository_lacks,
 ];
 
 async fn linewright(sandbox: &Sandbox) -> Result<Login> {
@@ -624,4 +626,52 @@ async fn a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_wi
         .find(|h| matches!(h, Happened::HeadPushed { .. }))
         .context("no push")?;
     equal("who pushed", &pushed.by(), &by.as_ref())
+}
+
+async fn the_heads_of_the_open_pull_requests_are_read_and_no_closed_ones(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let open = opened(&sandbox, "open-head").await?;
+    let closed = opened(&sandbox, "closed-head").await?;
+    sandbox.store().close_pull(closed.pr).await?;
+
+    sandbox
+        .eventually(async || {
+            let heads = sandbox.store().open_heads().await?;
+            ensure!(
+                heads.contains(&open.branch.head),
+                "{}'s head is not read",
+                open.pr
+            );
+            ensure!(
+                !heads.contains(&closed.branch.head),
+                "the closed {}'s head is read",
+                closed.pr
+            );
+            Ok(())
+        })
+        .await
+}
+
+async fn a_commits_ci_is_read_and_none_of_a_commit_the_repository_lacks(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let pushed = sandbox
+        .push_branch(
+            "ci-read",
+            &[NewCommit {
+                message: "Add a file",
+                files: &[(&file(&sandbox, "ci-read"), b"added\n")],
+            }],
+        )
+        .await?;
+    let lacking = "1".repeat(40);
+
+    let ci = sandbox
+        .store()
+        .commits_ci(&[pushed.head.clone(), lacking].into())
+        .await?;
+
+    let read: Vec<&str> = ci.iter().map(|commit| commit.commit.as_str()).collect();
+    equal("the commits read", &read, &vec![pushed.head.as_str()])
 }

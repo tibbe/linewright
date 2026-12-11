@@ -12,8 +12,8 @@ use futures_util::future::try_join_all;
 use linewright_core::domain::{Check, Login, Number, Openness, Timestamp};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::{
-    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, PushRead,
-    Reviewer, StoreIssue, StorePull, ThreadIds, Watched,
+    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, Reviewer,
+    StoreIssue, StorePull, ThreadIds, Watched,
 };
 use linewright_core::store::events::KEPT;
 use linewright_core::store::json::{
@@ -862,26 +862,12 @@ impl GitHub {
                 anyhow::Ok(BTreeSet::new())
             }
         };
-        let open_heads = async {
-            match since {
-                Some(_) => self.open_heads().await,
-                None => anyhow::Ok(BTreeSet::new()),
-            }
-        };
-        let (changed, linewrights, attempts, pushed, open, open_heads): (
-            BTreeSet<Number>,
-            _,
-            _,
-            _,
-            _,
-            _,
-        ) = tokio::try_join!(
+        let (changed, linewrights, attempts, pushed, open): (BTreeSet<Number>, _, _, _, _) = tokio::try_join!(
             changed,
             self.open_pulls(Some(&self.viewer.login)),
             attempts,
             pushed,
-            open,
-            open_heads
+            open
         )?;
         let numbers: BTreeSet<Number> = changed
             .into_iter()
@@ -896,34 +882,18 @@ impl GitHub {
             },
             None => Reads::FirstSight,
         };
-        let pushes_and_checks = async {
-            let pushes = try_join_all(
-                pushed
-                    .iter()
-                    .cloned()
-                    .map(|push| self.push_read(push, &watched.pushes)),
-            )
-            .await?;
-            let commits: BTreeSet<String> = match since {
-                Some(_) => watched
-                    .commits
-                    .iter()
-                    .cloned()
-                    .chain(open_heads)
-                    .chain(pushes.iter().flat_map(PushRead::commits).cloned())
-                    .collect(),
-                None => BTreeSet::new(),
-            };
-            let checks = self.commit_checks(&commits).await?;
-            anyhow::Ok((pushes, checks))
-        };
-        let (items, (pushes, (suites, statuses))) =
-            tokio::try_join!(self.items_read(&numbers, reads), pushes_and_checks)?;
+        let pushes = try_join_all(
+            pushed
+                .iter()
+                .cloned()
+                .map(|push| self.push_read(push, &watched.pushes)),
+        );
+        let (items, pushes) = tokio::try_join!(self.items_read(&numbers, reads), pushes)?;
         Ok(Changes {
             items,
             pushes,
-            suites,
-            statuses,
+            suites: vec![],
+            statuses: vec![],
             attempts,
         })
     }
@@ -967,7 +937,7 @@ impl GitHub {
 
     /// The heads of the open pull requests, those from forks among them,
     /// which the repository holds too.
-    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+    pub(super) async fn read_open_heads(&self) -> Result<BTreeSet<String>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Heads {
@@ -1142,7 +1112,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use linewright_core::domain::{CheckState, Openness};
-    use linewright_core::store::changes::Compared;
+    use linewright_core::store::changes::{Compared, PushRead};
     use serde_json::Value;
 
     use super::*;
@@ -1888,25 +1858,21 @@ mod tests {
                 "POST /graphql",
                 "POST /graphql",
                 "POST /graphql",
-                "POST /graphql",
             ],
-            "a listing of each, a search, a page of the open pull requests' heads, one query of \
-             the items and #1827's three later pages of files, and no query of commits, with no \
-             push and no open pull request"
+            "a listing of each, a search, one query of the items and #1827's three later pages \
+             of files, with no push and no open pull request"
         );
     }
 
     #[test_log::test(tokio::test)]
-    async fn a_read_of_what_changed_reads_the_pushes_since_the_cursor_and_their_commits_checks() {
+    async fn a_read_of_what_changed_reads_the_pushes_since_the_cursor_and_no_ci() {
         let sent = Arc::<Sent>::default();
         let github = recorded_github_of(sent.clone(), true).await;
-        let pushed_before = "1509ff2cfd68e37315d6cc5999d9f5fbc6b4aceb".to_string();
 
         let changes = github
             .read_changes(
                 Some(Cursor(at("2026-12-01T19:36:45Z"))),
                 &Watched {
-                    commits: [pushed_before].into(),
                     pushes: ["52700428237".to_string()].into(),
                     ..Watched::default()
                 },
@@ -1954,44 +1920,69 @@ mod tests {
             ],
             "a new branch is compared with the default branch, and a push read before is not"
         );
-        let checks: Vec<&str> = requests
+        assert!(
+            !requests.iter().any(|(_, body)| body["query"]
+                .as_str()
+                .is_some_and(|query| query.contains("CommitChecks")
+                    || query.contains("pullRequests(states: OPEN"))),
+            "no commit's CI and no open pull request's head is read"
+        );
+        assert_eq!((changes.suites, changes.statuses), (vec![], vec![]));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn the_heads_of_the_open_pull_requests_are_read_a_page_at_a_time() {
+        let github = recorded_github_of(Arc::default(), true).await;
+
+        let heads = github.read_open_heads().await.unwrap();
+
+        assert_eq!(
+            heads,
+            [
+                "9d50cfc37de553870844565c204dd17b2476dae5",
+                "f5b50e0660e26713cf66cbad775c45c8b3da07cf",
+                "8107da8820b7263908ba2a05825c9cf709af8565",
+                "dc16499be87ac81f8443f74d641150c4f14cf49c",
+                "fdc6dfb42c8679677e6b0c1481ca796b8eb773f7",
+                "dfef036ff9dbfcbcf04b6a4f05ce5a3318a882f9",
+                "afd5c714767e551b09fabc8d7bc6638bcf75a41a",
+                "887a69d5f789038a2ff18af755c304eb67ec3b57",
+                "e7a8e4559c3cb60f2cd7e6208f01ea80df3d9e4f",
+                "68d56144aa3d45e0263931407ee02bb7fb5c1853",
+            ]
+            .map(String::from)
+            .into(),
+            "both pages"
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn the_ci_of_commits_is_read_twenty_commits_a_query() {
+        let sent = Arc::<Sent>::default();
+        let github = recorded_github(sent.clone()).await;
+        let commits: BTreeSet<String> = (0..21).map(|n| format!("{n:040x}")).collect();
+
+        github.read_commits_ci(&commits).await.unwrap();
+
+        let requests: Vec<(String, Value)> = sent.0.lock().unwrap().clone();
+        let mut asked: Vec<usize> = requests
             .iter()
             .filter_map(|(_, body)| body["query"].as_str())
-            .filter(|query| query.contains("CommitChecks"))
+            .map(|query| query.matches("object(oid: ").count())
             .collect();
-        let read: Vec<&str> = checks
-            .iter()
-            .flat_map(|query| query.split("object(oid: \"").skip(1))
-            .map(|part| &part[..40])
-            .collect();
-        let mut expected = vec![
-            "1509ff2cfd68e37315d6cc5999d9f5fbc6b4aceb",
-            "9b4afd01ddcec8780174c33c2d0875860fe081ef",
-            "88e8d7abc3e5b1429f05d6902e7da61b91f23f1b",
-            "c75307c6b7ec7b8dd090e7e0b4ab6d22cdb40192",
-            "151cd6f54c6a4f81944b4dc71f6379ebea554c8e",
-            "daf60673e5d8a362d8057f1a1bb1188861f6fcd3",
-            "eeff197f045c916055ac21c16bca39d85d71a4fa",
-            "73e7b01ed3b25f7d21842031e42cee8583410bf3",
-            "9d50cfc37de553870844565c204dd17b2476dae5",
-            "f5b50e0660e26713cf66cbad775c45c8b3da07cf",
-            "8107da8820b7263908ba2a05825c9cf709af8565",
-            "dc16499be87ac81f8443f74d641150c4f14cf49c",
-            "fdc6dfb42c8679677e6b0c1481ca796b8eb773f7",
-            "dfef036ff9dbfcbcf04b6a4f05ce5a3318a882f9",
-            "afd5c714767e551b09fabc8d7bc6638bcf75a41a",
-            "887a69d5f789038a2ff18af755c304eb67ec3b57",
-            "e7a8e4559c3cb60f2cd7e6208f01ea80df3d9e4f",
-            "68d56144aa3d45e0263931407ee02bb7fb5c1853",
-        ];
-        let mut read_sorted = read.clone();
-        read_sorted.sort_unstable();
-        expected.sort_unstable();
-        assert_eq!(
-            read_sorted, expected,
-            "the watched commit, the heads and commits of the pushes and the open pull \
-             requests' heads, each once"
-        );
+        asked.sort_unstable();
+        assert_eq!(asked, [1, 20]);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn no_commits_read_no_ci_and_send_no_query() {
+        let sent = Arc::<Sent>::default();
+        let github = recorded_github(sent.clone()).await;
+
+        let ci = github.read_commits_ci(&BTreeSet::new()).await.unwrap();
+
+        assert_eq!(ci, []);
+        assert_eq!(sent.0.lock().unwrap().len(), 0);
     }
 
     /// The depth of the longest chain of answers a fake GitHub sent, each
@@ -2164,18 +2155,27 @@ mod tests {
     #[test_log::test(tokio::test)]
     async fn a_poll_of_100_changed_items_and_branches_reads_within_ten_answers_one_after_another() {
         let (github, chained) = slow_github(std::time::Duration::from_millis(200), 100).await;
-        let watched_commits = (0..100).map(|n| format!("{n:040x}")).collect();
+        let watched_commits: BTreeSet<String> = (0..100).map(|n| format!("{n:040x}")).collect();
+        let watched = Watched::default();
+        let known = async {
+            let heads = github.read_open_heads().await?;
+            github
+                .read_commits_ci(&watched_commits.iter().cloned().chain(heads).collect())
+                .await
+        };
 
-        let changes = github
-            .read_changes(
-                Some(Cursor(at("2026-12-01T19:36:45Z"))),
-                &Watched {
-                    commits: watched_commits,
-                    ..Watched::default()
-                },
-            )
-            .await
-            .unwrap();
+        let (changes, _) = tokio::try_join!(
+            github.read_changes(Some(Cursor(at("2026-12-01T19:36:45Z"))), &watched),
+            known
+        )
+        .unwrap();
+        let pushed: BTreeSet<String> = changes
+            .pushes
+            .iter()
+            .flat_map(PushRead::commits)
+            .cloned()
+            .collect();
+        github.read_commits_ci(&pushed).await.unwrap();
 
         assert_eq!(changes.items.len(), 100);
         assert_eq!(changes.pushes.len(), 3);

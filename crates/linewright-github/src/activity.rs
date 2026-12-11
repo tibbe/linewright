@@ -1,9 +1,9 @@
 //! What [`Store::changes`] reads beside the items: the pushes to the
-//! repository's branches, the check suites and statuses of the commits
-//! pushed and of the open pull requests' heads, and the teams that reviews
-//! are asked of.
+//! repository's branches and the teams that reviews are asked of; and the
+//! commits' CI, which [`Store::commits_ci`] reads.
 //!
 //! [`Store::changes`]: linewright_core::store::Store::changes
+//! [`Store::commits_ci`]: linewright_core::store::Store::commits_ci
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,7 +11,7 @@ use anyhow::Result;
 use futures_util::future::try_join_all;
 use linewright_core::domain::{Login, Number, Timestamp};
 use linewright_core::store::changes::{
-    Compared, Cursor, Happened, PushRead, Reviewer, StatusRead, SuiteRead,
+    CommitCi, Compared, Cursor, Happened, PushRead, Reviewer, StatusRead, SuiteRead,
 };
 use linewright_core::store::json::StatusState;
 use linewright_core::workflow_run::{AttemptConclusion, Conclusion};
@@ -167,6 +167,7 @@ struct GqlHeadPull {
 #[serde(rename_all = "camelCase")]
 struct GqlSuite {
     database_id: u64,
+    check_runs: GqlCount,
     status: GqlSuiteStatus,
     /// `None` until it completes.
     conclusion: Option<String>,
@@ -183,6 +184,12 @@ enum GqlSuiteStatus {
     /// Queued, in progress, waiting, pending or requested.
     #[serde(other)]
     Unfinished,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlCount {
+    total_count: u64,
 }
 
 #[derive(Deserialize)]
@@ -205,6 +212,7 @@ const COMMIT_CHECKS: &str = "fragment CommitChecks on Commit {
   checkSuites(last: 50) {
     nodes {
       databaseId status conclusion updatedAt
+      checkRuns { totalCount }
       branch { name }
       creator { login }
     }
@@ -215,7 +223,12 @@ const COMMIT_CHECKS: &str = "fragment CommitChecks on Commit {
 impl GqlCommitChecks {
     /// Its completed check suites, each linked to the pull requests of the
     /// repository whose head it is, and its statuses other than pending.
-    pub(super) fn read(self) -> (Vec<SuiteRead>, Vec<StatusRead>) {
+    /// Its CI is running while a status is pending, or while a suite that
+    /// has a check run has not completed: GitHub creates a suite for every
+    /// app that can write checks on each push, and leaves it queued where
+    /// the app creates no check run
+    /// (<https://docs.github.com/en/rest/guides/using-the-rest-api-to-interact-with-checks#about-check-suites>).
+    pub(super) fn read(self) -> CommitCi {
         let pulls: Vec<Number> = self
             .associated_pull_requests
             .nodes
@@ -223,6 +236,17 @@ impl GqlCommitChecks {
             .filter(|pull| pull.head_ref_oid == self.oid)
             .map(|pull| Number(pull.number))
             .collect();
+        let contexts = self
+            .status
+            .map(|status| status.contexts)
+            .unwrap_or_default();
+        let running = contexts
+            .iter()
+            .any(|context| context.state.eq_ignore_ascii_case("pending"))
+            || self.check_suites.nodes.iter().any(|suite| {
+                matches!(suite.status, GqlSuiteStatus::Unfinished)
+                    && suite.check_runs.total_count > 0
+            });
         let suites = self
             .check_suites
             .nodes
@@ -244,10 +268,7 @@ impl GqlCommitChecks {
                 })
             })
             .collect();
-        let statuses = self
-            .status
-            .map(|status| status.contexts)
-            .unwrap_or_default()
+        let statuses = contexts
             .into_iter()
             .filter_map(|context| {
                 Some(StatusRead {
@@ -259,7 +280,12 @@ impl GqlCommitChecks {
                 })
             })
             .collect();
-        (suites, statuses)
+        CommitCi {
+            commit: self.oid,
+            suites,
+            statuses,
+            running,
+        }
     }
 }
 
@@ -421,16 +447,13 @@ impl GitHub {
         })
     }
 
-    /// The completed check suites and the statuses of `commits`, leaving out
-    /// a commit that the repository lacks.
-    pub(super) async fn commit_checks(
+    /// The CI of `commits`, [`COMMITS_A_QUERY`] to a query, leaving out a
+    /// commit that the repository lacks.
+    pub(super) async fn read_commits_ci(
         &self,
         commits: &BTreeSet<String>,
-    ) -> Result<(Vec<SuiteRead>, Vec<StatusRead>)> {
+    ) -> Result<Vec<CommitCi>> {
         let commits: Vec<&String> = commits.iter().collect();
-        if commits.is_empty() {
-            return Ok((vec![], vec![]));
-        }
         let read = try_join_all(commits.chunks(COMMITS_A_QUERY).map(|batch| async move {
             let objects: String = batch
                 .iter()
@@ -449,14 +472,11 @@ impl GitHub {
             anyhow::Ok(data.repository.into_values().flatten().collect::<Vec<_>>())
         }))
         .await?;
-        let mut suites = vec![];
-        let mut statuses = vec![];
-        for commit in read.into_iter().flatten() {
-            let (of_suites, of_statuses) = commit.read();
-            suites.extend(of_suites);
-            statuses.extend(of_statuses);
-        }
-        Ok((suites, statuses))
+        Ok(read
+            .into_iter()
+            .flatten()
+            .map(GqlCommitChecks::read)
+            .collect())
     }
 
     /// Pull request #`number`'s review requests of teams, with the teams it
@@ -569,17 +589,21 @@ mod tests {
         );
     }
 
+    fn commits_read(fixture: &str) -> BTreeMap<String, Option<GqlCommitChecks>> {
+        let response: GqlResponse<RepoData<BTreeMap<String, Option<GqlCommitChecks>>>> =
+            serde_json::from_str(fixture).unwrap();
+        response.data.unwrap().repository
+    }
+
     #[test_log::test]
     fn a_commits_completed_check_suites_are_read_with_the_pull_request_whose_head_it_is() {
-        let response: GqlResponse<RepoData<BTreeMap<String, Option<GqlCommitChecks>>>> =
-            serde_json::from_str(include_str!("fixtures/commit-checks-suites.json")).unwrap();
-        let mut commits = response.data.unwrap().repository;
+        let mut commits = commits_read(include_str!("fixtures/commit-checks-suites.json"));
 
-        let (head, _) = commits.remove("c0").flatten().unwrap().read();
-        let (merged, statuses) = commits.remove("c1").flatten().unwrap().read();
+        let head = commits.remove("c0").flatten().unwrap().read();
+        let merged = commits.remove("c1").flatten().unwrap().read();
 
         assert_eq!(
-            head,
+            head.suites,
             [SuiteRead {
                 id: 127_240_869_262,
                 commit: "75ffe36e6b27e2e059a365e95adcd219160091a3".into(),
@@ -591,7 +615,12 @@ mod tests {
             }],
             "the queued suite has not completed, and the branch is gone"
         );
+        assert!(
+            !head.running,
+            "a queued suite with no check run, which never runs, is not running"
+        );
         let ids: Vec<(u64, Option<&str>, &[Number])> = merged
+            .suites
             .iter()
             .map(|suite| (suite.id, suite.branch.as_deref(), suite.pulls.as_slice()))
             .collect();
@@ -603,18 +632,38 @@ mod tests {
             ],
             "the pull request merged by the commit has another head"
         );
-        assert_eq!(statuses, []);
+        assert_eq!(merged.statuses, []);
+        assert!(!merged.running);
+    }
+
+    #[test_log::test]
+    fn a_commit_with_a_suite_whose_check_runs_have_not_completed_is_running() {
+        let mut commits = commits_read(include_str!("fixtures/commit-checks-running.json"));
+
+        let read = commits.remove("c0").flatten().unwrap().read();
+
+        let suites: Vec<u64> = read.suites.iter().map(|suite| suite.id).collect();
+        assert_eq!(
+            suites,
+            [131_994_193_175],
+            "the suite in progress has not completed"
+        );
+        assert!(read.running, "a suite of 12 check runs is in progress");
     }
 
     #[test_log::test]
     fn a_commits_statuses_are_read_but_those_pending_with_who_gave_them() {
-        let response: GqlResponse<RepoData<BTreeMap<String, Option<GqlCommitChecks>>>> =
-            serde_json::from_str(include_str!("fixtures/commit-checks-statuses.json")).unwrap();
-        let mut commits = response.data.unwrap().repository;
+        let mut commits = commits_read(include_str!("fixtures/commit-checks-statuses.json"));
 
-        let (suites, statuses) = commits.remove("c0").flatten().unwrap().read();
+        let CommitCi {
+            suites,
+            statuses,
+            running,
+            ..
+        } = commits.remove("c0").flatten().unwrap().read();
 
         assert_eq!(suites, []);
+        assert!(running, "tide's status is pending");
         assert_eq!(statuses.len(), 12, "every one but tide, which is pending");
         assert_eq!(
             statuses[0],
@@ -681,13 +730,12 @@ mod tests {
 
     #[test_log::test]
     fn a_fork_pull_requests_head_is_read_through_the_base_repository() {
-        let response: GqlResponse<RepoData<BTreeMap<String, Option<GqlCommitChecks>>>> =
-            serde_json::from_str(include_str!("fixtures/commit-checks-fork-heads.json")).unwrap();
-        let mut commits = response.data.unwrap().repository;
+        let mut commits = commits_read(include_str!("fixtures/commit-checks-fork-heads.json"));
 
-        let (suites, _) = commits.remove("c0").flatten().unwrap().read();
+        let read = commits.remove("c0").flatten().unwrap().read();
 
-        let read: Vec<(u64, &str, Option<&str>)> = suites
+        let read: Vec<(u64, &str, Option<&str>)> = read
+            .suites
             .iter()
             .map(|suite| (suite.id, &suite.commit[..7], suite.branch.as_deref()))
             .collect();

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use linewright_core::domain::{Item, Number, Pull, PullState, Snapshot};
 use linewright_core::store::changes::Watched;
 use linewright_core::testing::*;
@@ -530,9 +532,14 @@ fn a_delivered_commit_or_push_has_what_changed_read_with_the_commits_checks_or_e
  {
     let watch = |subjects: &[Subject]| {
         let mut watched = Watched::default();
-        let names_changes =
-            webhook::watch(&subjects.iter().cloned().collect(), "main", &mut watched);
-        (names_changes, watched.commits, watched.open_pulls)
+        let mut commits = BTreeSet::new();
+        let names_changes = webhook::watch(
+            &subjects.iter().cloned().collect(),
+            "main",
+            &mut watched,
+            &mut commits,
+        );
+        (names_changes, commits, watched.open_pulls)
     };
     let commits = |list: &[&str]| list.iter().map(ToString::to_string).collect();
 
