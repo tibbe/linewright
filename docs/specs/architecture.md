@@ -49,8 +49,8 @@ local records.
   production implementation.
 - **Events.** Each poll compares the store against what Linewright last saw and
   turns each difference into an event ([Polling](store.md#polling)). On a
-  webhook delivery, Linewright immediately reads both the items referenced by
-  the delivery and any items Linewright has written to.
+  webhook delivery, Linewright handles the change immediately instead of
+  waiting for the next poll ([Deliveries](webhooks.md#deliveries)).
 - **Run state.** Linewright records each run's current stage, active wait
   condition and store writes ([Ending](runs.md#ending)), and derives each
   item's status from those records together with the store

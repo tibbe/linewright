@@ -463,8 +463,9 @@ Runs transition between outcomes as follows:
   | attachment upload rejected by GitHub due to Linewright's token | "GitHub refused Linewright's token the upload of the attachment `NAME` (REASON). Linewright's token needs write access to the repository, in a classic or fine-grained personal access token, to attach files to what it posts", where `REASON` is GitHub's rejection message |
 
 - **GitHub failures.** A request can fail because of GitHub rather than the
-  request itself—when GitHub does not respond, returns a server error, or limits
-  Linewright's requests. Every such error counts as an infrastructure failure:
+  request itself—when GitHub does not respond, returns a server error, or
+  refuses the request because of GitHub's rate limit. Every such error counts as
+  an infrastructure failure:
   - **Required run reads** (such as reading the item for a prompt): Linewright
     retries the read once; if the second read also fails, the run fails.
   - **Polls:** Linewright polls again after `poll-interval`, and no run fails.
@@ -473,6 +474,26 @@ Runs transition between outcomes as follows:
   - **Failure comments and labels:** Linewright retries the write once and then
     leaves the item as it is. The run remains failed either way, and [Run](#run)
     still displays the reason.
+- **GitHub's rate limit.** When a response shows that Linewright's account has
+  reached GitHub's rate limit, Linewright sends no further requests to GitHub
+  until the limit lifts. Requests that Linewright needs in the meantime wait
+  until then. A response shows that the account has reached GitHub's rate
+  limit in any of these cases:
+  - the response has status 429;
+  - the response has status 403 and either a `retry-after` header or a message
+    containing "rate limit";
+  - the response has the header `x-ratelimit-remaining: 0`, whatever the
+    response's status;
+  - a GraphQL response contains an error of type `RATE_LIMIT` or
+    `RATE_LIMITED`.
+
+  The first matching row decides when the limit lifts:
+
+  | Response | The limit lifts |
+  | --- | --- |
+  | Has a `retry-after` header | After that many seconds |
+  | Has `x-ratelimit-remaining: 0` and an `x-ratelimit-reset` header | At the time in `x-ratelimit-reset`, or immediately if that time has passed |
+  | Any other response | After one minute |
 - **Cancellation.** If Linewright cancels a run while applying a result's
   outputs, it finishes applying the remaining outputs of that result first.
   After that, a cancelled run applies no further outputs.
