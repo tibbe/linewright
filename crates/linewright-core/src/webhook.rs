@@ -66,17 +66,22 @@ impl Subject {
     }
 }
 
-/// Adds to `watched` what a read of what changed reads beside it for
-/// deliveries of `subjects`: each commit's check suites and statuses, and
-/// after a push to `default_branch` every open pull request. Whether they name
-/// a commit or a push, which only a read of what changed reads: where not,
-/// what they name is read alone.
-pub fn watch(subjects: &BTreeSet<Subject>, default_branch: &str, watched: &mut Watched) -> bool {
+/// Adds to `watched` and `commits` what a read of what changed reads beside
+/// it for deliveries of `subjects`: to `commits` each commit, whose CI it
+/// reads, and to `watched` every open pull request after a push to
+/// `default_branch`. Whether they name a commit or a push, which only a read
+/// of what changed reads: where not, what they name is read alone.
+pub fn watch(
+    subjects: &BTreeSet<Subject>,
+    default_branch: &str,
+    watched: &mut Watched,
+    commits: &mut BTreeSet<String>,
+) -> bool {
     let mut names_changes = false;
     for subject in subjects {
         match subject {
             Subject::Commit(commit) => {
-                watched.commits.insert(commit.clone());
+                commits.insert(commit.clone());
                 names_changes = true;
             }
             Subject::Push(branch) => {

@@ -18,6 +18,9 @@
               "status": "QUEUED",
               "conclusion": null,
               "updatedAt": "2026-12-03T06:07:51Z",
+              "checkRuns": {
+                "totalCount": 0
+              },
               "branch": null,
               "creator": {
                 "login": "tibbe-bot"
@@ -28,6 +31,9 @@
               "status": "COMPLETED",
               "conclusion": "SUCCESS",
               "updatedAt": "2026-12-03T06:11:39Z",
+              "checkRuns": {
+                "totalCount": 14
+              },
               "branch": null,
               "creator": {
                 "login": "tibbe-bot"
@@ -54,6 +60,9 @@
               "status": "QUEUED",
               "conclusion": null,
               "updatedAt": "2026-12-03T06:19:05Z",
+              "checkRuns": {
+                "totalCount": 0
+              },
               "branch": {
                 "name": "main"
               },
@@ -66,6 +75,9 @@
               "status": "COMPLETED",
               "conclusion": "SUCCESS",
               "updatedAt": "2026-12-03T06:27:36Z",
+              "checkRuns": {
+                "totalCount": 16
+              },
               "branch": {
                 "name": "main"
               },
@@ -78,6 +90,9 @@
               "status": "COMPLETED",
               "conclusion": "SUCCESS",
               "updatedAt": "2026-12-03T06:27:07Z",
+              "checkRuns": {
+                "totalCount": 1
+              },
               "branch": {
                 "name": "main"
               },

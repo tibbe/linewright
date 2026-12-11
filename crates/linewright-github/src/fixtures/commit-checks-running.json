@@ -1,0 +1,43 @@
+{
+  "data": {
+    "repository": {
+      "c0": {
+        "oid": "c537e0171f28d13edefaf284b62df0c8ad0eb4b5",
+        "associatedPullRequests": {
+          "nodes": []
+        },
+        "checkSuites": {
+          "nodes": [
+            {
+              "databaseId": 131994193175,
+              "status": "COMPLETED",
+              "conclusion": "SUCCESS",
+              "updatedAt": "2026-12-11T16:30:13Z",
+              "checkRuns": {
+                "totalCount": 1
+              },
+              "branch": null,
+              "creator": {
+                "login": "Tess4552"
+              }
+            },
+            {
+              "databaseId": 131994193476,
+              "status": "IN_PROGRESS",
+              "conclusion": null,
+              "updatedAt": "2026-12-11T16:31:07Z",
+              "checkRuns": {
+                "totalCount": 12
+              },
+              "branch": null,
+              "creator": {
+                "login": "Tess4552"
+              }
+            }
+          ]
+        },
+        "status": null
+      }
+    }
+  }
+}

@@ -14,7 +14,7 @@ use crate::domain::{
     UpdateMethod, Windows, label,
 };
 use crate::git::CommitId;
-use crate::store::changes::{Changes, Cursor, ItemRead, Watched};
+use crate::store::changes::{Changes, CommitCi, Cursor, ItemRead, Watched};
 use crate::store::{
     AnyItem, AttachError, Blob, BranchUpdate, HideReason, Identity, IssueChange, IssueDetails,
     IssueFieldDefinition, IssueRead, IssueStatus, Milestone, NewIssue, NewPull, NewReview,
@@ -251,6 +251,14 @@ impl Store for Journal {
 
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.inner.changes(since, watched).await
+    }
+
+    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+        self.inner.open_heads().await
+    }
+
+    async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>> {
+        self.inner.commits_ci(commits).await
     }
 
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {

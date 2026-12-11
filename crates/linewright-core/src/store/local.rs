@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
 use super::changes::{
-    self, Approval, Changes, Compared, Cursor, Happened, ItemRead, MergeState, Mergeable, PushRead,
-    Reviewer, StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds, Watched,
+    self, Approval, Changes, CommitCi, Compared, Cursor, Happened, ItemRead, MergeState, Mergeable,
+    PushRead, Reviewer, StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds, Watched,
 };
 use super::hour_of;
 use super::json::{
@@ -3109,22 +3109,7 @@ impl Store for LocalStore {
 
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.readable()?;
-        let mut open_heads = BTreeSet::new();
-        if since.is_some() {
-            let open_refs: Vec<String> = self
-                .state()
-                .pulls
-                .values()
-                .filter(|pull| matches!(pull.state, PullState::Open { .. }))
-                .map(|pull| pull.head_ref.clone())
-                .collect();
-            for head_ref in open_refs {
-                if let Ok(head) = self.rev(&head_ref).await {
-                    open_heads.insert(head);
-                }
-            }
-        }
-        let (issues, pulls, attempts, pushes, suites, statuses) = {
+        let (issues, pulls, attempts, pushes) = {
             let state = self.state();
             let changed = |updated_at: Timestamp| since.is_some_and(|since| updated_at >= since.0);
             let issues: Vec<Number> = state
@@ -3165,25 +3150,7 @@ impl Store for LocalStore {
                     }
                 })
                 .collect();
-            let commits: BTreeSet<&String> = watched
-                .commits
-                .iter()
-                .chain(&open_heads)
-                .chain(pushes.iter().flat_map(PushRead::commits))
-                .collect();
-            let suites = state
-                .suites
-                .values()
-                .filter(|suite| since.is_some() && commits.contains(&suite.commit))
-                .cloned()
-                .collect();
-            let statuses = state
-                .commit_statuses
-                .values()
-                .filter(|status| since.is_some() && commits.contains(&status.commit))
-                .cloned()
-                .collect();
-            (issues, pulls, attempts, pushes, suites, statuses)
+            (issues, pulls, attempts, pushes)
         };
         let mut items = vec![];
         for number in issues {
@@ -3200,10 +3167,58 @@ impl Store for LocalStore {
         Ok(Changes {
             items,
             pushes,
-            suites,
-            statuses,
+            suites: vec![],
+            statuses: vec![],
             attempts,
         })
+    }
+
+    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+        self.readable()?;
+        let open_refs: Vec<String> = self
+            .state()
+            .pulls
+            .values()
+            .filter(|pull| matches!(pull.state, PullState::Open { .. }))
+            .map(|pull| pull.head_ref.clone())
+            .collect();
+        let mut heads = BTreeSet::new();
+        for head_ref in open_refs {
+            if let Ok(head) = self.rev(&head_ref).await {
+                heads.insert(head);
+            }
+        }
+        Ok(heads)
+    }
+
+    async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>> {
+        self.readable()?;
+        let mut held = vec![];
+        for commit in commits {
+            if self.rev(&format!("{commit}^{{commit}}")).await.is_ok() {
+                held.push(commit);
+            }
+        }
+        let state = self.state();
+        Ok(held
+            .into_iter()
+            .map(|commit| CommitCi {
+                commit: commit.clone(),
+                suites: state
+                    .suites
+                    .values()
+                    .filter(|suite| suite.commit == *commit)
+                    .cloned()
+                    .collect(),
+                statuses: state
+                    .commit_statuses
+                    .values()
+                    .filter(|status| status.commit == *commit)
+                    .cloned()
+                    .collect(),
+                running: false,
+            })
+            .collect())
     }
 
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {

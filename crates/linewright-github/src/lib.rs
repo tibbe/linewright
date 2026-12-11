@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use base64::Engine;
 use futures_util::future::try_join_all;
-use linewright_core::store::changes::{Changes, Cursor, ItemRead, Watched};
+use linewright_core::store::changes::{Changes, CommitCi, Cursor, ItemRead, Watched};
 use linewright_core::store::{
     API_VERSION, AnyItem, AttachError, Blob, BranchUpdate, FailedBy, HideReason, IssueChange,
     IssueDetails, IssueFieldDefinition, IssueRead, IssueStatus, Milestone, MilestoneChange,
@@ -3794,6 +3794,14 @@ impl Store for GitHub {
 
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.read_changes(since, watched).await
+    }
+
+    async fn open_heads(&self) -> Result<BTreeSet<String>> {
+        self.read_open_heads().await
+    }
+
+    async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>> {
+        self.read_commits_ci(commits).await
     }
 
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {

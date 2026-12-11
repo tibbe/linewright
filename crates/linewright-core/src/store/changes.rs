@@ -25,11 +25,6 @@ pub struct Watched {
     /// The attempts of workflow runs read before, which it need not read
     /// again.
     pub attempts: BTreeSet<AttemptId>,
-    /// The commits whose check suites and statuses it reads, as well as
-    /// the heads of the open pull requests and the commits of the pushes it
-    /// reads: those pushed in the last day that Linewright remembers, and
-    /// those that deliveries name.
-    pub commits: BTreeSet<String>,
     /// The pushes read before, by their IDs, whose paths and commits it need
     /// not read again.
     pub pushes: BTreeSet<String>,
@@ -48,9 +43,9 @@ pub struct Changes {
     /// The pushes to the repository's branches since the cursor, oldest
     /// first.
     pub pushes: Vec<PushRead>,
-    /// The completed check suites of the heads of the pull requests open at
-    /// the read, of the commits of the pushes since the cursor, and of the
-    /// watched commits.
+    /// The completed check suites of the commits whose CI was read with it,
+    /// as [`Store::commits_ci`](super::Store::commits_ci) reads them:
+    /// [`Store::changes`](super::Store::changes) leaves it empty.
     pub suites: Vec<SuiteRead>,
     /// The statuses, other than pending, of the same commits: the latest of
     /// each name on each commit.
@@ -76,7 +71,7 @@ pub struct PushRead {
 }
 
 impl PushRead {
-    /// The commits whose check suites and statuses a read of it reads: those
+    /// The commits whose CI a read of it reads: those
     /// that it pushes, where it was not read before, and its head.
     pub fn commits(&self) -> impl Iterator<Item = &String> {
         let pushed = match &self.compared {
@@ -112,6 +107,20 @@ impl Compared {
             commits: vec![],
         }
     }
+}
+
+/// A commit's CI as the store shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitCi {
+    pub commit: String,
+    /// Its check suites that completed.
+    pub suites: Vec<SuiteRead>,
+    /// Its statuses other than pending: the latest of each name.
+    pub statuses: Vec<StatusRead>,
+    /// Whether its CI is still running: a status of it is pending, or a
+    /// check suite of it has not completed and has a check run. A suite
+    /// without a check run is not running, completed or not.
+    pub running: bool,
 }
 
 /// A check suite that completed.
