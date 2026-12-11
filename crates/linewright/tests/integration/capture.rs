@@ -155,7 +155,7 @@ async fn lw_capture_of_a_run_that_did_not_go_through_the_benchmarks_stage_exits_
     assert_eq!(output.code, Some(1), "{}", output.stderr);
     assert!(
         output.stderr.contains(
-            "the run 1 did not go through implement, and implements holds tasks of implement"
+            "the run 1 did not go through implement, and implements contains tasks for implement"
         ),
         "{}",
         output.stderr

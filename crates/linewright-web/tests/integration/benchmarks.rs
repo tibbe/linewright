@@ -1256,7 +1256,9 @@ async fn a_refused_task_answers_the_form_as_sent_with_each_reason_in_its_place()
             ..sent("", " ", "")
         },
         Case {
-            whole: Some("Run 1 did not go through implement, and board holds tasks of implement."),
+            whole: Some(
+                "Run 1 did not go through implement, and board contains tasks for implement.",
+            ),
             ..sent("1", "gadgets", "Ships gh.\n")
         },
         Case {

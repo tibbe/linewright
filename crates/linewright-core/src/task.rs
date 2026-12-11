@@ -195,7 +195,7 @@ pub enum CaptureError {
     NoSuchBenchmark(BenchmarkId),
     #[error(transparent)]
     BenchmarkTaken(BenchmarkTaken),
-    #[error("the run {run} did not go through {stage}, and {benchmark} holds tasks of {stage}")]
+    #[error("the run {run} did not go through {stage}, and {benchmark} contains tasks for {stage}")]
     OtherStage {
         run: RunId,
         stage: StageName,
@@ -357,7 +357,7 @@ struct CapturedInput {
 }
 
 /// What `run`, of those `runs` keeps, gives a task of `target`, that
-/// `benchmark` holds tasks of, or why it cannot.
+/// `benchmark` contains tasks for, or why it cannot.
 async fn captured_input(
     runs: &Runs,
     run: RunId,

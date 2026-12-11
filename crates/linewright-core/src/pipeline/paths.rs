@@ -108,7 +108,7 @@ fn workers(draft: &Draft, problems: &mut Vec<String>) {
             named.insert(worker.text.as_str());
             if worker.has_shape && !draft.workers.iter().any(|given| given.text == worker.text) {
                 problems.push(format!(
-                    "the stage `{}` names the worker `{}`, which is not in `workers`",
+                    "the stage `{}` uses the worker `{}`, which is not in `workers`",
                     stage.text, worker.text
                 ));
             }
@@ -116,7 +116,7 @@ fn workers(draft: &Draft, problems: &mut Vec<String>) {
     });
     for worker in &draft.workers {
         if !named.contains(worker.text.as_str()) {
-            problems.push(format!("the worker `{}` is named by no stage", worker.text));
+            problems.push(format!("no stage uses the worker `{}`", worker.text));
         }
     }
 }
@@ -162,12 +162,12 @@ fn lead(from: &str, to: &str, at: ThenIn<'_>, index: &Index<'_>, problems: &mut 
     }
     problems.push(match (scope, first) {
         (Some(within), _) => format!(
-            "{from} leads to `{to}`, which is not a stage of the group `{within}`: a stage of a \
-             group names a stage of the same group, or `end`"
+            "{from} leads to `{to}`, which is not a stage of the group `{within}`: a stage in a \
+             group must lead to a stage of the same group, or `end`"
         ),
         (None, Some(within)) => format!(
             "{from} leads to `{to}`, which is a stage of the group `{within}`: a stage outside \
-             a group names the group"
+             a group must lead to the group"
         ),
         (None, None) => return,
     });

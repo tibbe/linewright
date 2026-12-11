@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(
             refused.joined("; "),
             "pipeline.yaml has an error: the file is not there; \
-             extra.md has an error: is no file that Linewright uses: the pipeline does not name it"
+             extra.md has an error: is not used by Linewright: the pipeline does not reference it"
         );
     }
 }

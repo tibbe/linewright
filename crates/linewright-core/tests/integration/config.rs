@@ -1659,7 +1659,7 @@ fn setup_as_a_plain_value_is_an_error_saying_it_is_a_mapping_holding_command() {
 
     for error in [operators_file, repositorys] {
         assert!(
-            error.contains("`setup` is a mapping holding `command`"),
+            error.contains("`setup` is a mapping accepting `command`"),
             "{error}"
         );
         assert!(error.contains("`maintenance`"), "{error}");
@@ -2001,7 +2001,7 @@ fn a_repositorys_variable_that_the_operators_sets_or_does_not_cover_is_a_wrong_v
         (
             "",
             "{session-pass-env: [NPM_TOKEN]}",
-            "the setting `session-pass-env` names `NPM_TOKEN`, which the operator's \
+            "the setting `session-pass-env` lists `NPM_TOKEN`, which the operator's \
              `session-pass-env` does not cover",
         ),
     ] {
@@ -2023,7 +2023,7 @@ fn a_scorer_that_is_no_mapping_of_session_settings_is_a_wrong_value() {
         ),
         (
             "scorer:\n  colour: blue\n",
-            "`scorer` has an unknown setting `colour`: it holds `model`, `effort`, \
+            "`scorer` has an unknown setting `colour`: it accepts `model`, `effort`, \
              `session-timeout`, `session-env`, `session-pass-env`",
         ),
         (

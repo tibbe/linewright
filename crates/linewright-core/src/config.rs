@@ -779,7 +779,7 @@ fn settings_table(table: &str, value: Value) -> Result<Vec<(String, String)>> {
             String::new()
         };
         bail!(
-            "the setting `{table}` is {value}, not a mapping: `{table}` is a mapping holding \
+            "the setting `{table}` is {value}, not a mapping: `{table}` is a mapping accepting \
              {holds}{maintenance}"
         );
     };
@@ -787,7 +787,7 @@ fn settings_table(table: &str, value: Value) -> Result<Vec<(String, String)>> {
         .into_iter()
         .map(|(key, entry)| {
             if !keys.contains(&key.as_str()) {
-                bail!("`{table}` has an unknown setting `{key}`: it holds {holds}");
+                bail!("`{table}` has an unknown setting `{key}`: it accepts {holds}");
             }
             let name = format!("{table}.{key}");
             let Some(Form::Text(form)) = form(&name) else {
@@ -1532,17 +1532,17 @@ fn variable_name(key: &str) -> String {
 }
 
 /// The session setting `key` names in the repository's file, `at` naming
-/// where, which holds the keys `holds`, as a list in an error. An error
+/// where, which accepts the keys `accepted`, as a list in an error. An error
 /// says when the key is the operator's.
-fn repository_setting(key: &str, at: &str, holds: &str) -> Result<RepositorySetting> {
+fn repository_setting(key: &str, at: &str, accepted: &str) -> Result<RepositorySetting> {
     if let Some(setting) = RepositorySetting::named(key) {
         return Ok(setting);
     }
-    let holds = format!("{at} holds {holds}");
+    let accepts = format!("{at} accepts {accepted}");
     if form(key).is_some() || key == SCORER {
-        bail!("the setting `{key}` is the operator's: {holds}");
+        bail!("the setting `{key}` is the operator's: {accepts}");
     }
-    bail!("{at} has an unknown setting `{key}`: {holds}")
+    bail!("{at} has an unknown setting `{key}`: {accepts}")
 }
 
 /// Sets `setting` in `settings` to `value`, as the repository's file and
@@ -1670,7 +1670,7 @@ fn scorer_settings(value: Value, harness: &Variables) -> Result<ScorerSettings> 
     for (key, given) in keys {
         match SessionSetting::named(&key) {
             None => bail!(
-                "`{SCORER}` has an unknown setting `{key}`: it holds {}",
+                "`{SCORER}` has an unknown setting `{key}`: it accepts {}",
                 SessionSetting::ALL
                     .map(|setting| format!("`{}`", setting.name()))
                     .join(", ")
@@ -1728,7 +1728,7 @@ fn setting_value(key: &str, form: Text, value: Value) -> Result<String> {
             .map(|entry| match entry {
                 Value::Scalar(entry) if !entry.is_empty() && !entry.contains(',') => Ok(entry),
                 entry @ (Value::Scalar(_) | Value::List(_) | Value::Mapping(_)) => {
-                    bail!("the setting `{key}` holds {entry}, not {holds}")
+                    bail!("the setting `{key}` contains {entry}, not {holds}")
                 }
             })
             .collect::<Result<Vec<_>>>()?
@@ -1766,7 +1766,7 @@ pub(crate) fn session_pass_env(value: Value) -> Result<PassEnv> {
 fn env_values(key: &str, value: Value) -> Result<Vec<(String, String)>> {
     let Value::Mapping(table) = value else {
         let pass = match value {
-            Value::List(_) => "; `session-pass-env` names variables to pass",
+            Value::List(_) => "; `session-pass-env` lists variables to pass",
             Value::Scalar(_) | Value::Mapping(_) => "",
         };
         bail!(

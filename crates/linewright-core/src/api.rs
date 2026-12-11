@@ -863,7 +863,7 @@ async fn take_rebuild(State(sources): State<Sources>) -> Response {
     if sources.environment.ask.send(reply).is_err() {
         return error_response(
             StatusCode::CONFLICT,
-            "`serve` takes no rebuild: it is exiting",
+            "`serve` cannot rebuild: it is exiting",
         );
     }
     match taken.await {

@@ -739,7 +739,7 @@ fn a_name_that_is_not_lowercase_letters_and_digits_in_groups_is_a_problem() {
         "workers:\n  W: {}\n",
         &[
             &format!("the worker's name `W` {groups}"),
-            "the worker `W` is named by no stage",
+            "no stage uses the worker `W`",
         ],
     );
     assert_problems(
@@ -747,7 +747,7 @@ fn a_name_that_is_not_lowercase_letters_and_digits_in_groups_is_a_problem() {
          next: {}\n",
         &[
             &format!("the stage `a`'s worker `W` {groups}"),
-            "the worker `w` is named by no stage",
+            "no stage uses the worker `w`",
         ],
     );
     assert_problems(
@@ -824,7 +824,7 @@ fn a_value_of_the_wrong_shape_is_a_problem() {
          next: {}\n",
         &[
             "the stage `a`'s `worker` is not one value",
-            "the worker `w` is named by no stage",
+            "no stage uses the worker `w`",
         ],
     );
     assert_problems(
@@ -852,7 +852,7 @@ fn a_value_of_the_wrong_shape_is_a_problem() {
         "workers:\n  w: opus\n",
         &[
             "the worker `w` is not a mapping",
-            "the worker `w` is named by no stage",
+            "no stage uses the worker `w`",
         ],
     );
 }
@@ -951,11 +951,11 @@ fn two_stages_of_one_name_are_a_problem() {
 fn a_worker_that_no_stage_names_or_a_stage_that_names_no_worker_is_a_problem() {
     assert_problems(
         &with_stages("").replace("  w: {}\n", "  w: {}\n  spare: {}\n"),
-        &["the worker `spare` is named by no stage"],
+        &["no stage uses the worker `spare`"],
     );
     assert_problems(
         &with_stages("  b:\n    worker: x\n    prompt: p.md\n    result: r.json\n    next: {}\n"),
-        &["the stage `b` names the worker `x`, which is not in `workers`"],
+        &["the stage `b` uses the worker `x`, which is not in `workers`"],
     );
 }
 
@@ -981,16 +981,16 @@ fn a_setting_that_the_output_does_not_take_is_a_problem_naming_its_settings() {
     assert_problems(
         &asking("      add_comment: { draft: true }\n"),
         &[
-            "the stage `a` gives `add_comment` the setting `draft`, which it does not take: its \
-           settings are `max`, `target`, `required-labels`, `required-title-prefix` and \
+            "the stage `a` sets an unknown setting `draft` on `add_comment`: its settings are \
+           `max`, `target`, `required-labels`, `required-title-prefix` and \
            `allows-comment-ids`",
         ],
     );
     assert_problems(
         &asking("      create_pull_request: { target: \"*\" }\n"),
         &[
-            "the stage `a` gives `create_pull_request` the setting `target`, which it does not \
-           take: its settings are `max`, `title-prefix`, `labels`, `draft`, `reviewers`, \
+            "the stage `a` sets an unknown setting `target` on `create_pull_request`: its \
+           settings are `max`, `title-prefix`, `labels`, `draft`, `reviewers`, \
            `auto-close-issue` and `if-no-changes`",
         ],
     );
@@ -1163,7 +1163,7 @@ fn a_value_that_a_setting_does_not_take_is_a_problem_saying_what_it_takes() {
             "      {output}: {{ {setting}: {given} }}\n"
         )));
         let expected =
-            format!("the stage `a` gives `{output}`'s `{setting}` the value `{shown}`: {values}");
+            format!("the stage `a` sets `{output}`'s `{setting}` to `{shown}`: {values}");
         assert!(found.contains(&expected), "{found:#?} lacks {expected}");
     }
 }
@@ -1198,8 +1198,8 @@ fn a_branch_glob_that_is_no_glob_is_a_problem_saying_why() {
         assert_eq!(
             found,
             [format!(
-                "the stage `a` gives `merge_pull_request`'s `{setting}` the value `{pattern}`, \
-                 which is not a glob: {why}"
+                "the stage `a` sets `merge_pull_request`'s `{setting}` to `{pattern}`, which is \
+                 not a glob: {why}"
             )],
             "{pattern}"
         );
@@ -1495,7 +1495,7 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         &in_loop("a"),
         &[
             "the stage `x`'s outcome `passed` leads to `a`, which is not a stage of the group \
-             `l`: a stage of a group names a stage of the same group, or `end`",
+             `l`: a stage in a group must lead to a stage of the same group, or `end`",
         ],
     );
     assert_problems(
@@ -1514,7 +1514,7 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         &in_group("x"),
         &[
             "the stage `b`'s outcome `done` leads to `x`, which is a stage of the group `l`: a \
-             stage outside a group names the group",
+             stage outside a group must lead to the group",
         ],
     );
     assert!(check(&in_group("l")).is_ok());
@@ -1526,7 +1526,7 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         &to_inner,
         &[
             "the stage `review`'s outcome `changes` leads to `fix`, which is not a stage of the \
-             group `verify`: a stage of a group names a stage of the same group, or `end`",
+             group `verify`: a stage in a group must lead to a stage of the same group, or `end`",
         ],
     );
     let from_outside = NESTED.replace(
@@ -1537,7 +1537,7 @@ fn a_then_to_what_is_no_stage_of_its_scope_is_a_problem() {
         &from_outside,
         &[
             "the stage `outer`'s outcome `approved` leads to `ci`, which is a stage of the group \
-             `fix-up`: a stage outside a group names the group",
+             `fix-up`: a stage outside a group must lead to the group",
         ],
     );
     assert_eq!(
@@ -1615,7 +1615,7 @@ fn an_entry_without_an_event_or_with_one_that_does_not_exist_is_a_problem() {
     );
     assert_problems(
         &with_on("  - event: issue.labeled\n    then: a\n"),
-        &["entry 1 of `on` names the event `issue.labeled`, which is not an event"],
+        &["entry 1 of `on` specifies the event `issue.labeled`, which is not an event"],
     );
 }
 
@@ -1627,10 +1627,10 @@ fn a_filter_key_that_the_event_does_not_take_is_a_problem_naming_its_keys() {
         ),
         &[
             "entry 1 of `on` has the filter key `keywords`, which `pull_request_merged` does not \
-           take: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, \
+           accept: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, \
            `labels`, `states` and `skip_bots`",
             "entry 1 of `on` has the filter key `colour`, which `pull_request_merged` does not \
-           take: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, \
+           accept: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, `authors`, \
            `labels`, `states` and `skip_bots`",
         ],
     );
@@ -1640,7 +1640,7 @@ fn a_filter_key_that_the_event_does_not_take_is_a_problem_naming_its_keys() {
         ),
         &[
             "entry 1 of `on` has the filter key `skip_bots`, which `pull_request_conflicted` does \
-           not take: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, \
+           not accept: its keys are `base_branches`, `pr_numbers`, `paths`, `assignees`, \
            `authors`, `labels` and `states`",
         ],
     );
@@ -1652,7 +1652,7 @@ fn a_filter_on_cron_fired_is_a_problem() {
         &with_on(
             "  - event: cron_fired\n    filter: {}\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: a\n",
         ),
-        &["entry 1 of `on` has a `filter`, which `cron_fired` does not take"],
+        &["entry 1 of `on` has a `filter`, which `cron_fired` does not accept"],
     );
 }
 
@@ -1739,7 +1739,7 @@ fn a_value_that_the_key_does_not_take_is_a_problem_saying_what_it_takes() {
                 "  - event: {event}\n    filter:\n      {key}: [{value}]\n    then: a\n"
             )),
             &[&format!(
-                "entry 1 of `on`'s `{key}` holds `{value}`: {takes}"
+                "entry 1 of `on`'s `{key}` contains `{value}`: {takes}"
             )],
         );
     }
@@ -1771,7 +1771,7 @@ fn cron_fired_without_a_schedule_and_a_schedule_on_another_event_are_problems() 
         &with_on(
             "  - event: issue_labeled\n    schedule:\n      cron: \"0 6 * * 1\"\n    then: a\n",
         ),
-        &["entry 1 of `on` has a `schedule`, which only `cron_fired` takes"],
+        &["entry 1 of `on` has a `schedule`, which only `cron_fired` accepts"],
     );
 }
 
@@ -1837,7 +1837,7 @@ fn a_paths_value_that_is_no_glob_is_a_problem() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
         problems[0].starts_with(
-            "entry 1 of `on`'s `paths` holds `src/[a-`, which is not a glob: a `[` is never closed by a `]`"
+            "entry 1 of `on`'s `paths` contains `src/[a-`, which is not a glob: a `[` is never closed by a `]`"
         ),
         "{problems:?}"
     );
@@ -2081,7 +2081,7 @@ stages:
         &[
             "the worker `w`: the setting `effort` is \"hard\": it is `low`, `medium`, `high`, \
              `xhigh` or `max`",
-            "entry 1 of `on` names the event `issue_labled`, which is not an event",
+            "entry 1 of `on` specifies the event `issue_labled`, which is not an event",
             "the stage `a` has the key `colour`: an agent stage's keys are `worker`, `prompt`, \
              `result`, `can` and `next`",
             "the stage `b`'s `deadline` is `soon`, not a duration such as `6h`",

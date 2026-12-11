@@ -86,7 +86,7 @@ impl Model {
     /// When `name` is empty or only whitespace, naming the setting.
     pub fn new(name: String) -> Result<Model, String> {
         if name.trim().is_empty() {
-            return Err("the setting `model` is empty: it names a model".into());
+            return Err("the setting `model` is empty: specify a model".into());
         }
         Ok(Model(name))
     }

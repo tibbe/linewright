@@ -692,7 +692,7 @@ async fn sketch_once_merged(
     Ok((id, at))
 }
 
-/// The issue whose runs the seed's benchmark holds tasks of: the one closed as
+/// The issue whose runs the seed's benchmark contains tasks for: the one closed as
 /// done.
 const TASKS_ISSUE: Number = Number(3);
 
