@@ -233,8 +233,9 @@ rules and timeouts.
 ## Turn on webhooks
 
 Without webhooks, `lw serve` picks up repository changes every `poll-interval`
-(`60s` by default). With webhooks enabled, Linewright reacts to changes within
-seconds while keeping regular polling active as a fallback.
+(`60s` by default), though a check suite or status on a commit whose CI had
+finished can take up to an hour. With webhooks enabled, Linewright reacts to
+changes within seconds while keeping regular polling active as a fallback.
 
 1. Generate a random webhook secret:
 

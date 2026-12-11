@@ -18,6 +18,7 @@ use crate::benchmark_runs::runner::{BenchmarkRunsRunner, RepositoryFiles};
 use crate::benchmarks::BenchmarkRuns;
 use crate::board::{self, BoardItems, Held, ItemSeen, Waiting, Work};
 use crate::cadence::Cadence;
+use crate::ci_schedule::CiSchedule;
 use crate::clock::Clock;
 use crate::clones::Clones;
 use crate::database::{Database, UpgradeSettings};
@@ -46,7 +47,7 @@ use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
-use crate::store::changes::{Changes, CommitCi, PushRead, Watched};
+use crate::store::changes::{Changes, CommitCi, Watched};
 use crate::store::events::{self, Event, KEPT, Observed, Observing, Read};
 use crate::store::filters::EventName;
 use crate::store::json::EventJson;
@@ -169,6 +170,8 @@ pub struct Factory {
     /// What Linewright last saw of the store.
     observed: Observed,
     observed_record: ObservedRecord,
+    /// Which commits' CI each read of what changed reads.
+    ci_schedule: CiSchedule,
     /// The events seen since `serve` started, in the order in which they
     /// happened.
     events: Vec<Event>,
@@ -467,6 +470,7 @@ impl Factory {
             linewright: identity.login,
             observed,
             observed_record,
+            ci_schedule: CiSchedule::default(),
             events: vec![],
             work: config.work,
             benchmark_runs,
@@ -565,14 +569,16 @@ impl Factory {
 
     /// Reads what changed in the store since the last read, and `watched`
     /// beside it. Once Linewright has seen the store, it reads with it the CI
-    /// of `commits`, of the commits pushed that Linewright remembers, of the
-    /// heads of the open pull requests and of the commits of the pushes that
-    /// it reads. Returns how many items it read.
+    /// of `commits` and of the commits whose CI is due: of the heads of the
+    /// open pull requests, of the commits pushed that Linewright remembers
+    /// and of the commits of the pushes that it reads. Returns how many items
+    /// it read.
     async fn read_changes_with(
         &mut self,
         watched: Watched,
         commits: BTreeSet<String>,
     ) -> Result<Items> {
+        let now = self.clock.now();
         let cursor = self.observed.cursor();
         let changes = async {
             self.store
@@ -580,41 +586,67 @@ impl Factory {
                 .await
                 .context("reading what changed in the store")
         };
-        let known = async {
+        let open_heads = async {
             if cursor.is_none() {
-                return Ok((BTreeSet::new(), vec![]));
+                return Ok(BTreeSet::new());
             }
-            let open_heads = self
-                .store
+            self.store
                 .open_heads()
                 .await
-                .context("reading the heads of the open pull requests")?;
-            let known: BTreeSet<String> = commits
-                .into_iter()
-                .chain(self.observed.watched_commits())
-                .chain(open_heads)
-                .collect();
-            let ci = self.commits_ci(&known).await?;
-            anyhow::Ok((known, ci))
+                .context("reading the heads of the open pull requests")
         };
-        let (mut read, (known, mut ci)) = tokio::try_join!(changes, known)?;
-        if cursor.is_some() {
-            let pushed: BTreeSet<String> = read
-                .pushes
-                .iter()
-                .flat_map(PushRead::commits)
-                .filter(|commit| !known.contains(*commit))
-                .cloned()
-                .collect();
-            ci.extend(self.commits_ci(&pushed).await?);
-        }
-        for commit in ci {
-            read.suites.extend(commit.suites);
-            read.statuses.extend(commit.statuses);
-        }
+        let (mut read, open_heads) = tokio::try_join!(changes, open_heads)?;
+        let ci_read = if cursor.is_some() {
+            let (asked, ci) = self.read_due_ci(&read, open_heads, commits, now).await?;
+            for commit in &ci {
+                read.suites.extend(commit.suites.iter().cloned());
+                read.statuses.extend(commit.statuses.iter().cloned());
+            }
+            Some((asked, ci))
+        } else {
+            None
+        };
         let items = Items(read.items.len());
         self.observe(read, Read::SinceCursor).await?;
+        if let Some((asked, ci)) = ci_read {
+            self.ci_schedule.read(&asked, &ci, now);
+        }
         Ok(items)
+    }
+
+    /// The commits whose CI a read of what changed, `read`, reads at `now`,
+    /// with their CI: `named`, and those that the CI schedule finds due
+    /// among the sets, `open_heads`, the commits pushed that Linewright
+    /// remembers and those of `read`'s pushes.
+    async fn read_due_ci(
+        &mut self,
+        read: &Changes,
+        open_heads: BTreeSet<String>,
+        named: BTreeSet<String>,
+        now: Timestamp,
+    ) -> Result<(BTreeSet<String>, Vec<CommitCi>)> {
+        let attempted = read
+            .attempts
+            .iter()
+            .filter(|attempt| !self.observed.attempts.contains_key(&attempt.id))
+            .map(|attempt| attempt.commit.clone());
+        self.ci_schedule.attempted(attempted);
+        let pushed = self
+            .observed
+            .watched_commits()
+            .into_iter()
+            .map(|(commit, at)| (commit, Some(at)));
+        let read_pushed = read
+            .pushes
+            .iter()
+            .flat_map(|push| push.commits().map(|commit| (commit.clone(), Some(push.at))));
+        let heads = open_heads.into_iter().map(|head| (head, None));
+        let due = self
+            .ci_schedule
+            .due(pushed.chain(read_pushed).chain(heads), now);
+        let asked: BTreeSet<String> = due.into_iter().chain(named).collect();
+        let ci = self.commits_ci(&asked).await?;
+        Ok((asked, ci))
     }
 
     /// The CI of `commits`, with no request for none.
@@ -660,6 +692,8 @@ impl Factory {
                         .completed_attempts(cursor.0 - KEPT, &watched.attempts)
                         .await
                         .context("reading the workflow runs")?;
+                    self.ci_schedule
+                        .attempted(read.attempts.iter().map(|attempt| attempt.commit.clone()));
                 }
                 Subject::Commit(_) | Subject::Push(_) => {}
             }

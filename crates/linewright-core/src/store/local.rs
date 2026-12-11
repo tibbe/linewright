@@ -127,6 +127,11 @@ struct State {
     suites: BTreeMap<u64, SuiteRead>,
     /// Each commit's status, by the commit and its name.
     commit_statuses: BTreeMap<(String, String), StatusRead>,
+    /// The commits whose CI is still running.
+    ci_running: BTreeSet<String>,
+    /// The commits whose CI [`Store::commits_ci`] read, in the order of the
+    /// reads.
+    ci_read: Vec<String>,
     /// The checks that every base branch requires.
     required_checks: Required,
 }
@@ -530,6 +535,8 @@ impl LocalStore {
                 branch_pushes: vec![],
                 suites: BTreeMap::new(),
                 commit_statuses: BTreeMap::new(),
+                ci_running: BTreeSet::new(),
+                ci_read: vec![],
                 required_checks: Required::Read(BTreeSet::new()),
             }),
         })
@@ -1514,6 +1521,23 @@ impl LocalStore {
                 by: Some(Login::new(by)),
             },
         );
+    }
+
+    /// Has the CI of `commit` run, as with a check suite that has a check
+    /// run and has not completed, while `running`, and settle otherwise.
+    pub fn set_ci_running(&self, commit: &str, running: bool) {
+        let mut state = self.state();
+        if running {
+            state.ci_running.insert(commit.to_string());
+        } else {
+            state.ci_running.remove(commit);
+        }
+    }
+
+    /// The commits whose CI [`Store::commits_ci`] read, in the order of the
+    /// reads.
+    pub fn ci_read(&self) -> Vec<String> {
+        self.state().ci_read.clone()
     }
 
     /// Has `transition` happen to the pull request: a reopening opens it
@@ -3199,7 +3223,10 @@ impl Store for LocalStore {
                 held.push(commit);
             }
         }
-        let state = self.state();
+        let mut state = self.state();
+        state
+            .ci_read
+            .extend(held.iter().map(|commit| (*commit).clone()));
         Ok(held
             .into_iter()
             .map(|commit| CommitCi {
@@ -3216,7 +3243,7 @@ impl Store for LocalStore {
                     .filter(|status| status.commit == *commit)
                     .cloned()
                     .collect(),
-                running: false,
+                running: state.ci_running.contains(commit),
             })
             .collect())
     }

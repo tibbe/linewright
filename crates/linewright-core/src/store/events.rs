@@ -51,15 +51,18 @@ impl Observed {
     }
 
     /// The commits pushed that Linewright remembers, whose check suites and
-    /// statuses can still come.
-    pub fn watched_commits(&self) -> BTreeSet<String> {
-        self.marks
-            .keys()
-            .filter_map(|mark| match mark {
-                Mark::Push { commit, .. } | Mark::Pushed { commit } => Some(commit.clone()),
-                Mark::Suite(_) | Mark::Status { .. } => None,
-            })
-            .collect()
+    /// statuses can still come, each by when a push that Linewright
+    /// remembers pushed it: the earliest, where several did.
+    pub fn watched_commits(&self) -> BTreeMap<String, Timestamp> {
+        let mut commits = BTreeMap::new();
+        for (mark, at) in &self.marks {
+            let (Mark::Push { commit, .. } | Mark::Pushed { commit }) = mark else {
+                continue;
+            };
+            let pushed = commits.entry(commit.clone()).or_insert(*at);
+            *pushed = (*pushed).min(*at);
+        }
+        commits
     }
 
     /// The pushes that Linewright remembers, by their IDs.
@@ -2327,8 +2330,8 @@ mod tests {
         assert_eq!(again, []);
         assert_eq!(
             linewright.seen.watched_commits(),
-            [HEAD.to_string()].into(),
-            "its commit's check suites and statuses are read until it is forgotten"
+            [(HEAD.to_string(), at(9, 0))].into(),
+            "its commit's check suites and statuses are read until it is forgotten, from its first push"
         );
     }
 
@@ -2538,9 +2541,14 @@ mod tests {
         assert_eq!(events[1].facts.paths, Vec::<String>::new(), "{events:?}");
         assert_eq!(
             watched,
-            [inside.to_string(), HEAD.to_string(), known_head.to_string()].into(),
-            "each commit of the new push, and the head of the one read before"
+            [
+                (inside.to_string(), at(10, 2)),
+                (HEAD.to_string(), at(10, 2)),
+                (known_head.to_string(), at(10, 3)),
+            ]
+            .into(),
+            "each commit of the new push, and the head of the one read before, by when it was pushed"
         );
-        assert_eq!(linewright.seen.watched_commits(), BTreeSet::new());
+        assert_eq!(linewright.seen.watched_commits(), BTreeMap::new());
     }
 }
