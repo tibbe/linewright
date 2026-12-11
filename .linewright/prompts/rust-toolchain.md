@@ -18,10 +18,10 @@ issue to upgrade it when it does not.
    curl -sSf https://static.rust-lang.org/dist/channel-rust-stable.toml
    ```
 
-2. File nothing when any of these holds:
-   - `channel` in `rust-toolchain.toml` already names that release.
+2. File nothing when any of these applies:
+   - `channel` in `rust-toolchain.toml` already specifies that release.
    - The release came out less than 3 days ago.
-   - An issue to upgrade the toolchain is open, whatever version it names.
+   - An issue to upgrade the toolchain is open, whatever version it targets.
 
 3. Otherwise file one `ready-for-agent` issue titled "Upgrade the Rust
    toolchain to VERSION", saying to set `channel` in `rust-toolchain.toml`

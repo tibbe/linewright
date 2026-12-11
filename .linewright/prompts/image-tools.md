@@ -27,10 +27,10 @@ issue to upgrade each one it does not.
    curl -sSf https://api.github.com/repos/cli/cli/releases/latest
    ```
 
-4. File nothing for a tool when any of these holds:
-   - Its pin already names the newest version.
+4. File nothing for a tool when any of these applies:
+   - Its pin is already set to the newest version.
    - For gh, the release came out less than 3 days ago.
-   - An issue to upgrade the tool is open, whatever version it names.
+   - An issue to upgrade the tool is open, whatever version it targets.
 
 5. Otherwise file one `ready-for-agent` issue per tool, titled "Upgrade Claude
    Code to VERSION" or "Upgrade gh to VERSION", saying to set its pin in the

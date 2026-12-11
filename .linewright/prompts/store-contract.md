@@ -22,9 +22,9 @@ tests, and file an issue for each contract they no longer agree on.
    `ready-for-human` issue saying why, and nothing else.
 
 3. Run each test that failed once more on its own, and file nothing for it
-   when any of these holds:
+   when any of these applies:
    - It passes: it failed on GitHub's side, such as a rate limit.
-   - An issue about it is open, whatever cause it names.
+   - An issue about it is open, whatever cause it cites.
 
 4. Otherwise file one `ready-for-agent` issue per test, titled "Make the
    local store agree with GitHub on CONTRACT", where CONTRACT says what the

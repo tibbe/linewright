@@ -29,11 +29,11 @@ them.
      https://crates.io/api/v1/crates/NAME/versions
    ```
 
-3. Leave out a release when any of these holds:
+3. Leave out a release when any of these applies:
    - It needs a new version requirement, and the other dependencies do not
      support it yet, such as a crate whose types we pass to another
      dependency that still uses the older version.
-   - An open issue already upgrades the crate, whatever version it names.
+   - An open issue already upgrades the crate, whatever version it targets.
 
 4. File `ready-for-agent` issues for the rest:
    - One titled "Update the locked dependencies" for all the releases
