@@ -19,7 +19,7 @@ Read the item, `GLOSSARY.md` if present, and the spec. Where the spec introduces
 
 Read the code the item touches.
 
-A design names the modules the change touches. For each, it says what the module is responsible for and its interface to the other modules. A module is anything with an interface and an implementation: a method or function, a class, a package, a service or a library the code uses. Its interface is everything the other modules must know of it. Everything else the module hides, and the implementer decides it.
+A design lists the modules the change touches. For each, it says what the module is responsible for and its interface to the other modules. A module is anything with an interface and an implementation: a method or function, a class, a package, a service or a library the code uses. Its interface is everything the other modules must know of it. Everything else the module hides, and the implementer decides it.
 
 Make each interface correct by construction:
 
@@ -36,11 +36,11 @@ A changed structure covers the modules the change touches, judged against the wh
 
 Build an issue as it is, in one session, when it fits one and doesn't change the code's structure: answer `designed`, and post your design on the issue with `add_comment`: the issue's implementer reads it there.
 
-Otherwise, call the Skill tool with `to-tickets` and cut the work into tickets to your design: the structure change is the first ticket, and the behavior change comes after it, blocked by it. Answer `cut`, and file each ticket with `create_issue`: give it a `temporary_id`, a ticket it is blocked by is in its `blocked_by`, by `temporary_id`, and its labels are `ready-for-agent` and `linewright:designed`. Make each ticket a sub-issue of the issue with a `link_sub_issue` whose `sub_issue_number` is the ticket's `temporary_id`.
+Otherwise, call the Skill tool with `to-tickets` and cut the work into tickets to your design: the structure change is the first ticket, and the behavior change comes after it, blocked by it. Answer `cut`, and file each ticket with `create_issue`: assign it a `temporary_id`, a ticket it is blocked by is in its `blocked_by`, by `temporary_id`, and its labels are `ready-for-agent` and `linewright:designed`. Make each ticket a sub-issue of the issue with a `link_sub_issue` whose `sub_issue_number` is the ticket's `temporary_id`.
 
 Post your design on the issue with `add_comment`: the implementer of each ticket reads it there.
 
-A merged pull request is no issue to build, so answer `cut` for it where it needs code. Where the spec change needs none, such as a change of wording or a statement of what the code already does, answer `nothing-to-build`. Where its work fits one session and doesn't change the code's structure, file one issue, with those labels and with the design in its body. Otherwise, file first an issue that holds the design, with no label, and make each ticket its sub-issue with a `link_sub_issue`: `parent_issue_number` is that issue's `temporary_id`, and `sub_issue_number` the ticket's. Either way, title the issue that holds the design "Spec change: TITLE", where TITLE is the pull request's title, and open its body with a link to the pull request.
+A merged pull request is no issue to build, so answer `cut` for it where it needs code. Where the spec change needs none, such as a change of wording or a statement of what the code already does, answer `nothing-to-build`. Where its work fits one session and doesn't change the code's structure, file one issue, with those labels and with the design in its body. Otherwise, first file an issue containing the design, with no label, and make each ticket its sub-issue with a `link_sub_issue`: `parent_issue_number` is that issue's `temporary_id`, and `sub_issue_number` the ticket's. Either way, title the design issue "Spec change: TITLE", where TITLE is the pull request's title, and open its body with a link to the pull request.
 
 ### 4. Output
 
@@ -84,4 +84,4 @@ Interface: <its interface>
 
 The spec is the maintainer's: change no file of it. A question the spec leaves open is a spec gap only when it is a product decision: a reasonable maintainer could want either answer, the answer changes what a user sees, and the spec's wording doesn't already settle it. Look for the answer across the whole spec first: a rule in another area, such as a principle in `product.md` or a rule in `architecture.md`, settles its cases. Anything else is yours to decide, as the spec and the code support best.
 
-A gap that blocks the design is the question of a `blocked` result. For a gap that doesn't, choose the reading the spec and the code support best, carry on, and file it with `create_issue`, labeled `ready-for-human`. A gap is one missing rule: file one issue for it, however many places its lack shows in. In the issue, quote the sentence of the spec that falls short, and name the rule that is missing. Don't list a gap that an open issue labeled `ready-for-human` already asks: look with `gh issue list --label ready-for-human`.
+A gap that blocks the design is the question of a `blocked` result. For a gap that doesn't, choose the reading the spec and the code support best, carry on, and file it with `create_issue`, labeled `ready-for-human`. A gap is one missing rule: file one issue for it, however many places its lack shows in. In the issue, quote the sentence of the spec that falls short, and state the missing rule. Don't list a gap that an open issue labeled `ready-for-human` already asks: look with `gh issue list --label ready-for-human`.
