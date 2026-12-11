@@ -8,7 +8,7 @@ names rather than GitHub-specific API terms, and maps them onto GitHub.
 
 For example, a maintainer wants triage to re-run whenever a reporter replies on
 an issue awaiting details. They look up `issue_commented`, see that its
-`labels` filter restricts matches to issues carrying a specific label, and add
+`labels` filter restricts matches to issues with a specific label, and add
 a filtered `issue_commented` entry to `on` in `pipeline.yaml`.
 
 ## User Stories
@@ -144,13 +144,13 @@ An event is a store change or scheduled occurrence that can start a run
   pair of pull request head commit and base branch commit.
 - **Event payload.** Linewright passes the starting event as a JSON object
   defined by [`store/event.schema.json`](store/event.schema.json). The object
-  records the event name and who caused it; label events also carry the added
-  label, and commit, check suite, workflow run and scheduled events carry their
-  identifying fields (such as the commit). Agents read remaining context from
-  the run's item ([Contract](runs.md#contract)).
+  records the event name and who caused it; label events also include the added
+  label, and commit, check suite, workflow run and scheduled events include
+  their identifying fields (such as the commit). Agents read remaining context
+  from the run's item ([Contract](runs.md#contract)).
 - **Existing repository state.** State already in the store when Linewright
   first observes a repository starts no runs; only later changes produce
-  events. For example, an issue that already carries a label starts nothing
+  events. For example, an issue that already has a label starts nothing
   until that label is added again.
 - **Changes while Linewright is stopped.** Any change still reflected in the
   store when Linewright starts again produces an event at that time, whereas a

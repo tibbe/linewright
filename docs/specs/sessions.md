@@ -109,7 +109,7 @@ pass-through variables listed below, and the variables set by Linewright.
 
 - **Excluded Linewright credentials.** `session-pass-env` never passes
   Linewright's GitHub tokens, the webhook secret or identity-provider client
-  secrets. Prefix patterns skip those variables, and naming any of them
+  secrets. Prefix patterns skip those variables, and specifying any of them
   explicitly is invalid ([Configuration](operation.md#configuration)).
 - **Startup log.** At startup, Linewright logs the names (never the values) of
   variables in Linewright's environment that sessions do not receive, along
@@ -191,7 +191,7 @@ only when it succeeds.
   | --- | --- |
   | No setup command is set, including when the repository has no valid Linewright files ([Linewright's files](repository.md#linewrights-files)) | "there is no setup command: set `setup.command` to build the environment" |
   | `serve` is draining or stopping | "`serve` is draining, and a drain starts no build" |
-  | `serve` is exiting | "`serve` takes no rebuild: it is exiting" |
+  | `serve` is exiting | "`serve` cannot rebuild: it is exiting" |
 
 ### `lw environment`
 

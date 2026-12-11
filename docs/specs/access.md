@@ -117,8 +117,8 @@ server.
   that identity has the manager role, cannot lose that role and cannot be
   disabled. At startup, Linewright ensures that any existing person whose
   identity matched `manager` at their last sign-in is an enabled manager. If
-  `manager` stops naming that person, they retain the manager role like any
-  other manager.
+  `manager` no longer specifies that person, they retain the manager role like
+  any other manager.
 - **Last manager.** While only one enabled person is a manager, that person
   cannot lose the role or be disabled.
 - **Disabling a person.** When a manager disables a person, Linewright
@@ -230,7 +230,7 @@ making the Linewright-specific choices below.
   returns HTTP 403 with the refusal message from [Actions](#actions).
 - **Invalid arguments.** Passing an argument outside the tool's input schema—or
   omitting a required argument—returns a tool error with "The argument NAME is
-  not valid." When multiple arguments are invalid, the error names them in
+  not valid." When multiple arguments are invalid, the error lists them in
   alphabetical order, joined by ", " and " and " before the final name: "The
   arguments A and B are not valid."
 - **Other refusals.** Any other refused call returns a tool error with the same

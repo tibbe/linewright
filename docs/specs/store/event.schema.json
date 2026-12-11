@@ -528,7 +528,7 @@
           "const": "check_suite_completed"
         },
         "conclusion": {
-          "description": "The conclusion that the store gives it.",
+          "description": "The conclusion reported by the store.",
           "type": "string",
           "pattern": "\\S"
         },
@@ -574,7 +574,7 @@
           "minimum": 1
         },
         "conclusion": {
-          "description": "The conclusion that the store gives the attempt.",
+          "description": "The attempt's conclusion reported by the store.",
           "type": "string",
           "pattern": "\\S"
         },

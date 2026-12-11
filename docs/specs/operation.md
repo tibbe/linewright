@@ -295,7 +295,7 @@ repository's value is evaluated separately from the operator's value
   - `ui-address` without `public-url`;
   - any identity-provider setting, or `manager`, without `public-url`;
   - an identity provider's sign-up rule or client secret without its client ID;
-  - a `manager` value naming a provider without a client ID.
+  - a `manager` value specifying a provider without a client ID.
 - **Missing settings for enabled features.** Enabling a feature without its
   required companion settings is also a startup error:
   - `public-url` with an empty `ui-address`;
@@ -364,7 +364,7 @@ The session settings are `model`, `effort`, `session-timeout`, `session-env` and
 - **Invalid `scorer` values.** A `scorer` value that is not a mapping fails
   validation ([Configuration](#configuration)) with "`scorer` is VALUE, not a
   mapping of session settings". An unknown key inside `scorer` fails with
-  "`scorer` has an unknown setting `KEY`: it holds LIST", where LIST joins the
+  "`scorer` has an unknown setting `KEY`: it accepts LIST", where LIST joins the
   backtick-quoted session setting names with ", ".
 
 ## Repository settings file
@@ -383,19 +383,19 @@ as the operator's config file.
 
   | Condition | Error message |
   | --- | --- |
-  | Contains an operator-only setting | "the setting `KEY` is the operator's: the repository's file holds LIST", where LIST lists the allowed keys (session settings first, followed by `maintenance` and `setup`) |
-  | Contains any other unknown key | "the repository's file has an unknown setting `KEY`: the repository's file holds LIST" |
-  | `setup` is not a mapping | "the setting `setup` is VALUE, not a mapping: `setup` is a mapping holding LIST; the command each session starts with is `maintenance`", where LIST lists the keys of `setup` |
-  | `setup` contains an unknown key | "`setup` has an unknown setting `KEY`: it holds LIST" |
+  | Contains an operator-only setting | "the setting `KEY` is the operator's: the repository's file accepts LIST", where LIST lists the allowed keys (session settings first, followed by `maintenance` and `setup`) |
+  | Contains any other unknown key | "the repository's file has an unknown setting `KEY`: the repository's file accepts LIST" |
+  | `setup` is not a mapping | "the setting `setup` is VALUE, not a mapping: `setup` is a mapping accepting LIST; the command each session starts with is `maintenance`", where LIST lists the keys of `setup` |
+  | `setup` contains an unknown key | "`setup` has an unknown setting `KEY`: it accepts LIST" |
   | Setting value has the wrong type | "the setting `KEY` is VALUE, not WHAT", where WHAT is "a string, number or boolean", "a mapping of variables' values such as `RUST_LOG: info`", or, for a list, what its entries must be |
-  | List contains an invalid entry | "the setting `KEY` holds ENTRY, not WHAT" |
+  | List contains an invalid entry | "the setting `KEY` contains ENTRY, not WHAT" |
   | `session-env` maps a key to a non-string | "the setting `session-env` sets `NAME` to VALUE, not a string" |
-  | `session-env` is a list | Same message as a wrong non-mapping type, followed by "; `session-pass-env` names variables to pass" |
-  | `session-pass-env` names a variable not covered by the operator's `session-pass-env` | "the setting `session-pass-env` names `NAME`, which the operator's `session-pass-env` does not cover" |
+  | `session-env` is a list | Same message as a wrong non-mapping type, followed by "; `session-pass-env` lists variables to pass" |
+  | `session-pass-env` lists a variable not covered by the operator's `session-pass-env` | "the setting `session-pass-env` lists `NAME`, which the operator's `session-pass-env` does not cover" |
   | `session-env` sets a variable already set by the operator's `session-env` | "the setting `session-env` sets `NAME`, which the operator's `session-env` sets" |
   | Duration setting cannot be parsed | "the setting `KEY` is \"TEXT\": ERROR", where ERROR is the parser's error |
   | `effort` is not a valid effort value | "the setting `effort` is \"TEXT\": it is `low`, `medium`, `high`, `xhigh` or `max`" |
-  | `model` is empty | "the setting `model` is empty: it names a model" |
+  | `model` is empty | "the setting `model` is empty: specify a model" |
 - **Loading and error handling.** `config.yaml` follows the same loading and
   fallback rules as every other file under `.linewright/`
   ([Linewright's files](repository.md#linewrights-files)).
@@ -410,7 +410,7 @@ sessions.
   `[redacted]`. Linewright never modifies a session's commits or attachments;
   instead, it refuses to push any commit or upload any attachment containing a
   secret ([Runs](runs.md)). Redaction is best effort. Linewright neither redacts
-  nor blocks secrets of 1 to 5 characters, logging a startup warning that names
+  nor blocks secrets of 1 to 5 characters, logging a startup warning that lists
   each such variable, and ignores empty secrets.
 - **Secret sources.** A secret is any credential Linewright reads
   ([Configuration](#configuration)) or forwards to a session

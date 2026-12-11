@@ -176,7 +176,7 @@ single stage.
   | Condition | Message |
   | --- | --- |
   | Another task in the benchmark already has the name | "A task named NAME already exists in BENCHMARK." |
-  | The run did not go through the benchmark's target stage | "Run ID did not go through STAGE, and BENCHMARK holds tasks of STAGE." |
+  | The run did not go through the benchmark's target stage | "Run ID did not go through STAGE, and BENCHMARK contains tasks for STAGE." |
   | The run recorded no input | "Run ID recorded no input." |
   | The run's input record lacks a part | "The record of run ID lacks PART." |
   | The run does not exist | "No such run ID." |
@@ -827,7 +827,7 @@ treated as nonexistent.
   setting starts at the pipeline-wide setting. Any setting left at its initial
   value or cleared is omitted from the configuration.
 - **`as-is`.** The `as-is` configuration box uses `fieldset-legend` `"as-is"`
-  and contains `"It holds nothing: the pipeline as it is."` in `text-sm` and
+  and contains `"No changes: the pipeline as it is."` in `text-sm` and
   `secondary-text`, with no fields or "Remove" button.
 - **Files.** Choosing a file path from "Files" appends a field labeled with the
   file path above a 12-row monospace `textarea` (`textarea-sm font-mono`)
