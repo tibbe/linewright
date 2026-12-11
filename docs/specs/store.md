@@ -167,8 +167,9 @@ An event is a store change or scheduled occurrence that can start a run
   only `pull_request_reopened`.
 - **Duplicate notifications.** Observing or receiving notification of the same
   store change twice produces only one event.
-- **Workflow run branches.** A workflow run's branch is the head branch GitHub
-  reports for it. A workflow run on a commit from a fork has no branch.
+- **Check suite and workflow run branches.** The branch of a check suite or
+  workflow run is the head branch GitHub reports for it. A check suite or
+  workflow run on a commit from a fork has no branch.
 
 ## Outputs
 
@@ -451,18 +452,34 @@ are enabled, Linewright also processes GitHub webhook deliveries as they arrive
   finishes.
 - **Polled data.** Each poll reads the issues and pull requests modified since
   the previous poll, along with the items held by runs in flight and the
-  conditions they are waiting for. It also reads check suites and commit
-  statuses for two sets of commits: the head commit of every open pull request,
-  and every commit pushed to a branch in the last 24 hours. Poll work does not
-  grow with the rest of the repository.
+  conditions they are waiting for. Each poll also reads the pushes made and
+  the workflow run attempts completed since the previous poll. Poll work does
+  not grow with the rest of the repository.
+- **CI reads.** Reading the check suites and commit statuses of one commit is
+  a CI read. To produce `check_suite_completed` and `commit_status` events,
+  polls read the check suites and commit statuses for two sets of commits: the
+  head commit of every open pull request, and every commit pushed to a branch
+  in the last 24 hours. A poll reads a commit in these sets in any of these
+  cases:
+  - a check suite or commit status on the commit is still running;
+  - the commit has been in these sets for less than 10 minutes;
+  - a workflow run attempt on the commit completed since the previous poll;
+  - the commit's previous CI read was more than an hour ago.
 - **Other commits.** Check suites and commit statuses on commits outside those
   two sets produce no events during polling, except when referenced by a
   webhook delivery ([Deliveries](webhooks.md#deliveries)).
+- **Events without an `on` entry.** When no `on` entry uses an event, polls
+  and deliveries skip reads needed only for that event. For example, polls
+  skip CI reads when no `on` entry uses `check_suite_completed` or
+  `commit_status`. When an `on` entry starts using an event that no `on`
+  entry used before, only later store changes produce that event.
 - **Reaction time.** Without webhooks, Linewright starts acting on a store
   change within one `poll-interval` plus 10 seconds. For a change that must
   wait first—such as for an active run to finish or for a hold to lift—this
-  bound is measured from the end of that wait. This bound applies when all
-  three conditions are met:
+  bound is measured from the end of that wait. For a check suite or commit
+  status that waits for an hourly CI read, the bound is one hour plus one
+  `poll-interval` plus 10 seconds. These bounds apply when all three
+  conditions are met:
   - the repository has at most 100 open pull requests and 100 commits pushed in
     the last 24 hours;
   - the poll reads at most 100 changed issues, pull requests and branches;
