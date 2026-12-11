@@ -421,7 +421,7 @@ impl SetEnv {
                     Some((name, value)) => Ok((name.to_string(), value.to_string())),
                     None => Err(format!(
                         "the setting `{SET_SETTING}` is given {entry:?}, not `NAME=value`; \
-                         `{PASS_SETTING}` names variables to pass"
+                         `{PASS_SETTING}` lists variables to pass"
                     )),
                 })
                 .collect::<Result<Vec<_>, _>>()?,
@@ -499,7 +499,7 @@ impl OperatorEnv {
         uncovered
             .map(|name| {
                 format!(
-                    "the setting `{PASS_SETTING}` names `{name}`, which the operator's \
+                    "the setting `{PASS_SETTING}` lists `{name}`, which the operator's \
                      `{PASS_SETTING}` does not cover"
                 )
             })

@@ -394,7 +394,7 @@ async fn a_rebuild_asked_while_serve_exits_is_refused_saying_so() {
         api::check(status, &Bytes::from(body.clone()))
             .map_err(|e| e.to_string())
             .unwrap_err(),
-        "`serve` takes no rebuild: it is exiting",
+        "`serve` cannot rebuild: it is exiting",
         "{body}"
     );
 }

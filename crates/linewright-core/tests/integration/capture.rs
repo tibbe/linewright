@@ -534,7 +534,7 @@ async fn a_capture_into_a_benchmark_of_a_stage_the_run_did_not_go_through_is_ref
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        format!("the run {run} did not go through design, and designs holds tasks of design")
+        format!("the run {run} did not go through design, and designs contains tasks for design")
     );
     assert_eq!(entries(&tasks(&world)), BTreeSet::new());
     assert_eq!(tasks_of(&world, "designs").await, Some(vec![]));

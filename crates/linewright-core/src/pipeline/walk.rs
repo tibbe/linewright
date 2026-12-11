@@ -783,7 +783,7 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
                 Some(event) => entry.event = Some(event),
                 None => {
                     problems.push(format!(
-                        "{place} names the event `{name}`, which is not an event"
+                        "{place} specifies the event `{name}`, which is not an event"
                     ));
                     whole = false;
                 }
@@ -794,7 +794,7 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
     let filter = match (filter_given, entry.event) {
         (Some(_), Some(EventName::CronFired)) => {
             problems.push(format!(
-                "{place} has a `filter`, which `cron_fired` does not take"
+                "{place} has a `filter`, which `cron_fired` does not accept"
             ));
             None
         }
@@ -812,7 +812,7 @@ fn walk_entry(number: usize, given_entry: Value, problems: &mut Problems) -> Ent
         (None, _) => None,
         (Some(_), Some(event)) if event != EventName::CronFired => {
             problems.push(format!(
-                "{place} has a `schedule`, which only `cron_fired` takes"
+                "{place} has a `schedule`, which only `cron_fired` accepts"
             ));
             None
         }
@@ -898,7 +898,7 @@ fn walk_filter(
             let event = event.expect("a key is refused for an event");
             let taken_keys: Vec<&str> = event.keys().iter().map(|k| k.name()).collect();
             problems.push(format!(
-                "{place} has the filter key `{name}`, which `{event}` does not take: its keys \
+                "{place} has the filter key `{name}`, which `{event}` does not accept: its keys \
                  are {}",
                 listed(&taken_keys)
             ));
@@ -958,7 +958,7 @@ fn walk_key(
         not_in: not_in_texts,
     };
     let of = of.as_str();
-    let takes = |what: &'static str| move |text: &str| format!("{of} holds `{text}`: {what}");
+    let takes = |what: &'static str| move |text: &str| format!("{of} contains `{text}`: {what}");
     Some(match key {
         FilterKey::Labels => KeyMatcher::Labels(texts.read(problems, |t| Ok(t.to_string()))?),
         FilterKey::Assignees => KeyMatcher::Assignees(texts.read(problems, |t| Ok(Login::new(t)))?),
@@ -1005,7 +1005,7 @@ fn walk_key(
         }
         FilterKey::Paths => KeyMatcher::Paths(texts.read(problems, |t| {
             PathGlob::new(t)
-                .map_err(|error| format!("{of} holds `{t}`, which is not a glob: {error}"))
+                .map_err(|error| format!("{of} contains `{t}`, which is not a glob: {error}"))
         })?),
         FilterKey::SkipBots => unreachable!("`skip_bots` is read above"),
     })

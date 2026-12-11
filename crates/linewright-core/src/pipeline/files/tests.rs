@@ -236,7 +236,7 @@ fn a_ref_that_does_not_start_with_a_hash_points_outside_the_schemas_file() {
                 ("other.json", r#"{"type": 5}"#),
             ])),
             [
-                "other.json: is no file that Linewright uses: the pipeline does not name it"
+                "other.json: is not used by Linewright: the pipeline does not reference it"
                     .to_string(),
                 format!(
                     "r.json: has the `$ref` `{reference}`, which points outside the schema's file"
@@ -648,9 +648,9 @@ fn a_prompt_or_a_result_schema_that_is_not_a_file_under_linewright_has_that_prob
     assert_problems(
         &with(&[(PIPELINE_FILE, &pipeline), ("p.md", ""), ("r.json", "")]),
         &[
-            "pipeline.yaml: the stage `a` names the prompt `../p.md`, which is not a file under \
+            "pipeline.yaml: the stage `a` uses the prompt `../p.md`, which is not a file under \
              `.linewright/`",
-            "pipeline.yaml: the stage `a` names the result schema `results/r.json`, which is not \
+            "pipeline.yaml: the stage `a` uses the result schema `results/r.json`, which is not \
              a file under `.linewright/`",
         ],
     );
@@ -664,7 +664,7 @@ fn a_file_that_nothing_names_and_is_not_hidden_has_that_problem() {
             (".github/notes.md", "x"),
             ("prompts/.draft.md", "x"),
         ]),
-        &["prompts/old.md: is no file that Linewright uses: the pipeline does not name it"],
+        &["prompts/old.md: is not used by Linewright: the pipeline does not reference it"],
     );
 }
 
@@ -681,9 +681,9 @@ fn the_pipeline_files_problems_come_first_then_each_other_files() {
         &[
             "pipeline.yaml: the worker `w` has the key `colour`: a worker's keys are the session \
              settings, `model`, `effort`, `session-timeout`, `session-env` and `session-pass-env`",
-            "a.md: is no file that Linewright uses: the pipeline does not name it",
+            "a.md: is not used by Linewright: the pipeline does not reference it",
             "config.yaml: the repository's file has an unknown setting `colour`: the \
-             repository's file holds `model`, `effort`, `session-timeout`, `session-env`, \
+             repository's file accepts `model`, `effort`, `session-timeout`, `session-env`, \
              `session-pass-env`, `maintenance` and `setup`",
         ],
     );
@@ -702,7 +702,7 @@ fn without_a_pipeline_file_config_yaml_is_still_checked_and_every_other_file_is_
             "pipeline.yaml: the file is not there",
             "config.yaml: the setting `effort` is \"huge\": it is `low`, `medium`, `high`, \
              `xhigh` or `max`",
-            "p.md: is no file that Linewright uses: the pipeline does not name it",
+            "p.md: is not used by Linewright: the pipeline does not reference it",
         ],
     );
 }
@@ -724,30 +724,30 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
         (
             "max-runs: 9\n",
             format!(
-                "the setting `max-runs` is the operator's: the repository's file holds {holds}"
+                "the setting `max-runs` is the operator's: the repository's file accepts {holds}"
             ),
         ),
         (
             "scorer:\n  model: opus\n",
-            format!("the setting `scorer` is the operator's: the repository's file holds {holds}"),
+            format!("the setting `scorer` is the operator's: the repository's file accepts {holds}"),
         ),
         (
             "colour: blue\n",
             format!(
                 "the repository's file has an unknown setting `colour`: the repository's file \
-                 holds {holds}"
+                 accepts {holds}"
             ),
         ),
         (
             "setup: npm ci\n",
-            "the setting `setup` is \"npm ci\", not a mapping: `setup` is a mapping holding \
+            "the setting `setup` is \"npm ci\", not a mapping: `setup` is a mapping accepting \
              `command`, `max-age` and `timeout`; the command each session starts with is \
              `maintenance`"
                 .to_string(),
         ),
         (
             "setup:\n  script: make\n",
-            "`setup` has an unknown setting `script`: it holds `command`, `max-age` and `timeout`"
+            "`setup` has an unknown setting `script`: it accepts `command`, `max-age` and `timeout`"
                 .to_string(),
         ),
         (
@@ -756,7 +756,7 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
         ),
         (
             "session-pass-env: [A, [B]]\n",
-            "the setting `session-pass-env` holds [\"B\"], not a variable's name".to_string(),
+            "the setting `session-pass-env` contains [\"B\"], not a variable's name".to_string(),
         ),
         (
             "session-env:\n  A: [x]\n",
@@ -765,7 +765,7 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
         (
             "session-env: [A]\n",
             "the setting `session-env` is [\"A\"], not a mapping of variables' values such as \
-             `RUST_LOG: info`; `session-pass-env` names variables to pass"
+             `RUST_LOG: info`; `session-pass-env` lists variables to pass"
                 .to_string(),
         ),
         (
@@ -785,7 +785,7 @@ fn each_problem_of_config_yaml_is_in_the_specs_words() {
         ),
         (
             "model: \"\"\n",
-            "the setting `model` is empty: it names a model".to_string(),
+            "the setting `model` is empty: specify a model".to_string(),
         ),
     ] {
         assert_eq!(
@@ -815,13 +815,13 @@ fn the_repositorys_variables_are_checked_against_the_operators_where_they_are_kn
     assert_eq!(
         problems_with(&read, Some(&operator())),
         [
-            "pipeline.yaml: the worker `w`: the setting `session-pass-env` names `D`, which the \
+            "pipeline.yaml: the worker `w`: the setting `session-pass-env` lists `D`, which the \
              operator's `session-pass-env` does not cover",
             "pipeline.yaml: the worker `w`: the setting `session-env` sets `SET`, which the \
              operator's `session-env` sets",
-            "config.yaml: the setting `session-pass-env` names `B*`, which the operator's \
+            "config.yaml: the setting `session-pass-env` lists `B*`, which the operator's \
              `session-pass-env` does not cover",
-            "config.yaml: the setting `session-pass-env` names `C`, which the operator's \
+            "config.yaml: the setting `session-pass-env` lists `C`, which the operator's \
              `session-pass-env` does not cover",
             "config.yaml: the setting `session-env` sets `SET`, which the operator's \
              `session-env` sets",

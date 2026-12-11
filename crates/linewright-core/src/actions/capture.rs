@@ -101,7 +101,7 @@ impl AddTaskError {
                 stage,
                 benchmark,
             } => format!(
-                "Run {run} did not go through {stage}, and {benchmark} holds tasks of {stage}."
+                "Run {run} did not go through {stage}, and {benchmark} contains tasks for {stage}."
             ),
             CaptureError::NoInput(run) => format!("Run {run} recorded no input."),
             CaptureError::LacksSession(run) => {

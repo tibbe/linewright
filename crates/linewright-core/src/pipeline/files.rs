@@ -206,7 +206,7 @@ pub fn check(read: &FilesRead, operator: Option<&OperatorEnv>) -> Result<Files, 
                     None => found.extend(in_file(
                         PIPELINE_FILE,
                         [format!(
-                            "the stage `{}` names the prompt `{prompt}`, which is not a file \
+                            "the stage `{}` uses the prompt `{prompt}`, which is not a file \
                              under `.linewright/`",
                             stage.text
                         )],
@@ -220,7 +220,7 @@ pub fn check(read: &FilesRead, operator: Option<&OperatorEnv>) -> Result<Files, 
                 found.extend(in_file(
                     PIPELINE_FILE,
                     [format!(
-                        "the stage `{}` names the result schema `{result}`, which is not a file \
+                        "the stage `{}` uses the result schema `{result}`, which is not a file \
                          under `.linewright/`",
                         stage.text
                     )],
@@ -255,7 +255,7 @@ pub fn check(read: &FilesRead, operator: Option<&OperatorEnv>) -> Result<Files, 
             if !named.contains(path) && !path.split('/').any(|name| name.starts_with('.')) {
                 found.push(Problem {
                     file: path.to_string(),
-                    text: "is no file that Linewright uses: the pipeline does not name it"
+                    text: "is not used by Linewright: the pipeline does not reference it"
                         .to_string(),
                 });
             }

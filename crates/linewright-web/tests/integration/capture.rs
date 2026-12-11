@@ -612,7 +612,7 @@ async fn a_run_that_did_not_go_through_the_benchmarks_stage_is_refused_above_the
     assert_eq!(refused, []);
     assert_eq!(
         whole.as_deref(),
-        Some("Run 2 did not go through implement, and implements holds tasks of implement.")
+        Some("Run 2 did not go through implement, and implements contains tasks for implement.")
     );
     assert_eq!(tasks(&pages), Vec::<String>::new());
 }

@@ -213,8 +213,8 @@ fn settings(
         let Some(setting) = SettingName::from_name(&key).filter(|s| takes.contains(s)) else {
             let names: Vec<&str> = takes.iter().map(|s| s.name()).collect();
             problems.push(format!(
-                "the stage `{stage}` gives `{output}` the setting `{key}`, which it does not \
-                 take: its settings are {}",
+                "the stage `{stage}` sets an unknown setting `{key}` on `{output}`: its \
+                 settings are {}",
                 listed(&names)
             ));
             continue;
@@ -227,12 +227,12 @@ fn settings(
                 refused.push(setting);
                 problems.push(match unfit {
                     Unfit::Value(wrong) => format!(
-                        "the stage `{stage}` gives `{output}`'s `{setting}` the value `{wrong}`: {}",
+                        "the stage `{stage}` sets `{output}`'s `{setting}` to `{wrong}`: {}",
                         values(setting.kind())
                     ),
                     Unfit::Glob { pattern, error } => format!(
-                        "the stage `{stage}` gives `{output}`'s `{setting}` the value `{pattern}`, \
-                         which is not a glob: {error}"
+                        "the stage `{stage}` sets `{output}`'s `{setting}` to `{pattern}`, which \
+                         is not a glob: {error}"
                     ),
                 });
             }
