@@ -17,6 +17,7 @@ pub mod benchmarks;
 pub mod board;
 mod cadence;
 pub mod child;
+mod ci_schedule;
 pub mod cli;
 pub mod clock;
 mod clones;

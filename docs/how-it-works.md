@@ -71,6 +71,14 @@ the first entry whose event and filter fit starts it.
 - **Linewright's own changes,** such as a label that a run adds, are events like
   any other. By default they start no run, and neither does another bot's
   change. An entry's `skip_bots` can change that.
+- **CI found by polling.** A poll reads the check suites and commit statuses of
+  the open pull requests' heads and of the commits pushed in the last 24 hours,
+  but not of every one on every poll. It reads a commit while its CI is still
+  running, in its first 10 minutes in those sets, and after a workflow run
+  attempt on it completes, such as a re-run's. It reads every other commit in
+  those sets once an hour. So without webhooks, a check suite or status from a
+  CI other than GitHub Actions, on a commit whose CI had finished, can take up
+  to an hour to start a run.
 - **A blocked issue.** No run starts on an issue while an open issue blocks it.
   The event waits, and starts the run once the last blocking issue is closed.
 - **The required label.** If `require-label` is set, an event starts a run on an

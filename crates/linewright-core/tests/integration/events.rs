@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
+
 use chrono::TimeDelta;
+use linewright_core::clock::Clock;
 use linewright_core::domain::{Item, Login};
 use linewright_core::store::changes::Reviewer;
 use linewright_core::store::filters::EventName;
@@ -6,7 +9,9 @@ use linewright_core::store::json::StatusState;
 use linewright_core::store::schemas;
 use linewright_core::testing::*;
 use linewright_core::webhook::Subject;
-use linewright_core::workflow_run::{AttemptConclusion, Conclusion};
+use linewright_core::workflow_run::{
+    AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
+};
 use serde_json::json;
 
 fn seen(world: &World) -> Vec<(EventName, Option<Item>)> {
@@ -345,7 +350,8 @@ async fn pull_untouched_for_a_day(world: &mut World) -> (Item, String) {
 }
 
 #[test_log::test(tokio::test)]
-async fn a_check_suite_on_the_head_of_a_pull_request_untouched_for_over_a_day_is_an_event() {
+async fn a_check_suite_on_the_head_of_a_pull_request_untouched_for_over_a_day_is_an_event_within_the_hour()
+ {
     let mut world = World::new().await;
     let (pull, head) = pull_untouched_for_a_day(&mut world).await;
     let earlier = seen(&world).len();
@@ -356,13 +362,14 @@ async fn a_check_suite_on_the_head_of_a_pull_request_untouched_for_over_a_day_is
         "alice",
         &[pull.number()],
     );
+    world.clock.advance(TimeDelta::hours(1));
 
     world.poll().await;
 
     assert_eq!(
         seen_after(&world, earlier),
         [(EventName::CheckSuiteCompleted, Some(pull))],
-        "the head of an open pull request is read on every poll"
+        "the head of an open pull request is read at least hourly"
     );
 }
 
@@ -381,7 +388,7 @@ async fn a_check_suite_on_a_commit_inside_a_push_is_an_event_within_the_day() {
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(10));
     world.poll().await;
-    world.clock.advance(TimeDelta::hours(23));
+    world.clock.advance(TimeDelta::hours(22));
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let earlier = seen(&world).len();
@@ -392,6 +399,7 @@ async fn a_check_suite_on_a_commit_inside_a_push_is_an_event_within_the_day() {
         "alice",
         &[],
     );
+    world.clock.advance(TimeDelta::hours(1));
 
     world.poll().await;
 
@@ -439,5 +447,116 @@ async fn a_check_suite_on_a_commit_neither_pushed_in_the_day_nor_a_head_is_an_ev
     assert_eq!(
         seen_after(&world, earlier),
         [(EventName::CheckSuiteCompleted, None)]
+    );
+}
+
+/// Pushes the commits `running`, whose CI runs, and `settled`, each on its
+/// own branch, and has Linewright see them. Returns them.
+async fn running_and_settled(world: &mut World) -> (String, String) {
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let running = world
+        .store
+        .commit("alice", "running", &[("src/export.rs", "a\n")], "Run it")
+        .await
+        .unwrap();
+    let settled = world
+        .store
+        .commit("alice", "settled", &[("src/export.rs", "b\n")], "Settle it")
+        .await
+        .unwrap();
+    world.store.set_ci_running(&running, true);
+    world.poll().await;
+    (running, settled)
+}
+
+/// The commits of `of` whose CI the next poll of `world` reads.
+async fn ci_read_by_poll(world: &mut World, of: &[&String]) -> BTreeSet<String> {
+    let before = world.store.ci_read().len();
+    world.poll().await;
+    world
+        .store
+        .ci_read()
+        .split_off(before)
+        .into_iter()
+        .filter(|commit| of.contains(&commit))
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_running_commit_has_its_ci_read_every_poll_and_a_settled_one_again_only_after_an_hour() {
+    let mut world = World::new().await;
+    let (running, settled) = running_and_settled(&mut world).await;
+    let mut read = vec![];
+    for minutes in [11, 30, 20] {
+        world.clock.advance(TimeDelta::minutes(minutes));
+        read.push(ci_read_by_poll(&mut world, &[&running, &settled]).await);
+    }
+
+    assert_eq!(
+        read,
+        [
+            BTreeSet::from([running.clone()]),
+            BTreeSet::from([running.clone()]),
+            BTreeSet::from([running, settled]),
+        ],
+        "polls 11, 41 and 61 minutes after the first read"
+    );
+}
+
+/// Has a workflow run attempt complete on `commit` now.
+fn complete_attempt_on(world: &World, commit: &str) {
+    let now = world.clock.now();
+    world.store.complete_attempt(CompletedAttempt {
+        id: AttemptId {
+            run: WorkflowRunId(7),
+            attempt: std::num::NonZeroU32::MIN,
+        },
+        workflow: "CI".into(),
+        run_created_at: now - TimeDelta::minutes(5),
+        completed_at: now,
+        conclusion: AttemptConclusion::Known(Conclusion::Success),
+        branch: Some("settled".into()),
+        commit: commit.into(),
+        link: "https://github.com/acme/widgets/actions/runs/7/attempts/1".into(),
+        actor: Login::new("alice"),
+        pulls: vec![],
+    });
+}
+
+#[test_log::test(tokio::test)]
+async fn a_workflow_run_attempt_completing_on_a_settled_commit_has_the_next_poll_read_it() {
+    let mut world = World::new().await;
+    let (running, settled) = running_and_settled(&mut world).await;
+    world.clock.advance(TimeDelta::minutes(11));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    complete_attempt_on(&world, &settled);
+    world.clock.advance(TimeDelta::minutes(1));
+
+    assert_eq!(
+        ci_read_by_poll(&mut world, &[&running, &settled]).await,
+        BTreeSet::from([running, settled])
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_read_it() {
+    let mut world = World::new().await;
+    let (running, settled) = running_and_settled(&mut world).await;
+    world.clock.advance(TimeDelta::minutes(11));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    complete_attempt_on(&world, &settled);
+    world
+        .factory
+        .refresh([Subject::WorkflowRuns].into())
+        .await
+        .unwrap();
+    world.clock.advance(TimeDelta::minutes(1));
+
+    assert_eq!(
+        ci_read_by_poll(&mut world, &[&running, &settled]).await,
+        BTreeSet::from([running, settled])
     );
 }
