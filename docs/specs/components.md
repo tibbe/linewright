@@ -286,7 +286,7 @@ Behavior:
 
 A [dialog](#dialog) asking the reader to confirm an action before it proceeds:
 
-- Question: names what the action affects and states what follows.
+- Question: states the action's target and consequence.
 - Dismiss button: the dismissal button's label.
 - Confirm button: the confirm button's label, matching the label of the button
   that opened the confirmation.

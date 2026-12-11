@@ -114,11 +114,11 @@ result schema ([Contract](runs.md#contract)).
   `const` string or an `enum` of strings. Those values are the stage's allowed
   outcomes, and no outcome value may appear in more than one shape.
 - **`outputs`.** The `outputs` key contains the store writes requested by the
-  agent as a list of objects, each carrying an output name in `type` along with
+  agent as a list of objects, each with an output name in `type` along with
   that output's fields. A result that omits `outputs` requests no writes. The
   stage's own result schema file must not define `outputs`; Linewright
   generates `outputs` from the stage's `can` mapping and adds it to every
-  shape. When `can` allows no outputs, Linewright gives `outputs` the schema
+  shape. When `can` allows no outputs, Linewright sets `outputs` to the schema
   `false` on every shape so that any result containing `outputs` fails schema
   validation.
 - **Generated output shapes.** Linewright generates one list-entry shape for
@@ -459,26 +459,26 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | Stage, worker or transition condition | Error message |
   | --- | --- |
   | Duplicate stage name | "two stages are named `NAME`" |
-  | Worker not referenced by any stage | "the worker `NAME` is named by no stage" |
-  | Stage references a worker missing from `workers` | "the stage `NAME` names the worker `WORKER`, which is not in `workers`" |
+  | Worker not referenced by any stage | "no stage uses the worker `NAME`" |
+  | Stage references a worker missing from `workers` | "the stage `NAME` uses the worker `WORKER`, which is not in `workers`" |
   | Invalid worker setting | "the worker `NAME`: ERROR", where `ERROR` is the setting's validation error ([Configuration](operation.md#configuration)) |
-  | Prompt path does not exist as a file | "the stage `NAME` names the prompt `PATH`, which is not a file under `.linewright/`" |
-  | Result schema path does not exist as a file | "the stage `NAME` names the result schema `PATH`, which is not a file under `.linewright/`" |
+  | Prompt path does not exist as a file | "the stage `NAME` uses the prompt `PATH`, which is not a file under `.linewright/`" |
+  | Result schema path does not exist as a file | "the stage `NAME` uses the result schema `PATH`, which is not a file under `.linewright/`" |
   | `next` omits an allowed outcome | "the stage `NAME`'s `next` has no entry for the outcome `OUTCOME`, which RESULT" |
   | `next` includes an outcome not allowed by the stage | "the stage `NAME`'s `next` has an entry for `OUTCOME`, which is not an outcome that RESULT" |
   | `can` references an unknown output | "the stage `NAME` can ask for `OUTPUT`, which is not an output" |
-  | Output configured with an unsupported setting | "the stage `NAME` gives `OUTPUT` the setting `SETTING`, which it does not take: its settings are LIST" |
-  | Output setting given an invalid value | "the stage `NAME` gives `OUTPUT`'s `SETTING` the value `VALUE`: VALUES" |
-  | `allowed-base-branches` or `allowed-branches` contains an invalid glob | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: ERROR" |
-  | `allowed-base-branches` or `allowed-branches` places `**` adjacent to another character in a segment | "the stage `NAME` gives `merge_pull_request`'s `SETTING` the value `PATTERN`, which is not a glob: `**` is a whole segment, as in `release/**`" |
+  | Output configured with an unsupported setting | "the stage `NAME` sets an unknown setting `SETTING` on `OUTPUT`: its settings are LIST" |
+  | Output setting given an invalid value | "the stage `NAME` sets `OUTPUT`'s `SETTING` to `VALUE`: VALUES" |
+  | `allowed-base-branches` or `allowed-branches` contains an invalid glob | "the stage `NAME` sets `merge_pull_request`'s `SETTING` to `PATTERN`, which is not a glob: ERROR" |
+  | `allowed-base-branches` or `allowed-branches` places `**` adjacent to another character in a segment | "the stage `NAME` sets `merge_pull_request`'s `SETTING` to `PATTERN`, which is not a glob: `**` is a whole segment, as in `release/**`" |
   | Wait specifies a condition other than `checks` or `merge-allowed` | "the stage `NAME` waits for `X`: a run can wait for `checks` or `merge-allowed`" |
   | `deadline` is not a valid duration | "the stage `NAME`'s `deadline` is `X`, not a duration such as `6h`" |
   | `loop` is not a whole number of 1 or more | "the stage `NAME`'s `loop` is `X`, not a whole number of rounds, 1 or more" |
   | `start` is not a direct stage of the group | "the group `GROUP` starts with `STAGE`, which is not a stage of the group" |
   | No outcome ends the group | "the group `GROUP` has no outcome that ends it" |
   | `then` references a nonexistent stage | "FROM leads to `TO`, which is not a stage" |
-  | `then` inside a group references a stage outside that group | "FROM leads to `TO`, which is not a stage of the group `GROUP`: a stage of a group names a stage of the same group, or `end`" |
-  | `then` outside a group references a stage inside that group | "FROM leads to `TO`, which is a stage of the group `GROUP`: a stage outside a group names the group" |
+  | `then` inside a group references a stage outside that group | "FROM leads to `TO`, which is not a stage of the group `GROUP`: a stage in a group must lead to a stage of the same group, or `end`" |
+  | `then` outside a group references a stage inside that group | "FROM leads to `TO`, which is a stage of the group `GROUP`: a stage outside a group must lead to the group" |
   | Transition path returns to a stage outside a loop | "a path leads from the stage `NAME` back to it, by LIST: only a loop repeats stages", where `LIST` formats the stages along the path after the starting stage |
 
   For an agent stage, `RESULT` is "`PATH` allows", where `PATH` is the stage's
@@ -521,22 +521,22 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
   | Condition on an entry of `on` | Error message |
   | --- | --- |
   | Missing `event` | "entry N of `on` has no `event`" |
-  | Unknown event name | "entry N of `on` names the event `NAME`, which is not an event" |
-  | Unsupported filter key for the event | "entry N of `on` has the filter key `KEY`, which `EVENT` does not take: its keys are LIST" |
-  | `filter` set on `cron_fired` | "entry N of `on` has a `filter`, which `cron_fired` does not take" |
+  | Unknown event name | "entry N of `on` specifies the event `NAME`, which is not an event" |
+  | Unsupported filter key for the event | "entry N of `on` has the filter key `KEY`, which `EVENT` does not accept: its keys are LIST" |
+  | `filter` set on `cron_fired` | "entry N of `on` has a `filter`, which `cron_fired` does not accept" |
   | `schedule` contains a key other than `cron` | "entry N of `on`'s `schedule` has the key `KEY`: its key is `cron`" |
   | Matcher is neither a list nor a mapping of `in` / `not_in` | "entry N of `on`'s `KEY` is not a list, or a mapping with `in`, `not_in` or both" |
   | Same value appears in both `in` and `not_in` | "entry N of `on`'s `KEY` has `VALUE` in both `in` and `not_in`" |
-  | Filter key contains an invalid value | "entry N of `on`'s `KEY` holds `VALUE`: VALUES" |
-  | `paths` contains an invalid glob | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: ERROR" |
-  | `paths` value starts with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob starts at the root of the repository, without a leading `/`" |
-  | `paths` value starts with `!` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob has no negation; use `not_in`" |
-  | `paths` value ends with `/` | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: a glob matches files; end it with `/**` for every file below a directory" |
-  | `paths` value places `**` adjacent to another character in a segment | "entry N of `on`'s `paths` holds `PATTERN`, which is not a glob: `**` is a whole segment, as in `docs/**/*.md`" |
+  | Filter key contains an invalid value | "entry N of `on`'s `KEY` contains `VALUE`: VALUES" |
+  | `paths` contains an invalid glob | "entry N of `on`'s `paths` contains `PATTERN`, which is not a glob: ERROR" |
+  | `paths` value starts with `/` | "entry N of `on`'s `paths` contains `PATTERN`, which is not a glob: a glob starts at the root of the repository, without a leading `/`" |
+  | `paths` value starts with `!` | "entry N of `on`'s `paths` contains `PATTERN`, which is not a glob: a glob has no negation; use `not_in`" |
+  | `paths` value ends with `/` | "entry N of `on`'s `paths` contains `PATTERN`, which is not a glob: a glob matches files; end it with `/**` for every file below a directory" |
+  | `paths` value places `**` adjacent to another character in a segment | "entry N of `on`'s `paths` contains `PATTERN`, which is not a glob: `**` is a whole segment, as in `docs/**/*.md`" |
   | `skip_bots` is not `all`, `self` or `none` | "entry N of `on`'s `skip_bots` is `VALUE`: it is `all`, `self` or `none`" |
   | `overlap` is not `queue` or `skip` | "entry N of `on`'s `overlap` is `VALUE`: it is `queue` or `skip`" |
   | `cron_fired` entry omits `schedule` | "entry N of `on` is for `cron_fired`, and has no `schedule`" |
-  | Non-`cron_fired` entry includes `schedule` | "entry N of `on` has a `schedule`, which only `cron_fired` takes" |
+  | Non-`cron_fired` entry includes `schedule` | "entry N of `on` has a `schedule`, which only `cron_fired` accepts" |
   | `cron` is not a valid five-field cron expression | "entry N of `on`'s `cron` is `TEXT`, not a cron expression of five fields: ERROR" |
   | Leads to a wait whose pull request requirement the event cannot satisfy | "the stage `NAME` waits for `WAIT`, and entry N of `on` leads there: LACK" |
   | Leads to an output whose target requirement the event cannot satisfy | "the stage `NAME` can ask for `OUTPUT`, and entry N of `on` leads there: LACK" |
@@ -580,8 +580,8 @@ Every validation error is formatted as a single line, "FILE: PROBLEM", in
 
 - **Unreferenced files.** Any non-hidden file under `.linewright/` other than
   `pipeline.yaml`, `config.yaml`, or a prompt or result schema referenced by
-  the pipeline produces "is no file that Linewright uses: the pipeline does not
-  name it".
+  the pipeline produces "is not used by Linewright: the pipeline does not
+  reference it".
 - **`config.yaml` errors.** Validation errors for `config.yaml` are specified
   under [Repository settings file](operation.md#repository-settings-file).
 - **Invalid stage results.** Runtime validation errors when an agent's result

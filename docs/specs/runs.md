@@ -235,7 +235,7 @@ the turn ends. The prompt itself tells the agent what work to do.
   | [`prompts/parts/unknown-thread.md`](prompts/parts/unknown-thread.md) | error reason when `thread_id` matches no thread on the output's pull request | `{{thread}}`: the `thread_id` |
   | [`prompts/parts/unknown-thread-any.md`](prompts/parts/unknown-thread-any.md) | error reason when the output's `target` is `"*"` and `thread_id` matches no thread on any pull request in the repository | `{{thread}}`: the `thread_id` |
   | [`prompts/parts/status-closes.md`](prompts/parts/status-closes.md), [`prompts/parts/status-reopens.md`](prompts/parts/status-reopens.md) | error reason when `set_issue_status` would close an open issue without `allow-close` or reopen a closed issue without `allow-reopen` ([Outputs](store.md#outputs)) | `{{status}}`: the `status`. `{{number}}`: the issue's number |
-  | [`prompts/parts/held-credential.md`](prompts/parts/held-credential.md) | error reason when commits to push contain a secret ([Secrets](operation.md#secrets)) | `{{commit}}`: the commit adding the secret. `{{variable}}`: the variable holding that secret. `{{file}}`: the file containing the secret |
+  | [`prompts/parts/held-credential.md`](prompts/parts/held-credential.md) | error reason when commits to push contain a secret ([Secrets](operation.md#secrets)) | `{{commit}}`: the commit adding the secret. `{{variable}}`: the variable containing that secret. `{{file}}`: the file containing the secret |
   | [`prompts/parts/pushed-secret.md`](prompts/parts/pushed-secret.md) | error reason when GitHub rejects a push because of a secret | `{{secrets}}`: each secret GitHub found, formatted with `pushed-secret-found.md` and joined by "; " |
   | [`prompts/parts/pushed-secret-found.md`](prompts/parts/pushed-secret-found.md) | included in `pushed-secret.md` | `{{kind}}`: the secret type as named by GitHub. `{{commit}}`: the commit. `{{path}}`: the file |
   | [`prompts/parts/pushed-over.md`](prompts/parts/pushed-over.md) | error reason when the store rejects a push that would overwrite commits pushed by someone else ([Outputs](store.md#outputs)) | `{{commits}}`: those commits, each as its commit ID in backticks, joined by ", " |
@@ -244,7 +244,7 @@ the turn ends. The prompt itself tells the agent what work to do.
   | [`prompts/parts/attachment-not-a-file.md`](prompts/parts/attachment-not-a-file.md) | error reason when the path is inside the attachments directory but is not a regular file there | `{{file}}`: the path |
   | [`prompts/parts/attachment-kind.md`](prompts/parts/attachment-kind.md) | error reason when the file does not have a supported attachment extension | `{{file}}`: the path. `{{kinds}}`: as in `attachments.md` |
   | [`prompts/parts/attachment-refused.md`](prompts/parts/attachment-refused.md) | error reason when GitHub rejects the file | `{{file}}`: the path. `{{reason}}`: GitHub's rejection reason |
-  | [`prompts/parts/attachment-secret.md`](prompts/parts/attachment-secret.md) | error reason when the attachment file contains a secret | `{{file}}`: the path. `{{variable}}`: the variable holding that secret |
+  | [`prompts/parts/attachment-secret.md`](prompts/parts/attachment-secret.md) | error reason when the attachment file contains a secret | `{{file}}`: the path. `{{variable}}`: the variable containing that secret |
 
 - **No extra context.** Linewright puts nothing else into the prompt. The agent
   reads any additional context it needs from the store itself, such as failing
@@ -459,7 +459,7 @@ Runs transition between outcomes as follows:
 
   | Non-retryable failure | Guidance text |
   | --- | --- |
-  | push rejected by GitHub because Linewright's token lacks a permission | "GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where `REASON` is GitHub's message naming the permission. This text serves as `ERROR` for the push output |
+  | push rejected by GitHub because Linewright's token lacks a permission | "GitHub refused the push for a missing permission: REASON; grant Linewright's token that permission, then resume the run", where `REASON` is GitHub's message identifying the permission. This text serves as `ERROR` for the push output |
   | attachment upload rejected by GitHub due to Linewright's token | "GitHub refused Linewright's token the upload of the attachment `NAME` (REASON). Linewright's token needs write access to the repository, in a classic or fine-grained personal access token, to attach files to what it posts", where `REASON` is GitHub's rejection message |
 
 - **GitHub failures.** A request can fail because of GitHub rather than the

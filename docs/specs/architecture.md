@@ -116,8 +116,8 @@ make complete in that format and deletes every record it cannot.
   Linewright process has the database open; otherwise it exits with an error
   reporting the conflict.
 - **Newer schemas.** Linewright refuses a database created by a newer release's
-  schema, exiting with an error that names that release and advises restoring a
-  backup from before it.
+  schema, exiting with an error that identifies that release and advises
+  restoring a backup from before it.
 
 #### From 0.27
 
