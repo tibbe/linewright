@@ -1899,7 +1899,7 @@ async fn new_opens_the_new_benchmark_run_dialog_with_as_is_first_the_repetitions
     );
     assert_eq!(
         text(select_in(form, "fieldset.as-is p")[0]),
-        "It holds nothing: the pipeline as it is."
+        "No changes: the pipeline as it is."
     );
     assert_eq!(
         launch_form(&Html::parse_fragment(&form.inner_html())),
