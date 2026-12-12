@@ -474,20 +474,23 @@ impl RecordedItem {
     }
 
     /// GitHub's answers about the checks on `head`, where the item holds
-    /// both.
+    /// both its check runs and its status: with no workflow runs where it
+    /// holds none.
     ///
     /// # Errors
     ///
-    /// Where either lacks its list.
+    /// Where one lacks its list.
     pub fn check_answers(&self, head: &CommitId) -> Result<Option<CheckAnswers>, String> {
         let answer = |resource: CheckResource| self.resources.get(&resource.path(head));
         match (
             answer(CheckResource::CheckRuns),
             answer(CheckResource::Status),
         ) {
-            (Some(check_runs), Some(status)) => CheckAnswers::of(check_runs, status)
-                .map(Some)
-                .map_err(|e| format!("{}'s checks on {head} do not read: {e}", self.number)),
+            (Some(check_runs), Some(status)) => {
+                CheckAnswers::of(check_runs, status, answer(CheckResource::WorkflowRuns))
+                    .map(Some)
+                    .map_err(|e| format!("{}'s checks on {head} do not read: {e}", self.number))
+            }
             _ => Ok(None),
         }
     }
@@ -802,8 +805,9 @@ pub trait Store: Send + Sync {
     /// the runs of its CI that have not finished.
     async fn head_checks(&self, number: Number) -> Result<ChecksRead>;
     /// What the store answers now, read with Linewright's own access,
-    /// about the checks on `commit`: GitHub's answers about its check runs
-    /// and its combined status, every page of each.
+    /// about the checks on `commit`: GitHub's answers about its check runs,
+    /// its combined status and the workflow runs whose head it is, every
+    /// page of each.
     async fn commit_check_answers(&self, commit: &CommitId) -> Result<CheckAnswers>;
     /// The checks on `commit` now, as [`Store::commit_check_answers`] gives
     /// them.

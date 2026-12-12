@@ -15,6 +15,16 @@ fn vscode_runs() -> Vec<Value> {
     page["check_runs"].as_array().unwrap().clone()
 }
 
+/// The workflow runs whose head is microsoft/vscode's
+/// a76475c15686026b00ea1bbc485b363f3ce10aa7, as GitHub listed them:
+/// `CodeQL`, `Component Fixtures` and `Code OSS`, each run on
+/// `pull_request`, then triggered again on the same head.
+fn vscode_workflow_runs() -> Vec<Value> {
+    let page: Value =
+        serde_json::from_str(include_str!("fixtures/workflow-runs-vscode.json")).unwrap();
+    page["workflow_runs"].as_array().unwrap().clone()
+}
+
 /// The statuses in kubernetes/kubernetes's combined status of
 /// fee04db066bba6fa9408c137f95fdf9a45032f58, as GitHub gave it.
 fn kubernetes_statuses() -> Vec<Value> {
@@ -37,6 +47,7 @@ fn read(check_runs: Vec<Value>, statuses: Vec<Value>) -> CommitChecks {
         &CheckAnswers {
             check_runs,
             statuses,
+            workflow_runs: vscode_workflow_runs(),
         },
     )
     .unwrap()
@@ -46,9 +57,17 @@ fn named<'a>(checks: &'a CommitChecks, name: &str) -> Vec<&'a Check> {
     checks.iter().filter(|check| check.name == name).collect()
 }
 
-fn job(id: u64) -> Reporter {
-    Reporter::Actions {
+/// The ID of vscode's workflow `CodeQL`.
+const CODEQL: u64 = 1_472_838;
+/// The ID of vscode's workflow `Code OSS`.
+const CODE_OSS: u64 = 4_196_599;
+
+/// Job `id` of a run of `workflow` on `event`.
+fn job_of(id: u64, workflow: u64, event: &str) -> Reporter {
+    Reporter::Job {
         job: JobId(NonZeroU64::new(id).unwrap()),
+        workflow: WorkflowId(NonZeroU64::new(workflow).unwrap()),
+        event: text(event),
     }
 }
 
@@ -71,7 +90,7 @@ fn each_check_run_again_in_a_later_suite_appears_once_with_its_latest_run() {
         named(&checks, "Analyze (rust)"),
         [&Check {
             name: text("Analyze (rust)"),
-            reporter: job(150_408_673_171),
+            reporter: job_of(150_408_673_171, CODEQL, "pull_request"),
             state: CheckState::Passed,
             description: None,
             url: Some(url(
@@ -89,31 +108,31 @@ fn each_check_run_again_in_a_later_suite_appears_once_with_its_latest_run() {
 }
 
 #[test_log::test]
-fn a_check_run_of_actions_has_its_job_and_another_apps_has_none() {
+fn a_check_run_of_a_workflow_run_has_its_job_and_another_apps_has_none() {
     let checks = read(vscode_runs(), vec![]);
 
     assert_eq!(
-        named(&checks, "PR Gate")[0].reporter.job(),
-        Some(JobId(NonZeroU64::new(150_411_876_864).unwrap()))
+        named(&checks, "PR Gate")[0].reporter,
+        job_of(150_411_876_864, CODE_OSS, "pull_request")
+    );
+    assert_eq!(
+        named(&checks, "PR Gate")[0].job(),
+        Some(job_id(150_411_876_864))
     );
     assert_eq!(
         named(&checks, "CodeQL"),
         [&Check {
             name: text("CodeQL"),
-            reporter: Reporter::App {
-                app: Some(AppId(57789))
-            },
+            reporter: Reporter::App(AppId(57789)),
             state: CheckState::Passed,
             description: Some(text("No new alerts in code changed by this pull request")),
             url: Some(url("https://github.com/microsoft/vscode/runs/150397545583")),
         }]
     );
-    assert_eq!(named(&checks, "CodeQL")[0].reporter.job(), None);
+    assert_eq!(named(&checks, "CodeQL")[0].job(), None);
     assert_eq!(
         named(&checks, "license/cla")[0].reporter,
-        Reporter::App {
-            app: Some(AppId(95686))
-        }
+        Reporter::App(AppId(95686))
     );
 }
 
@@ -137,7 +156,7 @@ fn commit_statuses_read_with_their_description_and_link() {
 }
 
 #[test_log::test]
-fn same_named_checks_of_different_reporters_appear_apart_sorted_by_reporter() {
+fn same_named_checks_of_different_sources_appear_apart_sorted_by_source() {
     let mut runs = vscode_runs();
     for run in &mut runs {
         if run["name"] == "license/cla" || run["name"] == "PR Gate" {
@@ -151,18 +170,14 @@ fn same_named_checks_of_different_reporters_appear_apart_sorted_by_reporter() {
 
     let reporters: Vec<Reporter> = named(&checks, "CodeQL")
         .iter()
-        .map(|check| check.reporter)
+        .map(|check| check.reporter.clone())
         .collect();
     assert_eq!(
         reporters,
         [
-            job(150_411_876_864),
-            Reporter::App {
-                app: Some(AppId(57789))
-            },
-            Reporter::App {
-                app: Some(AppId(95686))
-            },
+            job_of(150_411_876_864, CODE_OSS, "pull_request"),
+            Reporter::App(AppId(57789)),
+            Reporter::App(AppId(95686)),
             Reporter::Status,
         ]
     );
@@ -275,14 +290,14 @@ fn a_blank_description_or_link_is_none() {
 fn an_answer_that_is_no_check_run_is_an_error() {
     let answers = CheckAnswers {
         check_runs: vec![json!({"name": "ci"})],
-        statuses: vec![],
+        ..CheckAnswers::default()
     };
 
     assert!(CommitChecks::read(commit(), &answers).is_err());
 }
 
 #[test_log::test]
-fn a_check_run_of_no_app_has_none_and_is_listed_before_those_of_apps() {
+fn a_check_run_of_no_app_is_apart_from_those_of_apps_and_listed_after_them() {
     let mut runs = vec![run_named(&vscode_runs(), "CodeQL")];
     let mut appless = runs[0].clone();
     appless["id"] = json!(1);
@@ -291,18 +306,10 @@ fn a_check_run_of_no_app_has_none_and_is_listed_before_those_of_apps() {
 
     let reporters: Vec<Reporter> = read(runs, vec![])
         .iter()
-        .map(|check| check.reporter)
+        .map(|check| check.reporter.clone())
         .collect();
 
-    assert_eq!(
-        reporters,
-        [
-            Reporter::App { app: None },
-            Reporter::App {
-                app: Some(AppId(57789))
-            },
-        ]
-    );
+    assert_eq!(reporters, [Reporter::App(AppId(57789)), Reporter::NoApp]);
 }
 
 #[test_log::test]
@@ -315,11 +322,11 @@ fn a_check_with_a_blank_name_is_an_error() {
     for answers in [
         CheckAnswers {
             check_runs: vec![run],
-            statuses: vec![],
+            ..CheckAnswers::default()
         },
         CheckAnswers {
-            check_runs: vec![],
             statuses: vec![status],
+            ..CheckAnswers::default()
         },
     ] {
         assert!(CommitChecks::read(commit(), &answers).is_err());
@@ -345,4 +352,239 @@ fn a_check_kept_before_its_reporter_was_read_still_reads() {
             url: None,
         }
     );
+}
+
+#[test_log::test]
+fn a_check_kept_before_checks_had_sources_reads_with_its_app_and_no_job() {
+    let kept = |reporter: Value| {
+        serde_json::from_value::<Check>(
+            json!({"name": "ci", "state": "passed", "reporter": reporter}),
+        )
+        .unwrap()
+        .reporter
+    };
+
+    assert_eq!(
+        kept(json!({"actions": {"job": 7}})),
+        Reporter::App(ACTIONS_APP.0)
+    );
+    assert_eq!(
+        kept(json!({"app": {"app": 57789}})),
+        Reporter::App(AppId(57789))
+    );
+    assert_eq!(kept(json!({"app": {"app": null}})), Reporter::NoApp);
+    assert_eq!(kept(json!("status")), Reporter::Status);
+}
+
+#[test_log::test]
+fn a_check_reads_as_it_is_kept() {
+    for reporter in [
+        job_of(150_411_876_864, CODE_OSS, "pull_request"),
+        Reporter::App(AppId(57789)),
+        Reporter::NoApp,
+        Reporter::Status,
+    ] {
+        let check = Check {
+            name: text("ci"),
+            reporter,
+            state: CheckState::Failed,
+            description: Some(text("1 failed")),
+            url: Some(url("https://example.com/ci")),
+        };
+
+        let kept = serde_json::to_value(&check).unwrap();
+
+        assert_eq!(serde_json::from_value::<Check>(kept).unwrap(), check);
+    }
+}
+
+/// A check run `name` of ID `id` that concluded `conclusion`, of check
+/// suite `suite`: a copy of vscode's run of `PR Gate` with those changed.
+fn copied_run(id: u64, name: &str, conclusion: &str, suite: u64) -> Value {
+    let mut run = run_named(&vscode_runs(), "PR Gate");
+    run["id"] = json!(id);
+    run["name"] = json!(name);
+    run["conclusion"] = json!(conclusion);
+    run["check_suite"]["id"] = json!(suite);
+    run
+}
+
+/// A workflow run of `workflow` on `event`, with check suite `suite`: a
+/// copy of vscode's `Code OSS` run with those changed.
+fn copied_workflow_run(suite: u64, workflow: u64, event: &str) -> Value {
+    let mut run = vscode_workflow_runs()
+        .into_iter()
+        .find(|run| run["name"] == "Code OSS")
+        .unwrap();
+    run["id"] = json!(suite);
+    run["check_suite_id"] = json!(suite);
+    run["workflow_id"] = json!(workflow);
+    run["event"] = json!(event);
+    run
+}
+
+/// Each check's name, job and state.
+fn jobs_and_states(checks: &CommitChecks) -> Vec<(&str, Option<JobId>, CheckState)> {
+    checks
+        .iter()
+        .map(|check| (check.name.as_str(), check.job(), check.state))
+        .collect()
+}
+
+fn job_id(id: u64) -> JobId {
+    JobId(NonZeroU64::new(id).unwrap())
+}
+
+#[test_log::test]
+fn same_named_jobs_of_two_workflows_are_two_checks() {
+    let answers = CheckAnswers {
+        check_runs: vec![
+            copied_run(11, "test", "failure", 1),
+            copied_run(22, "test", "success", 2),
+        ],
+        workflow_runs: vec![
+            copied_workflow_run(1, CODEQL, "pull_request"),
+            copied_workflow_run(2, CODE_OSS, "pull_request"),
+        ],
+        ..CheckAnswers::default()
+    };
+
+    let checks = CommitChecks::read(commit(), &answers).unwrap();
+
+    assert_eq!(
+        jobs_and_states(&checks),
+        [
+            ("test", Some(job_id(11)), CheckState::Failed),
+            ("test", Some(job_id(22)), CheckState::Passed),
+        ]
+    );
+}
+
+#[test_log::test]
+fn one_job_on_push_and_on_pull_request_is_two_checks() {
+    let answers = CheckAnswers {
+        check_runs: vec![
+            copied_run(11, "test", "success", 1),
+            copied_run(22, "test", "failure", 2),
+        ],
+        workflow_runs: vec![
+            copied_workflow_run(1, CODE_OSS, "push"),
+            copied_workflow_run(2, CODE_OSS, "pull_request"),
+        ],
+        ..CheckAnswers::default()
+    };
+
+    let checks = CommitChecks::read(commit(), &answers).unwrap();
+
+    let sources: Vec<Source> = checks.iter().map(Check::source).collect();
+    assert_eq!(
+        sources,
+        [
+            Source::Workflow {
+                workflow: WorkflowId(NonZeroU64::new(CODE_OSS).unwrap()),
+                event: text("pull_request"),
+            },
+            Source::Workflow {
+                workflow: WorkflowId(NonZeroU64::new(CODE_OSS).unwrap()),
+                event: text("push"),
+            },
+        ]
+    );
+    assert_eq!(
+        jobs_and_states(&checks),
+        [
+            ("test", Some(job_id(22)), CheckState::Failed),
+            ("test", Some(job_id(11)), CheckState::Passed),
+        ]
+    );
+}
+
+/// vscode's workflow `CodeQL` ran on `pull_request` twice on the head, in
+/// suites 132201656458 and then 132212281476.
+#[test_log::test]
+fn a_workflow_triggered_again_on_the_head_is_a_newer_run_of_its_checks() {
+    let checks = read(vscode_runs(), vec![]);
+
+    assert_eq!(
+        jobs_and_states(&checks)
+            .into_iter()
+            .filter(|(name, ..)| *name == "Analyze (rust)")
+            .collect::<Vec<_>>(),
+        [(
+            "Analyze (rust)",
+            Some(job_id(150_408_673_171)),
+            CheckState::Passed
+        )],
+        "the run of the later suite, not 150395164886 of the earlier one"
+    );
+}
+
+#[test_log::test]
+fn a_check_run_of_actions_with_no_listed_workflow_run_has_its_app_and_no_job() {
+    let mut workflow_runs = vscode_workflow_runs();
+    workflow_runs.retain(|run| run["name"] != "Code OSS");
+
+    let checks = CommitChecks::read(
+        commit(),
+        &CheckAnswers {
+            check_runs: vscode_runs(),
+            workflow_runs,
+            ..CheckAnswers::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        named(&checks, "PR Gate")[0].reporter,
+        Reporter::App(AppId(15368))
+    );
+    assert_eq!(named(&checks, "PR Gate")[0].job(), None);
+}
+
+#[test_log::test]
+fn answers_kept_without_workflow_runs_read_each_check_run_with_its_app() {
+    let checks = CommitChecks::read(
+        commit(),
+        &CheckAnswers {
+            check_runs: vscode_runs(),
+            ..CheckAnswers::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(checks.iter().count(), 54);
+    assert!(checks.iter().all(|check| check.job().is_none()));
+    assert_eq!(
+        named(&checks, "Analyze (rust)")[0].reporter,
+        Reporter::App(AppId(15368))
+    );
+    assert_eq!(
+        named(&checks, "Analyze (rust)")[0].url,
+        Some(url(
+            "https://github.com/microsoft/vscode/actions/runs/48905917435/job/150408673171"
+        )),
+        "the latest run"
+    );
+}
+
+#[test_log::test]
+fn a_workflow_run_that_is_no_workflow_run_is_an_error() {
+    let mut without_workflow = vscode_workflow_runs();
+    without_workflow[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("workflow_id")
+        .unwrap();
+    let mut blank_event = vscode_workflow_runs();
+    blank_event[0]["event"] = json!(" ");
+
+    for workflow_runs in [without_workflow, blank_event] {
+        let answers = CheckAnswers {
+            check_runs: vscode_runs(),
+            workflow_runs,
+            ..CheckAnswers::default()
+        };
+
+        assert!(CommitChecks::read(commit(), &answers).is_err());
+    }
 }

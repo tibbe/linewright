@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 use super::*;
+use crate::checks::{Check, CheckRun, CommitChecks, JobId, NonBlank, Reporter, WorkflowId};
 use crate::domain::CheckState::{Failed, Passed, Running};
 use crate::domain::{CheckState, ChecksRead, Mergeability, Required, Requirement};
 use crate::store::RequestFailed;
@@ -98,6 +100,35 @@ fn a_wait_for_checks_ends_once_every_check_has_finished() {
         before_the_deadline(on_the_head(&[("build", Passed), ("test", Running)])),
         Waited::Waits
     );
+}
+
+/// A run of `test`, job `job` of `workflow`'s run on `pull_request`.
+fn job_run(job: u64, workflow: u64, state: CheckState) -> CheckRun {
+    CheckRun {
+        id: job,
+        check: Check {
+            name: NonBlank::new("test").unwrap(),
+            reporter: Reporter::Job {
+                job: JobId(NonZeroU64::new(job).unwrap()),
+                workflow: WorkflowId(NonZeroU64::new(workflow).unwrap()),
+                event: NonBlank::new("pull_request").unwrap(),
+            },
+            state,
+            description: None,
+            url: None,
+        },
+    }
+}
+
+#[test_log::test]
+fn a_failed_job_of_one_workflow_fails_the_wait_though_another_workflows_same_named_job_passed() {
+    let read = ChecksRead {
+        checks: CommitChecks::from_runs(commit(), [job_run(11, 1, Failed), job_run(22, 2, Passed)]),
+        ..on_the_head(&[])
+    };
+
+    assert_eq!(read.checks.iter().count(), 2);
+    assert_eq!(before_the_deadline(read), Waited::Ended(outcome("failed")));
 }
 
 #[test_log::test]

@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use linewright_core::checks::{AppId, Check, CheckAnswers, JobId, NonBlank, Reporter};
+use linewright_core::checks::{AppId, Check, CheckAnswers, JobId, NonBlank, Reporter, WorkflowId};
 use linewright_core::domain::{
     CheckState, CloseAs, Mergeability, Number, Pull, Requirement, ReviewState, Timestamp,
 };
@@ -8,7 +8,7 @@ use linewright_core::git::CommitId;
 use linewright_core::store::local::CheckRecord;
 use linewright_core::store::{NewPull, Store};
 use linewright_core::testing::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 async fn pull_read(world: &World, pr: Number) -> Pull {
     Store::pull(&*world.store, pr).await.unwrap()
@@ -273,9 +273,12 @@ async fn a_merge_blocked_by_a_missing_requirement_is_reported_blocked_rather_tha
     );
 }
 
-fn job(id: u64) -> Reporter {
-    Reporter::Actions {
+/// Job `id` of a run of workflow `workflow` that `event` triggered.
+fn job(id: u64, workflow: u64, event: &str) -> Reporter {
+    Reporter::Job {
         job: JobId(NonZeroU64::new(id).unwrap()),
+        workflow: WorkflowId(NonZeroU64::new(workflow).unwrap()),
+        event: text(event),
     }
 }
 
@@ -297,7 +300,8 @@ fn record(reporter: Reporter, state: CheckState, description: Option<&str>) -> C
 }
 
 /// The checks set on a pull request's head read as GitHub would answer
-/// them, the later of two runs of a check winning.
+/// them, the later of two runs of a check winning: one check of each
+/// source.
 #[test_log::test(tokio::test)]
 async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link() {
     let world = World::new().await;
@@ -312,16 +316,17 @@ async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link(
         .set_checks(
             pull,
             vec![
-                record(job(7), CheckState::Failed, Some("2 tests failed")),
                 record(
-                    Reporter::App {
-                        app: Some(AppId(3)),
-                    },
-                    CheckState::Running,
-                    None,
+                    job(7, 1, "pull_request"),
+                    CheckState::Failed,
+                    Some("2 tests failed"),
                 ),
+                record(Reporter::App(AppId(3)), CheckState::Running, None),
                 record(Reporter::Status, CheckState::Passed, Some("Built")),
-                record(job(9), CheckState::Passed, None),
+                record(job(9, 1, "pull_request"), CheckState::Passed, None),
+                record(job(5, 2, "pull_request"), CheckState::Failed, None),
+                record(job(6, 1, "push"), CheckState::Failed, None),
+                record(Reporter::NoApp, CheckState::Passed, None),
             ],
         )
         .await
@@ -330,23 +335,19 @@ async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link(
     let checks = store.commit_checks(&head).await.unwrap();
 
     let url = Some("https://ci.example/build".parse().unwrap());
+    let check = |reporter: Reporter, state: CheckState| Check {
+        name: text("build"),
+        reporter,
+        state,
+        description: None,
+        url: url.clone(),
+    };
     let expected = vec![
-        Check {
-            name: text("build"),
-            reporter: Reporter::App {
-                app: Some(AppId(3)),
-            },
-            state: CheckState::Running,
-            description: None,
-            url: url.clone(),
-        },
-        Check {
-            name: text("build"),
-            reporter: job(9),
-            state: CheckState::Passed,
-            description: None,
-            url: url.clone(),
-        },
+        check(job(9, 1, "pull_request"), CheckState::Passed),
+        check(job(6, 1, "push"), CheckState::Failed),
+        check(job(5, 2, "pull_request"), CheckState::Failed),
+        check(Reporter::App(AppId(3)), CheckState::Running),
+        check(Reporter::NoApp, CheckState::Passed),
         Check {
             name: text("build"),
             reporter: Reporter::Status,
@@ -358,7 +359,7 @@ async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link(
     assert_eq!(checks.clone().into_checks(), expected);
     assert_eq!(pull_read(&world, pull).await.checks, expected);
     let answers = store.commit_check_answers(&head).await.unwrap();
-    assert_eq!(answers.check_runs.len(), 3);
+    assert_eq!(answers.check_runs.len(), 6);
     assert_eq!(answers.check_runs[0]["id"], json!(7));
     assert_eq!(
         answers.check_runs[0]["app"]["slug"],
@@ -370,6 +371,18 @@ async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link(
         answers.check_runs[0]["output"]["title"],
         json!("2 tests failed")
     );
+    assert_eq!(answers.workflow_runs.len(), 4);
+    let suite = &answers.check_runs[0]["check_suite"]["id"];
+    let workflow_run = answers
+        .workflow_runs
+        .iter()
+        .find(|run| &run["check_suite_id"] == suite)
+        .unwrap();
+    assert_eq!(
+        (&workflow_run["workflow_id"], &workflow_run["event"]),
+        (&json!(1), &json!("pull_request"))
+    );
+    assert_eq!(answers.check_runs[5]["app"], Value::Null);
     assert_eq!(answers.statuses.len(), 1);
     assert_eq!(answers.statuses[0]["context"], json!("build"));
     assert_eq!(answers.statuses[0]["state"], json!("success"));

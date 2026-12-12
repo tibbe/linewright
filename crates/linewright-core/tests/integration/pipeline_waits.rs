@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use chrono::TimeDelta;
-use linewright_core::checks::{Check, JobId, NonBlank, Reporter};
+use linewright_core::checks::{Check, JobId, NonBlank, Reporter, WorkflowId};
 use linewright_core::clock::Clock;
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{
@@ -1465,8 +1465,10 @@ async fn a_prompts_item_shows_the_checks_the_store_gives_on_the_pull_requests_he
     let pull = the_pull(&world);
     let failed_test = Check {
         name: NonBlank::new("test").unwrap(),
-        reporter: Reporter::Actions {
+        reporter: Reporter::Job {
             job: JobId(std::num::NonZeroU64::new(4242).unwrap()),
+            workflow: WorkflowId(std::num::NonZeroU64::new(9).unwrap()),
+            event: NonBlank::new("pull_request").unwrap(),
         },
         state: CheckState::Failed,
         description: NonBlank::new("1 test failed"),

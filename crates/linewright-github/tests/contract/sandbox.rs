@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::future::BoxFuture;
-use linewright_core::checks::{Check, JobId, NonBlank, Reporter};
+use linewright_core::checks::{Check, JobId, NonBlank, Reporter, WorkflowId};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::label::Label;
 use linewright_core::domain::{
@@ -593,8 +593,10 @@ impl Sandbox {
                         vec![CheckRecord {
                             check: Check {
                                 name: NonBlank::new(name).context("a blank check name")?,
-                                reporter: Reporter::Actions {
+                                reporter: Reporter::Job {
                                     job: JobId(NonZeroU64::MIN),
+                                    workflow: WorkflowId(NonZeroU64::MIN),
+                                    event: NonBlank::new("push").context("a blank event")?,
                                 },
                                 state: CheckState::Failed,
                                 description: None,
