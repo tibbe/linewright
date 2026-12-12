@@ -426,6 +426,7 @@ area to its GitHub equivalent.
 | Passed check | A check run that concluded `success`, `neutral` or `skipped`, or a commit status of `success` |
 | Failed check | A check run that concluded `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure` or `stale`, or a commit status of `failure` or `error` |
 | Check's description | A check run's output title, or a commit status's description |
+| Check's source | A check run's GitHub App, or one shared source for check runs with no GitHub App. For a check run from a GitHub Actions workflow run, its source also includes the workflow and triggering event. All commit statuses share one source, distinct from any check run's source |
 | Store CI job | A GitHub Actions job |
 | Required base-branch check | A required status check on the base branch, configured in rulesets or branch protection and matched by name |
 | Store CI run | A GitHub Actions workflow run |
