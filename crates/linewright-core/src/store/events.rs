@@ -1152,7 +1152,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::domain::{Check, CheckState, Openness};
+    use crate::domain::Openness;
     use crate::store::changes::{MergeState, Mergeable, Merged, PushRead, StatusRead, SuiteRead};
     use crate::store::json::{
         CommentJson, IssueJson, IssueState, NonEmpty, PullJson, ReviewJson, StatusState, ThreadJson,
@@ -1269,10 +1269,6 @@ mod tests {
             merged: None,
             mergeable: Mergeable::Mergeable,
             merge_state: MergeState::Clean,
-            checks: vec![Check {
-                name: "ci".into(),
-                state: CheckState::Passed,
-            }],
             approvals: vec![],
             review_threads: vec![],
             review_comments: BTreeMap::new(),

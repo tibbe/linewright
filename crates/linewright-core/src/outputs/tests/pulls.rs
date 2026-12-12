@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{can_of, planned_where, repo, run_on_issue, sent_back};
-use crate::domain::{Check, CheckState, Login, MergeMethod, Number};
+use crate::domain::{CheckState, Login, MergeMethod, Number};
 use crate::outputs::*;
 use crate::runs::End;
 use crate::store::ThreadShown;
@@ -13,6 +13,7 @@ use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
 use crate::store::operations::{Reason, RunFacts, Write};
 use crate::store::{NewReview, ReviewComment, ReviewEvent, Side};
+use crate::testing::statuses_on;
 
 /// A run on the issue #7 with the pull request #8.
 fn run_with_pull() -> RunFacts {
@@ -34,7 +35,7 @@ fn mergeable() -> PullShown {
         conflicting: Some(false),
         reviews: vec![],
         approvals: vec![],
-        checks: vec![],
+        checks: statuses_on("c0ffee", &[]),
         threads: vec![],
     }
 }
@@ -199,16 +200,10 @@ fn each_condition_of_the_merge_skips_it_and_says_why() {
         skipped(
             "merge_pull_request: { allowed-base-branches: [main], required-checks: [build, test] }\n",
             PullShown {
-                checks: vec![
-                    Check {
-                        name: "build".into(),
-                        state: CheckState::Passed,
-                    },
-                    Check {
-                        name: "test".into(),
-                        state: CheckState::Failed,
-                    },
-                ],
+                checks: statuses_on(
+                    "c0ffee",
+                    &[("build", CheckState::Passed), ("test", CheckState::Failed)]
+                ),
                 ..mergeable()
             }
         ),
@@ -284,10 +279,7 @@ fn a_merge_that_fits_every_condition_is_made() {
             resolved: true,
             comments: vec!["C1".into()],
         }],
-        checks: vec![Check {
-            name: "build".into(),
-            state: CheckState::Passed,
-        }],
+        checks: statuses_on("c0ffee", &[("build", CheckState::Passed)]),
         approvals: vec![Approval {
             by: Login::new("Dan"),
             commit: "c0ffee".into(),

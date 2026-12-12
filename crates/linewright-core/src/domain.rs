@@ -5,6 +5,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::checks::CommitChecks;
 use crate::git::CommitId;
 use crate::phrase::Phrase;
 
@@ -1062,34 +1063,27 @@ impl fmt::Display for Requirement {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CheckState {
-    Pending,
-    Passed,
-    Failed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Check {
-    pub name: String,
-    pub state: CheckState,
-}
+pub use crate::checks::{Check, CheckState};
 
 /// What the store shows of the checks on a pull request's head, which a
 /// wait for `checks` reads to tell whether they have settled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChecksRead {
-    /// The pull request's head now.
-    pub head: CommitId,
-    /// The check runs and the commit statuses on `head`, the latest of
-    /// each name.
-    pub checks: Vec<Check>,
+    /// The check runs and the commit statuses on the pull request's head
+    /// now.
+    pub checks: CommitChecks,
     /// The checks that the base branch requires, by name.
     pub required: Required,
-    /// The names of the workflows whose runs on `head` are unfinished or
+    /// The names of the workflows whose runs on the head are unfinished or
     /// wait for approval.
     pub unfinished: Vec<String>,
+}
+
+impl ChecksRead {
+    /// The pull request's head now.
+    pub fn head(&self) -> &CommitId {
+        self.checks.commit()
+    }
 }
 
 /// The checks that a pull request's base branch requires, as far as the
@@ -2770,29 +2764,6 @@ impl fmt::Display for MergeMethods {
             [rest @ .., last] => write!(f, "{} and {last}", rest.join(", ")),
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CheckFailure {
-    pub name: String,
-    pub summary: String,
-    /// A commit status has none.
-    pub log: Option<CheckLog>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CheckLog {
-    pub step_output: String,
-    pub full: Option<JobLog>,
-}
-
-/// The log of a GitHub Actions job, which `gh run view --job <job> --log`
-/// reads (<https://cli.github.com/manual/gh_run_view>).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JobLog {
-    /// The job's repository, as `owner/name`.
-    pub repo: String,
-    pub job: u64,
 }
 
 /// <https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue>

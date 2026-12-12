@@ -1,6 +1,5 @@
 use std::sync::Mutex;
 
-use linewright_core::domain::{Check, CheckState};
 use serde_json::json;
 
 use super::*;
@@ -19,7 +18,7 @@ fn names(names: &[&str]) -> BTreeSet<String> {
 async fn read_with(
     first: &str,
     pages: &[&'static str],
-) -> (Result<ChecksRead>, Vec<(git::CommitId, More)>) {
+) -> (Result<HeadRead>, Vec<(git::CommitId, More)>) {
     let asked = Mutex::new(vec![]);
     let mut pages = pages.iter();
     let read = read(answer(first), |head, more| {
@@ -36,7 +35,7 @@ async fn read_with(
 /// <https://github.com/denoland/deno/pull/37277>: 135 checks, of which the
 /// one its branch protection requires, `ci status`, is on the second page.
 #[test_log::test(tokio::test)]
-async fn the_checks_past_the_first_hundred_are_read_from_the_next_page() {
+async fn the_checks_required_past_the_first_hundred_are_read_from_the_next_page() {
     let (read, asked) = read_with(
         include_str!("../fixtures/head-checks-deno-37277.json"),
         &[include_str!(
@@ -59,11 +58,6 @@ async fn the_checks_past_the_first_hundred_are_read_from_the_next_page() {
         "the contexts after the first hundred, and no suites again"
     );
     assert_eq!(read.head, head);
-    assert_eq!(read.checks.len(), 135);
-    assert!(read.checks.contains(&Check {
-        name: "ci status".into(),
-        state: CheckState::Passed,
-    }));
     assert_eq!(read.required, Required::Read(names(&["ci status"])));
     assert_eq!(
         read.unfinished,
@@ -88,11 +82,6 @@ async fn a_check_that_a_ruleset_alone_requires_is_required_before_it_reports() {
         git::CommitId::from("855568f6ddc95dc7abbd26cdf0d357ed142d9b82")
     );
     assert_eq!(read.required, Required::Read(names(&["ci"])));
-    assert!(!read.checks.iter().any(|check| check.name == "ci"));
-    assert!(read.checks.contains(&Check {
-        name: "fmt".into(),
-        state: CheckState::Pending,
-    }));
     assert_eq!(read.unfinished, vec!["CI".to_string()]);
 }
 
@@ -116,7 +105,6 @@ async fn a_forks_head_is_read_by_its_commit_and_runs_awaiting_approval_are_unfin
     let head = git::CommitId::from("600ba600feae4dc2664bdd40dd688a896647e585");
     assert_eq!(asked, vec![(head.clone(), More::all())]);
     assert_eq!(read.head, head);
-    assert_eq!(read.checks, vec![], "a null rollup is no check");
     assert_eq!(
         read.required,
         Required::Read(names(&[

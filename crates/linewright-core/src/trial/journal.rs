@@ -9,9 +9,10 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::Mutex;
 
 use super::{ATTACHMENTS, WRITES, attachment_link};
+use crate::checks::CheckAnswers;
 use crate::domain::{
-    CheckFailure, ChecksRead, CloseAs, Login, MergeMethod, MergedPull, Number, Pull, Timestamp,
-    UpdateMethod, Windows, label,
+    ChecksRead, CloseAs, Login, MergeMethod, MergedPull, Number, Pull, Timestamp, UpdateMethod,
+    Windows, label,
 };
 use crate::git::CommitId;
 use crate::store::changes::{Changes, CommitCi, Compared, Cursor, ItemRead, Watched};
@@ -289,6 +290,10 @@ impl Store for Journal {
         self.inner.head_checks(number).await
     }
 
+    async fn commit_check_answers(&self, commit: &CommitId) -> Result<CheckAnswers> {
+        self.inner.commit_check_answers(commit).await
+    }
+
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
         self.inner.any_item(number).await
     }
@@ -307,10 +312,6 @@ impl Store for Journal {
 
     async fn diff(&self, pr: Number, paths: &[String]) -> Result<String> {
         self.inner.diff(pr, paths).await
-    }
-
-    async fn check_failures(&self, pr: Number, checks: &[String]) -> Result<Vec<CheckFailure>> {
-        self.inner.check_failures(pr, checks).await
     }
 
     async fn completed_attempts(

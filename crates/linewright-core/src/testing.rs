@@ -34,6 +34,9 @@
 //! - `labels`: an issue's labels, sorted.
 //! - `last_comment`: the body of an issue's last comment.
 //! - `check`: a check record with its name, state and log, for the store.
+//! - `status_check`: a commit status's check with its name and state.
+//! - `statuses_on`: the checks on a commit, each a commit status with a name
+//!   and a state.
 //! - `gate`: a `Gate` and the `Gatepost` a session's script `wait`s at; the
 //!   `Gate` tells when one has `begun`, and `release`s it.
 //! - `maintaining_with`: sets the maintenance command of every session.

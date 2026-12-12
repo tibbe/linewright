@@ -72,7 +72,7 @@ pub(super) fn stands(
 /// `commit` have settled; else the first thing that they lack, in the
 /// order that the reasons of a deadline take.
 fn checks_stand(commit: &CommitId, read: &ChecksRead) -> Result<Outcome, ChecksLack> {
-    if read.head != *commit {
+    if read.head() != commit {
         return Err(ChecksLack::HeadMoved(commit.clone()));
     }
     let required = match &read.required {
@@ -82,12 +82,13 @@ fn checks_stand(commit: &CommitId, read: &ChecksRead) -> Result<Outcome, ChecksL
     if read.checks.is_empty() {
         return Err(ChecksLack::NoneAppeared);
     }
-    let running = read
+    let running: BTreeSet<String> = read
         .checks
         .iter()
-        .filter(|check| check.state == CheckState::Pending)
-        .map(|check| check.name.clone());
-    if let Some(running) = NonEmpty::from_vec(running.collect()) {
+        .filter(|check| check.state == CheckState::Running)
+        .map(|check| check.name.to_string())
+        .collect();
+    if let Some(running) = NonEmpty::from_vec(running.into_iter().collect()) {
         return Err(ChecksLack::Running(running));
     }
     let reported: BTreeSet<&str> = read

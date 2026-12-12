@@ -24,14 +24,15 @@ use super::{
     NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
     RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, ThreadShown, holds,
 };
+use crate::checks::{ACTIONS_APP, Check, CheckAnswers, CommitChecks, Reporter};
 use crate::clock::Clock;
 use crate::domain::{
-    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
-    ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueClosing, IssueEvent, ItemKind,
-    Labeling, Linked, Login, MergeMethod, MergeMethods, Mergeability, MergedPull, Number,
-    OpenChange, Openness, Parent, Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo,
-    Required, Requirement, Review, ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread,
-    Timestamp, UndoneCloses, UpdateMethod, Windows, closing_references, label, pull_events,
+    Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosingPull, Comment, Filed, Issue,
+    IssueCloseReason, IssueClosing, IssueEvent, ItemKind, Labeling, Linked, Login, MergeMethod,
+    MergeMethods, Mergeability, MergedPull, Number, OpenChange, Openness, Parent, Pull, PullHeld,
+    PullSigns, PullState, Push, Rebaseability, Repo, Required, Requirement, Review, ReviewDecision,
+    ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UndoneCloses, UpdateMethod, Windows,
+    closing_references, label, pull_events,
 };
 use crate::git::{self, Merged};
 use crate::outputs::{FieldValue, IssueField};
@@ -346,20 +347,61 @@ impl IssueRecord {
     }
 }
 
+/// A run of a check, with its log. Of two runs of one check, the one with
+/// the higher job is the later where GitHub Actions reported them, and else
+/// the one listed later.
 #[derive(Clone, Serialize)]
 pub struct CheckRecord {
-    pub name: String,
-    pub state: CheckState,
+    pub check: Check,
     pub log: String,
 }
 
-impl CheckRecord {
-    fn check(&self) -> Check {
-        Check {
-            name: self.name.clone(),
-            state: self.state,
-        }
+/// GitHub's answers about the check runs and the commit statuses of
+/// `records`, as GitHub gives them: a run of GitHub Actions has its job's
+/// ID, and every other run the position of its record, from 1.
+fn check_answers(records: &[CheckRecord]) -> CheckAnswers {
+    let mut answers = CheckAnswers::default();
+    for (position, CheckRecord { check, .. }) in (1u64..).zip(records) {
+        let url = check.url.as_ref().map(url::Url::as_str);
+        let (id, app) = match check.reporter {
+            Reporter::Actions { job } => (
+                job.0.get(),
+                json!({"id": ACTIONS_APP.0, "slug": ACTIONS_APP.1}),
+            ),
+            Reporter::App { app: Some(app) } => (position, json!({"id": app, "slug": "app"})),
+            Reporter::App { app: None } => (position, Value::Null),
+            Reporter::Status => {
+                answers.statuses.push(json!({
+                    "id": position,
+                    "context": check.name,
+                    "state": match check.state {
+                        CheckState::Running => "pending",
+                        CheckState::Passed => "success",
+                        CheckState::Failed => "failure",
+                    },
+                    "description": check.description,
+                    "target_url": url,
+                }));
+                continue;
+            }
+        };
+        let (status, conclusion) = match check.state {
+            CheckState::Running => ("in_progress", None),
+            CheckState::Passed => ("completed", Some("success")),
+            CheckState::Failed => ("completed", Some("failure")),
+        };
+        answers.check_runs.push(json!({
+            "id": id,
+            "name": check.name,
+            "status": status,
+            "conclusion": conclusion,
+            "details_url": url,
+            "html_url": url,
+            "output": {"title": check.description},
+            "app": app,
+        }));
     }
+    answers
 }
 
 /// What a pull request's merge did to the branch it merged into.
@@ -1702,11 +1744,7 @@ impl LocalStore {
             }
             PullState::Merged { .. } | PullState::Closed { .. } => Rebaseability::Unknown,
         };
-        let checks = record
-            .checks
-            .get(&head_sha)
-            .map(|checks| checks.iter().map(CheckRecord::check).collect())
-            .unwrap_or_default();
+        let checks = record.checks_on(&git::CommitId::from(head_sha.as_str()))?;
         let review_decision = record.review_decision();
         let undone_closes = record.undone_closes();
         Ok(Pull {
@@ -1725,7 +1763,7 @@ impl LocalStore {
             pushes: record.pushes,
             mergeability,
             rebaseability,
-            checks,
+            checks: checks.into_checks(),
             comments: record.comments,
             reviews: record.reviews,
             threads: record.threads,
@@ -1914,7 +1952,6 @@ impl LocalStore {
             merged,
             mergeable,
             merge_state,
-            checks: pull.checks,
             approvals,
             review_threads,
             review_comments,
@@ -2837,6 +2874,15 @@ impl IssueRecord {
 }
 
 impl PullRecord {
+    /// The checks on `commit` that it records: none where it records none.
+    fn checks_on(&self, commit: &git::CommitId) -> Result<CommitChecks> {
+        let records = self
+            .checks
+            .get(commit.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        CommitChecks::read(commit.clone(), &check_answers(records)).map_err(anyhow::Error::msg)
+    }
+
     /// Takes in `review`, posted on `head`, with a thread opened by each of
     /// `comments`, a path and a body.
     fn reviewed(
@@ -3401,22 +3447,28 @@ impl Store for LocalStore {
         let head = self.branch_head(number).await?;
         let state = self.state();
         let record = state.pull(number)?;
-        let checks = record
-            .checks
-            .get(head.as_str())
-            .map(|checks| checks.iter().map(CheckRecord::check).collect())
-            .unwrap_or_default();
+        let checks = record.checks_on(&head)?;
         let unfinished = record
             .unfinished
             .get(head.as_str())
             .cloned()
             .unwrap_or_default();
         Ok(ChecksRead {
-            head,
             checks,
             required: state.required_checks.clone(),
             unfinished,
         })
+    }
+
+    async fn commit_check_answers(&self, commit: &git::CommitId) -> Result<CheckAnswers> {
+        self.requested();
+        self.pull_readable()?;
+        let state = self.state();
+        let records = state
+            .pulls
+            .values()
+            .find_map(|pull| pull.checks.get(commit.as_str()));
+        Ok(check_answers(records.map_or(&[][..], Vec::as_slice)))
     }
 
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
@@ -3524,31 +3576,6 @@ impl Store for LocalStore {
         args.extend(paths.iter().cloned());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         git::git(&self.repository(), &args).await
-    }
-
-    async fn check_failures(&self, pr: Number, checks: &[String]) -> Result<Vec<CheckFailure>> {
-        self.requested();
-        let head_ref = self.state().pull(pr)?.head_ref.clone();
-        let head = self.rev(&head_ref).await?;
-        let state = self.state();
-        let records = state
-            .pull(pr)?
-            .checks
-            .get(&head)
-            .cloned()
-            .unwrap_or_default();
-        Ok(records
-            .into_iter()
-            .filter(|c| checks.contains(&c.name))
-            .map(|c| CheckFailure {
-                name: c.name,
-                summary: String::new(),
-                log: Some(CheckLog {
-                    step_output: c.log,
-                    full: None,
-                }),
-            })
-            .collect())
     }
 
     async fn completed_attempts(

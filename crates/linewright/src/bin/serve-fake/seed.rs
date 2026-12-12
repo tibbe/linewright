@@ -28,7 +28,7 @@ use linewright_core::results::Verdict;
 use linewright_core::runs::{Ending, FilesId, OutcomeName, RunId, Runs};
 use linewright_core::session::LogTail;
 use linewright_core::session_env::OperatorEnv;
-use linewright_core::store::local::{CheckRecord, LocalStore, Seed};
+use linewright_core::store::local::{LocalStore, Seed};
 use linewright_core::task::{self, BenchmarkChoice, Criteria, Target};
 use linewright_core::trial::scorer::Unscored;
 use linewright_core::trial::{Configuration, SessionSpent, StageSpent};
@@ -327,11 +327,11 @@ async fn unsettled(store: &LocalStore, pull: Number) -> Result<()> {
     store
         .set_checks(
             pull,
-            vec![CheckRecord {
-                name: "lint".into(),
-                state: CheckState::Passed,
-                log: "ok".into(),
-            }],
+            vec![linewright_core::testing::check(
+                "lint",
+                CheckState::Passed,
+                "ok",
+            )],
         )
         .await?;
     store.set_required_checks(Required::Read(BTreeSet::from(["test".to_string()])));

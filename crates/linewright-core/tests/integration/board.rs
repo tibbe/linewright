@@ -20,7 +20,7 @@ use linewright_core::runs::{
     VisitKind,
 };
 use linewright_core::testing::runs::{labeled, open_item};
-use linewright_core::testing::{at, issue_seen as issue, linewright, work};
+use linewright_core::testing::{at, issue_seen as issue, linewright, status_check, work};
 use rstest::rstest;
 
 const NOW: &str = "2026-10-01T12:00:00Z";
@@ -417,10 +417,7 @@ fn in_review_on_linewrights_pull_request() -> Scene {
         vec![
             ItemSeen::Issue(closed_by(issue(1), 42, "factory")),
             ItemSeen::Pull(PullSeen {
-                checks: vec![Check {
-                    name: "test".into(),
-                    state: CheckState::Failed,
-                }],
+                checks: vec![status_check("test", CheckState::Failed)],
                 ..pull(42, &[1])
             }),
         ],
@@ -798,14 +795,8 @@ fn stopped(pull: PullSeen, waiting: Vec<Waiting>) -> Scene {
 
 fn failing_and_running() -> Vec<Check> {
     vec![
-        Check {
-            name: "lint".into(),
-            state: CheckState::Pending,
-        },
-        Check {
-            name: "test".into(),
-            state: CheckState::Failed,
-        },
+        status_check("lint", CheckState::Running),
+        status_check("test", CheckState::Failed),
     ]
 }
 
@@ -843,10 +834,7 @@ fn checks_failed_and_running() -> Scene {
 fn checks_running_in_conflict() -> Scene {
     stopped(
         PullSeen {
-            checks: vec![Check {
-                name: "test".into(),
-                state: CheckState::Pending,
-            }],
+            checks: vec![status_check("test", CheckState::Running)],
             mergeability: Mergeability::Conflicting,
             ..pull(1, &[])
         },

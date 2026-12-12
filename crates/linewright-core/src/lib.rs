@@ -16,6 +16,7 @@ pub mod benchmark_runs;
 pub mod benchmarks;
 pub mod board;
 mod cadence;
+pub mod checks;
 pub mod child;
 mod ci_schedule;
 pub mod cli;

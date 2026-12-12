@@ -1,11 +1,11 @@
-//! What GitHub shows of the checks on a pull request's head, which a wait
-//! for `checks` reads to tell whether they have settled.
+//! What GitHub shows of a pull request's head that a wait for `checks`
+//! reads, besides the checks on it, to tell whether they have settled.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 
 use anyhow::{Context, Result, bail};
-use linewright_core::domain::{ChecksRead, Required};
+use linewright_core::domain::Required;
 use linewright_core::git;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,8 +23,8 @@ macro_rules! commit_checks_fields {
             pageInfo { hasNextPage endCursor }
             nodes {
               __typename
-              ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
-              ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
+              ... on CheckRun { name isRequired(pullRequestNumber: $number) }
+              ... on StatusContext { context isRequired(pullRequestNumber: $number) }
             }
           }
         }
@@ -287,10 +287,21 @@ impl Gathered {
     }
 }
 
-/// What the store shows of the checks on a pull request's head, from
-/// `first`, GitHub's answer to [`HEAD_CHECKS`], and the pages of the head's
-/// checks that `page` reads, given the head and what is left to read of
-/// it, as GitHub answers [`COMMIT_CHECKS`].
+/// The head of a pull request, with the checks that its base branch
+/// requires and the workflows whose runs on the head are unfinished.
+#[derive(Debug)]
+pub(super) struct HeadRead {
+    pub head: git::CommitId,
+    pub required: Required,
+    /// By name.
+    pub unfinished: Vec<String>,
+}
+
+/// The head of a pull request, with what its base branch requires and its
+/// unfinished workflows, from `first`, GitHub's answer to
+/// [`HEAD_CHECKS`], and the pages of the head's checks that `page` reads,
+/// given the head and what is left to read of it, as GitHub answers
+/// [`COMMIT_CHECKS`].
 ///
 /// The head is the commit of the pull request's branch where the branch
 /// is the repository's and still there, as a push leaves it; else
@@ -310,7 +321,7 @@ impl Gathered {
 /// Where GitHub gives an error, but on the base branch, which makes the
 /// required checks unreadable, and on the branch, whose head is then read
 /// by `headRefOid`; or no commit of the head on a later page.
-pub(super) async fn read<F, Fut>(first: GqlResponse<Value>, mut page: F) -> Result<ChecksRead>
+pub(super) async fn read<F, Fut>(first: GqlResponse<Value>, mut page: F) -> Result<HeadRead>
 where
     F: FnMut(git::CommitId, More) -> Fut,
     Fut: Future<Output = Result<GqlResponse<Value>>>,
@@ -342,9 +353,8 @@ where
         .iter()
         .filter_map(GqlSuite::unfinished)
         .collect();
-    Ok(ChecksRead {
+    Ok(HeadRead {
         head,
-        checks: gathered.contexts.iter().map(GqlContext::check).collect(),
         required,
         unfinished: unfinished.into_iter().map(String::from).collect(),
     })
@@ -398,7 +408,7 @@ fn required(
     let marked = contexts
         .iter()
         .filter(|context| context.is_required())
-        .map(|context| context.check().name);
+        .map(|context| context.name().to_string());
     let ruled = base
         .rules
         .iter()

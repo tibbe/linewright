@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 
 use anyhow::{Context, Result};
 use futures_util::future::try_join_all;
-use linewright_core::domain::{Check, Login, Number, Openness, Timestamp};
+use linewright_core::domain::{Login, Number, Openness, Timestamp};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::{
     Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, PushReads,
@@ -26,7 +26,7 @@ use serde_json::json;
 use super::activity::{Head, HeadRepository, Pushed, add_head_pushes};
 use super::{
     Actor, Fragment, GitHub, GqlAssigned, GqlLabeling, LoginNode, Name, Nodes, Page, RepoData,
-    Rollup, assignee, every_page, login, query_time,
+    assignee, every_page, login, query_time,
 };
 
 /// How many items a query reads, by aliases. Ten pull requests with their
@@ -87,15 +87,6 @@ const ITEM_FIELDS: Fragment = Fragment {
     reviews(last: 100) { nodes { id author { __typename login } state body submittedAt commit { oid } } }
     reviewThreads(first: 100) {
       nodes { id path line isOutdated isResolved comments(first: 100) { nodes { id url author { __typename login } body createdAt publishedAt pullRequestReview { id } } } }
-    }
-    statusCheckRollup {
-      contexts(first: 100) {
-        nodes {
-          __typename
-          ... on CheckRun { name status conclusion }
-          ... on StatusContext { context state }
-        }
-      }
     }
   }
 }",
@@ -435,7 +426,6 @@ pub(super) struct GqlStorePull {
     comments: Nodes<GqlStoreComment>,
     reviews: Nodes<GqlStoreReview>,
     review_threads: Nodes<GqlStoreThread>,
-    status_check_rollup: Option<Rollup>,
 }
 
 #[derive(Deserialize)]
@@ -674,16 +664,6 @@ impl GqlStorePull {
                 })
             })
             .collect();
-        let checks: Vec<Check> = self
-            .status_check_rollup
-            .map(|r| {
-                r.contexts
-                    .nodes
-                    .iter()
-                    .map(super::GqlContext::check)
-                    .collect()
-            })
-            .unwrap_or_default();
         Ok(StorePull {
             json: PullJson {
                 number: Number(self.number),
@@ -726,7 +706,6 @@ impl GqlStorePull {
             merged,
             mergeable,
             merge_state,
-            checks,
             approvals,
             review_threads,
             review_comments,
@@ -1120,7 +1099,7 @@ impl GitHub {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use linewright_core::domain::{CheckState, Openness};
+    use linewright_core::domain::Openness;
     use linewright_core::store::changes::{Compared, PushId, PushRead, StoreReads};
     use serde_json::Value;
 
@@ -1321,7 +1300,7 @@ mod tests {
     }
 
     #[test_log::test]
-    fn an_open_pull_request_is_read_with_its_mergeability_merge_state_and_checks() {
+    fn an_open_pull_request_is_read_with_its_mergeability_and_merge_state() {
         let items = read(ITEMS);
 
         let read = pull(&items[&1804]);
@@ -1333,14 +1312,6 @@ mod tests {
         assert_eq!(read.mergeable, Mergeable::Unknown);
         assert_eq!(read.merge_state, MergeState::Unknown);
         assert_eq!(read.conflicting(), None);
-        let checks: Vec<(&str, CheckState)> = read
-            .checks
-            .iter()
-            .map(|c| (c.name.as_str(), c.state))
-            .collect();
-        assert_eq!(checks.len(), 14);
-        assert_eq!(checks[0], ("markdown", CheckState::Passed));
-        assert_eq!(checks[10], ("base-image", CheckState::Passed));
     }
 
     /// rust-lang/rust's #166923 as GitHub gave it on 2026-12-03.
@@ -1847,6 +1818,7 @@ mod tests {
             sending: Arc::default(),
             clock: Arc::new(linewright_core::clock::SystemClock),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         }
     }
 
@@ -2258,6 +2230,7 @@ mod tests {
             sending: Arc::default(),
             clock: Arc::new(linewright_core::clock::SystemClock),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         };
         (github, chained)
     }

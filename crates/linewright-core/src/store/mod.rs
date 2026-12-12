@@ -23,9 +23,10 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::checks::{CheckAnswers, CommitChecks};
 use crate::domain::{
-    CheckFailure, ChecksRead, CloseAs, Issue, IssueClosing, Item, Login, Marking, MergeMethod,
-    MergeMethods, MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
+    ChecksRead, CloseAs, Issue, IssueClosing, Item, Login, Marking, MergeMethod, MergeMethods,
+    MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
 };
 pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
@@ -781,6 +782,16 @@ pub trait Store: Send + Sync {
     /// #`number` now: the checks, those that its base branch requires and
     /// the runs of its CI that have not finished.
     async fn head_checks(&self, number: Number) -> Result<ChecksRead>;
+    /// What the store answers now, read with Linewright's own access,
+    /// about the checks on `commit`: GitHub's answers about its check runs
+    /// and its combined status, every page of each.
+    async fn commit_check_answers(&self, commit: &CommitId) -> Result<CheckAnswers>;
+    /// The checks on `commit` now, as [`Store::commit_check_answers`] gives
+    /// them.
+    async fn commit_checks(&self, commit: &CommitId) -> Result<CommitChecks> {
+        let answers = self.commit_check_answers(commit).await?;
+        CommitChecks::read(commit.clone(), &answers).map_err(anyhow::Error::msg)
+    }
     /// The issue or pull request #`number`, open or not, whoever opened it:
     /// `None` when the store has neither.
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>>;
@@ -798,7 +809,6 @@ pub trait Store: Send + Sync {
     async fn merged_pull(&self, number: Number, windows: Windows) -> Result<Option<MergedPull>>;
     /// The pull request's changes to `paths`, as a unified diff.
     async fn diff(&self, pr: Number, paths: &[String]) -> Result<String>;
-    async fn check_failures(&self, pr: Number, checks: &[String]) -> Result<Vec<CheckFailure>>;
     /// Every completed attempt of every workflow run GitHub created at or
     /// after `created_since`, and perhaps of some created earlier, in no
     /// order. It never fetches an attempt of `known`, and need not give one.
