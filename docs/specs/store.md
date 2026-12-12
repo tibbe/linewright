@@ -251,7 +251,7 @@ customize its behavior
 | `if-no-changes` | Behavior when there are no commits to push: `warn`, `error` or `ignore` | `warn` | `create_pull_request`, `push_to_pull_request_branch` |
 | `allowed-base-branches` | Required branch globs restricting which base branches a pull request may merge into | None | `merge_pull_request` |
 | `allowed-branches` | Branch globs restricting which head branches a pull request may merge from | Any | `merge_pull_request` |
-| `required-checks` | Check names that must succeed on the pull request's head commit in addition to base-branch rules | None | `merge_pull_request` |
+| `required-checks` | Check names that must have passed on the pull request's head commit in addition to base-branch rules | None | `merge_pull_request` |
 | `required-approvers` | Account logins of which at least one must have approved the pull request's head commit | None | `merge_pull_request` |
 | `allowed-reviewers`, `allowed-team-reviewers` | Accounts and teams the agent is permitted to request for review | Any | `add_reviewer` |
 | `side` | Default diff side when omitted by the agent: `LEFT` or `RIGHT` | `RIGHT` | `create_pull_request_review_comment` |
@@ -421,6 +421,11 @@ area to its GitHub equivalent.
 | Store concept | GitHub equivalent |
 | --- | --- |
 | Check | A check run or commit status on the pull request's head commit |
+| Running check | A check run that has not completed, or a commit status of `pending` |
+| Passed check | A check run that concluded `success`, `neutral` or `skipped`, or a commit status of `success` |
+| Failed check | A check run that concluded `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure` or `stale`, or a commit status of `failure` or `error` |
+| Check's description | A check run's output title, or a commit status's description |
+| Store CI job | A GitHub Actions job |
 | Required base-branch check | A required status check on the base branch, configured in rulesets or branch protection and matched by name |
 | Store CI run | A GitHub Actions workflow run |
 | Merge permitted by the store | GitHub reports that the pull request can be merged under its base branch's rules |

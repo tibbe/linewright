@@ -247,8 +247,8 @@ the turn ends. The prompt itself tells the agent what work to do.
   | [`prompts/parts/attachment-secret.md`](prompts/parts/attachment-secret.md) | error reason when the attachment file contains a secret | `{{file}}`: the path. `{{variable}}`: the variable containing that secret |
 
 - **No extra context.** Linewright puts nothing else into the prompt. The agent
-  reads any additional context it needs from the store itself, such as failing
-  checks and their logs, other issues or pull request diffs
+  reads any additional context it needs from the store itself, such as the
+  logs of failed checks, other issues or pull request diffs
   ([Session capabilities](sessions.md#session-capabilities)).
 - **Result schema.** Linewright appends each stage's result schema after the
   stage's prompt using [`prompts/parts/result.md`](prompts/parts/result.md).
