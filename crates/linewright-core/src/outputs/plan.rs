@@ -13,7 +13,7 @@ use super::asked::{
 use super::names::{Needs, OutputName, SettingName};
 use super::settings::{Settings, Target};
 use crate::checks::CommitChecks;
-use crate::domain::{CheckState, Item, Login, MergeMethod, Number, UpdateMethod};
+use crate::domain::{Item, Login, MergeMethod, Number, UpdateMethod};
 use crate::store::branch_glob::BranchGlob;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
@@ -368,12 +368,7 @@ impl PullShown {
         if let Some(check) = settings
             .texts(SettingName::RequiredChecks)
             .iter()
-            .find(|name| {
-                !self
-                    .checks
-                    .iter()
-                    .any(|check| &check.name == *name && check.state == CheckState::Passed)
-            })
+            .find(|name| !self.checks.passed(name))
         {
             return Some(format!(
                 "the check `{check}` has not succeeded on the head of {number}"
