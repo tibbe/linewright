@@ -13,7 +13,7 @@ use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
 use crate::store::operations::{Reason, RunFacts, Write};
 use crate::store::{NewReview, ReviewComment, ReviewEvent, Side};
-use crate::testing::statuses_on;
+use crate::testing::{checks_on, no_app_check, status_check, statuses_on};
 
 /// A run on the issue #7 with the pull request #8.
 fn run_with_pull() -> RunFacts {
@@ -218,6 +218,31 @@ fn each_condition_of_the_merge_skips_it_and_says_why() {
             }
         ),
         "none of `carol`, `dan` has approved the head of #8"
+    );
+}
+
+#[test_log::test]
+fn a_required_check_with_a_failed_check_of_its_name_skips_the_merge_though_another_passed() {
+    let planned = merging(
+        "merge_pull_request: { allowed-base-branches: [main], required-checks: [test] }\n",
+        &json!({}),
+        PullShown {
+            checks: checks_on(
+                "c0ffee",
+                [
+                    status_check("test", CheckState::Passed),
+                    no_app_check("test", CheckState::Failed),
+                ],
+            ),
+            ..mergeable()
+        },
+    );
+
+    assert_eq!(
+        planned,
+        Ok(Planned::Skip(
+            "the check `test` has not succeeded on the head of #8".into()
+        ))
     );
 }
 

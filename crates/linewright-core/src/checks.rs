@@ -520,12 +520,17 @@ impl CommitChecks {
         &self.commit
     }
 
-    /// Whether the check name `name` has passed on the commit: some check
-    /// with the name has passed.
+    /// Whether the check name `name` has passed on the commit: at least one
+    /// check has the name, and every check with the name has passed. Each
+    /// source's check is its latest run, so a run superseded by its source's
+    /// later run doesn't count.
     pub fn passed(&self, name: &str) -> bool {
-        self.checks
+        let mut named = self
+            .checks
             .iter()
-            .any(|check| check.name.as_str() == name && check.state == CheckState::Passed)
+            .filter(|check| check.name.as_str() == name)
+            .peekable();
+        named.peek().is_some() && named.all(|check| check.state == CheckState::Passed)
     }
 
     pub fn iter(&self) -> std::slice::Iter<'_, Check> {
