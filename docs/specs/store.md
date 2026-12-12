@@ -470,6 +470,14 @@ are enabled, Linewright also processes GitHub webhook deliveries as they arrive
   - the commit has been in these sets for less than 10 minutes;
   - a workflow run attempt on the commit completed since the previous poll;
   - the commit's previous CI read was more than an hour ago.
+
+  A check suite with no check runs does not count as still running.
+
+  A push adds its commits to the set of commits pushed in the last 24 hours
+  only when the push meets both of these conditions:
+  - Linewright first observed the repository before the push;
+  - an `on` entry used `check_suite_completed` or `commit_status` at the time
+    of the push.
 - **Other commits.** Check suites and commit statuses on commits outside those
   two sets produce no events during polling, except when referenced by a
   webhook delivery ([Deliveries](webhooks.md#deliveries)).
