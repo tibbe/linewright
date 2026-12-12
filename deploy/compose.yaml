@@ -26,7 +26,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:exec,size=1g
-    pids_limit: 1024
+    pids_limit: 8192
     logging:
       driver: json-file
       options: {max-size: 50m, max-file: "3"}
