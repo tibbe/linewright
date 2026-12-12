@@ -8,8 +8,8 @@ use linewright_core::domain::{Login, Number, Openness, Timestamp};
 use linewright_core::store::NewIssue;
 use linewright_core::store::PushMode;
 use linewright_core::store::changes::{
-    Changes, Compared, Cursor, Happened, ItemRead, Mergeable, Reviewer, StoreIssue, StorePull,
-    Watched,
+    Changes, Compared, Cursor, Happened, ItemRead, Mergeable, PushReads, Reviewer, StoreIssue,
+    StorePull, StoreReads, Watched,
 };
 use linewright_core::store::json::{IssueState, PullState};
 
@@ -545,7 +545,33 @@ async fn a_push_is_read_with_its_pusher_and_the_paths_and_commits_it_pushes(
     };
     equal("the paths", &paths, &vec![path])?;
     equal("how many commits", &commits.len(), &2)?;
-    equal("the last commit", &commits[1], &branch.head)
+    equal("the last commit", &commits[1], &branch.head)?;
+    for pushes in [PushReads::Listed, PushReads::Skipped] {
+        let narrowed = sandbox
+            .store()
+            .changes(
+                Some(cursor),
+                &Watched {
+                    reads: StoreReads {
+                        pushes,
+                        attempts: false,
+                    },
+                    ..Watched::default()
+                },
+            )
+            .await?;
+        equal(
+            &format!("the pushes read as {pushes:?}"),
+            &narrowed.pushes,
+            &vec![],
+        )?;
+        equal(
+            &format!("the workflow runs read as {pushes:?}"),
+            &narrowed.attempts,
+            &vec![],
+        )?;
+    }
+    Ok(())
 }
 
 async fn a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each(

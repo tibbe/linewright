@@ -10,7 +10,7 @@ use sqlx::Row as _;
 use crate::database::{Database, parse_time, time_text};
 use crate::domain::Number;
 use crate::store::changes::Cursor;
-use crate::store::events::{ItemObserved, Mark, Observed, Sight};
+use crate::store::events::{ItemObserved, Mark, Observed, OptionalEvent, Sight};
 use crate::workflow_run::{AttemptId, WorkflowRunId};
 
 /// The database's record of what Linewright last saw of the store.
@@ -43,6 +43,7 @@ impl ObservedRecord {
             items: BTreeMap::new(),
             attempts: BTreeMap::new(),
             marks: BTreeMap::new(),
+            heeded: BTreeMap::new(),
         };
         for row in sqlx::query("SELECT number, through, at_through, conflicts FROM observed_items")
             .fetch_all(pool)
@@ -90,6 +91,17 @@ impl ObservedRecord {
                 serde_json::from_str(row.try_get("mark")?)
                     .context("reading a push, a check suite or a status seen")?,
                 parse_time(row.try_get("at")?)?,
+            );
+        }
+        for row in sqlx::query("SELECT event, since FROM observed_heeded")
+            .fetch_all(pool)
+            .await
+            .with_context(reading)?
+        {
+            observed.heeded.insert(
+                OptionalEvent::from_name(row.try_get("event")?)
+                    .context("reading an event that an `on` entry uses")?,
+                parse_time(row.try_get("since")?)?,
             );
         }
         Ok(observed)
@@ -181,6 +193,26 @@ impl ObservedRecord {
                 .await
                 .with_context(keeping)?;
         }
+        for event in before.heeded.keys() {
+            if !after.heeded.contains_key(event) {
+                sqlx::query("DELETE FROM observed_heeded WHERE event = ?")
+                    .bind(event.event().name())
+                    .execute(&mut *tx)
+                    .await
+                    .with_context(keeping)?;
+            }
+        }
+        for (event, since) in &after.heeded {
+            if before.heeded.get(event) == Some(since) {
+                continue;
+            }
+            sqlx::query("INSERT OR REPLACE INTO observed_heeded (event, since) VALUES (?, ?)")
+                .bind(event.event().name())
+                .bind(time_text(*since))
+                .execute(&mut *tx)
+                .await
+                .with_context(keeping)?;
+        }
         tx.commit().await.with_context(keeping)
     }
 }
@@ -258,6 +290,11 @@ mod tests {
                 (Mark::Suite(127_244_669_569), at(9, 20)),
             ]
             .into(),
+            heeded: [
+                (OptionalEvent::Push, at(10, 0)),
+                (OptionalEvent::CheckSuiteCompleted, at(10, 0)),
+            ]
+            .into(),
         };
         let mut second = first.clone();
         second.sight = Some(Sight {
@@ -286,6 +323,11 @@ mod tests {
             at(10, 2),
         );
 
+        second.heeded.remove(&OptionalEvent::Push);
+        second
+            .heeded
+            .insert(OptionalEvent::WorkflowRunCompleted, at(10, 3));
+
         record.keep(&nothing, &first).await.unwrap();
         record.keep(&first, &second).await.unwrap();
         drop(record);
@@ -297,5 +339,57 @@ mod tests {
 
         assert_eq!(nothing, Observed::default());
         assert_eq!(reopened.load().await.unwrap(), second);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_upgrade_has_each_optional_event_heeded_since_linewright_first_saw_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = Database::before_observed_heeded(dir.path()).await;
+        sqlx::raw_sql(
+            "INSERT INTO observed (id, first_sight, cursor)
+                VALUES (1, '2026-12-01T09:00:00.000Z', '2026-12-02T09:00:00.000Z');",
+        )
+        .execute(before.pool())
+        .await
+        .unwrap();
+        drop(before);
+
+        let observed = ObservedRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        )
+        .load()
+        .await
+        .unwrap();
+
+        assert_eq!(
+            observed.heeded,
+            [
+                (OptionalEvent::Push, at(9, 0)),
+                (OptionalEvent::PullRequestSynchronized, at(9, 0)),
+                (OptionalEvent::CheckSuiteCompleted, at(9, 0)),
+                (OptionalEvent::CommitStatus, at(9, 0)),
+                (OptionalEvent::WorkflowRunCompleted, at(9, 0)),
+            ]
+            .into()
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_upgrade_before_linewright_saw_the_repository_heeds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Database::before_observed_heeded(dir.path()).await);
+
+        let observed = ObservedRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        )
+        .load()
+        .await
+        .unwrap();
+
+        assert_eq!(observed, Observed::default());
     }
 }

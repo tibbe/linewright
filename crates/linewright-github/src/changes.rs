@@ -12,8 +12,8 @@ use futures_util::future::try_join_all;
 use linewright_core::domain::{Check, Login, Number, Openness, Timestamp};
 use linewright_core::store::Store as _;
 use linewright_core::store::changes::{
-    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, Reviewer,
-    StoreIssue, StorePull, ThreadIds, Watched,
+    Approval, Changes, Cursor, Happened, ItemRead, MergeState, Mergeable, Merged, PushReads,
+    Reviewer, StoreIssue, StorePull, ThreadIds, Watched,
 };
 use linewright_core::store::events::KEPT;
 use linewright_core::store::json::{
@@ -769,10 +769,11 @@ enum Reads<'a> {
     /// neither pushes nor teams.
     FirstSight,
     /// A read of what changed since `since`, whose pushes to the repository's
-    /// branches are `pushes`.
+    /// branches are `pushes`: `None` where it reads no push, not even of a
+    /// fork's pull request.
     Since {
         since: Timestamp,
-        pushes: &'a [Pushed],
+        pushes: Option<&'a [Pushed]>,
     },
     /// A read of items named.
     Named,
@@ -800,8 +801,15 @@ impl<'a> Reads<'a> {
         updated_at: Timestamp,
     ) -> PushesFrom<'a> {
         match (self, &head.repository) {
-            (Reads::FirstSight, _) | (_, HeadRepository::Gone) => PushesFrom::Nowhere,
-            (Reads::Since { pushes, .. }, HeadRepository::Same) => PushesFrom::These(pushes),
+            (Reads::FirstSight | Reads::Since { pushes: None, .. }, _)
+            | (_, HeadRepository::Gone) => PushesFrom::Nowhere,
+            (
+                Reads::Since {
+                    pushes: Some(pushes),
+                    ..
+                },
+                HeadRepository::Same,
+            ) => PushesFrom::These(pushes),
             (Reads::Since { since, .. }, HeadRepository::Fork(_)) if updated_at < *since => {
                 PushesFrom::Nowhere
             }
@@ -841,7 +849,7 @@ impl GitHub {
             }
         };
         let attempts = async {
-            match since {
+            match since.filter(|_| watched.reads.attempts) {
                 Some(since) => {
                     self.completed_attempts(since.0 - KEPT, &watched.attempts)
                         .await
@@ -850,7 +858,7 @@ impl GitHub {
             }
         };
         let pushed = async {
-            match since {
+            match since.filter(|_| watched.reads.pushes != PushReads::Skipped) {
                 Some(since) => self.pushes_since(since).await,
                 None => anyhow::Ok(vec![]),
             }
@@ -878,12 +886,16 @@ impl GitHub {
         let reads = match since {
             Some(since) => Reads::Since {
                 since: since.0,
-                pushes: &pushed,
+                pushes: (watched.reads.pushes != PushReads::Skipped).then_some(pushed.as_slice()),
             },
             None => Reads::FirstSight,
         };
+        let compared = match watched.reads.pushes {
+            PushReads::Compared => pushed.as_slice(),
+            PushReads::Listed | PushReads::Skipped => &[],
+        };
         let pushes = try_join_all(
-            pushed
+            compared
                 .iter()
                 .cloned()
                 .map(|push| self.push_read(push, &watched.pushes)),
@@ -1112,7 +1124,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use linewright_core::domain::{CheckState, Openness};
-    use linewright_core::store::changes::{Compared, PushRead};
+    use linewright_core::store::changes::{Compared, PushRead, StoreReads};
     use serde_json::Value;
 
     use super::*;
@@ -1644,7 +1656,7 @@ mod tests {
         let since = at("2026-12-01T10:00:00Z");
         let poll = Reads::Since {
             since,
-            pushes: &pushes,
+            pushes: Some(&pushes),
         };
         let same = head(HeadRepository::Same);
         let fork = head(HeadRepository::Fork("SebTardif/cli".into()));
@@ -1676,6 +1688,18 @@ mod tests {
             Reads::FirstSight.pushes_from(&fork, "cli/cli", since),
             PushesFrom::Nowhere
         );
+        let unlisted = Reads::Since {
+            since,
+            pushes: None,
+        };
+        assert_eq!(
+            [
+                unlisted.pushes_from(&same, "cli/cli", since),
+                unlisted.pushes_from(&fork, "cli/cli", since),
+            ],
+            [PushesFrom::Nowhere, PushesFrom::Nowhere],
+            "a read that reads no push"
+        );
     }
 
     #[test_log::test]
@@ -1684,7 +1708,7 @@ mod tests {
         let since = at("2026-12-01T10:00:00Z");
         let poll = Reads::Since {
             since,
-            pushes: &pushes,
+            pushes: Some(&pushes),
         };
 
         assert!(poll.reads_teams(Some(since)));
@@ -1928,6 +1952,84 @@ mod tests {
             "no commit's CI and no open pull request's head is read"
         );
         assert_eq!((changes.suites, changes.statuses), (vec![], vec![]));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_read_of_what_changed_that_needs_no_push_and_no_workflow_run_lists_neither() {
+        let sent = Arc::<Sent>::default();
+        let github = recorded_github(sent.clone()).await;
+
+        let changes = github
+            .read_changes(
+                Some(Cursor(at("2026-12-01T15:40:00Z"))),
+                &Watched {
+                    pulls: [Number(1804), Number(1827)].into(),
+                    reads: StoreReads {
+                        pushes: PushReads::Skipped,
+                        attempts: false,
+                    },
+                    ..Watched::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let listed: Vec<String> = sent
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(r, _)| r.clone())
+            .filter(|r| r.starts_with("GET "))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "GET /repos/tibbe/linewright/issues",
+                "GET /repos/tibbe/linewright/issues/comments",
+            ],
+            "no listing of the pushes or of the workflow runs"
+        );
+        assert_eq!(changes.items.len(), 7);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn a_read_of_what_changed_that_lists_the_pushes_alone_compares_none() {
+        let sent = Arc::<Sent>::default();
+        let github = recorded_github_of(sent.clone(), true).await;
+
+        let changes = github
+            .read_changes(
+                Some(Cursor(at("2026-12-01T19:36:45Z"))),
+                &Watched {
+                    reads: StoreReads {
+                        pushes: PushReads::Listed,
+                        attempts: true,
+                    },
+                    ..Watched::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let requests: Vec<String> = sent
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect();
+        assert!(
+            requests
+                .iter()
+                .any(|r| r.starts_with("GET /repos/tibbe/linewright/activity")),
+            "{requests:?}"
+        );
+        assert!(
+            !requests.iter().any(|r| r.contains("/compare/")),
+            "{requests:?}"
+        );
+        assert_eq!(changes.pushes, []);
     }
 
     #[test_log::test(tokio::test)]

@@ -32,7 +32,9 @@ use crate::environment::{self, Environment, SetupRead};
 use crate::harness::GhReach;
 use crate::harness::Harness;
 use crate::holds::{Drain, InForce, Memory};
-use crate::pipeline::{self, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor};
+use crate::pipeline::{
+    self, Entry, Files, FilesRead, Outcome, Pipeline, Problem, StageName, WaitFor,
+};
 use crate::repo_files::{self, RepoLayer};
 use crate::run::{self, Driven, Drove, KeptStage, LinewrightEnv, Restored, Shell, Stop, Stopping};
 use crate::runs::{
@@ -48,7 +50,7 @@ use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
 use crate::store::changes::{Changes, CommitCi, Watched};
-use crate::store::events::{self, Event, KEPT, Observed, Observing, Read};
+use crate::store::events::{self, Event, KEPT, Observed, Observing, Read, Used};
 use crate::store::filters::EventName;
 use crate::store::json::EventJson;
 use crate::store::observed::ObservedRecord;
@@ -557,6 +559,17 @@ impl Factory {
             attempts: self.observed.attempts.keys().copied().collect(),
             pushes: self.observed.pushes(),
             open_pulls: false,
+            reads: self.used().store_reads(),
+        }
+    }
+
+    /// The optional events that the `on` entries of the files that runs
+    /// start from use; while Linewright has had no files it could use since
+    /// it started, those that the last files it could use did.
+    fn used(&self) -> Used {
+        match &self.pipeline.files {
+            Some(files) => Used::of(files.pipeline().on().iter().map(Entry::event)),
+            None => Used::of(self.observed.heeded.keys().map(|event| event.event())),
         }
     }
 
@@ -568,11 +581,11 @@ impl Factory {
     }
 
     /// Reads what changed in the store since the last read, and `watched`
-    /// beside it. Once Linewright has seen the store, it reads with it the CI
-    /// of `commits` and of the commits whose CI is due: of the heads of the
-    /// open pull requests, of the commits pushed that Linewright remembers
-    /// and of the commits of the pushes that it reads. Returns how many items
-    /// it read.
+    /// beside it. Once Linewright has seen the store, and while an `on`
+    /// entry uses a CI event, it reads with it the CI of `commits` and of the
+    /// commits whose CI is due: of the heads of the open pull requests, of
+    /// the commits pushed that Linewright remembers and of the commits of the
+    /// pushes that it reads. Returns how many items it read.
     async fn read_changes_with(
         &mut self,
         watched: Watched,
@@ -580,6 +593,7 @@ impl Factory {
     ) -> Result<Items> {
         let now = self.clock.now();
         let cursor = self.observed.cursor();
+        let reads_ci = cursor.is_some() && self.used().ci();
         let changes = async {
             self.store
                 .changes(cursor, &watched)
@@ -587,7 +601,7 @@ impl Factory {
                 .context("reading what changed in the store")
         };
         let open_heads = async {
-            if cursor.is_none() {
+            if !reads_ci {
                 return Ok(BTreeSet::new());
             }
             self.store
@@ -596,7 +610,7 @@ impl Factory {
                 .context("reading the heads of the open pull requests")
         };
         let (mut read, open_heads) = tokio::try_join!(changes, open_heads)?;
-        let ci_read = if cursor.is_some() {
+        let ci_read = if reads_ci {
             let (asked, ci) = self.read_due_ci(&read, open_heads, commits, now).await?;
             for commit in &ci {
                 read.suites.extend(commit.suites.iter().cloned());
@@ -607,7 +621,7 @@ impl Factory {
             None
         };
         let items = Items(read.items.len());
-        self.observe(read, Read::SinceCursor).await?;
+        self.observe(read, Read::SinceCursor, now).await?;
         if let Some((asked, ci)) = ci_read {
             self.ci_schedule.read(&asked, &ci, now);
         }
@@ -666,6 +680,7 @@ impl Factory {
     /// to the default branch every open pull request; as it is before
     /// Linewright first saw the store. Returns how many items it read.
     async fn read_delivered(&mut self, subjects: BTreeSet<Subject>) -> Result<Items> {
+        let now = self.clock.now();
         let mut watched = self.watched();
         let mut commits = BTreeSet::new();
         let names_changes = webhook::watch(
@@ -686,27 +701,30 @@ impl Factory {
                         .await
                         .with_context(|| format!("reading {item}"))?,
                 ),
-                Subject::WorkflowRuns => {
+                Subject::WorkflowRuns if watched.reads.attempts => {
                     read.attempts = self
                         .store
                         .completed_attempts(cursor.0 - KEPT, &watched.attempts)
                         .await
                         .context("reading the workflow runs")?;
-                    self.ci_schedule
-                        .attempted(read.attempts.iter().map(|attempt| attempt.commit.clone()));
+                    if self.used().ci() {
+                        self.ci_schedule
+                            .attempted(read.attempts.iter().map(|attempt| attempt.commit.clone()));
+                    }
                 }
-                Subject::Commit(_) | Subject::Push(_) => {}
+                Subject::WorkflowRuns | Subject::Commit(_) | Subject::Push(_) => {}
             }
         }
         let items = Items(read.items.len());
-        self.observe(read, Read::Named).await?;
+        self.observe(read, Read::Named, now).await?;
         Ok(items)
     }
 
-    /// Derives the events that `read` shows, marks the board's items that it
-    /// read as changed, keeps those marks and then what Linewright saw with
-    /// it, and keeps the events. Fails where either cannot be kept.
-    async fn observe(&mut self, read: Changes, scope: Read) -> Result<()> {
+    /// Derives the events that `read`, begun at `began`, shows, marks the
+    /// board's items that it read as changed, keeps those marks and then what
+    /// Linewright saw with it, and keeps the events. Fails where either
+    /// cannot be kept.
+    async fn observe(&mut self, read: Changes, scope: Read, began: Timestamp) -> Result<()> {
         for item in &read.items {
             self.pipeline.saw(item);
         }
@@ -725,8 +743,9 @@ impl Factory {
             read,
             Observing {
                 linewright: &self.linewright,
-                now: self.clock.now(),
+                now: began,
                 read: scope,
+                used: &self.used(),
             },
         );
         self.observed_record.keep(&self.observed, &observed).await?;
