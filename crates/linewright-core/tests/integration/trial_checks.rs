@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use chrono::TimeDelta;
 use linewright_core::benchmarks::Benchmarks;
-use linewright_core::checks::{Check, JobId, NonBlank, Reporter};
+use linewright_core::checks::{Check, JobId, NonBlank, Reporter, WorkflowId};
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::CheckState;
 use linewright_core::harness::Purpose;
@@ -89,8 +89,10 @@ fn commit_in(dir: &Path) {
 fn failed_test() -> Check {
     Check {
         name: NonBlank::new("test").unwrap(),
-        reporter: Reporter::Actions {
+        reporter: Reporter::Job {
             job: JobId(std::num::NonZeroU64::new(4242).unwrap()),
+            workflow: WorkflowId(std::num::NonZeroU64::new(9).unwrap()),
+            event: NonBlank::new("pull_request").unwrap(),
         },
         state: CheckState::Failed,
         description: NonBlank::new("1 test failed"),

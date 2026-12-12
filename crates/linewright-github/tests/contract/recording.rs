@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use linewright_core::domain::Number;
 use linewright_core::git;
 use linewright_core::store::{NewIssue, RecordedItem, Resource};
@@ -205,6 +205,7 @@ async fn a_pull_request_is_recorded_with_its_own_resource(sandbox: Sandbox) -> R
         "the paths",
         &item.resources.keys().cloned().collect::<Vec<_>>(),
         &vec![
+            format!("actions/runs?head_sha={sha}"),
             format!("commits/{sha}/check-runs"),
             format!("commits/{sha}/status"),
             format!("issues/{n}"),
@@ -264,7 +265,28 @@ async fn a_pull_request_is_recorded_with_githubs_answers_about_the_checks_on_its
                 "whether the combined status lists its statuses",
                 &status["statuses"].is_array(),
                 &true,
-            )
+            )?;
+            let workflow_runs = item
+                .resources
+                .get(&format!("actions/runs?head_sha={head}"))
+                .context("no workflow runs of the head")?;
+            let suites: Vec<&Value> = workflow_runs["workflow_runs"]
+                .as_array()
+                .context("the workflow runs are not a list")?
+                .iter()
+                .map(|run| &run["check_suite_id"])
+                .collect();
+            let failed_suite = check_runs["check_runs"]
+                .as_array()
+                .context("the check runs are not a list")?
+                .iter()
+                .find(|run| run["name"].as_str() == Some(failing.as_str()))
+                .map(|run| &run["check_suite"]["id"]);
+            ensure!(
+                failed_suite.is_some_and(|suite| suites.contains(&suite)),
+                "no workflow run of the failing check's suite {failed_suite:?} among {suites:?}"
+            );
+            Ok(())
         })
         .await
 }

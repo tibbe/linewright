@@ -475,7 +475,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::checks::{AppId, CheckRun, Reporter};
+    use crate::checks::{AppId, CheckRun, Reporter, WorkflowId};
     use crate::store::schemas;
     use crate::workflow_run::Conclusion;
 
@@ -846,8 +846,10 @@ mod tests {
 
     #[test_log::test]
     fn a_pull_request_renders_the_checks_on_its_head_last_each_with_what_it_has() {
-        let job = Reporter::Actions {
+        let job = Reporter::Job {
             job: JobId(std::num::NonZeroU64::new(4242).unwrap()),
+            workflow: WorkflowId(std::num::NonZeroU64::new(9).unwrap()),
+            event: NonBlank::new("pull_request").unwrap(),
         };
         let mut failed = run(4242, "test", job, CheckState::Failed);
         failed.check.description = NonBlank::new("1 test failed");
@@ -864,9 +866,7 @@ mod tests {
                 run(
                     7,
                     "review",
-                    Reporter::App {
-                        app: Some(AppId(946_600)),
-                    },
+                    Reporter::App(AppId(946_600)),
                     CheckState::Running,
                 ),
             ],

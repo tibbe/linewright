@@ -23,6 +23,10 @@ pub const REST_STATUS_1155: &str = include_str!("fixtures/rest-status-1155.json"
 pub const REST_REPOSITORY: &str = include_str!("fixtures/rest-repository.json");
 pub const REST_RULES_MAIN: &str = include_str!("fixtures/rest-rules-main.json");
 pub const REST_USER: &str = include_str!("fixtures/rest-user.json");
+/// The workflow runs whose head is #1155's head, `105fad6`: one page of
+/// its one run, of CI on `pull_request`, whose check suite has all 14 of
+/// its check runs.
+pub const REST_WORKFLOW_RUNS_1155: &str = include_str!("fixtures/rest-workflow-runs-1155.json");
 pub const WORKFLOW_RUN_FORK_MAIN: &str = include_str!("fixtures/workflow-run-fork-main.json");
 pub const WORKFLOW_RUN_RE_RUN_THREE_TIMES: &str =
     include_str!("fixtures/workflow-run-re-run-three-times.json");

@@ -1336,12 +1336,14 @@ impl GitHub {
                 .map(git::CommitId::from)
                 .with_context(|| format!("GitHub gives pull request {number} no head commit"))?;
             resources.insert(path(Resource::Pull), pull);
-            let (check_runs, status) = tokio::try_join!(
-                self.check_answer(&head, CheckResource::CheckRuns),
-                self.check_answer(&head, CheckResource::Status),
-            )?;
+            let CheckAnswered {
+                check_runs,
+                status,
+                workflow_runs,
+            } = self.check_answers(&head).await?;
             resources.insert(CheckResource::CheckRuns.path(&head), check_runs);
             resources.insert(CheckResource::Status.path(&head), status);
+            resources.insert(CheckResource::WorkflowRuns.path(&head), workflow_runs);
         }
         Ok(RecordedItem { number, resources })
     }
@@ -1920,13 +1922,39 @@ impl GitHub {
         Ok(page)
     }
 
+    /// GitHub's answers about the checks on `commit`, each as
+    /// [`GitHub::check_answer`] gives it. The workflow runs are read once
+    /// the check runs have been, so that the workflow run of each check run
+    /// read is among them: GitHub Actions adds a job's check run to the
+    /// check suite of a workflow run it has already made
+    /// (<https://docs.github.com/en/rest/guides/using-the-rest-api-to-interact-with-checks#about-check-suites>).
+    async fn check_answers(&self, commit: &git::CommitId) -> Result<CheckAnswered> {
+        let ((check_runs, workflow_runs), status) = tokio::try_join!(
+            async {
+                let check_runs = self.check_answer(commit, CheckResource::CheckRuns).await?;
+                let workflow_runs = self
+                    .check_answer(commit, CheckResource::WorkflowRuns)
+                    .await?;
+                Ok::<_, anyhow::Error>((check_runs, workflow_runs))
+            },
+            self.check_answer(commit, CheckResource::Status),
+        )?;
+        Ok(CheckAnswered {
+            check_runs,
+            status,
+            workflow_runs,
+        })
+    }
+
     /// GitHub's answer `resource` about `commit`, with the items of its list
     /// on every page joined: the first page's answer, listing them all.
     /// Each page is read as [`GitHub::kept_page`] reads it, following each
     /// page's link to the next.
     async fn check_answer(&self, commit: &git::CommitId, resource: CheckResource) -> Result<Value> {
         let list = resource.list();
-        let first = self.repo_path(&format!("/{}?per_page=100", resource.path(commit)));
+        let path = resource.path(commit);
+        let separator = if path.contains('?') { '&' } else { '?' };
+        let first = self.repo_path(&format!("/{path}{separator}per_page=100"));
         let mut answer: Option<Value> = None;
         let mut items = vec![];
         let mut url = Some(first);
@@ -2058,6 +2086,14 @@ struct KeptPage {
     etag: Option<String>,
     body: String,
     next: Option<String>,
+}
+
+/// GitHub's answers about the checks on one commit, each with the items of
+/// its list on every page joined.
+struct CheckAnswered {
+    check_runs: Value,
+    status: Value,
+    workflow_runs: Value,
 }
 
 /// The most pages a [`KeptPages`] keeps.
@@ -4984,12 +5020,16 @@ impl Store for GitHub {
     /// <https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference>
     /// and
     /// <https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference>
+    /// and
+    /// <https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository>
     async fn commit_check_answers(&self, commit: &git::CommitId) -> Result<CheckAnswers> {
-        let (check_runs, status) = tokio::try_join!(
-            self.check_answer(commit, CheckResource::CheckRuns),
-            self.check_answer(commit, CheckResource::Status),
-        )?;
-        CheckAnswers::of(&check_runs, &status).map_err(anyhow::Error::msg)
+        let answered = self.check_answers(commit).await?;
+        CheckAnswers::of(
+            &answered.check_runs,
+            &answered.status,
+            Some(&answered.workflow_runs),
+        )
+        .map_err(anyhow::Error::msg)
     }
 
     /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
@@ -7744,8 +7784,10 @@ mod recording_tests {
     /// What GitHub answered, read with [`API_VERSION`], for each REST path
     /// under tibbe/linewright that recording #1130, #1155 and #1158 and the
     /// heads of `main` and `1158-no-such-branch` reads, on 2026-11-12, and
-    /// that recording the properties reads, on 2026-11-15: each listing's
-    /// first page, and its second as none.
+    /// that recording the properties reads, on 2026-11-15, and the workflow
+    /// runs whose head is #1155's, on 2026-12-12: each listing's first page,
+    /// and its second as none. A path filtered to a head ends in its
+    /// `?head_sha=`.
     fn recorded(path: &str, page: Option<&str>) -> Option<(Status, &'static str)> {
         let found = |body| Some((Status::OK, body));
         let parentless = Some((
@@ -7784,6 +7826,9 @@ mod recording_tests {
             }
             ("commits/105fad64486a87d86d9d76242beb6e4aff6dd4e0/status", None) => {
                 found(linewright_core::store::fixtures::REST_STATUS_1155)
+            }
+            ("actions/runs?head_sha=105fad64486a87d86d9d76242beb6e4aff6dd4e0", None) => {
+                found(linewright_core::store::fixtures::REST_WORKFLOW_RUNS_1155)
             }
             ("issues/1130/parent" | "issues/1155/parent", None) => parentless,
             ("git/ref/heads/main", None) => found(include_str!("fixtures/rest-ref-main.json")),
@@ -7853,6 +7898,10 @@ mod recording_tests {
             Query(query): Query<BTreeMap<String, String>>,
             headers: HeaderMap,
         ) -> (Status, &'static str) {
+            let path = match query.get("head_sha") {
+                Some(head) => format!("{path}?head_sha={head}"),
+                None => path,
+            };
             pinned(
                 &headers,
                 recorded(&path, query.get("page").map(String::as_str)),
@@ -7973,6 +8022,10 @@ mod recording_tests {
                         (
                             "commits/105fad64486a87d86d9d76242beb6e4aff6dd4e0/status",
                             linewright_core::store::fixtures::REST_STATUS_1155
+                        ),
+                        (
+                            "actions/runs?head_sha=105fad64486a87d86d9d76242beb6e4aff6dd4e0",
+                            linewright_core::store::fixtures::REST_WORKFLOW_RUNS_1155
                         ),
                     ]
                 ),

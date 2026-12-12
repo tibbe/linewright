@@ -1019,8 +1019,13 @@ changes the pull request's head commit), the run fails.
 | `checks` | All checks on the wait's commit to settle | `passed` (no check failed), `failed` (at least one check failed) |
 | `merge-allowed` | GitHub to permit merging the pull request at the wait's commit under base-branch rules | `allowed` (ready to merge), `behind` (blocked only because the branch is behind the default branch) |
 
-Checks include both check runs and commit statuses. A commit's checks count as
-**settled** once all four conditions are met:
+Checks include both check runs and commit statuses. Each check counts once, by
+its latest run. Checks of the same name from different sources count separately:
+the jobs of two workflows, the runs of one job triggered by `push` and by
+`pull_request`, the check runs of two GitHub Apps, and a commit status. A
+workflow triggered again on the same commit, such as by a label, gives a newer
+run of the same checks. A commit's checks count as **settled** once all four
+conditions are met:
 
 1. At least one check has reported (a commit with zero checks waits until
    `deadline`).

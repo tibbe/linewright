@@ -337,7 +337,9 @@ fn resource<T: DeserializeOwned>(item: &RecordedItem, resource: Resource) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checks::{CheckState, JobId};
+    use std::num::NonZeroU64;
+
+    use crate::checks::{AppId, CheckState, JobId, NonBlank, Reporter, WorkflowId};
     use crate::store::fixtures;
 
     fn at(time: &str) -> Timestamp {
@@ -523,8 +525,9 @@ mod tests {
         }
     }
 
-    #[test_log::test]
-    fn a_pull_request_reads_with_the_checks_on_its_head() {
+    /// [`open_pull_1155`], with GitHub's answers about the check runs and the
+    /// status of its head.
+    fn open_pull_1155_with_checks() -> RecordedItem {
         let mut item = open_pull_1155();
         item.resources.extend([
             (
@@ -536,6 +539,16 @@ mod tests {
                 serde_json::from_str(fixtures::REST_STATUS_1155).unwrap(),
             ),
         ]);
+        item
+    }
+
+    #[test_log::test]
+    fn a_pull_request_reads_with_the_checks_on_its_head() {
+        let mut item = open_pull_1155_with_checks();
+        item.resources.insert(
+            format!("actions/runs?head_sha={HEAD_1155}"),
+            serde_json::from_str(fixtures::REST_WORKFLOW_RUNS_1155).unwrap(),
+        );
 
         let read = read(&item, &every(&[1155]), &BTreeMap::new()).unwrap();
 
@@ -567,8 +580,31 @@ mod tests {
         );
         let ci = checks.iter().find(|check| check.name == "ci").unwrap();
         assert_eq!(
-            ci.reporter.job(),
-            Some(JobId(std::num::NonZeroU64::new(131_114_203_831).unwrap()))
+            ci.reporter,
+            Reporter::Job {
+                job: JobId(NonZeroU64::new(131_114_203_831).unwrap()),
+                workflow: WorkflowId(NonZeroU64::new(378_387_676).unwrap()),
+                event: NonBlank::new("pull_request").unwrap(),
+            }
+        );
+    }
+
+    #[test_log::test]
+    fn a_pull_request_recorded_without_its_workflow_runs_reads_each_check_run_with_its_app() {
+        let read = read(
+            &open_pull_1155_with_checks(),
+            &every(&[1155]),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        let checks = pull_of(&read).checks.as_ref().unwrap();
+        assert_eq!(checks.iter().count(), 14);
+        assert!(
+            checks
+                .iter()
+                .all(|check| check.reporter == Reporter::App(AppId(15368))),
+            "{checks:?}"
         );
     }
 

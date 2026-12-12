@@ -2,9 +2,11 @@
 //! answers.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use axum::http::{HeaderMap, StatusCode as Status, Uri};
+use linewright_core::checks::{JobId, NonBlank, Reporter, WorkflowId};
 use linewright_core::git::CommitId;
 use linewright_core::store::Store;
 use serde_json::Value;
@@ -23,9 +25,11 @@ fn recorded(text: &str) -> Value {
 }
 
 /// The answers the fake GitHub gives for [`COMMIT`]: its check runs, both
-/// pages of them, and the combined status that
-/// `fixtures/status-kubernetes.json` records, of 13 statuses.
-fn answers() -> (Value, Value) {
+/// pages of them, the combined status that
+/// `fixtures/status-kubernetes.json` records, of 13 statuses, and its 4
+/// workflow runs, as GitHub listed them: CI and Release, each on
+/// `pull_request`, then triggered again on the same head.
+fn answers() -> (Value, Value, Value) {
     let mut runs = recorded(include_str!("fixtures/check-runs-ruff-page-1.json"));
     let page_2 = recorded(include_str!("fixtures/check-runs-ruff-page-2.json"));
     runs["check_runs"]
@@ -35,6 +39,7 @@ fn answers() -> (Value, Value) {
     (
         runs,
         recorded(include_str!("fixtures/status-kubernetes.json")),
+        recorded(include_str!("fixtures/workflow-runs-ruff.json")),
     )
 }
 
@@ -68,22 +73,26 @@ fn paged(answer: &Value, list: &str, query: &str, url: &str) -> (Value, Option<S
 }
 
 /// A GitHub store on [`REPO`], served by a fake GitHub that answers for
-/// [`COMMIT`] with [`answers`], a page at a time, giving each page an `ETag`
-/// and answering 304 to a request sending it in `If-None-Match`, as GitHub
+/// [`COMMIT`] with [`answers`], a page at a time, with pages of `per_page`
+/// workflow runs where 100 are asked for, giving each page an `ETag` and
+/// answering 304 to a request sending it in `If-None-Match`, as GitHub
 /// does
 /// (<https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate>);
 /// with what it answered.
-async fn serving() -> (GitHub, Answered) {
+async fn serving(per_page: usize) -> (GitHub, Answered) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let answered = Answered::default();
-    let (runs, status) = answers();
+    let (runs, status, workflow_runs) = answers();
     let commit = format!("/repos/{REPO}/commits/{COMMIT}");
+    let actions_runs = format!("/repos/{REPO}/actions/runs");
     let app = axum::Router::new().fallback({
         let (base, answered) = (base.clone(), answered.clone());
         move |uri: Uri, headers: HeaderMap| {
             let (base, answered) = (base.clone(), answered.clone());
-            let (runs, status, commit) = (runs.clone(), status.clone(), commit.clone());
+            let (runs, status, workflow_runs) =
+                (runs.clone(), status.clone(), workflow_runs.clone());
+            let (commit, actions_runs) = (commit.clone(), actions_runs.clone());
             async move {
                 let (path, query) = (uri.path(), uri.query().unwrap_or_default());
                 let at = format!("{base}{path}");
@@ -91,6 +100,9 @@ async fn serving() -> (GitHub, Answered) {
                     paged(&runs, "check_runs", query, &at)
                 } else if path == format!("{commit}/status") {
                     paged(&status, "statuses", query, &at)
+                } else if path == actions_runs && query.contains(&format!("head_sha={COMMIT}")) {
+                    let query = query.replace("per_page=100", &format!("per_page={per_page}"));
+                    paged(&workflow_runs, "workflow_runs", &query, &at)
                 } else {
                     answered.lock().unwrap().push((uri.to_string(), 404));
                     return axum::http::Response::builder()
@@ -142,24 +154,34 @@ fn asked(rest: &str) -> String {
     format!("/repos/{REPO}/commits/{COMMIT}/{rest}")
 }
 
+fn asked_runs(page: Option<usize>, per_page: usize) -> String {
+    let page = page.map(|page| format!("page={page}&")).unwrap_or_default();
+    format!("/repos/{REPO}/actions/runs?head_sha={COMMIT}&{page}per_page={per_page}")
+}
+
 #[test_log::test(tokio::test)]
 async fn every_page_of_the_check_runs_and_the_statuses_is_read() {
-    let (github, answered) = serving().await;
+    let (github, answered) = serving(100).await;
 
     let read = github
         .commit_check_answers(&CommitId::from(COMMIT))
         .await
         .unwrap();
 
-    let (runs, status) = answers();
+    let (runs, status, workflow_runs) = answers();
     assert_eq!(read.check_runs.len(), 123);
     assert_eq!(&read.check_runs, runs["check_runs"].as_array().unwrap());
     assert_eq!(&read.statuses, status["statuses"].as_array().unwrap());
+    assert_eq!(
+        &read.workflow_runs,
+        workflow_runs["workflow_runs"].as_array().unwrap()
+    );
     let mut answered = taken(&answered);
     answered.sort();
     assert_eq!(
         answered,
         [
+            (asked_runs(None, 100), 200),
             (asked("check-runs?page=2&per_page=100"), 200),
             (asked("check-runs?per_page=100"), 200),
             (asked("status?per_page=100"), 200),
@@ -169,7 +191,7 @@ async fn every_page_of_the_check_runs_and_the_statuses_is_read() {
 
 #[test_log::test(tokio::test)]
 async fn a_page_github_answers_unchanged_is_the_page_kept() {
-    let (github, answered) = serving().await;
+    let (github, answered) = serving(100).await;
     let commit = CommitId::from(COMMIT);
     let first = github.commit_check_answers(&commit).await.unwrap();
     taken(&answered);
@@ -182,6 +204,7 @@ async fn a_page_github_answers_unchanged_is_the_page_kept() {
     assert_eq!(
         answered,
         [
+            (asked_runs(None, 100), 304),
             (asked("check-runs?page=2&per_page=100"), 304),
             (asked("check-runs?per_page=100"), 304),
             (asked("status?per_page=100"), 304),
@@ -194,7 +217,7 @@ async fn a_page_github_answers_unchanged_is_the_page_kept() {
 /// suite, such as `Determine changes`.
 #[test_log::test(tokio::test)]
 async fn the_checks_on_a_commit_are_the_latest_runs_on_every_page_and_its_statuses() {
-    let (github, _) = serving().await;
+    let (github, _) = serving(100).await;
 
     let checks = github.commit_checks(&CommitId::from(COMMIT)).await.unwrap();
 
@@ -203,7 +226,60 @@ async fn the_checks_on_a_commit_are_the_latest_runs_on_every_page_and_its_status
     let determined: Vec<Option<u64>> = checks
         .iter()
         .filter(|check| check.name == "Determine changes")
-        .map(|check| check.reporter.job().map(|job| job.0.get()))
+        .map(|check| check.job().map(|job| job.0.get()))
         .collect();
     assert_eq!(determined, [Some(150_313_284_901)]);
+}
+
+#[test_log::test(tokio::test)]
+async fn every_page_of_the_workflow_runs_is_read_and_one_github_answers_unchanged_is_the_page_kept()
+{
+    let (github, answered) = serving(3).await;
+    let commit = CommitId::from(COMMIT);
+
+    let first = github.commit_check_answers(&commit).await.unwrap();
+    let again = github.commit_check_answers(&commit).await.unwrap();
+
+    let (_, _, workflow_runs) = answers();
+    assert_eq!(
+        &first.workflow_runs,
+        workflow_runs["workflow_runs"].as_array().unwrap()
+    );
+    assert_eq!(again, first);
+    let runs_asked: Vec<(String, u16)> = taken(&answered)
+        .into_iter()
+        .filter(|(asked, _)| asked.contains("/actions/runs"))
+        .collect();
+    assert_eq!(
+        runs_asked,
+        [
+            (asked_runs(None, 100), 200),
+            (asked_runs(Some(2), 3), 200),
+            (asked_runs(None, 100), 304),
+            (asked_runs(Some(2), 3), 304),
+        ]
+    );
+}
+
+/// The CI workflow ran twice on the head, in check suites 132137577225 and
+/// then 132138323601.
+#[test_log::test(tokio::test)]
+async fn a_check_of_a_workflow_run_has_its_job_and_its_workflow_and_event() {
+    let (github, _) = serving(100).await;
+
+    let checks = github.commit_checks(&CommitId::from(COMMIT)).await.unwrap();
+
+    let determined: Vec<&Reporter> = checks
+        .iter()
+        .filter(|check| check.name == "Determine changes")
+        .map(|check| &check.reporter)
+        .collect();
+    assert_eq!(
+        determined,
+        [&Reporter::Job {
+            job: JobId(NonZeroU64::new(150_313_284_901).unwrap()),
+            workflow: WorkflowId(NonZeroU64::new(32_130_301).unwrap()),
+            event: NonBlank::new("pull_request").unwrap(),
+        }]
+    );
 }

@@ -356,20 +356,34 @@ pub struct CheckRecord {
     pub log: String,
 }
 
-/// GitHub's answers about the check runs and the commit statuses of
-/// `records`, as GitHub gives them: a run of GitHub Actions has its job's
-/// ID, and every other run the position of its record, from 1.
+/// GitHub's answers about the check runs, the commit statuses and the
+/// workflow runs of `records`, as GitHub gives them: each check run is of a
+/// check suite of its own, which a workflow run has where a job reported
+/// it. A job's run has the job's ID, and every other run the position of
+/// its record, from 1, as do its suite and its workflow run.
 fn check_answers(records: &[CheckRecord]) -> CheckAnswers {
     let mut answers = CheckAnswers::default();
     for (position, CheckRecord { check, .. }) in (1u64..).zip(records) {
         let url = check.url.as_ref().map(url::Url::as_str);
-        let (id, app) = match check.reporter {
-            Reporter::Actions { job } => (
-                job.0.get(),
-                json!({"id": ACTIONS_APP.0, "slug": ACTIONS_APP.1}),
-            ),
-            Reporter::App { app: Some(app) } => (position, json!({"id": app, "slug": "app"})),
-            Reporter::App { app: None } => (position, Value::Null),
+        let (id, app) = match &check.reporter {
+            Reporter::Job {
+                job,
+                workflow,
+                event,
+            } => {
+                answers.workflow_runs.push(json!({
+                    "id": position,
+                    "check_suite_id": position,
+                    "workflow_id": workflow,
+                    "event": event,
+                }));
+                (
+                    job.0.get(),
+                    json!({"id": ACTIONS_APP.0, "slug": ACTIONS_APP.1}),
+                )
+            }
+            Reporter::App(app) => (position, json!({"id": app, "slug": "app"})),
+            Reporter::NoApp => (position, Value::Null),
             Reporter::Status => {
                 answers.statuses.push(json!({
                     "id": position,
@@ -399,6 +413,7 @@ fn check_answers(records: &[CheckRecord]) -> CheckAnswers {
             "html_url": url,
             "output": {"title": check.description},
             "app": app,
+            "check_suite": {"id": position},
         }));
     }
     answers
@@ -406,7 +421,7 @@ fn check_answers(records: &[CheckRecord]) -> CheckAnswers {
 
 /// GitHub's answers about the checks of `records` on `commit`, as GitHub
 /// gives them and a task keeps them, each by its REST path.
-fn check_resources(commit: &git::CommitId, records: &[CheckRecord]) -> [(String, Value); 2] {
+fn check_resources(commit: &git::CommitId, records: &[CheckRecord]) -> [(String, Value); 3] {
     let answers = check_answers(records);
     [
         (
@@ -422,6 +437,13 @@ fn check_resources(commit: &git::CommitId, records: &[CheckRecord]) -> [(String,
                 "sha": commit,
                 "total_count": answers.statuses.len(),
                 "statuses": answers.statuses,
+            }),
+        ),
+        (
+            CheckResource::WorkflowRuns.path(commit),
+            json!({
+                "total_count": answers.workflow_runs.len(),
+                "workflow_runs": answers.workflow_runs,
             }),
         ),
     ]
