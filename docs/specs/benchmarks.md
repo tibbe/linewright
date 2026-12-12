@@ -104,7 +104,7 @@ properties—together with criteria describing a good result.
 | `target` | The targeted agent stage or group (by stage name), or the whole pipeline |
 | `start` | When the run started, or for a stage task (an agent stage or group), when the run reached the agent stage or entered the group |
 | `entry` | For a task captured from a group, the name of the stage at which the run entered the group at `start` |
-| `items` | The items used to fill `{{item}}` ([Contract](runs.md#contract)), each with only the comments, reviews and threads it had before `start` |
+| `items` | The items used to fill `{{item}}` ([Contract](runs.md#contract)), each with only the comments, reviews and threads it had before `start`. A pull request has the checks that were on its head commit at `start` |
 | `event` | The starting event of the run, used to fill `{{event}}` |
 | `sessions` | For a stage task, the session records of the stage's workers that existed in the run at `start`, truncated to `start` |
 | `repository` | The default branch head at `start` and, if the run's branch already had earlier commits, the run branch head, with the commit history of each |
@@ -235,7 +235,9 @@ trial output instead of GitHub.
   reaches a wait. No checks run and nobody reviews during a trial.
 - **Item updates across stages.** In a group or whole-pipeline trial, Linewright
   sends each subsequent stage the task's items updated with any writes earlier
-  stages of the trial made to them.
+  stages of the trial made to them. After a push to a pull request's branch, the
+  pushed commit is the pull request's head commit, and that commit has no
+  checks.
 - **Trial pipeline.** A trial uses the repository's `.linewright/` files from
   the default branch as it stood when the benchmark run launched
   ([Linewright's files](repository.md#linewrights-files)), with any files in the
