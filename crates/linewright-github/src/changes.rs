@@ -1718,10 +1718,35 @@ mod tests {
         assert!(!Reads::FirstSight.reads_teams(Some(since)));
     }
 
-    /// The requests a fake GitHub was sent, as `METHOD PATH`, with the
-    /// GraphQL queries' bodies.
-    #[derive(Default)]
-    struct Sent(Mutex<Vec<(String, Value)>>);
+    mod sent {
+        use std::sync::Mutex;
+
+        use serde_json::Value;
+
+        /// The requests a fake GitHub was sent, as `METHOD PATH`, with their
+        /// JSON bodies. It gives them back only in a fixed
+        /// order, never in the order they arrived in.
+        #[derive(Default)]
+        pub(super) struct Sent(Mutex<Vec<(String, Value)>>);
+
+        impl Sent {
+            /// Records a request: its `METHOD PATH` and its JSON body, or
+            /// `Null`.
+            pub(super) fn record(&self, line: String, body: Value) {
+                self.0.lock().unwrap().push((line, body));
+            }
+
+            /// Every request recorded, as many times as it was sent, sorted
+            /// by its line, then by its body's JSON text.
+            pub(super) fn requests(&self) -> Vec<(String, Value)> {
+                let mut requests = self.0.lock().unwrap().clone();
+                requests.sort_by_cached_key(|(line, body)| (line.clone(), body.to_string()));
+                requests
+            }
+        }
+    }
+
+    use sent::Sent;
 
     /// The items of [`ITEMS`] that `query` asks for by their aliases, as
     /// GitHub answers it.
@@ -1750,10 +1775,7 @@ mod tests {
                 let sent = sent.clone();
                 async move {
                     let request: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-                    sent.0
-                        .lock()
-                        .unwrap()
-                        .push((format!("{method} {}", uri.path()), request.clone()));
+                    sent.record(format!("{method} {}", uri.path()), request.clone());
                     let query = request["query"].as_str().unwrap_or_default();
                     let answer = match uri.path() {
                         "/repos/tibbe/linewright/issues" => {
@@ -1862,14 +1884,7 @@ mod tests {
         assert_eq!(merged_1827.len(), 307);
         assert_eq!(merged_1827.last().unwrap(), "linewright.yaml");
         assert_eq!(changes.attempts, []);
-        let mut kinds: Vec<String> = sent
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(r, _)| r.clone())
-            .collect();
-        kinds.sort();
+        let kinds: Vec<String> = sent.requests().into_iter().map(|(line, _)| line).collect();
         assert_eq!(
             kinds,
             [
@@ -1930,12 +1945,11 @@ mod tests {
             "the pushes at or after the cursor, oldest first, but the deletions, each with \
              the paths and commits of its comparison but the one read before"
         );
-        let requests: Vec<(String, Value)> = sent.0.lock().unwrap().clone();
-        let mut compared: Vec<&str> = requests
+        let requests = sent.requests();
+        let compared: Vec<&str> = requests
             .iter()
             .filter_map(|(r, _)| r.strip_prefix("GET /repos/tibbe/linewright/compare/"))
             .collect();
-        compared.sort_unstable();
         assert_eq!(
             compared,
             [
@@ -1975,12 +1989,10 @@ mod tests {
             .unwrap();
 
         let listed: Vec<String> = sent
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(r, _)| r.clone())
-            .filter(|r| r.starts_with("GET "))
+            .requests()
+            .into_iter()
+            .map(|(line, _)| line)
+            .filter(|line| line.starts_with("GET "))
             .collect();
         assert_eq!(
             listed,
@@ -2012,13 +2024,7 @@ mod tests {
             .await
             .unwrap();
 
-        let requests: Vec<String> = sent
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(r, _)| r.clone())
-            .collect();
+        let requests: Vec<String> = sent.requests().into_iter().map(|(line, _)| line).collect();
         assert!(
             requests
                 .iter()
@@ -2066,7 +2072,7 @@ mod tests {
 
         github.read_commits_ci(&commits).await.unwrap();
 
-        let requests: Vec<(String, Value)> = sent.0.lock().unwrap().clone();
+        let requests = sent.requests();
         let mut asked: Vec<usize> = requests
             .iter()
             .filter_map(|(_, body)| body["query"].as_str())
@@ -2084,7 +2090,7 @@ mod tests {
         let ci = github.read_commits_ci(&BTreeSet::new()).await.unwrap();
 
         assert_eq!(ci, []);
-        assert_eq!(sent.0.lock().unwrap().len(), 0);
+        assert_eq!(sent.requests().len(), 0);
     }
 
     /// The depth of the longest chain of answers a fake GitHub sent, each
@@ -2308,7 +2314,7 @@ mod tests {
             .await
             .unwrap();
 
-        let requests: Vec<(String, Value)> = sent.0.lock().unwrap().clone();
+        let requests = sent.requests();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert!(
             requests[0].1["query"].as_str().unwrap().contains("search("),
