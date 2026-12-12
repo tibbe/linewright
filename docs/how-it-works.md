@@ -79,27 +79,35 @@ the first entry whose event and filter fit starts it.
   any other. By default they start no run, and neither does another bot's
   change. An entry's `skip_bots` can change that.
 - **CI found by polling.** While an entry uses `check_suite_completed` or
-  `commit_status`, a poll reads the check suites and commit statuses of
-  the open pull requests' heads and of the commits pushed in the last 24 hours
-  while an entry used `check_suite_completed` or `commit_status`, since
-  Linewright's first poll. A poll doesn't read every commit in those sets on
-  every poll. It reads a commit while its CI is still running, in its first 10
-  minutes in those sets, and after a workflow run attempt on it completes,
-  such as a re-run's. A check suite with no check runs, such as one that an
-  installed app never fills, doesn't count as still running. It reads every
-  other commit in those sets once an hour. So without webhooks, a check suite
-  or status from a CI other than GitHub Actions, on a commit whose CI had
-  finished, can take up to an hour to start a run.
+  `commit_status`, a poll reads the check suites and commit statuses of two
+  sets of commits:
+  - the head of every open pull request;
+  - every commit pushed in the last 24 hours, if Linewright had already
+    polled the repository and an entry used one of those events when it was
+    pushed.
+
+  A poll doesn't read every commit in those sets on every poll. It reads a
+  commit while its CI is still running, in its first 10 minutes in those
+  sets, and after a workflow run attempt on it completes, such as a re-run's.
+  A check suite with no check runs, such as one that an installed app never
+  fills, doesn't count as still running. It reads every other commit in those
+  sets once an hour. So without webhooks, a check suite or status from a CI
+  other than GitHub Actions, on a commit whose CI had finished, can take up to
+  an hour to start a run.
 - **CI found by webhook.** With webhooks, a check suite, commit status or
   workflow run delivery starts its run from what the delivery says, on any
-  commit, without reading that check suite, status or run from GitHub. A
-  delivery of a change that Linewright has already seen, by a poll or by
-  another delivery, starts nothing. So does an earlier completion of a check
-  suite, or an earlier status of the same name on the same commit, delivered
-  after a later one, a delivery that arrives more than 24 hours after its
-  change, and one before Linewright's first poll. A check run delivery starts
-  nothing, but like every CI delivery, it has Linewright check the waits on
-  its commit at once.
+  commit, without reading that check suite, status or run from GitHub. Like
+  every CI delivery, a check run delivery has Linewright check the waits on
+  its commit at once, but it starts no run itself. These CI deliveries start
+  nothing either:
+  - a change that Linewright has already seen, by a poll or by another
+    delivery;
+  - a check suite's completion, when a later completion of the same check
+    suite has already arrived;
+  - a commit status, when a later status of the same name on the same commit
+    has already arrived;
+  - a delivery that arrives more than 24 hours after its change;
+  - a delivery that arrives before Linewright's first poll.
 - **Pushes found by webhook.** With webhooks, a push delivery starts its
   `push` run with the paths that one comparison of the branch's heads before
   and after the push gives, so a force push has the paths that GitHub's
