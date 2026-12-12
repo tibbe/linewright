@@ -50,6 +50,11 @@
       "type": "string",
       "pattern": "\\S"
     },
+    "head_commit": {
+      "description": "The head commit of its `head` branch.",
+      "type": "string",
+      "pattern": "\\S"
+    },
     "comments": {
       "description": "Its comments, oldest first.",
       "type": "array",
@@ -70,6 +75,13 @@
       "items": {
         "$ref": "#/definitions/thread"
       }
+    },
+    "checks": {
+      "description": "The checks on its head commit, sorted by name. Each check appears once, with its latest run. Checks with the same name from different sources appear separately.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/check"
+      }
     }
   },
   "required": [
@@ -82,9 +94,11 @@
     "author",
     "head",
     "base",
+    "head_commit",
     "comments",
     "reviews",
-    "threads"
+    "threads",
+    "checks"
   ],
   "additionalProperties": false,
   "definitions": {
@@ -166,6 +180,45 @@
         "path",
         "outdated",
         "comments"
+      ],
+      "additionalProperties": false
+    },
+    "check": {
+      "description": "A check on a pull request's head commit.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The check's name.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "state": {
+          "description": "Whether it is still running, has passed or has failed.",
+          "enum": [
+            "running",
+            "passed",
+            "failed"
+          ]
+        },
+        "description": {
+          "description": "The check's own short description of its result. Left out when the check has none.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "url": {
+          "description": "The link to the check's details. Left out when the check has none.",
+          "type": "string",
+          "format": "uri"
+        },
+        "job": {
+          "description": "The ID of the store CI job that reported the check. Left out when no store CI job reported it.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "name",
+        "state"
       ],
       "additionalProperties": false
     }

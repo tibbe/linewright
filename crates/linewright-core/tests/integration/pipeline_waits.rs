@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use chrono::TimeDelta;
+use linewright_core::checks::{Check, JobId, NonBlank, Reporter};
 use linewright_core::clock::Clock;
 use linewright_core::database::{Database, UpgradeSettings};
 use linewright_core::domain::{
@@ -16,6 +17,7 @@ use linewright_core::domain::{
 use linewright_core::harness::{Purpose, SessionRef};
 use linewright_core::runs::{Outcome, RunId, Runs};
 use linewright_core::store::Store;
+use linewright_core::store::local::CheckRecord;
 use linewright_core::testing::*;
 use linewright_core::webhook::{Ci, Delivered};
 use linewright_core::workflow_run::{
@@ -1443,5 +1445,96 @@ async fn a_run_that_a_label_started_on_a_closed_issue_is_not_taken_as_stopped_af
         recorded(&world, 1).await.outcome(),
         Outcome::Waiting,
         "the issue was closed before the run took it"
+    );
+}
+
+/// The pull request in the `{{item}}` of the prompt of `turn`.
+fn pull_in_prompt(turn: &ScriptedTurn) -> serde_json::Value {
+    let (_, item) = turn
+        .prompt
+        .split_once("\n\n")
+        .unwrap_or_else(|| panic!("a prompt with an item: {}", turn.prompt));
+    let item: serde_json::Value = serde_json::Deserializer::from_str(item)
+        .into_iter()
+        .next()
+        .expect("the item")
+        .unwrap_or_else(|e| panic!("{e}: {}", turn.prompt));
+    item["pull_request"].clone()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_prompts_item_shows_the_checks_the_store_gives_on_the_pull_requests_head_as_it_is_sent() {
+    let mut world = with(PIPELINE, &[], 4).await;
+    scripted(&world);
+    ask_for_work(&world, "Build the report");
+    world.poll().await;
+    let pull = the_pull(&world);
+    let failed_test = Check {
+        name: NonBlank::new("test").unwrap(),
+        reporter: Reporter::Actions {
+            job: JobId(std::num::NonZeroU64::new(4242).unwrap()),
+        },
+        state: CheckState::Failed,
+        description: NonBlank::new("1 test failed"),
+        url: Some(
+            "https://github.com/owner/widgets/actions/runs/9/job/4242"
+                .parse()
+                .unwrap(),
+        ),
+    };
+    let first_head = world.store.pull_read(pull).await.head_sha;
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![
+                CheckRecord {
+                    check: failed_test,
+                    log: "1 failed".into(),
+                },
+                check("lint", CheckState::Passed, "ok"),
+            ],
+        )
+        .await
+        .unwrap();
+    world.poll().await;
+    let second_head = world.store.pull_read(pull).await.head_sha;
+    assert_ne!(second_head, first_head, "fix-ci pushed");
+    world.clock.advance(TimeDelta::minutes(1));
+    world
+        .store
+        .set_checks(pull, vec![check("lint", CheckState::Failed, "")])
+        .await
+        .unwrap();
+    world.poll().await;
+
+    let fixes: Vec<serde_json::Value> = world
+        .harness
+        .turns()
+        .iter()
+        .filter(|t| t.purpose == Purpose::Stage("fix-ci".into()))
+        .map(pull_in_prompt)
+        .collect();
+    assert_eq!(fixes.len(), 2, "{fixes:?}");
+    assert_eq!(fixes[0]["head_commit"], json!(first_head));
+    assert_eq!(
+        fixes[0]["checks"],
+        json!([
+            { "name": "lint", "state": "passed" },
+            {
+                "name": "test",
+                "state": "failed",
+                "description": "1 test failed",
+                "url": "https://github.com/owner/widgets/actions/runs/9/job/4242",
+                "job": 4242
+            }
+        ])
+    );
+    assert_eq!(fixes[1]["head_commit"], json!(second_head));
+    assert_eq!(
+        fixes[1]["checks"],
+        json!([{ "name": "lint", "state": "failed" }]),
+        "the checks of the pushed head, not those of the earlier one"
     );
 }

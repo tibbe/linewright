@@ -5,7 +5,11 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use url::Url;
+
+use crate::checks::{Check, CheckState, CommitChecks, JobId, NonBlank};
 use crate::domain::{Login, Number, Timestamp};
+use crate::git::CommitId;
 use crate::workflow_run::AttemptConclusion;
 
 /// A value of the store that [`render`] writes.
@@ -114,8 +118,9 @@ pub enum PullState {
     Closed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PullJson {
+/// A pull request's fields other than its head commit and its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullFieldsJson {
     pub number: Number,
     pub url: String,
     pub state: PullState,
@@ -133,6 +138,90 @@ pub struct PullJson {
     pub reviews: Vec<ReviewJson>,
     /// Those that are not resolved.
     pub threads: Vec<ThreadJson>,
+}
+
+/// A pull request, with the checks on the commit its fields' head branch was
+/// at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullJson {
+    fields: PullFieldsJson,
+    head_commit: CommitId,
+    checks: Vec<CheckJson>,
+}
+
+impl PullJson {
+    /// The pull request of `fields`, whose head commit is the one `checks`
+    /// are on.
+    pub fn new(fields: PullFieldsJson, checks: &CommitChecks) -> PullJson {
+        PullJson {
+            fields,
+            head_commit: checks.commit().clone(),
+            checks: checks.iter().map(CheckJson::from).collect(),
+        }
+    }
+}
+
+impl Serialize for PullJson {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct as _;
+
+        let PullFieldsJson {
+            number,
+            url,
+            state,
+            is_draft,
+            title,
+            body,
+            author,
+            head,
+            base,
+            comments,
+            reviews,
+            threads,
+        } = &self.fields;
+        let mut pull = serializer.serialize_struct("PullJson", 14)?;
+        pull.serialize_field("number", number)?;
+        pull.serialize_field("url", url)?;
+        pull.serialize_field("state", state)?;
+        pull.serialize_field("is_draft", is_draft)?;
+        pull.serialize_field("title", title)?;
+        pull.serialize_field("body", body)?;
+        pull.serialize_field("author", author)?;
+        pull.serialize_field("head", head)?;
+        pull.serialize_field("base", base)?;
+        pull.serialize_field("head_commit", &self.head_commit)?;
+        pull.serialize_field("comments", comments)?;
+        pull.serialize_field("reviews", reviews)?;
+        pull.serialize_field("threads", threads)?;
+        pull.serialize_field("checks", &self.checks)?;
+        pull.end()
+    }
+}
+
+/// A check on a pull request's head commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckJson {
+    name: NonBlank,
+    state: CheckState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<NonBlank>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<Url>,
+    /// The GitHub Actions job that reported it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    job: Option<JobId>,
+}
+
+impl From<&Check> for CheckJson {
+    fn from(check: &Check) -> CheckJson {
+        CheckJson {
+            name: check.name.clone(),
+            state: check.state,
+            description: check.description.clone(),
+            url: check.url.clone(),
+            job: check.reporter.job(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +475,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::checks::{AppId, CheckRun, Reporter};
     use crate::store::schemas;
     use crate::workflow_run::Conclusion;
 
@@ -602,8 +692,10 @@ mod tests {
         }
     }
 
-    fn pull() -> PullJson {
-        PullJson {
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn fields() -> PullFieldsJson {
+        PullFieldsJson {
             number: Number(50),
             url: "https://github.com/owner/widgets/pull/50".into(),
             state: PullState::Open,
@@ -619,6 +711,23 @@ mod tests {
                 review("R2", ReviewState::Approved, ""),
             ],
             threads: vec![thread("T1", Some(12)), thread("T2", None)],
+        }
+    }
+
+    fn pull() -> PullJson {
+        PullJson::new(fields(), &CommitChecks::from_runs(HEAD.into(), []))
+    }
+
+    fn run(id: u64, name: &str, reporter: Reporter, state: CheckState) -> CheckRun {
+        CheckRun {
+            id,
+            check: Check {
+                name: NonBlank::new(name).unwrap(),
+                reporter,
+                state,
+                description: None,
+                url: None,
+            },
         }
     }
 
@@ -681,7 +790,7 @@ mod tests {
         let rendered = render(&pull());
 
         assert_eq!(
-            rendered.lines().take(12).collect::<Vec<_>>().join("\n"),
+            rendered.lines().take(13).collect::<Vec<_>>().join("\n"),
             r#"{
   "number": 50,
   "url": "https://github.com/owner/widgets/pull/50",
@@ -692,6 +801,7 @@ mod tests {
   "author": "linewright",
   "head": "linewright/42-export-fails",
   "base": "main",
+  "head_commit": "0123456789abcdef0123456789abcdef01234567",
   "comments": [
     {"#
         );
@@ -728,6 +838,68 @@ mod tests {
       "path": "src/export.rs",
       "outdated": false,"#
             ),
+            "{rendered}"
+        );
+        assert_valid(&rendered, schemas::PULL_REQUEST);
+        assert_schema_order(&rendered, schemas::PULL_REQUEST);
+    }
+
+    #[test_log::test]
+    fn a_pull_request_renders_the_checks_on_its_head_last_each_with_what_it_has() {
+        let job = Reporter::Actions {
+            job: JobId(std::num::NonZeroU64::new(4242).unwrap()),
+        };
+        let mut failed = run(4242, "test", job, CheckState::Failed);
+        failed.check.description = NonBlank::new("1 test failed");
+        failed.check.url = Some(
+            "https://github.com/owner/widgets/actions/runs/9/job/4242"
+                .parse()
+                .unwrap(),
+        );
+        let checks = CommitChecks::from_runs(
+            HEAD.into(),
+            [
+                failed,
+                run(1, "lint", Reporter::Status, CheckState::Passed),
+                run(
+                    7,
+                    "review",
+                    Reporter::App {
+                        app: Some(AppId(946_600)),
+                    },
+                    CheckState::Running,
+                ),
+            ],
+        );
+
+        let rendered = render(&PullJson::new(fields(), &checks));
+
+        assert!(
+            rendered.ends_with(
+                r#"
+  "checks": [
+    {
+      "name": "lint",
+      "state": "passed"
+    },
+    {
+      "name": "review",
+      "state": "running"
+    },
+    {
+      "name": "test",
+      "state": "failed",
+      "description": "1 test failed",
+      "url": "https://github.com/owner/widgets/actions/runs/9/job/4242",
+      "job": 4242
+    }
+  ]
+}"#
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("\n  \"head_commit\": \"{HEAD}\",\n")),
             "{rendered}"
         );
         assert_valid(&rendered, schemas::PULL_REQUEST);

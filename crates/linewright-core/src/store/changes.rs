@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{Item, Login, Number, Openness, Timestamp};
-use crate::store::json::{IssueJson, ItemJson, PullJson, StatusState};
+use crate::store::json::{IssueJson, PullFieldsJson, StatusState};
 use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
 /// Where the last read of what changed left off: the next reads what was
@@ -261,20 +261,6 @@ impl ItemRead {
             ItemRead::Pull(pull) => pull.updated_at,
         }
     }
-
-    /// The item as `{{item}}` gives it, when it is the run's item.
-    pub fn json(&self) -> ItemJson {
-        match self {
-            ItemRead::Issue(issue) => ItemJson {
-                issue: Some(issue.json.clone()),
-                pull_request: None,
-            },
-            ItemRead::Pull(pull) => ItemJson {
-                issue: None,
-                pull_request: Some(pull.json.clone()),
-            },
-        }
-    }
 }
 
 /// An issue, with what of its history an event is derived from.
@@ -390,7 +376,7 @@ impl Happened {
 pub struct StorePull {
     /// Its comments and reviews: the latest hundred at most; its threads:
     /// the first hundred, each with its first hundred comments.
-    pub json: PullJson,
+    pub json: PullFieldsJson,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     /// Whether it is open, or when it merged, else when it was last

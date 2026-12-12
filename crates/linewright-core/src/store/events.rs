@@ -1155,7 +1155,8 @@ mod tests {
     use crate::domain::Openness;
     use crate::store::changes::{MergeState, Mergeable, Merged, PushRead, StatusRead, SuiteRead};
     use crate::store::json::{
-        CommentJson, IssueJson, IssueState, NonEmpty, PullJson, ReviewJson, StatusState, ThreadJson,
+        CommentJson, IssueJson, IssueState, NonEmpty, PullFieldsJson, ReviewJson, StatusState,
+        ThreadJson,
     };
     use crate::store::schemas;
     use crate::workflow_run::{AttemptConclusion, Conclusion, WorkflowRunId};
@@ -1243,7 +1244,7 @@ mod tests {
     /// Linewright's pull request #50, opened at 9:00, open and mergeable.
     fn pull() -> StorePull {
         StorePull {
-            json: PullJson {
+            json: PullFieldsJson {
                 number: Number(50),
                 url: "https://github.com/owner/widgets/pull/50".into(),
                 state: PullState::Open,
