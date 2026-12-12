@@ -398,11 +398,28 @@ pub fn status_check(name: &str, state: CheckState) -> Check {
 
 /// The commit statuses on `commit`, each a name in a state.
 pub fn statuses_on(commit: &str, checks: &[(&str, CheckState)]) -> CommitChecks {
-    let runs = (1..).zip(checks).map(|(id, (name, state))| CheckRun {
-        id,
-        check: status_check(name, *state),
-    });
+    checks_on(
+        commit,
+        checks
+            .iter()
+            .map(|(name, state)| status_check(name, *state)),
+    )
+}
+
+/// The checks on `commit`, each run once, in the order given: of two runs
+/// with one source and name, the later is the latest.
+pub fn checks_on(commit: &str, checks: impl IntoIterator<Item = Check>) -> CommitChecks {
+    let runs = (1..).zip(checks).map(|(id, check)| CheckRun { id, check });
     CommitChecks::from_runs(CommitId::from(commit), runs)
+}
+
+/// A check run `name` in `state` that GitHub names no app for: a source
+/// apart from every commit status.
+pub fn no_app_check(name: &str, state: CheckState) -> Check {
+    Check {
+        reporter: Reporter::NoApp,
+        ..status_check(name, state)
+    }
 }
 
 /// A session held open until released, from [`gate`].

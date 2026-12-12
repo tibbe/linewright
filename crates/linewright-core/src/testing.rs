@@ -37,6 +37,10 @@
 //! - `status_check`: a commit status's check with its name and state.
 //! - `statuses_on`: the checks on a commit, each a commit status with a name
 //!   and a state.
+//! - `checks_on`: the checks on a commit, each run of a check given once, in
+//!   order.
+//! - `no_app_check`: a check run that names no app, with its name and state:
+//!   a source apart from the commit statuses.
 //! - `gate`: a `Gate` and the `Gatepost` a session's script `wait`s at; the
 //!   `Gate` tells when one has `begun`, and `release`s it.
 //! - `maintaining_with`: sets the maintenance command of every session.

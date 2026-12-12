@@ -589,29 +589,119 @@ fn a_workflow_run_that_is_no_workflow_run_is_an_error() {
     }
 }
 
-#[test_log::test]
-fn a_name_has_passed_where_some_check_with_it_passed() {
-    let mut running = copied_run(44, "build", "success", 2);
-    running["status"] = json!("in_progress");
-    running["conclusion"] = Value::Null;
-    let answers = CheckAnswers {
-        check_runs: vec![
-            copied_run(11, "test", "failure", 1),
-            copied_run(22, "test", "success", 2),
-            copied_run(33, "lint", "failure", 2),
-            running,
-        ],
-        workflow_runs: vec![
-            copied_workflow_run(1, CODEQL, "pull_request"),
-            copied_workflow_run(2, CODE_OSS, "pull_request"),
-        ],
-        ..CheckAnswers::default()
-    };
+/// A commit status `id` of `context` in `state`: a copy of kubernetes's
+/// first status with those changed.
+fn copied_status(id: u64, context: &str, state: &str) -> Value {
+    let mut status = kubernetes_statuses()[0].clone();
+    status["id"] = json!(id);
+    status["context"] = json!(context);
+    status["state"] = json!(state);
+    status
+}
 
-    let checks = CommitChecks::read(commit(), &answers).unwrap();
+/// The check suite of the `push` run of `Code OSS` in [`checks_of`].
+const PUSH_SUITE: u64 = 1;
+/// The check suite of the `pull_request` run of `Code OSS` in
+/// [`checks_of`].
+const PULL_REQUEST_SUITE: u64 = 2;
+
+/// The checks of `check_runs` and `statuses`, with a `push` and a
+/// `pull_request` run of `Code OSS`.
+fn checks_of(check_runs: Vec<Value>, statuses: Vec<Value>) -> CommitChecks {
+    let answers = CheckAnswers {
+        check_runs,
+        statuses,
+        workflow_runs: vec![
+            copied_workflow_run(PUSH_SUITE, CODE_OSS, "push"),
+            copied_workflow_run(PULL_REQUEST_SUITE, CODE_OSS, "pull_request"),
+        ],
+    };
+    CommitChecks::read(commit(), &answers).unwrap()
+}
+
+/// A check run `id` of `name` still in progress in `suite`.
+fn copied_running_run(id: u64, name: &str, suite: u64) -> Value {
+    let mut run = copied_run(id, name, "success", suite);
+    run["status"] = json!("in_progress");
+    run["conclusion"] = Value::Null;
+    run
+}
+
+#[test_log::test]
+fn a_name_with_no_check_has_not_passed() {
+    let checks = checks_of(vec![copied_run(11, "test", "success", PUSH_SUITE)], vec![]);
+
+    assert!(!checks.passed("docs"));
+}
+
+#[test_log::test]
+fn a_name_has_passed_where_its_only_check_passed() {
+    let checks = checks_of(vec![copied_run(11, "test", "success", PUSH_SUITE)], vec![]);
 
     assert!(checks.passed("test"));
-    assert!(!checks.passed("lint"), "its only check failed");
+}
+
+#[test_log::test]
+fn a_name_has_not_passed_where_its_only_check_failed_or_is_running() {
+    let checks = checks_of(
+        vec![
+            copied_run(11, "test", "failure", PUSH_SUITE),
+            copied_running_run(22, "build", PUSH_SUITE),
+        ],
+        vec![],
+    );
+
+    assert!(!checks.passed("test"), "its only check failed");
     assert!(!checks.passed("build"), "its only check is running");
-    assert!(!checks.passed("docs"), "no check has the name");
+}
+
+#[test_log::test]
+fn a_name_has_passed_only_where_its_push_and_pull_request_runs_both_passed() {
+    let failed = checks_of(
+        vec![
+            copied_run(11, "test", "failure", PUSH_SUITE),
+            copied_run(22, "test", "success", PULL_REQUEST_SUITE),
+        ],
+        vec![],
+    );
+    let pending = checks_of(
+        vec![
+            copied_running_run(11, "test", PUSH_SUITE),
+            copied_run(22, "test", "success", PULL_REQUEST_SUITE),
+        ],
+        vec![],
+    );
+    let passed = checks_of(
+        vec![
+            copied_run(11, "test", "success", PUSH_SUITE),
+            copied_run(22, "test", "success", PULL_REQUEST_SUITE),
+        ],
+        vec![],
+    );
+
+    assert!(!failed.passed("test"), "the push run failed");
+    assert!(!pending.passed("test"), "the push run is running");
+    assert!(passed.passed("test"));
+}
+
+#[test_log::test]
+fn a_name_has_passed_only_where_its_check_run_and_commit_status_both_passed() {
+    let run = || copied_run(11, "test", "success", PULL_REQUEST_SUITE);
+
+    assert!(!checks_of(vec![run()], vec![copied_status(1, "test", "failure")]).passed("test"));
+    assert!(!checks_of(vec![run()], vec![copied_status(1, "test", "pending")]).passed("test"));
+    assert!(checks_of(vec![run()], vec![copied_status(1, "test", "success")]).passed("test"));
+}
+
+#[test_log::test]
+fn a_failed_run_superseded_by_a_passing_run_of_its_source_does_not_count() {
+    let checks = checks_of(
+        vec![
+            copied_run(11, "test", "failure", PULL_REQUEST_SUITE),
+            copied_run(22, "test", "success", PULL_REQUEST_SUITE),
+        ],
+        vec![],
+    );
+
+    assert!(checks.passed("test"));
 }

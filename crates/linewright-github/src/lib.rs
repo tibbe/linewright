@@ -5115,7 +5115,7 @@ mod tests {
     use chrono::TimeDelta;
 
     use linewright_core::domain::CheckState;
-    use linewright_core::testing::{FakeClock, statuses_on};
+    use linewright_core::testing::{FakeClock, checks_on, no_app_check, status_check, statuses_on};
 
     use super::*;
 
@@ -5289,6 +5289,33 @@ mod tests {
                     name: "lint".into()
                 },
             ]
+        );
+    }
+
+    #[test_log::test]
+    fn a_required_check_is_missing_while_a_check_of_its_name_failed_though_another_passed() {
+        let pr: GqlPull = serde_json::from_str(include_str!(
+            "fixtures/pull-check-run-concluded-in-progress.json"
+        ))
+        .unwrap();
+        let rules = BranchRules {
+            checks: vec!["test".into()],
+            ..BranchRules::default()
+        };
+        let checks = checks_on(
+            &pr.head_ref_oid,
+            [
+                status_check("ci", CheckState::Passed),
+                status_check("test", CheckState::Passed),
+                no_app_check("test", CheckState::Failed),
+            ],
+        );
+
+        assert_eq!(
+            pr.requirements(&rules, &checks),
+            [Requirement::Check {
+                name: "test".into()
+            }]
         );
     }
 

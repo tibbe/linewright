@@ -987,7 +987,7 @@ not fail the run.
 | `if-no-changes` | `warn` \| `error` \| `ignore` | `warn` | Action when the run branch has no new commits to push: `warn` skips pushing and records a warning, `ignore` skips silently, and `error` fails the output. |
 | `allowed-base-branches` | list of branch globs | none (required on `merge_pull_request`) | Base branches a pull request is permitted to merge into. |
 | `allowed-branches` | list of branch globs | any | Head branches a pull request is permitted to merge from. |
-| `required-checks` | list of strings | `[]` | Check names that must succeed on the head commit in addition to branch protection rules. |
+| `required-checks` | list of strings | `[]` | Check names that must have passed on the head commit in addition to branch protection rules. A name has passed when the head commit has at least one check with that name and every check with that name has passed, counting only the latest run from each source (see [Waits](#waits)). |
 | `required-approvers` | list of strings | `[]` | Logins of which at least one must have approved the head commit. |
 | `allowed-reviewers`, `allowed-team-reviewers` | list of strings | any | User logins and team slugs the agent may request for review. |
 | `side` | `LEFT` \| `RIGHT` | `RIGHT` | Default diff side when omitted by the agent. |
