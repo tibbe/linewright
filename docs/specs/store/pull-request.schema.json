@@ -77,7 +77,7 @@
       }
     },
     "checks": {
-      "description": "The checks on its head commit, sorted by name. Each check appears once, with its latest run. Checks with the same name from different reporters appear separately.",
+      "description": "The checks on its head commit, sorted by name. Each check appears once, with its latest run. Checks with the same name from different sources appear separately.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/check"
