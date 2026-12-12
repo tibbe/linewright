@@ -640,7 +640,7 @@ impl Factory {
     /// The commits whose CI a read of what changed, `read`, reads at `now`,
     /// with their CI: those that the CI schedule finds due among the sets,
     /// `open_heads`, the commits pushed that Linewright remembers and those
-    /// of `read`'s pushes.
+    /// of `read`'s pushes that join them ([`Observed::watches_push`]).
     async fn read_due_ci(
         &mut self,
         read: &Changes,
@@ -658,9 +658,11 @@ impl Factory {
             .watched_commits()
             .into_iter()
             .map(|(commit, at)| (commit, Some(at)));
+        let used = self.used();
         let read_pushed = read
             .pushes
             .iter()
+            .filter(|push| self.observed.watches_push(push.at, &used, now))
             .flat_map(|push| push.commits().map(|commit| (commit.clone(), Some(push.at))));
         let heads = open_heads.into_iter().map(|head| (head, None));
         let due = self

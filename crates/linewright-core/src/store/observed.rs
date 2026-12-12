@@ -289,6 +289,12 @@ mod tests {
                     }),
                     at(9, 10),
                 ),
+                (
+                    Mark::CiWatched {
+                        commit: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
+                    },
+                    at(9, 10),
+                ),
                 (Mark::Suite(127_244_669_569), at(9, 20)),
             ]
             .into(),
@@ -415,7 +421,7 @@ mod tests {
             observed.marks,
             [
                 (
-                    Mark::Pushed {
+                    Mark::CiWatched {
                         commit: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
                     },
                     at(9, 10),
@@ -432,6 +438,98 @@ mod tests {
             ]
             .into(),
             "a push read again, at or before the latest forgotten, is no event"
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_upgrade_watches_for_ci_only_the_commits_pushed_after_first_sight_while_ci_was_used()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let before = Database::before_ci_watched_marks(dir.path()).await;
+        sqlx::raw_sql(
+            r#"INSERT INTO observed (id, first_sight, cursor)
+                VALUES (1, '2026-12-01T09:00:00.000Z', '2026-12-01T11:00:00.000Z');
+            INSERT INTO observed_heeded (event, since) VALUES
+                ('push', '2026-12-01T09:00:00.000Z'),
+                ('commit_status', '2026-12-01T10:00:00.000Z'),
+                ('check_suite_completed', '2026-12-01T09:30:00.000Z');
+            INSERT INTO observed_marks (mark, at) VALUES
+                ('{"pushed":{"commit":"1111111111111111111111111111111111111111"}}',
+                    '2026-12-01T08:59:00.000Z'),
+                ('{"pushed":{"commit":"2222222222222222222222222222222222222222"}}',
+                    '2026-12-01T09:20:00.000Z'),
+                ('{"pushed":{"commit":"3333333333333333333333333333333333333333"}}',
+                    '2026-12-01T09:40:00.000Z'),
+                ('{"push":{"branch":"main","before":"3333333333333333333333333333333333333333","after":"4444444444444444444444444444444444444444"}}',
+                    '2026-12-01T09:45:00.000Z'),
+                ('{"pushed":{"commit":"4444444444444444444444444444444444444444"}}',
+                    '2026-12-01T09:45:00.000Z'),
+                ('{"push":{"branch":"other","before":null,"after":"4444444444444444444444444444444444444444"}}',
+                    '2026-12-01T09:50:00.000Z'),
+                ('{"push":{"branch":"next","before":null,"after":"5555555555555555555555555555555555555555"}}',
+                    '2026-12-01T09:55:00.000Z'),
+                ('{"suite":127244669569}', '2026-12-01T09:56:00.000Z');"#,
+        )
+        .execute(before.pool())
+        .await
+        .unwrap();
+        drop(before);
+
+        let observed = ObservedRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        )
+        .load()
+        .await
+        .unwrap();
+
+        let push = |branch: &str, from: Option<&str>, after: &str| {
+            Mark::Push(PushId {
+                branch: branch.into(),
+                before: from.map(Into::into),
+                after: after.into(),
+            })
+        };
+        let watched = |commit: &str| Mark::CiWatched {
+            commit: commit.into(),
+        };
+        assert_eq!(
+            observed.marks,
+            [
+                (
+                    push(
+                        "main",
+                        Some("3333333333333333333333333333333333333333"),
+                        "4444444444444444444444444444444444444444",
+                    ),
+                    at(9, 45),
+                ),
+                (
+                    push("other", None, "4444444444444444444444444444444444444444"),
+                    at(9, 50),
+                ),
+                (
+                    push("next", None, "5555555555555555555555555555555555555555"),
+                    at(9, 55),
+                ),
+                (
+                    watched("3333333333333333333333333333333333333333"),
+                    at(9, 40),
+                ),
+                (
+                    watched("4444444444444444444444444444444444444444"),
+                    at(9, 50),
+                ),
+                (
+                    watched("5555555555555555555555555555555555555555"),
+                    at(9, 55),
+                ),
+                (Mark::Suite(127_244_669_569), at(9, 56)),
+            ]
+            .into(),
+            "a commit pushed before first sight, or before a CI event was used, is not watched; \
+             one pushed twice is watched from its later push"
         );
     }
 

@@ -38,9 +38,9 @@ pub struct Observed {
     /// The attempts of workflow runs seen, by when they completed, those that
     /// completed within [`KEPT`] of the cursor.
     pub attempts: BTreeMap<AttemptId, Timestamp>,
-    /// The pushes, the commits they pushed, the check suites and the
-    /// commits' statuses seen, each by when it happened, those that happened
-    /// within [`KEPT`] of the cursor.
+    /// The pushes, the commits in the set of commits pushed in the last 24
+    /// hours, the check suites and the commits' statuses seen, each by when
+    /// it happened, those that happened within [`KEPT`] of the cursor.
     pub marks: BTreeMap<Mark, Timestamp>,
     /// Each optional event that an `on` entry uses, by when one started
     /// using it: a change at or before it is no such event.
@@ -54,21 +54,39 @@ impl Observed {
         self.sight.map(|sight| sight.cursor)
     }
 
-    /// The commits pushed that Linewright remembers, whose check suites and
-    /// statuses can still come, each by when a push that Linewright
-    /// remembers pushed it: the earliest, where several did.
+    /// The commits in the set of commits pushed in the last 24 hours, whose
+    /// check suites and statuses can still come, each by the latest push
+    /// that pushed it and joined the set ([`Observed::watches_push`]).
     pub fn watched_commits(&self) -> BTreeMap<String, Timestamp> {
-        let mut commits = BTreeMap::new();
-        for (mark, at) in &self.marks {
-            let commit = match mark {
-                Mark::Push(id) => &id.after,
-                Mark::Pushed { commit } => commit,
-                Mark::Suite(_) | Mark::Status { .. } => continue,
-            };
-            let pushed = commits.entry(commit.clone()).or_insert(*at);
-            *pushed = (*pushed).min(*at);
-        }
-        commits
+        self.marks
+            .iter()
+            .filter_map(|(mark, at)| match mark {
+                Mark::CiWatched { commit } => Some((commit.clone(), *at)),
+                Mark::Push(_) | Mark::Suite(_) | Mark::Status { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Whether the commits of a push made at `at` join the set of commits
+    /// pushed in the last 24 hours, for a read begun at `now` while `on`
+    /// entries use `used`: only where Linewright
+    /// first saw the repository before the push, and an entry used
+    /// `check_suite_completed` or `commit_status` by the time of the push.
+    pub fn watches_push(&self, at: Timestamp, used: &Used, now: Timestamp) -> bool {
+        let Some(sight) = self.sight else {
+            return false;
+        };
+        let ci_since = heeded(self, used, sight.first_sight, now)
+            .into_iter()
+            .filter(|(event, _)| {
+                matches!(
+                    event,
+                    OptionalEvent::CheckSuiteCompleted | OptionalEvent::CommitStatus
+                )
+            })
+            .map(|(_, since)| since)
+            .min();
+        at > sight.first_sight && ci_since.is_some_and(|since| at > since)
     }
 
     /// Whether `push`, delivered at `arrived_at`, is compared and taken in,
@@ -95,7 +113,7 @@ impl Observed {
             .keys()
             .filter_map(|mark| match mark {
                 Mark::Push(id) => Some(id.clone()),
-                Mark::Pushed { .. } | Mark::Suite(_) | Mark::Status { .. } => None,
+                Mark::CiWatched { .. } | Mark::Suite(_) | Mark::Status { .. } => None,
             })
             .collect()
     }
@@ -108,8 +126,10 @@ impl Observed {
 pub enum Mark {
     /// A push: seen again, at whatever time, it is the same push.
     Push(PushId),
-    /// A commit that a push pushed, by the time of the push.
-    Pushed { commit: String },
+    /// A commit in the set of commits pushed in the last 24 hours: one that
+    /// a push pushed after Linewright first saw the repository, while an
+    /// `on` entry used a CI event, by the time of the latest such push.
+    CiWatched { commit: String },
     /// A check suite, by its ID: seen again with a later completion, it ran
     /// again.
     Suite(u64),
@@ -467,9 +487,10 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
                 && match (&mark, observed.marks.get(&mark)) {
                     (_, None) => true,
                     (Mark::Push(_), Some(_)) => false,
-                    (Mark::Pushed { .. } | Mark::Suite(_) | Mark::Status { .. }, Some(seen_at)) => {
-                        at > *seen_at
-                    }
+                    (
+                        Mark::CiWatched { .. } | Mark::Suite(_) | Mark::Status { .. },
+                        Some(seen_at),
+                    ) => at > *seen_at,
                 }
         });
         let latest = observed.marks.entry(mark).or_insert(at);
@@ -478,14 +499,15 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
     };
     let actor = |by: Option<&Login>| Actor::of(login(by), observing.linewright);
     for push in read.pushes {
+        if seen.watches_push(push.at, observing.used, observing.now) {
+            for commit in push.commits() {
+                let commit = commit.clone();
+                marked(Mark::CiWatched { commit }, push.at);
+            }
+        }
         let mark = Mark::Push(push.id.clone());
         let paths = match push.compared {
-            Compared::New { paths, commits } => {
-                for commit in commits {
-                    marked(Mark::Pushed { commit }, push.at);
-                }
-                paths
-            }
+            Compared::New { paths, .. } => paths,
             Compared::Known => vec![],
         };
         if marked(mark, push.at) {
@@ -2487,8 +2509,8 @@ mod tests {
         assert_eq!(again, []);
         assert_eq!(
             linewright.seen.watched_commits(),
-            [(HEAD.to_string(), at(9, 0))].into(),
-            "its commit's check suites and statuses are read until it is forgotten, from its first push"
+            [(HEAD.to_string(), at(10, 2))].into(),
+            "its commit's check suites and statuses are read from its push after first sight"
         );
     }
 
@@ -2711,6 +2733,163 @@ mod tests {
 
     fn used(events: &[EventName]) -> Used {
         Used::of(events.iter().copied())
+    }
+
+    /// A push to `branch` at `time` that pushes `head` alone.
+    fn push_of_one(branch: &str, head: &str, time: Timestamp) -> PushRead {
+        let mut pushed = push(branch, "alice", time);
+        pushed.id.after = head.into();
+        pushed.compared = Compared::New {
+            paths: vec!["src/export.rs".into()],
+            commits: vec![head.into()],
+        };
+        pushed
+    }
+
+    fn pushes(pushes: Vec<PushRead>) -> Changes {
+        Changes {
+            pushes,
+            ..Changes::default()
+        }
+    }
+
+    #[test_log::test]
+    fn a_push_before_first_sight_is_not_watched_for_ci_even_read_later() {
+        let early = "1111111111111111111111111111111111111111";
+        let overlap = "2222222222222222222222222222222222222222";
+        let mut linewright =
+            Linewright::first_sight(pushes(vec![push_of_one("main", early, at(9, 0))]));
+
+        linewright.poll(
+            at(10, 5),
+            pushes(vec![
+                push_of_one("main", early, at(9, 0)),
+                push_of_one("feature", overlap, at(9, 59)),
+            ]),
+        );
+
+        assert_eq!(linewright.seen.watched_commits(), BTreeMap::new());
+    }
+
+    #[test_log::test]
+    fn a_push_made_while_no_entry_used_a_ci_event_is_not_watched_once_one_does() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.used = used(&[EventName::Push]);
+        linewright.poll(at(10, 5), pushes(vec![push("main", "alice", at(10, 2))]));
+        linewright.used = used(&[EventName::Push, EventName::CheckSuiteCompleted]);
+
+        linewright.poll(at(10, 10), Changes::default());
+
+        assert_eq!(linewright.seen.watched_commits(), BTreeMap::new());
+    }
+
+    #[test_log::test]
+    fn only_a_push_after_the_read_that_first_sees_a_ci_entry_is_watched() {
+        let before_entry = "1111111111111111111111111111111111111111";
+        let after_entry = "2222222222222222222222222222222222222222";
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.used = used(&[EventName::Push]);
+        linewright.poll(at(10, 5), Changes::default());
+        linewright.used = used(&[EventName::Push, EventName::CommitStatus]);
+
+        linewright.poll(
+            at(10, 10),
+            pushes(vec![push_of_one("main", before_entry, at(10, 8))]),
+        );
+        let first = linewright.seen.watched_commits();
+        linewright.poll(
+            at(10, 15),
+            pushes(vec![
+                push_of_one("main", before_entry, at(10, 8)),
+                push_of_one("feature", after_entry, at(10, 12)),
+            ]),
+        );
+
+        assert_eq!(first, BTreeMap::new(), "pushed before the entry was seen");
+        assert_eq!(
+            linewright.seen.watched_commits(),
+            [(after_entry.to_string(), at(10, 12))].into()
+        );
+    }
+
+    #[test_log::test]
+    fn a_commit_pushed_while_a_ci_event_was_used_stays_watched_after_the_entry_is_dropped_and_another_added()
+     {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.used = used(&[EventName::CheckSuiteCompleted]);
+        linewright.poll(at(10, 5), pushes(vec![push("main", "alice", at(10, 2))]));
+        linewright.used = used(&[EventName::Push]);
+        linewright.poll(at(10, 10), Changes::default());
+        linewright.used = used(&[EventName::CommitStatus]);
+
+        linewright.poll(at(10, 15), Changes::default());
+
+        assert_eq!(
+            linewright.seen.watched_commits(),
+            [(HEAD.to_string(), at(10, 2))].into()
+        );
+    }
+
+    #[test_log::test]
+    fn a_delivered_push_is_watched_by_the_same_rule_as_a_polled_one() {
+        let early = "1111111111111111111111111111111111111111";
+        let unwatched = "2222222222222222222222222222222222222222";
+        let later = "3333333333333333333333333333333333333333";
+        let mut linewright = Linewright::first_sight(Changes::default());
+
+        linewright.deliver(
+            at(10, 1),
+            pushes(vec![push_of_one("main", early, at(9, 59))]),
+        );
+        linewright.used = used(&[EventName::Push]);
+        linewright.deliver(
+            at(10, 3),
+            pushes(vec![push_of_one("main", unwatched, at(10, 2))]),
+        );
+        linewright.used = used(&[EventName::Push, EventName::CheckSuiteCompleted]);
+        linewright.poll(at(10, 5), Changes::default());
+        linewright.deliver(
+            at(10, 7),
+            pushes(vec![push_of_one("main", later, at(10, 6))]),
+        );
+
+        assert_eq!(
+            linewright.seen.watched_commits(),
+            [(later.to_string(), at(10, 6))].into(),
+            "neither the push before first sight nor the one while no entry used a CI event"
+        );
+    }
+
+    #[test_log::test]
+    fn a_commit_pushed_again_stays_watched_for_a_day_after_its_latest_push() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.poll(at(10, 5), pushes(vec![push("main", "alice", at(10, 2))]));
+        let again = at(10, 2) + TimeDelta::hours(20);
+        linewright.poll(
+            again + TimeDelta::minutes(3),
+            pushes(vec![push("feature", "alice", again)]),
+        );
+
+        linewright.poll(at(10, 2) + KEPT + TimeDelta::minutes(5), Changes::default());
+
+        assert_eq!(
+            linewright.seen.watched_commits(),
+            [(HEAD.to_string(), again)].into()
+        );
+    }
+
+    #[test_log::test]
+    fn the_head_of_a_push_whose_heads_cannot_be_compared_is_watched() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let mut pushed = push("orphan", "alice", at(10, 2));
+        pushed.compared = Compared::uncomparable();
+
+        linewright.poll(at(10, 5), pushes(vec![pushed]));
+
+        assert_eq!(
+            linewright.seen.watched_commits(),
+            [(HEAD.to_string(), at(10, 2))].into()
+        );
     }
 
     #[test_log::test]
