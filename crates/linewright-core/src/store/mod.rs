@@ -23,7 +23,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::checks::{CheckAnswers, CommitChecks};
+use crate::checks::{CheckAnswers, CheckResource, CommitChecks};
 use crate::domain::{
     ChecksRead, CloseAs, Issue, IssueClosing, Item, Login, Marking, MergeMethod, MergeMethods,
     MergedPull, Number, Pull, Repo, Timestamp, UpdateMethod, Windows, label,
@@ -471,6 +471,25 @@ impl RecordedItem {
     /// The item's `resource`, if it has it.
     pub fn resource(&self, resource: Resource) -> Option<&serde_json::Value> {
         self.resources.get(&resource.path(self.number))
+    }
+
+    /// GitHub's answers about the checks on `head`, where the item holds
+    /// both.
+    ///
+    /// # Errors
+    ///
+    /// Where either lacks its list.
+    pub fn check_answers(&self, head: &CommitId) -> Result<Option<CheckAnswers>, String> {
+        let answer = |resource: CheckResource| self.resources.get(&resource.path(head));
+        match (
+            answer(CheckResource::CheckRuns),
+            answer(CheckResource::Status),
+        ) {
+            (Some(check_runs), Some(status)) => CheckAnswers::of(check_runs, status)
+                .map(Some)
+                .map_err(|e| format!("{}'s checks on {head} do not read: {e}", self.number)),
+            _ => Ok(None),
+        }
     }
 }
 

@@ -169,7 +169,8 @@ work.
   whole pipeline. A trial of a group enters it where the run did, and ends
   when the group ends.
 - **A trial** runs a task again, apart from GitHub: no check runs, and nobody
-  reviews.
+  reviews. A pull request shows the checks that were on its head when the task
+  was saved, until a stage of the trial pushes to its branch.
 - **A scorer** is an agent in its own session. It scores what a trial made
   against the task's criteria. It also looks for a leak: a session that learned
   how the work turned out, such as from the merged pull request.

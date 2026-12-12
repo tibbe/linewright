@@ -29,7 +29,7 @@ mod head_checks;
 pub mod rate_limit;
 #[cfg(test)]
 mod skipping;
-use linewright_core::checks::{CheckAnswers, CommitChecks};
+use linewright_core::checks::{CheckAnswers, CheckResource, CommitChecks};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{
     Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment,
@@ -1331,7 +1331,17 @@ impl GitHub {
                 .found(&path(Resource::Pull))
                 .await?
                 .with_context(|| format!("GitHub has no pull request {number}"))?;
+            let head = pull["head"]["sha"]
+                .as_str()
+                .map(git::CommitId::from)
+                .with_context(|| format!("GitHub gives pull request {number} no head commit"))?;
             resources.insert(path(Resource::Pull), pull);
+            let (check_runs, status) = tokio::try_join!(
+                self.check_answer(&head, CheckResource::CheckRuns),
+                self.check_answer(&head, CheckResource::Status),
+            )?;
+            resources.insert(CheckResource::CheckRuns.path(&head), check_runs);
+            resources.insert(CheckResource::Status.path(&head), status);
         }
         Ok(RecordedItem { number, resources })
     }
@@ -1910,10 +1920,14 @@ impl GitHub {
         Ok(page)
     }
 
-    /// The items of the list `list` on every page of a commit's checks
-    /// that GitHub answers from `first` on, following each page's link to
-    /// the next, each page read as [`GitHub::kept_page`] reads it.
-    async fn check_pages(&self, first: String, list: &str) -> Result<Vec<Value>> {
+    /// GitHub's answer `resource` about `commit`, with the items of its list
+    /// on every page joined: the first page's answer, listing them all.
+    /// Each page is read as [`GitHub::kept_page`] reads it, following each
+    /// page's link to the next.
+    async fn check_answer(&self, commit: &git::CommitId, resource: CheckResource) -> Result<Value> {
+        let list = resource.list();
+        let first = self.repo_path(&format!("/{}?per_page=100", resource.path(commit)));
+        let mut answer: Option<Value> = None;
         let mut items = vec![];
         let mut url = Some(first);
         while let Some(at) = url {
@@ -1924,9 +1938,12 @@ impl GitHub {
                 Some(Value::Array(listed)) => items.extend(listed),
                 _ => bail!("GET {at} gives no list of {list}"),
             }
+            answer.get_or_insert(body);
             url = page.next;
         }
-        Ok(items)
+        let mut answer = answer.context("a read of a commit's checks reads a page")?;
+        answer[list] = Value::Array(items);
+        Ok(answer)
     }
 
     /// Every run GitHub lists as created within `window`, with the URL of
@@ -4968,15 +4985,11 @@ impl Store for GitHub {
     /// and
     /// <https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference>
     async fn commit_check_answers(&self, commit: &git::CommitId) -> Result<CheckAnswers> {
-        let path = |rest: &str| self.repo_path(&format!("/commits/{commit}/{rest}?per_page=100"));
-        let (check_runs, statuses) = tokio::try_join!(
-            self.check_pages(path("check-runs"), "check_runs"),
-            self.check_pages(path("status"), "statuses"),
+        let (check_runs, status) = tokio::try_join!(
+            self.check_answer(commit, CheckResource::CheckRuns),
+            self.check_answer(commit, CheckResource::Status),
         )?;
-        Ok(CheckAnswers {
-            check_runs,
-            statuses,
-        })
+        CheckAnswers::of(&check_runs, &status).map_err(anyhow::Error::msg)
     }
 
     /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
@@ -7766,6 +7779,12 @@ mod recording_tests {
                 found(linewright_core::store::fixtures::REST_ISSUE_1155_BLOCKED_BY)
             }
             ("pulls/1155", None) => found(linewright_core::store::fixtures::REST_PULL_1155),
+            ("commits/105fad64486a87d86d9d76242beb6e4aff6dd4e0/check-runs", None) => {
+                found(linewright_core::store::fixtures::REST_CHECK_RUNS_1155)
+            }
+            ("commits/105fad64486a87d86d9d76242beb6e4aff6dd4e0/status", None) => {
+                found(linewright_core::store::fixtures::REST_STATUS_1155)
+            }
             ("issues/1130/parent" | "issues/1155/parent", None) => parentless,
             ("git/ref/heads/main", None) => found(include_str!("fixtures/rest-ref-main.json")),
             ("rules/branches/main", None) => {
@@ -7946,6 +7965,14 @@ mod recording_tests {
                         (
                             "pulls/1155",
                             linewright_core::store::fixtures::REST_PULL_1155
+                        ),
+                        (
+                            "commits/105fad64486a87d86d9d76242beb6e4aff6dd4e0/check-runs",
+                            linewright_core::store::fixtures::REST_CHECK_RUNS_1155
+                        ),
+                        (
+                            "commits/105fad64486a87d86d9d76242beb6e4aff6dd4e0/status",
+                            linewright_core::store::fixtures::REST_STATUS_1155
                         ),
                     ]
                 ),

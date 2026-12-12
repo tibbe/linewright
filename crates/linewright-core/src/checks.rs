@@ -22,6 +22,58 @@ pub struct CheckAnswers {
     pub statuses: Vec<Value>,
 }
 
+/// One of GitHub's answers about the checks on a commit, as a task keeps
+/// it: under its REST path, with the items of its list on every page
+/// joined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckResource {
+    /// <https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference>
+    CheckRuns,
+    /// <https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference>
+    Status,
+}
+
+impl CheckResource {
+    /// Its REST path under the repository for `commit`, such as
+    /// `commits/{commit}/check-runs`.
+    pub fn path(self, commit: &CommitId) -> String {
+        match self {
+            CheckResource::CheckRuns => format!("commits/{commit}/check-runs"),
+            CheckResource::Status => format!("commits/{commit}/status"),
+        }
+    }
+
+    /// The field of the answer that lists its items, a page at a time.
+    pub fn list(self) -> &'static str {
+        match self {
+            CheckResource::CheckRuns => "check_runs",
+            CheckResource::Status => "statuses",
+        }
+    }
+}
+
+impl CheckAnswers {
+    /// The answers in GitHub's answers `check_runs` and `status`, about one
+    /// commit, each with the items of its list on every page joined.
+    ///
+    /// # Errors
+    ///
+    /// Where either lacks its list.
+    pub fn of(check_runs: &Value, status: &Value) -> Result<CheckAnswers, String> {
+        let listed = |answer: &Value, resource: CheckResource| match answer.get(resource.list()) {
+            Some(Value::Array(listed)) => Ok(listed.clone()),
+            _ => Err(format!(
+                "GitHub's answer about {} gives no list of them",
+                resource.list()
+            )),
+        };
+        Ok(CheckAnswers {
+            check_runs: listed(check_runs, CheckResource::CheckRuns)?,
+            statuses: listed(status, CheckResource::Status)?,
+        })
+    }
+}
+
 /// Whether a check is still running, has passed or has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
