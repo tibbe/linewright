@@ -399,6 +399,7 @@ async fn a_check_run_delivered_for_the_commit_a_run_waits_on_ends_that_wait_alon
         .refresh(vec![(Delivered::Ci(Ci::Commit(head)), now)])
         .await
         .unwrap();
+    world.factory.settle().await;
 
     let outcomes = [
         recorded(&world, 1).await.outcome(),
