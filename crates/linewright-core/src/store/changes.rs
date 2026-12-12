@@ -25,12 +25,9 @@ pub struct Watched {
     /// The attempts of workflow runs read before, which it need not read
     /// again.
     pub attempts: BTreeSet<AttemptId>,
-    /// The pushes read before, by their IDs, whose paths and commits it need
-    /// not read again.
-    pub pushes: BTreeSet<String>,
-    /// Whether it reads every open pull request, as after a push to the
-    /// default branch, which can change whether each conflicts.
-    pub open_pulls: bool,
+    /// The pushes read before, whose paths and commits it need not read
+    /// again.
+    pub pushes: BTreeSet<PushId>,
     /// What it reads of the pushes and of the workflow runs.
     pub reads: StoreReads,
 }
@@ -90,14 +87,43 @@ pub struct Changes {
     pub attempts: Vec<CompletedAttempt>,
 }
 
-/// A push to a branch of the repository.
+/// What tells a push to a branch of the repository apart from every other
+/// push, whether a read of what changed or a webhook delivery shows it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PushId {
+    pub branch: String,
+    /// The branch's head before it: `None` for a new branch.
+    pub before: Option<String>,
+    /// The branch's head after it.
+    pub after: String,
+}
+
+/// A push to a branch of the repository, as the store or a webhook
+/// delivery shows it, before its commits are compared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BranchPush {
+    pub id: PushId,
+    /// Who pushed: `None` where the store names no one.
+    pub by: Option<Login>,
+    pub at: Timestamp,
+}
+
+impl BranchPush {
+    /// It, with `compared`, what it changes.
+    pub fn read(self, compared: Compared) -> PushRead {
+        PushRead {
+            id: self.id,
+            by: self.by,
+            at: self.at,
+            compared,
+        }
+    }
+}
+
+/// A push to a branch of the repository, with what it changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PushRead {
-    /// What tells it apart from every other push.
-    pub id: String,
-    pub branch: String,
-    /// The branch's head after it.
-    pub commit: String,
+    pub id: PushId,
     /// Who pushed: `None` where the store names no one.
     pub by: Option<Login>,
     pub at: Timestamp,
@@ -113,7 +139,7 @@ impl PushRead {
             Compared::New { commits, .. } => commits.as_slice(),
             Compared::Known => &[],
         };
-        pushed.iter().chain([&self.commit])
+        pushed.iter().chain([&self.id.after])
     }
 }
 

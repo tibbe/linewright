@@ -230,6 +230,7 @@ mod tests {
     use chrono::TimeZone as _;
 
     use super::*;
+    use crate::store::changes::PushId;
     use crate::store::events::Conflict;
 
     fn at(hour: u32, minute: u32) -> crate::domain::Timestamp {
@@ -281,10 +282,11 @@ mod tests {
             attempts: [(attempt(7, 1), at(9, 0))].into(),
             marks: [
                 (
-                    Mark::Push {
-                        id: "52933200135".into(),
-                        commit: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
-                    },
+                    Mark::Push(PushId {
+                        branch: "main".into(),
+                        before: None,
+                        after: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
+                    }),
                     at(9, 10),
                 ),
                 (Mark::Suite(127_244_669_569), at(9, 20)),
@@ -373,6 +375,63 @@ mod tests {
                 (OptionalEvent::WorkflowRunCompleted, at(9, 0)),
             ]
             .into()
+        );
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn an_upgrade_forgets_the_pushes_seen_by_their_ids_and_heeds_push_only_after_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = Database::before_no_push_id_marks(dir.path()).await;
+        sqlx::raw_sql(
+            r#"INSERT INTO observed (id, first_sight, cursor)
+                VALUES (1, '2026-12-01T09:00:00.000Z', '2026-12-01T10:00:00.000Z');
+            INSERT INTO observed_heeded (event, since) VALUES
+                ('push', '2026-12-01T09:00:00.000Z'),
+                ('commit_status', '2026-12-01T09:00:00.000Z');
+            INSERT INTO observed_marks (mark, at) VALUES
+                ('{"push":{"id":"52933200130","commit":"1509ff2cfd68e37315d6cc5999d9f5fbc6b4aceb"}}',
+                    '2026-12-01T09:05:00.000Z'),
+                ('{"push":{"id":"52933200135","commit":"a883593c5ae1cc5bfde8c850aa168b45646cc7d1"}}',
+                    '2026-12-01T09:10:00.000Z'),
+                ('{"pushed":{"commit":"a883593c5ae1cc5bfde8c850aa168b45646cc7d1"}}',
+                    '2026-12-01T09:10:00.000Z'),
+                ('{"suite":127244669569}', '2026-12-01T09:20:00.000Z');"#,
+        )
+        .execute(before.pool())
+        .await
+        .unwrap();
+        drop(before);
+
+        let observed = ObservedRecord::new(
+            Database::upgrade(dir.path(), &crate::database::UpgradeSettings::for_tests())
+                .await
+                .unwrap(),
+        )
+        .load()
+        .await
+        .unwrap();
+
+        assert_eq!(
+            observed.marks,
+            [
+                (
+                    Mark::Pushed {
+                        commit: "a883593c5ae1cc5bfde8c850aa168b45646cc7d1".into(),
+                    },
+                    at(9, 10),
+                ),
+                (Mark::Suite(127_244_669_569), at(9, 20)),
+            ]
+            .into()
+        );
+        assert_eq!(
+            observed.heeded,
+            [
+                (OptionalEvent::Push, at(9, 10)),
+                (OptionalEvent::CommitStatus, at(9, 0)),
+            ]
+            .into(),
+            "a push read again, at or before the latest forgotten, is no event"
         );
     }
 

@@ -324,6 +324,21 @@ async fn a_mention_in_an_issue_and_a_check_suite_and_status_of_a_pushed_commit_a
     );
 }
 
+/// The latest push to a branch of `world`'s repository, as a webhook
+/// delivers it.
+fn last_push(world: &World) -> Delivered {
+    Delivered::Push(world.store.branch_pushes().pop().unwrap())
+}
+
+/// Has Linewright see `world`'s repository, and polls again so that what
+/// happens next is no change made while it first saw it.
+async fn seen_twice(world: &mut World) {
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+}
+
 #[test_log::test(tokio::test)]
 async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() {
     let mut world = watching().await;
@@ -338,10 +353,13 @@ async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() 
         )
         .await
         .unwrap();
-    world.poll().await;
-    world.clock.advance(TimeDelta::minutes(10));
-    world.poll().await;
-    world.clock.advance(TimeDelta::minutes(1));
+    seen_twice(&mut world).await;
+    world
+        .store
+        .commit("bob", "feature", &[("src/import.rs", "b\n")], "Import")
+        .await
+        .unwrap();
+    let to_feature = last_push(&world);
     world
         .store
         .commit(
@@ -352,20 +370,121 @@ async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() 
         )
         .await
         .unwrap();
+    let to_main = last_push(&world);
+    let items_read = world.store.items_read();
 
-    deliver(&mut world, Delivered::Push("feature".into())).await;
-    let elsewhere = seen(&world);
-    deliver(&mut world, Delivered::Push("main".into())).await;
+    deliver(&mut world, to_feature).await;
+    let elsewhere = (seen(&world), world.store.items_read() - items_read);
+    deliver(&mut world, to_main).await;
 
-    assert_eq!(elsewhere, [(EventName::Push, None)]);
+    assert_eq!(elsewhere, (vec![(EventName::Push, None)], 0));
     assert_eq!(
         seen(&world),
         [
+            (EventName::Push, None),
             (EventName::Push, None),
             (EventName::PullRequestConflicted, Some(Item::Pull(peoples))),
         ],
         "alice's pull request, which did not change, comes to conflict"
     );
+}
+
+/// The paths of the files that each `push` event seen changes.
+fn pushed_paths(world: &World) -> Vec<Vec<String>> {
+    world
+        .factory
+        .events()
+        .iter()
+        .filter(|event| event.name() == EventName::Push)
+        .map(|event| event.facts.paths.clone())
+        .collect()
+}
+
+#[test_log::test(tokio::test)]
+async fn a_push_delivered_is_its_push_event_with_the_paths_of_one_comparison_and_no_other_read() {
+    let mut world = watching().await;
+    seen_twice(&mut world).await;
+    world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    let (reads, items_read) = (world.store.reads(), world.store.items_read());
+
+    let push = last_push(&world);
+    deliver(&mut world, push).await;
+
+    assert_eq!(seen(&world), [(EventName::Push, None)]);
+    assert_eq!(pushed_paths(&world), [["src/export.rs"]]);
+    assert_eq!(
+        (world.store.reads(), world.store.items_read()),
+        (
+            ReadCounts {
+                comparisons: reads.comparisons + 1,
+                ..reads
+            },
+            items_read
+        )
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_push_polled_and_delivered_in_either_order_is_one_event() {
+    for delivered_first in [false, true] {
+        let mut world = watching().await;
+        seen_twice(&mut world).await;
+        world
+            .store
+            .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+            .await
+            .unwrap();
+        let push = last_push(&world);
+        let comparisons = world.store.reads().comparisons;
+
+        if delivered_first {
+            deliver(&mut world, push).await;
+            world.clock.advance(TimeDelta::minutes(1));
+            world.poll().await;
+        } else {
+            world.poll().await;
+            world.clock.advance(TimeDelta::minutes(1));
+            deliver(&mut world, push).await;
+        }
+
+        assert_eq!(
+            seen(&world),
+            [(EventName::Push, None)],
+            "delivered first: {delivered_first}"
+        );
+        assert_eq!(
+            world.store.reads().comparisons - comparisons,
+            1,
+            "delivered first: {delivered_first}"
+        );
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_push_delivered_with_no_entry_for_push_or_a_ci_event_sends_no_comparison() {
+    let mut world = World::new().await;
+    add_pipeline(
+        &world,
+        &pipeline_of(&[("pull_request_synchronized", "pr_numbers: [999999]")]),
+    )
+    .await;
+    seen_twice(&mut world).await;
+    world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    let requests = world.store.requests();
+
+    let push = last_push(&world);
+    deliver(&mut world, push).await;
+
+    assert_eq!(seen(&world), []);
+    assert_eq!(world.store.requests() - requests, 0);
 }
 
 /// The events seen since `earlier` of them were.
@@ -673,14 +792,14 @@ async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_
     );
 }
 
-/// The reads of the pushes, the workflow runs and the CI that the polls
-/// after the first send, in a world whose pipeline's `on` has an entry for
-/// each of `entries`, where commits are pushed and a workflow run completes.
+/// The reads of the pushes, the workflow runs and the CI, and the
+/// comparisons of pushes, that two polls send, in a world whose pipeline's
+/// `on` has an entry for each of `entries`, where Linewright has seen the
+/// repository, a commit is pushed and a workflow run completes.
 async fn reads_with(entries: &[(&str, &str)]) -> ReadCounts {
     let mut world = World::new().await;
     add_pipeline(&world, &pipeline_of(entries)).await;
-    world.poll().await;
-    world.clock.advance(TimeDelta::minutes(1));
+    seen_twice(&mut world).await;
     let commit = world
         .store
         .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
@@ -697,38 +816,44 @@ async fn reads_with(entries: &[(&str, &str)]) -> ReadCounts {
         attempts: after.attempts - before.attempts,
         open_heads: after.open_heads - before.open_heads,
         commits_ci: after.commits_ci - before.commits_ci,
+        comparisons: after.comparisons - before.comparisons,
     }
 }
 
 #[test_log::test(tokio::test)]
 async fn a_poll_sends_only_the_reads_that_the_events_its_entries_use_need() {
-    let counts = |pushes, attempts, ci| ReadCounts {
+    let counts = |pushes, attempts, ci, comparisons| ReadCounts {
         pushes,
         attempts,
         open_heads: ci,
         commits_ci: ci,
+        comparisons,
     };
 
+    let read = futures_util::future::join_all([
+        reads_with(&[("issue_labeled", "labels: [never]")]),
+        reads_with(&[("push", "branches: [never]")]),
+        reads_with(&[("pull_request_synchronized", "pr_numbers: [999999]")]),
+        reads_with(&[("workflow_run_completed", "workflows: [never]")]),
+        reads_with(&[("check_suite_completed", "branches: [never]")]),
+        reads_with(&[("commit_status", "contexts: [never]")]),
+    ])
+    .await;
+
     assert_eq!(
+        read,
         [
-            reads_with(&[("issue_labeled", "labels: [never]")]).await,
-            reads_with(&[("push", "branches: [never]")]).await,
-            reads_with(&[("pull_request_synchronized", "pr_numbers: [999999]")]).await,
-            reads_with(&[("workflow_run_completed", "workflows: [never]")]).await,
-            reads_with(&[("check_suite_completed", "branches: [never]")]).await,
-            reads_with(&[("commit_status", "contexts: [never]")]).await,
-        ],
-        [
-            counts(0, 0, 0),
-            counts(2, 0, 0),
-            counts(2, 0, 0),
-            counts(0, 2, 0),
-            counts(2, 2, 2),
-            counts(2, 2, 2),
+            counts(0, 0, 0, 0),
+            counts(2, 0, 0, 1),
+            counts(2, 0, 0, 0),
+            counts(0, 2, 0, 0),
+            counts(2, 2, 2, 1),
+            counts(2, 2, 2, 1),
         ],
         "two polls each: no entry for a CI event reads no CI; none for push, \
          pull_request_synchronized or a CI event lists no push; none for \
-         workflow_run_completed or a CI event lists no workflow run"
+         workflow_run_completed or a CI event lists no workflow run; none for \
+         push or a CI event compares no push, and the one push is compared once"
     );
 }
 

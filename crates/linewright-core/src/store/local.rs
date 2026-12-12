@@ -10,9 +10,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
 use super::changes::{
-    self, Approval, Changes, CommitCi, Compared, Cursor, Happened, ItemRead, MergeState, Mergeable,
-    PushRead, PushReads, Reviewer, StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds,
-    Watched,
+    self, Approval, BranchPush, Changes, CommitCi, Compared, Cursor, Happened, ItemRead,
+    MergeState, Mergeable, PushId, PushReads, Reviewer, StatusRead, StoreIssue, StorePull,
+    SuiteRead, ThreadIds, Watched,
 };
 use super::hour_of;
 use super::json::{
@@ -123,7 +123,7 @@ struct State {
     /// Each hidden comment, by its ID, with why it is hidden.
     hidden: BTreeMap<String, HideReason>,
     /// Every push to a branch, by anyone, oldest first.
-    branch_pushes: Vec<PushRead>,
+    branch_pushes: Vec<BranchPush>,
     /// Each check suite that completed, by its ID.
     suites: BTreeMap<u64, SuiteRead>,
     /// Each commit's status, by the commit and its name.
@@ -153,6 +153,8 @@ pub struct ReadCounts {
     pub open_heads: usize,
     /// Reads of commits' CI.
     pub commits_ci: usize,
+    /// Comparisons of a push's heads.
+    pub comparisons: usize,
 }
 
 /// A write of Linewright's that [`LocalStore::pause_after`] can pause a
@@ -689,8 +691,7 @@ impl LocalStore {
             );
         }
         let head = written.last().context("no commit to push")?;
-        self.record_push(branch, &Login::new(author), before, head)
-            .await;
+        self.record_push(branch, &Login::new(author), before, head);
         Ok(written)
     }
 
@@ -854,8 +855,7 @@ impl LocalStore {
             &Login::new(author),
             Some(before.clone()),
             &after,
-        )
-        .await;
+        );
         let now = self.now();
         let mut state = self.state();
         let number = state.take_number();
@@ -938,8 +938,7 @@ impl LocalStore {
         )
         .await?;
         let files = self.changed_files(&before, &after).await?;
-        self.record_push(&base_ref, &Login::new(by), Some(before.clone()), &after)
-            .await;
+        self.record_push(&base_ref, &Login::new(by), Some(before.clone()), &after);
         let mut state = self.state();
         let record = state.pull_written(pr, now)?;
         record.state = PullState::Merged { at: now };
@@ -1455,34 +1454,44 @@ impl LocalStore {
         )
     }
 
-    /// Records `by`'s push of `commit` to `branch`, whose head was `before`,
-    /// `None` for a new branch, with the paths that git shows it changes and
-    /// the commits it pushes: none where git cannot compare the two.
-    async fn record_push(&self, branch: &str, by: &Login, before: Option<String>, commit: &str) {
+    /// What a push from `before` to `after` changes, as
+    /// [`Store::compare_push`] gives it, counted among the comparisons: as
+    /// GitHub compares `before...after`, from where the two fork
+    /// (<https://docs.github.com/en/rest/commits/commits#compare-two-commits>).
+    async fn compare(&self, before: Option<&str>, after: &str) -> Compared {
+        self.state().reads.comparisons += 1;
         let default_branch = self.state().default_branch.clone();
-        let compared = async {
-            let (paths, base) = match before {
-                Some(before) => (self.changed_files(&before, commit).await?, before),
-                None => {
-                    let base = self.rev(&default_branch).await?;
-                    (self.changed_paths(&base, commit).await?, base)
-                }
+        async {
+            let base = match before {
+                Some(before) => before.to_string(),
+                None => self.rev(&default_branch).await?,
             };
-            let commits = self.commits_between(&base, commit).await?;
+            let paths = self.changed_paths(&base, after).await?;
+            let commits = self.commits_between(&base, after).await?;
             anyhow::Ok(Compared::New { paths, commits })
         }
         .await
-        .unwrap_or_else(|_| Compared::uncomparable());
+        .unwrap_or_else(|_| Compared::uncomparable())
+    }
+
+    /// The pushes to branches, oldest first, as a webhook delivers each.
+    pub fn branch_pushes(&self) -> Vec<BranchPush> {
+        self.state().branch_pushes.clone()
+    }
+
+    /// Records `by`'s push of `commit` to `branch`, whose head was `before`,
+    /// `None` for a new branch.
+    fn record_push(&self, branch: &str, by: &Login, before: Option<String>, commit: &str) {
         let now = self.now();
         let mut state = self.state();
-        let id = (state.branch_pushes.len() + 1).to_string();
-        state.branch_pushes.push(PushRead {
-            id,
-            branch: branch.to_string(),
-            commit: commit.to_string(),
+        state.branch_pushes.push(BranchPush {
+            id: PushId {
+                branch: branch.to_string(),
+                before,
+                after: commit.to_string(),
+            },
             by: Some(by.clone()),
             at: now,
-            compared,
         });
         for pull in state.pulls.values_mut() {
             if pull.head_ref == branch && matches!(pull.state, PullState::Open { .. }) {
@@ -3194,7 +3203,7 @@ impl Store for LocalStore {
                     let open = matches!(p.state, PullState::Open { .. });
                     changed(p.updated_at)
                         || watched.pulls.contains(&p.number)
-                        || open && (p.author == state.linewright || watched.open_pulls)
+                        || open && p.author == state.linewright
                 })
                 .map(|p| p.number)
                 .collect();
@@ -3204,23 +3213,24 @@ impl Store for LocalStore {
                 .filter(|a| watched.reads.attempts && changed(a.completed_at))
                 .cloned()
                 .collect();
-            let pushes: Vec<PushRead> = state
+            let pushes: Vec<BranchPush> = state
                 .branch_pushes
                 .iter()
                 .filter(|push| watched.reads.pushes == PushReads::Compared && changed(push.at))
-                .map(|push| {
-                    if watched.pushes.contains(&push.id) {
-                        PushRead {
-                            compared: Compared::Known,
-                            ..push.clone()
-                        }
-                    } else {
-                        push.clone()
-                    }
-                })
+                .cloned()
                 .collect();
             (issues, pulls, attempts, pushes)
         };
+        let mut read_pushes = vec![];
+        for push in pushes {
+            let compared = if watched.pushes.contains(&push.id) {
+                Compared::Known
+            } else {
+                self.compare(push.id.before.as_deref(), &push.id.after)
+                    .await
+            };
+            read_pushes.push(push.read(compared));
+        }
         let mut items = vec![];
         for number in issues {
             self.read_item()?;
@@ -3235,7 +3245,7 @@ impl Store for LocalStore {
         }
         Ok(Changes {
             items,
-            pushes,
+            pushes: read_pushes,
             suites: vec![],
             statuses: vec![],
             attempts,
@@ -3295,6 +3305,30 @@ impl Store for LocalStore {
                 running: state.ci_running.contains(commit),
             })
             .collect())
+    }
+
+    async fn open_pulls(&self) -> Result<Vec<ItemRead>> {
+        self.requested();
+        self.readable()?;
+        let open: Vec<Number> = self
+            .state()
+            .pulls
+            .values()
+            .filter(|pull| matches!(pull.state, PullState::Open { .. }))
+            .map(|pull| pull.number)
+            .collect();
+        let mut read = vec![];
+        for number in open {
+            self.read_item()?;
+            read.push(ItemRead::Pull(Box::new(self.store_pull(number).await?)));
+        }
+        Ok(read)
+    }
+
+    async fn compare_push(&self, before: Option<&str>, after: &str) -> Result<Compared> {
+        self.requested();
+        self.readable()?;
+        Ok(self.compare(before, after).await)
     }
 
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {
@@ -3676,8 +3710,7 @@ impl Store for LocalStore {
         let pushed = (branch.to_string(), commit.to_string());
         self.state().pushed.push(pushed);
         let linewright = self.state().linewright.clone();
-        self.record_push(branch, &linewright, before, &commit.to_string())
-            .await;
+        self.record_push(branch, &linewright, before, &commit.to_string());
         self.paused(Write::Push {
             branch: branch.into(),
         })
@@ -4339,8 +4372,7 @@ impl Store for LocalStore {
             }
         };
         history::move_ref(&repo, &head_ref, &updated, &head).await?;
-        self.record_push(&head_ref, &linewright, Some(head), &updated)
-            .await;
+        self.record_push(&head_ref, &linewright, Some(head), &updated);
         Ok(BranchUpdate::Updated(git::CommitId::from(updated.as_str())))
     }
 

@@ -97,6 +97,15 @@ the first entry whose event and filter fit starts it.
   change, and one before Linewright's first poll. A check run delivery starts
   nothing, but like every CI delivery, it has Linewright check the waits on
   its commit at once.
+- **Pushes found by webhook.** With webhooks, a push delivery starts its
+  `push` run with the paths that one comparison of the branch's heads before
+  and after the push gives, so a force push has the paths that GitHub's
+  comparison shows rather than those of the commits it lists. A push seen by
+  both a poll and a delivery starts one run, whichever came first. As with CI,
+  a push delivered more than 24 hours late or before Linewright's first poll
+  starts nothing. A push to the default branch also has Linewright read every
+  open pull request, which can come to conflict. A delivery of a push to a tag,
+  or of a branch's deletion, starts nothing.
 - **A blocked issue.** No run starts on an issue while an open issue blocks it.
   The event waits, and starts the run once the last blocking issue is closed.
 - **The required label.** If `require-label` is set, an event starts a run on an

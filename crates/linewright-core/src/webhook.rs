@@ -14,7 +14,7 @@ use tracing::{info, info_span, warn};
 use crate::clock::Clock;
 use crate::domain::{Item, Number, Timestamp};
 use crate::listening::{Address, Listening};
-use crate::store::changes::{StatusRead, SuiteRead};
+use crate::store::changes::{BranchPush, StatusRead, SuiteRead};
 use crate::workflow_run::CompletedAttempt;
 
 pub const SECRET_VARIABLE: &str = "LINEWRIGHT_WEBHOOK_SECRET";
@@ -45,8 +45,7 @@ impl fmt::Debug for Secret {
 pub enum Delivered {
     Item(Item),
     Ci(Ci),
-    /// A push to the branch.
-    Push(String),
+    Push(BranchPush),
 }
 
 /// A delivery of a check run, a check suite, a commit status or a workflow
@@ -95,7 +94,13 @@ impl fmt::Display for Delivered {
                 "attempt {} of workflow run {} on commit {}",
                 attempt.id.attempt, attempt.id.run, attempt.commit
             ),
-            Delivered::Push(branch) => write!(f, "a push to branch {branch}"),
+            Delivered::Push(push) => write!(
+                f,
+                "a push to branch {} from {} to {}",
+                push.id.branch,
+                push.id.before.as_deref().unwrap_or("nothing"),
+                push.id.after
+            ),
         }
     }
 }
@@ -274,11 +279,6 @@ fn read_delivery(event: Event, body: &[u8]) -> serde_json::Result<Delivery> {
     struct CheckRunEvent {
         check_run: Check,
     }
-    #[derive(Deserialize)]
-    struct PushEvent {
-        #[serde(rename = "ref")]
-        reference: String,
-    }
     let delivered = match event {
         Event::Issue => {
             let IssueEvent { issue } = from_slice(body)?;
@@ -297,13 +297,10 @@ fn read_delivery(event: Event, body: &[u8]) -> serde_json::Result<Delivery> {
         Event::CheckSuite => Delivered::Ci(payload::check_suite(body)?),
         Event::Status => Delivered::Ci(payload::status(body)?),
         Event::WorkflowRun => Delivered::Ci(payload::workflow_run(body)?),
-        Event::Push => {
-            let PushEvent { reference } = from_slice(body)?;
-            match reference.strip_prefix("refs/heads/") {
-                Some(branch) => Delivered::Push(branch.to_string()),
-                None => return Ok(Delivery::Ignored),
-            }
-        }
+        Event::Push => match payload::push(body)? {
+            Some(push) => Delivered::Push(push),
+            None => return Ok(Delivery::Ignored),
+        },
     };
     Ok(Delivery::Accepted(Box::new(delivered)))
 }
@@ -318,7 +315,7 @@ mod payload {
 
     use super::Ci;
     use crate::domain::{Login, Number, Timestamp};
-    use crate::store::changes::{StatusRead, SuiteRead};
+    use crate::store::changes::{BranchPush, PushId, StatusRead, SuiteRead};
     use crate::store::events::GHOST;
     use crate::store::json::StatusState;
     use crate::workflow_run::{
@@ -467,6 +464,49 @@ mod payload {
             state,
             at: event.created_at,
             by: login(event.sender),
+        }))
+    }
+
+    /// The commit that GitHub gives as a branch's head before its creation,
+    /// or after its deletion.
+    const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
+
+    /// <https://docs.github.com/en/webhooks/webhook-events-and-payloads#push>:
+    /// `None` for a push to a tag, or one that deletes a branch.
+    pub(super) fn push(body: &[u8]) -> serde_json::Result<Option<BranchPush>> {
+        #[derive(Deserialize)]
+        struct Event {
+            #[serde(rename = "ref")]
+            reference: String,
+            before: String,
+            after: String,
+            repository: Repository,
+            sender: Option<User>,
+        }
+        /// Its `pushed_at` is in Unix seconds, unlike the times of other
+        /// payloads.
+        #[derive(Deserialize)]
+        struct Repository {
+            pushed_at: i64,
+        }
+        let event: Event = serde_json::from_slice(body)?;
+        let Some(branch) = event.reference.strip_prefix("refs/heads/") else {
+            return Ok(None);
+        };
+        if event.after == NO_COMMIT {
+            return Ok(None);
+        }
+        let at = Timestamp::from_timestamp(event.repository.pushed_at, 0).ok_or_else(|| {
+            serde::de::Error::custom("its `repository.pushed_at` is out of range")
+        })?;
+        Ok(Some(BranchPush {
+            id: PushId {
+                branch: branch.to_string(),
+                before: (event.before != NO_COMMIT).then_some(event.before),
+                after: event.after,
+            },
+            by: login(event.sender),
+            at,
         }))
     }
 

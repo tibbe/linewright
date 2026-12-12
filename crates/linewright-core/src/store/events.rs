@@ -7,8 +7,8 @@ use chrono::TimeDelta;
 
 use crate::domain::{Item, Login, Number, Timestamp};
 use crate::store::changes::{
-    Changes, Compared, Cursor, Happened, ItemRead, PushReads, Reviewer, StoreIssue, StorePull,
-    StoreReads,
+    BranchPush, Changes, Compared, Cursor, Happened, ItemRead, PushId, PushReads, Reviewer,
+    StoreIssue, StorePull, StoreReads,
 };
 use crate::store::filters::{self, EventName};
 use crate::store::json::{
@@ -60,8 +60,10 @@ impl Observed {
     pub fn watched_commits(&self) -> BTreeMap<String, Timestamp> {
         let mut commits = BTreeMap::new();
         for (mark, at) in &self.marks {
-            let (Mark::Push { commit, .. } | Mark::Pushed { commit }) = mark else {
-                continue;
+            let commit = match mark {
+                Mark::Push(id) => &id.after,
+                Mark::Pushed { commit } => commit,
+                Mark::Suite(_) | Mark::Status { .. } => continue,
             };
             let pushed = commits.entry(commit.clone()).or_insert(*at);
             *pushed = (*pushed).min(*at);
@@ -69,12 +71,30 @@ impl Observed {
         commits
     }
 
-    /// The pushes that Linewright remembers, by their IDs.
-    pub fn pushes(&self) -> BTreeSet<String> {
+    /// Whether `push`, delivered at `arrived_at`, is compared and taken in,
+    /// where `used` are the optional events that `on` entries use: only
+    /// where an entry uses `push` or a CI event, and the push can be an
+    /// event, as one that Linewright does not remember, made in time
+    /// ([`observe`]).
+    pub fn takes_delivered_push(
+        &self,
+        push: &BranchPush,
+        arrived_at: Timestamp,
+        used: &Used,
+    ) -> bool {
+        used.store_reads().pushes == PushReads::Compared
+            && self
+                .sight
+                .is_some_and(|sight| in_time(push.at, sight, Read::Delivered { arrived_at }))
+            && !self.marks.contains_key(&Mark::Push(push.id.clone()))
+    }
+
+    /// The pushes that Linewright remembers.
+    pub fn pushes(&self) -> BTreeSet<PushId> {
         self.marks
             .keys()
             .filter_map(|mark| match mark {
-                Mark::Push { id, .. } => Some(id.clone()),
+                Mark::Push(id) => Some(id.clone()),
                 Mark::Pushed { .. } | Mark::Suite(_) | Mark::Status { .. } => None,
             })
             .collect()
@@ -86,23 +106,16 @@ impl Observed {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
-    Push {
-        id: String,
-        commit: String,
-    },
+    /// A push: seen again, at whatever time, it is the same push.
+    Push(PushId),
     /// A commit that a push pushed, by the time of the push.
-    Pushed {
-        commit: String,
-    },
+    Pushed { commit: String },
     /// A check suite, by its ID: seen again with a later completion, it ran
     /// again.
     Suite(u64),
     /// A commit's status of one name: seen again with a later time, it was
     /// given again.
-    Status {
-        commit: String,
-        context: String,
-    },
+    Status { commit: String, context: String },
 }
 
 /// An event that Linewright reads the store for only while an `on` entry
@@ -377,14 +390,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
             cursor: Cursor(observing.now - OVERLAP),
         },
     };
-    let in_time = |at: Timestamp, before: Sight| {
-        at > before.first_sight
-            && at >= before.cursor.0 - KEPT
-            && match observing.read {
-                Read::Delivered { arrived_at } => at >= arrived_at - KEPT,
-                Read::SinceCursor => true,
-            }
-    };
+    let in_time = |at: Timestamp, before: Sight| in_time(at, before, observing.read);
     let heeded = heeded(seen, observing.used, sight.first_sight, observing.now);
     let mut observed = Observed {
         sight: Some(sight),
@@ -458,10 +464,13 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
     let mut marked = |mark: Mark, at: Timestamp| {
         let is_new = seen.sight.is_some_and(|before| {
             in_time(at, before)
-                && observed
-                    .marks
-                    .get(&mark)
-                    .is_none_or(|seen_at| at > *seen_at)
+                && match (&mark, observed.marks.get(&mark)) {
+                    (_, None) => true,
+                    (Mark::Push(_), Some(_)) => false,
+                    (Mark::Pushed { .. } | Mark::Suite(_) | Mark::Status { .. }, Some(seen_at)) => {
+                        at > *seen_at
+                    }
+                }
         });
         let latest = observed.marks.entry(mark).or_insert(at);
         *latest = (*latest).max(at);
@@ -469,10 +478,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
     };
     let actor = |by: Option<&Login>| Actor::of(login(by), observing.linewright);
     for push in read.pushes {
-        let mark = Mark::Push {
-            id: push.id.clone(),
-            commit: push.commit.clone(),
-        };
+        let mark = Mark::Push(push.id.clone());
         let paths = match push.compared {
             Compared::New { paths, commits } => {
                 for commit in commits {
@@ -488,8 +494,8 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
                 item: None,
                 at: push.at,
                 json: EventJson::Push(PushJson {
-                    branch: push.branch,
-                    commit: push.commit,
+                    branch: push.id.branch,
+                    commit: push.id.after,
                     actor: by.login().clone(),
                 }),
                 facts: EventFacts {
@@ -553,6 +559,19 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
     });
     events.sort_by_key(|event| (event.at, event.item.map(Item::number)));
     (observed, events)
+}
+
+/// Whether a change made at `at`, that `read` shows, can be an event, given
+/// `before`, what Linewright had seen of the repository: it was made after
+/// Linewright first saw it, within [`KEPT`] of the cursor and, delivered,
+/// within [`KEPT`] of its arrival.
+fn in_time(at: Timestamp, before: Sight, read: Read) -> bool {
+    at > before.first_sight
+        && at >= before.cursor.0 - KEPT
+        && match read {
+            Read::Delivered { arrived_at } => at >= arrived_at - KEPT,
+            Read::SinceCursor => true,
+        }
 }
 
 /// Each optional event of `used`, by when an `on` entry started using it:
@@ -2423,11 +2442,14 @@ mod tests {
         );
     }
 
-    fn push(id: &str, branch: &str, by: &str, time: Timestamp) -> PushRead {
+    /// `by`'s push to `branch`, from [`BASE`] to [`HEAD`], at `time`.
+    fn push(branch: &str, by: &str, time: Timestamp) -> PushRead {
         PushRead {
-            id: id.into(),
-            branch: branch.into(),
-            commit: HEAD.into(),
+            id: PushId {
+                branch: branch.into(),
+                before: Some(BASE.into()),
+                after: HEAD.into(),
+            },
             by: Some(login(by)),
             at: time,
             compared: Compared::New {
@@ -2440,13 +2462,13 @@ mod tests {
     #[test_log::test]
     fn a_push_after_first_sight_is_push_with_its_branch_commit_pusher_and_paths_once() {
         let mut linewright = Linewright::first_sight(Changes {
-            pushes: vec![push("1", "main", "alice", at(9, 0))],
+            pushes: vec![push("main", "alice", at(9, 0))],
             ..Changes::default()
         });
         let read = Changes {
             pushes: vec![
-                push("1", "main", "alice", at(9, 0)),
-                push("2", "feature", "dependabot[bot]", at(10, 2)),
+                push("main", "alice", at(9, 0)),
+                push("feature", "dependabot[bot]", at(10, 2)),
             ],
             ..Changes::default()
         };
@@ -2643,8 +2665,8 @@ mod tests {
             at(10, 5),
             Changes {
                 pushes: vec![
-                    push("2", "main", "alice", at(10, 2)),
-                    push("2", "main", "alice", at(10, 2)),
+                    push("main", "alice", at(10, 2)),
+                    push("main", "alice", at(10, 2)),
                 ],
                 ..Changes::default()
             },
@@ -2658,13 +2680,13 @@ mod tests {
         let inside = "1111111111111111111111111111111111111111";
         let known_head = "2222222222222222222222222222222222222222";
         let mut linewright = Linewright::first_sight(Changes::default());
-        let mut pushed = push("2", "feature", "alice", at(10, 2));
+        let mut pushed = push("feature", "alice", at(10, 2));
         pushed.compared = Compared::New {
             paths: vec!["src/export.rs".into()],
             commits: vec![inside.into(), HEAD.into()],
         };
-        let mut known = push("3", "other", "alice", at(10, 3));
-        known.commit = known_head.into();
+        let mut known = push("other", "alice", at(10, 3));
+        known.id.after = known_head.into();
         known.compared = Compared::Known;
 
         let events = linewright.poll(
@@ -2703,7 +2725,7 @@ mod tests {
         let events = linewright.poll(
             at(10, 5),
             Changes {
-                pushes: vec![push("2", "main", "alice", at(10, 2))],
+                pushes: vec![push("main", "alice", at(10, 2))],
                 attempts: vec![attempt(7, 1, at(10, 3))],
                 ..Changes::default()
             },
@@ -2820,6 +2842,7 @@ mod tests {
     fn a_change_delivered_twice_or_delivered_and_polled_is_one_event() {
         let mut linewright = Linewright::first_sight(Changes::default());
         let delivered = Changes {
+            pushes: vec![push("main", "alice", at(10, 1))],
             suites: vec![suite(1, vec![], at(10, 1))],
             statuses: vec![status("ci/lint", StatusState::Failure, at(10, 1))],
             attempts: vec![attempt(7, 1, at(10, 1))],
@@ -2834,6 +2857,7 @@ mod tests {
             names(&first),
             [
                 EventName::WorkflowRunCompleted,
+                EventName::Push,
                 EventName::CheckSuiteCompleted,
                 EventName::CommitStatus,
             ]
@@ -2846,6 +2870,7 @@ mod tests {
     fn a_polled_change_delivered_after_is_no_event() {
         let mut linewright = Linewright::first_sight(Changes::default());
         let read = Changes {
+            pushes: vec![push("main", "alice", at(10, 1))],
             suites: vec![suite(1, vec![], at(10, 1))],
             statuses: vec![status("ci/lint", StatusState::Failure, at(10, 1))],
             attempts: vec![attempt(7, 1, at(10, 1))],
@@ -2855,7 +2880,7 @@ mod tests {
         let polled = linewright.poll(at(10, 5), read.clone());
         let delivered = linewright.deliver(at(10, 6), read);
 
-        assert_eq!(polled.len(), 3);
+        assert_eq!(polled.len(), 4);
         assert_eq!(delivered, []);
     }
 
@@ -2894,12 +2919,14 @@ mod tests {
         let day = TimeDelta::days(1);
         let arrived_at = at(11, 0) + day;
         let late = Changes {
+            pushes: vec![push("main", "alice", at(10, 59))],
             suites: vec![suite(1, vec![], at(10, 59))],
             statuses: vec![status("ci/lint", StatusState::Failure, at(10, 59))],
             attempts: vec![attempt(7, 1, at(10, 59))],
             ..Changes::default()
         };
         let in_time = Changes {
+            pushes: vec![push("feature", "alice", at(11, 1))],
             suites: vec![suite(2, vec![], at(11, 1))],
             statuses: vec![status("ci/build", StatusState::Failure, at(11, 1))],
             attempts: vec![attempt(8, 1, at(11, 1))],
@@ -2910,14 +2937,110 @@ mod tests {
         let from_in_time = linewright.deliver(arrived_at, in_time);
 
         assert_eq!(from_late, []);
-        assert_eq!(from_in_time.len(), 3);
+        assert_eq!(from_in_time.len(), 4);
+    }
+
+    #[test_log::test]
+    fn a_delivered_push_is_taken_in_only_where_an_entry_needs_it_and_it_can_be_an_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.poll(
+            at(10, 5),
+            Changes {
+                pushes: vec![push("main", "alice", at(10, 2))],
+                ..Changes::default()
+            },
+        );
+        let delivered = |branch: &str, time: Timestamp| BranchPush {
+            id: push(branch, "alice", time).id,
+            by: Some(login("alice")),
+            at: time,
+        };
+        let arrived_at = at(10, 6);
+        let takes = |push: BranchPush, events: &[EventName]| {
+            linewright
+                .seen
+                .takes_delivered_push(&push, arrived_at, &used(events))
+        };
+
+        assert!(takes(delivered("feature", at(10, 5)), &[EventName::Push]));
+        assert!(takes(
+            delivered("feature", at(10, 5)),
+            &[EventName::CommitStatus]
+        ));
+        assert!(
+            !takes(
+                delivered("feature", at(10, 5)),
+                &[EventName::PullRequestSynchronized]
+            ),
+            "no entry needs it compared"
+        );
+        assert!(
+            !takes(delivered("main", at(10, 2)), &[EventName::Push]),
+            "polled before"
+        );
+        assert!(
+            !takes(delivered("feature", at(9, 0)), &[EventName::Push]),
+            "made before Linewright first saw the repository"
+        );
+        assert!(
+            !Linewright::new().seen.takes_delivered_push(
+                &delivered("feature", at(10, 5)),
+                arrived_at,
+                &used(&[EventName::Push])
+            ),
+            "delivered before Linewright first saw the repository"
+        );
+    }
+
+    #[test_log::test]
+    fn a_delivered_push_more_than_a_day_late_is_not_taken_in() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let made = at(10, 2);
+        let arrived_at = made + TimeDelta::days(1) + TimeDelta::minutes(1);
+        linewright.poll(arrived_at - TimeDelta::hours(1), Changes::default());
+        let push = BranchPush {
+            id: push("feature", "alice", made).id,
+            by: Some(login("alice")),
+            at: made,
+        };
+
+        assert!(!linewright.seen.takes_delivered_push(
+            &push,
+            arrived_at,
+            &used(&[EventName::Push])
+        ));
+    }
+
+    #[test_log::test]
+    fn a_push_seen_again_with_a_time_a_second_later_is_no_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let polled = Changes {
+            pushes: vec![push("main", "alice", at(10, 1))],
+            ..Changes::default()
+        };
+        let mut delivered = polled.clone();
+        delivered.pushes[0].at += TimeDelta::seconds(1);
+        delivered.pushes[0].compared = Compared::Known;
+
+        let first = linewright.poll(at(10, 5), polled);
+        let again = linewright.deliver(at(10, 6), delivered);
+
+        assert_eq!(names(&first), [EventName::Push]);
+        assert_eq!(again, []);
     }
 
     #[test_log::test]
     fn a_delivery_before_first_sight_is_no_event_and_no_sight() {
         let mut linewright = Linewright::new();
 
-        let events = linewright.deliver(at(9, 0), suites(vec![suite(1, vec![], at(8, 59))]));
+        let events = linewright.deliver(
+            at(9, 0),
+            Changes {
+                pushes: vec![push("main", "alice", at(8, 59))],
+                suites: vec![suite(1, vec![], at(8, 59))],
+                ..Changes::default()
+            },
+        );
 
         assert_eq!(events, []);
         assert_eq!(linewright.seen, Observed::default());

@@ -30,6 +30,8 @@ contracts![
     a_push_is_read_with_its_pusher_and_the_paths_and_commits_it_pushes,
     a_pull_request_marked_ready_asked_for_a_review_and_pushed_to_is_read_with_who_did_each,
     the_heads_of_the_open_pull_requests_are_read_and_no_closed_ones,
+    the_open_pull_requests_are_read_and_no_closed_ones,
+    a_push_is_compared_from_where_its_heads_fork_and_a_new_branch_from_the_default_branch,
     a_commits_ci_is_read_and_none_of_a_commit_the_repository_lacks,
 ];
 
@@ -532,13 +534,14 @@ async fn a_push_is_read_with_its_pusher_and_the_paths_and_commits_it_pushes(
             changes
                 .pushes
                 .iter()
-                .find(|push| push.branch == branch.name)
+                .find(|push| push.id.branch == branch.name)
                 .cloned()
                 .with_context(|| format!("no push to {}", branch.name))
         })
         .await?;
 
-    equal("the commit", &push.commit, &branch.head)?;
+    equal("the head before", &push.id.before, &None)?;
+    equal("the commit", &push.id.after, &branch.head)?;
     equal("who pushed", &push.by, &Some(linewright))?;
     let Compared::New { paths, commits } = push.compared else {
         bail!("a new push is read as one read before");
@@ -677,6 +680,88 @@ async fn the_heads_of_the_open_pull_requests_are_read_and_no_closed_ones(
             Ok(())
         })
         .await
+}
+
+async fn the_open_pull_requests_are_read_and_no_closed_ones(sandbox: Sandbox) -> Result<()> {
+    let open = opened(&sandbox, "open-pull").await?;
+    let closed = opened(&sandbox, "closed-pull").await?;
+    sandbox.store().close_pull(closed.pr).await?;
+
+    sandbox
+        .eventually(async || {
+            let read = sandbox.store().open_pulls().await?;
+            let numbers: Vec<Number> = read.iter().map(ItemRead::number).collect();
+            ensure!(numbers.contains(&open.pr), "{} is not read", open.pr);
+            ensure!(
+                !numbers.contains(&closed.pr),
+                "the closed {} is read",
+                closed.pr
+            );
+            let pull = read
+                .iter()
+                .find_map(|item| match item {
+                    ItemRead::Pull(pull) if pull.json.number == open.pr => Some(pull),
+                    ItemRead::Issue(_) | ItemRead::Pull(_) => None,
+                })
+                .context("the open pull request is read as an issue")?;
+            equal("its head", &pull.json.head, &open.branch.name)
+        })
+        .await
+}
+
+async fn a_push_is_compared_from_where_its_heads_fork_and_a_new_branch_from_the_default_branch(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let replaced_path = file(&sandbox, "compared-replaced");
+    let replaced = sandbox
+        .push_branch(
+            "compared-replaced",
+            &[NewCommit {
+                message: "Add a file",
+                files: &[(&replaced_path, b"replaced\n")],
+            }],
+        )
+        .await?;
+    let path = file(&sandbox, "compared");
+    let pushed = sandbox
+        .push_branch(
+            "compared",
+            &[
+                NewCommit {
+                    message: "Add a file",
+                    files: &[(&path, b"pushed\n")],
+                },
+                NewCommit {
+                    message: "Change the file",
+                    files: &[(&path, b"pushed again\n")],
+                },
+            ],
+        )
+        .await?;
+
+    let new_branch = sandbox.store().compare_push(None, &pushed.head).await?;
+    let forced = sandbox
+        .store()
+        .compare_push(Some(&replaced.head), &pushed.head)
+        .await?;
+
+    for (what, compared) in [("a new branch", new_branch), ("a force push", forced)] {
+        let Compared::New { paths, commits } = compared else {
+            bail!("{what} is compared as one read before");
+        };
+        equal(&format!("the paths of {what}"), &paths, &vec![path.clone()])?;
+        equal(
+            &format!("how many commits {what} pushes"),
+            &commits.len(),
+            &2,
+        )?;
+        equal(
+            &format!("the last commit {what} pushes"),
+            &commits[1],
+            &pushed.head,
+        )?;
+    }
+    Ok(())
 }
 
 async fn a_commits_ci_is_read_and_none_of_a_commit_the_repository_lacks(

@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use chrono::TimeDelta;
 use linewright_core::domain::{Login, Number, Timestamp};
-use linewright_core::store::changes::{Changes, Cursor, StatusRead, SuiteRead};
+use linewright_core::store::changes::{BranchPush, Changes, Cursor, PushId, StatusRead, SuiteRead};
 use linewright_core::store::events::{self, Observed, Observing, OptionalEvent, Read, Sight, Used};
 use linewright_core::store::json::StatusState;
 use linewright_core::testing::*;
@@ -111,6 +111,8 @@ const CHECK_RUN_COMPLETED: &str = include_str!("fixtures/webhooks/check-run-comp
 const STATUS: &str = include_str!("fixtures/webhooks/status.json");
 const WORKFLOW_RUN_COMPLETED: &str = include_str!("fixtures/webhooks/workflow-run-completed.json");
 const WORKFLOW_RUN_REQUESTED: &str = include_str!("fixtures/webhooks/workflow-run-requested.json");
+const PUSH_NEW_BRANCH: &str = include_str!("fixtures/webhooks/push-new-branch.json");
+const PUSH_TAG_DELETED: &str = include_str!("fixtures/webhooks/push-tag-deleted.json");
 
 const DELIVERIES: [(&str, &str, &str); 10] = [
     (
@@ -153,11 +155,7 @@ const DELIVERIES: [(&str, &str, &str); 10] = [
         STATUS,
         "status default of commit 6113728f27ae82c7b1a177c8d03f9e96e0adf246",
     ),
-    (
-        "push",
-        r#"{"ref":"refs/heads/main"}"#,
-        "a push to branch main",
-    ),
+    ("push", PUSH_NEW_BRANCH, "a push to branch master"),
     (
         "workflow_run",
         WORKFLOW_RUN_REQUESTED,
@@ -421,11 +419,11 @@ async fn a_signed_delivery_of_an_event_outside_the_table_is_ignored_whatever_its
 }
 
 #[test_log::test(tokio::test)]
-async fn a_signed_push_to_something_other_than_a_branch_is_accepted_and_ignored() {
+async fn a_signed_push_to_a_tag_is_accepted_and_ignored() {
     let (log, _guard) = Log::capture();
     let listener = listen().await;
 
-    let status = signed(&listener, "push", r#"{"ref":"refs/tags/v1.0"}"#).await;
+    let status = signed(&listener, "push", PUSH_TAG_DELETED).await;
 
     assert!(status.is_success(), "{status}");
     assert!(log.lines("WARN").is_empty(), "{:?}", log.lines("WARN"));
@@ -563,6 +561,23 @@ fn a_completed_workflow_run_delivered_is_its_attempt() {
             actor: Login::new("Codertocat"),
             pulls: vec![],
         }))
+    );
+}
+
+#[test_log::test]
+fn a_push_delivered_is_its_branch_its_heads_before_and_after_who_pushed_and_when() {
+    assert_eq!(
+        received("push", PUSH_NEW_BRANCH),
+        Delivered::Push(BranchPush {
+            id: PushId {
+                branch: "master".into(),
+                before: None,
+                after: "6113728f27ae82c7b1a177c8d03f9e96e0adf246".into(),
+            },
+            by: Some(Login::new("Codertocat")),
+            at: at("2019-05-15T15:20:57Z"),
+        }),
+        "a new branch has no head before"
     );
 }
 

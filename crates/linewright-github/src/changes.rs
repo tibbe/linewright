@@ -863,24 +863,15 @@ impl GitHub {
                 None => anyhow::Ok(vec![]),
             }
         };
-        let open = async {
-            if watched.open_pulls {
-                self.open_pulls(None).await
-            } else {
-                anyhow::Ok(BTreeSet::new())
-            }
-        };
-        let (changed, linewrights, attempts, pushed, open): (BTreeSet<Number>, _, _, _, _) = tokio::try_join!(
+        let (changed, linewrights, attempts, pushed): (BTreeSet<Number>, _, _, _) = tokio::try_join!(
             changed,
             self.open_pulls(Some(&self.viewer.login)),
             attempts,
             pushed,
-            open
         )?;
         let numbers: BTreeSet<Number> = changed
             .into_iter()
             .chain(linewrights)
-            .chain(open)
             .chain(watched.pulls.iter().copied())
             .collect();
         let reads = match since {
@@ -908,6 +899,12 @@ impl GitHub {
             statuses: vec![],
             attempts,
         })
+    }
+
+    /// Every open pull request, each as [`GitHub::read_item`] reads it.
+    pub(super) async fn read_open_pulls(&self) -> Result<Vec<ItemRead>> {
+        let open = self.open_pulls(None).await?;
+        self.items_read(&open, Reads::Named).await
     }
 
     pub(super) async fn read_item(&self, number: Number) -> Result<Option<ItemRead>> {
@@ -1124,7 +1121,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use linewright_core::domain::{CheckState, Openness};
-    use linewright_core::store::changes::{Compared, PushRead, StoreReads};
+    use linewright_core::store::changes::{Compared, PushId, PushRead, StoreReads};
     use serde_json::Value;
 
     use super::*;
@@ -1912,7 +1909,12 @@ mod tests {
             .read_changes(
                 Some(Cursor(at("2026-12-01T19:36:45Z"))),
                 &Watched {
-                    pushes: ["52700428237".to_string()].into(),
+                    pushes: [PushId {
+                        branch: "trunk".into(),
+                        before: Some("1509ff2cfd68e37315d6cc5999d9f5fbc6b4aceb".into()),
+                        after: "9b4afd01ddcec8780174c33c2d0875860fe081ef".into(),
+                    }]
+                    .into(),
                     ..Watched::default()
                 },
             )
@@ -1931,15 +1933,15 @@ mod tests {
                     }
                     Compared::Known => "known".into(),
                 };
-                format!("{} {}: {compared}", push.id, push.branch)
+                format!("{} {}: {compared}", &push.id.after[..7], push.id.branch)
             })
             .collect();
         assert_eq!(
             pushes,
             [
-                "52700428237 trunk: known",
-                "52700438830 trunk: 2 paths, 88e8d7a",
-                "52799903524 babakks/refresh-reject-warning: 14 paths, \
+                "9b4afd0 trunk: known",
+                "88e8d7a trunk: 2 paths, 88e8d7a",
+                "c75307c babakks/refresh-reject-warning: 14 paths, \
                  151cd6f daf6067 eeff197 73e7b01",
             ],
             "the pushes at or after the cursor, oldest first, but the deletions, each with \
