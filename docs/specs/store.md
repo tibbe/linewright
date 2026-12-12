@@ -298,6 +298,9 @@ customize its behavior
   branch has nothing to push: `warn` performs no write, records a warning and
   marks the output done; `error` fails the output; and `ignore` behaves like
   `warn` without recording a warning.
+- **`required-checks`.** A check name in `required-checks` has passed only when
+  the pull request's head commit has at least one check with that name and every
+  check with that name has passed. Only the latest run from each source counts.
 
 ### Applying outputs
 
