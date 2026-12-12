@@ -857,6 +857,37 @@ async fn a_poll_sends_only_the_reads_that_the_events_its_entries_use_need() {
     );
 }
 
+#[test_log::test(tokio::test)]
+async fn a_commit_pushed_before_the_poll_that_first_sees_a_ci_entry_has_no_ci_read() {
+    let mut world = World::new().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let before_entry = world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    add_pipeline(
+        &world,
+        &pipeline_of(&[("check_suite_completed", "branches: [never]")]),
+    )
+    .await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let first = ci_read_by_poll(&mut world, &[&before_entry]).await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let after_entry = world
+        .store
+        .commit("alice", "later", &[("src/export.rs", "b\n")], "Stream more")
+        .await
+        .unwrap();
+    world.clock.advance(TimeDelta::minutes(1));
+
+    let second = ci_read_by_poll(&mut world, &[&before_entry, &after_entry]).await;
+
+    assert_eq!(first, BTreeSet::new(), "pushed before the entry was seen");
+    assert_eq!(second, BTreeSet::from([after_entry]));
+}
+
 /// Has the first attempt of the workflow run `run` complete now.
 fn complete_run(world: &World, run: u64) {
     let now = world.clock.now();

@@ -158,7 +158,34 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(STAGE_STARTS),
     Migration::Sql(OBSERVED_HEEDED),
     Migration::Sql(NO_PUSH_ID_MARKS),
+    Migration::Sql(CI_WATCHED_MARKS),
 ];
+
+/// Keeps, of the commits that earlier releases watched for CI, each that a
+/// push pushed after Linewright first saw the repository and after an `on`
+/// entry started using `check_suite_completed` or `commit_status`, by the
+/// latest such push, and forgets the rest, which [`Mark`] cannot read.
+///
+/// [`Mark`]: crate::store::events::Mark
+const CI_WATCHED_MARKS: &str = r"
+    WITH pushed (sha, at) AS (
+        SELECT json_extract(mark, '$.pushed.commit'), at FROM observed_marks
+            WHERE json_extract(mark, '$.pushed') IS NOT NULL
+        UNION ALL
+        SELECT json_extract(mark, '$.push.after'), at FROM observed_marks
+            WHERE json_extract(mark, '$.push') IS NOT NULL
+    ),
+    ci (since) AS (
+        SELECT MIN(julianday(since)) FROM observed_heeded
+            WHERE event IN ('check_suite_completed', 'commit_status')
+    )
+    INSERT INTO observed_marks (mark, at)
+        SELECT json_object('ci_watched', json_object('commit', pushed.sha)), MAX(pushed.at)
+        FROM pushed, observed, ci
+        WHERE julianday(pushed.at) > julianday(observed.first_sight)
+            AND julianday(pushed.at) > ci.since
+        GROUP BY pushed.sha;
+    DELETE FROM observed_marks WHERE json_extract(mark, '$.pushed') IS NOT NULL;";
 
 /// Deletes every mark of a push by its ID in the repository's activity,
 /// which [`Mark`] cannot read, and has `push` heeded from no earlier than
@@ -1190,6 +1217,12 @@ impl Database {
     /// with the schema of the changes before [`NO_PUSH_ID_MARKS`].
     pub(crate) async fn before_no_push_id_marks(work_dir: &Path) -> Database {
         Self::before(work_dir, 60).await
+    }
+
+    /// Opens the work directory's database, making it when there is none,
+    /// with the schema of the changes before [`CI_WATCHED_MARKS`].
+    pub(crate) async fn before_ci_watched_marks(work_dir: &Path) -> Database {
+        Self::before(work_dir, 61).await
     }
 
     /// Opens the work directory's database, making it when there is none,
