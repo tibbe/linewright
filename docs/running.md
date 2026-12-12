@@ -118,11 +118,10 @@ access, and `lw serve` logs a warning at startup. Where GitHub supports it, set
 | Organization where Linewright's account is an outside collaborator | A classic token with `repo` scope from a second account granted Read access to the repository |
 | Personal GitHub account | Leave unset (GitHub does not offer read-only tokens for private personal repositories) |
 
-Fine-grained personal access tokens
-[cannot call the GitHub Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens),
-so sessions using one cannot run `gh pr checks`. Agents can still read GitHub
-Actions runs, failed logs, and commit statuses with `gh run list` and
-`gh run view --log-failed`; note those commands in your CI-fixing prompt.
+Linewright reads a pull request's checks with its own token and gives them in
+`{{item}}`, so sessions don't need to read checks themselves. With the
+fine-grained token, a session reads a failed check's log with
+`gh run view --job JOB --log`, using the check's `job` from `{{item}}`.
 
 ### Pass build variables and redact secrets
 
