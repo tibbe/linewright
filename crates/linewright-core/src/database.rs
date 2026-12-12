@@ -157,7 +157,19 @@ static MIGRATIONS: &[Migration] = &[
     trial_sessions::FROM_OUTPUTS,
     Migration::Sql(STAGE_STARTS),
     Migration::Sql(OBSERVED_HEEDED),
+    Migration::Sql(NO_PUSH_ID_MARKS),
 ];
+
+/// Deletes every mark of a push by its ID in the repository's activity,
+/// which [`Mark`] cannot read, and has `push` heeded from no earlier than
+/// the latest of those pushes, so that a read of them again is no event.
+///
+/// [`Mark`]: crate::store::events::Mark
+const NO_PUSH_ID_MARKS: &str = r#"
+    UPDATE observed_heeded SET since = latest.at
+        FROM (SELECT MAX(at) AS at FROM observed_marks WHERE mark LIKE '{"push":{"id":%') AS latest
+        WHERE observed_heeded.event = 'push' AND latest.at > observed_heeded.since;
+    DELETE FROM observed_marks WHERE mark LIKE '{"push":{"id":%';"#;
 
 /// Each optional event that an `on` entry uses, by its name, with when an
 /// entry started using it: where Linewright has seen the repository, each
@@ -1171,7 +1183,19 @@ impl Database {
     /// Opens the work directory's database, making it when there is none,
     /// with the schema of the changes before [`OBSERVED_HEEDED`].
     pub(crate) async fn before_observed_heeded(work_dir: &Path) -> Database {
-        let (before, _) = MIGRATIONS.split_at(59);
+        Self::before(work_dir, 59).await
+    }
+
+    /// Opens the work directory's database, making it when there is none,
+    /// with the schema of the changes before [`NO_PUSH_ID_MARKS`].
+    pub(crate) async fn before_no_push_id_marks(work_dir: &Path) -> Database {
+        Self::before(work_dir, 60).await
+    }
+
+    /// Opens the work directory's database, making it when there is none,
+    /// with the schema of the first `changes` of [`MIGRATIONS`].
+    async fn before(work_dir: &Path, changes: usize) -> Database {
+        let (before, _) = MIGRATIONS.split_at(changes);
         Self::open_in(
             work_dir,
             before,

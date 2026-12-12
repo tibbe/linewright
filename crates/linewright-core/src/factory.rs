@@ -49,7 +49,7 @@ use crate::status::{FailedPolls, Poll, Polling, Polls, View};
 use crate::steps::{Items, Step, timed};
 use crate::store::board_items::BoardRecord;
 use crate::store::changes::ItemRead;
-use crate::store::changes::{Changes, CommitCi, Watched};
+use crate::store::changes::{BranchPush, Changes, CommitCi, PushId, Watched};
 use crate::store::events::{self, Event, Observed, Observing, Read, Used};
 use crate::store::filters::EventName;
 use crate::store::json::EventJson;
@@ -318,8 +318,10 @@ impl WaitReads {
     }
 
     /// Those that `deliveries` name: of each item named, and of each
-    /// commit that a CI delivery is about; after a push, every one.
-    fn of(deliveries: &[(Delivered, Timestamp)]) -> WaitReads {
+    /// commit that a CI delivery is about; after a push to
+    /// `default_branch`, which every open pull request is waited on in,
+    /// every one.
+    fn of(deliveries: &[(Delivered, Timestamp)], default_branch: &str) -> WaitReads {
         let mut pulls = BTreeSet::new();
         let mut commits = BTreeSet::new();
         for (delivered, _) in deliveries {
@@ -330,7 +332,10 @@ impl WaitReads {
                 Delivered::Ci(ci) => {
                     commits.insert(ci.commit().to_string());
                 }
-                Delivered::Push(_) => return WaitReads::All,
+                Delivered::Push(push) if push.id.branch == default_branch => {
+                    return WaitReads::All;
+                }
+                Delivered::Push(_) => {}
             }
         }
         WaitReads::Of { pulls, commits }
@@ -573,7 +578,6 @@ impl Factory {
                 .collect(),
             attempts: self.observed.attempts.keys().copied().collect(),
             pushes: self.observed.pushes(),
-            open_pulls: false,
             reads: self.used().store_reads(),
         }
     }
@@ -588,19 +592,14 @@ impl Factory {
         }
     }
 
-    /// Reads what changed in the store since the last read. Returns how
-    /// many items it read.
+    /// Reads what changed in the store since the last read, and what
+    /// [`Factory::watched`] gives beside it. Once Linewright has seen the
+    /// store, and while an `on` entry uses a CI event, it reads with it the
+    /// CI of the commits whose CI is due: of the heads of the open pull
+    /// requests, of the commits pushed that Linewright remembers and of the
+    /// commits of the pushes that it reads. Returns how many items it read.
     async fn read_changes(&mut self) -> Result<Items> {
-        self.read_changes_with(self.watched()).await
-    }
-
-    /// Reads what changed in the store since the last read, and `watched`
-    /// beside it. Once Linewright has seen the store, and while an `on`
-    /// entry uses a CI event, it reads with it the CI of the commits whose
-    /// CI is due: of the heads of the open pull requests, of the commits
-    /// pushed that Linewright remembers and of the commits of the pushes that
-    /// it reads. Returns how many items it read.
-    async fn read_changes_with(&mut self, watched: Watched) -> Result<Items> {
+        let watched = self.watched();
         let now = self.clock.now();
         let cursor = self.observed.cursor();
         let reads_ci = cursor.is_some() && self.used().ci();
@@ -684,21 +683,34 @@ impl Factory {
     }
 
     /// Takes in what `deliveries` show, each as of when it arrived: first
-    /// the change that each CI delivery carries, then each item named, read
-    /// now, so that an item that fails to read loses none of the changes.
+    /// the change that each CI or push delivery carries, then each item
+    /// named, read now, so that an item that fails to read loses none of the
+    /// changes. A push is compared, and taken in, only where
+    /// [`Observed::takes_delivered_push`] says: one whose comparison fails is
+    /// left to the next poll. A push to the default branch names every open
+    /// pull request.
     /// While an `on` entry uses a CI event, a workflow run attempt delivered
     /// has the next poll read its commit's CI. Returns how many items it
     /// read.
     async fn read_delivered(&mut self, deliveries: Vec<(Delivered, Timestamp)>) -> Result<Items> {
         let now = self.clock.now();
         let mut named = BTreeSet::new();
+        let mut open_pulls = false;
         let mut last_item_arrival = None;
         let mut reads: BTreeMap<Timestamp, Changes> = BTreeMap::new();
+        let mut pushes: BTreeMap<PushId, (BranchPush, Timestamp)> = BTreeMap::new();
         for (delivered, arrived_at) in deliveries {
             match delivered {
                 Delivered::Item(item) => {
                     named.insert(item.number());
                     last_item_arrival = last_item_arrival.max(Some(arrived_at));
+                }
+                Delivered::Push(push) => {
+                    if push.id.branch == self.settings.default_branch {
+                        open_pulls = true;
+                        last_item_arrival = last_item_arrival.max(Some(arrived_at));
+                    }
+                    pushes.entry(push.id.clone()).or_insert((push, arrived_at));
                 }
                 Delivered::Ci(Ci::Suite(suite)) => {
                     reads.entry(arrived_at).or_default().suites.push(suite);
@@ -709,7 +721,32 @@ impl Factory {
                 Delivered::Ci(Ci::Attempt(attempt)) => {
                     reads.entry(arrived_at).or_default().attempts.push(attempt);
                 }
-                Delivered::Ci(Ci::Commit(_)) | Delivered::Push(_) => {}
+                Delivered::Ci(Ci::Commit(_)) => {}
+            }
+        }
+        let used = self.used();
+        for (push, arrived_at) in pushes.into_values() {
+            if !self.observed.takes_delivered_push(&push, arrived_at, &used) {
+                continue;
+            }
+            let compared = self
+                .store
+                .compare_push(push.id.before.as_deref(), &push.id.after)
+                .await;
+            match compared {
+                Ok(compared) => {
+                    reads
+                        .entry(arrived_at)
+                        .or_default()
+                        .pushes
+                        .push(push.read(compared));
+                }
+                Err(error) => warn!(
+                    branch = %push.id.branch,
+                    commit = %push.id.after,
+                    error = format!("{error:#}"),
+                    "comparing a delivered push: the next poll reads it"
+                ),
             }
         }
         if self.used().ci() {
@@ -728,7 +765,15 @@ impl Factory {
             return Ok(Items(0));
         };
         let mut read = Changes::default();
-        for number in named {
+        if open_pulls {
+            read.items = self
+                .store
+                .open_pulls()
+                .await
+                .context("reading the open pull requests")?;
+        }
+        let open: BTreeSet<Number> = read.items.iter().map(ItemRead::number).collect();
+        for number in named.difference(&open).copied() {
             read.items.extend(
                 self.store
                     .item(number)
@@ -946,10 +991,10 @@ impl Factory {
     /// Takes in what `deliveries`, each with when it arrived, show, and
     /// starts the runs that their events start. Reads Linewright's files
     /// again only where they gave an event. The waits it reads are those of
-    /// the pull requests and commits that the deliveries name. A push has
-    /// Linewright's files and what changed read, with every open pull
-    /// request after a push to the default branch, and then the board.
-    /// Once a poll has succeeded, and otherwise polls.
+    /// the pull requests and commits that the deliveries name, and after a
+    /// push to the default branch every one. It reads nothing else: the next
+    /// poll catches up on the rest. Once a poll has succeeded, and otherwise
+    /// polls.
     pub async fn refresh(&mut self, deliveries: Vec<(Delivered, Timestamp)>) -> Result<()> {
         let Some(kept) = self.kept.clone() else {
             return self.cycle().await;
@@ -957,14 +1002,7 @@ impl Factory {
         self.environment.take_ended().await;
         let clock = self.clock.clone();
         let clock = clock.as_ref();
-        let reads = WaitReads::of(&deliveries);
-        let pushed: BTreeSet<String> = deliveries
-            .iter()
-            .filter_map(|(delivered, _)| match delivered {
-                Delivered::Push(branch) => Some(branch.clone()),
-                Delivered::Item(_) | Delivered::Ci(_) => None,
-            })
-            .collect();
+        let reads = WaitReads::of(&deliveries, &self.settings.default_branch);
         let seen = self.events.len();
         timed(
             clock,
@@ -972,20 +1010,10 @@ impl Factory {
             self.read_delivered(deliveries),
         )
         .await?;
-        if pushed.is_empty() {
-            if self.events.len() > seen {
-                timed(clock, Step::ReadingFiles, self.read_files(kept.taken_at)).await?;
-            }
-        } else {
+        if self.events.len() > seen {
             timed(clock, Step::ReadingFiles, self.read_files(kept.taken_at)).await?;
-            let mut watched = self.watched();
-            watched.open_pulls = pushed.contains(&self.settings.default_branch);
-            timed(clock, Step::ReadingChanges, self.read_changes_with(watched)).await?;
         }
         timed(clock, Step::Dispatching, self.dispatch(reads)).await?;
-        if !pushed.is_empty() {
-            timed(clock, Step::ReadingBoardItems, self.read_board_items()).await?;
-        }
         Ok(())
     }
 

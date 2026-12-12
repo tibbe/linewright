@@ -3418,13 +3418,8 @@ async fn a_work_directory_that_remembers_heads_of_pull_requests_loads_with_its_o
 
     assert_eq!(
         observed.marks.keys().cloned().collect::<Vec<_>>(),
-        [
-            crate::store::events::Mark::Push {
-                id: "7".into(),
-                commit: "2222222222222222222222222222222222222222".into(),
-            },
-            crate::store::events::Mark::Suite(12),
-        ]
+        [crate::store::events::Mark::Suite(12)],
+        "the push, by its ID, is forgotten too"
     );
 }
 

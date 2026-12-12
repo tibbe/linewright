@@ -31,7 +31,7 @@ pub use crate::domain::{IssueRead, PeoplesPullRead};
 use crate::git::CommitId;
 use crate::redaction::Redaction;
 use crate::workflow_run::{AttemptId, CompletedAttempt};
-use changes::{Changes, CommitCi, Cursor, ItemRead, Watched};
+use changes::{Changes, CommitCi, Compared, Cursor, ItemRead, Watched};
 pub use properties::{Properties, Property, RecordedProperties};
 
 /// In `gh`'s order (<https://cli.github.com/manual/gh_help_environment>).
@@ -755,6 +755,13 @@ pub trait Store: Send + Sync {
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes>;
     /// The heads of the open pull requests, those from forks among them.
     async fn open_heads(&self) -> Result<BTreeSet<String>>;
+    /// Every open pull request, each as [`Store::item`] reads it.
+    async fn open_pulls(&self) -> Result<Vec<ItemRead>>;
+    /// What a push to a branch from `before` to `after` changes, as
+    /// [`Compared::New`] gives it: for a new branch, with no `before`, from
+    /// the default branch's head. Where the store cannot compare the two, as
+    /// for a branch of a history of its own, both are empty.
+    async fn compare_push(&self, before: Option<&str>, after: &str) -> Result<Compared>;
     /// The CI of each of `commits`, in no order, leaving out a commit that
     /// the repository lacks.
     async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>>;

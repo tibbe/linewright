@@ -11,7 +11,7 @@ use anyhow::Result;
 use futures_util::future::try_join_all;
 use linewright_core::domain::{Login, Number, Timestamp};
 use linewright_core::store::changes::{
-    CommitCi, Compared, Cursor, Happened, PushRead, Reviewer, StatusRead, SuiteRead,
+    CommitCi, Compared, Cursor, Happened, PushId, PushRead, Reviewer, StatusRead, SuiteRead,
 };
 use linewright_core::store::json::StatusState;
 use linewright_core::workflow_run::{AttemptConclusion, Conclusion};
@@ -416,35 +416,47 @@ impl GitHub {
         Ok(pushes_of(activity.unwrap_or_default()))
     }
 
-    /// `pushed` with the paths of the files it changes and the commits it
-    /// pushes: for a new branch, those that it changes from the default
-    /// branch. A push of `known`, by the IDs of those read before, is not
-    /// compared again, and one whose commits GitHub cannot compare, as for a
-    /// branch of a history of its own, has neither.
+    /// `pushed` with what it changes, as [`GitHub::compare_heads`] gives
+    /// it: a push of `known`, those read before, is not compared again.
     pub(super) async fn push_read(
         &self,
         pushed: Pushed,
-        known: &BTreeSet<String>,
+        known: &BTreeSet<PushId>,
     ) -> Result<PushRead> {
-        let compared = if known.contains(&pushed.id.to_string()) {
+        let id = PushId {
+            branch: pushed.branch,
+            before: pushed.before,
+            after: pushed.after,
+        };
+        let compared = if known.contains(&id) {
             Compared::Known
         } else {
-            let base = pushed.before.as_deref().unwrap_or(DEFAULT_BRANCH);
-            let path = self.repo_path(&format!("/compare/{base}...{}", pushed.after));
-            let comparison: Option<Comparison> = refused_as_none(
-                self.rest(Method::GET, &path, None).await,
-                &[StatusCode::NOT_FOUND, StatusCode::UNPROCESSABLE_ENTITY],
-            )?;
-            comparison.map_or_else(Compared::uncomparable, Comparison::read)
+            self.compare_heads(id.before.as_deref(), &id.after).await?
         };
         Ok(PushRead {
-            id: pushed.id.to_string(),
-            branch: pushed.branch,
-            commit: pushed.after,
+            id,
             by: pushed.by,
             at: pushed.at,
             compared,
         })
+    }
+
+    /// The paths of the files that a push from `before` to `after` changes
+    /// and the commits it pushes: for a new branch, with no `before`, those
+    /// that it changes from the default branch. Where GitHub cannot compare
+    /// the two, as for a branch of a history of its own, it has neither.
+    pub(super) async fn compare_heads(
+        &self,
+        before: Option<&str>,
+        after: &str,
+    ) -> Result<Compared> {
+        let base = before.unwrap_or(DEFAULT_BRANCH);
+        let path = self.repo_path(&format!("/compare/{base}...{after}"));
+        let comparison: Option<Comparison> = refused_as_none(
+            self.rest(Method::GET, &path, None).await,
+            &[StatusCode::NOT_FOUND, StatusCode::UNPROCESSABLE_ENTITY],
+        )?;
+        Ok(comparison.map_or_else(Compared::uncomparable, Comparison::read))
     }
 
     /// The CI of `commits`, [`COMMITS_A_QUERY`] to a query, leaving out a

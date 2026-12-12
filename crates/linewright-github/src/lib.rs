@@ -3815,6 +3815,18 @@ impl Store for GitHub {
         self.read_commits_ci(commits).await
     }
 
+    async fn open_pulls(&self) -> Result<Vec<ItemRead>> {
+        self.read_open_pulls().await
+    }
+
+    async fn compare_push(
+        &self,
+        before: Option<&str>,
+        after: &str,
+    ) -> Result<linewright_core::store::changes::Compared> {
+        self.compare_heads(before, after).await
+    }
+
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {
         self.read_item(number).await
     }
