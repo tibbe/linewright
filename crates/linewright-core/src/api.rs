@@ -1386,8 +1386,10 @@ pub struct ServerEvent {
     pub data: String,
 }
 
-/// Fails with the error of an [`ERROR_EVENT`]. Docs:
-/// <https://html.spec.whatwg.org/multipage/server-sent-events.html>.
+/// Calls `on_event` for each event of the stream that a GET of `resource`
+/// answers, after the event `last_id` if one is given, until it ends.
+///
+/// Fails as [`Events::open`] and [`Events::next`] do.
 pub async fn get_events(
     dir: &Path,
     repo: &str,
@@ -1395,50 +1397,89 @@ pub async fn get_events(
     last_id: Option<&str>,
     mut on_event: impl FnMut(ServerEvent),
 ) -> Result<(), RequestError> {
-    let response = send(
-        connect(dir, repo).await?,
-        hyper::Method::GET,
-        resource,
-        last_id,
-        None,
-    )
-    .await?;
-    let status = response.status();
-    let content_type = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let content_type = content_type.as_deref();
-    let mut body = response.into_body();
-    if !status.is_success() {
-        let body = body.collect().await.context("reading `serve`'s answer")?;
-        return check(status, &body.to_bytes());
+    let mut events = Events::open(dir, repo, hyper::Method::GET, resource, last_id).await?;
+    while let Some(event) = events.next().await? {
+        on_event(event);
     }
-    if !content_type.is_some_and(|value| value.starts_with("text/event-stream")) {
-        Err(anyhow::anyhow!("`serve` did not answer with events"))?;
+    Ok(())
+}
+
+/// An event stream that `serve` answers, read one event at a time. Docs:
+/// <https://html.spec.whatwg.org/multipage/server-sent-events.html>.
+///
+/// Dropping it hangs up the request.
+pub struct Events {
+    body: hyper::body::Incoming,
+    unread: Vec<u8>,
+}
+
+impl Events {
+    /// Sends `method` on `resource`, after the event `last_id` if one is
+    /// given, and reads the answer's head.
+    ///
+    /// Fails with [`RequestError::NotServing`] when nothing listens, with
+    /// what [`check`] makes of an answer whose status is not a success, and
+    /// when `serve` does not answer with events.
+    pub async fn open(
+        dir: &Path,
+        repo: &str,
+        method: hyper::Method,
+        resource: &str,
+        last_id: Option<&str>,
+    ) -> Result<Events, RequestError> {
+        let response = send(connect(dir, repo).await?, method, resource, last_id, None).await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response
+                .into_body()
+                .collect()
+                .await
+                .context("reading `serve`'s answer")?;
+            return Err(refusal(status, &body.to_bytes()));
+        }
+        let is_events = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+        if !is_events {
+            Err(anyhow::anyhow!("`serve` did not answer with events"))?;
+        }
+        Ok(Events {
+            body: response.into_body(),
+            unread: Vec::new(),
+        })
     }
-    let mut unread = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|e| request_error(e, "reading `serve`'s events"))?;
-        let Some(data) = frame.data_ref() else {
-            continue;
-        };
-        unread.extend_from_slice(data);
-        while let Some(end) = unread.windows(2).position(|pair| pair == b"\n\n") {
-            let block: Vec<u8> = unread.drain(..end + 2).collect();
-            match parse_event(&String::from_utf8_lossy(&block)) {
-                Some(event) if event.event == ERROR_EVENT => {
-                    let error = serde_json::from_str::<ErrorAnswer>(&event.data)
-                        .map_or(event.data, |answer| answer.error);
-                    Err(anyhow::anyhow!("`serve` could not go on: {error}"))?;
+
+    /// The next event, skipping blocks that hold only comments, or `None`
+    /// once the stream ends.
+    ///
+    /// Fails with the error of an [`ERROR_EVENT`], with
+    /// [`RequestError::HungUp`] when `serve` hangs up, and as reading
+    /// otherwise fails.
+    pub async fn next(&mut self) -> Result<Option<ServerEvent>, RequestError> {
+        loop {
+            while let Some(end) = self.unread.windows(2).position(|pair| pair == b"\n\n") {
+                let block: Vec<u8> = self.unread.drain(..end + 2).collect();
+                match parse_event(&String::from_utf8_lossy(&block)) {
+                    Some(event) if event.event == ERROR_EVENT => {
+                        let error = serde_json::from_str::<ErrorAnswer>(&event.data)
+                            .map_or(event.data, |answer| answer.error);
+                        Err(anyhow::anyhow!("`serve` could not go on: {error}"))?;
+                    }
+                    Some(event) => return Ok(Some(event)),
+                    None => {}
                 }
-                Some(event) => on_event(event),
-                None => {}
+            }
+            let Some(frame) = self.body.frame().await else {
+                return Ok(None);
+            };
+            let frame = frame.map_err(|e| request_error(e, "reading `serve`'s events"))?;
+            if let Some(data) = frame.data_ref() {
+                self.unread.extend_from_slice(data);
             }
         }
     }
-    Ok(())
 }
 
 /// `None` if `block` holds only comments.
@@ -1566,27 +1607,38 @@ fn hung_up(e: &std::io::Error) -> bool {
 /// [`RequestError::NotFound`] only for what it names as missing, and
 /// [`RequestError::Refused`] for a change it refused.
 pub fn check(status: StatusCode, body: &Bytes) -> Result<(), RequestError> {
-    let answer = serde_json::from_slice::<ErrorAnswer>(body);
+    if !status.is_success() {
+        return Err(refusal(status, body));
+    }
     if let Ok(ErrorAnswer {
         error,
         missing: Some(_),
-    }) = answer
+    }) = serde_json::from_slice::<ErrorAnswer>(body)
     {
         return Err(RequestError::NotFound(error));
     }
-    if status == StatusCode::CONFLICT
-        && let Ok(ErrorAnswer { error, .. }) = answer
-    {
-        return Err(RequestError::Refused(error));
-    }
-    if !status.is_success() {
-        let message = match answer {
-            Ok(ErrorAnswer { error, .. }) => error,
-            Err(_) => String::from_utf8_lossy(body).into_owned(),
-        };
-        Err(anyhow::anyhow!("`serve` answered {status}: {message}"))?;
-    }
     Ok(())
+}
+
+/// What `serve`'s answer `body` with `status`, not a success, says went
+/// wrong, as [`check`] reads it.
+fn refusal(status: StatusCode, body: &Bytes) -> RequestError {
+    match serde_json::from_slice::<ErrorAnswer>(body) {
+        Ok(ErrorAnswer {
+            error,
+            missing: Some(_),
+        }) => RequestError::NotFound(error),
+        Ok(ErrorAnswer { error, .. }) if status == StatusCode::CONFLICT => {
+            RequestError::Refused(error)
+        }
+        Ok(ErrorAnswer { error, .. }) => {
+            RequestError::Other(anyhow::anyhow!("`serve` answered {status}: {error}"))
+        }
+        Err(_) => RequestError::Other(anyhow::anyhow!(
+            "`serve` answered {status}: {}",
+            String::from_utf8_lossy(body)
+        )),
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
