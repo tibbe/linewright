@@ -241,9 +241,11 @@ pub enum Read {
     ///
     /// [`Store::changes`]: crate::store::Store::changes
     SinceCursor,
-    /// Some items or workflow runs alone: the next read starts where it would
-    /// have.
-    Named,
+    /// What webhook deliveries that arrived at `arrived_at` show: the next
+    /// read starts where it would have, and a change made more than
+    /// [`KEPT`] before `arrived_at` is no event. Before Linewright first saw
+    /// the repository, it sees nothing.
+    Delivered { arrived_at: Timestamp },
 }
 
 /// Something that happened in the store, which can start a run.
@@ -364,15 +366,24 @@ impl Actor {
 /// and whatever the state of its item.
 pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Observed, Vec<Event>) {
     let sight = match (seen.sight, observing.read) {
-        (Some(sight), Read::Named) => sight,
+        (Some(sight), Read::Delivered { .. }) => sight,
         (Some(sight), Read::SinceCursor) => Sight {
             cursor: Cursor(observing.now - OVERLAP),
             ..sight
         },
-        (None, _) => Sight {
+        (None, Read::Delivered { .. }) => return (seen.clone(), vec![]),
+        (None, Read::SinceCursor) => Sight {
             first_sight: observing.now,
             cursor: Cursor(observing.now - OVERLAP),
         },
+    };
+    let in_time = |at: Timestamp, before: Sight| {
+        at > before.first_sight
+            && at >= before.cursor.0 - KEPT
+            && match observing.read {
+                Read::Delivered { arrived_at } => at >= arrived_at - KEPT,
+                Read::SinceCursor => true,
+            }
     };
     let heeded = heeded(seen, observing.used, sight.first_sight, observing.now);
     let mut observed = Observed {
@@ -434,9 +445,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
     let remembered_since = sight.cursor.0 - KEPT;
     for attempt in read.attempts {
         let is_new = seen.sight.is_some_and(|before| {
-            !seen.attempts.contains_key(&attempt.id)
-                && attempt.completed_at > before.first_sight
-                && attempt.completed_at >= before.cursor.0 - KEPT
+            !observed.attempts.contains_key(&attempt.id) && in_time(attempt.completed_at, before)
         });
         if is_new {
             events.push(attempt_event(&attempt, observing.linewright));
@@ -448,8 +457,7 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
         .retain(|_, completed_at| *completed_at >= remembered_since);
     let mut marked = |mark: Mark, at: Timestamp| {
         let is_new = seen.sight.is_some_and(|before| {
-            at > before.first_sight
-                && at >= before.cursor.0 - KEPT
+            in_time(at, before)
                 && observed
                     .marks
                     .get(&mark)
@@ -1336,6 +1344,20 @@ mod tests {
         }
 
         fn poll(&mut self, now: Timestamp, read: Changes) -> Vec<Event> {
+            self.read(now, read, Read::SinceCursor)
+        }
+
+        /// Takes in `read`, what a delivery that arrived at `arrived_at`
+        /// shows, a minute after it arrived.
+        fn deliver(&mut self, arrived_at: Timestamp, read: Changes) -> Vec<Event> {
+            self.read(
+                arrived_at + TimeDelta::minutes(1),
+                read,
+                Read::Delivered { arrived_at },
+            )
+        }
+
+        fn read(&mut self, now: Timestamp, read: Changes, scope: Read) -> Vec<Event> {
             let linewright = login(LINEWRIGHT);
             let (seen, events) = observe(
                 &self.seen,
@@ -1343,7 +1365,7 @@ mod tests {
                 Observing {
                     linewright: &linewright,
                     now,
-                    read: Read::SinceCursor,
+                    read: scope,
                     used: &self.used,
                 },
             );
@@ -1923,29 +1945,21 @@ mod tests {
     }
 
     #[test_log::test]
-    fn a_read_of_some_items_alone_leaves_the_cursor_where_it_was() {
+    fn an_item_delivered_is_read_as_a_poll_would_and_leaves_the_cursor_where_it_was() {
         let mut linewright = Linewright::first_sight(items(vec![]));
         let cursor = linewright.seen.cursor();
-        let linewright_login = login(LINEWRIGHT);
 
-        let (seen, events) = observe(
-            &linewright.seen,
+        let events = linewright.deliver(
+            at(10, 4),
             items(vec![issue_read(labeled(
                 issue(),
                 "needs-triage",
                 "alice",
                 at(10, 2),
             ))]),
-            Observing {
-                linewright: &linewright_login,
-                now: at(10, 5),
-                read: Read::Named,
-                used: &linewright.used,
-            },
         );
-        linewright.seen = seen;
 
-        assert_eq!(events.len(), 1);
+        assert_eq!(names(&events), [EventName::IssueLabeled]);
         assert_eq!(linewright.seen.cursor(), cursor);
     }
 
@@ -2786,5 +2800,136 @@ mod tests {
                 (PushReads::Compared, true, true),
             ]
         );
+    }
+
+    fn suites(suites: Vec<SuiteRead>) -> Changes {
+        Changes {
+            suites,
+            ..Changes::default()
+        }
+    }
+
+    fn statuses(statuses: Vec<StatusRead>) -> Changes {
+        Changes {
+            statuses,
+            ..Changes::default()
+        }
+    }
+
+    #[test_log::test]
+    fn a_change_delivered_twice_or_delivered_and_polled_is_one_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let delivered = Changes {
+            suites: vec![suite(1, vec![], at(10, 1))],
+            statuses: vec![status("ci/lint", StatusState::Failure, at(10, 1))],
+            attempts: vec![attempt(7, 1, at(10, 1))],
+            ..Changes::default()
+        };
+
+        let first = linewright.deliver(at(10, 2), delivered.clone());
+        let duplicate = linewright.deliver(at(10, 3), delivered.clone());
+        let polled = linewright.poll(at(10, 5), delivered);
+
+        assert_eq!(
+            names(&first),
+            [
+                EventName::WorkflowRunCompleted,
+                EventName::CheckSuiteCompleted,
+                EventName::CommitStatus,
+            ]
+        );
+        assert_eq!(duplicate, []);
+        assert_eq!(polled, []);
+    }
+
+    #[test_log::test]
+    fn a_polled_change_delivered_after_is_no_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let read = Changes {
+            suites: vec![suite(1, vec![], at(10, 1))],
+            statuses: vec![status("ci/lint", StatusState::Failure, at(10, 1))],
+            attempts: vec![attempt(7, 1, at(10, 1))],
+            ..Changes::default()
+        };
+
+        let polled = linewright.poll(at(10, 5), read.clone());
+        let delivered = linewright.deliver(at(10, 6), read);
+
+        assert_eq!(polled.len(), 3);
+        assert_eq!(delivered, []);
+    }
+
+    #[test_log::test]
+    fn an_earlier_completion_or_status_delivered_after_a_later_one_is_no_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let later = linewright.deliver(
+            at(10, 4),
+            Changes {
+                suites: vec![suite(1, vec![], at(10, 3))],
+                statuses: vec![status("ci/lint", StatusState::Success, at(10, 3))],
+                ..Changes::default()
+            },
+        );
+
+        let earlier_suite =
+            linewright.deliver(at(10, 5), suites(vec![suite(1, vec![], at(10, 1))]));
+        let earlier_status = linewright.deliver(
+            at(10, 5),
+            statuses(vec![status("ci/lint", StatusState::Failure, at(10, 1))]),
+        );
+        let other_name = linewright.deliver(
+            at(10, 5),
+            statuses(vec![status("ci/build", StatusState::Failure, at(10, 1))]),
+        );
+
+        assert_eq!(later.len(), 2);
+        assert_eq!(earlier_suite, []);
+        assert_eq!(earlier_status, []);
+        assert_eq!(names(&other_name), [EventName::CommitStatus]);
+    }
+
+    #[test_log::test]
+    fn a_change_delivered_more_than_a_day_after_it_happened_is_no_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let day = TimeDelta::days(1);
+        let arrived_at = at(11, 0) + day;
+        let late = Changes {
+            suites: vec![suite(1, vec![], at(10, 59))],
+            statuses: vec![status("ci/lint", StatusState::Failure, at(10, 59))],
+            attempts: vec![attempt(7, 1, at(10, 59))],
+            ..Changes::default()
+        };
+        let in_time = Changes {
+            suites: vec![suite(2, vec![], at(11, 1))],
+            statuses: vec![status("ci/build", StatusState::Failure, at(11, 1))],
+            attempts: vec![attempt(8, 1, at(11, 1))],
+            ..Changes::default()
+        };
+
+        let from_late = linewright.deliver(arrived_at, late);
+        let from_in_time = linewright.deliver(arrived_at, in_time);
+
+        assert_eq!(from_late, []);
+        assert_eq!(from_in_time.len(), 3);
+    }
+
+    #[test_log::test]
+    fn a_delivery_before_first_sight_is_no_event_and_no_sight() {
+        let mut linewright = Linewright::new();
+
+        let events = linewright.deliver(at(9, 0), suites(vec![suite(1, vec![], at(8, 59))]));
+
+        assert_eq!(events, []);
+        assert_eq!(linewright.seen, Observed::default());
+    }
+
+    #[test_log::test]
+    fn a_ci_delivery_leaves_the_cursor_where_it_was() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        let cursor = linewright.seen.cursor();
+
+        linewright.deliver(at(10, 30), suites(vec![suite(1, vec![], at(10, 29))]));
+
+        assert_eq!(linewright.seen.cursor(), cursor);
     }
 }

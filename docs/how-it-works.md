@@ -87,6 +87,16 @@ the first entry whose event and filter fit starts it.
   those sets once an hour. So without webhooks, a check suite or status from a
   CI other than GitHub Actions, on a commit whose CI had finished, can take up
   to an hour to start a run.
+- **CI found by webhook.** With webhooks, a check suite, commit status or
+  workflow run delivery starts its run from what the delivery says, on any
+  commit, without reading that check suite, status or run from GitHub. A
+  delivery of a change that Linewright has already seen, by a poll or by
+  another delivery, starts nothing. So does an earlier completion of a check
+  suite, or an earlier status of the same name on the same commit, delivered
+  after a later one, a delivery that arrives more than 24 hours after its
+  change, and one before Linewright's first poll. A check run delivery starts
+  nothing, but like every CI delivery, it has Linewright check the waits on
+  its commit at once.
 - **A blocked issue.** No run starts on an issue while an open issue blocks it.
   The event waits, and starts the run once the last blocking issue is closed.
 - **The required label.** If `require-label` is set, an event starts a run on an

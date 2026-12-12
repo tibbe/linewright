@@ -135,6 +135,8 @@ struct State {
     ci_read: Vec<String>,
     /// How many reads of each kind it served.
     reads: ReadCounts,
+    /// How many store calls it answered.
+    requests: usize,
     /// The checks that every base branch requires.
     required_checks: Required,
 }
@@ -555,6 +557,7 @@ impl LocalStore {
                 ci_running: BTreeSet::new(),
                 ci_read: vec![],
                 reads: ReadCounts::default(),
+                requests: 0,
                 required_checks: Required::Read(BTreeSet::new()),
             }),
         })
@@ -1506,23 +1509,21 @@ impl LocalStore {
         conclusion: AttemptConclusion,
         by: &str,
         pulls: &[Number],
-    ) -> u64 {
+    ) -> SuiteRead {
         let now = self.now();
         let mut state = self.state();
         let id = state.suites.keys().next_back().map_or(1, |last| last + 1);
-        state.suites.insert(
+        let suite = SuiteRead {
             id,
-            SuiteRead {
-                id,
-                commit: commit.to_string(),
-                branch: branch.map(str::to_string),
-                conclusion,
-                completed_at: now,
-                by: Some(Login::new(by)),
-                pulls: pulls.to_vec(),
-            },
-        );
-        id
+            commit: commit.to_string(),
+            branch: branch.map(str::to_string),
+            conclusion,
+            completed_at: now,
+            by: Some(Login::new(by)),
+            pulls: pulls.to_vec(),
+        };
+        state.suites.insert(id, suite.clone());
+        suite
     }
 
     /// `by` gives `commit` the status `context` of `state`, in place of any
@@ -1561,6 +1562,16 @@ impl LocalStore {
     /// How many reads of each kind it has served.
     pub fn reads(&self) -> ReadCounts {
         self.state().reads
+    }
+
+    /// How many store calls it has answered, Linewright's writes among
+    /// them: each is at least one request that GitHub would have been sent.
+    pub fn requests(&self) -> usize {
+        self.state().requests
+    }
+
+    fn requested(&self) {
+        self.state().requests += 1;
     }
 
     /// Has `transition` happen to the pull request: a reopening opens it
@@ -3058,6 +3069,7 @@ fn github_failing(reason: &str) -> anyhow::Error {
 #[async_trait]
 impl Store for LocalStore {
     async fn check_reads(&self, token: &str) -> Result<()> {
+        self.requested();
         if self.state().unreadable_by.iter().any(|t| t == token) {
             bail!("the token cannot read the repository: it needs read access to it");
         }
@@ -3067,6 +3079,7 @@ impl Store for LocalStore {
     /// GitHub's answers to an account that can push but is not an admin,
     /// cut to the fields Linewright reads.
     async fn record_properties(&self) -> Result<RecordedProperties> {
+        self.requested();
         let state = self.state();
         let login = state.linewright.as_str();
         let issue_types = state.issue_types.as_ref().map(|types| {
@@ -3117,6 +3130,7 @@ impl Store for LocalStore {
     }
 
     async fn labels(&self) -> Result<Vec<label::RepoLabel>> {
+        self.requested();
         Ok(self
             .state()
             .labels
@@ -3131,6 +3145,7 @@ impl Store for LocalStore {
     /// GitHub refuses a label whose name another has, regardless of case
     /// (<https://docs.github.com/en/rest/issues/labels#create-a-label>).
     async fn create_label(&self, label: &label::Label) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         if let Some(taken) = state.label(label.name) {
             bail!("the repository has the label {taken}");
@@ -3142,6 +3157,7 @@ impl Store for LocalStore {
     }
 
     async fn describe_label(&self, name: &str, description: &str) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         let spelled = state
             .label(name)
@@ -3151,10 +3167,12 @@ impl Store for LocalStore {
     }
 
     async fn label_exists(&self, name: &str) -> Result<bool> {
+        self.requested();
         Ok(self.state().label(name).is_some())
     }
 
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
+        self.requested();
         self.readable()?;
         let (issues, pulls, attempts, pushes) = {
             let mut state = self.state();
@@ -3225,6 +3243,7 @@ impl Store for LocalStore {
     }
 
     async fn open_heads(&self) -> Result<BTreeSet<String>> {
+        self.requested();
         self.readable()?;
         self.state().reads.open_heads += 1;
         let open_refs: Vec<String> = self
@@ -3244,6 +3263,7 @@ impl Store for LocalStore {
     }
 
     async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>> {
+        self.requested();
         self.readable()?;
         self.state().reads.commits_ci += 1;
         let mut held = vec![];
@@ -3278,6 +3298,7 @@ impl Store for LocalStore {
     }
 
     async fn item(&self, number: Number) -> Result<Option<ItemRead>> {
+        self.requested();
         self.read_item()?;
         let is_pull = {
             let state = self.state();
@@ -3295,6 +3316,7 @@ impl Store for LocalStore {
     }
 
     async fn issue(&self, number: Number) -> Result<IssueRead> {
+        self.requested();
         self.read_item()?;
         let (issue, pulls) = {
             let state = self.state();
@@ -3325,11 +3347,13 @@ impl Store for LocalStore {
     }
 
     async fn pull(&self, number: Number) -> Result<Pull> {
+        self.requested();
         self.pull_readable()?;
         self.pull_view(number).await
     }
 
     async fn pull_head(&self, number: Number) -> Result<git::CommitId> {
+        self.requested();
         self.pull_readable()?;
         if let Some(head) = self.state().lagging_heads.get(&number) {
             return Ok(head.clone());
@@ -3338,6 +3362,7 @@ impl Store for LocalStore {
     }
 
     async fn head_checks(&self, number: Number) -> Result<ChecksRead> {
+        self.requested();
         self.pull_readable()?;
         let head = self.branch_head(number).await?;
         let state = self.state();
@@ -3361,6 +3386,7 @@ impl Store for LocalStore {
     }
 
     async fn any_item(&self, number: Number) -> Result<Option<AnyItem>> {
+        self.requested();
         self.state().any_items_read.push(number);
         let _in_flight = ItemInFlight::begin(self).await;
         if let Some(reason) = &self.state().any_items_unreadable {
@@ -3395,6 +3421,7 @@ impl Store for LocalStore {
     }
 
     async fn linewright_pull(&self, number: Number) -> Result<Option<Pull>> {
+        self.requested();
         self.read_item()?;
         let held = {
             let state = self.state();
@@ -3410,6 +3437,7 @@ impl Store for LocalStore {
     }
 
     async fn peoples_pull(&self, number: Number) -> Result<PeoplesPullRead> {
+        self.requested();
         self.read_item()?;
         let (closes, peoples) = {
             let state = self.state();
@@ -3428,6 +3456,7 @@ impl Store for LocalStore {
     }
 
     async fn merged_pull(&self, number: Number, windows: Windows) -> Result<Option<MergedPull>> {
+        self.requested();
         self.read_item()?;
         let state = self.state();
         let Some(record) = state.pulls.get(&number) else {
@@ -3439,6 +3468,7 @@ impl Store for LocalStore {
     }
 
     async fn diff(&self, pr: Number, paths: &[String]) -> Result<String> {
+        self.requested();
         if paths.is_empty() {
             return Ok(String::new());
         }
@@ -3463,6 +3493,7 @@ impl Store for LocalStore {
     }
 
     async fn check_failures(&self, pr: Number, checks: &[String]) -> Result<Vec<CheckFailure>> {
+        self.requested();
         let head_ref = self.state().pull(pr)?.head_ref.clone();
         let head = self.rev(&head_ref).await?;
         let state = self.state();
@@ -3491,6 +3522,7 @@ impl Store for LocalStore {
         created_since: Timestamp,
         known: &BTreeSet<AttemptId>,
     ) -> Result<Vec<CompletedAttempt>> {
+        self.requested();
         self.readable()?;
         let mut state = self.state();
         state.reads.attempts += 1;
@@ -3504,6 +3536,7 @@ impl Store for LocalStore {
     }
 
     async fn read_file(&self, branch: &str, path: &str) -> Result<Option<String>> {
+        self.requested();
         let object = format!("{branch}:{path}");
         let repository = self.repository();
         match git::object(&repository, &object).await? {
@@ -3516,6 +3549,7 @@ impl Store for LocalStore {
     }
 
     async fn read_files(&self, branch: &str, paths: &[String]) -> Result<BTreeMap<String, Blob>> {
+        self.requested();
         self.readable()?;
         let mut read = BTreeMap::new();
         if paths.is_empty() {
@@ -3544,6 +3578,7 @@ impl Store for LocalStore {
     }
 
     async fn list_files(&self, branch: &str, dir: &str) -> Result<Vec<String>> {
+        self.requested();
         self.readable()?;
         if let Some(reason) = self.state().unlistable.get(dir) {
             return Err(github_failing(reason));
@@ -3576,6 +3611,7 @@ impl Store for LocalStore {
     }
 
     async fn clone_repo(&self, dir: &Path, branch: &str, config: &[(&str, &str)]) -> Result<()> {
+        self.requested();
         git::clone(url(&self.repository())?, dir, branch, config, &[]).await?;
         self.paused(Write::Clone {
             branch: branch.into(),
@@ -3584,6 +3620,7 @@ impl Store for LocalStore {
     }
 
     async fn fetch(&self, dir: &Path) -> Result<()> {
+        self.requested();
         git::fetch(dir, &[]).await?;
         self.paused(Write::Fetch).await
     }
@@ -3593,6 +3630,7 @@ impl Store for LocalStore {
         bare: &Path,
         heads: &BTreeMap<String, git::CommitId>,
     ) -> Result<()> {
+        self.requested();
         self.readable()?;
         git::fetch_commits(url(&self.repository())?, bare, heads, &[]).await
     }
@@ -3604,6 +3642,7 @@ impl Store for LocalStore {
         branch: &str,
         mode: PushMode,
     ) -> Result<(), PushError> {
+        self.requested();
         let refused = match &mut self.state().pushes_refused {
             Some(refusal) if refusal.let_through > 0 => {
                 refusal.let_through -= 1;
@@ -3654,6 +3693,7 @@ impl Store for LocalStore {
         name: &str,
         _content_type: &str,
     ) -> Result<String, AttachError> {
+        self.requested();
         let refused = self.state().attachments_refused.clone();
         if let Some(refusal) = refused {
             self.paused(Write::Attach { name: name.into() }).await?;
@@ -3687,6 +3727,7 @@ impl Store for LocalStore {
     }
 
     async fn heads(&self, branches: &[String]) -> Result<BTreeMap<String, git::CommitId>> {
+        self.requested();
         self.readable()?;
         let refs = git::git(
             &self.repository(),
@@ -3706,10 +3747,12 @@ impl Store for LocalStore {
     }
 
     async fn delete_branch(&self, branch: &str) -> Result<()> {
+        self.requested();
         history::delete_branch(&self.repository(), branch).await
     }
 
     async fn add_label(&self, number: Number, label: &str) -> Result<()> {
+        self.requested();
         let now = self.now();
         let then = {
             let mut state = self.state();
@@ -3736,6 +3779,7 @@ impl Store for LocalStore {
     }
 
     async fn remove_label(&self, number: Number, label: &str) -> Result<()> {
+        self.requested();
         let now = self.now();
         self.state().remove_label(number, label, now)?;
         self.paused(Write::RemoveLabel {
@@ -3747,6 +3791,7 @@ impl Store for LocalStore {
     }
 
     async fn assign(&self, number: Number) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
@@ -3754,6 +3799,7 @@ impl Store for LocalStore {
     }
 
     async fn unassign(&self, number: Number) -> Result<()> {
+        self.requested();
         let now = self.now();
         {
             let mut state = self.state();
@@ -3765,6 +3811,7 @@ impl Store for LocalStore {
     }
 
     async fn assign_people(&self, issue: Number, people: &[Login]) -> Result<Vec<Login>> {
+        self.requested();
         let now = self.now();
         let mut refused = vec![];
         {
@@ -3783,6 +3830,7 @@ impl Store for LocalStore {
     }
 
     async fn unassign_people(&self, issue: Number, people: &[Login]) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
@@ -3793,6 +3841,7 @@ impl Store for LocalStore {
     }
 
     async fn comment(&self, number: Number, body: &str) -> Result<()> {
+        self.requested();
         let linewright = self.state().linewright.clone();
         self.comment_as(linewright.as_str(), number, body)?;
         let then = self.state().after_comment.take();
@@ -3804,6 +3853,7 @@ impl Store for LocalStore {
     }
 
     async fn create_issue(&self, issue: NewIssue) -> Result<Number> {
+        self.requested();
         let linewright = {
             let mut state = self.state();
             for label in &issue.labels {
@@ -3819,6 +3869,7 @@ impl Store for LocalStore {
     }
 
     async fn edit_body(&self, number: Number, body: &str) -> Result<()> {
+        self.requested();
         let now = self.now();
         match self.state().item_written(number, now)? {
             Written::Issue(record) => record.issue.body = body.into(),
@@ -3828,12 +3879,14 @@ impl Store for LocalStore {
     }
 
     async fn edit_title(&self, pr: Number, title: &str) -> Result<()> {
+        self.requested();
         let now = self.now();
         self.state().pull_written(pr, now)?.title = title.into();
         Ok(())
     }
 
     async fn close_issue(&self, issue: Number, close_as: CloseAs) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         let reason = close_as.reason();
@@ -3857,6 +3910,7 @@ impl Store for LocalStore {
     }
 
     async fn set_issue_type(&self, issue: Number, issue_type: Option<&str>) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         if let Some(name) = issue_type
@@ -3872,6 +3926,7 @@ impl Store for LocalStore {
     }
 
     async fn update_issue(&self, issue: Number, change: &IssueChange) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
@@ -3935,6 +3990,7 @@ impl Store for LocalStore {
     }
 
     async fn hide_comment(&self, id: &str, reason: HideReason) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         state.comment_at(id)?;
         state.hidden.insert(id.to_string(), reason);
@@ -3942,10 +3998,12 @@ impl Store for LocalStore {
     }
 
     async fn milestones(&self) -> Result<Vec<Milestone>> {
+        self.requested();
         Ok(self.state().milestones.clone())
     }
 
     async fn issue_statuses(&self) -> Result<Vec<IssueStatus>> {
+        self.requested();
         Ok(statuses::listed())
     }
 
@@ -3955,6 +4013,7 @@ impl Store for LocalStore {
         status: &str,
         duplicate_of: Option<Number>,
     ) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         let linewright = state.linewright.clone();
@@ -3985,6 +4044,7 @@ impl Store for LocalStore {
     }
 
     async fn issue_fields(&self) -> Result<Vec<IssueFieldDefinition>> {
+        self.requested();
         Ok(self
             .state()
             .issue_fields
@@ -3997,6 +4057,7 @@ impl Store for LocalStore {
     }
 
     async fn issue_details(&self, number: Number) -> Result<IssueDetails> {
+        self.requested();
         self.read_item()?;
         let mut state = self.state();
         let record = state.issue_mut(number)?.clone();
@@ -4015,6 +4076,7 @@ impl Store for LocalStore {
     }
 
     async fn set_issue_fields(&self, issue: Number, fields: &[IssueField]) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         if let Some(missing) = fields
@@ -4033,6 +4095,7 @@ impl Store for LocalStore {
     }
 
     async fn edit_comment(&self, id: &str, body: &str) -> Result<()> {
+        self.requested();
         let now = self.now();
         let mut state = self.state();
         let (number, index) = state.comment_at(id)?;
@@ -4045,12 +4108,14 @@ impl Store for LocalStore {
     }
 
     async fn add_sub_issue(&self, parent: Number, child: Number) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         let linewright = state.linewright.clone();
         state.add_sub_issue(parent, child, linewright)
     }
 
     async fn remove_sub_issue(&self, parent: Number, child: Number) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         state.issue_mut(child)?;
         let record = state.issue_mut(parent)?;
@@ -4063,6 +4128,7 @@ impl Store for LocalStore {
     }
 
     async fn add_blocked_by(&self, issue: Number, blocker: Number) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         state.issue_mut(blocker)?;
         let blocked_by = &mut state.issue_mut(issue)?.blocked_by;
@@ -4073,6 +4139,7 @@ impl Store for LocalStore {
     }
 
     async fn open_pull(&self, pull: NewPull) -> Result<Number> {
+        self.requested();
         if git::git(
             &self.repository(),
             &["rev-parse", "--verify", "--quiet", &pull.head],
@@ -4088,6 +4155,7 @@ impl Store for LocalStore {
     }
 
     async fn mark_ready(&self, pr: Number) -> Result<()> {
+        self.requested();
         let (linewright, draft) = {
             let state = self.state();
             let draft = matches!(state.pull(pr)?.state, PullState::Open { draft: true });
@@ -4100,6 +4168,7 @@ impl Store for LocalStore {
     }
 
     async fn close_pull(&self, pr: Number) -> Result<()> {
+        self.requested();
         let linewright = self.state().linewright.clone();
         self.close_pull_by(Some(linewright.as_str()), pr)
     }
@@ -4110,6 +4179,7 @@ impl Store for LocalStore {
         reviewers: &[Login],
         teams: &[String],
     ) -> Result<()> {
+        self.requested();
         let linewright = self.state().linewright.clone();
         self.state().pull(pr)?;
         let asked = reviewers
@@ -4124,6 +4194,7 @@ impl Store for LocalStore {
     }
 
     async fn submit_review(&self, pr: Number, review: &NewReview) -> Result<()> {
+        self.requested();
         let pull = self.store_pull(pr).await?;
         let linewright = self.state().linewright.clone();
         if pull.json.author == linewright && review.event != ReviewEvent::Comment {
@@ -4164,6 +4235,7 @@ impl Store for LocalStore {
     }
 
     async fn linewright_reviews(&self, pr: Number, since: Timestamp) -> Result<Vec<PostedReview>> {
+        self.requested();
         self.readable()?;
         let state = self.state();
         let record = state.pull(pr)?;
@@ -4180,6 +4252,7 @@ impl Store for LocalStore {
     }
 
     async fn merge(&self, pr: Number, head: &str, method: MergeMethod) -> Result<()> {
+        self.requested();
         let (state, head_ref, blocked, refused) = {
             let state = self.state();
             let record = state.pull(pr)?;
@@ -4217,6 +4290,7 @@ impl Store for LocalStore {
     }
 
     async fn reply_in_thread(&self, pr: Number, thread: &str, body: &str) -> Result<()> {
+        self.requested();
         let head_ref = self.state().pull(pr)?.head_ref.clone();
         let head = self.rev(&head_ref).await.unwrap_or_default();
         let now = self.now();
@@ -4229,6 +4303,7 @@ impl Store for LocalStore {
     }
 
     async fn update_branch(&self, pr: Number, method: UpdateMethod) -> Result<BranchUpdate> {
+        self.requested();
         let (head_ref, base_ref, linewright) = {
             let state = self.state();
             let record = state.pull(pr)?;
@@ -4270,6 +4345,7 @@ impl Store for LocalStore {
     }
 
     async fn open_pull_of(&self, branch: &str) -> Result<Option<Number>> {
+        self.requested();
         self.readable()?;
         Ok(self
             .state()
@@ -4280,6 +4356,7 @@ impl Store for LocalStore {
     }
 
     async fn linewright_comments(&self, number: Number, since: Timestamp) -> Result<Vec<String>> {
+        self.requested();
         self.readable()?;
         let state = self.state();
         let comments = match (state.issues.get(&number), state.pulls.get(&number)) {
@@ -4291,6 +4368,7 @@ impl Store for LocalStore {
     }
 
     async fn linewright_issues(&self, title: &str, since: Timestamp) -> Result<Vec<Number>> {
+        self.requested();
         self.readable()?;
         let state = self.state();
         Ok(state
@@ -4311,6 +4389,7 @@ impl Store for LocalStore {
         thread: &str,
         since: Timestamp,
     ) -> Result<Vec<String>> {
+        self.requested();
         self.readable()?;
         let state = self.state();
         let thread = state
@@ -4323,6 +4402,7 @@ impl Store for LocalStore {
     }
 
     async fn review_thread(&self, id: &str) -> Result<Option<ThreadShown>> {
+        self.requested();
         self.readable()?;
         let state = self.state();
         Ok(state.pulls.values().find_map(|pull| {
@@ -4337,6 +4417,7 @@ impl Store for LocalStore {
     }
 
     async fn resolve_thread(&self, pr: Number, thread: &str) -> Result<()> {
+        self.requested();
         let mut state = self.state();
         let thread = state
             .item_mut(pr)?
@@ -4351,6 +4432,7 @@ impl Store for LocalStore {
     }
 
     async fn record_items(&self, numbers: &BTreeSet<Number>) -> Result<Vec<RecordedItem>> {
+        self.requested();
         let before = self.state().before_recording.take();
         if let Some(before) = before {
             before();

@@ -17,6 +17,7 @@ use linewright_core::harness::{Purpose, SessionRef};
 use linewright_core::runs::{Outcome, RunId, Runs};
 use linewright_core::store::Store;
 use linewright_core::testing::*;
+use linewright_core::webhook::{Ci, Delivered};
 use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
 };
@@ -356,6 +357,57 @@ async fn a_run_waits_for_checks_without_a_clone_or_a_place_has_them_fixed_and_en
             .assignees
             .contains(&Login::new(LINEWRIGHT)),
         "Linewright lets go once the run is done"
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_check_run_delivered_for_the_commit_a_run_waits_on_ends_that_wait_alone() {
+    let mut world = with(PIPELINE, &[], 2).await;
+    scripted(&world);
+    let built = std::sync::atomic::AtomicUsize::new(0);
+    world.harness.on_stage("implement", move |call| {
+        let n = built.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        commit_in(&call.spec.dir, &format!("built {n}\n"));
+        Ok(json!({
+            "outcome": "done",
+            "outputs": [{ "type": "create_pull_request", "title": "Build it", "body": "Built." }]
+        })
+        .into())
+    });
+    ask_for_work(&world, "Build the report");
+    ask_for_work(&world, "Build another report");
+    world.poll().await;
+    let pulls = world.store.pulls();
+    assert_eq!(pulls.len(), 2, "{pulls:?}");
+    world.clock.advance(TimeDelta::minutes(1));
+    for pull in pulls {
+        world
+            .store
+            .set_checks(pull, vec![check("test", CheckState::Passed, "ok")])
+            .await
+            .unwrap();
+    }
+    let first = recorded(&world, 1)
+        .await
+        .pull
+        .expect("run 1 opened a pull request");
+    let head = world.store.pull_read(first).await.head_sha;
+    let now = world.clock.now();
+
+    world
+        .factory
+        .refresh(vec![(Delivered::Ci(Ci::Commit(head)), now)])
+        .await
+        .unwrap();
+
+    let outcomes = [
+        recorded(&world, 1).await.outcome(),
+        recorded(&world, 2).await.outcome(),
+    ];
+    assert_eq!(
+        outcomes,
+        [Outcome::Done, Outcome::Waiting],
+        "the second run's checks passed too, but no delivery named its commit"
     );
 }
 

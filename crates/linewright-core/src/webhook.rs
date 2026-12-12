@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -13,9 +12,10 @@ use tokio::sync::Notify;
 use tracing::{info, info_span, warn};
 
 use crate::clock::Clock;
-use crate::domain::{Item, Number, Snapshot, Timestamp};
+use crate::domain::{Item, Number, Timestamp};
 use crate::listening::{Address, Listening};
-use crate::store::changes::Watched;
+use crate::store::changes::{StatusRead, SuiteRead};
+use crate::workflow_run::CompletedAttempt;
 
 pub const SECRET_VARIABLE: &str = "LINEWRIGHT_WEBHOOK_SECRET";
 
@@ -40,80 +40,69 @@ impl fmt::Debug for Secret {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Subject {
+/// What a delivery names, and the change it carries where it carries one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivered {
     Item(Item),
-    Commit(String),
+    Ci(Ci),
+    /// A push to the branch.
     Push(String),
-    /// The repository's workflow runs, which name no item.
-    WorkflowRuns,
 }
 
-impl Subject {
-    pub fn items(&self, snapshot: &Snapshot) -> Vec<Item> {
-        let open = snapshot.pulls.iter().filter(|pull| pull.is_open());
+/// A delivery of a check run, a check suite, a commit status or a workflow
+/// run: the change it shows that can be an event, as a poll reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ci {
+    /// The commit alone, where the delivery shows no change that can be an
+    /// event, such as a check run's.
+    Commit(String),
+    Suite(SuiteRead),
+    Status(StatusRead),
+    Attempt(CompletedAttempt),
+}
+
+impl Ci {
+    /// The commit that it is about.
+    pub fn commit(&self) -> &str {
         match self {
-            Subject::Item(item) => vec![*item],
-            Subject::Commit(sha) => open
-                .filter(|pull| pull.head_sha == *sha)
-                .map(|pull| Item::Pull(pull.number))
-                .collect(),
-            Subject::Push(branch) if *branch == snapshot.default_branch => {
-                open.map(|pull| Item::Pull(pull.number)).collect()
-            }
-            Subject::Push(_) | Subject::WorkflowRuns => vec![],
+            Ci::Commit(commit) => commit,
+            Ci::Suite(suite) => &suite.commit,
+            Ci::Status(status) => &status.commit,
+            Ci::Attempt(attempt) => &attempt.commit,
         }
     }
 }
 
-/// Adds to `watched` and `commits` what a read of what changed reads beside
-/// it for deliveries of `subjects`: to `commits` each commit, whose CI it
-/// reads, and to `watched` every open pull request after a push to
-/// `default_branch`. Whether they name a commit or a push, which only a read
-/// of what changed reads: where not, what they name is read alone.
-pub fn watch(
-    subjects: &BTreeSet<Subject>,
-    default_branch: &str,
-    watched: &mut Watched,
-    commits: &mut BTreeSet<String>,
-) -> bool {
-    let mut names_changes = false;
-    for subject in subjects {
-        match subject {
-            Subject::Commit(commit) => {
-                commits.insert(commit.clone());
-                names_changes = true;
-            }
-            Subject::Push(branch) => {
-                watched.open_pulls |= branch == default_branch;
-                names_changes = true;
-            }
-            Subject::Item(_) | Subject::WorkflowRuns => {}
-        }
-    }
-    names_changes
-}
-
-impl From<Item> for Subject {
-    fn from(item: Item) -> Subject {
-        Subject::Item(item)
+impl From<Item> for Delivered {
+    fn from(item: Item) -> Delivered {
+        Delivered::Item(item)
     }
 }
 
-impl fmt::Display for Subject {
+impl fmt::Display for Delivered {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Subject::Item(item) => write!(f, "{item}"),
-            Subject::Commit(sha) => write!(f, "commit {sha}"),
-            Subject::Push(branch) => write!(f, "a push to branch {branch}"),
-            Subject::WorkflowRuns => f.write_str("the workflow runs"),
+            Delivered::Item(item) => write!(f, "{item}"),
+            Delivered::Ci(Ci::Commit(commit)) => write!(f, "commit {commit}"),
+            Delivered::Ci(Ci::Suite(suite)) => {
+                write!(f, "check suite {} of commit {}", suite.id, suite.commit)
+            }
+            Delivered::Ci(Ci::Status(status)) => {
+                write!(f, "status {} of commit {}", status.context, status.commit)
+            }
+            Delivered::Ci(Ci::Attempt(attempt)) => write!(
+                f,
+                "attempt {} of workflow run {} on commit {}",
+                attempt.id.attempt, attempt.id.run, attempt.commit
+            ),
+            Delivered::Push(branch) => write!(f, "a push to branch {branch}"),
         }
     }
 }
 
 #[derive(Debug)]
 pub enum Delivery {
-    Accepted(Subject),
+    Accepted(Box<Delivered>),
     Ignored,
 }
 
@@ -286,76 +275,307 @@ fn read_delivery(event: Event, body: &[u8]) -> serde_json::Result<Delivery> {
         check_run: Check,
     }
     #[derive(Deserialize)]
-    struct CheckSuiteEvent {
-        check_suite: Check,
-    }
-    #[derive(Deserialize)]
-    struct StatusEvent {
-        sha: String,
-    }
-    #[derive(Deserialize)]
     struct PushEvent {
         #[serde(rename = "ref")]
         reference: String,
     }
-    let subject = match event {
+    let delivered = match event {
         Event::Issue => {
             let IssueEvent { issue } = from_slice(body)?;
-            Subject::Item(match issue.pull_request {
+            Delivered::Item(match issue.pull_request {
                 Some(_) => Item::Pull(issue.number),
                 None => Item::Issue(issue.number),
             })
         }
         Event::PullRequest => {
             let PullRequestEvent { pull_request } = from_slice(body)?;
-            Subject::Item(Item::Pull(pull_request.number))
+            Delivered::Item(Item::Pull(pull_request.number))
         }
-        Event::CheckRun => Subject::Commit(from_slice::<CheckRunEvent>(body)?.check_run.head_sha),
-        Event::CheckSuite => {
-            Subject::Commit(from_slice::<CheckSuiteEvent>(body)?.check_suite.head_sha)
-        }
-        Event::Status => Subject::Commit(from_slice::<StatusEvent>(body)?.sha),
+        Event::CheckRun => Delivered::Ci(Ci::Commit(
+            from_slice::<CheckRunEvent>(body)?.check_run.head_sha,
+        )),
+        Event::CheckSuite => Delivered::Ci(payload::check_suite(body)?),
+        Event::Status => Delivered::Ci(payload::status(body)?),
+        Event::WorkflowRun => Delivered::Ci(payload::workflow_run(body)?),
         Event::Push => {
             let PushEvent { reference } = from_slice(body)?;
             match reference.strip_prefix("refs/heads/") {
-                Some(branch) => Subject::Push(branch.to_string()),
+                Some(branch) => Delivered::Push(branch.to_string()),
                 None => return Ok(Delivery::Ignored),
             }
         }
-        Event::WorkflowRun => Subject::WorkflowRuns,
     };
-    Ok(Delivery::Accepted(subject))
+    Ok(Delivery::Accepted(Box::new(delivered)))
 }
 
-/// The subjects of the deliveries accepted since they were last taken, each
-/// once however many deliveries named it.
+/// The CI deliveries' payloads
+/// (<https://docs.github.com/en/webhooks/webhook-events-and-payloads>), read
+/// into what a poll reads of the same change.
+mod payload {
+    use std::num::NonZeroU32;
+
+    use serde::Deserialize;
+
+    use super::Ci;
+    use crate::domain::{Login, Number, Timestamp};
+    use crate::store::changes::{StatusRead, SuiteRead};
+    use crate::store::events::GHOST;
+    use crate::store::json::StatusState;
+    use crate::workflow_run::{
+        AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
+    };
+
+    #[derive(Deserialize)]
+    struct User {
+        login: String,
+    }
+
+    #[derive(Deserialize)]
+    struct RepositoryId {
+        id: u64,
+    }
+
+    #[derive(Deserialize, PartialEq)]
+    #[serde(rename_all = "snake_case")]
+    enum Status {
+        Completed,
+        #[serde(other)]
+        NotCompleted,
+    }
+
+    /// The commit that a check suite or a workflow run is of, and whether
+    /// it has completed.
+    #[derive(Deserialize)]
+    struct Head {
+        head_sha: String,
+        status: Option<Status>,
+    }
+
+    impl Head {
+        /// Its commit alone where it has not completed; `None` where it has,
+        /// and the payload holds its change.
+        fn unfinished(self) -> Option<Ci> {
+            (self.status != Some(Status::Completed)).then_some(Ci::Commit(self.head_sha))
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct PullHead {
+        sha: String,
+    }
+
+    #[derive(Deserialize)]
+    struct PullBase {
+        repo: RepositoryId,
+    }
+
+    #[derive(Deserialize)]
+    struct LinkedPull {
+        number: u64,
+        head: Option<PullHead>,
+        base: PullBase,
+    }
+
+    fn conclusion(wire: String) -> AttemptConclusion {
+        match Conclusion::from_wire(&wire) {
+            Some(known) => AttemptConclusion::Known(known),
+            None => AttemptConclusion::Other(wire),
+        }
+    }
+
+    fn login(user: Option<User>) -> Option<Login> {
+        user.map(|user| Login::new(user.login))
+    }
+
+    /// <https://docs.github.com/en/webhooks/webhook-events-and-payloads#check_suite>
+    pub(super) fn check_suite(body: &[u8]) -> serde_json::Result<Ci> {
+        #[derive(Deserialize)]
+        struct Named {
+            check_suite: Head,
+        }
+        #[derive(Deserialize)]
+        struct Event {
+            check_suite: Suite,
+            repository: RepositoryId,
+            sender: Option<User>,
+        }
+        #[derive(Deserialize)]
+        struct Suite {
+            id: u64,
+            head_sha: String,
+            head_branch: Option<String>,
+            /// The branch's head after the push that created the suite: `null`
+            /// for a fork's commit, whose `head_branch` is the fork's
+            /// (<https://docs.github.com/en/rest/checks/suites#get-a-check-suite>).
+            after: Option<String>,
+            conclusion: Option<String>,
+            updated_at: Timestamp,
+            #[serde(default)]
+            pull_requests: Vec<LinkedPull>,
+        }
+        let Named { check_suite } = serde_json::from_slice(body)?;
+        if let Some(unfinished) = check_suite.unfinished() {
+            return Ok(unfinished);
+        }
+        let Event {
+            check_suite: suite,
+            repository,
+            sender,
+        } = serde_json::from_slice(body)?;
+        let Some(wire) = suite.conclusion else {
+            return Ok(Ci::Commit(suite.head_sha));
+        };
+        let pulls = suite
+            .pull_requests
+            .iter()
+            .filter(|pull| {
+                pull.head
+                    .as_ref()
+                    .is_some_and(|head| head.sha == suite.head_sha)
+            })
+            .filter(|pull| pull.base.repo.id == repository.id)
+            .map(|pull| Number(pull.number))
+            .collect();
+        Ok(Ci::Suite(SuiteRead {
+            id: suite.id,
+            commit: suite.head_sha,
+            branch: suite.head_branch.filter(|_| suite.after.is_some()),
+            conclusion: conclusion(wire),
+            completed_at: suite.updated_at,
+            by: login(sender),
+            pulls,
+        }))
+    }
+
+    /// <https://docs.github.com/en/webhooks/webhook-events-and-payloads#status>
+    pub(super) fn status(body: &[u8]) -> serde_json::Result<Ci> {
+        #[derive(Deserialize)]
+        struct Event {
+            sha: String,
+            context: String,
+            state: String,
+            created_at: Timestamp,
+            sender: Option<User>,
+        }
+        let event: Event = serde_json::from_slice(body)?;
+        let Some(state) = StatusState::from_name(&event.state) else {
+            return Ok(Ci::Commit(event.sha));
+        };
+        Ok(Ci::Status(StatusRead {
+            commit: event.sha,
+            context: event.context,
+            state,
+            at: event.created_at,
+            by: login(event.sender),
+        }))
+    }
+
+    /// <https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run>
+    pub(super) fn workflow_run(body: &[u8]) -> serde_json::Result<Ci> {
+        #[derive(Deserialize)]
+        struct Named {
+            workflow_run: Head,
+        }
+        #[derive(Deserialize)]
+        struct Event {
+            workflow_run: Run,
+        }
+        #[derive(Deserialize)]
+        struct Repository {
+            id: u64,
+            full_name: String,
+        }
+        #[derive(Deserialize)]
+        struct Run {
+            id: WorkflowRunId,
+            name: Option<String>,
+            #[serde(rename = "run_attempt")]
+            attempt: NonZeroU32,
+            conclusion: Option<String>,
+            created_at: Timestamp,
+            updated_at: Timestamp,
+            head_branch: Option<String>,
+            head_sha: String,
+            repository: Repository,
+            head_repository: Option<RepositoryId>,
+            triggering_actor: Option<User>,
+            actor: Option<User>,
+            #[serde(default)]
+            pull_requests: Vec<LinkedPull>,
+        }
+        let Named { workflow_run } = serde_json::from_slice(body)?;
+        if let Some(unfinished) = workflow_run.unfinished() {
+            return Ok(unfinished);
+        }
+        let Event { workflow_run: run } = serde_json::from_slice(body)?;
+        let Some(wire) = run.conclusion else {
+            return Ok(Ci::Commit(run.head_sha));
+        };
+        let ours = run
+            .head_repository
+            .as_ref()
+            .is_some_and(|head| head.id == run.repository.id);
+        let id = AttemptId {
+            run: run.id,
+            attempt: run.attempt,
+        };
+        let actor = login(run.triggering_actor.or(run.actor)).unwrap_or_else(|| Login::new(GHOST));
+        Ok(Ci::Attempt(CompletedAttempt {
+            id,
+            workflow: run.name.unwrap_or_default(),
+            run_created_at: run.created_at,
+            completed_at: run.updated_at,
+            conclusion: conclusion(wire),
+            branch: run.head_branch.filter(|_| ours),
+            link: format!(
+                "https://github.com/{}/actions/runs/{}/attempts/{}",
+                run.repository.full_name, id.run, id.attempt
+            ),
+            actor,
+            pulls: run
+                .pull_requests
+                .iter()
+                .filter(|pull| pull.base.repo.id == run.repository.id)
+                .map(|pull| Number(pull.number))
+                .collect(),
+            commit: run.head_sha,
+        }))
+    }
+}
+
+/// The deliveries accepted since they were last taken, each with when it
+/// arrived, in the order they arrived.
 #[derive(Clone, Default)]
-pub struct Pending(Arc<PendingSubjects>);
+pub struct Pending(Arc<PendingDeliveries>);
 
 #[derive(Default)]
-struct PendingSubjects {
-    subjects: Mutex<BTreeSet<Subject>>,
+struct PendingDeliveries {
+    deliveries: Mutex<Vec<(Delivered, Timestamp)>>,
     arrived: Notify,
 }
 
 impl Pending {
-    fn add(&self, subject: Subject) {
-        self.0.subjects.lock().unwrap().insert(subject);
+    pub fn add(&self, delivered: Delivered, arrived_at: Timestamp) {
+        self.0
+            .deliveries
+            .lock()
+            .unwrap()
+            .push((delivered, arrived_at));
         self.0.arrived.notify_one();
     }
 
-    pub async fn next(&self) -> BTreeSet<Subject> {
+    pub async fn next(&self) -> Vec<(Delivered, Timestamp)> {
         loop {
-            let subjects = self.take();
-            if !subjects.is_empty() {
-                return subjects;
+            let deliveries = self.take();
+            if !deliveries.is_empty() {
+                return deliveries;
             }
             self.0.arrived.notified().await;
         }
     }
 
-    pub fn take(&self) -> BTreeSet<Subject> {
-        std::mem::take(&mut *self.0.subjects.lock().unwrap())
+    pub fn take(&self) -> Vec<(Delivered, Timestamp)> {
+        std::mem::take(&mut *self.0.deliveries.lock().unwrap())
     }
 }
 
@@ -477,9 +697,9 @@ fn answer(
         signature: header("X-Hub-Signature-256"),
     };
     match receive(secret, read_by, body) {
-        Ok(Delivery::Accepted(subject)) => {
-            info!(%subject, "accepted");
-            pending.add(subject);
+        Ok(Delivery::Accepted(delivered)) => {
+            info!(%delivered, "accepted");
+            pending.add(*delivered, tally.clock.now());
         }
         Ok(Delivery::Ignored) => info!("ignored: not a change Linewright acts on"),
         Err(refusal) => {
