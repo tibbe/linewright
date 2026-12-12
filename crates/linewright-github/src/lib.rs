@@ -32,11 +32,11 @@ mod skipping;
 use linewright_core::checks::{CheckAnswers, CheckResource, CommitChecks};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{
-    Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment,
-    Filed, Issue, IssueCloseReason, IssueEvent, Labeling, Linked, Login, ManagedFacts, MergeMethod,
-    Mergeability, MergedPull, Number, OpenChange, Parent, Pull, PullHeld, PullSigns, PullState,
-    Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState, SubIssue,
-    SubIssueState, Thread, Timestamp, UndoneCloses, UpdateMethod, Windows, WorkFacts, label,
+    Assignment, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment, Filed, Issue,
+    IssueCloseReason, IssueEvent, Labeling, Linked, Login, ManagedFacts, MergeMethod, Mergeability,
+    MergedPull, Number, OpenChange, Parent, Pull, PullHeld, PullSigns, PullState, Push,
+    Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState, SubIssue, SubIssueState,
+    Thread, Timestamp, UndoneCloses, UpdateMethod, Windows, WorkFacts, label,
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
@@ -3487,17 +3487,12 @@ impl GqlPull {
             .status_check_rollup
             .as_ref()
             .map_or(&[][..], |r| &r.contexts.nodes[..]);
-        let passed: Vec<&str> = checks
-            .iter()
-            .filter(|c| c.state == CheckState::Passed)
-            .map(|c| c.name.as_str())
-            .collect();
         let mut missing: Vec<String> = contexts
             .iter()
             .filter(|c| c.is_required())
             .map(|c| c.name().to_string())
             .chain(rules.checks.iter().cloned())
-            .filter(|name| !passed.contains(&name.as_str()))
+            .filter(|name| !checks.passed(name))
             .collect();
         missing.sort();
         missing.dedup();
@@ -5119,6 +5114,7 @@ mod tests {
 
     use chrono::TimeDelta;
 
+    use linewright_core::domain::CheckState;
     use linewright_core::testing::{FakeClock, statuses_on};
 
     use super::*;

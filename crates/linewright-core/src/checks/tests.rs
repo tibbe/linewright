@@ -588,3 +588,30 @@ fn a_workflow_run_that_is_no_workflow_run_is_an_error() {
         assert!(CommitChecks::read(commit(), &answers).is_err());
     }
 }
+
+#[test_log::test]
+fn a_name_has_passed_where_some_check_with_it_passed() {
+    let mut running = copied_run(44, "build", "success", 2);
+    running["status"] = json!("in_progress");
+    running["conclusion"] = Value::Null;
+    let answers = CheckAnswers {
+        check_runs: vec![
+            copied_run(11, "test", "failure", 1),
+            copied_run(22, "test", "success", 2),
+            copied_run(33, "lint", "failure", 2),
+            running,
+        ],
+        workflow_runs: vec![
+            copied_workflow_run(1, CODEQL, "pull_request"),
+            copied_workflow_run(2, CODE_OSS, "pull_request"),
+        ],
+        ..CheckAnswers::default()
+    };
+
+    let checks = CommitChecks::read(commit(), &answers).unwrap();
+
+    assert!(checks.passed("test"));
+    assert!(!checks.passed("lint"), "its only check failed");
+    assert!(!checks.passed("build"), "its only check is running");
+    assert!(!checks.passed("docs"), "no check has the name");
+}

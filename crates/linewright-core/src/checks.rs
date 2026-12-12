@@ -520,6 +520,14 @@ impl CommitChecks {
         &self.commit
     }
 
+    /// Whether the check name `name` has passed on the commit: some check
+    /// with the name has passed.
+    pub fn passed(&self, name: &str) -> bool {
+        self.checks
+            .iter()
+            .any(|check| check.name.as_str() == name && check.state == CheckState::Passed)
+    }
+
     pub fn iter(&self) -> std::slice::Iter<'_, Check> {
         self.checks.iter()
     }
