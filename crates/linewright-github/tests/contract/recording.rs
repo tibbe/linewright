@@ -17,6 +17,7 @@ contracts![
     an_issue_is_recorded_with_its_comments_parent_and_blockers,
     an_issue_without_a_parent_is_recorded_without_one,
     a_pull_request_is_recorded_with_its_own_resource,
+    a_pull_request_is_recorded_with_githubs_answers_about_the_checks_on_its_head,
     a_merged_pull_request_is_recorded_with_its_merge_commit_and_its_commits,
     the_heads_are_of_the_branches_the_repository_has,
     the_commits_are_fetched_as_branches_with_their_history_alone,
@@ -170,6 +171,7 @@ async fn a_pull_request_is_recorded_with_its_own_resource(sandbox: Sandbox) -> R
         )
         .await?;
     let head = branch.name.clone();
+    let sha = branch.head.clone();
     let opened = sandbox.open_pull(branch, "recorded-pull").await?;
     let default_branch = sandbox.default_branch().await?;
     let n = opened.pr.0;
@@ -203,12 +205,68 @@ async fn a_pull_request_is_recorded_with_its_own_resource(sandbox: Sandbox) -> R
         "the paths",
         &item.resources.keys().cloned().collect::<Vec<_>>(),
         &vec![
+            format!("commits/{sha}/check-runs"),
+            format!("commits/{sha}/status"),
             format!("issues/{n}"),
             format!("issues/{n}/comments"),
             format!("issues/{n}/dependencies/blocked_by"),
             format!("pulls/{n}"),
         ],
     )
+}
+
+async fn a_pull_request_is_recorded_with_githubs_answers_about_the_checks_on_its_head(
+    sandbox: Sandbox,
+) -> Result<()> {
+    let branch = sandbox
+        .push_branch(
+            "recorded-checks",
+            &[NewCommit {
+                message: "Add a file",
+                files: &[("recorded.txt", b"recorded\n")],
+            }],
+        )
+        .await?;
+    let opened = sandbox.open_pull(branch, "recorded-checks").await?;
+    let failing = sandbox.unique("recorded-check");
+    let head = sandbox.fail_check(&opened, &failing, "Failed.").await?;
+
+    sandbox
+        .eventually(async || {
+            let item = recorded(&sandbox, opened.pr).await?;
+            let pull = at(&item, Resource::Pull)?;
+            equal(
+                "the head commit",
+                &pull["head"]["sha"].as_str(),
+                &Some(head.as_str()),
+            )?;
+            let check_runs = item
+                .resources
+                .get(&format!("commits/{head}/check-runs"))
+                .context("no check runs on the head")?;
+            let failed: Vec<(Option<&str>, Option<&str>)> = check_runs["check_runs"]
+                .as_array()
+                .context("the check runs are not a list")?
+                .iter()
+                .filter(|run| run["name"].as_str() == Some(failing.as_str()))
+                .map(|run| (run["status"].as_str(), run["conclusion"].as_str()))
+                .collect();
+            equal(
+                "the failing check's runs",
+                &failed,
+                &vec![(Some("completed"), Some("failure"))],
+            )?;
+            let status = item
+                .resources
+                .get(&format!("commits/{head}/status"))
+                .context("no combined status of the head")?;
+            equal(
+                "whether the combined status lists its statuses",
+                &status["statuses"].is_array(),
+                &true,
+            )
+        })
+        .await
 }
 
 async fn a_merged_pull_request_is_recorded_with_its_merge_commit_and_its_commits(

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::checks::CommitChecks;
 use crate::domain::{Comment, IssueCloseReason, Login, Number, Timestamp};
 use crate::git::CommitId;
 use crate::store::{RecordedItem, Resource};
@@ -55,6 +56,10 @@ pub struct TaskPull {
     /// Its branch.
     pub head: String,
     pub state: TaskPullState,
+    /// The checks on its head commit, which they name: none where the task
+    /// lacks GitHub's answers about them. `None` where the task gives no
+    /// head commit.
+    pub checks: Option<CommitChecks>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,13 +144,36 @@ struct RestPull {
     merge_commit_sha: Option<String>,
     commits: Option<u64>,
     base: RestRef,
-    head: RestRef,
+    head: RestHead,
 }
 
 #[derive(Deserialize)]
 struct RestRef {
     #[serde(rename = "ref")]
     name: String,
+}
+
+#[derive(Deserialize)]
+struct RestHead {
+    #[serde(rename = "ref")]
+    name: String,
+    sha: Option<ObjectName>,
+}
+
+/// A commit's full object name, as [`is_object_name`] reads it.
+struct ObjectName(CommitId);
+
+impl<'de> Deserialize<'de> for ObjectName {
+    /// Fails on text that is not a commit's full object name.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        if !is_object_name(&name) {
+            return Err(serde::de::Error::custom(format!(
+                "not a commit's name: {name:?}"
+            )));
+        }
+        Ok(ObjectName(CommitId::from(name.as_str())))
+    }
 }
 
 /// `item`'s merge commit, if it is a merged pull request, or why its
@@ -219,10 +247,19 @@ pub fn read(
                 },
                 (None, state) => return Err(format!("#{number} is in no known state: {state}")),
             };
+            let checks = match pull.head.sha {
+                Some(ObjectName(head)) => Some(match item.check_answers(&head)? {
+                    Some(answers) => CommitChecks::read(head, &answers)
+                        .map_err(|e| format!("{number}'s checks do not read: {e}"))?,
+                    None => CommitChecks::from_runs(head, []),
+                }),
+                None => None,
+            };
             TaskItemKind::Pull(TaskPull {
                 base: pull.base.name,
                 head: pull.head.name,
                 state,
+                checks,
             })
         }
         None => TaskItemKind::Issue(issue_state(number, &issue)?),
@@ -300,6 +337,8 @@ fn resource<T: DeserializeOwned>(item: &RecordedItem, resource: Resource) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::{CheckState, JobId};
+    use crate::store::fixtures;
 
     fn at(time: &str) -> Timestamp {
         time.parse().unwrap()
@@ -418,27 +457,7 @@ mod tests {
 
     #[test_log::test]
     fn a_merged_pull_request_reads_with_its_branches_and_merge() {
-        let item = recorded(
-            1155,
-            &[
-                (
-                    Resource::Issue,
-                    include_str!("../store/fixtures/rest-issue-1155.json"),
-                ),
-                (
-                    Resource::Comments,
-                    include_str!("../store/fixtures/rest-issue-1155-comments.json"),
-                ),
-                (
-                    Resource::BlockedBy,
-                    include_str!("../store/fixtures/rest-issue-1155-blocked-by.json"),
-                ),
-                (
-                    Resource::Pull,
-                    include_str!("../store/fixtures/rest-pull-1155.json"),
-                ),
-            ],
-        );
+        let item = pull_1155();
         let merge = Merge {
             before: CommitId::from("bc2a4a2b3f7ebe9e4d50e4b7c3d9b9493f448b54"),
             after: CommitId::from("c4a839801e4222c8550326de9fe095e794a53506"),
@@ -467,8 +486,110 @@ mod tests {
                     at: at("2026-11-12T10:13:19Z"),
                     merge,
                 },
+                checks: Some(CommitChecks::from_runs(CommitId::from(HEAD_1155), [])),
             })
         );
+    }
+
+    /// #1155 of tibbe/linewright, merged, as GitHub gave it, without the
+    /// answers about the checks on its head.
+    fn pull_1155() -> RecordedItem {
+        recorded(
+            1155,
+            &[
+                (Resource::Issue, fixtures::REST_ISSUE_1155),
+                (Resource::Comments, fixtures::REST_ISSUE_1155_COMMENTS),
+                (Resource::BlockedBy, fixtures::REST_ISSUE_1155_BLOCKED_BY),
+                (Resource::Pull, fixtures::REST_PULL_1155),
+            ],
+        )
+    }
+
+    /// [`pull_1155`], open.
+    fn open_pull_1155() -> RecordedItem {
+        let mut item = pull_1155();
+        let pull = item.resources.get_mut("pulls/1155").unwrap();
+        pull["state"] = Value::from("open");
+        pull["merged_at"] = Value::Null;
+        item
+    }
+
+    const HEAD_1155: &str = "105fad64486a87d86d9d76242beb6e4aff6dd4e0";
+
+    fn pull_of(item: &TaskItem) -> &TaskPull {
+        match &item.kind {
+            TaskItemKind::Pull(pull) => pull,
+            TaskItemKind::Issue(_) => panic!("#{} reads as an issue", item.number),
+        }
+    }
+
+    #[test_log::test]
+    fn a_pull_request_reads_with_the_checks_on_its_head() {
+        let mut item = open_pull_1155();
+        item.resources.extend([
+            (
+                format!("commits/{HEAD_1155}/check-runs"),
+                serde_json::from_str(fixtures::REST_CHECK_RUNS_1155).unwrap(),
+            ),
+            (
+                format!("commits/{HEAD_1155}/status"),
+                serde_json::from_str(fixtures::REST_STATUS_1155).unwrap(),
+            ),
+        ]);
+
+        let read = read(&item, &every(&[1155]), &BTreeMap::new()).unwrap();
+
+        let checks = pull_of(&read).checks.as_ref().unwrap();
+        assert_eq!(checks.commit(), &CommitId::from(HEAD_1155));
+        let names: Vec<&str> = checks.iter().map(|check| check.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "base-image",
+                "binaries",
+                "changes",
+                "ci",
+                "clippy",
+                "comments",
+                "compose",
+                "css",
+                "deploy-images",
+                "doc",
+                "fmt",
+                "markdown",
+                "model",
+                "test",
+            ]
+        );
+        assert!(
+            checks.iter().all(|check| check.state == CheckState::Passed),
+            "{checks:?}"
+        );
+        let ci = checks.iter().find(|check| check.name == "ci").unwrap();
+        assert_eq!(
+            ci.reporter.job(),
+            Some(JobId(std::num::NonZeroU64::new(131_114_203_831).unwrap()))
+        );
+    }
+
+    #[test_log::test]
+    fn a_pull_request_recorded_without_the_answers_about_its_checks_has_none() {
+        let read = read(&open_pull_1155(), &every(&[1155]), &BTreeMap::new()).unwrap();
+
+        let checks = pull_of(&read).checks.as_ref().unwrap();
+        assert_eq!(checks.commit(), &CommitId::from(HEAD_1155));
+        assert!(checks.is_empty(), "{checks:?}");
+    }
+
+    #[test_log::test]
+    fn a_pull_request_recorded_without_its_head_commit_reads_without_checks() {
+        let mut item = open_pull_1155();
+        let pull = item.resources.get_mut("pulls/1155").unwrap();
+        pull["head"].as_object_mut().unwrap().remove("sha").unwrap();
+
+        let read = read(&item, &every(&[1155]), &BTreeMap::new()).unwrap();
+
+        assert_eq!(pull_of(&read).checks, None);
     }
 
     #[test_log::test]

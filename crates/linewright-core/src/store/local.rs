@@ -24,7 +24,7 @@ use super::{
     NewReview, PeoplesPullRead, PostedReview, Property, PushError, PushMode, RecordedItem,
     RecordedProperties, RequestFailed, Resource, ReviewEvent, Store, ThreadShown, holds,
 };
-use crate::checks::{ACTIONS_APP, Check, CheckAnswers, CommitChecks, Reporter};
+use crate::checks::{ACTIONS_APP, Check, CheckAnswers, CheckResource, CommitChecks, Reporter};
 use crate::clock::Clock;
 use crate::domain::{
     Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosingPull, Comment, Filed, Issue,
@@ -404,6 +404,29 @@ fn check_answers(records: &[CheckRecord]) -> CheckAnswers {
     answers
 }
 
+/// GitHub's answers about the checks of `records` on `commit`, as GitHub
+/// gives them and a task keeps them, each by its REST path.
+fn check_resources(commit: &git::CommitId, records: &[CheckRecord]) -> [(String, Value); 2] {
+    let answers = check_answers(records);
+    [
+        (
+            CheckResource::CheckRuns.path(commit),
+            json!({
+                "total_count": answers.check_runs.len(),
+                "check_runs": answers.check_runs,
+            }),
+        ),
+        (
+            CheckResource::Status.path(commit),
+            json!({
+                "sha": commit,
+                "total_count": answers.statuses.len(),
+                "statuses": answers.statuses,
+            }),
+        ),
+    ]
+}
+
 /// What a pull request's merge did to the branch it merged into.
 #[derive(Clone, Serialize)]
 struct MergeRecord {
@@ -460,6 +483,9 @@ struct PullRecord {
     refused: Option<String>,
     /// By head commit: a push starts the head's checks afresh.
     checks: BTreeMap<String, Vec<CheckRecord>>,
+    /// The head commit the task it was seeded from gave it, which a
+    /// recording of it gives while the repository lacks its branch.
+    seeded_head: Option<git::CommitId>,
     /// By head commit, the names of the workflows whose runs on it are
     /// unfinished or wait for approval.
     unfinished: BTreeMap<String, Vec<String>>,
@@ -2153,7 +2179,12 @@ impl State {
                     };
                     self.issues.insert(item.number, record);
                 }
-                TaskItemKind::Pull(TaskPull { base, head, state }) => {
+                TaskItemKind::Pull(TaskPull {
+                    base,
+                    head,
+                    state,
+                    checks,
+                }) => {
                     let (state, merge) = match state {
                         TaskPullState::Open { draft } => (PullState::Open { draft: *draft }, None),
                         TaskPullState::Closed { at } => (PullState::Closed { at: *at }, None),
@@ -2175,6 +2206,20 @@ impl State {
                             by: None,
                         }),
                         files: merge.map(|merge| merge.files.clone()).unwrap_or_default(),
+                        checks: checks
+                            .iter()
+                            .map(|checks| {
+                                let records = checks
+                                    .iter()
+                                    .map(|check| CheckRecord {
+                                        check: check.clone(),
+                                        log: String::new(),
+                                    })
+                                    .collect();
+                                (checks.commit().to_string(), records)
+                            })
+                            .collect(),
+                        seeded_head: checks.as_ref().map(|checks| checks.commit().clone()),
                         transitions: match state {
                             PullState::Closed { at } => vec![Happened::Closed { by: None, at }],
                             PullState::Open { .. } | PullState::Merged { .. } => vec![],
@@ -2429,8 +2474,13 @@ impl State {
     }
 
     /// #`number` as GitHub's REST API gives it, as far as the store
-    /// records it.
-    fn recorded_item(&self, number: Number) -> Result<RecordedItem> {
+    /// records it: a pull request with its head from `heads`, by its
+    /// number, and GitHub's answers about the checks on that head.
+    fn recorded_item(
+        &self,
+        number: Number,
+        heads: &BTreeMap<Number, git::CommitId>,
+    ) -> Result<RecordedItem> {
         let path = |resource: Resource| resource.path(number);
         let mut resources = BTreeMap::new();
         let comments = match self.issues.get(&number) {
@@ -2452,7 +2502,16 @@ impl State {
                 let record = self.pull(number)?;
                 resources.insert(path(Resource::Issue), self.pull_issue_resource(record));
                 resources.insert(path(Resource::BlockedBy), Value::Array(vec![]));
-                resources.insert(path(Resource::Pull), self.pull_resource(record));
+                let mut pull = self.pull_resource(record);
+                if let Some(head) = heads.get(&number) {
+                    pull["head"]["sha"] = json!(head);
+                    let records = record
+                        .checks
+                        .get(head.as_str())
+                        .map_or(&[][..], Vec::as_slice);
+                    resources.extend(check_resources(head, records));
+                }
+                resources.insert(path(Resource::Pull), pull);
                 &record.comments
             }
         };
@@ -3108,6 +3167,7 @@ impl PullRecord {
             merge_state_pending: false,
             refused: None,
             checks: BTreeMap::new(),
+            seeded_head: None,
             unfinished: BTreeMap::new(),
             merge: None,
             files: vec![],
@@ -4497,13 +4557,29 @@ impl Store for LocalStore {
             before();
         }
         self.readable()?;
+        let pulls: Vec<(Number, String, Option<git::CommitId>)> = {
+            let state = self.state();
+            numbers
+                .iter()
+                .filter_map(|&number| state.pulls.get(&number).map(|pull| (number, pull)))
+                .map(|(number, pull)| (number, pull.head_ref.clone(), pull.seeded_head.clone()))
+                .collect()
+        };
+        let mut heads = BTreeMap::new();
+        for (number, head_ref, seeded_head) in pulls {
+            let head = match (self.rev(&head_ref).await, seeded_head) {
+                (Ok(head), _) => Some(git::CommitId::from(head.as_str())),
+                (Err(_), seeded_head) => seeded_head,
+            };
+            heads.extend(head.map(|head| (number, head)));
+        }
         let state = self.state();
         if let Some(reason) = &state.unrecordable {
             return Err(github_failing(reason));
         }
         numbers
             .iter()
-            .map(|&number| state.recorded_item(number))
+            .map(|&number| state.recorded_item(number, &heads))
             .collect()
     }
 }

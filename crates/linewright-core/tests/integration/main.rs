@@ -50,6 +50,7 @@ mod task_seeding;
 mod test_attribute_check;
 mod transcript;
 mod trial;
+mod trial_checks;
 mod trial_environments;
 mod trial_of_a_group;
 mod trial_state;
