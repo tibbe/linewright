@@ -103,7 +103,7 @@ toml = "1"
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
-url = "2.5"
+url = { version = "2.5", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 
 [profile.dev]

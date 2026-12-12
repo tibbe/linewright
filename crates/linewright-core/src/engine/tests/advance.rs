@@ -2,7 +2,8 @@ use super::*;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::domain::{Check, CheckState, ChecksRead, Mergeability, Required, Requirement};
+use crate::domain::{CheckState, ChecksRead, Mergeability, Required, Requirement};
+use crate::testing::statuses_on;
 
 use crate::runs::UnexpectedEnd;
 use crate::store::json::NonEmpty;
@@ -55,14 +56,7 @@ fn waiting(name: &str, n: u32) -> At {
 /// wait: `checks`, with nothing required and every workflow run finished.
 fn checks_on(checks: &[(&str, CheckState)]) -> ChecksRead {
     ChecksRead {
-        head: commit(),
-        checks: checks
-            .iter()
-            .map(|(name, state)| Check {
-                name: (*name).to_string(),
-                state: *state,
-            })
-            .collect(),
+        checks: statuses_on(commit().as_str(), checks),
         required: Required::Read(BTreeSet::new()),
         unfinished: vec![],
     }
@@ -282,9 +276,9 @@ fn a_wait_that_ends_the_loop_goes_to_the_wait_that_follows_the_loop() {
 #[test_log::test]
 fn a_wait_whose_deadline_passes_fails_naming_what_it_lacked() {
     let running = checks_read(&[
-        ("build", CheckState::Pending),
+        ("build", CheckState::Running),
         ("lint", CheckState::Passed),
-        ("test", CheckState::Pending),
+        ("test", CheckState::Running),
     ]);
     let six_hours = Duration::from_hours(6);
     let cases = [
@@ -495,11 +489,11 @@ fn a_waits_end_is_the_outcome_that_the_store_shows_and_past_its_deadline_a_failu
         Waited::Ended(outcome("failed"))
     );
     assert_eq!(
-        stands(&[("test", CheckState::Pending)], at(17, 59)),
+        stands(&[("test", CheckState::Running)], at(17, 59)),
         Waited::Waits
     );
     assert_eq!(
-        stands(&[("test", CheckState::Pending)], at(18, 0)),
+        stands(&[("test", CheckState::Running)], at(18, 0)),
         Waited::Failed(FailReason::ChecksDeadline {
             deadline: Duration::from_hours(6),
             lack: ChecksLack::Running(NonEmpty::from_vec(vec!["test".to_string()]).unwrap()),
@@ -581,8 +575,8 @@ fn a_wait_whose_pull_requests_head_moved_does_not_end_and_fails_at_its_deadline_
 {
     let moved_checks = |checks: &[(&str, CheckState)]| {
         WaitRead::Checks(ChecksRead {
-            head: pushed_later(),
-            ..checks_on(checks)
+            checks: statuses_on(pushed_later().as_str(), checks),
+            ..checks_on(&[])
         })
     };
     let moved_merge = |mergeability: Mergeability| WaitRead::Merge {

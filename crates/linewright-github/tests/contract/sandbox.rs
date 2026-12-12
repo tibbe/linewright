@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::future::BoxFuture;
+use linewright_core::checks::{Check, JobId, NonBlank, Reporter};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::label::Label;
 use linewright_core::domain::{
@@ -589,8 +591,15 @@ impl Sandbox {
                     .set_checks(
                         opened.pr,
                         vec![CheckRecord {
-                            name: name.into(),
-                            state: CheckState::Failed,
+                            check: Check {
+                                name: NonBlank::new(name).context("a blank check name")?,
+                                reporter: Reporter::Actions {
+                                    job: JobId(NonZeroU64::MIN),
+                                },
+                                state: CheckState::Failed,
+                                description: None,
+                                url: None,
+                            },
                             log: line.into(),
                         }],
                     )

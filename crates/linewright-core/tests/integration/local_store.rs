@@ -1,8 +1,14 @@
+use std::num::NonZeroU64;
+
+use linewright_core::checks::{AppId, Check, CheckAnswers, JobId, NonBlank, Reporter};
 use linewright_core::domain::{
-    CloseAs, Mergeability, Number, Pull, Requirement, ReviewState, Timestamp,
+    CheckState, CloseAs, Mergeability, Number, Pull, Requirement, ReviewState, Timestamp,
 };
+use linewright_core::git::CommitId;
+use linewright_core::store::local::CheckRecord;
 use linewright_core::store::{NewPull, Store};
 use linewright_core::testing::*;
+use serde_json::json;
 
 async fn pull_read(world: &World, pr: Number) -> Pull {
     Store::pull(&*world.store, pr).await.unwrap()
@@ -264,5 +270,124 @@ async fn a_merge_blocked_by_a_missing_requirement_is_reported_blocked_rather_tha
         Mergeability::Blocked {
             requires: vec![Requirement::Approval]
         }
+    );
+}
+
+fn job(id: u64) -> Reporter {
+    Reporter::Actions {
+        job: JobId(NonZeroU64::new(id).unwrap()),
+    }
+}
+
+fn text(text: &str) -> NonBlank {
+    NonBlank::new(text).unwrap()
+}
+
+fn record(reporter: Reporter, state: CheckState, description: Option<&str>) -> CheckRecord {
+    CheckRecord {
+        check: Check {
+            name: text("build"),
+            reporter,
+            state,
+            description: description.map(text),
+            url: Some("https://ci.example/build".parse().unwrap()),
+        },
+        log: String::new(),
+    }
+}
+
+/// The checks set on a pull request's head read as GitHub would answer
+/// them, the later of two runs of a check winning.
+#[test_log::test(tokio::test)]
+async fn the_checks_set_on_a_head_read_with_their_reporter_description_and_link() {
+    let world = World::new().await;
+    let issue = world
+        .store
+        .open_issue("maintainer", "Do the thing", "Please.", &[]);
+    let pull = world.persons_pull_closing(issue).await;
+    let store: &dyn Store = &*world.store;
+    let head = store.pull_head(pull).await.unwrap();
+    world
+        .store
+        .set_checks(
+            pull,
+            vec![
+                record(job(7), CheckState::Failed, Some("2 tests failed")),
+                record(
+                    Reporter::App {
+                        app: Some(AppId(3)),
+                    },
+                    CheckState::Running,
+                    None,
+                ),
+                record(Reporter::Status, CheckState::Passed, Some("Built")),
+                record(job(9), CheckState::Passed, None),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let checks = store.commit_checks(&head).await.unwrap();
+
+    let url = Some("https://ci.example/build".parse().unwrap());
+    let expected = vec![
+        Check {
+            name: text("build"),
+            reporter: Reporter::App {
+                app: Some(AppId(3)),
+            },
+            state: CheckState::Running,
+            description: None,
+            url: url.clone(),
+        },
+        Check {
+            name: text("build"),
+            reporter: job(9),
+            state: CheckState::Passed,
+            description: None,
+            url: url.clone(),
+        },
+        Check {
+            name: text("build"),
+            reporter: Reporter::Status,
+            state: CheckState::Passed,
+            description: Some(text("Built")),
+            url,
+        },
+    ];
+    assert_eq!(checks.clone().into_checks(), expected);
+    assert_eq!(pull_read(&world, pull).await.checks, expected);
+    let answers = store.commit_check_answers(&head).await.unwrap();
+    assert_eq!(answers.check_runs.len(), 3);
+    assert_eq!(answers.check_runs[0]["id"], json!(7));
+    assert_eq!(
+        answers.check_runs[0]["app"]["slug"],
+        json!("github-actions")
+    );
+    assert_eq!(answers.check_runs[0]["status"], json!("completed"));
+    assert_eq!(answers.check_runs[0]["conclusion"], json!("failure"));
+    assert_eq!(
+        answers.check_runs[0]["output"]["title"],
+        json!("2 tests failed")
+    );
+    assert_eq!(answers.statuses.len(), 1);
+    assert_eq!(answers.statuses[0]["context"], json!("build"));
+    assert_eq!(answers.statuses[0]["state"], json!("success"));
+    assert_eq!(
+        answers.statuses[0]["target_url"],
+        json!("https://ci.example/build")
+    );
+}
+
+#[test_log::test(tokio::test)]
+async fn a_commit_without_checks_set_has_none() {
+    let world = World::new().await;
+    let store: &dyn Store = &*world.store;
+    let commit = CommitId::from("0000000000000000000000000000000000000001");
+
+    assert!(store.commit_checks(&commit).await.unwrap().is_empty());
+    assert_eq!(
+        store.commit_check_answers(&commit).await.unwrap(),
+        CheckAnswers::default()
     );
 }

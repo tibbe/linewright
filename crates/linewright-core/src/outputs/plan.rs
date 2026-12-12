@@ -12,7 +12,8 @@ use super::asked::{
 };
 use super::names::{Needs, OutputName, SettingName};
 use super::settings::{Settings, Target};
-use crate::domain::{Check, CheckState, Item, Login, MergeMethod, Number, UpdateMethod};
+use crate::checks::CommitChecks;
+use crate::domain::{CheckState, Item, Login, MergeMethod, Number, UpdateMethod};
 use crate::store::branch_glob::BranchGlob;
 use crate::store::changes::{Approval, ThreadIds};
 use crate::store::json::{PullState, ReviewState};
@@ -309,7 +310,7 @@ pub struct PullShown {
     pub reviews: Vec<(Login, ReviewState)>,
     pub approvals: Vec<Approval>,
     /// The checks on its head.
-    pub checks: Vec<Check>,
+    pub checks: CommitChecks,
     pub threads: Vec<ThreadIds>,
 }
 

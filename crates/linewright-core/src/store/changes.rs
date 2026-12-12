@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Check, Item, Login, Number, Openness, Timestamp};
+use crate::domain::{Item, Login, Number, Openness, Timestamp};
 use crate::store::json::{IssueJson, ItemJson, PullJson, StatusState};
 use crate::workflow_run::{AttemptConclusion, AttemptId, CompletedAttempt};
 
@@ -415,8 +415,6 @@ pub struct StorePull {
     pub merged: Option<Merged>,
     pub mergeable: Mergeable,
     pub merge_state: MergeState,
-    /// The checks on its head.
-    pub checks: Vec<Check>,
     /// The approvals of its latest hundred reviews, oldest first.
     pub approvals: Vec<Approval>,
     /// Its review threads, resolved or not: the first hundred, each with

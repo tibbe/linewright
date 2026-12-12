@@ -7,8 +7,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use linewright_core::domain::{
-    Assignment, Check, CheckState, Mergeability, Number, Pull, PullState, Rebaseability, Required,
-    Thread,
+    Assignment, CheckState, Mergeability, Number, Pull, PullState, Rebaseability, Required, Thread,
 };
 use linewright_core::store::changes::{ItemRead, StorePull, ThreadIds};
 use linewright_core::store::json;
@@ -43,7 +42,6 @@ contracts![
     a_title_edited_reads_back,
     a_review_with_comments_reads_back_as_linewrights_with_a_thread_for_each,
     a_review_that_approves_linewrights_own_pull_request_is_refused,
-    the_failures_of_the_checks_asked_for_hold_their_failed_steps_output,
     a_failed_check_reads_among_the_checks_on_the_pull_requests_head,
     every_write_to_a_pull_request_moves_when_it_was_last_updated,
 ];
@@ -636,15 +634,19 @@ async fn a_failed_check_reads_among_the_checks_on_the_pull_requests_head(
     sandbox
         .eventually(async || {
             let read = store.head_checks(opened.pr).await?;
-            equal("the head", read.head.as_str(), head.as_str())?;
+            equal("the head", read.head().as_str(), head.as_str())?;
             ensure!(
-                read.checks.contains(&Check {
-                    name: failing.clone(),
-                    state: CheckState::Failed,
-                }),
-                "the checks are {:?}, without `{failing}` failed",
+                read.checks.iter().any(|check| check.name == failing
+                    && check.state == CheckState::Failed
+                    && check.reporter.job().is_some()),
+                "the checks are {:?}, without `{failing}` failed in a job",
                 read.checks
             );
+            equal(
+                "the checks on the head",
+                &store.commit_checks(read.head()).await?,
+                &read.checks,
+            )?;
             ensure!(
                 matches!(read.required, Required::Read(_)),
                 "the required checks are {:?}",
@@ -653,42 +655,6 @@ async fn a_failed_check_reads_among_the_checks_on_the_pull_requests_head(
             Ok(())
         })
         .await
-}
-
-async fn the_failures_of_the_checks_asked_for_hold_their_failed_steps_output(
-    sandbox: Sandbox,
-) -> Result<()> {
-    let opened = opened(&sandbox, "check-failures").await?;
-    let failing = sandbox.unique("failing");
-    let line = sandbox.unique("the check failed here");
-
-    sandbox.fail_check(&opened, &failing, &line).await?;
-
-    let store = sandbox.store();
-    sandbox
-        .eventually(async || {
-            let failures = store
-                .check_failures(opened.pr, std::slice::from_ref(&failing))
-                .await?;
-            match &failures[..] {
-                [failure] => {
-                    equal("the check", &failure.name, &failing)?;
-                    let log = failure.log.as_ref().context("the failure has no log")?;
-                    ensure!(
-                        log.step_output.contains(&line),
-                        "the failed step's output is {:?}, not holding {line:?}",
-                        log.step_output
-                    );
-                    Ok(())
-                }
-                failures => bail!("the failures are {failures:?}"),
-            }
-        })
-        .await?;
-    let not_asked = store
-        .check_failures(opened.pr, &[sandbox.unique("not-asked")])
-        .await?;
-    equal("the failures of a check not asked for", &not_asked, &vec![])
 }
 
 async fn every_write_to_a_pull_request_moves_when_it_was_last_updated(

@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::*;
-use crate::domain::CheckState::{Failed, Passed, Pending};
-use crate::domain::{Check, CheckState, ChecksRead, Mergeability, Required, Requirement};
+use crate::domain::CheckState::{Failed, Passed, Running};
+use crate::domain::{CheckState, ChecksRead, Mergeability, Required, Requirement};
 use crate::store::RequestFailed;
 use crate::store::json::NonEmpty;
+use crate::testing::statuses_on;
 
 /// A run on the pull request #8, at the wait `stage`, about the commit
 /// [`commit`], whose deadline is 18:00.
@@ -29,14 +30,7 @@ fn waiting_at(stage: &str) -> RunState {
 /// nothing required and every workflow run finished.
 fn on_the_head(checks: &[(&str, CheckState)]) -> ChecksRead {
     ChecksRead {
-        head: commit(),
-        checks: checks
-            .iter()
-            .map(|(name, state)| Check {
-                name: (*name).to_string(),
-                state: *state,
-            })
-            .collect(),
+        checks: statuses_on(commit().as_str(), checks),
         required: Required::Read(BTreeSet::new()),
         unfinished: vec![],
     }
@@ -101,14 +95,14 @@ fn a_wait_for_checks_ends_once_every_check_has_finished() {
         Waited::Ended(outcome("failed"))
     );
     assert_eq!(
-        before_the_deadline(on_the_head(&[("build", Passed), ("test", Pending)])),
+        before_the_deadline(on_the_head(&[("build", Passed), ("test", Running)])),
         Waited::Waits
     );
 }
 
 #[test_log::test]
 fn a_failed_check_with_another_still_running_does_not_end_the_wait() {
-    let read = || on_the_head(&[("build", Failed), ("test", Pending)]);
+    let read = || on_the_head(&[("build", Failed), ("test", Running)]);
 
     assert_eq!(before_the_deadline(read()), Waited::Waits);
     assert_eq!(
@@ -170,17 +164,13 @@ fn a_workflow_run_unfinished_or_awaiting_approval_keeps_the_wait() {
 #[test_log::test]
 fn what_a_wait_for_checks_lacks_is_the_first_that_fits_in_the_order_of_the_reasons() {
     let everything = || ChecksRead {
-        head: commit(),
-        checks: vec![Check {
-            name: "build".into(),
-            state: Pending,
-        }],
+        checks: statuses_on(commit().as_str(), &[("build", Running)]),
         required: required(&["ci"]),
         unfinished: vec!["CI".into()],
     };
     assert_eq!(
         lacks_at_the_deadline(ChecksRead {
-            head: pushed_later(),
+            checks: statuses_on(pushed_later().as_str(), &[("build", Running)]),
             required: Required::Unreadable("refused".into()),
             ..everything()
         }),
@@ -190,7 +180,7 @@ fn what_a_wait_for_checks_lacks_is_the_first_that_fits_in_the_order_of_the_reaso
     assert_eq!(
         lacks_at_the_deadline(ChecksRead {
             required: Required::Unreadable("refused".into()),
-            checks: vec![],
+            checks: statuses_on(commit().as_str(), &[]),
             ..everything()
         }),
         ChecksLack::RequiredUnreadable("refused".into()),
@@ -198,7 +188,7 @@ fn what_a_wait_for_checks_lacks_is_the_first_that_fits_in_the_order_of_the_reaso
     );
     assert_eq!(
         lacks_at_the_deadline(ChecksRead {
-            checks: vec![],
+            checks: statuses_on(commit().as_str(), &[]),
             ..everything()
         }),
         ChecksLack::NoneAppeared,
@@ -211,10 +201,7 @@ fn what_a_wait_for_checks_lacks_is_the_first_that_fits_in_the_order_of_the_reaso
     );
     assert_eq!(
         lacks_at_the_deadline(ChecksRead {
-            checks: vec![Check {
-                name: "build".into(),
-                state: Passed,
-            }],
+            checks: statuses_on(commit().as_str(), &[("build", Passed)]),
             ..everything()
         }),
         ChecksLack::RequiredMissing(names(&["ci"])),

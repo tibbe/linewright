@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::attachments;
+use crate::checks::CommitChecks;
 use crate::cost::{Figures, SessionBefore, SessionCost, StageSpend};
 use crate::domain::{Item, Number, label};
 use crate::engine::{
@@ -1825,7 +1826,13 @@ impl Run<'_> {
         for &number in &reads.pulls {
             match self.store().item(number).await {
                 Ok(Some(ItemRead::Pull(pull))) => {
-                    shown.pulls.insert(number, pull_shown(&pull));
+                    let head = CommitId::from(pull.head_commit.as_str());
+                    match self.store().commit_checks(&head).await {
+                        Ok(checks) => {
+                            shown.pulls.insert(number, pull_shown(&pull, checks));
+                        }
+                        Err(error) => unread.push(store_error(error)),
+                    }
                 }
                 Ok(Some(ItemRead::Issue(_)) | None) => unread.push(OutputError::Store {
                     error: format!("there is no pull request {number}"),
@@ -1960,8 +1967,8 @@ impl Run<'_> {
     }
 }
 
-/// `pull` as [`outputs::plan`] reads it.
-fn pull_shown(pull: &crate::store::changes::StorePull) -> PullShown {
+/// `pull`, with the `checks` on its head, as [`outputs::plan`] reads it.
+fn pull_shown(pull: &crate::store::changes::StorePull, checks: CommitChecks) -> PullShown {
     PullShown {
         state: pull.json.state,
         draft: pull.json.is_draft,
@@ -1976,7 +1983,7 @@ fn pull_shown(pull: &crate::store::changes::StorePull) -> PullShown {
             .map(|review| (review.author.clone(), review.state))
             .collect(),
         approvals: pull.approvals.clone(),
-        checks: pull.checks.clone(),
+        checks,
         threads: pull.review_threads.clone(),
     }
 }

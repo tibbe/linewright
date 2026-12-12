@@ -23,19 +23,20 @@ use serde_json::{Value, json};
 
 mod activity;
 mod changes;
+#[cfg(test)]
+mod check_answers_tests;
 mod head_checks;
-mod job_log;
 pub mod rate_limit;
 #[cfg(test)]
 mod skipping;
+use linewright_core::checks::{CheckAnswers, CommitChecks};
 use linewright_core::clock::{Clock, SystemClock};
 use linewright_core::domain::{
-    Assignment, Check, CheckFailure, CheckLog, CheckState, ChecksRead, CloseAs, ClosedItem,
-    ClosedKind, ClosingPull, Comment, Filed, Issue, IssueCloseReason, IssueEvent, JobLog, Labeling,
-    Linked, Login, ManagedFacts, MergeMethod, Mergeability, MergedPull, Number, OpenChange, Parent,
-    Pull, PullHeld, PullSigns, PullState, Push, Rebaseability, Repo, Requirement, Review,
-    ReviewDecision, ReviewState, SubIssue, SubIssueState, Thread, Timestamp, UndoneCloses,
-    UpdateMethod, Windows, WorkFacts, label,
+    Assignment, CheckState, ChecksRead, CloseAs, ClosedItem, ClosedKind, ClosingPull, Comment,
+    Filed, Issue, IssueCloseReason, IssueEvent, Labeling, Linked, Login, ManagedFacts, MergeMethod,
+    Mergeability, MergedPull, Number, OpenChange, Parent, Pull, PullHeld, PullSigns, PullState,
+    Push, Rebaseability, Repo, Requirement, Review, ReviewDecision, ReviewState, SubIssue,
+    SubIssueState, Thread, Timestamp, UndoneCloses, UpdateMethod, Windows, WorkFacts, label,
 };
 use linewright_core::git;
 use linewright_core::http::{client_builder_trusting_the_host_store_alone, next_link};
@@ -69,7 +70,9 @@ pub struct GitHub {
     sending: Arc<Sending>,
     /// What every wait of the store waits by.
     clock: Arc<dyn Clock>,
-    runs_listed: Arc<RunsListed>,
+    runs_listed: Arc<KeptPages>,
+    /// The pages of the check runs and the statuses of commits read.
+    checks_read: Arc<KeptPages>,
 }
 
 /// How long a request to the API waits for GitHub to connect, or to answer
@@ -1002,8 +1005,8 @@ macro_rules! pull_fields {
     contexts(first: 100) {
       nodes {
         __typename
-        ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
-        ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
+        ... on CheckRun { name isRequired(pullRequestNumber: $number) }
+        ... on StatusContext { context isRequired(pullRequestNumber: $number) }
       }
     }
   }
@@ -1031,6 +1034,7 @@ impl GitHub {
             sending: Arc::default(),
             clock: Arc::new(SystemClock),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         };
         github.viewer = github
             .rest(Method::GET, "/user", None)
@@ -1785,8 +1789,9 @@ impl GitHub {
         Ok(data.map(|d| d.repository.issue))
     }
 
-    /// `pr`, with its pushes and, when it is blocked, the rules of the
-    /// branch it merges into, read once in `rules`.
+    /// `pr`, with its pushes, the checks on its head and, when it is
+    /// blocked, the rules of the branch it merges into, read once in
+    /// `rules`.
     async fn pull_view(&self, pr: GqlPull, rules: &RulesRead) -> Result<Pull> {
         let pushes = async {
             if pr.pushes_readable() {
@@ -1802,8 +1807,10 @@ impl GitHub {
                 Ok(Arc::default())
             }
         };
-        let (pushes, branch_rules) = tokio::try_join!(pushes, branch_rules)?;
-        Ok(pr.into_pull(pushes, &branch_rules))
+        let head = git::CommitId::from(pr.head_ref_oid.as_str());
+        let checks = self.commit_checks(&head);
+        let (pushes, branch_rules, checks) = tokio::try_join!(pushes, branch_rules, checks)?;
+        Ok(pr.into_pull(pushes, &branch_rules, checks))
     }
 
     /// The rules GitHub applies to `branch`
@@ -1874,11 +1881,12 @@ impl GitHub {
         Ok(node.node_id)
     }
 
-    /// The page of runs listed at `url`, read again only when it changed:
-    /// GitHub answers 304 to the `ETag` of the page kept for `url`
-    /// (<https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate>).
-    async fn runs_page(&self, url: &str) -> Result<RunsPage> {
-        let kept = self.runs_listed.kept(url);
+    /// The page GitHub answers at `url`, read again only when it changed:
+    /// GitHub answers 304 to the `ETag` of the page `pages` keeps for `url`
+    /// (<https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate>),
+    /// and `pages` then keeps the page it answered.
+    async fn kept_page(&self, url: &str, pages: &KeptPages) -> Result<KeptPage> {
+        let kept = pages.kept(url);
         let request = format!("GET {url}");
         let answer = self
             .answer_retried_to(&request, || {
@@ -1891,15 +1899,34 @@ impl GitHub {
             .await?;
         let page = match (answer.status, kept) {
             (StatusCode::NOT_MODIFIED, Some(kept)) => kept,
-            (status, _) if status.is_success() => RunsPage {
+            (status, _) if status.is_success() => KeptPage {
                 etag: header(&answer.headers, "etag"),
                 next: header(&answer.headers, "link").and_then(|link| next_link(&link)),
                 body: answer.body,
             },
             _ => return Err(answer.refusal().into()),
         };
-        self.runs_listed.keep(url, page.clone());
+        pages.keep(url, page.clone());
         Ok(page)
+    }
+
+    /// The items of the list `list` on every page of a commit's checks
+    /// that GitHub answers from `first` on, following each page's link to
+    /// the next, each page read as [`GitHub::kept_page`] reads it.
+    async fn check_pages(&self, first: String, list: &str) -> Result<Vec<Value>> {
+        let mut items = vec![];
+        let mut url = Some(first);
+        while let Some(at) = url {
+            let page = self.kept_page(&at, &self.checks_read).await?;
+            let mut body: Value =
+                serde_json::from_str(&page.body).with_context(|| format!("decoding GET {at}"))?;
+            match body.get_mut(list).map(Value::take) {
+                Some(Value::Array(listed)) => items.extend(listed),
+                _ => bail!("GET {at} gives no list of {list}"),
+            }
+            url = page.next;
+        }
+        Ok(items)
     }
 
     /// Every run GitHub lists as created within `window`, with the URL of
@@ -1921,7 +1948,7 @@ impl GitHub {
             let mut url = Some(self.repo_path(&format!("/actions/runs?{query}")));
             let mut first = true;
             while let Some(at) = url {
-                let page = self.runs_page(&at).await?;
+                let page = self.kept_page(&at, &self.runs_listed).await?;
                 let listed: RunsListing = serde_json::from_str(&page.body)
                     .with_context(|| format!("decoding GET {at}"))?;
                 read.insert(at);
@@ -1958,21 +1985,6 @@ impl GitHub {
         let attempt: RestWorkflowRun = serde_json::from_value(attempt)
             .with_context(|| format!("decoding GET {}", self.repo_path(&format!("/{path}"))))?;
         Ok(attempt.completed(run))
-    }
-
-    async fn failed_step_output(&self, job: u64) -> Option<String> {
-        let answer = self
-            .answer_retried(
-                Method::GET,
-                &self.repo_path(&format!("/actions/jobs/{job}/logs")),
-                None,
-            )
-            .await
-            .ok()?;
-        if !answer.status.is_success() {
-            return None;
-        }
-        Some(job_log::failed_step_output(&answer.body))
     }
 }
 
@@ -2022,35 +2034,62 @@ const RUNS_LISTED_AT_MOST: u64 = 1000;
 /// How many runs a page of a listing of them holds, the most GitHub gives.
 const RUNS_PER_PAGE: u64 = 100;
 
-/// A page of runs as GitHub listed it at a URL, with its `ETag`, if GitHub
-/// gave one, and the URL of the next page.
+/// A page as GitHub answered it at a URL, with its `ETag`, if GitHub gave
+/// one, and the URL of the next page.
 #[derive(Clone)]
-struct RunsPage {
+struct KeptPage {
     etag: Option<String>,
     body: String,
     next: Option<String>,
 }
 
-/// The page of runs last listed at each URL a poll read.
+/// The most pages a [`KeptPages`] keeps.
+const PAGES_KEPT_AT_MOST: usize = 256;
+
+/// The page last answered at each URL read, of the
+/// [`PAGES_KEPT_AT_MOST`] URLs read last.
 #[derive(Default)]
-struct RunsListed(std::sync::Mutex<BTreeMap<String, RunsPage>>);
+struct KeptPages(std::sync::Mutex<KeptByUrl>);
 
-impl RunsListed {
-    fn listed(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, RunsPage>> {
-        self.0.lock().expect("the runs listed are readable")
+#[derive(Default)]
+struct KeptByUrl {
+    /// Each page, with the number of pages kept before it.
+    pages: BTreeMap<String, (u64, KeptPage)>,
+    /// How many pages have been kept.
+    keeps: u64,
+}
+
+impl KeptPages {
+    fn pages(&self) -> std::sync::MutexGuard<'_, KeptByUrl> {
+        self.0.lock().expect("the pages kept are readable")
     }
 
-    fn kept(&self, url: &str) -> Option<RunsPage> {
-        self.listed().get(url).cloned()
+    fn kept(&self, url: &str) -> Option<KeptPage> {
+        self.pages().pages.get(url).map(|(_, page)| page.clone())
     }
 
-    fn keep(&self, url: &str, page: RunsPage) {
-        self.listed().insert(url.to_string(), page);
+    /// Keeps `page` for `url`, forgetting the page kept longest ago when
+    /// it keeps too many.
+    fn keep(&self, url: &str, page: KeptPage) {
+        let mut kept = self.pages();
+        let order = kept.keeps;
+        kept.keeps += 1;
+        kept.pages.insert(url.to_string(), (order, page));
+        if kept.pages.len() > PAGES_KEPT_AT_MOST {
+            let oldest = kept
+                .pages
+                .iter()
+                .min_by_key(|(_, (kept_at, _))| *kept_at)
+                .map(|(kept_url, _)| kept_url.clone());
+            if let Some(oldest) = oldest {
+                kept.pages.remove(&oldest);
+            }
+        }
     }
 
-    /// Forgets every page but those listed at `urls`.
+    /// Forgets every page but those of `urls`.
     fn keep_only(&self, urls: &BTreeSet<String>) {
-        self.listed().retain(|url, _| urls.contains(url));
+        self.pages().pages.retain(|url, _| urls.contains(url));
     }
 }
 
@@ -3332,56 +3371,31 @@ struct Rollup {
     contexts: Nodes<GqlContext>,
 }
 
+/// A check that GitHub's rollup lists, with whether the pull request
+/// requires it
+/// (<https://docs.github.com/en/graphql/reference/unions#statuscheckrollupcontext>).
 #[derive(Deserialize)]
 #[serde(tag = "__typename")]
 enum GqlContext {
     #[serde(rename_all = "camelCase")]
     CheckRun {
         name: String,
-        status: String,
-        conclusion: Option<String>,
         #[serde(default)]
         is_required: bool,
     },
     #[serde(rename_all = "camelCase")]
     StatusContext {
         context: String,
-        state: String,
         #[serde(default)]
         is_required: bool,
     },
 }
 
 impl GqlContext {
-    /// <https://docs.github.com/en/graphql/reference/checks#enum-checkconclusionstate>
-    ///
-    /// A check run's conclusion is its verdict, whatever its status says:
-    /// GitHub sometimes still reports a run that has concluded as
-    /// `IN_PROGRESS`, as for `css` on
-    /// <https://github.com/tibbe/linewright/pull/543>.
-    fn check(&self) -> Check {
+    fn name(&self) -> &str {
         match self {
-            GqlContext::CheckRun {
-                name,
-                status,
-                conclusion,
-                ..
-            } => Check {
-                name: name.clone(),
-                state: match (status.as_str(), conclusion.as_deref()) {
-                    (_, Some("SUCCESS" | "NEUTRAL" | "SKIPPED")) => CheckState::Passed,
-                    (_, Some(_)) | ("COMPLETED", None) => CheckState::Failed,
-                    _ => CheckState::Pending,
-                },
-            },
-            GqlContext::StatusContext { context, state, .. } => Check {
-                name: context.clone(),
-                state: match state.as_str() {
-                    "SUCCESS" => CheckState::Passed,
-                    "FAILURE" | "ERROR" => CheckState::Failed,
-                    _ => CheckState::Pending,
-                },
-            },
+            GqlContext::CheckRun { name, .. } => name,
+            GqlContext::StatusContext { context, .. } => context,
         }
     }
 
@@ -3405,8 +3419,8 @@ impl GqlPull {
     /// owners' review where it is requested and GitHub decides a review is
     /// required or `rules` require it, otherwise an approval where GitHub
     /// decides a review is required or changes were requested; and each
-    /// required check that has not passed.
-    fn requirements(&self, rules: &BranchRules) -> Vec<Requirement> {
+    /// required check that has not passed among `checks`.
+    fn requirements(&self, rules: &BranchRules, checks: &CommitChecks) -> Vec<Requirement> {
         let mut requires = vec![];
         match (self.review_decision, self.code_owner_review()) {
             (Some(GqlReviewDecision::ReviewRequired), Some(review)) => requires.push(review),
@@ -3420,18 +3434,17 @@ impl GqlPull {
             .status_check_rollup
             .as_ref()
             .map_or(&[][..], |r| &r.contexts.nodes[..]);
-        let passed: Vec<String> = contexts
+        let passed: Vec<&str> = checks
             .iter()
-            .map(GqlContext::check)
             .filter(|c| c.state == CheckState::Passed)
-            .map(|c| c.name)
+            .map(|c| c.name.as_str())
             .collect();
         let mut missing: Vec<String> = contexts
             .iter()
             .filter(|c| c.is_required())
-            .map(|c| c.check().name)
+            .map(|c| c.name().to_string())
             .chain(rules.checks.iter().cloned())
-            .filter(|name| !passed.contains(name))
+            .filter(|name| !passed.contains(&name.as_str()))
             .collect();
         missing.sort();
         missing.dedup();
@@ -3462,13 +3475,15 @@ impl GqlPull {
         })
     }
 
-    fn into_pull(self, pushes: Vec<Push>, rules: &BranchRules) -> Pull {
+    /// It as a [`Pull`], with `pushes`, the rules of its base branch and
+    /// the `checks` on its head.
+    fn into_pull(self, pushes: Vec<Push>, rules: &BranchRules, checks: CommitChecks) -> Pull {
         let state = pull_state(&self.state, self.is_draft, self.merged_at, self.closed_at);
         let mergeability = match (self.mergeable.as_str(), self.merge_state_status.as_str()) {
             ("CONFLICTING", _) | (_, "DIRTY") => Mergeability::Conflicting,
             (_, "BEHIND") => Mergeability::Behind,
             (_, "BLOCKED") => Mergeability::Blocked {
-                requires: self.requirements(rules),
+                requires: self.requirements(rules, &checks),
             },
             // A draft's merge state is `DRAFT`, which says nothing of whether it
             // merges: <https://docs.github.com/en/graphql/reference/enums#mergestatestatus>
@@ -3513,10 +3528,7 @@ impl GqlPull {
             pushes,
             mergeability,
             rebaseability,
-            checks: self
-                .status_check_rollup
-                .map(|r| r.contexts.nodes.iter().map(GqlContext::check).collect())
-                .unwrap_or_default(),
+            checks: checks.into_checks(),
             comments: self.comments.nodes.into_iter().map(Comment::from).collect(),
             reviews: self
                 .reviews
@@ -4039,87 +4051,6 @@ impl Store for GitHub {
             }
         }
         Ok(diff)
-    }
-
-    async fn check_failures(&self, pr: Number, checks: &[String]) -> Result<Vec<CheckFailure>> {
-        let query = "query($owner: String!, $name: String!, $number: Int!) {
-              repository(owner: $owner, name: $name) {
-                pullRequest(number: $number) {
-                  statusCheckRollup {
-                    contexts(first: 100) {
-                      nodes {
-                        __typename
-                        ... on CheckRun { name databaseId title summary text checkSuite { app { slug } } }
-                        ... on StatusContext { context description targetUrl }
-                      }
-                    }
-                  }
-                }
-              }
-            }";
-        let data: Value = self
-            .graphql(
-                query,
-                json!({"owner": self.owner, "name": self.name, "number": pr.0}),
-            )
-            .await?;
-        let nodes = data["repository"]["pullRequest"]["statusCheckRollup"]["contexts"]["nodes"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let mut failures = vec![];
-        for node in nodes {
-            let name = if node["__typename"] == "CheckRun" {
-                text(&node["name"])
-            } else {
-                text(&node["context"])
-            };
-            if !checks.contains(&name) {
-                continue;
-            }
-            let failure = if node["__typename"] == "CheckRun" {
-                let run_by_github_actions = node["checkSuite"]["app"]["slug"] == "github-actions";
-                let log = match node["databaseId"]
-                    .as_u64()
-                    .filter(|_| run_by_github_actions)
-                {
-                    Some(job) => Some(CheckLog {
-                        step_output: self.failed_step_output(job).await.unwrap_or_default(),
-                        full: Some(JobLog {
-                            repo: self.full_name(),
-                            job,
-                        }),
-                    }),
-                    None => None,
-                };
-                CheckFailure {
-                    name,
-                    summary: [
-                        text(&node["title"]),
-                        text(&node["summary"]),
-                        text(&node["text"]),
-                    ]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
-                    log,
-                }
-            } else {
-                CheckFailure {
-                    name,
-                    summary: format!(
-                        "{} ({})",
-                        text(&node["description"]),
-                        text(&node["targetUrl"])
-                    ),
-                    log: None,
-                }
-            };
-            failures.push(failure);
-        }
-        Ok(failures)
     }
 
     async fn completed_attempts(
@@ -5017,7 +4948,7 @@ impl Store for GitHub {
                 json!({"owner": owner, "name": name, "number": number.0}),
             )
             .await?;
-        head_checks::read(first, |head, more| {
+        let head = head_checks::read(first, |head, more| {
             let mut variables = more.variables();
             variables["owner"] = json!(owner);
             variables["name"] = json!(name);
@@ -5025,7 +4956,27 @@ impl Store for GitHub {
             variables["head"] = json!(head);
             self.graphql_response(head_checks::COMMIT_CHECKS, variables)
         })
-        .await
+        .await?;
+        Ok(ChecksRead {
+            checks: self.commit_checks(&head.head).await?,
+            required: head.required,
+            unfinished: head.unfinished,
+        })
+    }
+
+    /// <https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference>
+    /// and
+    /// <https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference>
+    async fn commit_check_answers(&self, commit: &git::CommitId) -> Result<CheckAnswers> {
+        let path = |rest: &str| self.repo_path(&format!("/commits/{commit}/{rest}?per_page=100"));
+        let (check_runs, statuses) = tokio::try_join!(
+            self.check_pages(path("check-runs"), "check_runs"),
+            self.check_pages(path("status"), "statuses"),
+        )?;
+        Ok(CheckAnswers {
+            check_runs,
+            statuses,
+        })
     }
 
     /// <https://docs.github.com/en/rest/pulls/pulls#list-pull-requests>
@@ -5115,7 +5066,7 @@ mod tests {
 
     use chrono::TimeDelta;
 
-    use linewright_core::testing::FakeClock;
+    use linewright_core::testing::{FakeClock, statuses_on};
 
     use super::*;
 
@@ -5154,7 +5105,7 @@ mod tests {
         ]}))
         .unwrap();
 
-        let pull = pr.into_pull(vec![], &BranchRules::default());
+        let pull = pr.into_pull(vec![], &BranchRules::default(), no_checks());
 
         assert_eq!(pull.assignees, [Login::new("factory")]);
         let at = |t: &str| t.parse::<Timestamp>().unwrap();
@@ -5196,7 +5147,7 @@ mod tests {
         ]));
 
         assert_eq!(
-            displayed(&pr.requirements(&BranchRules::default())),
+            displayed(&pr.requirements(&BranchRules::default(), &no_checks())),
             ["a code owner's review (@alice or @bob)"]
         );
     }
@@ -5209,7 +5160,7 @@ mod tests {
         ]));
 
         assert_eq!(
-            displayed(&pr.requirements(&BranchRules::default())),
+            displayed(&pr.requirements(&BranchRules::default(), &no_checks())),
             ["a code owner's review"]
         );
     }
@@ -5222,7 +5173,7 @@ mod tests {
         }]));
 
         assert_eq!(
-            pr.requirements(&BranchRules::default()),
+            pr.requirements(&BranchRules::default(), &no_checks()),
             [Requirement::Approval]
         );
     }
@@ -5241,7 +5192,7 @@ mod tests {
                 pr["reviewDecision"] = review_decision;
             }
             let pr: GqlPull = serde_json::from_value(pr).unwrap();
-            pr.into_pull(vec![], &BranchRules::default())
+            pr.into_pull(vec![], &BranchRules::default(), no_checks())
                 .review_decision
         };
 
@@ -5257,65 +5208,39 @@ mod tests {
         assert_eq!(decision(Some(json!(null))), None);
     }
 
+    /// The checks on no commit, for a pull request whose checks are not
+    /// what is tested.
+    fn no_checks() -> CommitChecks {
+        statuses_on("0000000000000000000000000000000000000000", &[])
+    }
+
     /// `fixtures/pull-check-run-concluded-in-progress.json` is `PullFields`
     /// as GitHub returned it for <https://github.com/tibbe/linewright/pull/543>,
-    /// whose `css` check run finished with a conclusion but is still
-    /// reported `IN_PROGRESS`.
-    fn concluded_in_progress() -> Value {
-        serde_json::from_str(include_str!(
+    /// whose rollup marks `ci` required.
+    #[test_log::test]
+    fn a_required_check_is_missing_until_it_has_passed_among_the_checks_on_the_head() {
+        let pr: GqlPull = serde_json::from_str(include_str!(
             "fixtures/pull-check-run-concluded-in-progress.json"
         ))
-        .unwrap()
-    }
-
-    /// `css`, the context `concluded_in_progress` reports `IN_PROGRESS`.
-    fn css(pr: &mut Value) -> &mut Value {
-        pr["statusCheckRollup"]["contexts"]["nodes"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|context| context["name"] == "css")
-            .unwrap()
-    }
-
-    #[test_log::test]
-    fn a_check_run_with_a_conclusion_is_finished_whatever_its_status() {
-        let css_state = |status: &str, conclusion: Value| {
-            let mut pr = concluded_in_progress();
-            css(&mut pr)["status"] = json!(status);
-            css(&mut pr)["conclusion"] = conclusion;
-            let pr: GqlPull = serde_json::from_value(pr).unwrap();
-            pr.into_pull(vec![], &BranchRules::default())
-                .checks
-                .into_iter()
-                .find(|check| check.name == "css")
-                .unwrap()
-                .state
-        };
-
-        assert_eq!(
-            css_state("IN_PROGRESS", json!("SUCCESS")),
-            CheckState::Passed
-        );
-        assert_eq!(
-            css_state("IN_PROGRESS", json!("FAILURE")),
-            CheckState::Failed
-        );
-        assert_eq!(css_state("IN_PROGRESS", json!(null)), CheckState::Pending);
-        assert_eq!(css_state("QUEUED", json!(null)), CheckState::Pending);
-        assert_eq!(css_state("COMPLETED", json!("SUCCESS")), CheckState::Passed);
-        assert_eq!(css_state("COMPLETED", json!("FAILURE")), CheckState::Failed);
-    }
-
-    #[test_log::test]
-    fn a_required_check_run_that_concluded_successfully_in_progress_is_not_missing() {
-        let pr: GqlPull = serde_json::from_value(concluded_in_progress()).unwrap();
+        .unwrap();
         let rules = BranchRules {
-            checks: vec!["css".into(), "ci".into()],
+            checks: vec!["css".into(), "lint".into()],
             ..BranchRules::default()
         };
+        let checks = statuses_on(
+            &pr.head_ref_oid,
+            &[("ci", CheckState::Failed), ("css", CheckState::Passed)],
+        );
 
-        assert_eq!(pr.requirements(&rules), []);
+        assert_eq!(
+            pr.requirements(&rules, &checks),
+            [
+                Requirement::Check { name: "ci".into() },
+                Requirement::Check {
+                    name: "lint".into()
+                },
+            ]
+        );
     }
 
     fn no_review_decision(requests: &Value) -> GqlPull {
@@ -5336,7 +5261,7 @@ mod tests {
         let pr = no_review_decision(&json!([code_owner(&json!({"__typename": "Team"}))]));
 
         assert_eq!(
-            pr.requirements(&code_owner_review_ruled()),
+            pr.requirements(&code_owner_review_ruled(), &no_checks()),
             [Requirement::CodeOwnerReview { owners: vec![] }]
         );
     }
@@ -5347,7 +5272,7 @@ mod tests {
             &json!({"__typename": "User", "login": "tibbe"})
         )]));
 
-        assert_eq!(pr.requirements(&BranchRules::default()), []);
+        assert_eq!(pr.requirements(&BranchRules::default(), &no_checks()), []);
     }
 
     #[test_log::test]
@@ -5357,7 +5282,10 @@ mod tests {
             "requestedReviewer": {"__typename": "User", "login": "alice"},
         }]));
 
-        assert_eq!(pr.requirements(&code_owner_review_ruled()), []);
+        assert_eq!(
+            pr.requirements(&code_owner_review_ruled(), &no_checks()),
+            []
+        );
     }
 
     #[test_log::test]
@@ -5451,7 +5379,7 @@ mod tests {
         let pr: GqlPull =
             serde_json::from_str(include_str!("fixtures/pull-changes-requested.json")).unwrap();
 
-        let pull = pr.into_pull(vec![], &BranchRules::default());
+        let pull = pr.into_pull(vec![], &BranchRules::default(), no_checks());
 
         assert_eq!(pull.updated_at, at("2026-10-17T14:04:59Z"));
     }
@@ -5463,7 +5391,7 @@ mod tests {
         let pr: GqlPull =
             serde_json::from_str(include_str!("fixtures/pull-changes-requested.json")).unwrap();
 
-        let pull = pr.into_pull(vec![], &BranchRules::default());
+        let pull = pr.into_pull(vec![], &BranchRules::default(), no_checks());
 
         assert_eq!(pull.base_ref, "main");
     }
@@ -5477,7 +5405,7 @@ mod tests {
             serde_json::from_str(include_str!("fixtures/pull-closed-reopened-closed.json"))
                 .unwrap();
 
-        let pull = pr.into_pull(vec![], &BranchRules::default());
+        let pull = pr.into_pull(vec![], &BranchRules::default(), no_checks());
 
         let spanned: Vec<bool> = [
             "2026-07-24T20:31:37Z",
@@ -5905,7 +5833,7 @@ mod tests {
             serde_json::from_str(include_str!("fixtures/pull-changes-requested.json")).unwrap();
         let held = |recorded: &Value| {
             let read: GqlPull = serde_json::from_value(recorded.clone()).unwrap();
-            read.into_pull(vec![], &BranchRules::default())
+            read.into_pull(vec![], &BranchRules::default(), no_checks())
                 .review_requests
         };
 
@@ -6188,7 +6116,7 @@ mod tests {
     fn a_pull_request_lists_who_applied_each_label_when_and_is_worked_by_who_applied_one() {
         let pr: GqlPull = serde_json::from_str(include_str!("fixtures/pull-labeled.json")).unwrap();
 
-        let pull = pr.into_pull(vec![], &BranchRules::default());
+        let pull = pr.into_pull(vec![], &BranchRules::default(), no_checks());
 
         assert_eq!(
             pull.labelings,
@@ -6422,7 +6350,7 @@ mod tests {
         response.data.unwrap().repository
     }
 
-    fn github(token: &str) -> GitHub {
+    pub(super) fn github(token: &str) -> GitHub {
         GitHub {
             http: reqwest::Client::new(),
             api: API.into(),
@@ -6436,6 +6364,7 @@ mod tests {
             sending: Arc::default(),
             clock: Arc::new(skipping::Skipping::new(std::time::Duration::from_hours(1))),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         }
     }
 
@@ -7027,6 +6956,7 @@ mod retry_tests {
             sending: Arc::default(),
             clock: Arc::new(skipping::Skipping::new(std::time::Duration::from_hours(1))),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         }
     }
 
@@ -7693,6 +7623,7 @@ mod update_tests {
             sending: Arc::default(),
             clock: clock.clone(),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         };
         (github, sent, clock)
     }
@@ -7955,6 +7886,7 @@ mod recording_tests {
             sending: Arc::default(),
             clock: Arc::new(skipping::Skipping::new(std::time::Duration::from_hours(1))),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         }
     }
 
@@ -8272,6 +8204,7 @@ mod failing_tests {
             sending: Arc::default(),
             clock: clock.clone(),
             runs_listed: Arc::default(),
+            checks_read: Arc::default(),
         };
         (github, sent, clock)
     }

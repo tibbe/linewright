@@ -8,9 +8,11 @@ use super::cli::REPO;
 use super::clock::FakeClock;
 use super::harness::{ScriptedHarness, VARIABLES};
 use crate::api::{Publish, Served};
+use crate::checks::{Check, CheckRun, CommitChecks, NonBlank, Reporter};
 use crate::database::{Database, UpgradeSettings};
 use crate::domain::{CheckState, Issue, Login, MergeMethod, MergeMethods, Number, label};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
+use crate::git::CommitId;
 use crate::redaction::Redaction;
 use crate::secrets::Secrets;
 use crate::status::{FailedPolls, Polling, View};
@@ -366,12 +368,32 @@ pub fn last_comment(issue: &Issue) -> &str {
     &issue.comments.last().expect("the issue has a comment").body
 }
 
+/// A commit status `name` in `state`, with `log`.
 pub fn check(name: &str, state: CheckState, log: &str) -> CheckRecord {
     CheckRecord {
-        name: name.into(),
-        state,
+        check: status_check(name, state),
         log: log.into(),
     }
+}
+
+/// A commit status `name` in `state`, as the store gives it.
+pub fn status_check(name: &str, state: CheckState) -> Check {
+    Check {
+        name: NonBlank::new(name).expect("a check's name is not blank"),
+        reporter: Reporter::Status,
+        state,
+        description: None,
+        url: None,
+    }
+}
+
+/// The commit statuses on `commit`, each a name in a state.
+pub fn statuses_on(commit: &str, checks: &[(&str, CheckState)]) -> CommitChecks {
+    let runs = (1..).zip(checks).map(|(id, (name, state))| CheckRun {
+        id,
+        check: status_check(name, *state),
+    });
+    CommitChecks::from_runs(CommitId::from(commit), runs)
 }
 
 /// A session held open until released, from [`gate`].

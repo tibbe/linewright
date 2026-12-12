@@ -1082,7 +1082,7 @@ fn merge_stop(known: &Known, pull_request: Number, waits: &[&Waiting]) -> Option
     let checks = |state: CheckState| pull.checks.iter().any(|check| check.state == state);
     [
         checks(CheckState::Failed).then_some(Stop::ChecksFailed),
-        checks(CheckState::Pending).then_some(Stop::ChecksRunning),
+        checks(CheckState::Running).then_some(Stop::ChecksRunning),
         matches!(pull.mergeability, Mergeability::Conflicting).then_some(Stop::Conflicts),
         matches!(pull.mergeability, Mergeability::Behind).then(|| Stop::Behind {
             branch: known.work.default_branch.clone(),

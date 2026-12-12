@@ -568,8 +568,8 @@ async fn a_wait_for_checks_past_its_deadline_fails_the_run_naming_the_checks_sti
             pull,
             vec![
                 check("lint", CheckState::Passed, "ok"),
-                check("test", CheckState::Pending, ""),
-                check("build", CheckState::Pending, ""),
+                check("test", CheckState::Running, ""),
+                check("build", CheckState::Running, ""),
             ],
         )
         .await
@@ -592,7 +592,7 @@ async fn a_wait_for_checks_past_its_deadline_fails_the_run_naming_the_checks_sti
 
     let the_run = recorded(&world, 1).await;
     assert_eq!(the_run.outcome(), Outcome::Failed);
-    let reason = "the checks did not finish within 6h: `test`, `build`";
+    let reason = "the checks did not finish within 6h: `build`, `test`";
     assert_eq!(the_run.state.reason(), Some(reason));
     let issue_now = world.issue(issue);
     assert_eq!(

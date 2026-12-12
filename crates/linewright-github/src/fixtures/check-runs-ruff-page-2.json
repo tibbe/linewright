@@ -1,0 +1,764 @@
+{
+  "total_count": 123,
+  "check_runs": [
+    {
+      "id": 150312282768,
+      "name": "mkdocs",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09qkA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "2da8c524-09e9-5047-9802-c3dfb57a9c64",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282768",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282768",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282768",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:27Z",
+      "completed_at": "2026-12-11T21:21:44Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282768/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282712,
+      "name": "cargo fuzz build",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09qWA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "8e7514e7-d24d-5da4-ba9a-1bfeab8e3a63",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282712",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282712",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282712",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:21:44Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282712/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282708,
+      "name": "cargo test (linux, release)",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09qVA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "ac0518d3-5671-552e-b0f8-52ecfe65354d",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282708",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282708",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282708",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:25Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282708/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282701,
+      "name": "prek",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09qTQ",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "759d41b1-1ecb-5c25-a9cc-5fd26622683c",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282701",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282701",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282701",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:25Z",
+      "completed_at": "2026-12-11T21:21:35Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282701/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282669,
+      "name": "cargo test (wasm)",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09qLQ",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "bbe501fc-3f43-5e78-87fd-c22c4233bd17",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282669",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282669",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282669",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 3,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282669/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282628,
+      "name": "ecosystem",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09qBA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "a20c8ba1-6c50-5bcf-af2a-53db8c7a7d8b",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282628",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282628",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282628",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:25Z",
+      "completed_at": "2026-12-11T21:21:31Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282628/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282611,
+      "name": "cargo build (msrv)",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09p8w",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "6f169805-1dd8-541b-aa63-d2ef6ddac7c5",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282611",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282611",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282611",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:25Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 3,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282611/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282608,
+      "name": "cargo deny",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09p8A",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "f2765792-d84c-5b4a-9e72-3f0ad39b0ce0",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282608",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282608",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282608",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:20:27Z",
+      "completed_at": "2026-12-11T21:21:01Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282608/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282587,
+      "name": "cargo shear",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09p2w",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "d9c9647e-1d38-564b-bf23-076dbf240ecd",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282587",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282587",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282587",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:20:27Z",
+      "completed_at": "2026-12-11T21:21:00Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282587/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282535,
+      "name": "cargo test (linux)",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09ppw",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "09245d12-8ea7-5a5e-b1b1-ba2d5790aa73",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282535",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282535",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282535",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:25Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282535/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282460,
+      "name": "test scripts",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09pXA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "ad20dca5-8a68-5577-854a-c5abae287e72",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282460",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282460",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282460",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:27Z",
+      "completed_at": "2026-12-11T21:21:42Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282460/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282449,
+      "name": "cargo test (namespace-profile-macos-15)",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09pUQ",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "3a0e7d4e-ff57-5460-9649-b71987b71ce7",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282449",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282449",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282449",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:21:01Z",
+      "completed_at": "2026-12-11T21:21:44Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282449/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282397,
+      "name": "python package",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09pHQ",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "85e9a66c-867c-50d4-a7ee-3fac420340f0",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282397",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282397",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282397",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:21:32Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282397/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282379,
+      "name": "cargo test (namespace-profile-windows-2022-x86-64-16x32)",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09pCw",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "aaee39bf-ff39-57c5-9526-63b760c439e3",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282379",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282379",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282379",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:47Z",
+      "completed_at": "2026-12-11T21:21:31Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282379/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312282353,
+      "name": "crates cooldowns",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09o8Q",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "e4952cca-98ec-51f6-9fe3-a59535e21d56",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282353",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282353",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312282353",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:20:39Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312282353/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312281788,
+      "name": "cargo clippy",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09mvA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "fc744e1a-c71a-567d-9136-b18c5f850091",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281788",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281788",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281788",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281788/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312281759,
+      "name": "cargo publish dry-run",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09mnw",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "f4bc9684-fb0a-5097-b933-3eabe046e1a5",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281759",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281759",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281759",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:25Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281759/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312281723,
+      "name": "cargo fmt",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09mew",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "dea320fe-714e-514a-a530-28594b0370fb",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281723",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281723",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281723",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:20:51Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281723/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312281676,
+      "name": "cargo hawk",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09mTA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "9b29d8c2-eb48-5652-85c3-0a7361e5bf45",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281676",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281676",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281676",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:21:43Z",
+      "output": {
+        "title": null,
+        "annotations_count": 2,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281676/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312281624,
+      "name": "shellcheck",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_09mGA",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "c111275a-30bd-5d46-ab5b-b04bd86289bc",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281624",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281624",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312281624",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:20:26Z",
+      "completed_at": "2026-12-11T21:20:59Z",
+      "output": {
+        "title": null,
+        "annotations_count": 1,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312281624/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312019281,
+      "name": "release-gate",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_0tlUQ",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "a853f102-f67f-56ed-ba08-e89409f7b91e",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312019281",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076416/job/150312019281",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076416/job/150312019281",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-11T21:19:58Z",
+      "completed_at": "2026-12-11T21:19:57Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312019281/annotations"
+      },
+      "check_suite": {
+        "id": 132137576214
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312018919,
+      "name": "Determine changes",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_0tj5w",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "db5e4560-674f-55df-a5e9-a619b27bf40c",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312018919",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312018919",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076780/job/150312018919",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:20:00Z",
+      "completed_at": "2026-12-11T21:20:23Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312018919/annotations"
+      },
+      "check_suite": {
+        "id": 132137577225
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    },
+    {
+      "id": 150312016670,
+      "name": "plan",
+      "node_id": "CR_kwDOHy0Bzc8AAAAi_0tbHg",
+      "head_sha": "aca9b69fba13bb814acaff278d57adbf851e5fb1",
+      "external_id": "9481c39e-ba0f-50c8-bbe1-047b70c52360",
+      "url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312016670",
+      "html_url": "https://github.com/astral-sh/ruff/actions/runs/48878076416/job/150312016670",
+      "details_url": "https://github.com/astral-sh/ruff/actions/runs/48878076416/job/150312016670",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-11T21:19:59Z",
+      "completed_at": "2026-12-11T21:20:50Z",
+      "output": {
+        "title": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/astral-sh/ruff/check-runs/150312016670/annotations"
+      },
+      "check_suite": {
+        "id": 132137576214
+      },
+      "app": {
+        "id": 15368,
+        "client_id": "Iv1.05c79e9ad1f6bdfa",
+        "slug": "github-actions",
+        "node_id": "MDM6QXBwMTUzNjg=",
+        "name": "GitHub Actions",
+        "external_url": "https://help.github.com/en/actions",
+        "html_url": "https://github.com/apps/github-actions",
+        "created_at": "2018-07-30T09:30:17Z",
+        "updated_at": "2026-06-18T16:17:48Z"
+      }
+    }
+  ]
+}
