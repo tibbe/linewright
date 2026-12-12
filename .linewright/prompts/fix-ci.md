@@ -8,7 +8,7 @@ Make the failing checks below pass on the pull request. You must not write to Gi
 
 ### Failing CI
 
-List the checks that fail on the pull request's head with `gh pr checks`. The full log of one: `gh run view --job JOB --log`.
+The failing checks are the pull request's `checks` below whose `state` is `failed`. The full log of one that has a `job`: `gh run view --job JOB --log`, with the check's `job` as JOB. A check without one shows what it reports at its `url`.
 
 ### The pull request
 
