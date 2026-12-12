@@ -41,8 +41,8 @@ use crate::session::{
     infra, lock_set_whole, retries_infrastructure_failure,
 };
 use crate::session_env::{Given, OperatorEnv, SessionEnv};
-use crate::store::changes::ItemRead;
-use crate::store::json::{EventJson, ItemJson, NonEmpty};
+use crate::store::changes::{ItemRead, StorePull};
+use crate::store::json::{EventJson, ItemJson, NonEmpty, PullJson};
 use crate::store::operations::{
     self, Doubt, Label, Missing, Reason, RepoFacts, RunFacts, Write, WriteError, Written,
 };
@@ -1121,10 +1121,6 @@ impl Run<'_> {
             (Some(branch), None) => (sessions.default_branch.clone(), Some(branch.clone())),
             (None, _) => (from.clone(), None),
         };
-        let item = self
-            .item_json()
-            .await
-            .map_err(|error| infra(error.context("reading what the run holds")))?;
         let opened = session::open_in_run(
             sessions,
             ctx,
@@ -1138,6 +1134,10 @@ impl Run<'_> {
         self.keep_clone().await.map_err(infra)?;
         let opened = opened?;
         records.opened_in_its_clone();
+        let item = self
+            .item_json()
+            .await
+            .map_err(|error| infra(error.context("reading what the run holds")))?;
         let session_id = records.harness.clone();
         let text = self
             .files
@@ -1277,17 +1277,31 @@ impl Run<'_> {
             .and_then(|trial| trial.copy_of(worker))
     }
 
-    /// What the run holds, as the store shows it now.
+    /// What the run holds, as the store shows it now, with the checks on
+    /// its pull request's head commit.
     async fn item_json(&self) -> Result<ItemJson> {
         let mut json = ItemJson::default();
-        for number in [self.state.item, self.state.pull].into_iter().flatten() {
+        let other_pull = self
+            .state
+            .pull
+            .filter(|pull| self.state.item != Some(*pull));
+        for number in [self.state.item, other_pull].into_iter().flatten() {
             match self.store().item(number).await? {
                 Some(ItemRead::Issue(issue)) => json.issue = Some(issue.json),
-                Some(ItemRead::Pull(pull)) => json.pull_request = Some(pull.json),
+                Some(ItemRead::Pull(pull)) => {
+                    let checks = self.head_checks_of(&pull).await?;
+                    json.pull_request = Some(PullJson::new(pull.json, &checks));
+                }
                 None => {}
             }
         }
         Ok(json)
+    }
+
+    /// The checks on the head commit of `pull`, as the store shows them now.
+    async fn head_checks_of(&self, pull: &StorePull) -> Result<CommitChecks> {
+        let head = CommitId::from(pull.head_commit.as_str());
+        self.store().commit_checks(&head).await
     }
 
     /// What the run's writes work on.
@@ -1825,15 +1839,12 @@ impl Run<'_> {
         }
         for &number in &reads.pulls {
             match self.store().item(number).await {
-                Ok(Some(ItemRead::Pull(pull))) => {
-                    let head = CommitId::from(pull.head_commit.as_str());
-                    match self.store().commit_checks(&head).await {
-                        Ok(checks) => {
-                            shown.pulls.insert(number, pull_shown(&pull, checks));
-                        }
-                        Err(error) => unread.push(store_error(error)),
+                Ok(Some(ItemRead::Pull(pull))) => match self.head_checks_of(&pull).await {
+                    Ok(checks) => {
+                        shown.pulls.insert(number, pull_shown(&pull, checks));
                     }
-                }
+                    Err(error) => unread.push(store_error(error)),
+                },
                 Ok(Some(ItemRead::Issue(_)) | None) => unread.push(OutputError::Store {
                     error: format!("there is no pull request {number}"),
                 }),
@@ -1968,7 +1979,7 @@ impl Run<'_> {
 }
 
 /// `pull`, with the `checks` on its head, as [`outputs::plan`] reads it.
-fn pull_shown(pull: &crate::store::changes::StorePull, checks: CommitChecks) -> PullShown {
+fn pull_shown(pull: &StorePull, checks: CommitChecks) -> PullShown {
     PullShown {
         state: pull.json.state,
         draft: pull.json.is_draft,

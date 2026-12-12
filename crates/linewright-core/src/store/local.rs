@@ -16,7 +16,7 @@ use super::changes::{
 };
 use super::hour_of;
 use super::json::{
-    self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, StatusState, ThreadJson,
+    self, CommentJson, IssueJson, NonEmpty, PullFieldsJson, ReviewJson, StatusState, ThreadJson,
 };
 use super::{
     AnyItem, AttachError, Blob, BranchUpdate, Categories, HideReason, IssueChange, IssueDetails,
@@ -1918,7 +1918,7 @@ impl LocalStore {
             PullState::Open { .. } | PullState::Closed { .. } => None,
         };
         Ok(StorePull {
-            json: PullJson {
+            json: PullFieldsJson {
                 number,
                 url,
                 state: match pull.state {

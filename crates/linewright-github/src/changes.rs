@@ -17,7 +17,7 @@ use linewright_core::store::changes::{
 };
 use linewright_core::store::events::KEPT;
 use linewright_core::store::json::{
-    self, CommentJson, IssueJson, NonEmpty, PullJson, ReviewJson, ThreadJson,
+    self, CommentJson, IssueJson, NonEmpty, PullFieldsJson, ReviewJson, ThreadJson,
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -665,7 +665,7 @@ impl GqlStorePull {
             })
             .collect();
         Ok(StorePull {
-            json: PullJson {
+            json: PullFieldsJson {
                 number: Number(self.number),
                 url: self.url,
                 state,
