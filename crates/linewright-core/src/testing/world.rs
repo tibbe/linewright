@@ -9,6 +9,7 @@ use super::clock::FakeClock;
 use super::harness::{ScriptedHarness, VARIABLES};
 use crate::api::{Publish, Served};
 use crate::checks::{Check, CheckRun, CommitChecks, NonBlank, Reporter};
+use crate::clock::Clock as _;
 use crate::database::{Database, UpgradeSettings};
 use crate::domain::{CheckState, Issue, Login, MergeMethod, MergeMethods, Number, label};
 use crate::factory::{Factory, FactoryConfig, ServeEnd, SessionToken};
@@ -19,7 +20,7 @@ use crate::status::{FailedPolls, Polling, View};
 use crate::store::Store;
 use crate::store::local::{CheckRecord, LocalStore, Seed};
 use crate::variable_names::VariableNames;
-use crate::webhook::Pending;
+use crate::webhook::{Delivered, Pending};
 use crate::work_settings::{Environments, Maintenance, Model, Partial, WorkSettings};
 
 pub const LINEWRIGHT: &str = "factory";
@@ -336,6 +337,14 @@ impl World {
     /// One poll, and every build it started run to its end.
     pub async fn poll(&mut self) {
         self.factory.cycle().await.unwrap();
+        self.factory.settle().await;
+    }
+
+    /// One refresh with `delivered`, arriving now, and every run and build it
+    /// started run to its end. Panics if the refresh fails.
+    pub async fn deliver(&mut self, delivered: Delivered) {
+        let now = self.clock.now();
+        self.factory.refresh(vec![(delivered, now)]).await.unwrap();
         self.factory.settle().await;
     }
 

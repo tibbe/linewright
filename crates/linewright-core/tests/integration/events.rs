@@ -70,12 +70,6 @@ async fn watching() -> World {
     world
 }
 
-/// Has `world`'s factory take in `delivered` as arrived now.
-async fn deliver(world: &mut World, delivered: Delivered) {
-    let now = world.clock.now();
-    world.factory.refresh(vec![(delivered, now)]).await.unwrap();
-}
-
 fn seen(world: &World) -> Vec<(EventName, Option<Item>)> {
     world
         .factory
@@ -150,7 +144,7 @@ async fn a_delivery_has_the_item_it_names_read_at_once_and_no_other() {
         .open_issue("alice", "Named", "", &["needs-triage"]);
     let before = world.store.items_read();
 
-    deliver(&mut world, Delivered::Item(Item::Issue(named))).await;
+    world.deliver(Delivered::Item(Item::Issue(named))).await;
 
     assert_eq!(
         seen(&world),
@@ -373,9 +367,9 @@ async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() 
     let to_main = last_push(&world);
     let items_read = world.store.items_read();
 
-    deliver(&mut world, to_feature).await;
+    world.deliver(to_feature).await;
     let elsewhere = (seen(&world), world.store.items_read() - items_read);
-    deliver(&mut world, to_main).await;
+    world.deliver(to_main).await;
 
     assert_eq!(elsewhere, (vec![(EventName::Push, None)], 0));
     assert_eq!(
@@ -412,7 +406,7 @@ async fn a_push_delivered_is_its_push_event_with_the_paths_of_one_comparison_and
     let (reads, items_read) = (world.store.reads(), world.store.items_read());
 
     let push = last_push(&world);
-    deliver(&mut world, push).await;
+    world.deliver(push).await;
 
     assert_eq!(seen(&world), [(EventName::Push, None)]);
     assert_eq!(pushed_paths(&world), [["src/export.rs"]]);
@@ -442,13 +436,13 @@ async fn a_push_polled_and_delivered_in_either_order_is_one_event() {
         let comparisons = world.store.reads().comparisons;
 
         if delivered_first {
-            deliver(&mut world, push).await;
+            world.deliver(push).await;
             world.clock.advance(TimeDelta::minutes(1));
             world.poll().await;
         } else {
             world.poll().await;
             world.clock.advance(TimeDelta::minutes(1));
-            deliver(&mut world, push).await;
+            world.deliver(push).await;
         }
 
         assert_eq!(
@@ -481,7 +475,7 @@ async fn a_push_delivered_with_no_entry_for_push_or_a_ci_event_sends_no_comparis
     let requests = world.store.requests();
 
     let push = last_push(&world);
-    deliver(&mut world, push).await;
+    world.deliver(push).await;
 
     assert_eq!(seen(&world), []);
     assert_eq!(world.store.requests() - requests, 0);
@@ -607,7 +601,7 @@ async fn a_check_suite_on_a_commit_neither_pushed_in_the_day_nor_a_head_is_an_ev
     let polled = seen_after(&world, earlier);
     let (items_read, ci_read) = (world.store.items_read(), world.store.ci_read().len());
 
-    deliver(&mut world, Delivered::Ci(Ci::Suite(suite))).await;
+    world.deliver(Delivered::Ci(Ci::Suite(suite))).await;
 
     assert_eq!(polled, [], "the commit was pushed over a day ago");
     assert_eq!(
@@ -645,9 +639,9 @@ async fn a_ci_delivery_that_is_no_event_sends_no_request() {
 
     let check_run = Delivered::Ci(Ci::Commit(commit.clone()));
     let polled_before = Delivered::Ci(Ci::Suite(suite));
-    deliver(&mut world, check_run).await;
-    deliver(&mut world, polled_before.clone()).await;
-    deliver(&mut world, polled_before).await;
+    world.deliver(check_run).await;
+    world.deliver(polled_before.clone()).await;
+    world.deliver(polled_before).await;
 
     assert_eq!(seen_after(&world, earlier), []);
     assert_eq!(world.store.requests() - requests, 0);
@@ -783,7 +777,7 @@ async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let attempt = complete_attempt_on(&world, &settled);
-    deliver(&mut world, Delivered::Ci(Ci::Attempt(attempt))).await;
+    world.deliver(Delivered::Ci(Ci::Attempt(attempt))).await;
     world.clock.advance(TimeDelta::minutes(1));
 
     assert_eq!(
