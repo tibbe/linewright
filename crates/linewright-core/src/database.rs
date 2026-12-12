@@ -156,7 +156,22 @@ static MIGRATIONS: &[Migration] = &[
     Migration::Sql(trial_sessions::TRIAL_SESSIONS_TABLE),
     trial_sessions::FROM_OUTPUTS,
     Migration::Sql(STAGE_STARTS),
+    Migration::Sql(OBSERVED_HEEDED),
 ];
+
+/// Each optional event that an `on` entry uses, by its name, with when an
+/// entry started using it: where Linewright has seen the repository, each
+/// optional event, since it first saw it.
+const OBSERVED_HEEDED: &str = "CREATE TABLE observed_heeded (
+        event TEXT PRIMARY KEY,
+        since TEXT NOT NULL
+    ) STRICT;
+    WITH optional (event) AS (
+        VALUES ('push'), ('pull_request_synchronized'), ('check_suite_completed'),
+            ('commit_status'), ('workflow_run_completed')
+    )
+    INSERT INTO observed_heeded (event, since)
+        SELECT optional.event, observed.first_sight FROM optional, observed;";
 
 /// The schema's version before the pipeline files that earlier releases
 /// kept were brought to the syntax of groups: the number of the changes
@@ -1149,6 +1164,23 @@ enum Settled {
 enum Standing {
     Current,
     Behind(u32),
+}
+
+#[cfg(test)]
+impl Database {
+    /// Opens the work directory's database, making it when there is none,
+    /// with the schema of the changes before [`OBSERVED_HEEDED`].
+    pub(crate) async fn before_observed_heeded(work_dir: &Path) -> Database {
+        let (before, _) = MIGRATIONS.split_at(59);
+        Self::open_in(
+            work_dir,
+            before,
+            Absent::Make,
+            Upgrade::With(&UpgradeSettings::for_tests()),
+        )
+        .await
+        .unwrap()
+    }
 }
 
 impl Database {

@@ -11,7 +11,8 @@ use tokio::sync::oneshot;
 
 use super::changes::{
     self, Approval, Changes, CommitCi, Compared, Cursor, Happened, ItemRead, MergeState, Mergeable,
-    PushRead, Reviewer, StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds, Watched,
+    PushRead, PushReads, Reviewer, StatusRead, StoreIssue, StorePull, SuiteRead, ThreadIds,
+    Watched,
 };
 use super::hour_of;
 use super::json::{
@@ -132,8 +133,24 @@ struct State {
     /// The commits whose CI [`Store::commits_ci`] read, in the order of the
     /// reads.
     ci_read: Vec<String>,
+    /// How many reads of each kind it served.
+    reads: ReadCounts,
     /// The checks that every base branch requires.
     required_checks: Required,
+}
+
+/// How many reads of the pushes, the workflow runs and the CI a
+/// [`LocalStore`] served, as GitHub would have been sent them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReadCounts {
+    /// Listings of the pushes to the repository's branches.
+    pub pushes: usize,
+    /// Listings of the completed attempts of workflow runs.
+    pub attempts: usize,
+    /// Reads of the heads of the open pull requests.
+    pub open_heads: usize,
+    /// Reads of commits' CI.
+    pub commits_ci: usize,
 }
 
 /// A write of Linewright's that [`LocalStore::pause_after`] can pause a
@@ -537,6 +554,7 @@ impl LocalStore {
                 commit_statuses: BTreeMap::new(),
                 ci_running: BTreeSet::new(),
                 ci_read: vec![],
+                reads: ReadCounts::default(),
                 required_checks: Required::Read(BTreeSet::new()),
             }),
         })
@@ -1538,6 +1556,11 @@ impl LocalStore {
     /// reads.
     pub fn ci_read(&self) -> Vec<String> {
         self.state().ci_read.clone()
+    }
+
+    /// How many reads of each kind it has served.
+    pub fn reads(&self) -> ReadCounts {
+        self.state().reads
     }
 
     /// Has `transition` happen to the pull request: a reopening opens it
@@ -3134,7 +3157,11 @@ impl Store for LocalStore {
     async fn changes(&self, since: Option<Cursor>, watched: &Watched) -> Result<Changes> {
         self.readable()?;
         let (issues, pulls, attempts, pushes) = {
-            let state = self.state();
+            let mut state = self.state();
+            if since.is_some() {
+                state.reads.pushes += usize::from(watched.reads.pushes != PushReads::Skipped);
+                state.reads.attempts += usize::from(watched.reads.attempts);
+            }
             let changed = |updated_at: Timestamp| since.is_some_and(|since| updated_at >= since.0);
             let issues: Vec<Number> = state
                 .issues
@@ -3156,13 +3183,13 @@ impl Store for LocalStore {
             let attempts = state
                 .attempts
                 .values()
-                .filter(|a| changed(a.completed_at))
+                .filter(|a| watched.reads.attempts && changed(a.completed_at))
                 .cloned()
                 .collect();
             let pushes: Vec<PushRead> = state
                 .branch_pushes
                 .iter()
-                .filter(|push| changed(push.at))
+                .filter(|push| watched.reads.pushes == PushReads::Compared && changed(push.at))
                 .map(|push| {
                     if watched.pushes.contains(&push.id) {
                         PushRead {
@@ -3199,6 +3226,7 @@ impl Store for LocalStore {
 
     async fn open_heads(&self) -> Result<BTreeSet<String>> {
         self.readable()?;
+        self.state().reads.open_heads += 1;
         let open_refs: Vec<String> = self
             .state()
             .pulls
@@ -3217,6 +3245,7 @@ impl Store for LocalStore {
 
     async fn commits_ci(&self, commits: &BTreeSet<String>) -> Result<Vec<CommitCi>> {
         self.readable()?;
+        self.state().reads.commits_ci += 1;
         let mut held = vec![];
         for commit in commits {
             if self.rev(&format!("{commit}^{{commit}}")).await.is_ok() {
@@ -3463,8 +3492,9 @@ impl Store for LocalStore {
         known: &BTreeSet<AttemptId>,
     ) -> Result<Vec<CompletedAttempt>> {
         self.readable()?;
-        Ok(self
-            .state()
+        let mut state = self.state();
+        state.reads.attempts += 1;
+        Ok(state
             .attempts
             .values()
             .filter(|attempt| attempt.run_created_at >= hour_of(created_since))

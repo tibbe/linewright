@@ -7,7 +7,8 @@ use chrono::TimeDelta;
 
 use crate::domain::{Item, Login, Number, Timestamp};
 use crate::store::changes::{
-    Changes, Compared, Cursor, Happened, ItemRead, Reviewer, StoreIssue, StorePull,
+    Changes, Compared, Cursor, Happened, ItemRead, PushReads, Reviewer, StoreIssue, StorePull,
+    StoreReads,
 };
 use crate::store::filters::{self, EventName};
 use crate::store::json::{
@@ -41,6 +42,9 @@ pub struct Observed {
     /// commits' statuses seen, each by when it happened, those that happened
     /// within [`KEPT`] of the cursor.
     pub marks: BTreeMap<Mark, Timestamp>,
+    /// Each optional event that an `on` entry uses, by when one started
+    /// using it: a change at or before it is no such event.
+    pub heeded: BTreeMap<OptionalEvent, Timestamp>,
 }
 
 impl Observed {
@@ -101,6 +105,91 @@ pub enum Mark {
     },
 }
 
+/// An event that Linewright reads the store for only while an `on` entry
+/// uses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OptionalEvent {
+    Push,
+    PullRequestSynchronized,
+    CheckSuiteCompleted,
+    CommitStatus,
+    WorkflowRunCompleted,
+}
+
+impl OptionalEvent {
+    pub const ALL: [OptionalEvent; 5] = [
+        OptionalEvent::Push,
+        OptionalEvent::PullRequestSynchronized,
+        OptionalEvent::CheckSuiteCompleted,
+        OptionalEvent::CommitStatus,
+        OptionalEvent::WorkflowRunCompleted,
+    ];
+
+    /// The optional event named `name`: `None` for an event that
+    /// Linewright always reads the store for.
+    pub fn of(name: EventName) -> Option<OptionalEvent> {
+        OptionalEvent::ALL
+            .into_iter()
+            .find(|event| event.event() == name)
+    }
+
+    pub fn event(self) -> EventName {
+        match self {
+            OptionalEvent::Push => EventName::Push,
+            OptionalEvent::PullRequestSynchronized => EventName::PullRequestSynchronized,
+            OptionalEvent::CheckSuiteCompleted => EventName::CheckSuiteCompleted,
+            OptionalEvent::CommitStatus => EventName::CommitStatus,
+            OptionalEvent::WorkflowRunCompleted => EventName::WorkflowRunCompleted,
+        }
+    }
+
+    /// The optional event whose name, as an `on` entry gives it, is `name`.
+    pub fn from_name(name: &str) -> Option<OptionalEvent> {
+        EventName::from_name(name).and_then(OptionalEvent::of)
+    }
+}
+
+/// The optional events that `on` entries use, and so what a read of the
+/// store reads for them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Used(BTreeSet<OptionalEvent>);
+
+impl Used {
+    /// The optional events among `events`, those of the `on` entries.
+    pub fn of(events: impl IntoIterator<Item = EventName>) -> Used {
+        Used(events.into_iter().filter_map(OptionalEvent::of).collect())
+    }
+
+    pub fn contains(&self, event: OptionalEvent) -> bool {
+        self.0.contains(&event)
+    }
+
+    /// Whether a CI event is used: `check_suite_completed` or
+    /// `commit_status`.
+    pub fn ci(&self) -> bool {
+        self.contains(OptionalEvent::CheckSuiteCompleted)
+            || self.contains(OptionalEvent::CommitStatus)
+    }
+
+    /// What a read of what changed reads of the pushes and the workflow
+    /// runs: the pushes where `push` or a CI event is used, and listed alone
+    /// where only `pull_request_synchronized` is; the workflow runs where
+    /// `workflow_run_completed` or a CI event is used.
+    pub fn store_reads(&self) -> StoreReads {
+        let pushes = if self.contains(OptionalEvent::Push) || self.ci() {
+            PushReads::Compared
+        } else if self.contains(OptionalEvent::PullRequestSynchronized) {
+            PushReads::Listed
+        } else {
+            PushReads::Skipped
+        };
+        StoreReads {
+            pushes,
+            attempts: self.contains(OptionalEvent::WorkflowRunCompleted) || self.ci(),
+        }
+    }
+}
+
 /// When Linewright first saw the repository, and where its next read of what
 /// changed starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +229,8 @@ pub struct Observing<'a> {
     /// When the read of what changed began, by Linewright's clock.
     pub now: Timestamp,
     pub read: Read,
+    /// The optional events that `on` entries use as the read begins.
+    pub used: &'a Used,
 }
 
 /// What a read of the store covers.
@@ -283,11 +374,13 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
             cursor: Cursor(observing.now - OVERLAP),
         },
     };
+    let heeded = heeded(seen, observing.used, sight.first_sight, observing.now);
     let mut observed = Observed {
         sight: Some(sight),
         items: seen.items.clone(),
         attempts: seen.attempts.clone(),
         marks: seen.marks.clone(),
+        heeded,
     };
     let mut events = vec![];
     for item in read.items {
@@ -442,8 +535,36 @@ pub fn observe(seen: &Observed, read: Changes, observing: Observing<'_>) -> (Obs
         }
     }
     observed.marks.retain(|_, at| *at >= remembered_since);
+    events.retain(|event| {
+        OptionalEvent::of(event.name()).is_none_or(|optional| {
+            observed
+                .heeded
+                .get(&optional)
+                .is_some_and(|since| event.at > *since)
+        })
+    });
     events.sort_by_key(|event| (event.at, event.item.map(Item::number)));
     (observed, events)
+}
+
+/// Each optional event of `used`, by when an `on` entry started using it:
+/// as `seen` has it, or for one that no entry used before, `now`, or
+/// `first_sight` where Linewright had not seen the repository.
+fn heeded(
+    seen: &Observed,
+    used: &Used,
+    first_sight: Timestamp,
+    now: Timestamp,
+) -> BTreeMap<OptionalEvent, Timestamp> {
+    let started = if seen.sight.is_some() {
+        now
+    } else {
+        first_sight
+    };
+    used.0
+        .iter()
+        .map(|event| (*event, seen.heeded.get(event).copied().unwrap_or(started)))
+        .collect()
 }
 
 /// The pair of `pull`'s head and its base's commit, where the store shows
@@ -1195,12 +1316,14 @@ mod tests {
     /// another.
     struct Linewright {
         seen: Observed,
+        used: Used,
     }
 
     impl Linewright {
         fn new() -> Linewright {
             Linewright {
                 seen: Observed::default(),
+                used: Used::of(OptionalEvent::ALL.map(OptionalEvent::event)),
             }
         }
 
@@ -1221,6 +1344,7 @@ mod tests {
                     linewright: &linewright,
                     now,
                     read: Read::SinceCursor,
+                    used: &self.used,
                 },
             );
             self.seen = seen;
@@ -1816,6 +1940,7 @@ mod tests {
                 linewright: &linewright_login,
                 now: at(10, 5),
                 read: Read::Named,
+                used: &linewright.used,
             },
         );
         linewright.seen = seen;
@@ -2550,5 +2675,116 @@ mod tests {
             "each commit of the new push, and the head of the one read before, by when it was pushed"
         );
         assert_eq!(linewright.seen.watched_commits(), BTreeMap::new());
+    }
+
+    fn used(events: &[EventName]) -> Used {
+        Used::of(events.iter().copied())
+    }
+
+    #[test_log::test]
+    fn an_optional_event_that_no_entry_uses_is_no_event() {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.used = used(&[EventName::IssueLabeled]);
+
+        let events = linewright.poll(
+            at(10, 5),
+            Changes {
+                pushes: vec![push("2", "main", "alice", at(10, 2))],
+                attempts: vec![attempt(7, 1, at(10, 3))],
+                ..Changes::default()
+            },
+        );
+
+        assert_eq!(names(&events), []);
+        assert_eq!(linewright.seen.heeded, BTreeMap::new());
+    }
+
+    #[test_log::test]
+    fn an_event_that_an_entry_starts_using_is_one_only_for_what_happens_after_the_read_that_saw_the_entry()
+     {
+        let mut linewright = Linewright::first_sight(Changes::default());
+        linewright.used = used(&[]);
+        linewright.poll(at(10, 5), Changes::default());
+        linewright.used = used(&[EventName::WorkflowRunCompleted]);
+
+        let first = linewright.poll(
+            at(10, 10),
+            Changes {
+                attempts: vec![attempt(7, 1, at(10, 8))],
+                ..Changes::default()
+            },
+        );
+        let later = linewright.poll(
+            at(10, 15),
+            Changes {
+                attempts: vec![attempt(7, 1, at(10, 8)), attempt(8, 1, at(10, 12))],
+                ..Changes::default()
+            },
+        );
+
+        assert_eq!(
+            names(&first),
+            [],
+            "the attempt completed before the entry was seen"
+        );
+        assert_eq!(
+            later.iter().map(|event| event.at).collect::<Vec<_>>(),
+            [at(10, 12)]
+        );
+        assert_eq!(
+            linewright.seen.heeded,
+            [(OptionalEvent::WorkflowRunCompleted, at(10, 10))].into()
+        );
+    }
+
+    #[test_log::test]
+    fn an_event_used_from_first_sight_is_heeded_since_it_and_one_no_longer_used_is_forgotten() {
+        let mut linewright = Linewright::new();
+        linewright.used = used(&[EventName::Push, EventName::CommitStatus]);
+        linewright.poll(at(10, 0), Changes::default());
+        let first = linewright.seen.heeded.clone();
+        linewright.used = used(&[EventName::Push]);
+        linewright.poll(at(10, 5), Changes::default());
+
+        assert_eq!(
+            first,
+            [
+                (OptionalEvent::Push, at(10, 0)),
+                (OptionalEvent::CommitStatus, at(10, 0)),
+            ]
+            .into()
+        );
+        assert_eq!(
+            linewright.seen.heeded,
+            [(OptionalEvent::Push, at(10, 0))].into()
+        );
+    }
+
+    #[test_log::test]
+    fn the_reads_of_pushes_and_workflow_runs_follow_the_events_that_entries_use() {
+        let reads = |events: &[EventName]| {
+            let used = used(events);
+            let reads = used.store_reads();
+            (reads.pushes, reads.attempts, used.ci())
+        };
+
+        assert_eq!(
+            [
+                reads(&[EventName::IssueLabeled, EventName::CronFired]),
+                reads(&[EventName::Push]),
+                reads(&[EventName::PullRequestSynchronized]),
+                reads(&[EventName::WorkflowRunCompleted]),
+                reads(&[EventName::CheckSuiteCompleted]),
+                reads(&[EventName::CommitStatus]),
+            ],
+            [
+                (PushReads::Skipped, false, false),
+                (PushReads::Compared, false, false),
+                (PushReads::Listed, false, false),
+                (PushReads::Skipped, true, false),
+                (PushReads::Compared, true, true),
+                (PushReads::Compared, true, true),
+            ]
+        );
     }
 }

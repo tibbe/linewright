@@ -469,6 +469,9 @@ contains `"event": "<name>"` plus the fields in the final column.
   omit `branch`.
 - **`pull_request_conflicted`:** Fires at most once per `(head commit, base
   branch commit)` pair that conflicts.
+- **A new entry:** When an entry starts using an event that no entry used
+  before, only what happens after Linewright reads the entry produces that
+  event.
 
 ## Filter keys
 

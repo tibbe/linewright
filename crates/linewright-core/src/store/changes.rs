@@ -31,6 +31,41 @@ pub struct Watched {
     /// Whether it reads every open pull request, as after a push to the
     /// default branch, which can change whether each conflicts.
     pub open_pulls: bool,
+    /// What it reads of the pushes and of the workflow runs.
+    pub reads: StoreReads,
+}
+
+/// What a read of what changed reads of the pushes and of the workflow
+/// runs. By default, all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoreReads {
+    pub pushes: PushReads,
+    /// Whether it reads the completed attempts of workflow runs.
+    pub attempts: bool,
+}
+
+impl Default for StoreReads {
+    fn default() -> StoreReads {
+        StoreReads {
+            pushes: PushReads::Compared,
+            attempts: true,
+        }
+    }
+}
+
+/// What a read of what changed reads of the pushes to the repository's
+/// branches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PushReads {
+    /// None: a pull request of the repository's own has no push to its
+    /// branch read.
+    Skipped,
+    /// Each push, as a push to a pull request's branch, but no push as
+    /// [`Changes::pushes`] gives it.
+    Listed,
+    /// Each push, as a push to a pull request's branch and in
+    /// [`Changes::pushes`] with what it changes.
+    Compared,
 }
 
 /// What the store shows of what changed since a cursor.

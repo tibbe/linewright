@@ -68,10 +68,18 @@ the first entry whose event and filter fit starts it.
   repository starts nothing. An issue that already has a label starts a run only
   if it gets the label again. A change undone before Linewright reads it, such
   as a label added and removed, starts nothing.
+- **A new entry's event.** When an entry of `on` starts using an event that no
+  entry used before, only what happens from then on starts a run. While no
+  entry uses `push`, `pull_request_synchronized`, `check_suite_completed`,
+  `commit_status` or `workflow_run_completed`, Linewright skips the GitHub
+  reads that only that event needs, so a commit pushed or a workflow run
+  finished before the entry starts nothing. A restart doesn't count as a new
+  entry: what happens while Linewright is stopped still starts runs.
 - **Linewright's own changes,** such as a label that a run adds, are events like
   any other. By default they start no run, and neither does another bot's
   change. An entry's `skip_bots` can change that.
-- **CI found by polling.** A poll reads the check suites and commit statuses of
+- **CI found by polling.** While an entry uses `check_suite_completed` or
+  `commit_status`, a poll reads the check suites and commit statuses of
   the open pull requests' heads and of the commits pushed in the last 24 hours,
   but not of every one on every poll. It reads a commit while its CI is still
   running, in its first 10 minutes in those sets, and after a workflow run

@@ -3049,7 +3049,7 @@ fn splitting() -> Vec<Step> {
 /// When the database cannot be opened or written.
 pub async fn seen_before(work_dir: &Path) -> Result<()> {
     use linewright_core::store::changes::Cursor;
-    use linewright_core::store::events::{Observed, Sight};
+    use linewright_core::store::events::{Observed, OptionalEvent, Sight};
     use linewright_core::store::observed::ObservedRecord;
     let before = started_at() - chrono::TimeDelta::hours(1);
     let seen = Observed {
@@ -3057,6 +3057,7 @@ pub async fn seen_before(work_dir: &Path) -> Result<()> {
             first_sight: before,
             cursor: Cursor(before),
         }),
+        heeded: OptionalEvent::ALL.map(|event| (event, before)).into(),
         ..Observed::default()
     };
     let record =

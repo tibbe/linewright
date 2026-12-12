@@ -131,6 +131,10 @@ pub async fn kept_in_earlier_syntax(work_dir: &Path, pipeline: &str) {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("DROP TABLE observed_heeded")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM releases WHERE version > ?")
         .bind(before)
         .execute(&pool)

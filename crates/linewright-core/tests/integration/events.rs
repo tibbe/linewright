@@ -5,7 +5,8 @@ use linewright_core::clock::Clock;
 use linewright_core::domain::{Item, Login};
 use linewright_core::store::changes::Reviewer;
 use linewright_core::store::filters::EventName;
-use linewright_core::store::json::StatusState;
+use linewright_core::store::json::{EventJson, StatusState};
+use linewright_core::store::local::ReadCounts;
 use linewright_core::store::schemas;
 use linewright_core::testing::*;
 use linewright_core::webhook::Subject;
@@ -13,6 +14,61 @@ use linewright_core::workflow_run::{
     AttemptConclusion, AttemptId, CompletedAttempt, Conclusion, WorkflowRunId,
 };
 use serde_json::json;
+
+/// An entry of `on` for each event that Linewright reads the store for only
+/// while an entry uses it, each with a filter that starts no run.
+const OPTIONAL_ENTRIES: &[(&str, &str)] = &[
+    ("push", "branches: [never]"),
+    ("pull_request_synchronized", "pr_numbers: [999999]"),
+    ("check_suite_completed", "branches: [never]"),
+    ("commit_status", "contexts: [never]"),
+    ("workflow_run_completed", "workflows: [never]"),
+];
+
+/// A pipeline whose `on` has an entry for each of `entries`, an event and
+/// its filter, each starting the stage `watch`.
+fn pipeline_of(entries: &[(&str, &str)]) -> String {
+    let on: String = entries
+        .iter()
+        .map(|(event, filter)| {
+            format!("  - event: {event}\n    filter:\n      {filter}\n    then: watch\n")
+        })
+        .collect();
+    format!(
+        "workers:\n  watcher: {{}}\non:\n{on}stages:\n  watch:\n    worker: watcher\n    \
+         prompt: prompts/watch.md\n    result: results/watch.schema.json\n    next:\n      \
+         done: {{}}\n"
+    )
+}
+
+/// Has `world`'s default branch hold `pipeline` and the files it names.
+async fn add_pipeline(world: &World, pipeline: &str) {
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[
+                (".linewright/pipeline.yaml", pipeline),
+                (".linewright/prompts/watch.md", "Watch.\n"),
+                (
+                    ".linewright/results/watch.schema.json",
+                    r#"{"type": "object", "properties": {"outcome": {"const": "done"}}, "required": ["outcome"]}"#,
+                ),
+            ],
+            "Add the pipeline",
+        )
+        .await
+        .unwrap();
+}
+
+/// A world whose pipeline's entries are [`OPTIONAL_ENTRIES`], which
+/// Linewright has not seen yet.
+async fn watching() -> World {
+    let world = World::new().await;
+    add_pipeline(&world, &pipeline_of(OPTIONAL_ENTRIES)).await;
+    world
+}
 
 fn seen(world: &World) -> Vec<(EventName, Option<Item>)> {
     world
@@ -127,7 +183,7 @@ fn seen_by(world: &World) -> Vec<(EventName, Option<Item>, Option<String>)> {
 
 #[test_log::test(tokio::test)]
 async fn each_transition_of_a_pull_request_is_its_event_by_who_made_it() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     let pull = world
         .store
         .open_pull_as(
@@ -202,7 +258,7 @@ async fn each_transition_of_a_pull_request_is_its_event_by_who_made_it() {
 
 #[test_log::test(tokio::test)]
 async fn a_mention_in_an_issue_and_a_check_suite_and_status_of_a_pushed_commit_are_events() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let issue = world
@@ -268,7 +324,7 @@ async fn a_mention_in_an_issue_and_a_check_suite_and_status_of_a_pushed_commit_a
 
 #[test_log::test(tokio::test)]
 async fn a_push_to_the_default_branch_delivered_reads_every_open_pull_request() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     let peoples = world
         .store
         .open_pull_as(
@@ -352,7 +408,7 @@ async fn pull_untouched_for_a_day(world: &mut World) -> (Item, String) {
 #[test_log::test(tokio::test)]
 async fn a_check_suite_on_the_head_of_a_pull_request_untouched_for_over_a_day_is_an_event_within_the_hour()
  {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     let (pull, head) = pull_untouched_for_a_day(&mut world).await;
     let earlier = seen(&world).len();
     world.store.complete_check_suite(
@@ -375,7 +431,7 @@ async fn a_check_suite_on_the_head_of_a_pull_request_untouched_for_over_a_day_is
 
 #[test_log::test(tokio::test)]
 async fn a_check_suite_on_a_commit_inside_a_push_is_an_event_within_the_day() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let one: &[(&str, &str)] = &[("src/export.rs", "a\n")];
@@ -412,7 +468,7 @@ async fn a_check_suite_on_a_commit_inside_a_push_is_an_event_within_the_day() {
 #[test_log::test(tokio::test)]
 async fn a_check_suite_on_a_commit_neither_pushed_in_the_day_nor_a_head_is_an_event_only_delivered()
 {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     world.poll().await;
     world.clock.advance(TimeDelta::minutes(1));
     let commit = world
@@ -485,7 +541,7 @@ async fn ci_read_by_poll(world: &mut World, of: &[&String]) -> BTreeSet<String> 
 
 #[test_log::test(tokio::test)]
 async fn a_running_commit_has_its_ci_read_every_poll_and_a_settled_one_again_only_after_an_hour() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     let (running, settled) = running_and_settled(&mut world).await;
     let mut read = vec![];
     for minutes in [11, 30, 20] {
@@ -526,7 +582,7 @@ fn complete_attempt_on(world: &World, commit: &str) {
 
 #[test_log::test(tokio::test)]
 async fn a_workflow_run_attempt_completing_on_a_settled_commit_has_the_next_poll_read_it() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     let (running, settled) = running_and_settled(&mut world).await;
     world.clock.advance(TimeDelta::minutes(11));
     world.poll().await;
@@ -542,7 +598,7 @@ async fn a_workflow_run_attempt_completing_on_a_settled_commit_has_the_next_poll
 
 #[test_log::test(tokio::test)]
 async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_read_it() {
-    let mut world = World::new().await;
+    let mut world = watching().await;
     let (running, settled) = running_and_settled(&mut world).await;
     world.clock.advance(TimeDelta::minutes(11));
     world.poll().await;
@@ -559,4 +615,184 @@ async fn a_workflow_run_attempt_delivered_on_a_settled_commit_has_the_next_poll_
         ci_read_by_poll(&mut world, &[&running, &settled]).await,
         BTreeSet::from([running, settled])
     );
+}
+
+/// The reads of the pushes, the workflow runs and the CI that the polls
+/// after the first send, in a world whose pipeline's `on` has an entry for
+/// each of `entries`, where commits are pushed and a workflow run completes.
+async fn reads_with(entries: &[(&str, &str)]) -> ReadCounts {
+    let mut world = World::new().await;
+    add_pipeline(&world, &pipeline_of(entries)).await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    let commit = world
+        .store
+        .commit("alice", "stream", &[("src/export.rs", "a\n")], "Stream it")
+        .await
+        .unwrap();
+    complete_attempt_on(&world, &commit);
+    let before = world.store.reads();
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    world.poll().await;
+    let after = world.store.reads();
+    ReadCounts {
+        pushes: after.pushes - before.pushes,
+        attempts: after.attempts - before.attempts,
+        open_heads: after.open_heads - before.open_heads,
+        commits_ci: after.commits_ci - before.commits_ci,
+    }
+}
+
+#[test_log::test(tokio::test)]
+async fn a_poll_sends_only_the_reads_that_the_events_its_entries_use_need() {
+    let counts = |pushes, attempts, ci| ReadCounts {
+        pushes,
+        attempts,
+        open_heads: ci,
+        commits_ci: ci,
+    };
+
+    assert_eq!(
+        [
+            reads_with(&[("issue_labeled", "labels: [never]")]).await,
+            reads_with(&[("push", "branches: [never]")]).await,
+            reads_with(&[("pull_request_synchronized", "pr_numbers: [999999]")]).await,
+            reads_with(&[("workflow_run_completed", "workflows: [never]")]).await,
+            reads_with(&[("check_suite_completed", "branches: [never]")]).await,
+            reads_with(&[("commit_status", "contexts: [never]")]).await,
+        ],
+        [
+            counts(0, 0, 0),
+            counts(2, 0, 0),
+            counts(2, 0, 0),
+            counts(0, 2, 0),
+            counts(2, 2, 2),
+            counts(2, 2, 2),
+        ],
+        "two polls each: no entry for a CI event reads no CI; none for push, \
+         pull_request_synchronized or a CI event lists no push; none for \
+         workflow_run_completed or a CI event lists no workflow run"
+    );
+}
+
+/// Has the first attempt of the workflow run `run` complete now.
+fn complete_run(world: &World, run: u64) {
+    let now = world.clock.now();
+    world.store.complete_attempt(CompletedAttempt {
+        id: AttemptId {
+            run: WorkflowRunId(run),
+            attempt: std::num::NonZeroU32::MIN,
+        },
+        workflow: "CI".into(),
+        run_created_at: now - TimeDelta::minutes(5),
+        completed_at: now,
+        conclusion: AttemptConclusion::Known(Conclusion::Success),
+        branch: Some("main".into()),
+        commit: "5ff00348cb5a392276a772be09ca518186fc4e3e".into(),
+        link: run_link(run),
+        actor: Login::new("alice"),
+        pulls: vec![],
+    });
+}
+
+/// The links of the `workflow_run_completed` events seen since `earlier` of
+/// them were.
+fn runs_seen_after(world: &World, earlier: usize) -> Vec<String> {
+    world.factory.events()[earlier..]
+        .iter()
+        .filter_map(|event| {
+            if let EventJson::WorkflowRunCompleted(run) = &event.json {
+                Some(run.url.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// The link of the first attempt of the workflow run `run`.
+fn run_link(run: u64) -> String {
+    format!("https://github.com/acme/widgets/actions/runs/{run}/attempts/1")
+}
+
+#[test_log::test(tokio::test)]
+async fn an_entry_for_workflow_run_completed_starts_events_only_for_attempts_after_the_poll_that_saw_it()
+ {
+    let mut world = World::new().await;
+    world.poll().await;
+    world.clock.advance(TimeDelta::minutes(1));
+    complete_run(&world, 7);
+    world.clock.advance(TimeDelta::minutes(1));
+    add_pipeline(
+        &world,
+        &pipeline_of(&[("workflow_run_completed", "workflows: [never]")]),
+    )
+    .await;
+    world.poll().await;
+    let first = runs_seen_after(&world, 0);
+    let earlier = world.factory.events().len();
+    world.clock.advance(TimeDelta::minutes(1));
+    complete_run(&world, 8);
+    world.clock.advance(TimeDelta::minutes(1));
+
+    world.poll().await;
+
+    assert_eq!(
+        first,
+        Vec::<String>::new(),
+        "run 7 completed before the entry was seen"
+    );
+    assert_eq!(runs_seen_after(&world, earlier), [run_link(8)]);
+}
+
+#[test_log::test(tokio::test)]
+async fn an_attempt_completed_while_linewright_was_stopped_is_an_event_after_the_restart() {
+    let mut world = World::new().await;
+    add_pipeline(
+        &world,
+        &pipeline_of(&[("workflow_run_completed", "workflows: [never]")]),
+    )
+    .await;
+    world.poll().await;
+    world.factory.stop().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    complete_run(&world, 7);
+    world.clock.advance(TimeDelta::minutes(10));
+
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    assert_eq!(runs_seen_after(&world, 0), [run_link(7)]);
+}
+
+#[test_log::test(tokio::test)]
+async fn an_attempt_completed_while_linewright_was_stopped_is_an_event_though_the_files_broke_meanwhile()
+ {
+    let mut world = World::new().await;
+    add_pipeline(
+        &world,
+        &pipeline_of(&[("workflow_run_completed", "workflows: [never]")]),
+    )
+    .await;
+    world.poll().await;
+    world.factory.stop().await;
+    world.clock.advance(TimeDelta::minutes(10));
+    world
+        .store
+        .commit(
+            "maintainer",
+            "main",
+            &[(".linewright/pipeline.yaml", "on: [\n")],
+            "Break the pipeline",
+        )
+        .await
+        .unwrap();
+    complete_run(&world, 7);
+    world.clock.advance(TimeDelta::minutes(10));
+
+    world.restart(|_| {}).await;
+    world.poll().await;
+
+    assert_eq!(runs_seen_after(&world, 0), [run_link(7)]);
 }
