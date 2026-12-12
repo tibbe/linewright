@@ -36,8 +36,11 @@ use crate::work_settings::{Environments, SessionWork, Split};
 /// Serves `config`'s repository: claims its local API in `socket_dir`,
 /// listens for webhooks and serves the web UI, `ui`'s router, where `config`
 /// says, and only then calls `start` for the factory and serves with it
-/// until a drain or a stop. The pages and the API tell the time by `clock`. A signal ends it as
-/// [`Ends`] says, and exits the process at once when it says so.
+/// until a drain or a stop. It tells `start` the address the web UI listens
+/// on, with the port the system chose where `ui-address` has port 0, or
+/// `None` when `config` serves no web UI. The pages and the API tell the
+/// time by `clock`. A signal ends it as [`Ends`] says, and exits the process
+/// at once when it says so.
 ///
 /// # Errors
 ///
@@ -52,7 +55,7 @@ pub async fn serve<Start, Started>(
     start: Start,
 ) -> Result<()>
 where
-    Start: FnOnce(Ends, Database) -> Started,
+    Start: FnOnce(Ends, Database, Option<SocketAddr>) -> Started,
     Started: Future<Output = Result<Factory>>,
 {
     // PID 1, as `lw` can be in a container, is sent only the signals it has
@@ -95,13 +98,14 @@ where
             None
         }
     };
+    let ui_address = ui.as_ref().map(UiListener::local_address);
     let listeners = Listeners {
         webhooks: listener,
         ui,
         api: Api::serve(claimed, sources),
     };
     let stopped = run_factory(config, &ends, &pending, &publish, |ends| {
-        start(ends, database)
+        start(ends, database, ui_address)
     })
     .await;
     listeners.let_go_after(winding_up).await;

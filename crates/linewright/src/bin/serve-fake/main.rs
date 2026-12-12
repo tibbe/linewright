@@ -81,10 +81,9 @@ async fn serve() -> Result<()> {
     let agent = fake_agent(dir, &beside.join("fake-claude"), clock.as_ref())?;
     let front = tls::Front::bind().await?;
     let url = front.url()?;
-    let ui_port = free_port()?;
     let google = FakeGoogle::serve(seed::google_accounts(), clock.clone()).await?;
     let github = FakeGitHub::serve(seed::github_accounts()).await?;
-    let mut config = config(dir, &url, ui_port)?;
+    let mut config = config(dir, &url)?;
     let ui = config.ui.as_mut().context("serve-fake serves the web UI")?;
     ui.providers
         .google_mut()
@@ -135,23 +134,25 @@ async fn serve() -> Result<()> {
     if std::env::var_os(UNPOLLED).is_some() {
         store.fail_reads("serve-fake was started with SERVE_FAKE_UNPOLLED");
     }
-    let winding_up = WindingUp::new(clock.clone());
-    tokio::spawn(front.forward(([127, 0, 0, 1], ui_port).into()));
+    let config = &config;
+    let winding_up = &WindingUp::new(clock.clone());
     serving::serve(
-        &config,
+        config,
         clock.clone(),
         &dir.join("run"),
-        &winding_up,
+        winding_up,
         linewright_web::router,
-        |ends, database| async {
-            let starting = Starting::new(&config, &agent, &PROGRAM.variables, COMMIT, || {
+        |ends, database, ui_address| async move {
+            let ui_address = ui_address.context("serve-fake serves the web UI")?;
+            tokio::spawn(front.forward(ui_address));
+            let starting = Starting::new(config, &agent, &PROGRAM.variables, COMMIT, || {
                 Ok(SessionToken::Separate("serve-fake".into()))
             })
             .await?;
             seed::people(&database).await?;
             let harness = ClaudeCode(starting.harness(beside.join("lw"), clock.clone()));
             let factory_config = starting.factory_config(
-                &config,
+                config,
                 config.work_dir.join(seed::REPO),
                 database,
                 ends,
@@ -235,14 +236,15 @@ const COSTS: &str = "SERVE_FAKE_COSTS";
 /// run for a person to resume.
 const RESUMED: &str = "SERVE_FAKE_RESUMED";
 
-/// Serving the seed's repository from `dir` on `ui_port`, at the public URL
-/// `url`, with the work directory [`WORK_DIR`] names or one in `dir`, the
-/// `manager` setting naming the seed's manager unless [`UNNAMED`] is set, and
-/// a `max-runs` of 0 where [`RESUMED`] is set.
-fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
+/// Serving the seed's repository from `dir`, on a port of `127.0.0.1` the
+/// system chooses, at the public URL `url`, with the work directory
+/// [`WORK_DIR`] names or one in `dir`, the `manager` setting naming the
+/// seed's manager unless [`UNNAMED`] is set, and a `max-runs` of 0 where
+/// [`RESUMED`] is set.
+fn config(dir: &Path, url: &str) -> Result<Config> {
     let work = std::env::var_os(WORK_DIR).map_or_else(|| dir.join("work"), PathBuf::from);
     let mut text = format!(
-        "repo: {repo}\nwork-dir: {work}\nui-address: \"127.0.0.1:{ui_port}\"\n\
+        "repo: {repo}\nwork-dir: {work}\nui-address: \"127.0.0.1:0\"\n\
          public-url: \"{url}\"\ngoogle-client-id: serve-fake\n\
          google-signup-domains: [\"{domain}\"]\ngithub-client-id: serve-fake\n\
          github-signup-orgs: [\"{organization}\"]\n\
@@ -271,11 +273,4 @@ fn config(dir: &Path, url: &str, ui_port: u16) -> Result<Config> {
     };
     Config::resolve(&settings, dir, &env, false, &PROGRAM.variables)
         .map_err(|e| anyhow::anyhow!("{e}"))
-}
-
-/// A port of `127.0.0.1` nothing listens on.
-fn free_port() -> Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
-        .local_addr()?
-        .port())
 }

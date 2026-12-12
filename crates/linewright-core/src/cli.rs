@@ -1024,7 +1024,7 @@ async fn work(
                 &socket_dir(),
                 winding_up,
                 lw.systems.ui(),
-                |ends, database| lw.start(&config, database, ends, winding_up),
+                |ends, database, _| lw.start(&config, database, ends, winding_up),
             )
             .await?;
             SUCCESS
